@@ -93,7 +93,7 @@ Verified locally on 2026-05-06 11:51 KST:
 | `gazua-morning` / `collect-signals` | `collect-signals` | `python3 /Users/dev/workspace/sample-project/scripts/automation/paperclip_run.py collect --mode signals` | `/Users/dev/workspace/sample-project` | canonical cwd OK; must become KR-aware or call new `run_market_signals.py --market KR` |
 | `gazua-evening` / `collect-us-market` | `collect-evening` | `python3 /Users/dev/workspace/sample-project/scripts/automation/paperclip_run.py collect --mode evening` | `/Users/dev/workspace/sample-project` | canonical cwd OK; not yet market-param aware |
 | `gazua-evening` / `collect-us-signals` | `collect-signals` | same as above | `/Users/dev/workspace/sample-project` | canonical cwd OK; must become US-aware or call new `run_market_signals.py --market US` |
-| multiple workflows / `gazua-oracle-data-sync` | `gazua.oracle-data-sync` | `/Users/dev/workspace/paperclip/paperclip-addon/scripts/gazua_oracle_data_sync.sh` | `/Users/dev/workspace/paperclip/paperclip-addon` | non-canonical legacy addon path; safety gate required before destructive sync |
+| multiple workflows / `gazua-oracle-data-sync` | `gazua.oracle-data-sync` | `/Users/dev/workspace/ops-repo/scripts/paperclip-addon/gazua_oracle_data_sync.sh` | `/Users/dev/workspace/ops-repo` | non-canonical legacy addon path; safety gate required before destructive sync |
 
 #### Related but not primary producer split targets
 
@@ -106,7 +106,7 @@ Verified locally on 2026-05-06 11:51 KST:
 **Current high-risk path findings:**
 
 - Active producer-adjacent configs mostly already use `/Users/dev/workspace/sample-project` as `workingDirectory`.
-- `gazua.oracle-data-sync` still uses legacy `/Users/dev/workspace/paperclip/paperclip-addon` script/cwd and is therefore the main Papercompany-side risk.
+- `gazua.oracle-data-sync` still uses legacy `/Users/dev/workspace/ops-repo` script/cwd and is therefore the main Papercompany-side risk.
 - Existing sync telemetry shows `papercompany_overlay data/market_signals`, `papercompany_overlay data/macro`, and `papercompany_overlay reports/blog`, confirming operations/addon overlay still participates in staging.
 - No active tool-config currently calls `scripts/run_market_signals.py --market ...`; this must be added only after the Alpha-Prime canonical script supports the market contract.
 
