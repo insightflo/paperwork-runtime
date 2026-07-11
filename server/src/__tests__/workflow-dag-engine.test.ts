@@ -3897,6 +3897,9 @@ describeEmbeddedPostgres("executeWorkflowRun issue lifecycle parity", () => {
       version: 1,
       workingDirectory: "/var/lib/paperwork/projects/sample-company",
       dependencyFiles: [evidencePath],
+      dependencyDirectories: [
+        "/var/lib/paperwork/projects/sample-company/produced_work/missions/run/steps/collect",
+      ],
     });
   });
 
