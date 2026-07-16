@@ -133,18 +133,18 @@ export function CompanyWorkProductStorageSettings({ companyId }: { companyId: st
     <div className="space-y-4 rounded-md border border-border px-4 py-4">
       <div className="flex items-start gap-2"><Database className="mt-0.5 h-4 w-4 text-muted-foreground" />
         <div className="space-y-1 text-sm text-muted-foreground">
-          <p>Optional shared object storage for Papercompany and external workflows such as n8n.</p>
-          <p>Papercompany writes each eligible tool result to its local work folder first, then copies it here.</p>
+          <p>Persistence and mirror destination for registered final outputs (work-products). Agents author files in the local work folder first; eligible results are then copied here.</p>
+          <p>Selecting S3 mirrors final outputs to shared object storage and never removes the local work folder where agents author files. (Cumulative input/history lives in Shared Data Storage, not here.)</p>
         </div>
       </div>
       <label className="space-y-1.5 text-sm"><span className="text-muted-foreground">Shared storage mode</span>
         <select value={form.provider} onChange={(event) => setForm({ ...form, provider: event.target.value === "s3" ? "s3" : "local_disk" })}
           className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm">
-          <option value="local_disk">No shared storage (Papercompany local folder only)</option><option value="s3">S3-compatible shared storage</option>
+          <option value="local_disk">No shared mirror (final outputs stay on local work folder)</option><option value="s3">S3-compatible shared storage</option>
         </select>
       </label>
       {storageQuery.isError ? <p className="text-xs text-destructive">Current shared-storage settings could not be loaded.</p> : null}
-      {form.provider === "local_disk" ? <p className="text-xs text-muted-foreground">Shared storage is off. Papercompany keeps workflow outputs only in its local work folder; this does not provide a shared file store for n8n.</p> : <div className="space-y-3 border-t border-border pt-4">
+      {form.provider === "local_disk" ? <p className="text-xs text-muted-foreground">No shared mirror. Final outputs stay in the local work folder; agents still author all files there. This does not provide a shared file store for n8n.</p> : <div className="space-y-3 border-t border-border pt-4">
         <p className="text-xs text-muted-foreground">Use the same endpoint, bucket, and prefix in n8n when it needs access to these copied files.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm"><span className="text-muted-foreground">Endpoint</span><Input value={form.endpoint} onChange={(event) => setForm({ ...form, endpoint: event.target.value })} placeholder="https://storage.example.com" /></label>
