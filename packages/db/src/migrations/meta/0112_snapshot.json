@@ -26369,6 +26369,51 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "workflow_step_output_bindings_work_product_idx": {
+          "name": "workflow_step_output_bindings_work_product_idx",
+          "columns": [
+            {
+              "expression": "work_product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "workflow_step_output_bindings_workflow_run_idx": {
+          "name": "workflow_step_output_bindings_workflow_run_idx",
+          "columns": [
+            {
+              "expression": "workflow_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "workflow_step_output_bindings_consumer_step_run_idx": {
+          "name": "workflow_step_output_bindings_consumer_step_run_idx",
+          "columns": [
+            {
+              "expression": "consumer_step_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -26421,7 +26466,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
