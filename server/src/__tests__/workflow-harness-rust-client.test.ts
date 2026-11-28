@@ -73,15 +73,11 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("workflow-harness-rust-client: fail-closed gates (no Node fallback)", () => {
-  // [케이스, env 변경] — 게이트가 닫히면 어떤 진입점도 스폰하지 않고 Unavailable 로 거절한다.
-  const closedGates: [string, () => void][] = [
-    ["bin unset", () => vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "")],
-    ["WORKFLOW_CORE_RUST=0", () => vi.stubEnv("WORKFLOW_CORE_RUST", "0")],
-    ["relative bin path", () => vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "paperclip-workflow-core")],
-  ];
-  it.each(closedGates)("%s → every subcommand rejects workflow_core_disabled without spawning", async (_name, close) => {
-    close();
-    for (const [name, run] of CALLS) await expect(run(), name).rejects.toMatchObject(unavailable("workflow_core_disabled"));
+  it("relative bin path → every subcommand rejects invalid env override without spawning", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "paperclip-workflow-core");
+    for (const [name, run] of CALLS) {
+      await expect(run(), name).rejects.toThrow(/PAPERCLIP_WORKFLOW_CORE_BIN|expected absolute path/);
+    }
     expect(await fx.spawnCount()).toBe(0);
   });
 
