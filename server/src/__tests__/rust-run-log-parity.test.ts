@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createLocalFileRunLogStore, type RunLogHandle } from "../services/run-log-store.js";
+import { resolveRunLogBin } from "../services/run-log-rust-client.js";
 import {
   createLocalFileWorkspaceOperationLogStore,
   type WorkspaceOperationLogHandle,
@@ -64,7 +65,15 @@ afterEach(() => {
 afterAll(restoreEnv);
 
 describe("paperclip-run-log Rust parity", () => {
-  it("live .ndjson pagination parity (TS vs Rust) for both log stores", async () => {
+  it("auto-resolves run-log when unset and rejects invalid overrides before spawning", () => {
+    delete process.env.PAPERCLIP_RUN_LOG_BIN;
+    expect(resolveRunLogBin()).toBe(rustBin);
+
+    process.env.PAPERCLIP_RUN_LOG_BIN = "relative/not-absolute";
+    expect(() => resolveRunLogBin()).toThrow(/Invalid PAPERCLIP_RUN_LOG_BIN/);
+  });
+
+  it("live .ndjson pagination matches across auto-resolved and explicit Rust selection for both log stores", async () => {
     const dir = makeTemp();
     const runStore = createLocalFileRunLogStore(dir);
     const wsStore = createLocalFileWorkspaceOperationLogStore(dir);
@@ -93,31 +102,31 @@ describe("paperclip-run-log Rust parity", () => {
     ];
     for (const opts of cases) {
       delete process.env.PAPERCLIP_RUN_LOG_BIN;
-      const tsRun = await runStore.read(runHandle, opts);
-      const tsWs = await wsStore.read(wsHandle, opts);
+      const autoRun = await runStore.read(runHandle, opts);
+      const autoWs = await wsStore.read(wsHandle, opts);
       process.env.PAPERCLIP_RUN_LOG_BIN = rustBin;
-      expect(await runStore.read(runHandle, opts)).toEqual(tsRun);
-      expect(await wsStore.read(wsHandle, opts)).toEqual(tsWs);
+      expect(await runStore.read(runHandle, opts)).toEqual(autoRun);
+      expect(await wsStore.read(wsHandle, opts)).toEqual(autoWs);
     }
     delete process.env.PAPERCLIP_RUN_LOG_BIN;
-    const tsAll = await pageAll(runStore, runHandle, 1000);
+    const autoAll = await pageAll(runStore, runHandle, 1000);
     process.env.PAPERCLIP_RUN_LOG_BIN = rustBin;
-    expect(await pageAll(runStore, runHandle, 1000)).toBe(tsAll);
-    expect(tsAll).toBe(readFileSync(rawPath, "utf8"));
+    expect(await pageAll(runStore, runHandle, 1000)).toBe(autoAll);
+    expect(autoAll).toBe(readFileSync(rawPath, "utf8"));
 
-    // tiny files: 0-byte and 1-byte logs agree on both paths
+    // tiny files: 0-byte and 1-byte logs agree on both selection paths
     const empty = await runStore.begin({ companyId: "c1", agentId: "a1", runId: "r2" });
     const oneByte = await runStore.begin({ companyId: "c1", agentId: "a1", runId: "r3" });
     await runStore.append(oneByte, ev("x"));
     for (const h of [empty, oneByte]) {
       delete process.env.PAPERCLIP_RUN_LOG_BIN;
-      const tsRes = await runStore.read(h, {});
+      const autoRes = await runStore.read(h, {});
       process.env.PAPERCLIP_RUN_LOG_BIN = rustBin;
-      expect(await runStore.read(h, {})).toEqual(tsRes);
+      expect(await runStore.read(h, {})).toEqual(autoRes);
     }
   }, 60_000);
 
-  it("finalize via Rust compresses to .gz with identical bytes/sha256 and exact transcript", async () => {
+  it("finalize via auto-resolved Rust compresses to .gz with identical bytes/sha256 and exact transcript", async () => {
     const dir = makeTemp();
     const store = createLocalFileRunLogStore(dir);
     const handle = await store.begin({ companyId: "c1", agentId: "a1", runId: "big" });
@@ -127,7 +136,7 @@ describe("paperclip-run-log Rust parity", () => {
     writeFileSync(absPath, raw, "utf8");
     const expectedSha = createHash("sha256").update(raw).digest("hex");
 
-    process.env.PAPERCLIP_RUN_LOG_BIN = rustBin;
+    delete process.env.PAPERCLIP_RUN_LOG_BIN;
     const t0 = performance.now();
     const summary = await store.finalize(handle);
     const rustMs = performance.now() - t0;
@@ -146,7 +155,7 @@ describe("paperclip-run-log Rust parity", () => {
     );
   }, 120_000);
 
-  it("rolls back to pure Node .gz streaming reads when the Rust bin disappears", async () => {
+  it("reads finalized .gz ranges through auto-resolved Rust without a Node fallback", async () => {
     const dir = makeTemp();
     const store = createLocalFileRunLogStore(dir);
     const handle = await store.begin({ companyId: "c1", agentId: "a1", runId: "roll" });
@@ -165,7 +174,7 @@ describe("paperclip-run-log Rust parity", () => {
     const oracle: unknown[] = [];
     for (const w of windows) oracle.push(await store.read(handle, w));
 
-    delete process.env.PAPERCLIP_RUN_LOG_BIN; // Rust gone → Node streaming .gz fallback
+    delete process.env.PAPERCLIP_RUN_LOG_BIN; // unset env auto-resolves the same Rust binary
     for (const [i, w] of windows.entries()) {
       expect(await store.read(handle, w)).toEqual(oracle[i]);
     }
@@ -198,7 +207,7 @@ describe("paperclip-run-log Rust parity", () => {
     expect((await wsStore.read(wsHandle, {})).content).not.toContain("late");
   }, 60_000);
 
-  it("maps missing logs to 404 and falls back safely on an invalid bin", async () => {
+  it("maps missing logs to 404 and fails closed on invalid or missing binaries", async () => {
     const dir = makeTemp();
     const store = createLocalFileRunLogStore(dir);
     const missing = { store: "local_file" as const, logRef: "c1/a1/missing.ndjson" };
@@ -207,13 +216,20 @@ describe("paperclip-run-log Rust parity", () => {
     await expect(store.finalize(missing)).rejects.toMatchObject({ status: 404 });
     delete process.env.PAPERCLIP_RUN_LOG_BIN;
     await expect(store.read(missing)).rejects.toMatchObject({ status: 404 });
+    await expect(store.finalize(missing)).rejects.toMatchObject({ status: 404 });
 
     const handle = await store.begin({ companyId: "c1", agentId: "a1", runId: "ok" });
     await store.append(handle, ev("alive\n"));
-    process.env.PAPERCLIP_RUN_LOG_BIN = "/nonexistent/paperclip-run-log"; // spawn ENOENT → TS fallback
-    expect((await store.read(handle, {})).content).toContain("alive");
-    expect((await store.finalize(handle)).compressed).toBe(false);
-    process.env.PAPERCLIP_RUN_LOG_BIN = "relative/not-absolute"; // ignored → pure TS
-    expect((await store.read(handle, {})).content).toContain("alive");
+    process.env.PAPERCLIP_RUN_LOG_BIN = "/nonexistent/paperclip-run-log";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(store.read(handle, {})).rejects.toThrow("[run-log] spawn_error (read-range)");
+      await expect(store.finalize(handle)).rejects.toThrow("[run-log] spawn_error (finalize)");
+    } finally {
+      warn.mockRestore();
+    }
+
+    process.env.PAPERCLIP_RUN_LOG_BIN = "relative/not-absolute";
+    await expect(store.read(handle, {})).rejects.toThrow(/Invalid PAPERCLIP_RUN_LOG_BIN/);
   }, 60_000);
 });

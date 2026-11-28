@@ -1,5 +1,6 @@
 import type { WorkflowStepContract } from "@paperclipai/shared";
 import { normalizeWorkflowStepContract } from "../workflow/step-contract.js";
+import { renderMissionPlanUnitContractLinesViaRust } from "./mission-core-client-s8.js";
 
 type PlanUnit = Record<string, unknown>;
 
@@ -22,14 +23,7 @@ function formatContractValue(value: unknown): string | null {
 }
 
 export function renderMissionPlanUnitContractLines(unit: PlanUnit): string[] {
-  const expectedOutput = formatContractValue(unit.expectedOutput);
-  const acceptanceCriteria = formatContractValue(unit.acceptanceCriteria);
-  const evidenceRequired = formatContractValue(unit.evidenceRequired);
-  return [
-    expectedOutput ? `Expected output: ${expectedOutput}` : null,
-    acceptanceCriteria ? `Acceptance criteria: ${acceptanceCriteria}` : null,
-    evidenceRequired ? `Evidence required: ${evidenceRequired}` : null,
-  ].filter((line): line is string => line !== null);
+  return renderMissionPlanUnitContractLinesViaRust(unit);
 }
 
 // [규칙 8] 결과는 발주 계약(QA 채점·지침 입력)으로만 소비된다. 실행 통제 권위 아님.

@@ -3,60 +3,33 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildCanonicalMissionRevisionDeltaWithNodeFallback,
   extractMissionQualityContractWithNodeFallback,
   isMissionPlanUnitMaterializedWithNodeFallback,
-  MissionCoreUnavailableError,
   normalizeMissionPlanDependencyGraphWithNodeFallback,
   parseMissionRevisionReusePlanRecordWithNodeFallback,
   remapCanonicalDependenciesToStepIdsWithNodeFallback,
   renderMissionQualityContractSectionWithNodeFallback,
-  resetMissionCoreFallbackWarningsForTests,
-  resolveMissionCoreBin,
   resolveMissionRevisionReuseClosureWithNodeFallback,
-  runMissionCoreSubcommand,
 } from "../services/missions/mission-core-client.js";
-import {
-  isMissionPlanUnitMaterialized,
-  normalizeMissionPlanDependencyGraph,
-  remapCanonicalDependenciesToStepIds,
-} from "../services/missions/mission-plan-dependency-graph.js";
-import {
-  extractMissionQualityContract,
-  renderMissionQualityContractSection,
-} from "../services/missions/mission-quality-contract.js";
-import {
-  buildCanonicalRevisionDelta,
-  parseRevisionReusePlanRecord,
-  resolveReuseClosure,
-} from "../services/missions/revision-reuse-plan.js";
 
 /**
- * [목적] mission-core-client 의 Rust→Node fallback 정책 단위 검증 — opt-in 게이트, fake bin
- *   (ENOENT/비JSON/shape 불일치/exit-1 시맨틱/타임아웃), 그리고 실 Rust bin 라이브 팔.
+ * [목적] mission-core strict Rust SSOT wiring 검증.
+ *   - PAPERCLIP_MISSION_CORE_BIN 미설정 → workspace Rust binary auto-resolution.
+ *   - canned bin → Rust binary 가 직접 호출됨을 rust-arm marker 로 증명.
+ *   - missing/relative/bad JSON/bad shape/non-zero exit → TS fallback 없이 fail-closed throw.
  *   전수 패리티는 mission-core-*-parity.test.ts 계열이 담당한다(여기서 범위 밖).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const rustBin = path.join(repoRoot, "crates/mission-core/target/release/paperclip-mission-core");
 
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
-}, 240_000);
-
 let dir: string;
+let cannedBin: string;
 let garbageBin: string;
-let emptyShapeBin: string;
-let semanticBin: string;
-let sleepBin: string;
-let warn: MockInstance;
+let wrongShapeBin: string;
+let failingBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -65,23 +38,58 @@ async function writeBin(name: string, body: string): Promise<string> {
   return binPath;
 }
 
+const CANNED_QUALITY = {
+  purpose: "rust-arm",
+  targetUser: "rust-arm",
+  useCase: "rust-arm",
+  mustDeliver: [],
+  failureCriteria: [],
+  evaluationAxes: [],
+  hardStopRules: [],
+  underspecified: false,
+  clarifyNote: null,
+  signals: { beginnerFacing: false, actionableReport: false, deepResearch: false, publishHtml: false },
+};
+const CANNED_REUSE = {
+  schemaVersion: "mission-revision-reuse.v1",
+  sourceWorkflowRunId: "rust-arm",
+  roots: ["s1"],
+  closureUnitIds: ["s1"],
+};
+const CANNED_SCRIPT = `cat >/dev/null
+case "$1" in
+  normalize-dependency-graph) echo '{"ok":false,"diagnostics":[{"code":"rust-arm","message":"rust-arm"}]}' ;;
+  is-unit-materialized) echo 'false' ;;
+  remap-to-step-ids) echo '[["rust-arm"]]' ;;
+  extract-quality-contract) echo '${JSON.stringify(CANNED_QUALITY)}' ;;
+  render-quality-contract-section) echo '["rust-arm"]' ;;
+  parse-reuse-plan-record) echo '${JSON.stringify(CANNED_REUSE)}' ;;
+  resolve-reuse-closure) echo '{"ok":true,"closure":["rust-arm"]}' ;;
+  build-canonical-revision-delta) echo '{"rustArm":true}' ;;
+esac`;
+
 beforeAll(async () => {
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(
+    cargoBin,
+    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
+    { stdio: "inherit" },
+  );
   dir = await mkdtemp(path.join(tmpdir(), "mission-core-client-"));
+  cannedBin = await writeBin("canned", CANNED_SCRIPT);
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
-  emptyShapeBin = await writeBin("empty-shape", 'cat >/dev/null; echo "{}"');
-  semanticBin = await writeBin("semantic", "cat >/dev/null; echo 'boom semantic' >&2; exit 1");
-  sleepBin = await writeBin("sleep", "cat >/dev/null; sleep 30");
-});
+  wrongShapeBin = await writeBin("wrong-shape", 'cat >/dev/null; echo "{}"');
+  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom semantic' >&2; exit 1");
+}, 240_000);
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  vi.stubEnv("MISSION_CORE_RUST", "");
-  vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", "");
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetMissionCoreFallbackWarningsForTests();
+  vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", undefined);
+  vi.stubEnv("MISSION_CORE_RUST", undefined);
 });
 
 afterEach(() => {
@@ -94,148 +102,163 @@ const units = [
   { id: "b", dependsOn: ["legacy-a"] },
   { id: "o", kind: "oversight" },
 ];
+const normalizedUnits = [
+  { id: "a", unitId: "legacy-a", dependencies: [] },
+  { id: "b", dependencies: ["a"] },
+  { id: "o", kind: "oversight", dependencies: [] },
+];
 
-describe("resolveMissionCoreBin", () => {
-  it("accepts an absolute env path, trimmed", () => {
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", "  /opt/bin/paperclip-mission-core  ");
-    expect(resolveMissionCoreBin()).toBe("/opt/bin/paperclip-mission-core");
+describe("mission-core strict Rust SSOT wiring", () => {
+  it("auto-resolves the workspace Rust binary when PAPERCLIP_MISSION_CORE_BIN is unset", async () => {
+    expect(await normalizeMissionPlanDependencyGraphWithNodeFallback(units)).toEqual({
+      ok: true,
+      graph: {
+        units: normalizedUnits,
+        draftSteps: [],
+        dependencyIndex: [[], [0], []],
+        materializedUnits: normalizedUnits.slice(0, 2),
+        materializedDependencyIndex: [[], [0]],
+      },
+    });
+    expect(await isMissionPlanUnitMaterializedWithNodeFallback(units[2]!)).toBe(false);
+    expect(await isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" })).toBe(true);
+    expect(await remapCanonicalDependenciesToStepIdsWithNodeFallback(
+      normalizedUnits.slice(0, 2),
+      ["s1", "s2"],
+    )).toEqual([[], ["s1"]]);
   });
 
-  it("nulls relative/NUL env values; unset env falls back to the compiled default when present", () => {
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", "bin/relative");
-    expect(resolveMissionCoreBin()).toBeNull();
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", "   ");
-    expect(resolveMissionCoreBin()).toBe(rustBin); // 빈 env → 기본 경로 존재 시 사용
-    // env 값은 NUL 을 운반하지 못해 잘리므로(Node 가 C 문자열로 저장) 직접 주입해 검증.
-    expect(resolveMissionCoreBin("/opt/bin/pa\0th")).toBeNull();
-  });
-});
-
-describe("MISSION_CORE_RUST gate (opt-in)", () => {
-  it("unset/'0'/'yes' force the Node path silently even with a working bin", async () => {
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", emptyShapeBin);
-    for (const flag of ["", "0", "yes"]) {
-      warn.mockClear();
-      vi.stubEnv("MISSION_CORE_RUST", flag);
-      const result = await normalizeMissionPlanDependencyGraphWithNodeFallback(units);
-      expect(result).toEqual(normalizeMissionPlanDependencyGraph(units));
-      expect(warn).not.toHaveBeenCalled();
-    }
-  });
-});
-
-describe("live Rust binary (MISSION_CORE_RUST=1)", () => {
-  beforeEach(() => {
-    vi.stubEnv("MISSION_CORE_RUST", "1");
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", rustBin);
-  });
-
-  it("runs the dependency-graph subcommands on the Rust arm", async () => {
-    expect(await normalizeMissionPlanDependencyGraphWithNodeFallback(units))
-      .toEqual(normalizeMissionPlanDependencyGraph(units));
-    expect(await isMissionPlanUnitMaterializedWithNodeFallback(units[2]!))
-      .toBe(isMissionPlanUnitMaterialized(units[2]!));
-    const normalized = normalizeMissionPlanDependencyGraph(units);
-    if (!normalized.ok) throw new Error("expected ok graph");
-    const canonical = normalized.graph.units;
-    expect(await remapCanonicalDependenciesToStepIdsWithNodeFallback(canonical, ["s1", "s2", "s3"]))
-      .toEqual(remapCanonicalDependenciesToStepIds(canonical, ["s1", "s2", "s3"]));
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("runs the quality-contract subcommands on the Rust arm", async () => {
+  it("keeps the quality-contract behavior on the auto-resolved Rust arm", async () => {
     const input = { missionGoal: "Write a guide", qualitySignals: { beginnerFacing: true } };
     const contract = await extractMissionQualityContractWithNodeFallback(input);
-    expect(contract).toEqual(extractMissionQualityContract(input));
-    expect(await renderMissionQualityContractSectionWithNodeFallback(contract))
-      .toEqual(renderMissionQualityContractSection(extractMissionQualityContract(input)));
-    expect(warn).not.toHaveBeenCalled();
+    expect(contract).toEqual({
+      purpose: "Write a guide",
+      targetUser: "non-expert / beginner",
+      useCase: "(unspecified use case)",
+      mustDeliver: ["A deliverable the intended audience can understand and use for the mission's stated decision or action."],
+      failureCriteria: ["Well-structured but a non-expert still cannot understand it or judge what to do next."],
+      evaluationAxes: ["intentFidelity", "outcomeUsefulness", "executionFeasibility", "verificationStrength", "integrationCompleteness"],
+      hardStopRules: ["Beginner-facing artifact but the plan has no audience-appropriate comprehension or usability criterion tied to the requested outcome — REQUEST_CHANGES."],
+      signals: { beginnerFacing: true, actionableReport: false, deepResearch: false, publishHtml: false },
+      underspecified: false,
+      clarifyNote: null,
+    });
+    expect(await renderMissionQualityContractSectionWithNodeFallback(contract)).toEqual([
+      "## Mission quality contract",
+      "",
+      "- purpose: Write a guide",
+      "- target user: non-expert / beginner",
+      "- use case: (unspecified use case)",
+      "- must deliver:",
+      "  - A deliverable the intended audience can understand and use for the mission's stated decision or action.",
+      "- failure criteria:",
+      "  - Well-structured but a non-expert still cannot understand it or judge what to do next.",
+      "- evaluation axes: intentFidelity, outcomeUsefulness, executionFeasibility, verificationStrength, integrationCompleteness",
+      "- hard-stop rules (judge against this; REQUEST_CHANGES if clearly violated):",
+      "  - Beginner-facing artifact but the plan has no audience-appropriate comprehension or usability criterion tied to the requested outcome — REQUEST_CHANGES.",
+      "",
+    ]);
   });
 
-  it("runs the revision-reuse subcommands on the Rust arm", async () => {
+  it("keeps the revision-reuse behavior on the auto-resolved Rust arm", async () => {
     const refs = { revisionReusePlan: {
       schemaVersion: "mission-revision-reuse.v1", sourceWorkflowRunId: "run-1",
       roots: ["s3"], closureUnitIds: ["s1", "s2", "s3"] } };
-    expect(await parseMissionRevisionReusePlanRecordWithNodeFallback(refs))
-      .toEqual(parseRevisionReusePlanRecord(refs));
+    expect(await parseMissionRevisionReusePlanRecordWithNodeFallback(refs)).toEqual(refs.revisionReusePlan);
+    expect(await parseMissionRevisionReusePlanRecordWithNodeFallback({ revisionReusePlan: { schemaVersion: "bad" } })).toBeNull();
     const steps = [
       { id: "s1", name: "a", agentId: "g", dependencies: [] },
       { id: "s2", name: "b", agentId: "g", dependencies: ["s1"] },
       { id: "s3", name: "c", agentId: "g", dependencies: ["s2"] },
     ];
     expect(await resolveMissionRevisionReuseClosureWithNodeFallback(steps, ["s3"]))
-      .toEqual(resolveReuseClosure(steps, ["s3"]));
+      .toEqual({ ok: true, closure: ["s1", "s2", "s3"] });
     const uuid = "123e4567-e89b-42d3-a456-426614174000";
     const delta = {
       schemaVersion: "mission-revision-delta.v1", sourceWorkflowRunId: uuid,
       base: { workflowDefinitionId: uuid, snapshotHash: "a".repeat(64) },
       units: [{ unitId: "s3", operation: "reuse", sourceStepId: "s3" }],
     };
-    expect(await buildCanonicalMissionRevisionDeltaWithNodeFallback(delta, ["s1", "s3"]))
-      .toEqual(buildCanonicalRevisionDelta(delta, ["s1", "s3"]));
-    expect(warn).not.toHaveBeenCalled();
+    expect(await buildCanonicalMissionRevisionDeltaWithNodeFallback(delta, ["s1", "s3"])).toEqual({
+      ...delta,
+      units: [
+        { unitId: "s3", operation: "reuse", sourceStepId: "s3" },
+        { unitId: "s1", operation: "reuse", sourceStepId: "s1" },
+      ],
+    });
   });
-});
 
-describe("unavailable fallback", () => {
-  it("falls back to TS on missing binary and warns once per process", async () => {
-    vi.stubEnv("MISSION_CORE_RUST", "1");
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", path.join(dir, "does-not-exist"));
+  it("explicit PAPERCLIP_MISSION_CORE_BIN override works", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", rustBin);
     expect(await isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" })).toBe(true);
-    expect(await isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" })).toBe(true);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("is-unit-materialized"));
-  });
-});
-
-describe("contract fallback", () => {
-  beforeEach(() => {
-    vi.stubEnv("MISSION_CORE_RUST", "1");
   });
 
-  it("falls back on unparsable stdout", async () => {
+  it("canned bin proves the Rust binary is invoked directly", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", cannedBin);
+    expect(await normalizeMissionPlanDependencyGraphWithNodeFallback([{ id: "a" }])).toEqual({
+      ok: false,
+      diagnostics: [{ code: "rust-arm", message: "rust-arm" }],
+    });
+    expect(await isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" })).toBe(false);
+    expect(await remapCanonicalDependenciesToStepIdsWithNodeFallback([{ id: "a", dependencies: [] }], ["s1"]))
+      .toEqual([["rust-arm"]]);
+    expect(await extractMissionQualityContractWithNodeFallback({ missionGoal: "x" })).toEqual(CANNED_QUALITY);
+    expect(await renderMissionQualityContractSectionWithNodeFallback(CANNED_QUALITY)).toEqual(["rust-arm"]);
+    expect(await parseMissionRevisionReusePlanRecordWithNodeFallback({})).toEqual(CANNED_REUSE);
+    expect(await resolveMissionRevisionReuseClosureWithNodeFallback([], []))
+      .toEqual({ ok: true, closure: ["rust-arm"] });
+    expect(await buildCanonicalMissionRevisionDeltaWithNodeFallback({}, [])).toEqual({ rustArm: true });
+  });
+
+  it("legacy MISSION_CORE_RUST gate flags do not re-enable a TS fallback", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", cannedBin);
+    for (const flag of ["", "0", "yes"]) {
+      vi.stubEnv("MISSION_CORE_RUST", flag);
+      expect(await isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" })).toBe(false);
+    }
+  });
+
+  it("fails closed on non-JSON stdout instead of falling back to TS", async () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", garbageBin);
-    expect(await isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" })).toBe(true);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("mission_core_bad_json"));
+    await expect(isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" }))
+      .rejects.toThrow(/bad_json \(is-unit-materialized\)/);
+    await expect(normalizeMissionPlanDependencyGraphWithNodeFallback([{ id: "a" }]))
+      .rejects.toThrow(/bad_json \(normalize-dependency-graph\)/);
   });
 
-  it("falls back on wrong response shape", async () => {
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", emptyShapeBin);
-    const result = await normalizeMissionPlanDependencyGraphWithNodeFallback([{ id: "a" }]);
-    expect(result).toEqual(normalizeMissionPlanDependencyGraph([{ id: "a" }]));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("mission_core_normalize_bad_shape"));
-  });
-});
-
-describe("semantic error passthrough", () => {
-  beforeEach(() => {
-    vi.stubEnv("MISSION_CORE_RUST", "1");
+  it("fails closed on wrong response shape instead of falling back to TS", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", wrongShapeBin);
+    await expect(isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" }))
+      .rejects.toThrow(/bad_shape \(is-unit-materialized\)/);
+    await expect(normalizeMissionPlanDependencyGraphWithNodeFallback([{ id: "a" }]))
+      .rejects.toThrow(/bad_shape \(normalize-dependency-graph\)/);
   });
 
-  it("propagates an exit-1 stderr throw without Node fallback or warn", async () => {
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", semanticBin);
-    // TS fallback 은 이 입력에서 true 를 반환한다 — rejection 이 Rust 팔의 판정임을 증명.
+  it("fails closed on non-zero exit and passes stderr through", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", failingBin);
     await expect(isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" }))
       .rejects.toThrowError("boom semantic");
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("real bin semantic throws surface the TS-identical message", async () => {
+  it("fails closed on missing binary path", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", path.join(dir, "does-not-exist"));
+    await expect(isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" }))
+      .rejects.toThrow(/spawn_error \(is-unit-materialized\)/);
+  });
+
+  it("fails closed on relative or blank non-empty env paths", async () => {
+    for (const invalid of ["relative/paperclip-mission-core", "   "]) {
+      vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", invalid);
+      await expect(isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" }))
+        .rejects.toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);
+    }
+  });
+
+  it("real bin semantic errors surface the Rust error message", async () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", rustBin);
     await expect(remapCanonicalDependenciesToStepIdsWithNodeFallback([{ id: "a" }], []))
       .rejects.toThrowError("Canonical units and workflow steps must have equal length.");
-    expect(warn).not.toHaveBeenCalled();
-  });
-});
-
-describe("timeout", () => {
-  it("kills a hung helper and rejects as unavailable", async () => {
-    vi.stubEnv("MISSION_CORE_RUST", "1");
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", sleepBin);
-    await expect(runMissionCoreSubcommand("is-unit-materialized", {}, 150)).rejects.toSatisfy(
-      (err: unknown) => err instanceof MissionCoreUnavailableError && err.message === "mission_core_timeout",
-    );
+    await expect(isMissionPlanUnitMaterializedWithNodeFallback(null as never))
+      .rejects.toThrowError("Cannot read properties of null (reading 'sourceRef')");
   });
 });

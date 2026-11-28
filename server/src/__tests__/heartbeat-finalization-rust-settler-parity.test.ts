@@ -27,6 +27,7 @@ import {
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { ensureFinalization, recordStage } from "../services/heartbeat-finalization/finalization-state.js";
 import { recoverTerminalUnsettledRuns } from "../services/heartbeat-finalization/recovery.js";
+import { resolveSettlerBin } from "../services/heartbeat-finalization/settler-client.js";
 import { C_STAGE, Q_STAGE, STAGE_CLASS } from "../services/heartbeat-finalization/stage-classifier.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 
@@ -90,6 +91,14 @@ describeEP("paperclip-settler Rust parity and safety invariants", () => {
     return (await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, id)))[0]!;
   }
 
+  it("auto-resolves settler when unset and rejects invalid overrides before database work", () => {
+    delete process.env.PAPERCLIP_SETTLER_BIN;
+    expect(resolveSettlerBin()).toBe(rustBin);
+
+    process.env.PAPERCLIP_SETTLER_BIN = "relative/not-absolute";
+    expect(() => resolveSettlerBin()).toThrow(/Invalid PAPERCLIP_SETTLER_BIN/);
+  });
+
   it("respects feature flag OFF, then blocks Q quiescence gaps (release, live pid, workspace op, mission runtime)", async () => {
     const unreleased = await seedRun({ executorOwnerReleasedAt: null });
     process.env.PAPERCLIP_SETTLER_BIN = rustBin;
@@ -120,7 +129,7 @@ describeEP("paperclip-settler Rust parity and safety invariants", () => {
     }
   });
 
-  it("blocks dead_letter Q permanently, accepts pre-recorded equivalent_failed C, and matches TS workflow + agent release", async () => {
+  it("blocks dead_letter Q permanently, accepts pre-recorded equivalent_failed C, and settles workflow + agent release", async () => {
     await db.update(instanceSettings).set({ experimental: { enableHeartbeatFinalizationV1: true } });
     const deadQRun = await seedRun();
     const fin = await ensureFinalization(db, deadQRun, oldFinished);
@@ -202,21 +211,36 @@ describeEP("paperclip-settler Rust parity and safety invariants", () => {
     expect(events).toContain(`${wfAgentId}:idle`);
   });
 
-  it("falls back cleanly to TypeScript inside transactions and on missing binary", async () => {
+  it("fails closed inside transactions and on missing or invalid binaries, then auto-resolves", async () => {
     await db.update(instanceSettings).set({ experimental: { enableHeartbeatFinalizationV1: true } });
-    const run = await seedRun();
+
+    const txRun = await seedRun();
     process.env.PAPERCLIP_SETTLER_BIN = rustBin;
-    await db.transaction(async (tx) => {
+    await expect(db.transaction(async (tx) => {
       expect(getDbConnectionUrl(tx)).toBeNull();
-      const n = await recoverTerminalUnsettledRuns(tx as unknown as typeof db, recoveryNow, 5 * 60_000);
-      expect(n).toBeGreaterThanOrEqual(1);
-    });
-    const run2 = await seedRun();
+      await recoverTerminalUnsettledRuns(tx as unknown as typeof db, recoveryNow, 5 * 60_000);
+    })).rejects.toThrow("[settler] database_url_unavailable");
+    const [txRow] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, txRun.id));
+    expect(txRow?.settledAt).toBeNull();
+
+    const missingRun = await seedRun();
     process.env.PAPERCLIP_SETTLER_BIN = "/nonexistent/paperclip-settler-missing";
+    await expect(recoverTerminalUnsettledRuns(db, recoveryNow, 5 * 60_000))
+      .rejects.toThrow("[settler] spawn_or_exit_error (recover-once)");
+    const [missingRow] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, missingRun.id));
+    expect(missingRow?.settledAt).toBeNull();
+
+    const invalidRun = await seedRun();
+    process.env.PAPERCLIP_SETTLER_BIN = "relative/not-absolute";
+    await expect(recoverTerminalUnsettledRuns(db, recoveryNow, 5 * 60_000))
+      .rejects.toThrow(/Invalid PAPERCLIP_SETTLER_BIN/);
+    const [invalidRow] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, invalidRun.id));
+    expect(invalidRow?.settledAt).toBeNull();
+
+    const autoRun = await seedRun();
+    delete process.env.PAPERCLIP_SETTLER_BIN;
     expect(await recoverTerminalUnsettledRuns(db, recoveryNow, 5 * 60_000)).toBeGreaterThanOrEqual(1);
-    const [row1] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, run.id));
-    const [row2] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, run2.id));
-    expect(row1?.settledAt).not.toBeNull();
-    expect(row2?.settledAt).not.toBeNull();
+    const [autoRow] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, autoRun.id));
+    expect(autoRow?.settledAt).not.toBeNull();
   });
 });
