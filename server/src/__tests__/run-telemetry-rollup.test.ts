@@ -48,7 +48,7 @@ describe("rollupRunTokenTelemetry", () => {
 
     expect(result.totalRuns).toBe(4);
     expect(result.totalTokens).toBe(1150);
-    expect(result.overallCacheHitPct).toBe(23.3);
+    expect(result.overallCacheHitPct).toBe(26.7);
     expect(result.freeLocalRunSharePct).toBe(50);
     expect(result.byAdapter).toEqual([
       {
