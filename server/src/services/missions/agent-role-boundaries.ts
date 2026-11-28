@@ -1,6 +1,10 @@
-import { asTrimmedString, isRecord } from "./utils.js";
+// Thin Rust SSOT adapter for liaison/mode classification — implementation lives exclusively in crates/mission-core.
+// Original TS implementation archived at tag: archive/ts-engines-pre-rust-removal-20261129.
+import {
+  isMissionExecutionLiaisonAgentViaRust,
+  resolveHermesOpsModeViaRust,
+} from "./mission-core-client-s8.js";
 
-const EMPTY_RECORD: Readonly<Record<string, unknown>> = {};
 export const RUNNABLE_MISSION_EXECUTION_ASSIGNEE_STATUSES = new Set(["active", "idle", "running"]);
 
 export type MissionExecutionAssigneeAgent = {
@@ -15,33 +19,12 @@ export type MissionExecutionAssigneeAgent = {
 export type HermesOpsMode = "advisor" | "supervision" | "relay" | "admin";
 
 export function isMissionExecutionLiaisonAgent(agent: MissionExecutionAssigneeAgent): boolean {
-  if (agent.adapterType !== "hermes_local") return false;
-  const runtimeConfig = isRecord(agent.runtimeConfig) ? agent.runtimeConfig : EMPTY_RECORD;
-  const metadata = isRecord(agent.metadata) ? agent.metadata : EMPTY_RECORD;
-  const domain = asTrimmedString(runtimeConfig.domain);
-  const operatingMode = asTrimmedString(runtimeConfig.operatingMode);
-
-  // [P3] 신뢰 가능한 신호(explicit flag / mode)를 먼저 보고, 이름은 legacy fallback으로만 둔다.
-  //   이름 기반 단독 판정은 fragile(잘못 named agent, rename 시 누락/과잉 매칭).
-  const hasExplicitLiaisonFlag =
-    runtimeConfig.operationsLiaison === true || typeof runtimeConfig.hermesOpsMode === "string";
-
-  return (
-    hasExplicitLiaisonFlag ||
-    domain === "operations" ||
-    operatingMode === "chief_of_staff_liaison" ||
-    operatingMode === "independent_management_operator" ||
-    agent.name === "Hermes Operations Manager" ||
-    agent.name === "Hermes Ops Manager"
-  );
+  return isMissionExecutionLiaisonAgentViaRust(agent);
 }
 
 // [P3] liaison 모드 결정. runtimeConfig.hermesOpsMode가 명시값이면 그것, 아니면 advisor(최소 권한).
 export function resolveHermesOpsMode(agent: MissionExecutionAssigneeAgent): HermesOpsMode {
-  const runtimeConfig = isRecord(agent.runtimeConfig) ? agent.runtimeConfig : EMPTY_RECORD;
-  const raw = typeof runtimeConfig.hermesOpsMode === "string" ? runtimeConfig.hermesOpsMode : "";
-  if (raw === "supervision" || raw === "relay" || raw === "admin") return raw;
-  return "advisor";
+  return resolveHermesOpsModeViaRust(agent);
 }
 
 // [P3] auth.ts가 authn 시 한 번 호출 — isHermesOpsLiaison + hermesOpsMode를 req.actor에 부착.

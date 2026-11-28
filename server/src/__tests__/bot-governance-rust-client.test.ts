@@ -1,40 +1,40 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import {
-  evaluateBotDispatch,
-  evaluateChannelInvoke,
-  evaluateTerminalCommand,
-  type BotDispatchInput,
-  type ChannelInvokeInput,
-  type TerminalCommandInput,
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  BotDispatchInput,
+  ChannelInvokeInput,
+  TerminalCommandInput,
 } from "../services/bot-governance.js";
 import {
   evaluateBotDispatchWithRust,
   evaluateChannelInvokeWithRust,
   evaluateTerminalCommandWithRust,
-  resetBotGovernanceRustWarningsForTests,
   resolvePaperworkBotBin,
 } from "../services/bot-governance-rust-client.js";
 
-const childProcessMocks = vi.hoisted(() => ({
-  execFileSyncMock: vi.fn(),
-  actualExecFileSync: undefined as unknown as (...args: unknown[]) => unknown,
-}));
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  childProcessMocks.actualExecFileSync = actual.execFileSync as (...args: unknown[]) => unknown;
-  return { ...actual, execFileSync: childProcessMocks.execFileSyncMock };
-});
-
+/** Strict paperwork-bot Rust SSOT wiring tests — the TS governance functions are never a fallback. */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const mockBin = "/tmp/mock-paperwork-bot";
-const execMock = childProcessMocks.execFileSyncMock as unknown as MockInstance;
-let warn: MockInstance;
+const rustBin = path.join(repoRoot, "target/release/paperwork-bot");
 
-function rustJson(overrides: Record<string, unknown> = {}): string {
+let dir: string;
+let cannedBin: string;
+let failingBin: string;
+let inputCapture: string;
+let subcommandCapture: string;
+
+async function writeBin(name: string, body: string): Promise<string> {
+  const binPath = path.join(dir, name);
+  await writeFile(binPath, `#!/bin/bash\n${body}\n`, "utf8");
+  await chmod(binPath, 0o755);
+  return binPath;
+}
+
+function cannedDecision(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     allowed: true,
     requires_approval: false,
@@ -45,15 +45,13 @@ function rustJson(overrides: Record<string, unknown> = {}): string {
   });
 }
 
-function setMode(mode: string): void {
-  vi.stubEnv("PAPERWORK_BOT_GOVERNANCE_MODE", mode);
-  vi.stubEnv("PAPERWORK_BOT_BIN", mockBin);
-}
-
-function payloadFromFirstCall(): Record<string, unknown> {
-  const options = execMock.mock.calls[0]?.[2] as { input?: string } | undefined;
-  return JSON.parse(options?.input ?? "{}") as Record<string, unknown>;
-}
+const CANNED_SCRIPT = `echo "$1" > "$BOT_SUBCOMMAND_CAPTURE"
+cat > "$BOT_INPUT_CAPTURE"
+if [ -n "$BOT_CANNED" ]; then
+  printf '%s' "$BOT_CANNED"
+else
+  printf '%s' '${cannedDecision()}'
+fi`;
 
 const dispatchInput: BotDispatchInput = {
   callerUserId: "u-sales", callerTeamId: "team-sales", callerRole: "member", callerCompanyId: "company-a",
@@ -75,87 +73,61 @@ const channelInput: ChannelInvokeInput = {
   executionTarget: "worker_node", ownerApproved: false, requestsCrossTeamSecrets: false,
 };
 
-function findRealBinary(): string | null {
-  return [
-    process.env.PAPERWORK_BOT_BIN,
-    path.join(repoRoot, "target/release/paperwork-bot"),
-    path.join(repoRoot, "target/debug/paperwork-bot"),
-  ].find((candidate): candidate is string => Boolean(candidate && existsSync(candidate))) ?? null;
+async function payloadFromCapture(): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(inputCapture, "utf8")) as Record<string, unknown>;
 }
 
-const realBinary = findRealBinary();
+beforeAll(async () => {
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
+    ["build", "--release", "--locked", "--manifest-path", path.join(repoRoot, "crates/bot-runtime/Cargo.toml")],
+    { stdio: "inherit" });
+  dir = await mkdtemp(path.join(tmpdir(), "bot-governance-rust-wiring-"));
+  inputCapture = path.join(dir, "input.json");
+  subcommandCapture = path.join(dir, "subcommand.txt");
+  cannedBin = await writeBin("canned", CANNED_SCRIPT);
+  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom' >&2; exit 1");
+}, 240_000);
+
+afterAll(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
 
 beforeEach(() => {
-  execMock.mockReset();
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetBotGovernanceRustWarningsForTests();
-  vi.stubEnv("PAPERWORK_BOT_BIN", mockBin);
+  vi.stubEnv("PAPERWORK_BOT_BIN", cannedBin);
+  vi.stubEnv("BOT_CANNED", "");
+  vi.stubEnv("BOT_INPUT_CAPTURE", inputCapture);
+  vi.stubEnv("BOT_SUBCOMMAND_CAPTURE", subcommandCapture);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  vi.restoreAllMocks();
 });
 
-describe("bot-governance-rust-client", () => {
-  it("uses node mode by default and never spawns the Rust helper", () => {
-    vi.stubEnv("PAPERWORK_BOT_GOVERNANCE_MODE", "");
-    expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual(evaluateBotDispatch(dispatchInput));
-    expect(evaluateTerminalCommandWithRust(terminalInput)).toEqual(evaluateTerminalCommand(terminalInput));
-    expect(evaluateChannelInvokeWithRust(channelInput)).toEqual(evaluateChannelInvoke(channelInput));
-    expect(execMock).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
+describe("bot-governance-rust-client strict Rust SSOT wiring", () => {
+  it("auto-resolves the workspace Rust binary when PAPERWORK_BOT_BIN is unset", () => {
+    vi.stubEnv("PAPERWORK_BOT_BIN", "");
+    expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual({ allowed: true, reason: "ok" });
+    expect(evaluateTerminalCommandWithRust(terminalInput)).toEqual({ allowed: true, reason: "terminal_command_allowed" });
+    expect(evaluateChannelInvokeWithRust(channelInput)).toEqual({
+      allowed: true,
+      reason: "channel_invoke_allowed",
+      requiresOwnerApproval: false,
+      crossTeamSecretsAllowed: false,
+    });
   });
 
-  it("treats an unknown mode as node mode for safe rollout", () => {
-    setMode("unexpected");
-    expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual(evaluateBotDispatch(dispatchInput));
-    expect(execMock).not.toHaveBeenCalled();
-  });
-
-  it("resolves the explicit binary only as a non-empty absolute path", () => {
-    expect(resolvePaperworkBotBin(` ${mockBin} `)).toBe(mockBin);
-    expect(resolvePaperworkBotBin("paperwork-bot")).toBeNull();
-    expect(resolvePaperworkBotBin("")).not.toBe(mockBin);
-  });
-
-  it("shadow mode keeps the Node decision and logs a behavioral parity diff", () => {
-    setMode("shadow");
-    execMock.mockReturnValue(rustJson({
-      allowed: false,
-      effect: "deny",
-      reason_code: "not_bot_owner",
-      message: "denied",
-    }));
-    expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual(evaluateBotDispatch(dispatchInput));
-    expect(execMock).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("parity diff"));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("bot_dispatch"));
-  });
-
-  it("shadow mode does not warn when Rust and Node behavior match", () => {
-    setMode("shadow");
-    execMock.mockReturnValue(rustJson({ reason_code: "channel_invoke_allowed" }));
-    expect(evaluateChannelInvokeWithRust(channelInput)).toEqual(evaluateChannelInvoke(channelInput));
-    expect(execMock).toHaveBeenCalledTimes(1);
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("rust mode returns the Rust bot dispatch decision and sends the translated payload", () => {
-    setMode("rust");
-    execMock.mockReturnValue(rustJson({
+  it("uses an explicit binary directly and sends the translated bot_dispatch payload", async () => {
+    vi.stubEnv("BOT_CANNED", cannedDecision({
       allowed: false,
       effect: "deny",
       reason_code: "not_bot_owner",
       message: "denied",
     }));
     expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual({ allowed: false, reason: "not_bot_owner" });
-    expect(execMock).toHaveBeenCalledWith(mockBin, ["eval-policy"], expect.objectContaining({
-      encoding: "utf8",
-      input: expect.any(String),
-    }));
-    expect(payloadFromFirstCall()).toMatchObject({
+    expect((await readFile(subcommandCapture, "utf8")).trim()).toBe("eval-policy");
+    expect(await payloadFromCapture()).toMatchObject({
       action: "bot_dispatch",
       actor: { company_id: "company-a", user_id: "u-sales", team_id: "team-sales", role: "member" },
       bot: {
@@ -170,9 +142,8 @@ describe("bot-governance-rust-client", () => {
     });
   });
 
-  it("rust mode sends terminal_command payloads with the bot actor context", () => {
-    setMode("rust");
-    execMock.mockReturnValue(rustJson({ reason_code: "terminal_command_allowed" }));
+  it("sends terminal_command payloads with the bot actor context", async () => {
+    vi.stubEnv("BOT_CANNED", cannedDecision({ reason_code: "terminal_command_allowed" }));
     const input: TerminalCommandInput = {
       ...terminalInput,
       callerUserId: "u-service",
@@ -183,7 +154,7 @@ describe("bot-governance-rust-client", () => {
       explicitOwnerContext: true,
     };
     expect(evaluateTerminalCommandWithRust(input)).toEqual({ allowed: true, reason: "terminal_command_allowed" });
-    expect(payloadFromFirstCall()).toMatchObject({
+    expect(await payloadFromCapture()).toMatchObject({
       action: "terminal_command",
       terminal_company_id: "company-a",
       terminal_owner_user_id: "u-owner",
@@ -199,9 +170,8 @@ describe("bot-governance-rust-client", () => {
     });
   });
 
-  it("rust mode sends channel_invoke payloads and maps approval state", () => {
-    setMode("rust");
-    execMock.mockReturnValue(rustJson({
+  it("sends channel_invoke payloads and maps approval state", async () => {
+    vi.stubEnv("BOT_CANNED", cannedDecision({
       allowed: false,
       requires_approval: true,
       effect: "require_approval",
@@ -213,7 +183,7 @@ describe("bot-governance-rust-client", () => {
       requiresOwnerApproval: true,
       crossTeamSecretsAllowed: false,
     });
-    expect(payloadFromFirstCall()).toMatchObject({
+    expect(await payloadFromCapture()).toMatchObject({
       action: "channel_invoke",
       channel_company_id: "company-a",
       channel_member_ids: ["u-sales", "bot-sales"],
@@ -230,48 +200,52 @@ describe("bot-governance-rust-client", () => {
     });
   });
 
-  it.each(["not-json", "{\"allowed\":\"yes\"}"])(
-    "rust mode falls back to Node once for malformed helper output %s",
-    (stdout) => {
-      setMode("rust");
-      execMock.mockReturnValue(stdout);
-      expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual(evaluateBotDispatch(dispatchInput));
-      expect(evaluateBotDispatchWithRust(dispatchInput)).toEqual(evaluateBotDispatch(dispatchInput));
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("fallback to Node"));
-    },
-  );
-
-  it("rust mode falls back to Node when the helper process fails", () => {
-    setMode("rust");
-    execMock.mockImplementation(() => {
-      const error = new Error("spawn failed") as Error & { status?: number };
-      error.status = 1;
-      throw error;
-    });
-    expect(evaluateTerminalCommandWithRust(terminalInput)).toEqual(evaluateTerminalCommand(terminalInput));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("exit_1"));
+  it.each([
+    ["not-json", /bad_json \(eval-policy\)/],
+    [JSON.stringify({ allowed: "yes" }), /bad_shape \(eval-policy\)/],
+    [cannedDecision({ effect: "deny" }), /bad_shape \(eval-policy\)/],
+  ] as const)("fails closed on malformed helper output %s", (stdout, errorPattern) => {
+    vi.stubEnv("BOT_CANNED", stdout);
+    expect(() => evaluateBotDispatchWithRust(dispatchInput)).toThrow(errorPattern);
+    expect(() => evaluateBotDispatchWithRust(dispatchInput)).toThrow(errorPattern);
   });
 
-  it("rust mode keeps malformed inputs on the fail-closed Node path", () => {
-    setMode("rust");
-    const malformedInputs = [null, {}, { ...dispatchInput, unexpected: true }];
-    for (const malformed of malformedInputs) {
-      expect(evaluateBotDispatchWithRust(malformed as never)).toEqual({ allowed: false, reason: "invalid_input" });
-    }
-    expect(execMock).not.toHaveBeenCalled();
+  it("fails closed on non-zero exit instead of falling back to TS", () => {
+    vi.stubEnv("PAPERWORK_BOT_BIN", failingBin);
+    expect(() => evaluateTerminalCommandWithRust(terminalInput)).toThrow(/boom/);
   });
 
-  describe.skipIf(realBinary === null)("real paperwork-bot binary", () => {
-    it("evaluates the three parity fixtures through eval-policy", () => {
-      vi.stubEnv("PAPERWORK_BOT_GOVERNANCE_MODE", "rust");
-      vi.stubEnv("PAPERWORK_BOT_BIN", realBinary!);
-      execMock.mockImplementation((...args: unknown[]) => childProcessMocks.actualExecFileSync(...args));
-      expect(evaluateBotDispatchWithRust(dispatchInput).allowed).toBe(true);
-      expect(evaluateTerminalCommandWithRust(terminalInput).allowed).toBe(true);
-      expect(evaluateChannelInvokeWithRust(channelInput).allowed).toBe(true);
-      expect(execMock).toHaveBeenCalledTimes(3);
-    });
+  it("fails closed on a missing explicit binary path", () => {
+    vi.stubEnv("PAPERWORK_BOT_BIN", path.join(dir, "does-not-exist"));
+    expect(() => evaluateBotDispatchWithRust(dispatchInput)).toThrow(/spawn_error \(eval-policy\)/);
+  });
+
+  it("fails closed on relative or NUL-containing env paths", () => {
+    vi.stubEnv("PAPERWORK_BOT_BIN", "paperwork-bot");
+    expect(() => evaluateBotDispatchWithRust(dispatchInput)).toThrow(/Invalid PAPERWORK_BOT_BIN/);
+    expect(() => resolvePaperworkBotBin("/tmp/paperwork-bot\0bad")).toThrow(/Invalid PAPERWORK_BOT_BIN/);
+  });
+
+  it("validates explicit resolver paths without treating invalid input as null fallback", () => {
+    expect(resolvePaperworkBotBin(` ${cannedBin} `)).toBe(cannedBin);
+    expect(() => resolvePaperworkBotBin("paperwork-bot")).toThrow(/Invalid PAPERWORK_BOT_BIN/);
+  });
+
+  it("fails closed before spawning for unsupported or non-JSON-safe inputs", async () => {
+    await rm(inputCapture, { force: true });
+    expect(() => evaluateBotDispatchWithRust({ ...dispatchInput, ownerUserId: null }))
+      .toThrow(/unsupported_input \(bot_dispatch\)/);
+    expect(() => evaluateTerminalCommandWithRust({ ...terminalInput, botOwnerUserId: "u-owner", explicitOwnerContext: true }))
+      .toThrow(/unsupported_input \(terminal_command\)/);
+    expect(() => evaluateBotDispatchWithRust({ ...dispatchInput, ownerUserId: "\uD800" }))
+      .toThrow(/lone_surrogate_input/);
+    expect(existsSync(inputCapture)).toBe(false);
+  });
+
+  it("uses the real release binary for the three governance actions", () => {
+    vi.stubEnv("PAPERWORK_BOT_BIN", rustBin);
+    expect(evaluateBotDispatchWithRust(dispatchInput).allowed).toBe(true);
+    expect(evaluateTerminalCommandWithRust(terminalInput).allowed).toBe(true);
+    expect(evaluateChannelInvokeWithRust(channelInput).allowed).toBe(true);
   });
 });

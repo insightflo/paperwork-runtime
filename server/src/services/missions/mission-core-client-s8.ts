@@ -1,102 +1,159 @@
-import {
-  isMissionExecutionLiaisonAgent as isMissionExecutionLiaisonAgentNode,
-  resolveHermesOpsMode as resolveHermesOpsModeNode,
-  type HermesOpsMode,
-  type MissionExecutionAssigneeAgent,
-} from "./agent-role-boundaries.js";
-import { validateDeclaredStructuralPlan as validateDeclaredStructuralPlanNode } from "./structural-plan-validation.js";
-import {
-  buildDeliveryVerificationCriteria as buildDeliveryVerificationCriteriaNode,
-  synthesizeDeliveryVerificationGateStep as synthesizeDeliveryVerificationGateStepNode,
-} from "../workflow/delivery-verification-gate.js";
-import { renderMissionPlanUnitContractLines as renderMissionPlanUnitContractLinesNode } from "./mission-plan-unit-contract.js";
-import { MissionCoreContractError, runMissionCoreWithNodeFallback } from "./mission-core-client.js";
+// server/src/services/missions/mission-core-client-s8.ts
+//
+// [목적] crates/mission-core Stage 7B/8B Rust SSOT 동기(sync) Node 브리지.
+//   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
+//   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/종료/JSON/shape 오류 시
+//   폴백 없이 즉시 실패한다.
+import { spawnSync } from "node:child_process";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
+import type { HermesOpsMode, MissionExecutionAssigneeAgent } from "./agent-role-boundaries.js";
+import type { WorkflowStep } from "../workflow/dag-engine.js";
 
-/**
- * [목적] Stage 7B(agent-role-boundaries: is-liaison-agent / resolve-hermes-ops-mode)와
- *   Stage 8B(validate-declared-structural-plan / delivery-build-criteria /
- *   delivery-synthesize-gate-step / plan-unit-contract-lines) 서브커맨드의 Node 브리지.
- *   mission-core-client.ts 의 runMissionCoreWithNodeFallback 게이트·warn-once·시맨틱
- *   에러 계약을 그대로 재사용한다 — 이 파일은 transport 를 소유하지 않는다.
- * [주의] shape 는 TS 반환 계약으로 엄격히 검증한다 — 계약 밖 응답(비bool/비배열/게이트
- *   필수 키 누락/모드 집합 밖 문자열)은 MissionCoreContractError 로 warn-once 후 TS 팔.
- *   exit 1 + stderr 의 시맨틱 에러(TS throw 미러)는 fallback 없이 그대로 전파된다.
- *   서브프로세스 스폰은 db.transaction 밖 async 호출자에서만 — 호출자가 보장한다.
- * [수정시 영향] shape 검증을 느슨히 하면 parity 를 깨뜨린 채 fallback 없이 흐른다.
- */
+const TIMEOUT_MS = 30_000;
+const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+
+type Shape<T> = { value: T };
+type PlanUnit = Record<string, unknown>;
+type DeliveryGateInput = {
+  dependencyStepIds: string[];
+  agentId: string;
+  definitionName?: string;
+};
+type DeliveryGateStep = WorkflowStep & { readonly qaType: "delivery" };
+
+function runRustStrict<T>(
+  subcommand: string,
+  payload: unknown,
+  validateShape: (response: unknown) => Shape<T> | null,
+): T {
+  const bin = resolveRustBinary("PAPERCLIP_MISSION_CORE_BIN", "mission-core", "paperclip-mission-core");
+  const result = spawnSync(bin, [subcommand], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    maxBuffer: MAX_BUFFER_BYTES,
+    timeout: TIMEOUT_MS,
+  });
+  if (result.error) {
+    throw new Error(`[mission-core] spawn_error (${subcommand}): ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? "").trim();
+    throw new Error(stderr || `[mission-core] exit_${result.status ?? "signal"} (${subcommand})`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(result.stdout));
+  } catch {
+    throw new Error(`[mission-core] bad_json (${subcommand})`);
+  }
+  const shaped = validateShape(parsed);
+  if (shaped === null) {
+    throw new Error(`[mission-core] bad_shape (${subcommand})`);
+  }
+  return shaped.value;
+}
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
-/** shape 불량 → 계약 위반(fallback 대상). reason 은 `mission_core_<reason>_bad_shape` 로 확장된다. */
-function shape<T>(cond: boolean, value: T, reason: string): T {
-  if (!cond) throw new MissionCoreContractError(`mission_core_${reason}_bad_shape`);
-  return value;
+
+function booleanShape(response: unknown): Shape<boolean> | null {
+  return typeof response === "boolean" ? { value: response } : null;
+}
+
+function stringArrayShape(response: unknown): Shape<string[]> | null {
+  return isStringArray(response) ? { value: response } : null;
 }
 
 const HERMES_OPS_MODES: ReadonlySet<string> = new Set(["advisor", "supervision", "relay", "admin"]);
 
-export function isMissionExecutionLiaisonAgentWithNodeFallback(
+function hermesOpsModeShape(response: unknown): Shape<HermesOpsMode> | null {
+  return typeof response === "string" && HERMES_OPS_MODES.has(response)
+    ? { value: response as HermesOpsMode }
+    : null;
+}
+
+function deliveryGateStepShape(response: unknown): Shape<DeliveryGateStep> | null {
+  const valid = isObjectRecord(response)
+    && response.id === "delivery-verification-gate"
+    && typeof response.name === "string"
+    && response.qaType === "delivery"
+    && (response.agentId === undefined || typeof response.agentId === "string")
+    && (response.dependencies === undefined || isStringArray(response.dependencies))
+    && response.graphWorkProductRequired === false
+    && typeof response.description === "string";
+  return valid ? { value: response as unknown as DeliveryGateStep } : null;
+}
+
+export function isMissionExecutionLiaisonAgentViaRust(agent: MissionExecutionAssigneeAgent): boolean {
+  return runRustStrict("is-liaison-agent", { agent }, booleanShape);
+}
+
+export function resolveHermesOpsModeViaRust(agent: MissionExecutionAssigneeAgent): HermesOpsMode {
+  return runRustStrict("resolve-hermes-ops-mode", { agent }, hermesOpsModeShape);
+}
+
+export function validateDeclaredStructuralPlanViaRust(
+  units: PlanUnit[],
+  draftSteps: PlanUnit[] = [],
+): string[] {
+  return runRustStrict("validate-declared-structural-plan", { units, draftSteps }, stringArrayShape);
+}
+
+export function buildDeliveryVerificationCriteriaViaRust(): string {
+  return runRustStrict("delivery-build-criteria", {}, (response) =>
+    typeof response === "string" && response.startsWith("Delivery Verification:")
+      ? { value: response }
+      : null);
+}
+
+export function synthesizeDeliveryVerificationGateStepViaRust(input: DeliveryGateInput): DeliveryGateStep {
+  return runRustStrict("delivery-synthesize-gate-step", { input }, deliveryGateStepShape);
+}
+
+export function renderMissionPlanUnitContractLinesViaRust(unit: PlanUnit): string[] {
+  return runRustStrict("plan-unit-contract-lines", { unit }, stringArrayShape);
+}
+
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function isMissionExecutionLiaisonAgentWithNodeFallback(
   agent: MissionExecutionAssigneeAgent,
 ): Promise<boolean> {
-  return runMissionCoreWithNodeFallback("is-liaison-agent", { agent },
-    (r) => shape(typeof r === "boolean", r as boolean, "liaison_agent"),
-    () => isMissionExecutionLiaisonAgentNode(agent));
+  return isMissionExecutionLiaisonAgentViaRust(agent);
 }
 
-export function resolveHermesOpsModeWithNodeFallback(
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function resolveHermesOpsModeWithNodeFallback(
   agent: MissionExecutionAssigneeAgent,
 ): Promise<HermesOpsMode> {
-  return runMissionCoreWithNodeFallback("resolve-hermes-ops-mode", { agent },
-    (r) => shape(typeof r === "string" && HERMES_OPS_MODES.has(r), r as HermesOpsMode, "hermes_ops_mode"),
-    () => resolveHermesOpsModeNode(agent));
+  return resolveHermesOpsModeViaRust(agent);
 }
 
-export function validateDeclaredStructuralPlanWithNodeFallback(
-  units: Parameters<typeof validateDeclaredStructuralPlanNode>[0],
-  draftSteps: Parameters<typeof validateDeclaredStructuralPlanNode>[1] = [],
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function validateDeclaredStructuralPlanWithNodeFallback(
+  units: PlanUnit[],
+  draftSteps: PlanUnit[] = [],
 ): Promise<string[]> {
-  return runMissionCoreWithNodeFallback("validate-declared-structural-plan", { units, draftSteps },
-    (r) => shape(isStringArray(r), r as string[], "structural_plan"),
-    () => validateDeclaredStructuralPlanNode(units, draftSteps));
+  return validateDeclaredStructuralPlanViaRust(units, draftSteps);
 }
 
-export function buildDeliveryVerificationCriteriaWithNodeFallback(): Promise<string> {
-  return runMissionCoreWithNodeFallback("delivery-build-criteria", {},
-    (r) => shape(
-      typeof r === "string" && r.startsWith("Delivery Verification:"), r as string, "delivery_criteria"),
-    () => buildDeliveryVerificationCriteriaNode());
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function buildDeliveryVerificationCriteriaWithNodeFallback(): Promise<string> {
+  return buildDeliveryVerificationCriteriaViaRust();
 }
 
-/**
- * Rust 는 input.agentId/dependencyStepIds 가 없으면 출력 키 자체를 생략한다(TS 는 값
- * undefined 로 키를 유지) — 선택 키는 있을 때만 타입을 검사하고 toEqual 비교에 맡긴다.
- */
-export function synthesizeDeliveryVerificationGateStepWithNodeFallback(
-  input: Parameters<typeof synthesizeDeliveryVerificationGateStepNode>[0],
-): Promise<ReturnType<typeof synthesizeDeliveryVerificationGateStepNode>> {
-  return runMissionCoreWithNodeFallback("delivery-synthesize-gate-step", { input },
-    (r) => shape(
-      isObjectRecord(r)
-        && r.id === "delivery-verification-gate"
-        && typeof r.name === "string"
-        && r.qaType === "delivery"
-        && (r.agentId === undefined || typeof r.agentId === "string")
-        && (r.dependencies === undefined || isStringArray(r.dependencies))
-        && r.graphWorkProductRequired === false
-        && typeof r.description === "string",
-      r, "delivery_gate_step") as ReturnType<typeof synthesizeDeliveryVerificationGateStepNode>,
-    () => synthesizeDeliveryVerificationGateStepNode(input));
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function synthesizeDeliveryVerificationGateStepWithNodeFallback(
+  input: DeliveryGateInput,
+): Promise<DeliveryGateStep> {
+  return synthesizeDeliveryVerificationGateStepViaRust(input);
 }
 
-/** TS 구현명은 renderMissionPlanUnitContractLines — 포맷된 계약 라인 배열을 그대로 돌려준다. */
-export function formatMissionPlanUnitContractLinesWithNodeFallback(
-  unit: Parameters<typeof renderMissionPlanUnitContractLinesNode>[0],
-): Promise<string[]> {
-  return runMissionCoreWithNodeFallback("plan-unit-contract-lines", { unit },
-    (r) => shape(isStringArray(r), r as string[], "unit_contract_lines"),
-    () => renderMissionPlanUnitContractLinesNode(unit));
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function formatMissionPlanUnitContractLinesWithNodeFallback(unit: PlanUnit): Promise<string[]> {
+  return renderMissionPlanUnitContractLinesViaRust(unit);
 }
