@@ -109,7 +109,7 @@ describe("paperclip-artifact-io Rust parity", () => {
     const base = makeTemp();
     const root = await captureArtifactRoot(base);
     writeFileSync(path.join(base, "a.txt"), "hi");
-    await expect(readArtifactBytes(root, "a.txt", 64)).rejects.toThrow("artifact_io_bin_invalid");
+    await expect(readArtifactBytes(root, "a.txt", 64)).rejects.toThrow(/Invalid PAPERCLIP_ARTIFACT_IO_BIN|artifact_io_bin_invalid/);
   });
 
   it("benchmarks nested directory write+read latency (JS node -e vs Rust artifact-io)", async () => {

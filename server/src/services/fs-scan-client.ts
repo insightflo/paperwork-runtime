@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -36,7 +36,7 @@ export function runFsScanJson<TResponse>(
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<TResponse> {
   return new Promise<TResponse>((resolve, reject) => {
-    let child: ReturnType<typeof spawn>;
+    let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(bin, [subcommand], { stdio: ["pipe", "pipe", "pipe"] });
     } catch (err) {

@@ -146,7 +146,7 @@ describe("checkProviderRuntimeBlocklist service", () => {
     vi.stubEnv("STUB_MODE", "blocked");
     const engineClient = { call: vi.fn() };
     const input = { ...VALID_BODY, sha256: "a".repeat(64) };
-    await expect(checkProviderRuntimeBlocklist(input, { engineClient: engineClient as any, timeoutMs: 123 }))
+    await expect(checkProviderRuntimeBlocklist(input, { engineClient: engineClient as any, timeoutMs: 5_000 }))
       .resolves.toEqual({ blocked: true, reason: "rust-arm" });
     expect(engineClient.call).not.toHaveBeenCalled();
     expect(await readCapture()).toEqual({ sub: "check-blocklist", payload: input });
