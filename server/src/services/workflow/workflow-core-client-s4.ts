@@ -205,6 +205,7 @@ export async function classifyRetryBatchWithNodeFallback(input: {
   items: WorkflowRetryBatchClassifyItem[];
   nowIso?: string;
 }): Promise<WorkflowRetryBatchClassifyResult[]> {
+  if (input.items.length === 0) return [];
   const nowIso = input.nowIso ?? new Date().toISOString();
   return runRustStrict("classify-retry-batch", { nowIso, items: input.items }, (response) =>
     retryBatchFromResponse(response, input.items));

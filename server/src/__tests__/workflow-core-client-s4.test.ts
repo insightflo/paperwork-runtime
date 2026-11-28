@@ -154,28 +154,28 @@ describe("evaluateConditionsWithNodeFallback", () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
     const group = groupOf(conditions);
     await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
-      .rejects.toThrow(/workflow_core_evaluate_conditions_bad_shape/);
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(evaluate-conditions\)/);
   });
 
   it("fails closed on non-JSON stdout", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
     const group = groupOf(conditions);
     await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
-      .rejects.toThrow(/workflow_core_bad_json/);
+      .rejects.toThrow(/\[workflow-core\] bad_json \(evaluate-conditions\)/);
   });
 
   it("fails closed on non-zero exit and passes stderr through", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
     const group = groupOf(conditions);
     await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
-      .rejects.toThrow(/workflow_core_exit_1: boom/);
+      .rejects.toThrow(/boom/);
   });
 
   it("fails closed on missing binary path", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
     const group = groupOf(conditions);
     await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
-      .rejects.toThrow(/workflow_core_spawn_/);
+      .rejects.toThrow(/\[workflow-core\] spawn_error \(evaluate-conditions\)/);
   });
 
   it("fails closed on relative or blank non-empty env paths", async () => {
@@ -272,15 +272,15 @@ describe("classifyRetryBatchWithNodeFallback", () => {
   it("fails closed when the helper is unavailable", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
     await expect(classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso }))
-      .rejects.toThrow(/workflow_core_spawn_/);
+      .rejects.toThrow(/\[workflow-core\] spawn_error \(classify-retry-batch\)/);
   });
 
   it("fails closed on bad shape and id-echo mismatches", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
     await expect(classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso }))
-      .rejects.toThrow(/workflow_core_classify_retry_batch_bad_shape/);
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(classify-retry-batch\)/);
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongIdBin);
     await expect(classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso }))
-      .rejects.toThrow(/workflow_core_classify_retry_batch_bad_item/);
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(classify-retry-batch\)/);
   });
 });

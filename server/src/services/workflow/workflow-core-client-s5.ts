@@ -87,6 +87,7 @@ export async function activateStepsWithNodeFallback(
   steps: ReadonlyArray<EdgeBearingStep>,
   predsByStepId: ReadonlyMap<string, PredFacts>,
 ): Promise<Map<string, StepActivation>> {
+  if (steps.length === 0) return new Map();
   return runRustStrict("activate", { steps, preds: Object.fromEntries(predsByStepId) }, (response) =>
     activationsFromResponse(response, steps));
 }

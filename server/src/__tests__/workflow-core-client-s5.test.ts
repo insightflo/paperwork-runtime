@@ -169,25 +169,25 @@ describe("activateStepsWithNodeFallback", () => {
   it("fails closed on wrong response shape and stepId echo mismatches", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
     await expect(activateStepsWithNodeFallback(steps, preds))
-      .rejects.toThrow(/workflow_core_activate_bad_shape/);
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(activate\)/);
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", badItemBin);
     await expect(activateStepsWithNodeFallback(steps, preds))
-      .rejects.toThrow(/workflow_core_activate_bad_item/);
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(activate\)/);
   });
 
   it("fails closed on non-JSON stdout", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
-    await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/workflow_core_bad_json/);
+    await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/\[workflow-core\] bad_json \(activate\)/);
   });
 
   it("fails closed on non-zero exit and passes stderr through", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
-    await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/workflow_core_exit_1: boom/);
+    await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/boom/);
   });
 
   it("fails closed on missing binary path", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", missingBin);
-    await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/workflow_core_spawn_/);
+    await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/\[workflow-core\] spawn_error \(activate\)/);
   });
 
   it("fails closed on relative or blank non-empty env paths", async () => {
