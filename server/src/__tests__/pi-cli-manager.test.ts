@@ -80,7 +80,7 @@ describe("getPiCliStatus", () => {
     expect(status).toMatchObject({
       installed: true,
       executablePath: fakePi,
-      version: "pi 9.9.9",
+      version: "9.9.9",
       agentDir,
       catalogModels: ["zai/glm-4.5", "zai/glm-4.6"],
     });

@@ -130,11 +130,19 @@ describe("provider-auth-core client", () => {
     await expect(planProviderLogin("claude", { binPath: stub })).rejects.toMatchObject({ reason: "invalid_json" });
   });
 
-  it("resident-engine injection is ignored: strict SSOT still uses the binary", async () => {
-    const engineClient = { call: vi.fn() };
+  it("resident-engine injection is preferred when provided (Rust paperwork-engine daemon)", async () => {
+    const engineClient = {
+      call: vi.fn().mockResolvedValue({
+        provider: "claude",
+        command: "c",
+        args: ["login"],
+        interactive: true,
+        notes: ["n1"],
+      }),
+    };
     expect(await planProviderLogin("claude", { binPath: stub, engineClient: engineClient as any }))
       .toEqual({ provider: "claude", command: "c", args: ["login"], interactive: true, notes: ["n1"] });
-    expect(engineClient.call).not.toHaveBeenCalled();
+    expect(engineClient.call).toHaveBeenCalledWith("provider.auth_plan_login", { provider: "claude" }, { timeoutMs: undefined });
   });
 
   it("plan-login: allowlist 밖 provider 는 spawn 없이 fail-closed", async () => {
