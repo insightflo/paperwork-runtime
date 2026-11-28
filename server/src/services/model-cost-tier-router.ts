@@ -1,11 +1,21 @@
 export type TaskComplexityTier = "light" | "standard" | "heavy";
 export type BudgetPressure = "normal" | "elevated" | "critical";
+export type EconomyRoutingTaskKind = "oversight" | "analyze" | "validate" | "implement" | "other";
 
 export interface ModelTierRouteInput {
   adapterType: string;
   complexity: TaskComplexityTier;
   budgetPressure?: BudgetPressure;
   preferredModel?: string | null;
+}
+
+export interface OversightRouteInput {
+  taskKind: EconomyRoutingTaskKind;
+  configuredAdapterType: string;
+  devinLocalAvailable: boolean;
+  budgetPressure?: BudgetPressure;
+  preferredModel?: string | null;
+  complexity?: TaskComplexityTier;
 }
 
 export interface ModelTierRouteResult {
@@ -118,4 +128,29 @@ export function routeModelForTask(input: ModelTierRouteInput): ModelTierRouteRes
     downgradedForBudget,
     reason,
   };
+}
+
+export function routeOversightOrValidationTask(input: OversightRouteInput): ModelTierRouteResult {
+  const noPreferredModel = !input.preferredModel?.trim();
+  const isFreeRoutingCandidate =
+    (input.taskKind === "oversight" || input.taskKind === "analyze" || input.taskKind === "validate") &&
+    input.devinLocalAvailable &&
+    (noPreferredModel || input.budgetPressure === "critical");
+
+  if (isFreeRoutingCandidate) {
+    return {
+      adapterType: "devin_local",
+      selectedModel: "swe-2-flash-medium",
+      tier: "economy",
+      downgradedForBudget: input.configuredAdapterType !== "devin_local" || input.budgetPressure === "critical",
+      reason: `Free devin_local economy routing for ${input.taskKind} work selected swe-2-flash-medium.`,
+    };
+  }
+
+  return routeModelForTask({
+    adapterType: input.configuredAdapterType,
+    complexity: input.complexity ?? (input.taskKind === "implement" ? "standard" : "light"),
+    budgetPressure: input.budgetPressure,
+    preferredModel: input.preferredModel,
+  });
 }
