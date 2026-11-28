@@ -1,8 +1,7 @@
-import { execFile, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { eq } from "drizzle-orm";
 import { instanceSettings, type Db } from "@paperclipai/db";
@@ -21,16 +20,14 @@ import { listAdapterModels } from "../adapters/registry.js";
 import { badRequest } from "../errors.js";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import { instanceSettingsService } from "./instance-settings.js";
+import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 const STATUS_TIMEOUT_MS = 15_000;
 const UPDATE_TIMEOUT_MS = 60_000;
 const RUST_BIN_TIMEOUT_MS = 25_000;
-const NPM_VIEW_TIMEOUT_MS = 2_500;
-const NPM_LATEST_CACHE_TTL_MS = 5 * 60_000;
-const PI_NPM_PACKAGE = "@mariozechner/pi-coding-agent";
-const ZAI_DEFAULT_BASE_URL = "https://api.z.ai/api/coding/paas/v4";
+const RUST_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+const RUST_MAX_STDERR_BYTES = 64 * 1024;
 const PROVIDER_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
-const MODEL_ID_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
 const COMMON_PI_PATHS = ["/home/dev/.npm-global/bin/pi", "/home/dev/.bun/bin/pi", path.join(os.homedir(), ".bun", "bin", "pi")];
 const VALID_RUNTIME_IDS = new Set<CliRuntimeId>([
   "pi", "codex", "claude", "opencode", "commandcode", "antigravity", "gemini", "hermes", "cursor",
@@ -40,6 +37,9 @@ export type PiCliExecFile = (command: string, args: string[], options: { timeout
 export interface PiCliManagerOptions { homeDir?: string; agentDir?: string; piCommand?: string; execFileImpl?: PiCliExecFile; /** npm 최신 버전 조회(checkUpdates) off 시 false. 기본 on. */ checkUpdates?: boolean }
 export type PiCliSyncDirection = "both" | "to_pi" | "from_pi";
 interface StoredProvider { id: string; name: string; baseUrl: string; model?: string; apiKeyEncrypted?: unknown }
+type CliRuntimeImportedProvider = { id: string; name: string; baseUrl: string; model?: string; apiKey?: string };
+type CliRuntimeSyncOutput = { pushed: number; importedProviders: CliRuntimeImportedProvider[] };
+type CliRuntimeLogoutOutput = { removed: boolean };
 
 const execFileAsync = promisify(execFile);
 const defaultExecFile: PiCliExecFile = (command, args, options) =>
@@ -47,19 +47,153 @@ const defaultExecFile: PiCliExecFile = (command, args, options) =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isFile = (candidate: string) => { try { return statSync(candidate).isFile(); } catch { return false; } };
-const entryModels = (raw: unknown): unknown[] => (isRecord(raw) && Array.isArray(raw.models) ? raw.models : []);
-const modelEntryId = (entry: unknown): string | undefined =>
-  typeof entry === "string" && entry.trim() ? entry.trim()
-    : isRecord(entry) && typeof entry.id === "string" && entry.id.trim() ? entry.id.trim() : undefined;
-const isHttpUrl = (value: string): boolean => {
-  try {
-    const protocol = new URL(value).protocol;
-    return protocol === "http:" || protocol === "https:";
-  } catch { return false; }
-};
+const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+const isOptionalString = (value: unknown): value is string | undefined => value === undefined || typeof value === "string";
+const isNullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
+const isNonNegativeSafeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 export function isValidCliRuntimeId(value: unknown): value is CliRuntimeId {
   return typeof value === "string" && VALID_RUNTIME_IDS.has(value as CliRuntimeId);
+}
+
+type CliRuntimeSubcommand = "status" | "sync" | "logout";
+
+function cliRuntimeError(kind: string, subcommand: CliRuntimeSubcommand, detail?: string): Error {
+  return new Error(`[cli-runtime] ${kind} (${subcommand})${detail ? `: ${detail}` : ""}`);
+}
+
+function runRustCliRuntime<TResponse>(
+  subcommand: CliRuntimeSubcommand,
+  payload: unknown,
+  validateShape: (response: unknown) => TResponse | null,
+): Promise<TResponse> {
+  const bin = resolveRustBinary("PAPERCLIP_CLI_RUNTIME_BIN", "cli-runtime", "paperclip-cli-runtime");
+  return new Promise<TResponse>((resolve, reject) => {
+    let input: string;
+    try {
+      input = JSON.stringify(payload);
+    } catch (err) {
+      reject(cliRuntimeError("payload_encode_error", subcommand, err instanceof Error ? err.message : String(err)));
+      return;
+    }
+
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(bin, [subcommand], { stdio: ["pipe", "pipe", "pipe"] });
+    } catch (err) {
+      reject(cliRuntimeError("spawn_error", subcommand, err instanceof Error ? err.message : String(err)));
+      return;
+    }
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderr = "";
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(error);
+    };
+
+    timer = setTimeout(() => fail(cliRuntimeError("timeout", subcommand)), RUST_BIN_TIMEOUT_MS);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > RUST_MAX_BUFFER_BYTES) {
+        fail(cliRuntimeError("stdout_overflow", subcommand));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-RUST_MAX_STDERR_BYTES);
+    });
+    child.on("error", (err) => fail(cliRuntimeError("spawn_error", subcommand, err.message)));
+    child.stdin.on("error", (err) => fail(cliRuntimeError("stdin_error", subcommand, err.message)));
+    child.stdout.on("error", (err) => fail(cliRuntimeError("stdout_error", subcommand, err.message)));
+    child.stderr.on("error", (err) => fail(cliRuntimeError("stderr_error", subcommand, err.message)));
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (code !== 0) {
+        const detail = stderr.trim();
+        reject(cliRuntimeError(`exit_${code ?? "signal"}`, subcommand, detail || undefined));
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(Buffer.concat(stdoutChunks, stdoutBytes).toString("utf8"));
+      } catch {
+        reject(cliRuntimeError("bad_json", subcommand));
+        return;
+      }
+      const shaped = validateShape(parsed);
+      if (shaped === null) {
+        reject(cliRuntimeError("bad_shape", subcommand));
+        return;
+      }
+      resolve(shaped);
+    });
+
+    try {
+      child.stdin.end(input);
+    } catch (err) {
+      fail(cliRuntimeError("payload_encode_error", subcommand, err instanceof Error ? err.message : String(err)));
+    }
+  });
+}
+
+function isProviderStatus(value: unknown): value is PiCliProviderStatus {
+  return isRecord(value) && typeof value.id === "string"
+    && isOptionalString(value.baseUrl) && isOptionalString(value.api)
+    && isNonNegativeSafeInteger(value.modelCount) && isStringArray(value.models)
+    && typeof value.authConfigured === "boolean";
+}
+
+function isRuntimeStatus(value: unknown): value is CliRuntimeStatus {
+  return isRecord(value) && isValidCliRuntimeId(value.id)
+    && typeof value.name === "string" && typeof value.adapterType === "string"
+    && typeof value.installed === "boolean" && isNullableString(value.executablePath)
+    && isNullableString(value.version) && typeof value.authConfigured === "boolean"
+    && isNullableString(value.authSource) && isNonNegativeSafeInteger(value.modelCount)
+    && isStringArray(value.sampleModels) && typeof value.supportsSelfUpdate === "boolean"
+    && typeof value.supportsModelUpdate === "boolean" && typeof value.supportsProviderSync === "boolean"
+    && (value.latestVersion === undefined || isNullableString(value.latestVersion))
+    && typeof value.updateAvailable === "boolean" && isOptionalString(value.error);
+}
+
+function statusSnapshotFromResponse(response: unknown): PiCliStatusSnapshot | null {
+  if (!isRecord(response) || typeof response.installed !== "boolean"
+    || !isNullableString(response.executablePath) || !isNullableString(response.version)
+    || typeof response.agentDir !== "string" || !Array.isArray(response.providers)
+    || !response.providers.every(isProviderStatus) || !isStringArray(response.catalogModels)
+    || !Array.isArray(response.runtimes) || !response.runtimes.every(isRuntimeStatus)
+    || !isOptionalString(response.error)) {
+    return null;
+  }
+  return response as unknown as PiCliStatusSnapshot;
+}
+
+function isImportedProvider(value: unknown): value is CliRuntimeImportedProvider {
+  return isRecord(value) && typeof value.id === "string" && typeof value.name === "string"
+    && typeof value.baseUrl === "string" && isOptionalString(value.model) && isOptionalString(value.apiKey);
+}
+
+function syncOutputFromResponse(response: unknown): CliRuntimeSyncOutput | null {
+  if (!isRecord(response) || !isNonNegativeSafeInteger(response.pushed)
+    || !Array.isArray(response.importedProviders) || !response.importedProviders.every(isImportedProvider)) {
+    return null;
+  }
+  return response as unknown as CliRuntimeSyncOutput;
+}
+
+function logoutOutputFromResponse(response: unknown): CliRuntimeLogoutOutput | null {
+  return isRecord(response) && typeof response.removed === "boolean" ? { removed: response.removed } : null;
 }
 
 function flushAllAdapterModelCaches(): void {
@@ -67,56 +201,6 @@ function flushAllAdapterModelCaches(): void {
   resetCommandCodeModelsCacheForTests();
   resetCodexModelsCacheForTests();
   resetClaudeModelsCacheForTests();
-}
-
-function resolveRustCliRuntimeBin(opts: PiCliManagerOptions): string | null {
-  if (opts.execFileImpl) return null;
-  const configured = process.env.PAPERCLIP_CLI_RUNTIME_BIN?.trim();
-  if (configured && path.isAbsolute(configured) && existsSync(configured)) return configured;
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidate = path.resolve(here, "../../../crates/cli-runtime/target/release/paperclip-cli-runtime");
-  return existsSync(candidate) ? candidate : null;
-}
-
-function runRustCliRuntime<TResponse>(bin: string, subcommand: "status" | "sync" | "logout", payload: unknown): Promise<TResponse> {
-  return new Promise<TResponse>((resolve, reject) => {
-    const child = spawn(bin, [subcommand], { stdio: ["pipe", "pipe", "pipe"] });
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    let stderr = "";
-    let settled = false;
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.kill("SIGKILL");
-      reject(err);
-    };
-    const timer = setTimeout(() => fail(new Error("cli_runtime_timeout")), RUST_BIN_TIMEOUT_MS);
-    child.stdout.on("data", (chunk: Buffer) => {
-      bytes += chunk.length;
-      if (bytes > 4 * 1024 * 1024) { fail(new Error("cli_runtime_stdout_overflow")); return; }
-      chunks.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-64 * 1024); });
-    child.on("error", fail);
-    child.stdin.on("error", fail);
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (code !== 0) {
-        reject(new Error(stderr.trim() || `cli_runtime_exit_${code ?? "signal"}`));
-        return;
-      }
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")) as TResponse);
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    });
-    child.stdin.end(JSON.stringify(payload));
-  });
 }
 
 function resolveAgentDir(opts: PiCliManagerOptions): string {
@@ -146,43 +230,6 @@ function execErrorLine(err: unknown): string {
   return (text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "unknown_error").slice(0, 200);
 }
 
-function readJsonFile(filePath: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-    return isRecord(parsed) ? parsed : {};
-  } catch { return {}; }
-}
-
-function writeJsonAtomic(filePath: string, value: unknown, mode?: number): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", ...(mode === undefined ? {} : { mode }) });
-  if (mode !== undefined) try { chmodSync(tmpPath, mode); } catch { /* fs without chmod support */ }
-  renameSync(tmpPath, filePath);
-}
-
-function hasCredential(entry: unknown): boolean {
-  if (typeof entry === "string") return entry.trim().length > 0;
-  return isRecord(entry) && Object.entries(entry).some(([k, v]) => k !== "type" && typeof v === "string" && v.trim().length > 0);
-}
-
-function readProviderStatuses(agentDir: string): PiCliProviderStatus[] {
-  const modelsJson = readJsonFile(path.join(agentDir, "models.json"));
-  const authJson = readJsonFile(path.join(agentDir, "auth.json"));
-  const providers = isRecord(modelsJson.providers) ? modelsJson.providers : {};
-  return Object.entries(providers).map(([id, raw]) => {
-    const models = entryModels(raw).map(modelEntryId).filter((value): value is string => Boolean(value))
-      .map((value) => (value.startsWith(`${id}/`) ? value : `${id}/${value}`));
-    return {
-      id,
-      ...(isRecord(raw) && typeof raw.baseUrl === "string" ? { baseUrl: raw.baseUrl } : {}),
-      ...(isRecord(raw) && typeof raw.api === "string" ? { api: raw.api } : {}),
-      modelCount: models.length,
-      models,
-      authConfigured: hasCredential(authJson[id]),
-    };
-  }).sort((a, b) => a.id.localeCompare(b.id));
-}
-
 /** 코어 semver 비교. "pi 9.9.9"처럼 접두 텍스트가 섞여도 첫 숫자 토큰을 기준으로 비교한다.
  * 파싱 실패시 0(같음) — 업데이트 있음으로 오탐하지 않는다. */
 export function compareSemver(a: string, b: string): number {
@@ -203,39 +250,6 @@ export function compareSemver(a: string, b: string): number {
     if (diff !== 0) return diff > 0 ? 1 : -1;
   }
   return 0;
-}
-
-/** `npm view <pkg> version` 조회(짧은 타임아웃 + 모듈 캐시). 실패시 undefined. 성공만 캐시한다. */
-const npmLatestCache = new Map<string, { version: string; expiresAt: number }>();
-
-async function npmLatestVersion(pkg: string, opts: PiCliManagerOptions): Promise<string | undefined> {
-  const cached = npmLatestCache.get(pkg);
-  if (cached && cached.expiresAt > Date.now()) return cached.version;
-  try {
-    const { stdout } = await (opts.execFileImpl ?? defaultExecFile)("npm", ["view", pkg, "version"], { timeout: NPM_VIEW_TIMEOUT_MS });
-    const version = stdout.split(/\r?\n/, 1)[0]?.trim() ?? "";
-    if (!/^\d+(\.\d+)+/.test(version)) return undefined;
-    npmLatestCache.set(pkg, { version, expiresAt: Date.now() + NPM_LATEST_CACHE_TTL_MS });
-    return version;
-  } catch {
-    return undefined;
-  }
-}
-
-function parseCatalogModels(stdout: string, stderr: string): string[] {
-  const ids = new Set<string>();
-  for (const text of [stdout, stderr]) {
-    const lines = text.split(/\r?\n/);
-    const headerIndex = lines.findIndex((line) => {
-      const cols = line.trim().split(/\s{2,}/).map((col) => col.trim().toLowerCase());
-      return cols[0] === "provider" && cols[1] === "model";
-    });
-    for (const line of lines.slice(headerIndex >= 0 ? headerIndex + 1 : 0)) {
-      const [provider = "", model = ""] = line.trim().split(/\s{2,}/).map((part) => part.trim());
-      if (provider && model && provider !== "provider" && !/\s/.test(model)) ids.add(`${provider}/${model}`);
-    }
-  }
-  return [...ids].sort().slice(0, 300);
 }
 
 async function enrichRuntimesWithAdapterModels(runtimes: CliRuntimeStatus[], piCatalogModels: string[]): Promise<CliRuntimeStatus[]> {
@@ -259,64 +273,16 @@ async function enrichRuntimesWithAdapterModels(runtimes: CliRuntimeStatus[], piC
 
 export async function getPiCliStatus(opts: PiCliManagerOptions = {}): Promise<PiCliStatusSnapshot> {
   const agentDir = resolveAgentDir(opts);
-  const rustBin = resolveRustCliRuntimeBin(opts);
-  if (rustBin) {
-    try {
-      const snapshot = await runRustCliRuntime<PiCliStatusSnapshot>(rustBin, "status", {
-        homeDir: opts.homeDir ?? os.homedir(),
-        piAgentDir: agentDir,
-        ...(opts.piCommand ? { commandOverrides: { pi: opts.piCommand } } : {}),
-        checkUpdates: opts.checkUpdates ?? true,
-      });
-      if (Array.isArray(snapshot.runtimes) && !opts.homeDir) {
-        snapshot.runtimes = await enrichRuntimesWithAdapterModels(snapshot.runtimes, snapshot.catalogModels ?? []);
-      }
-      return snapshot;
-    } catch {
-      // Fall back to Node path below if Rust helper fails.
-    }
+  const snapshot = await runRustCliRuntime("status", {
+    homeDir: opts.homeDir ?? os.homedir(),
+    piAgentDir: agentDir,
+    ...(opts.piCommand ? { commandOverrides: { pi: opts.piCommand } } : {}),
+    checkUpdates: opts.checkUpdates ?? true,
+  }, statusSnapshotFromResponse);
+  if (Array.isArray(snapshot.runtimes) && !opts.homeDir) {
+    snapshot.runtimes = await enrichRuntimesWithAdapterModels(snapshot.runtimes, snapshot.catalogModels ?? []);
   }
-
-  const { command, executablePath } = resolvePiCommand(opts);
-  const status: PiCliStatusSnapshot = {
-    installed: false, executablePath: null, version: null, agentDir,
-    providers: readProviderStatuses(agentDir), catalogModels: [],
-  };
-  try {
-    const { stdout } = await execPi(opts, command, ["--version"], STATUS_TIMEOUT_MS);
-    status.installed = true;
-    status.executablePath = executablePath ?? command;
-    status.version = stdout.split(/\r?\n/, 1)[0]?.trim() || "unknown";
-    try {
-      const catalog = await execPi(opts, command, ["--list-models"], STATUS_TIMEOUT_MS);
-      status.catalogModels = parseCatalogModels(catalog.stdout, catalog.stderr);
-    } catch (err) {
-      status.error = execErrorLine(err);
-    }
-  } catch (err) {
-    status.error = execErrorLine(err);
-  }
-  const piLatest = opts.checkUpdates === false ? undefined : await npmLatestVersion(PI_NPM_PACKAGE, opts);
-  status.runtimes = [{
-    id: "pi",
-    name: "Pi CLI",
-    adapterType: "pi_local",
-    installed: status.installed,
-    executablePath: status.executablePath,
-    version: status.version,
-    authConfigured: status.providers.some((p) => p.authConfigured),
-    authSource: status.providers.some((p) => p.authConfigured) ? "~/.pi/agent/auth.json" : null,
-    modelCount: status.catalogModels.length,
-    sampleModels: status.catalogModels.slice(0, 5),
-    supportsSelfUpdate: true,
-    supportsModelUpdate: true,
-    supportsProviderSync: true,
-    ...(piLatest
-      ? { latestVersion: piLatest, updateAvailable: status.installed && compareSemver(piLatest, status.version ?? "") > 0 }
-      : {}),
-    ...(status.error ? { error: status.error } : {}),
-  }];
-  return status;
+  return snapshot;
 }
 
 function readStoredProviders(general: Record<string, unknown>): StoredProvider[] {
@@ -361,104 +327,25 @@ export async function syncInstanceProvidersWithPiCli(
     });
   }
 
-  let pushed = 0;
-  let imported = 0;
-  const rustBin = resolveRustCliRuntimeBin(opts);
-  if (rustBin) {
-    const syncOut = await runRustCliRuntime<{
-      pushed: number;
-      importedProviders: Array<{ id: string; name: string; baseUrl: string; model?: string; apiKey?: string }>;
-    }>(rustBin, "sync", {
-      homeDir: os.homedir(),
-      piAgentDir: agentDir,
-      direction,
-      webProviders: providers,
+  const syncOut = await runRustCliRuntime("sync", {
+    homeDir: os.homedir(),
+    piAgentDir: agentDir,
+    direction,
+    webProviders: providers,
+  }, syncOutputFromResponse);
+  const imported = syncOut.importedProviders.length;
+  if (imported > 0) {
+    await instanceSettingsService(db).updateGeneral({
+      llmStructuredProviders: [
+        ...storedProviders.map(({ apiKeyEncrypted, ...fields }) => fields),
+        ...syncOut.importedProviders,
+      ],
     });
-    pushed = syncOut.pushed;
-    if (syncOut.importedProviders.length > 0) {
-      await instanceSettingsService(db).updateGeneral({
-        llmStructuredProviders: [
-          ...storedProviders.map(({ apiKeyEncrypted, ...fields }) => fields),
-          ...syncOut.importedProviders,
-        ],
-      });
-      imported = syncOut.importedProviders.length;
-    }
-    flushAllAdapterModelCaches();
-    return {
-      ok: true, action: "sync",
-      message: `pushed ${pushed} provider(s) to CLI harnesses, imported ${imported} provider(s) from pi`,
-      status: await getPiCliStatus(opts),
-    };
   }
-
-  const modelsPath = path.join(agentDir, "models.json");
-  const authPath = path.join(agentDir, "auth.json");
-
-  if (direction !== "from_pi" && providers.length > 0) {
-    mkdirSync(agentDir, { recursive: true, mode: 0o700 });
-    const modelsJson = readJsonFile(modelsPath);
-    const authJson = readJsonFile(authPath);
-    const providerMap: Record<string, unknown> = isRecord(modelsJson.providers) ? modelsJson.providers : {};
-    let authDirty = false;
-    for (const provider of providers) {
-      const rawEntry = providerMap[provider.id];
-      const existing: Record<string, unknown> = isRecord(rawEntry) ? rawEntry : {};
-      const models = Array.isArray(existing.models) ? [...existing.models] : [];
-      const modelId = provider.model?.startsWith(`${provider.id}/`) ? provider.model.slice(provider.id.length + 1) : provider.model;
-      if (modelId && !models.some((entry) => modelEntryId(entry) === modelId)) models.push({ id: modelId });
-      providerMap[provider.id] = {
-        ...existing,
-        baseUrl: provider.baseUrl,
-        api: typeof existing.api === "string" && existing.api ? existing.api : "openai-completions",
-        models,
-      };
-      if (provider.apiKey) {
-        authJson[provider.id] = { type: "api_key", key: provider.apiKey };
-        authDirty = true;
-      }
-      pushed += 1;
-    }
-    modelsJson.providers = providerMap;
-    writeJsonAtomic(modelsPath, modelsJson);
-    if (authDirty) writeJsonAtomic(authPath, authJson, 0o600);
-  }
-
-  if (direction !== "to_pi") {
-    const modelsJson = readJsonFile(modelsPath);
-    const providerMap: Record<string, unknown> = isRecord(modelsJson.providers) ? modelsJson.providers : {};
-    const authJson = readJsonFile(authPath);
-    const additions: Array<{ id: string; name: string; baseUrl: string; model?: string; apiKey?: string }> = [];
-    for (const [id, raw] of Object.entries(providerMap)) {
-      if (!PROVIDER_ID_RE.test(id) || storedProviders.some((provider) => provider.id === id)) continue;
-      const entry = isRecord(raw) ? raw : {};
-      const baseUrl = typeof entry.baseUrl === "string" && isHttpUrl(entry.baseUrl) ? entry.baseUrl
-        : id === "zai" ? ZAI_DEFAULT_BASE_URL : undefined;
-      if (!baseUrl) continue;
-      const model = entryModels(entry).map(modelEntryId).find((value) => value !== undefined);
-      const authEntry = authJson[id];
-      const apiKey = typeof authEntry === "string" && authEntry.trim() ? authEntry.trim()
-        : isRecord(authEntry) && typeof authEntry.key === "string" && authEntry.key ? authEntry.key : undefined;
-      additions.push({
-        id,
-        name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : id,
-        baseUrl,
-        ...(model && MODEL_ID_RE.test(model) ? { model } : {}),
-        ...(apiKey ? { apiKey } : {}),
-      });
-    }
-    if (additions.length > 0) {
-      await instanceSettingsService(db).updateGeneral({
-        llmStructuredProviders: [...storedProviders.map(({ apiKeyEncrypted, ...fields }) => fields), ...additions],
-      });
-      imported = additions.length;
-    }
-  }
-
   flushAllAdapterModelCaches();
   return {
     ok: true, action: "sync",
-    message: `pushed ${pushed} provider(s) to pi, imported ${imported} provider(s) from pi`,
+    message: `pushed ${syncOut.pushed} provider(s) to CLI harnesses, imported ${imported} provider(s) from pi`,
     status: await getPiCliStatus(opts),
   };
 }
@@ -540,22 +427,12 @@ export async function logoutPiCliProvider(
   if (!PROVIDER_ID_RE.test(providerId)) throw badRequest("Invalid providerId");
   const runtimeId = opts.runtimeId ?? "pi";
   const agentDir = resolveAgentDir(opts);
-  const rustBin = resolveRustCliRuntimeBin(opts);
-  if (rustBin) {
-    await runRustCliRuntime(rustBin, "logout", {
-      homeDir: os.homedir(),
-      piAgentDir: agentDir,
-      runtimeId,
-      providerId,
-    }).catch(() => undefined);
-  } else {
-    const authPath = path.join(agentDir, "auth.json");
-    const authJson = readJsonFile(authPath);
-    if (providerId in authJson) {
-      delete authJson[providerId];
-      writeJsonAtomic(authPath, authJson, 0o600);
-    }
-  }
+  await runRustCliRuntime("logout", {
+    homeDir: os.homedir(),
+    piAgentDir: agentDir,
+    runtimeId,
+    providerId,
+  }, logoutOutputFromResponse);
   const { command } = resolvePiCommand(opts);
   let cliError: string | undefined;
   if (runtimeId === "pi") {

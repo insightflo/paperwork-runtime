@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { resolveArtifactIoBin, type ArtifactRoot } from "./artifact-files.js";
+import type { ArtifactRoot } from "./artifact-files.js";
 
 type Directory = { name: string; exclusive: boolean; readonly: boolean; target: boolean;
   directories: Directory[]; files: { name: string; base64: string }[] };
@@ -132,8 +132,17 @@ export async function writeArtifactFile(root: ArtifactRoot, name: string, bytes:
     directories: [], files: [{ name, base64: bytes.toString("base64") }] });
 }
 
+function resolveArtifactWriterBin(): string | null {
+  const configured = process.env.PAPERCLIP_ARTIFACT_IO_BIN?.trim() ?? "";
+  if (!configured) return null;
+  if (!path.isAbsolute(configured) || configured.includes("\0")) {
+    throw new Error("artifact_io_bin_invalid");
+  }
+  return configured;
+}
+
 async function runWriter(root: ArtifactRoot, tree: Directory) {
-  const rustBin = resolveArtifactIoBin();
+  const rustBin = resolveArtifactWriterBin();
   return new Promise<{ dev: number; ino: number }>((resolve, reject) => {
     const child = spawn(
       rustBin ?? process.execPath,

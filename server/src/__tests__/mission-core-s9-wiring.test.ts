@@ -40,11 +40,11 @@ async function writeBin(name: string, body: string): Promise<string> {
 }
 
 /** canned 응답은 전부 TS 결과와 다른 rust-arm marker — Rust 팔 실행을 증명한다. */
-const CANNED_SCRIPT = `cat >/dev/null
-case "$1" in
-  format-operator-decision-summary) echo '"rust-arm-card"' ;;
-  read-step-declared-dependency-unit-ids) echo '["rust-arm-unit"]' ;;
-  review-plan-against-intent) echo '[{"code":"missing_publish_unit","severity":"invalid","message":"rust-arm-qa"}]' ;;
+const CANNED_SCRIPT = `case "$1" in
+  format-operator-decision-summary) cat >/dev/null; echo '"rust-arm-card"' ;;
+  read-step-declared-dependency-unit-ids) cat >/dev/null; echo '["rust-arm-unit"]' ;;
+  review-plan-against-intent) cat >/dev/null; echo '[{"code":"missing_publish_unit","severity":"invalid","message":"rust-arm-qa"}]' ;;
+  *) exec "${rustBin}" "$1" ;;
 esac`;
 
 beforeAll(async () => {
@@ -145,7 +145,7 @@ describe("mission-core s9 wiring", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", failingBin);
     expect(formatOperatorDecisionSummary(CARD_INPUT)).toEqual(expected.card);
     expect(readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toEqual(expected.declared);
-    expect(reviewPlanAgainstIntent(QA_INPUT)).toEqual(expected.qa);
+    expect(() => reviewPlanAgainstIntent(QA_INPUT)).toThrow(/boom|exit_1/);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("exit_1"));
   });
 
