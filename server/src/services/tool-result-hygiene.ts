@@ -12,8 +12,11 @@
 //   - 워크플로우 스텝 증거(completeWorkflowToolStepFromResult)는 다른 경로(executeCoreWorkflowTool
 //     반환값)를 쓰므로 이 축소의 영향을 받지 않는다. 여기는 에이전트 향 응답만 다룬다.
 //   - 에이전트 자연어를 파싱하지 않는다(기계 생성 JSON의 error 문자열만 정규화 비교).
+//
+// Thin Rust SSOT adapter — signature normalization/keying/condensation live exclusively in
+// crates/tool-hygiene-core. Original TS implementation archived at tag:
+// archive/ts-engines-pre-rust-removal-20261129.
 
-import { createHash } from "node:crypto";
 import {
   condenseToolErrorTextViaRust,
   normalizeToolErrorSignatureViaRust,
@@ -22,28 +25,14 @@ import {
 
 const MAX_TRACKED_SIGNATURES = 2000;
 const SIGNATURE_TTL_MS = 2 * 60 * 60 * 1000;
-/** 축소 시 원문을 이 만큼은 남긴다(에이전트가 무엇의 중복인지 알 수 있게). */
-const DUPLICATE_EXCERPT_CHARS = 140;
 
 type SignatureEntry = { count: number; firstSeenAt: number };
 
 const signatures = new Map<string, SignatureEntry>();
 
-/** 에러 문자열 정규화: 숫자는 타임아웃 밀리초·경과시간 등 가변부라 마스킹, 공백 축약. */
+/** 에러 문자열 정규화는 Rust SSOT 에 위임한다. */
 export function normalizeToolErrorSignature(text: string): string {
-  // [wiring] opt-in Rust 위임 — 실패·게이트 폐쇄 시 null → 아래 TS 본문(parity 최종 출처).
-  const viaRust = normalizeToolErrorSignatureViaRust(text);
-  if (viaRust !== null) return viaRust;
-  return text.replace(/\d+/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
-}
-
-function signatureKey(input: { tool: string; status?: number | null; error: string }): string {
-  // [wiring] opt-in Rust 위임(tool-error-signature-key) — Map 상태 관리는 TS 에 남긴다.
-  const viaRust = toolErrorSignatureKeyViaRust(input.tool, input.status, input.error);
-  if (viaRust !== null) return viaRust;
-  const normalized = normalizeToolErrorSignature(input.error).slice(0, 2000);
-  const hash = createHash("sha256").update(normalized).digest("hex").slice(0, 16);
-  return `${input.tool}|${input.status ?? "x"}|${hash}`;
+  return normalizeToolErrorSignatureViaRust(text);
 }
 
 function evictStaleSignatures(now: number): void {
@@ -65,16 +54,6 @@ export type ToolErrorHygieneResult = {
   duplicateCount: number;
 };
 
-function condenseErrorText(error: string, count: number): string {
-  // [wiring] opt-in Rust 위임(condense-tool-error-text) — 실패·게이트 폐쇄 시 null → TS 본문.
-  const viaRust = condenseToolErrorTextViaRust(error, count);
-  if (viaRust !== null) return viaRust;
-  const excerpt = error.length > DUPLICATE_EXCERPT_CHARS
-    ? `${error.slice(0, DUPLICATE_EXCERPT_CHARS)} …`
-    : error;
-  return `${excerpt} [duplicate tool error ×${count} in this run — identical to an earlier response; do not retry the same call unchanged]`;
-}
-
 function recordAndCondense(input: {
   runId: string;
   tool: string;
@@ -82,7 +61,8 @@ function recordAndCondense(input: {
   error: string;
 }): { error: string; count: number } | null {
   const now = Date.now();
-  const key = `${input.runId}|${signatureKey({ tool: input.tool, status: input.status, error: input.error })}`;
+  const signature = toolErrorSignatureKeyViaRust(input.tool, input.status, input.error);
+  const key = `${input.runId}|${signature}`;
   const existing = signatures.get(key);
   if (!existing) {
     evictStaleSignatures(now);
@@ -90,7 +70,10 @@ function recordAndCondense(input: {
     return null;
   }
   existing.count += 1;
-  return { error: condenseErrorText(input.error, existing.count), count: existing.count };
+  return {
+    error: condenseToolErrorTextViaRust(input.error, existing.count),
+    count: existing.count,
+  };
 }
 
 /**
