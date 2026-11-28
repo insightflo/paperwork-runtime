@@ -1,4 +1,9 @@
-import { runWorkflowCoreSubcommand, WorkflowCoreContractError } from "./workflow-core-client.js";
+import {
+  runWorkflowCoreSubcommand,
+  WorkflowCoreContractError,
+  WorkflowCoreUnavailableError,
+} from "./workflow-core-client.js";
+import { isInsideDbTransaction } from "./workflow-core-tx-guard.js";
 
 /**
  * [목적] Rust paperclip-workflow-core 의 하네스 원시 요소(Stage S22-1 harness_gate)를 부르는 씬 Node
@@ -138,6 +143,9 @@ async function runHarness<T>(
   payload: unknown,
   interpret: (response: unknown) => T,
 ): Promise<T> {
+  if (isInsideDbTransaction()) {
+    throw new WorkflowCoreUnavailableError("workflow_core_in_transaction");
+  }
   const response = await runWorkflowCoreSubcommand<unknown>(subcommand, payload);
   return interpret(response);
 }

@@ -5,7 +5,6 @@ import { buildPredFactsMap, type ValidationVerdictObservation } from "./dag-read
 import type { WorkflowStep } from "./dag-engine.js";
 import type { DagValidationResult } from "./types.js";
 import { resolveRustBinary } from "../rust-binary-resolver.js";
-import { isInsideDbTransaction } from "./workflow-core-tx-guard.js";
 
 /**
  * [목적] Rust workflow-core bin(paperclip-workflow-core) stdin-JSON SSOT 브리지.
@@ -63,9 +62,6 @@ export async function runWorkflowCoreSubcommand<T = unknown>(
   payload: unknown,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
-  if (isInsideDbTransaction()) {
-    throw new WorkflowCoreUnavailableError("workflow_core_in_transaction");
-  }
   const bin = resolveWorkflowCoreBin();
   let result: ReturnType<typeof spawnSync>;
   try {
