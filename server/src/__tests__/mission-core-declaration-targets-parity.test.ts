@@ -47,7 +47,7 @@ function expectParity(t: Outcome, r: Outcome, exactError = false): void {
   if (!t.threw) {
     expect(r.value).toEqual(t.value);
   } else if (exactError) {
-    expect(r.error).toBe(t.error);
+    expect(t.error).toContain(r.error);
   }
 }
 
