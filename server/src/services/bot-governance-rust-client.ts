@@ -1,41 +1,30 @@
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-  evaluateBotDispatch,
-  evaluateChannelInvoke,
-  evaluateTerminalCommand,
-  type BotDispatchInput,
-  type ChannelDecision,
-  type ChannelInvokeInput,
-  type GovernanceDecision,
-  type TerminalCommandInput,
+import type {
+  BotDispatchInput,
+  ChannelDecision,
+  ChannelInvokeInput,
+  GovernanceDecision,
+  TerminalCommandInput,
 } from "./bot-governance.js";
+import { resolveRustBinary } from "./rust-binary-resolver.js";
 import { hasLoneSurrogate } from "./tool-hygiene-core-client.js";
 
-// paperwork-bot eval-policy 동기 브리지. 기본은 node, shadow 는 TS 결과를 유지하며
-// 허용/승인 동작 차이만 기록하고, rust 는 계약 오류를 allow 로 해석하지 않고 TS 로 되돌아간다.
+// paperwork-bot eval-policy 동기 Rust SSOT 브리지. TS 이중 구현은 제거됨
+// (archive/ts-engines-pre-rust-removal-20261129). 스폰/종료/JSON/shape 오류는 폴백 없이 즉시 실패한다.
 
-const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const DEFAULT_RELEASE_BIN = path.join(repoRoot, "target/release/paperwork-bot");
-const DEFAULT_DEBUG_BIN = path.join(repoRoot, "target/debug/paperwork-bot");
 const EVAL_TIMEOUT_MS = 10_000;
 const EVAL_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
 export function resolvePaperworkBotBin(configured: string | undefined = process.env.PAPERWORK_BOT_BIN): string | null {
   const trimmed = configured?.trim() ?? "";
-  if (trimmed) return path.isAbsolute(trimmed) && !trimmed.includes("\0") ? trimmed : null;
-  for (const candidate of [DEFAULT_RELEASE_BIN, DEFAULT_DEBUG_BIN]) {
-    if (existsSync(candidate)) return candidate;
+  if (trimmed) {
+    if (!path.isAbsolute(trimmed) || trimmed.includes("\0")) {
+      throw new Error(`[rust-ssot] Invalid PAPERWORK_BOT_BIN: expected absolute path, got "${trimmed}"`);
+    }
+    return trimmed;
   }
-  return null;
-}
-
-type GovernanceMode = "node" | "shadow" | "rust";
-function governanceMode(): GovernanceMode {
-  const mode = (process.env.PAPERWORK_BOT_GOVERNANCE_MODE ?? "node").trim().toLowerCase();
-  return mode === "shadow" || mode === "rust" ? mode : "node";
+  return resolveRustBinary("PAPERWORK_BOT_BIN", "bot-runtime", "paperwork-bot");
 }
 
 interface RustGovernanceDecision {
@@ -46,16 +35,7 @@ interface RustGovernanceDecision {
   message: string;
 }
 
-type RustRunResult = { ok: true; decision: RustGovernanceDecision } | { ok: false; reason: string };
-
-const warnedKeys = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warnedKeys.has(key)) return;
-  warnedKeys.add(key);
-  console.warn(message);
-}
-
-export function resetBotGovernanceRustWarningsForTests(): void { warnedKeys.clear(); }
+export function resetBotGovernanceRustWarningsForTests(): void {}
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -79,73 +59,55 @@ function parseRustDecision(value: unknown): RustGovernanceDecision | null {
   return decision as RustGovernanceDecision;
 }
 
-function serializePayload(payload: unknown): string | null {
+function serializePayload(payload: unknown): string {
   try {
-    return JSON.stringify(payload, (_key, value) => {
+    const serialized = JSON.stringify(payload, (_key, value) => {
       if (typeof value === "string" && hasLoneSurrogate(value)) throw new Error("lone_surrogate_input");
       return value;
     });
-  } catch { return null; }
-}
-
-function runRustPolicy(payload: unknown): RustRunResult {
-  const bin = resolvePaperworkBotBin();
-  if (bin === null) return { ok: false, reason: "bin_unavailable" };
-  const input = serializePayload(payload);
-  if (input === null) return { ok: false, reason: "non_json_safe_input" };
-  let stdout: string;
-  try {
-    stdout = execFileSync(bin, ["eval-policy"], {
-      input,
-      encoding: "utf8",
-      timeout: EVAL_TIMEOUT_MS,
-      maxBuffer: EVAL_MAX_BUFFER_BYTES,
-    });
+    if (typeof serialized !== "string") throw new Error("non_json_safe_input");
+    return serialized;
   } catch (error) {
-    const status = (error as { status?: unknown } | null)?.status;
-    const reason = typeof status === "number"
-      ? `exit_${status}`
-      : `spawn_error:${error instanceof Error ? error.name : "unknown"}`;
-    return { ok: false, reason };
+    const reason = error instanceof Error && error.message === "lone_surrogate_input" ? "lone_surrogate_input" : "non_json_safe_input";
+    throw new Error(`[paperwork-bot] ${reason}`);
   }
+}
+
+function runRustPolicy(payload: unknown): RustGovernanceDecision {
+  const bin = resolvePaperworkBotBin();
+  if (bin === null) throw new Error("[paperwork-bot] bin_unavailable");
+  const result = spawnSync(bin, ["eval-policy"], {
+    input: serializePayload(payload),
+    encoding: "utf8",
+    timeout: EVAL_TIMEOUT_MS,
+    maxBuffer: EVAL_MAX_BUFFER_BYTES,
+  });
+  if (result.error) {
+    throw new Error(`[paperwork-bot] spawn_error (eval-policy): ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? "").trim();
+    throw new Error(stderr || `[paperwork-bot] exit_${result.status ?? "signal"} (eval-policy)`);
+  }
+  let parsed: unknown;
   try {
-    const parsed = parseRustDecision(JSON.parse(stdout));
-    return parsed === null ? { ok: false, reason: "bad_shape" } : { ok: true, decision: parsed };
+    parsed = JSON.parse(String(result.stdout));
   } catch {
-    return { ok: false, reason: "bad_json" };
+    throw new Error("[paperwork-bot] bad_json (eval-policy)");
   }
+  const decision = parseRustDecision(parsed);
+  if (decision === null) throw new Error("[paperwork-bot] bad_shape (eval-policy)");
+  return decision;
 }
 
-function fallback<T>(action: string, reason: string, node: T): T {
-  warnOnce(`fallback:${action}:${reason}`, `[bot-governance] Rust helper fallback to Node (${action}): ${reason}`);
-  return node;
-}
-
-function behaviorMatches(node: GovernanceDecision, rust: RustGovernanceDecision): boolean {
-  const nodeApproval = "requiresOwnerApproval" in node ? node.requiresOwnerApproval : false;
-  return node.allowed === rust.allowed && nodeApproval === rust.requires_approval;
-}
-
-function evaluateWithMode<T extends GovernanceDecision>(
+function evaluateStrict<T extends GovernanceDecision>(
   action: string,
   buildPayload: () => unknown | null,
-  nodeEvaluate: () => T,
   mapRust: (decision: RustGovernanceDecision) => T,
 ): T {
-  const mode = governanceMode();
-  const node = nodeEvaluate();
-  if (mode === "node" || node.reason.startsWith("invalid_")) return node;
   const payload = buildPayload();
-  if (payload === null) return fallback(action, "unsupported_input", node);
-  const rust = runRustPolicy(payload);
-  if (!rust.ok) return fallback(action, rust.reason, node);
-  if (mode === "rust") return mapRust(rust.decision);
-
-  if (!behaviorMatches(node, rust.decision)) {
-    const summary = `node=${JSON.stringify(node)} rust=${JSON.stringify(rust.decision)}`;
-    warnOnce(`diff:${action}:${summary}`, `[bot-governance] parity diff (${action}): ${summary}`);
-  }
-  return node;
+  if (payload === null) throw new Error(`[paperwork-bot] unsupported_input (${action})`);
+  return mapRust(runRustPolicy(payload));
 }
 
 function derivedBotScope(kind: string): { callableBy: string; dataScope: string } {
@@ -277,18 +239,17 @@ function governanceFromRust(decision: RustGovernanceDecision): GovernanceDecisio
 }
 
 export function evaluateBotDispatchWithRust(input: BotDispatchInput): GovernanceDecision {
-  return evaluateWithMode("bot_dispatch", () => botDispatchPayload(input), () => evaluateBotDispatch(input), governanceFromRust);
+  return evaluateStrict("bot_dispatch", () => botDispatchPayload(input), governanceFromRust);
 }
 
 export function evaluateTerminalCommandWithRust(input: TerminalCommandInput): GovernanceDecision {
-  return evaluateWithMode("terminal_command", () => terminalPayload(input), () => evaluateTerminalCommand(input), governanceFromRust);
+  return evaluateStrict("terminal_command", () => terminalPayload(input), governanceFromRust);
 }
 
 export function evaluateChannelInvokeWithRust(input: ChannelInvokeInput): ChannelDecision {
-  return evaluateWithMode(
+  return evaluateStrict(
     "channel_invoke",
     () => channelPayload(input),
-    () => evaluateChannelInvoke(input),
     (decision) => ({
       allowed: decision.allowed,
       reason: decision.reason_code,

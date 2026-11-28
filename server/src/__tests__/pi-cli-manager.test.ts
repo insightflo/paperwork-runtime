@@ -70,16 +70,17 @@ describe("getPiCliStatus", () => {
       path.join(agentDir, "auth.json"),
       JSON.stringify({ zai: { type: "api_key", key: secret }, solo: { type: "api_key", key: "solo-secret" } }),
     );
-    const execFileImpl: PiCliExecFile = async (_command, args) => {
-      if (args[0] === "--version") return { stdout: "pi 9.9.9\n", stderr: "" };
-      if (args[0] === "--list-models") return { stdout: "provider  model\nzai  glm-4.6\nzai  glm-4.5\n", stderr: "" };
-      throw new Error(`unexpected args: ${args.join(" ")}`);
-    };
-    const status = await getPiCliStatus({ agentDir, piCommand: "/fake/pi", execFileImpl });
+    const fakePi = path.join(agentDir, "fake-pi");
+    await fsp.writeFile(
+      fakePi,
+      "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"pi 9.9.9\"; exit 0; fi\nif [ \"$1\" = \"--list-models\" ]; then printf \"provider  model\\nzai  glm-4.6\\nzai  glm-4.5\\n\"; exit 0; fi\nexit 1\n",
+    );
+    await fsp.chmod(fakePi, 0o755);
+    const status = await getPiCliStatus({ agentDir, piCommand: fakePi });
     expect(status).toMatchObject({
       installed: true,
-      executablePath: "/fake/pi",
-      version: "pi 9.9.9",
+      executablePath: fakePi,
+      version: "9.9.9",
       agentDir,
       catalogModels: ["zai/glm-4.5", "zai/glm-4.6"],
     });

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { countSessionFileMessages } from "@paperclipai/adapter-utils";
 import { buildContextSafeFileViews, evaluateFileViewFreshness } from "../services/context-safe-file-views.js";
+import { resolveFsScanBin, runFsScanJson } from "../services/fs-scan-client.js";
 import { evaluateStepMachineChecks } from "../services/workflow/step-machine-checks.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -44,7 +45,7 @@ afterEach(() => {
 afterAll(restoreEnv);
 
 describe("paperclip-fs-scan Rust parity", () => {
-  it("matches countSessionFileMessages across tricky lines and falls back cleanly on missing bin", async () => {
+  it("matches countSessionFileMessages across tricky lines", async () => {
     const dir = makeTemp();
     const file = path.join(dir, "session.jsonl");
     writeFileSync(
@@ -67,13 +68,13 @@ describe("paperclip-fs-scan Rust parity", () => {
       "utf8",
     );
 
-    delete process.env.PAPERCLIP_FS_SCAN_BIN;
+    process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
+    process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = String(Number.MAX_SAFE_INTEGER);
     const jsAll = await countSessionFileMessages(file);
     const jsStop = await countSessionFileMessages(file, { stopAfter: 2 });
     const jsMissing = await countSessionFileMessages(path.join(dir, "missing.jsonl"));
     const jsNonJsonl = await countSessionFileMessages("ses_abc123");
 
-    process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
     process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = "0";
     expect(await countSessionFileMessages(file)).toBe(jsAll);
     expect(jsAll).toBe(4);
@@ -81,12 +82,25 @@ describe("paperclip-fs-scan Rust parity", () => {
     expect(jsStop).toBe(3);
     expect(await countSessionFileMessages(path.join(dir, "missing.jsonl"))).toBe(jsMissing);
     expect(await countSessionFileMessages("ses_abc123")).toBe(jsNonJsonl);
-
-    process.env.PAPERCLIP_FS_SCAN_BIN = "/nonexistent/paperclip-fs-scan";
-    expect(await countSessionFileMessages(file)).toBe(jsAll);
+    expect(jsMissing).toBeNull();
+    expect(jsNonJsonl).toBeNull();
   });
 
-  it("matches evaluateStepMachineChecks across globs, sizes, sha256, escapes, and fallback", async () => {
+  it("auto-resolves fs-scan when unset and fails closed on invalid or missing binaries", async () => {
+    delete process.env.PAPERCLIP_FS_SCAN_BIN;
+    expect(resolveFsScanBin()).toBe(rustBin);
+
+    process.env.PAPERCLIP_FS_SCAN_BIN = "relative/not-absolute";
+    expect(() => resolveFsScanBin()).toThrow(/Invalid PAPERCLIP_FS_SCAN_BIN/);
+
+    process.env.PAPERCLIP_FS_SCAN_BIN = "/nonexistent/paperclip-fs-scan";
+    const missingBin = resolveFsScanBin();
+    if (missingBin === null) throw new Error("expected explicit fs-scan override");
+    await expect(runFsScanJson(missingBin, "file-hashes", { paths: [] }))
+      .rejects.toThrow("[fs-scan] spawn_error (file-hashes)");
+  });
+
+  it("matches evaluateStepMachineChecks across globs, sizes, sha256, escapes, and auto-resolution", async () => {
     const workspace = makeTemp();
     const assets = path.join(workspace, "assets");
     mkdirSync(path.join(assets, "nested"), { recursive: true });
@@ -115,14 +129,24 @@ describe("paperclip-fs-scan Rust parity", () => {
     const resolvePath = (token: string) => (token.includes("{$steps.") ? null : token);
 
     delete process.env.PAPERCLIP_FS_SCAN_BIN;
-    const jsRes = await evaluateStepMachineChecks({ checks, resolvePath, workspaceCwd: workspace });
+    const autoRes = await evaluateStepMachineChecks({ checks, resolvePath, workspaceCwd: workspace });
 
     process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
-    const rsRes = await evaluateStepMachineChecks({ checks, resolvePath, workspaceCwd: workspace });
-    expect(rsRes).toEqual(jsRes);
-
-    process.env.PAPERCLIP_FS_SCAN_BIN = "/nonexistent/paperclip-fs-scan";
-    expect(await evaluateStepMachineChecks({ checks, resolvePath, workspaceCwd: workspace })).toEqual(jsRes);
+    const explicitRes = await evaluateStepMachineChecks({ checks, resolvePath, workspaceCwd: workspace });
+    expect(explicitRes).toEqual(autoRes);
+    expect(autoRes.ok).toBe(false);
+    expect(autoRes.results.map((result) => result.ok)).toEqual([
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
   });
 
   it("matches buildContextSafeFileViews and evaluateFileViewFreshness across all statuses", async () => {
@@ -134,23 +158,40 @@ describe("paperclip-fs-scan Rust parity", () => {
     writeFileSync(path.join(workspace, "docs/huge.bin"), Buffer.alloc(5 * 1024 * 1024, 0x7a));
 
     const wakeText = "Check docs/current.md docs/stale.md docs/missing.md docs/huge.bin";
+    const sameHash = createHash("sha256").update("same").digest("hex");
+    const staleV1Hash = createHash("sha256").update("v1").digest("hex");
+    const expectedViews = [
+      { workspaceId: "ws-1", relativePath: "docs/current.md", source: "wake_comment", exists: true, contentHash: sameHash },
+      { workspaceId: "ws-1", relativePath: "docs/stale.md", source: "wake_comment", exists: true, contentHash: staleV1Hash },
+      { workspaceId: "ws-1", relativePath: "docs/missing.md", source: "wake_comment", exists: false, contentHash: null },
+      { workspaceId: "ws-1", relativePath: "docs/huge.bin", source: "wake_comment", exists: true, contentHash: null },
+    ];
     delete process.env.PAPERCLIP_FS_SCAN_BIN;
-    const jsViews = await buildContextSafeFileViews({ text: wakeText, workspaceCwd: workspace, workspaceId: "ws-1" });
+    const autoViews = await buildContextSafeFileViews({ text: wakeText, workspaceCwd: workspace, workspaceId: "ws-1" });
     process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
-    const rsViews = await buildContextSafeFileViews({ text: wakeText, workspaceCwd: workspace, workspaceId: "ws-1" });
-    expect(rsViews).toEqual(jsViews);
+    const explicitViews = await buildContextSafeFileViews({ text: wakeText, workspaceCwd: workspace, workspaceId: "ws-1" });
+    expect(explicitViews).toEqual(autoViews);
+    expect(explicitViews).toEqual(expectedViews);
 
     writeFileSync(path.join(workspace, "docs/stale.md"), "v2");
     const viewList = [
-      ...jsViews,
+      ...autoViews,
       { workspaceId: "ws-1", relativePath: "docs/created.md", source: "wake_comment", exists: false, contentHash: null },
       { workspaceId: "ws-1", relativePath: "../escape.md", source: "wake_comment", exists: true, contentHash: "a".repeat(64) },
     ];
     delete process.env.PAPERCLIP_FS_SCAN_BIN;
-    const jsFresh = await evaluateFileViewFreshness({ views: viewList, workspaceCwd: workspace });
+    const autoFresh = await evaluateFileViewFreshness({ views: viewList, workspaceCwd: workspace });
     process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
-    const rsFresh = await evaluateFileViewFreshness({ views: viewList, workspaceCwd: workspace });
-    expect(rsFresh).toEqual(jsFresh);
+    const explicitFresh = await evaluateFileViewFreshness({ views: viewList, workspaceCwd: workspace });
+    expect(explicitFresh).toEqual(autoFresh);
+    expect(explicitFresh.map((entry) => entry.status)).toEqual([
+      "current",
+      "stale",
+      "missing",
+      "unknown",
+      "created",
+      "invalid_path",
+    ]);
   });
 
   it("benchmarks 25 MB JSONL session message counting (JS readline vs Rust fs-scan)", async () => {
@@ -164,12 +205,12 @@ describe("paperclip-fs-scan Rust parity", () => {
     }
     writeFileSync(file, lines.join(""), "utf8");
 
-    delete process.env.PAPERCLIP_FS_SCAN_BIN;
+    process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
+    process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = String(Number.MAX_SAFE_INTEGER);
     const t0 = performance.now();
     const jsCount = await countSessionFileMessages(file);
     const jsMs = performance.now() - t0;
 
-    process.env.PAPERCLIP_FS_SCAN_BIN = rustBin;
     process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = "0";
     const t1 = performance.now();
     const rsCount = await countSessionFileMessages(file);

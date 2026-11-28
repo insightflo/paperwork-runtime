@@ -81,8 +81,20 @@ const callTs = {
     buildCanonicalRevisionDelta(p.rawDelta as Record<string, unknown>, p.closureUnitIds as string[]),
 } as const;
 type Sub = keyof typeof callTs;
-const parity = (sub: Sub, payload: unknown, exact = false) =>
-  expectParity(ts(() => callTs[sub](payload as Record<string, unknown>)), rust(sub, payload), exact);
+type ParityCase = { sub: Sub; name: string; payload: unknown; exact?: boolean; strictShapeRustValue?: unknown };
+function expectStrictShapeFailure(t: Outcome, r: Outcome, sub: Sub, rustValue: unknown): void {
+  expect(t).toEqual({ threw: true, error: `[mission-core] bad_shape (${sub})` });
+  expect(r).toEqual({ threw: false, value: rustValue });
+}
+const parity = (sub: Sub, payload: unknown, exact = false, strictShapeRustValue?: unknown) => {
+  const t = ts(() => callTs[sub](payload as Record<string, unknown>));
+  const r = rust(sub, payload);
+  if (strictShapeRustValue !== undefined) {
+    expectStrictShapeFailure(t, r, sub, strictShapeRustValue);
+    return;
+  }
+  expectParity(t, r, exact);
+};
 
 const S = "mission-revision-reuse.v1";
 const rec = (o: Record<string, unknown>) => ({ refs: { revisionReusePlan: { schemaVersion: S, sourceWorkflowRunId: "run-1", roots: ["a"], closureUnitIds: ["a"], ...o } } });
@@ -93,7 +105,7 @@ const delta = (units: unknown[], extra: Record<string, unknown> = {}) => ({
   base: { workflowDefinitionId: UUID, snapshotHash: "a".repeat(64) }, units, ...extra,
 });
 
-const cases: Array<{ sub: Sub; name: string; payload: unknown; exact?: boolean }> = [
+const cases: ParityCase[] = [
   { sub: "parse-reuse-plan-record", name: "valid record", payload: rec({ roots: ["a", "b"], closureUnitIds: ["b", "a", "c"] }) },
   { sub: "parse-reuse-plan-record", name: "root outside closure rejected", payload: rec({ roots: ["a", "x"], closureUnitIds: ["a", "b"] }) },
   { sub: "parse-reuse-plan-record", name: "missing/non-object/wrong-version/empty-field shapes all null", payload: rec({ schemaVersion: "v2" }) },
@@ -128,7 +140,7 @@ const steps = [
   step("c", { dependencies: ["b", "a"] }),
   step("qa", { conditionalDependencies: [{ stepId: "c", when: "qa_request_changes", isBackEdge: true }] }),
 ];
-const graphCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: boolean }> = [
+const graphCases: ParityCase[] = [
   { sub: "resolve-reuse-closure", name: "snapshot order with shared ancestors deduped", payload: { sourceSteps: steps, roots: ["c", "b"] } },
   { sub: "resolve-reuse-closure", name: "back-edge deps are not traversed", payload: { sourceSteps: steps, roots: ["qa"] } },
   { sub: "resolve-reuse-closure", name: "truthy non-boolean isBackEdge still skipped", payload: { sourceSteps: [step("a"), step("b", { conditionalDependencies: [{ stepId: "a", isBackEdge: "yes" }] })], roots: ["b"] } },
@@ -136,7 +148,7 @@ const graphCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: bool
   { sub: "resolve-reuse-closure", name: "missing root invalid", payload: { sourceSteps: [step("a")], roots: ["x"] } },
   { sub: "resolve-reuse-closure", name: "object root invalid with [object Object]", payload: { sourceSteps: [step("a")], roots: [{ x: 1 }] } },
   { sub: "resolve-reuse-closure", name: "forward cycle reports node id", payload: { sourceSteps: [step("a", { dependencies: ["b"] }), step("b", { dependencies: ["a"] })], roots: ["a"] } },
-  { sub: "resolve-reuse-closure", name: "numeric root matches numeric step id", payload: { sourceSteps: [step(5)], roots: [5] } },
+  { sub: "resolve-reuse-closure", name: "numeric root matches numeric step id", payload: { sourceSteps: [step(5)], roots: [5] }, strictShapeRustValue: { ok: true, closure: [5] } },
   { sub: "resolve-reuse-closure", name: "string roots iterate chars", payload: { sourceSteps: [step("a")], roots: "a" } },
   { sub: "resolve-reuse-closure", name: "non-array sourceSteps throws", payload: { sourceSteps: {}, roots: [] }, exact: true },
   { sub: "resolve-reuse-closure", name: "null step throws TypeError text", payload: { sourceSteps: [null], roots: ["a"] }, exact: true },
@@ -157,7 +169,7 @@ const graphCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: bool
   { sub: "assign-reserved-qa-step-ids", name: "non-iterable authoredUnits throws", payload: { reservedQaStepIds: [], authoredUnits: {} }, exact: true },
 ];
 
-const deltaCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: boolean }> = [
+const deltaCases: ParityCase[] = [
   { sub: "build-canonical-revision-delta", name: "closure ancestors appended; existing kept", payload: { rawDelta: delta([{ unitId: "a", operation: "modify", instructions: "x" }]), closureUnitIds: ["a", "b", "c"] } },
   { sub: "build-canonical-revision-delta", name: "undeclared unit keys stripped on success", payload: { rawDelta: delta([{ unitId: "a", operation: "add", extra: "x", instructions: "i" }]), closureUnitIds: [] } },
   { sub: "build-canonical-revision-delta", name: "strict root rejects extra key → verbatim", payload: { rawDelta: delta([{ unitId: "a", operation: "add" }], { bogus: 1 }), closureUnitIds: ["b"] } },
@@ -170,11 +182,11 @@ const deltaCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: bool
   { sub: "build-canonical-revision-delta", name: "numeric closure id appended verbatim", payload: { rawDelta: delta([{ unitId: "a", operation: "reuse", sourceStepId: "a" }]), closureUnitIds: [5, "a"] } },
   { sub: "build-canonical-revision-delta", name: "collectionScope validated", payload: { rawDelta: delta([{ unitId: "a", operation: "add", collectionScope: "forever" }]), closureUnitIds: [] } },
   { sub: "build-canonical-revision-delta", name: "non-array closureUnitIds with valid delta throws", payload: { rawDelta: delta([{ unitId: "a", operation: "add" }]), closureUnitIds: 5 }, exact: true },
-  { sub: "build-canonical-revision-delta", name: "null rawDelta passthrough", payload: { rawDelta: null, closureUnitIds: ["a"] } },
+  { sub: "build-canonical-revision-delta", name: "null rawDelta passthrough", payload: { rawDelta: null, closureUnitIds: ["a"] }, strictShapeRustValue: null },
 ];
 
 describe("revision-reuse-plan: TS vs paperclip-mission-core", () => {
   for (const c of [...cases, ...graphCases, ...deltaCases]) {
-    it(`parity ${c.sub}: ${c.name}`, () => parity(c.sub, c.payload, c.exact));
+    it(`parity ${c.sub}: ${c.name}`, () => parity(c.sub, c.payload, c.exact, c.strictShapeRustValue));
   }
 });
