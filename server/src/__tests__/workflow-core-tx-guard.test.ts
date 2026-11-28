@@ -50,7 +50,12 @@ beforeAll(async () => {
     "#!/bin/bash",
     'echo spawn >> "$WF_CORE_SPAWN_COUNT"',
     "cat >/dev/null",
-    'echo \'{"valid":true,"errors":[],"warnings":[]}\'',
+    'case "$1" in',
+    "  validate-dag) echo '{\"valid\":true,\"errors\":[],\"warnings\":[]}' ;;",
+    "  runnable-steps) echo '{\"stepIds\":[]}' ;;",
+    "  sort-steps-by-priority) echo '{\"steps\":[]}' ;;",
+    '  *) echo "unexpected $1" >&2; exit 1 ;;',
+    "esac",
     "",
   ].join("\n"), "utf8");
   await chmod(countBin, 0o755);
