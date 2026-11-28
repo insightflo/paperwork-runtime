@@ -66,7 +66,16 @@ export function parseCron(expression: string): ParsedCron {
  * @returns `null` on success, error message on failure.
  */
 export function validateCron(expression: string): string | null {
-  return validateCronViaRust(expression).error;
+  try {
+    return validateCronViaRust(expression).error;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+function throwIfInvalidCron(expression: string): void {
+  const { error } = validateCronViaRust(expression);
+  if (error !== null) throw new Error(error);
 }
 
 /**
@@ -77,9 +86,13 @@ export function validateCron(expression: string): string | null {
  * @returns The next matching `Date`, or `null` if no match found within the search window.
  */
 export function nextCronTick(cron: ParsedCron, after: Date): Date | null {
+  const expression = expressionFromParsedCron(cron);
   const afterMs = after.getTime();
-  if (!Number.isFinite(afterMs)) return null;
-  const { nextMs } = nextRunViaRust(expressionFromParsedCron(cron), afterMs);
+  if (!Number.isFinite(afterMs)) {
+    throwIfInvalidCron(expression);
+    return null;
+  }
+  const { nextMs } = nextRunViaRust(expression, afterMs);
   return nextMs === null ? null : new Date(nextMs);
 }
 
@@ -96,7 +109,10 @@ export function nextCronTickFromExpression(
   after: Date = new Date(),
 ): Date | null {
   const afterMs = after.getTime();
-  if (!Number.isFinite(afterMs)) return null;
+  if (!Number.isFinite(afterMs)) {
+    throwIfInvalidCron(expression);
+    return null;
+  }
   const { nextMs } = nextRunViaRust(expression, afterMs);
   return nextMs === null ? null : new Date(nextMs);
 }
