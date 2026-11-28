@@ -1,189 +1,149 @@
 import { describe, expect, it } from "vitest";
-import { compactToolSchema } from "../services/tool-schema-compactor.js";
-import type { ToolSchemaNode } from "../services/tool-schema-compactor.js";
+import {
+  compactToolSchemas,
+  DEFAULT_MAX_DESCRIPTION_CHARS,
+  type ToolSchemaDefinition,
+} from "../services/tool-schema-compactor.js";
 
-describe("compactToolSchema", () => {
-  it("does not mutate the input schema", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      description: "  root\n  description  ",
-      properties: {
-        name: {
-          type: "string",
-          title: "Name",
-          description: "  nested\n  description  ",
-          examples: ["alpha"],
-        },
-      },
-    };
-    const original = JSON.parse(JSON.stringify(schema)) as ToolSchemaNode;
+function makeTool(overrides: Partial<ToolSchemaDefinition> & { name: string }): ToolSchemaDefinition {
+  return {
+    parameters: { type: "object", properties: {} },
+    ...overrides,
+  };
+}
 
-    const result = compactToolSchema(schema);
+describe("compactToolSchemas allowedNames filtering", () => {
+  it("filters tools using an allowedNames array and counts dropped tools", () => {
+    const result = compactToolSchemas(
+      [makeTool({ name: "alpha" }), makeTool({ name: "beta" }), makeTool({ name: "gamma" })],
+      { allowedNames: ["alpha", "gamma"] },
+    );
 
-    expect(schema).toEqual(original);
-    expect(result.schema).not.toBe(schema);
-    expect(result.schema.properties).not.toBe(schema.properties);
+    expect(result.tools.map((tool) => tool.name)).toEqual(["alpha", "gamma"]);
+    expect(result.droppedCount).toBe(1);
   });
 
-  it("strips $comment, examples, example, and titles nested under properties", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      title: "Root tool",
-      $comment: "root comment",
-      properties: {
-        query: {
-          type: "string",
-          title: "Query",
-          $comment: "field comment",
-          example: "alpha",
-          examples: ["alpha", "beta"],
-        },
-      },
-    };
+  it("filters tools using an allowedNames Set", () => {
+    const result = compactToolSchemas(
+      [makeTool({ name: "alpha" }), makeTool({ name: "beta" }), makeTool({ name: "gamma" })],
+      { allowedNames: new Set(["beta"]) },
+    );
 
-    const result = compactToolSchema(schema);
+    expect(result.tools.map((tool) => tool.name)).toEqual(["beta"]);
+    expect(result.droppedCount).toBe(2);
+  });
 
-    expect(result.schema).toEqual({
+  it("drops every tool when allowedNames is empty", () => {
+    const result = compactToolSchemas([makeTool({ name: "alpha" })], { allowedNames: [] });
+
+    expect(result.tools).toEqual([]);
+    expect(result.droppedCount).toBe(1);
+  });
+});
+
+describe("compactToolSchemas description compaction", () => {
+  it("collapses consecutive whitespace and counts the saved characters", () => {
+    const description = "  Search\n\tissues   across\r\n  projects  ";
+    const result = compactToolSchemas([makeTool({ name: "search", description })]);
+    const compactedDescription = result.tools[0]?.description;
+
+    expect(compactedDescription).toBe("Search issues across projects");
+    expect(result.savedDescriptionChars).toBe(description.length - (compactedDescription?.length ?? 0));
+  });
+
+  it("truncates long descriptions with an ellipsis within the requested maximum", () => {
+    const description = "abcdefghijklmnopqrstuvwxyz".repeat(3);
+    const result = compactToolSchemas([makeTool({ name: "long", description })], {
+      maxDescriptionChars: 40,
+    });
+    const compactedDescription = result.tools[0]?.description;
+
+    expect(compactedDescription).toBe(`${description.slice(0, 37)}...`);
+    expect(compactedDescription).toHaveLength(40);
+    expect(compactedDescription?.endsWith("...")).toBe(true);
+    expect(result.savedDescriptionChars).toBe(description.length - 40);
+  });
+
+  it("uses the default maximum description length", () => {
+    const description = "x".repeat(DEFAULT_MAX_DESCRIPTION_CHARS + 20);
+    const result = compactToolSchemas([makeTool({ name: "long", description })]);
+    const compactedDescription = result.tools[0]?.description;
+
+    expect(compactedDescription).toHaveLength(DEFAULT_MAX_DESCRIPTION_CHARS);
+    expect(compactedDescription?.endsWith("...")).toBe(true);
+    expect(result.savedDescriptionChars).toBe(20);
+  });
+
+  it("enforces the minimum maximum description length of 24", () => {
+    const description = "x".repeat(80);
+    const result = compactToolSchemas([makeTool({ name: "long", description })], {
+      maxDescriptionChars: 8,
+    });
+    const compactedDescription = result.tools[0]?.description;
+
+    expect(compactedDescription).toHaveLength(24);
+    expect(compactedDescription?.endsWith("...")).toBe(true);
+  });
+
+  it("does not truncate descriptions already within the maximum", () => {
+    const description = "short description";
+    const result = compactToolSchemas([makeTool({ name: "short", description })], {
+      maxDescriptionChars: 40,
+    });
+
+    expect(result.tools[0]?.description).toBe(description);
+    expect(result.savedDescriptionChars).toBe(0);
+  });
+});
+
+describe("compactToolSchemas input preservation", () => {
+  it("does not mutate caller input objects and preserves schema fields", () => {
+    const parameters = {
       type: "object",
-      title: "Root tool",
       properties: {
         query: { type: "string" },
       },
+    };
+    const required = ["query"];
+    const input = makeTool({
+      name: "search",
+      description: "Find\n\nmatching records",
+      parameters,
+      required,
     });
-    expect(result.strippedKeys).toBe(5);
-  });
 
-  it("keeps examples when stripExamples is false", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          example: "alpha",
-          examples: ["alpha"],
-        },
-      },
-    };
+    const result = compactToolSchemas([input], { maxDescriptionChars: 80 });
 
-    const result = compactToolSchema(schema, { stripExamples: false });
-
-    expect(result.schema).toEqual(schema);
-    expect(result.strippedKeys).toBe(0);
-  });
-
-  it("keeps default by default and strips it when stripDefault is true", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      properties: {
-        limit: { type: "number", default: 10 },
-      },
-    };
-
-    const kept = compactToolSchema(schema);
-    const stripped = compactToolSchema(schema, { stripDefault: true });
-
-    expect(kept.schema).toEqual(schema);
-    expect(kept.strippedKeys).toBe(0);
-    expect(stripped.schema).toEqual({
-      type: "object",
-      properties: {
-        limit: { type: "number" },
-      },
+    expect(input.description).toBe("Find\n\nmatching records");
+    expect(input.parameters).toEqual(parameters);
+    expect(input.required).toEqual(["query"]);
+    expect(result.tools[0]).not.toBe(input);
+    expect(result.tools[0]).toMatchObject({
+      name: "search",
+      description: "Find matching records",
+      parameters,
+      required,
     });
-    expect(stripped.strippedKeys).toBe(1);
   });
 
-  it("collapses description whitespace and truncates with a trimmedDescriptions count", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      properties: {
-        one: {
-          type: "string",
-          description: "  alpha   beta\n gamma   delta  ",
-        },
-        two: {
-          type: "string",
-          description: "  short   text  ",
-        },
-      },
-    };
+  it("returns empty and no-description tools without inventing descriptions", () => {
+    const result = compactToolSchemas([
+      makeTool({ name: "empty", description: "" }),
+      { name: "missing" },
+    ]);
 
-    const result = compactToolSchema(schema, { maxDescriptionChars: 10 });
+    expect(result.tools).toHaveLength(2);
+    expect(result.tools[0]?.description).toBe("");
+    expect("description" in (result.tools[1] ?? {})).toBe(false);
+    expect(result.droppedCount).toBe(0);
+    expect(result.savedDescriptionChars).toBe(0);
+  });
 
-    expect(result.schema).toEqual({
-      type: "object",
-      properties: {
-        one: { type: "string", description: "alpha b..." },
-        two: { type: "string", description: "short text" },
-      },
+  it("handles an empty tool list", () => {
+    expect(compactToolSchemas([])).toEqual({
+      tools: [],
+      droppedCount: 0,
+      savedDescriptionChars: 0,
     });
-    expect(result.trimmedDescriptions).toBe(1);
-  });
-
-  it("recurses through nested properties and anyOf arrays", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      properties: {
-        choice: {
-          $comment: "choice comment",
-          anyOf: [
-            {
-              type: "string",
-              description: "  first   option  ",
-              example: "alpha",
-            },
-            {
-              type: "number",
-              description: "second",
-              examples: [1],
-              default: 1,
-            },
-          ],
-        },
-      },
-    };
-
-    const result = compactToolSchema(schema, { stripDefault: true });
-
-    expect(result.schema).toEqual({
-      type: "object",
-      properties: {
-        choice: {
-          anyOf: [
-            { type: "string", description: "first option" },
-            { type: "number", description: "second" },
-          ],
-        },
-      },
-    });
-    expect(result.strippedKeys).toBe(4);
-  });
-
-  it("reports accurate original, compacted, and saved character counts", () => {
-    const schema: ToolSchemaNode = {
-      type: "object",
-      description: "  compact   me  ",
-      properties: {
-        field: {
-          type: "string",
-          $comment: "remove me",
-          example: "value",
-        },
-      },
-    };
-
-    const result = compactToolSchema(schema);
-    const expectedOriginalChars = JSON.stringify(schema).length;
-    const expectedCompactedChars = JSON.stringify(result.schema).length;
-
-    expect(result.originalChars).toBe(expectedOriginalChars);
-    expect(result.compactedChars).toBe(expectedCompactedChars);
-    expect(result.savedChars).toBe(expectedOriginalChars - expectedCompactedChars);
-    expect(result.savedChars).toBeGreaterThan(0);
-  });
-
-  it("rejects maxDescriptionChars values that are not greater than 3", () => {
-    expect(() => compactToolSchema({}, { maxDescriptionChars: 3 })).toThrow(RangeError);
-    expect(() => compactToolSchema({}, { maxDescriptionChars: Number.NaN })).toThrow(RangeError);
   });
 });

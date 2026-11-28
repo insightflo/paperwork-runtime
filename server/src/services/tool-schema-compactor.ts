@@ -1,139 +1,77 @@
-export type ToolSchemaNode = Record<string, unknown>;
+export const DEFAULT_MAX_DESCRIPTION_CHARS = 160;
 
-export interface CompactSchemaOptions {
+const MIN_MAX_DESCRIPTION_CHARS = 24;
+const TRUNCATION_SUFFIX = "...";
+
+export interface ToolSchemaDefinition {
+  name: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+  required?: string[];
+}
+
+export interface CompactedToolSchemaResult {
+  tools: ToolSchemaDefinition[];
+  droppedCount: number;
+  savedDescriptionChars: number;
+}
+
+interface CompactToolSchemasOptions {
+  allowedNames?: ReadonlySet<string> | string[];
   maxDescriptionChars?: number;
-  stripExamples?: boolean;
-  stripDefault?: boolean;
 }
 
-export interface CompactSchemaResult {
-  schema: ToolSchemaNode;
-  originalChars: number;
-  compactedChars: number;
-  savedChars: number;
-  trimmedDescriptions: number;
-  strippedKeys: number;
+function normalizeMaxDescriptionChars(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return DEFAULT_MAX_DESCRIPTION_CHARS;
+  return Math.max(MIN_MAX_DESCRIPTION_CHARS, Math.floor(value));
 }
 
-interface NormalizedCompactSchemaOptions {
-  maxDescriptionChars: number;
-  stripExamples: boolean;
-  stripDefault: boolean;
+function collapseWhitespace(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
 }
 
-interface CompactCounters {
-  trimmedDescriptions: number;
-  strippedKeys: number;
+function truncateDescription(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const prefixLength = Math.max(0, maxChars - TRUNCATION_SUFFIX.length);
+  return `${value.slice(0, prefixLength).trimEnd()}${TRUNCATION_SUFFIX}`;
 }
 
-const DEFAULT_MAX_DESCRIPTION_CHARS = 120;
-
-function isPlainObject(value: unknown): value is ToolSchemaNode {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+function toAllowedNameSet(allowedNames: ReadonlySet<string> | string[]): Set<string> {
+  if (Array.isArray(allowedNames)) return new Set(allowedNames);
+  const names = new Set<string>();
+  allowedNames.forEach((name) => names.add(name));
+  return names;
 }
 
-function compactDescription(
-  value: string,
-  maxDescriptionChars: number,
-): { value: string; trimmed: boolean } {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  if (normalized.length <= maxDescriptionChars) {
-    return { value: normalized, trimmed: false };
+export function compactToolSchemas(
+  tools: ToolSchemaDefinition[],
+  opts: CompactToolSchemasOptions = {},
+): CompactedToolSchemaResult {
+  const allowedNames = opts.allowedNames === undefined ? null : toAllowedNameSet(opts.allowedNames);
+  const maxDescriptionChars = normalizeMaxDescriptionChars(opts.maxDescriptionChars);
+  const compactedTools: ToolSchemaDefinition[] = [];
+  let droppedCount = 0;
+  let savedDescriptionChars = 0;
+
+  for (const tool of tools) {
+    if (allowedNames && !allowedNames.has(tool.name)) {
+      droppedCount += 1;
+      continue;
+    }
+
+    const compactedTool: ToolSchemaDefinition = { ...tool };
+    if (typeof tool.description === "string") {
+      const normalizedDescription = collapseWhitespace(tool.description);
+      const compactedDescription = truncateDescription(normalizedDescription, maxDescriptionChars);
+      compactedTool.description = compactedDescription;
+      savedDescriptionChars += Math.max(0, tool.description.length - compactedDescription.length);
+    }
+    compactedTools.push(compactedTool);
   }
-  return {
-    value: `${normalized.slice(0, maxDescriptionChars - 3)}...`,
-    trimmed: true,
-  };
-}
-
-function compactValue(
-  value: unknown,
-  options: NormalizedCompactSchemaOptions,
-  counters: CompactCounters,
-  insideProperties: boolean,
-): unknown {
-  if (Array.isArray(value)) {
-    return value.map((entry) => compactValue(entry, options, counters, insideProperties));
-  }
-  if (!isPlainObject(value)) return value;
-  return compactObject(value, options, counters, insideProperties);
-}
-
-function compactObject(
-  node: ToolSchemaNode,
-  options: NormalizedCompactSchemaOptions,
-  counters: CompactCounters,
-  insideProperties: boolean,
-): ToolSchemaNode {
-  const compacted: ToolSchemaNode = {};
-
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "$comment") {
-      counters.strippedKeys += 1;
-      continue;
-    }
-    if (insideProperties && key === "title") {
-      counters.strippedKeys += 1;
-      continue;
-    }
-    if (options.stripExamples && (key === "examples" || key === "example")) {
-      counters.strippedKeys += 1;
-      continue;
-    }
-    if (options.stripDefault && key === "default") {
-      counters.strippedKeys += 1;
-      continue;
-    }
-
-    if (key === "description" && typeof value === "string") {
-      const description = compactDescription(value, options.maxDescriptionChars);
-      compacted[key] = description.value;
-      if (description.trimmed) counters.trimmedDescriptions += 1;
-      continue;
-    }
-
-    if (key === "properties" && isPlainObject(value)) {
-      const properties: ToolSchemaNode = {};
-      for (const [propertyName, propertyValue] of Object.entries(value)) {
-        properties[propertyName] = compactValue(propertyValue, options, counters, true);
-      }
-      compacted[key] = properties;
-      continue;
-    }
-
-    compacted[key] = compactValue(value, options, counters, insideProperties);
-  }
-
-  return compacted;
-}
-
-export function compactToolSchema(
-  schema: ToolSchemaNode,
-  options: CompactSchemaOptions = {},
-): CompactSchemaResult {
-  const maxDescriptionChars = options.maxDescriptionChars ?? DEFAULT_MAX_DESCRIPTION_CHARS;
-  if (!(maxDescriptionChars > 3)) {
-    throw new RangeError("maxDescriptionChars must be greater than 3");
-  }
-
-  const normalizedOptions: NormalizedCompactSchemaOptions = {
-    maxDescriptionChars,
-    stripExamples: options.stripExamples !== false,
-    stripDefault: options.stripDefault === true,
-  };
-  const counters: CompactCounters = { trimmedDescriptions: 0, strippedKeys: 0 };
-  const originalChars = JSON.stringify(schema).length;
-  const compacted = compactObject(schema, normalizedOptions, counters, false);
-  const compactedChars = JSON.stringify(compacted).length;
 
   return {
-    schema: compacted,
-    originalChars,
-    compactedChars,
-    savedChars: Math.max(0, originalChars - compactedChars),
-    trimmedDescriptions: counters.trimmedDescriptions,
-    strippedKeys: counters.strippedKeys,
+    tools: compactedTools,
+    droppedCount,
+    savedDescriptionChars,
   };
 }
