@@ -132,37 +132,27 @@ describe("mission-core s9 wiring", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("non-JSON stdout falls back to TS with a contract warning", () => {
-    const expected = tsReferences();
+  it("non-JSON stdout fails closed for strict Rust SSOT entries", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", garbageBin);
-    expect(formatOperatorDecisionSummary(CARD_INPUT)).toEqual(expected.card);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("bad_json"));
+    expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/bad_json/);
+    expect(() => readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toThrow(/bad_json/);
   });
 
-  it("non-zero exit falls back to TS without throwing", () => {
-    const expected = tsReferences();
+  it("non-zero exit fails closed for strict Rust SSOT entries", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", failingBin);
-    expect(formatOperatorDecisionSummary(CARD_INPUT)).toEqual(expected.card);
-    expect(readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toEqual(expected.declared);
-    expect(reviewPlanAgainstIntent(QA_INPUT)).toEqual(expected.qa);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("exit_1"));
+    expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/exit_1/);
+    expect(() => readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toThrow(/exit_1/);
   });
 
-  it("missing binary path falls back to TS via the spawn-error arm", () => {
-    const expected = tsReferences();
+  it("missing binary path fails closed via the spawn-error arm", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", path.join(dir, "does-not-exist"));
-    expect(formatOperatorDecisionSummary(CARD_INPUT)).toEqual(expected.card);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("spawn_error"));
+    expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/spawn_error/);
   });
 
-  it("relative env path keeps the gate closed silently", () => {
-    const expected = tsReferences();
+  it("relative env path fails closed with invalid binary error", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", "relative/bin");
-    expect(formatOperatorDecisionSummary(CARD_INPUT)).toEqual(expected.card);
-    expect(readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toEqual(expected.declared);
-    expect(warn).not.toHaveBeenCalled();
+    expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);
+    expect(() => readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);
   });
 
   it("active critiqueHook bypasses Rust and runs the TS path directly", async () => {
@@ -178,12 +168,9 @@ describe("mission-core s9 wiring", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("lone surrogate input rides the Rust parse rejection into the TS fallback", () => {
+  it("lone surrogate input fails closed on Rust serde rejection", () => {
     const input: CardInput = { ...CARD_INPUT, reason: "배포 파이프라인이 \uD800 손상으로 중단됨" };
-    const expected = formatOperatorDecisionSummary(input); // 게이트 OFF — TS 기준값
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", rustBin); // serde 가 lone surrogate 입력을 거부(exit 1)
-    expect(() => formatOperatorDecisionSummary(input)).not.toThrow();
-    expect(formatOperatorDecisionSummary(input)).toEqual(expected);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("exit_1"));
+    expect(() => formatOperatorDecisionSummary(input)).toThrow(/exit_1|surrogate|hex escape/i);
   });
 });
