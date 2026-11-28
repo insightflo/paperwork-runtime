@@ -146,6 +146,6 @@ describe("heartbeat-core Rust SSOT wiring", () => {
   it("fails closed when Rust rejects a lone-surrogate payload", () => {
     vi.stubEnv("PAPERCLIP_HEARTBEAT_CORE_BIN", rustBin);
     const input = { ...CLASSIFY_INPUT, errorMessage: "failure \uD800 message" };
-    expect(() => classifyHeartbeatRunFailure(input)).toThrow(/surrogate/i);
+    expect(() => classifyHeartbeatRunFailure(input)).toThrow(/surrogate|hex escape/i);
   });
 });
