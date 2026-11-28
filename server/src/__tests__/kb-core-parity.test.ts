@@ -101,36 +101,38 @@ describe.runIf(hasRustBin)("kb-core Rust binary parity", () => {
   });
 });
 
-describe("kb-core TS fallback & heartbeat TOC attachment", () => {
-  it("falls back cleanly to TS when Rust binary path is absent", async () => {
+describe("kb-core Rust SSOT fail-closed & heartbeat TOC attachment", () => {
+  it("fails closed without TS fallback when PAPERCLIP_KB_CORE_BIN points to a missing binary", async () => {
     process.env.PAPERCLIP_KB_CORE_BIN = "/nonexistent/paperclip-kb-core";
-    expect(resolveKbCoreBin()).toBeNull();
+    expect(resolveKbCoreBin()).toBe("/nonexistent/paperclip-kb-core");
 
-    const scored = await scoreNodesViaRust({
-      schemaVersion: 1,
-      query: "worktrees",
-      limit: 5,
-      nodes: [{ id: "1", slug: "worktrees", title: "Worktrees Policy", summary: "Git worktrees", content: "Use worktrees" }],
-    });
-    expect(scored.hits[0]?.id).toBe("1");
+    await expect(
+      scoreNodesViaRust({
+        schemaVersion: 1,
+        query: "worktrees",
+        limit: 5,
+        nodes: [{ id: "1", slug: "worktrees", title: "Worktrees Policy", summary: "Git worktrees", content: "Use worktrees" }],
+      }),
+    ).rejects.toThrow();
 
-    const linted = await lintNodesViaRust({
-      schemaVersion: 1,
-      nowEpochMs: 1_763_856_000_000,
-      staleDays: 90,
-      nodes: [{ id: "u1", kbId: "k1", parentId: null, title: "Old", status: "active", certified: false, linkedNodeIds: [], updatedAtEpochMs: 1_000 }],
-    });
-    expect(linted.staleRetireCandidateIds).toEqual(["u1"]);
+    await expect(
+      lintNodesViaRust({
+        schemaVersion: 1,
+        nowEpochMs: 1_763_856_000_000,
+        staleDays: 90,
+        nodes: [{ id: "u1", kbId: "k1", parentId: null, title: "Old", status: "active", certified: false, linkedNodeIds: [], updatedAtEpochMs: 1_000 }],
+      }),
+    ).rejects.toThrow();
 
-    const compiled = await compileMissionViaRust({
-      schemaVersion: 1,
-      missionId: "22222222-2222-4222-8222-222222222222",
-      missionTitle: "Fallback Compile Test",
-      completedAt: "2026-11-23T00:00:00.000Z",
-      highlights: ["Verified TS fallback"],
-    });
-    expect(compiled.slug).toBe("fallback-compile-test");
-    expect(compiled.sourceRefs[0]?.type).toBe("mission");
+    await expect(
+      compileMissionViaRust({
+        schemaVersion: 1,
+        missionId: "22222222-2222-4222-8222-222222222222",
+        missionTitle: "Fallback Compile Test",
+        completedAt: "2026-11-23T00:00:00.000Z",
+        highlights: ["Verified fail-closed"],
+      }),
+    ).rejects.toThrow();
   });
 
   it("attaches paperclipAgentKbToc when workflowStepKnowledgeContext is null and fails open on error", async () => {
