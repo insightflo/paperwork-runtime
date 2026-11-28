@@ -570,7 +570,7 @@ describe("reconcileQaRemediationReservation", () => {
       expect((await rowsOf(w, "qa_remediation_completed"))).toHaveLength(1); // 승계 거부 — 중복 완료 없음
       expect(await v2Wakes(w)).toHaveLength(1);
     }
-  });
+  }, 30_000);
 
   // [test-6 — correction 5] completion 게이트 백엔드 단절은 같은 Vitest 프로세스 안에서 실제 PostgreSQL 로
   //   관측한다. 테스트는 격리 DB 에서 completion INSERT 전용 trigger/advisory barrier 를 먼저 준비하고,

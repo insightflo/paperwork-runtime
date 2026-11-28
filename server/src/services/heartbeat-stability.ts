@@ -5,21 +5,22 @@
 //     08-16 초기값 5MB는 GAZ 피크(≤2.6MB) 기준 오측정 — RES analyze 4연속 오탐으로 상향.
 //   - adapter_failed 19건 평균 107초 → 일시 오류 1회 자동 재시도의 transients 판정 상한 300초.
 //   - 900s 실행 부실 리퍼가 15분+ 검수 run을 죽임(08-11 사례) → QA/검수 step 기본 1800초.
-
-import { isQaLikeStep } from "./workflow-step-role.js";
+//
+// Rust SSOT adapter — implementation lives exclusively in crates/heartbeat-core.
+// Original TS implementation archived at tag: archive/ts-engines-pre-rust-removal-20261129.
 import {
   runawayAdvisorySoftBytesViaRust,
   stabilityEnvViaRust,
   stepAwareActiveExecutionTimeoutMsViaRust,
   stepTimeoutSignalsViaRust,
 } from "./heartbeat-core-client-s2a.js";
+import { hasRunProgressEvidenceViaRust } from "./heartbeat-core-client-s2b.js";
 
 export const DEFAULT_QA_STEP_ACTIVE_EXECUTION_TIMEOUT_MS = 30 * 60 * 1000;
 export const DEFAULT_RUNAWAY_LOG_LIMIT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_ADAPTER_FAILED_TRANSIENT_RETRY_MAX_SEC = 300;
 /** [runaway advisory] 소프트 경고 임계 = 하드 상한의 이 비율(실행 중 감사 이벤트). */
 export const DEFAULT_RUNAWAY_ADVISORY_SOFT_RATIO = 0.6;
-const MIN_RUNAWAY_ADVISORY_SOFT_BYTES = 1024 * 1024;
 
 // [no-progress ladder] 성공했지만 아무 변화 없는 run 연쇄의 회복 사다리 임계값.
 //   N(어드바이저+다음 실행 지시 주입) → K(정직한 auto-block). 창은 런어웨이 주입 창과 정렬(6h).
@@ -30,19 +31,9 @@ export const DEFAULT_NO_PROGRESS_WINDOW_MS = 6 * 60 * 60 * 1000;
 /** 무진행 연쇄 산정 시 한 번에 스캔하는 최대 run 수(쿼리 상한). */
 export const NO_PROGRESS_RUN_SCAN_LIMIT = 20;
 
-function readPositiveIntEnv(value: string | undefined): number | null {
-  const parsed = Number(value ?? "");
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
-}
-
 /** QA/검수 step의 실행 부실 타임아웃(기본 1800초). 0으로 설정하면 비활성화. */
 export function resolveQaStepActiveExecutionTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.qaStepActiveExecutionTimeoutMs;
-  const raw = (env.PAPERCLIP_QA_STEP_ACTIVE_EXECUTION_TIMEOUT_MS ?? "").trim();
-  if (raw === "0") return 0;
-  const parsed = readPositiveIntEnv(raw);
-  return parsed === null ? DEFAULT_QA_STEP_ACTIVE_EXECUTION_TIMEOUT_MS : parsed * 1000;
+  return stabilityEnvViaRust({ env }).qaStepActiveExecutionTimeoutMs;
 }
 
 /** run 로그 폭주 상한 바이트. agent adapterConfig.runawayLogLimitBytes > env > 기본 5MB. 0=비활성화. */
@@ -50,56 +41,27 @@ export function resolveRunawayLogLimitBytes(
   adapterConfig: Record<string, unknown> | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): number {
-  const viaRust = stabilityEnvViaRust({ env, adapterConfig });
-  if (viaRust !== null) return viaRust.runawayLogLimitBytes;
-  const configured = adapterConfig?.runawayLogLimitBytes;
-  if (typeof configured === "number" && Number.isFinite(configured)) {
-    return Math.max(0, Math.floor(configured));
-  }
-  const raw = (env.PAPERCLIP_RUNAWAY_LOG_LIMIT_BYTES ?? "").trim();
-  if (raw === "0") return 0;
-  const parsed = readPositiveIntEnv(raw);
-  return parsed === null ? DEFAULT_RUNAWAY_LOG_LIMIT_BYTES : parsed;
+  return stabilityEnvViaRust({ env, adapterConfig }).runawayLogLimitBytes;
 }
 
 /** adapter_failed를 일시 오류로 보고 1회 재시도하는 최대 실행 시간(초). 0=비활성화. */
 export function resolveAdapterFailedTransientRetryMaxSec(env: NodeJS.ProcessEnv = process.env): number {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.adapterFailedTransientRetryMaxSec;
-  const raw = (env.PAPERCLIP_ADAPTER_FAILED_TRANSIENT_RETRY_MAX_SEC ?? "").trim();
-  if (raw === "0") return 0;
-  const parsed = readPositiveIntEnv(raw);
-  return parsed === null ? DEFAULT_ADAPTER_FAILED_TRANSIENT_RETRY_MAX_SEC : parsed;
+  return stabilityEnvViaRust({ env }).adapterFailedTransientRetryMaxSec;
 }
 
 /** [no-progress ladder] 어드바이저+지시 주입 임계(N회). 0=비활성화. */
 export function resolveNoProgressAdvisoryThreshold(env: NodeJS.ProcessEnv = process.env): number {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.noProgressAdvisoryThreshold;
-  const raw = (env.PAPERCLIP_NO_PROGRESS_ADVISORY_THRESHOLD ?? "").trim();
-  if (raw === "0") return 0;
-  const parsed = readPositiveIntEnv(raw);
-  return parsed === null ? DEFAULT_NO_PROGRESS_ADVISORY_THRESHOLD : parsed;
+  return stabilityEnvViaRust({ env }).noProgressAdvisoryThreshold;
 }
 
 /** [no-progress ladder] auto-block 임계(K회). 0=차단 없이 어드바이저만. */
 export function resolveNoProgressAutoBlockThreshold(env: NodeJS.ProcessEnv = process.env): number {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.noProgressAutoBlockThreshold;
-  const raw = (env.PAPERCLIP_NO_PROGRESS_AUTO_BLOCK_THRESHOLD ?? "").trim();
-  if (raw === "0") return 0;
-  const parsed = readPositiveIntEnv(raw);
-  return parsed === null ? DEFAULT_NO_PROGRESS_AUTO_BLOCK_THRESHOLD : parsed;
+  return stabilityEnvViaRust({ env }).noProgressAutoBlockThreshold;
 }
 
 /** [no-progress ladder] 연쇄 산정 창(밀리초, env는 초). 0=사다리 전체 비활성화. */
 export function resolveNoProgressWindowMs(env: NodeJS.ProcessEnv = process.env): number {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.noProgressWindowMs;
-  const raw = (env.PAPERCLIP_NO_PROGRESS_WINDOW_SEC ?? "").trim();
-  if (raw === "0") return 0;
-  const parsed = readPositiveIntEnv(raw);
-  return parsed === null ? DEFAULT_NO_PROGRESS_WINDOW_MS : parsed * 1000;
+  return stabilityEnvViaRust({ env }).noProgressWindowMs;
 }
 
 /**
@@ -115,12 +77,7 @@ export function hasRunProgressEvidence(input: {
   transitionRunIds: ReadonlySet<string>;
   agentCommentTimestamps: readonly Date[];
 }): boolean {
-  const { run } = input;
-  if (input.workProductRunIds.has(run.id)) return true;
-  if (input.transitionRunIds.has(run.id)) return true;
-  const windowStart = run.startedAt ?? run.createdAt;
-  const windowEnd = run.finishedAt ?? windowStart;
-  return input.agentCommentTimestamps.some((ts) => ts >= windowStart && ts <= windowEnd);
+  return hasRunProgressEvidenceViaRust(input);
 }
 
 /**
@@ -129,11 +86,7 @@ export function hasRunProgressEvidence(input: {
  *   다음 실행 웨이크에는 회복 지시(paperclipRunawayRecoveryBrief)가 붙는다.
  */
 export function resolveRunawayAdvisorySoftBytes(runawayLogLimitBytes: number): number {
-  const viaRust = runawayAdvisorySoftBytesViaRust(runawayLogLimitBytes);
-  if (viaRust !== null) return viaRust;
-  if (!(runawayLogLimitBytes > 0)) return 0;
-  const soft = Math.floor(runawayLogLimitBytes * DEFAULT_RUNAWAY_ADVISORY_SOFT_RATIO);
-  return Math.min(Math.max(MIN_RUNAWAY_ADVISORY_SOFT_BYTES, soft), runawayLogLimitBytes);
+  return runawayAdvisorySoftBytesViaRust(runawayLogLimitBytes);
 }
 
 export type StepTimeoutContract = {
@@ -152,22 +105,7 @@ export function resolveStepAwareActiveExecutionTimeoutMs(input: {
   contract: StepTimeoutContract;
   qaStepActiveExecutionTimeoutMs: number;
 }): number {
-  const viaRust = stepAwareActiveExecutionTimeoutMsViaRust(input);
-  if (viaRust !== null) return viaRust.value as number;
-  const { baseMs, contract } = input;
-  if (baseMs <= 0) return 0;
-  if (!contract) return baseMs;
-  const stepTimeoutSeconds =
-    typeof contract.stepTimeoutSeconds === "number" && Number.isFinite(contract.stepTimeoutSeconds)
-      ? Math.floor(contract.stepTimeoutSeconds)
-      : 0;
-  if (stepTimeoutSeconds > 0) {
-    return Math.max(baseMs, stepTimeoutSeconds * 1000);
-  }
-  if (contract.isQaStep === true && input.qaStepActiveExecutionTimeoutMs > 0) {
-    return Math.max(baseMs, input.qaStepActiveExecutionTimeoutMs);
-  }
-  return baseMs;
+  return stepAwareActiveExecutionTimeoutMsViaRust(input) as number;
 }
 
 /** workflow step 정규화 결과에서 step 등급 신호를 뽑는 헬퍼 (contract 조립용). */
@@ -179,16 +117,7 @@ export function stepTimeoutSignalsFromStep(step: {
   qaType?: unknown;
   timeoutSeconds?: unknown;
 }): { stepTimeoutSeconds: number; isQaStep: boolean } {
-  const viaRust = stepTimeoutSignalsViaRust(step);
-  if (viaRust !== null) return viaRust;
-  const timeoutSeconds =
-    typeof step.timeoutSeconds === "number" && Number.isFinite(step.timeoutSeconds)
-      ? Math.max(0, Math.floor(step.timeoutSeconds))
-      : 0;
-  return {
-    stepTimeoutSeconds: timeoutSeconds,
-    isQaStep: isQaLikeStep(step),
-  };
+  return stepTimeoutSignalsViaRust(step);
 }
 
 // [provider 403 ladder] 일시적 provider 403(auth/forbidden·quota) 실패가 기존 자동 재시작 계기
@@ -200,33 +129,12 @@ export const DEFAULT_PROVIDER_403_LADDER_REASON_CODES = [
   "PROVIDER_QUOTA_OR_AUTH_403",
 ];
 
-function readPositiveIntCsv(raw: string): number[] {
-  return raw
-    .split(",")
-    .map((token) => Number.parseInt(token.trim(), 10))
-    .filter((value) => Number.isInteger(value) && value > 0);
-}
-
 /** provider 403 사다리 간격(분). unset=기본 5/15/30, ""/0/off/garbage=비활성화, CSV=커스텀. */
 export function resolveProvider403RetryDelaysMin(env: NodeJS.ProcessEnv = process.env): number[] {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.provider403RetryDelaysMin;
-  const raw = env.PAPERCLIP_PROVIDER_403_RETRY_DELAYS_MIN;
-  if (raw === undefined || raw === null) return [...DEFAULT_PROVIDER_403_RETRY_DELAYS_MIN];
-  const trimmed = raw.trim();
-  if (trimmed === "" || trimmed === "0" || ["off", "none"].includes(trimmed.toLowerCase())) return [];
-  const parsed = readPositiveIntCsv(trimmed);
-  return parsed.length > 0 ? parsed : [];
+  return stabilityEnvViaRust({ env }).provider403RetryDelaysMin;
 }
 
 /** 사다리 진입 reasonCode 집합. unset=기본 403 2종, ""/0/off/none=비활성화, CSV=교체. */
 export function resolveProvider403LadderReasonCodes(env: NodeJS.ProcessEnv = process.env): string[] {
-  const viaRust = stabilityEnvViaRust({ env });
-  if (viaRust !== null) return viaRust.provider403ReasonCodes;
-  const raw = env.PAPERCLIP_PROVIDER_403_RETRY_REASON_CODES;
-  if (raw === undefined || raw === null) return [...DEFAULT_PROVIDER_403_LADDER_REASON_CODES];
-  const trimmed = raw.trim();
-  if (trimmed === "" || trimmed === "0" || ["off", "none"].includes(trimmed.toLowerCase())) return [];
-  const parsed = trimmed.split(",").map((token) => token.trim().toUpperCase()).filter((token) => token.length > 0);
-  return Array.from(new Set(parsed));
+  return stabilityEnvViaRust({ env }).provider403ReasonCodes;
 }
