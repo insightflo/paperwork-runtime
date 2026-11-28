@@ -21,10 +21,6 @@ import { resolveAgentKbTocBriefing } from "../heartbeat-workflow-knowledge-conte
 const DEFAULT_KB_NAME = "Company Knowledge Base";
 const MAX_LINT_NODES = 1000;
 
-function normalizeKbSlug(raw: string): string {
-  return raw.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-}
-
 /** 회사 기본 온톨로지 KB를 보장하고 활성 에이전트 전원에게 읽기 권한(agent_kb_grants)을 멱등 부여한다. */
 export async function ensureDefaultCompanyKb(
   db: Db,
@@ -158,15 +154,14 @@ export async function compileCompletedMissionToKb(
     })),
   });
 
-  // 공인(certified=true) 노드는 자동 컴파일로 덮어쓰지 않는다(upsertKbNode와 동일한 정규화 슬러그로 조회).
-  const normalizedSlug = normalizeKbSlug(compiled.slug);
+  // 공인(certified=true) 노드는 자동 컴파일로 덮어쓰지 않는다(Rust가 반환한 canonical slug로 조회).
   const [existingSlug] = await db
     .select()
     .from(knowledgeNodes)
     .where(and(
       eq(knowledgeNodes.companyId, input.companyId),
       eq(knowledgeNodes.kbId, targetKb.id),
-      eq(knowledgeNodes.slug, normalizedSlug),
+      eq(knowledgeNodes.slug, compiled.slug),
     ))
     .limit(1);
   if (existingSlug?.certified) {

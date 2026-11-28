@@ -161,22 +161,26 @@ jobs:
       - { uses: actions/upload-artifact@v4, with: { name: "vitest-shard-manifest-${{ matrix.shard }}", path: "${{ runner.temp }}/shard-${{ matrix.shard }}.json", overwrite: true, retention-days: 1, if-no-files-found: error } }
   # 중량 통합 5종 전용 직렬 잡 — verify-tests 접두사 유지로 병합 가드가 자동 감시한다.
   verify-tests-serial:
-    needs: [policy]
+    needs: [policy, rust-build]
     if: needs.policy.outputs.full == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - { uses: actions/checkout@v4, with: { ref: "${{ github.sha }}" } }
       - uses: ./.github/actions/ci-install
+      - { uses: actions/download-artifact@v4, with: { name: "rust-workspace-bins", path: crates/ } }
+      - { name: Restore staged Rust binaries, run: 'chmod +x crates/*/target/release/* && [ -n "$(find crates -type f -path "*/target/release/*" -print -quit)" ]' }
       - { name: Run heavy integration tests serially, run: 'pnpm test:run --no-file-parallelism server/src/__tests__/heartbeat-c5-public-activation.test.ts server/src/__tests__/qa-remediation-admission-root.test.ts server/src/__tests__/mission-owner-authority-flow.integration.test.ts server/src/__tests__/mission-owner-delegate-fix.integration.test.ts server/src/__tests__/plugin-runtime-drain.test.ts' }
   e2e:
-    needs: [policy]
+    needs: [policy, rust-build]
     if: needs.policy.outputs.full == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full')))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - { uses: actions/checkout@v4, with: { ref: "${{ github.sha }}" } }
       - uses: ./.github/actions/ci-install
+      - { uses: actions/download-artifact@v4, with: { name: "rust-workspace-bins", path: crates/ } }
+      - { name: Restore staged Rust binaries, run: 'chmod +x crates/*/target/release/* && [ -n "$(find crates -type f -path "*/target/release/*" -print -quit)" ]' }
       - name: Build
         run: pnpm build
       - { uses: actions/cache@v4, id: pw-cache, with: { path: "~/.cache/ms-playwright", key: "${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}" } }
