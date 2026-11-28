@@ -4,8 +4,8 @@ import { runWorkflowCoreSubcommand, WorkflowCoreContractError } from "./workflow
  * [목적] Rust paperclip-workflow-core 의 하네스 원시 요소(Stage S22-1 harness_gate)를 부르는 씬 Node
  *   클라이언트. 서브커맨드 4종: evaluate-dispatch-route(확률 게이트 라우팅) · advisor-required-gate /
  *   advisor-checkpoint(자문 3관문 트리거·체크포인트 계약 검증) · apply-step-attribution(검증 결과 →
- *   EWMA 사전 역귀속). 바이너리 해석(PAPERCLIP_WORKFLOW_CORE_BIN 절대경로)·게이트(WORKFLOW_CORE_RUST=0)·
- *   tx 스폰 금지·타임아웃·출력 상한은 workflow-core-client.ts 계약을 그대로 재사용한다.
+ *   EWMA 사전 역귀속). 바이너리 해석(PAPERCLIP_WORKFLOW_CORE_BIN 또는 workspace release/debug 후보)·
+ *   타임아웃·출력 상한은 workflow-core-client.ts 의 strict SSOT 계약을 그대로 재사용한다.
  * [주의] Node fallback 이 없다 — 이 원시 요소에는 TS 등가 구현이 없다. bin 부재·스폰 실패·비정상 종료·
  *   비JSON·shape 불일치는 전부 reject 다(fail-closed). 어떤 경로도 기본값이나 관대한 해석으로
  *   "진행 허용"을 만들지 않는다. advisor-checkpoint 는 Rust 의 valid/allowsProgress 플래그만 믿지
