@@ -1,7 +1,9 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +17,8 @@ import {
   PROVIDER_AUTH_IDS,
   resolveProviderAuthBin,
 } from "../services/provider-auth-core-client.js";
+
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
 vi.mock("../services/index.js", () => ({
   instanceSettingsService: () => ({
@@ -61,28 +65,46 @@ function createApp(actor: any) {
 }
 
 beforeAll(async () => {
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
+    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/provider-auth-core/Cargo.toml")],
+    { stdio: "inherit" });
   dir = await mkdtemp(path.join(tmpdir(), "pac-client-"));
-  stub = path.join(dir, "stub");
+  stub = path.join(dir, "stub.cjs");
   await writeFile(stub, STUB, "utf8");
   await chmod(stub, 0o755);
   nonexec = path.join(dir, "nonexec");
   await writeFile(nonexec, "#!/bin/true\n", "utf8");
   await chmod(nonexec, 0o644);
-});
+}, 240_000);
 afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 beforeEach(() => {
-  vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_BIN", stub);
+  vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", stub);
   vi.stubEnv("STUB_MODE", "ok");
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("provider-auth-core client", () => {
+  it("auto-resolves the workspace Rust binary when PAPERCLIP_PROVIDER_AUTH_CORE_BIN is unset", async () => {
+    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", undefined);
+    const statuses = await probeAllProviders();
+    expect(statuses.map((status) => status.provider)).toEqual(["claude", "codex", "pi", "commandcode", "devin"]);
+    await expect(planProviderLogin("claude")).resolves.toEqual({
+      provider: "claude",
+      command: "claude",
+      args: ["login"],
+      interactive: true,
+      notes: ["Interactive sign-in; completes in the browser.", "Alternative: export ANTHROPIC_API_KEY."],
+    });
+  });
+
   it("resolveProviderAuthBin fail-closed: configured set 시 runnable defaultBin 도 절대 미참조", () => {
-    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_BIN", "");
+    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", "");
     expect(resolveProviderAuthBin(path.join(dir, "no-such"), stub)).toBeNull();
     expect(resolveProviderAuthBin("relative/bin", stub)).toBeNull();
     // env 자체가 unset 일 때만 configured===undefined → defaultBin 참조.
-    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_BIN", undefined);
+    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", undefined);
     expect(resolveProviderAuthBin(undefined, stub)).toBe(stub);
     expect(PROVIDER_AUTH_IDS).toContain("claude");
     expect(isValidProviderAuthId("bogus")).toBe(false);
@@ -108,9 +130,16 @@ describe("provider-auth-core client", () => {
     await expect(planProviderLogin("claude", { binPath: stub })).rejects.toMatchObject({ reason: "invalid_json" });
   });
 
+  it("resident-engine injection is ignored: strict SSOT still uses the binary", async () => {
+    const engineClient = { call: vi.fn() };
+    expect(await planProviderLogin("claude", { binPath: stub, engineClient: engineClient as any }))
+      .toEqual({ provider: "claude", command: "c", args: ["login"], interactive: true, notes: ["n1"] });
+    expect(engineClient.call).not.toHaveBeenCalled();
+  });
+
   it("plan-login: allowlist 밖 provider 는 spawn 없이 fail-closed", async () => {
     const marker = path.join(dir, "spawned-marker");
-    const sentinel = path.join(dir, "sentinel-stub");
+    const sentinel = path.join(dir, "sentinel-stub.cjs");
     await writeFile(sentinel, `#!/usr/bin/env node\nrequire("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")\n`, "utf8");
     await chmod(sentinel, 0o755);
     await expect(planProviderLogin("bad" as any, { binPath: sentinel }))
@@ -176,12 +205,12 @@ describe("provider-auth routes", () => {
   });
 
   it("invalid provider → 400(spawn·resolve 이전에 거절)", async () => {
-    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_BIN", path.join(dir, "no-such"));
+    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", path.join(dir, "no-such"));
     expect((await request(createApp(ADMIN)).get(`${AUTH_URL}/bogus/login-plan`)).status).toBe(400);
   });
 
   it("configured bin 결측 → 503 binary_missing(defaultBin 미참조 증명, 경로/OS 텍스트 비유출)", async () => {
-    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_BIN", path.join(dir, "no-such"));
+    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", path.join(dir, "no-such"));
     const res = await request(createApp(ADMIN)).get(AUTH_URL);
     expect(res.status).toBe(503);
     expect(res.body).toEqual({ error: "provider_auth_probe_unavailable", reason: "binary_missing" });
