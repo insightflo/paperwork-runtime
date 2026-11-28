@@ -1,21 +1,33 @@
 import { spawn } from "node:child_process";
-import path from "node:path";
+import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 
+type FsScanSubcommand = "file-hashes" | "machine-checks";
+
 export function resolveFsScanBin(): string | null {
-  const configured = process.env.PAPERCLIP_FS_SCAN_BIN?.trim() ?? "";
-  if (!configured || !path.isAbsolute(configured) || configured.includes("\0")) {
-    return null;
-  }
-  return configured;
+  return resolveRustBinary("PAPERCLIP_FS_SCAN_BIN", "fs-scan", "paperclip-fs-scan");
+}
+
+function fsScanError(kind: string, subcommand: FsScanSubcommand, detail?: string): Error {
+  return new Error(`[fs-scan] ${kind} (${subcommand})${detail ? `: ${detail}` : ""}`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasExpectedResponseShape(subcommand: FsScanSubcommand, response: unknown): boolean {
+  if (!isRecord(response)) return false;
+  const rows = subcommand === "file-hashes" ? response.files : response.results;
+  return Array.isArray(rows);
 }
 
 /**
  * Invoke `paperclip-fs-scan <subcommand>` with JSON stdin and parse JSON stdout.
- * Callers treat a thrown error as a recoverable trigger to fall back to Node I/O.
+ * The Rust binary is the strict SSOT: spawn, exit, JSON, and shape failures throw.
  */
 export function runFsScanJson<TResponse>(
   bin: string,
@@ -24,26 +36,34 @@ export function runFsScanJson<TResponse>(
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<TResponse> {
   return new Promise<TResponse>((resolve, reject) => {
-    const child = spawn(bin, [subcommand], { stdio: ["pipe", "pipe", "pipe"] });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(bin, [subcommand], { stdio: ["pipe", "pipe", "pipe"] });
+    } catch (err) {
+      reject(fsScanError("spawn_error", subcommand, err instanceof Error ? err.message : String(err)));
+      return;
+    }
+
     const stdoutChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderr = "";
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const fail = (error: Error) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       child.kill("SIGKILL");
       reject(error);
     };
 
-    const timer = setTimeout(() => fail(new Error("fs_scan_timeout")), timeoutMs);
+    timer = setTimeout(() => fail(fsScanError("timeout", subcommand)), timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutBytes += chunk.length;
       if (stdoutBytes > MAX_STDOUT_BYTES) {
-        fail(new Error("fs_scan_stdout_overflow"));
+        fail(fsScanError("stdout_overflow", subcommand));
         return;
       }
       stdoutChunks.push(chunk);
@@ -51,23 +71,37 @@ export function runFsScanJson<TResponse>(
     child.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR_BYTES);
     });
-    child.on("error", (err) => fail(err));
-    child.stdin.on("error", (err) => fail(err));
+    child.on("error", (err) => fail(fsScanError("spawn_error", subcommand, err.message)));
+    child.stdin.on("error", (err) => fail(fsScanError("stdin_error", subcommand, err.message)));
+    child.stdout.on("error", (err) => fail(fsScanError("stdout_error", subcommand, err.message)));
+    child.stderr.on("error", (err) => fail(fsScanError("stderr_error", subcommand, err.message)));
     child.on("close", (code) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       if (code !== 0) {
-        reject(new Error(stderr || `fs_scan_exit_${code ?? "signal"}`));
+        const detail = stderr.trim();
+        reject(fsScanError(`exit_${code ?? "signal"}`, subcommand, detail || undefined));
         return;
       }
+      let parsed: unknown;
       try {
-        resolve(JSON.parse(Buffer.concat(stdoutChunks, stdoutBytes).toString("utf8")) as TResponse);
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error(String(err)));
+        parsed = JSON.parse(Buffer.concat(stdoutChunks, stdoutBytes).toString("utf8"));
+      } catch {
+        reject(fsScanError("bad_json", subcommand));
+        return;
       }
+      if (!hasExpectedResponseShape(subcommand, parsed)) {
+        reject(fsScanError("bad_shape", subcommand));
+        return;
+      }
+      resolve(parsed as TResponse);
     });
 
-    child.stdin.end(JSON.stringify(payload));
+    try {
+      child.stdin.end(JSON.stringify(payload));
+    } catch (err) {
+      fail(fsScanError("payload_encode_error", subcommand, err instanceof Error ? err.message : String(err)));
+    }
   });
 }
