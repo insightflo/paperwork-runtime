@@ -157,4 +157,87 @@ describe("evaluateTokenAwareRetry", () => {
       reason: "retry_allowed",
     });
   });
+
+  it("uses the default base backoff for negative or non-finite values", () => {
+    for (const baseBackoffMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const decision = evaluateTokenAwareRetry({
+        attempt: 1,
+        cumulativeTokensUsed: 0,
+        tokenBudgetCap: 0,
+        transient: true,
+        baseBackoffMs,
+      });
+
+      expect(decision).toMatchObject({
+        shouldRetry: true,
+        delayMs: DEFAULT_BASE_BACKOFF_MS,
+        reason: "retry_allowed",
+      });
+    }
+  });
+
+  it("uses the default maximum backoff for negative or non-finite values", () => {
+    for (const maxBackoffMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const decision = evaluateTokenAwareRetry({
+        attempt: 6,
+        cumulativeTokensUsed: 0,
+        tokenBudgetCap: 0,
+        transient: true,
+        maxBackoffMs,
+        maxAttempts: 7,
+      });
+
+      expect(decision).toMatchObject({
+        shouldRetry: true,
+        delayMs: DEFAULT_MAX_BACKOFF_MS,
+        reason: "retry_allowed",
+      });
+    }
+  });
+
+  it("clamps maximum backoff to at least the base backoff", () => {
+    const decision = evaluateTokenAwareRetry({
+      attempt: 1,
+      cumulativeTokensUsed: 0,
+      tokenBudgetCap: 0,
+      transient: true,
+      baseBackoffMs: 10_000,
+      maxBackoffMs: 5_000,
+    });
+
+    expect(decision).toMatchObject({
+      shouldRetry: true,
+      delayMs: 10_000,
+      reason: "retry_allowed",
+    });
+  });
+
+  it("uses the default max attempts for negative or non-finite values", () => {
+    for (const maxAttempts of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const firstAttempt = evaluateTokenAwareRetry({
+        attempt: 1,
+        cumulativeTokensUsed: 0,
+        tokenBudgetCap: 0,
+        transient: true,
+        maxAttempts,
+      });
+      const cappedAttempt = evaluateTokenAwareRetry({
+        attempt: DEFAULT_MAX_ATTEMPTS,
+        cumulativeTokensUsed: 0,
+        tokenBudgetCap: 0,
+        transient: true,
+        maxAttempts,
+      });
+
+      expect(firstAttempt).toMatchObject({
+        shouldRetry: true,
+        reason: "retry_allowed",
+      });
+      expect(cappedAttempt).toMatchObject({
+        shouldRetry: false,
+        delayMs: 0,
+        reason: "max_attempts_reached",
+      });
+    }
+  });
 });
