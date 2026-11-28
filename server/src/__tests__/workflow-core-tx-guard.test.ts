@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createDb } from "@paperclipai/db";
 import { isInsideDbTransaction, runInsideDbTransaction } from "../services/workflow/workflow-core-tx-guard.js";
 import {
+  resolveWorkflowCoreBin,
   runWithNodeFallback,
   runWorkflowCoreSubcommand,
   validateDagWithNodeFallback,
@@ -43,18 +44,18 @@ async function spawnCount(): Promise<number> {
 }
 
 beforeAll(async () => {
+  const realBin = resolveWorkflowCoreBin();
   binDir = await mkdtemp(path.join(tmpdir(), "wf-tx-guard-"));
   countFile = path.join(binDir, "count");
   countBin = path.join(binDir, "count-bin");
   await writeFile(countBin, [
     "#!/bin/bash",
     'echo spawn >> "$WF_CORE_SPAWN_COUNT"',
-    "cat >/dev/null",
     'case "$1" in',
-    "  validate-dag) echo '{\"valid\":true,\"errors\":[],\"warnings\":[]}' ;;",
-    "  runnable-steps) echo '{\"stepIds\":[]}' ;;",
-    "  sort-steps-by-priority) echo '{\"steps\":[]}' ;;",
-    '  *) echo "unexpected $1" >&2; exit 1 ;;',
+    "  validate-dag) cat >/dev/null; echo '{\"valid\":true,\"errors\":[],\"warnings\":[]}' ;;",
+    "  runnable-steps) cat >/dev/null; echo '{\"stepIds\":[]}' ;;",
+    "  sort-steps-by-priority) cat >/dev/null; echo '{\"steps\":[]}' ;;",
+    `  *) exec ${JSON.stringify(realBin)} "$1" ;;`,
     "esac",
     "",
   ].join("\n"), "utf8");
