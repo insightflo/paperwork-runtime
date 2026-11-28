@@ -1,5 +1,9 @@
-// Render explicitly supplied quality signals as review guidance. Never parse mission prose
-// into hard stops. Without declarations, retain the general purpose-fitness review axes.
+// Thin Rust SSOT adapter for extract/render-section — those implementations live exclusively in crates/mission-core.
+// Original TS implementation archived at tag: archive/ts-engines-pre-rust-removal-20261129.
+import {
+  extractMissionQualityContractViaRust,
+  renderMissionQualityContractSectionViaRust,
+} from "./mission-core-client.js";
 
 export type MissionQualitySignals = {
   beginnerFacing: boolean;
@@ -34,94 +38,12 @@ export function extractMissionQualityContract(input: {
   missionDescription?: string | null;
   qualitySignals?: Partial<MissionQualitySignals>;
 }): MissionQualityContract {
-  const goal = (input.missionGoal ?? "").trim();
-  const signals: MissionQualitySignals = {
-    beginnerFacing: input.qualitySignals?.beginnerFacing === true,
-    actionableReport: input.qualitySignals?.actionableReport === true,
-    deepResearch: input.qualitySignals?.deepResearch === true,
-    publishHtml: input.qualitySignals?.publishHtml === true,
-  };
-  const anySignal =
-    signals.beginnerFacing || signals.actionableReport || signals.deepResearch || signals.publishHtml;
-
-  const evaluationAxes = [
-    "intentFidelity",
-    "outcomeUsefulness",
-    "executionFeasibility",
-    "verificationStrength",
-    "integrationCompleteness",
-  ];
-  const mustDeliver: string[] = [];
-  const failureCriteria: string[] = [];
-  const hardStopRules: string[] = [];
-
-  if (signals.beginnerFacing || signals.actionableReport) {
-    mustDeliver.push(
-      "A deliverable the intended audience can understand and use for the mission's stated decision or action.",
-    );
-    failureCriteria.push(
-      "Well-structured but a non-expert still cannot understand it or judge what to do next.",
-    );
-  }
-  if (signals.deepResearch) {
-    mustDeliver.push("Sufficient source breadth and depth, with contradictions and skepticism addressed.");
-    failureCriteria.push("Surface-level research: few sources, contradictions unexamined, or claims unsupported.");
-  }
-
-  // hardStopRules 은 CLEAR 신호 있을 때만(과차단 방지). 이 규칙은 description/rubric 의 LLM 지시로
-  // 주입되며, reviewPlanAgainstIntent 의 deterministic invalid 와 무관하다.
-  if (signals.beginnerFacing) {
-    hardStopRules.push(
-      "Beginner-facing artifact but the plan has no audience-appropriate comprehension or usability criterion tied to the requested outcome — REQUEST_CHANGES.",
-    );
-  }
-  if (signals.deepResearch) {
-    hardStopRules.push(
-      "Deep-research artifact but no source-breadth/depth/contradiction/skeptic criterion — REQUEST_CHANGES.",
-    );
-  }
-
-  const underspecified = !anySignal;
-  const clarifyNote = underspecified
-    ? "Quality requirements are underspecified in the mission goal. The owner should clarify the target audience, depth, and what 'done well' means before this contract can fully judge purpose-fitness."
-    : null;
-
-  return {
-    purpose: goal || (input.missionTitle ?? "").trim() || "(unspecified mission purpose)",
-    targetUser: signals.beginnerFacing ? "non-expert / beginner" : "(unspecified audience)",
-    useCase: signals.actionableReport ? "decide and act on the deliverable" : "(unspecified use case)",
-    mustDeliver,
-    failureCriteria,
-    evaluationAxes,
-    hardStopRules,
-    signals,
-    underspecified,
-    clarifyNote,
-  };
+  return extractMissionQualityContractViaRust(input);
 }
 
 // [목적] contract 를 description/rubric 삽입용 텍스트 라인들로 렌더.
 export function renderMissionQualityContractSection(contract: MissionQualityContract): string[] {
-  const lines: string[] = ["## Mission quality contract", ""];
-  lines.push(`- purpose: ${contract.purpose}`);
-  lines.push(`- target user: ${contract.targetUser}`);
-  lines.push(`- use case: ${contract.useCase}`);
-  if (contract.mustDeliver.length > 0) {
-    lines.push("- must deliver:");
-    for (const item of contract.mustDeliver) lines.push(`  - ${item}`);
-  }
-  if (contract.failureCriteria.length > 0) {
-    lines.push("- failure criteria:");
-    for (const item of contract.failureCriteria) lines.push(`  - ${item}`);
-  }
-  lines.push(`- evaluation axes: ${contract.evaluationAxes.join(", ")}`);
-  if (contract.clarifyNote) lines.push(`- note: ${contract.clarifyNote}`);
-  if (contract.hardStopRules.length > 0) {
-    lines.push("- hard-stop rules (judge against this; REQUEST_CHANGES if clearly violated):");
-    for (const item of contract.hardStopRules) lines.push(`  - ${item}`);
-  }
-  lines.push("");
-  return lines;
+  return renderMissionQualityContractSectionViaRust(contract);
 }
 
 export function renderAdaptiveQualityProfileLines(): string[] {

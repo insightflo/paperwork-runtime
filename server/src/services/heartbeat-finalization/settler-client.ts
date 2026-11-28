@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
-import path from "node:path";
 import { getDbConnectionUrl, type Db } from "@paperclipai/db";
-import { logger } from "../../middleware/logger.js";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
 
 const SETTLER_TIMEOUT_MS = 15_000;
 const SETTLER_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
@@ -25,32 +24,74 @@ export interface RustSettlerRecoverResult {
 }
 
 export function resolveSettlerBin(): string | null {
-  const configured = process.env.PAPERCLIP_SETTLER_BIN?.trim() ?? "";
-  if (!configured || !path.isAbsolute(configured) || configured.includes("\0")) {
-    return null;
-  }
-  return configured;
+  return resolveRustBinary("PAPERCLIP_SETTLER_BIN", "settler", "paperclip-settler");
 }
 
-function getPlainTcpPostgresUrl(db: Db): string | null {
+function getPlainTcpPostgresUrl(db: Db): string {
   const rawUrl = getDbConnectionUrl(db);
-  if (!rawUrl) return null;
+  if (!rawUrl) {
+    throw new Error("[settler] database_url_unavailable");
+  }
+  let parsed: URL;
   try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") return null;
-    if (!parsed.hostname || parsed.searchParams.has("sslrootcert")) return null;
-    const sslMode = parsed.searchParams.get("sslmode")?.trim().toLowerCase();
-    if (sslMode && !ALLOWED_SSL_MODES.has(sslMode)) return null;
-    return rawUrl;
+    parsed = new URL(rawUrl);
   } catch {
+    throw new Error("[settler] database_url_invalid");
+  }
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new Error("[settler] database_url_not_postgres");
+  }
+  if (!parsed.hostname || parsed.searchParams.has("sslrootcert")) {
+    throw new Error("[settler] database_url_not_plain_tcp");
+  }
+  const sslMode = parsed.searchParams.get("sslmode")?.trim().toLowerCase();
+  if (sslMode && !ALLOWED_SSL_MODES.has(sslMode)) {
+    throw new Error("[settler] database_url_sslmode_unsupported");
+  }
+  return rawUrl;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isAgentStatusReleased(value: unknown): value is NonNullable<RustSettledRunReport["agentStatusReleased"]> {
+  return isRecord(value)
+    && typeof value.companyId === "string"
+    && typeof value.agentId === "string"
+    && typeof value.outcome === "string";
+}
+
+function isRustSettledRunReport(value: unknown): value is RustSettledRunReport {
+  return isRecord(value)
+    && typeof value.runId === "string"
+    && typeof value.companyId === "string"
+    && isNullableString(value.issueId)
+    && isNullableString(value.workflowStepRunId)
+    && (value.agentStatusReleased === null || isAgentStatusReleased(value.agentStatusReleased));
+}
+
+function recoverResultShape(value: unknown): RustSettlerRecoverResult | null {
+  if (!isRecord(value) || typeof value.processed !== "number" || !Number.isFinite(value.processed)) {
     return null;
   }
+  if (!Array.isArray(value.settled)) return null;
+  const settled: RustSettledRunReport[] = [];
+  for (const item of value.settled) {
+    if (!isRustSettledRunReport(item)) return null;
+    settled.push(item);
+  }
+  return { processed: value.processed, settled };
 }
 
 /**
- * Delegates terminal-unsettled v1 run recovery to `paperclip-settler` when configured
- * and running against a root plain-TCP Db handle. Transactions and mock DBs lack a
- * registered URL and automatically fall back to the TypeScript path.
+ * Delegates terminal-unsettled v1 run recovery to `paperclip-settler`.
+ * The Rust settler is the strict SSOT: unavailable plain-TCP database access,
+ * spawn/exit failure, invalid JSON, and response-shape mismatch all throw.
  */
 export async function runRustSettlerRecoverOnce(
   db: Db,
@@ -58,41 +99,39 @@ export async function runRustSettlerRecoverOnce(
   graceMs: number,
 ): Promise<RustSettlerRecoverResult | null> {
   const bin = resolveSettlerBin();
-  if (!bin) return null;
+  if (!bin) throw new Error("[settler] missing_binary");
   const dbUrl = getPlainTcpPostgresUrl(db);
-  if (!dbUrl) return null;
 
   const normalizedGrace = Math.trunc(graceMs);
-  try {
-    const stdout = await new Promise<string>((resolve, reject) => {
-      execFile(
-        bin,
-        ["recover-once", "--now", now.toISOString(), "--grace-ms", String(normalizedGrace)],
-        {
-          env: { PATH: process.env.PATH ?? "", DATABASE_URL: dbUrl },
-          timeout: SETTLER_TIMEOUT_MS,
-          maxBuffer: SETTLER_MAX_BUFFER_BYTES,
-        },
-        (error, out, stderr) => {
-          if (error) {
-            const detail = typeof stderr === "string" && stderr.trim() ? stderr.trim() : error.message;
-            reject(new Error(detail));
-            return;
-          }
-          resolve(out);
-        },
-      );
-    });
-    const parsed = JSON.parse(stdout) as Partial<RustSettlerRecoverResult>;
-    if (typeof parsed.processed !== "number" || !Array.isArray(parsed.settled)) {
-      throw new Error("invalid paperclip-settler JSON response");
-    }
-    return { processed: parsed.processed, settled: parsed.settled };
-  } catch (err) {
-    logger.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "rust paperclip-settler recover-once failed; falling back to TypeScript settlement",
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(
+      bin,
+      ["recover-once", "--now", now.toISOString(), "--grace-ms", String(normalizedGrace)],
+      {
+        env: { PATH: process.env.PATH ?? "", DATABASE_URL: dbUrl },
+        timeout: SETTLER_TIMEOUT_MS,
+        maxBuffer: SETTLER_MAX_BUFFER_BYTES,
+      },
+      (error, out, stderr) => {
+        if (error) {
+          const detail = typeof stderr === "string" && stderr.trim() ? stderr.trim() : error.message;
+          reject(new Error(`[settler] spawn_or_exit_error (recover-once): ${detail}`));
+          return;
+        }
+        resolve(out);
+      },
     );
-    return null;
+  });
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error("[settler] bad_json (recover-once)");
   }
+  const shaped = recoverResultShape(parsed);
+  if (shaped === null) {
+    throw new Error("[settler] bad_shape (recover-once)");
+  }
+  return shaped;
 }

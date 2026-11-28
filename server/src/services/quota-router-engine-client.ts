@@ -1,7 +1,8 @@
-// [파일 목적] resident paperwork-engine `quota.route` typed client — Rust quota-router가
-//   라우팅 권위, TS는 fail-closed 경계 검증만 담당(spawnSync 없음, resident engine 전용).
+// [파일 목적] Rust quota-router(paperclip-quota-router) `select-model` typed client — Rust quota-router가
+//   라우팅 권위, TS는 fail-closed 경계 검증과 strict spawn 브리지만 담당(resident engine 폴백 없음).
+import { spawnSync } from "node:child_process";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
-import { getSharedPaperworkEngineClient } from "./paperwork-engine-runtime.js";
+import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 // Closed verdict vocabulary shared by `tried` entries and the top-level reason.
 export const QUOTA_ROUTE_VERDICTS = [
@@ -36,6 +37,8 @@ export interface QuotaRouteDeps {
 const VERDICTS: ReadonlySet<string> = new Set(QUOTA_ROUTE_VERDICTS);
 const MAX_NAME_BYTES = 128, MAX_BACKUP_ORDER = 64, MAX_QUOTAS = 256;
 const MAX_TRIED = MAX_BACKUP_ORDER + 1; // primary + backup_order
+const TIMEOUT_MS = 10_000;
+const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const owns = Object.prototype.hasOwnProperty;
 // Function declaration (not an arrow const): only never-returning declarations
 // end the control-flow branch so following code is narrowed correctly.
@@ -126,7 +129,7 @@ function triedCandidate(v: unknown): QuotaTriedCandidate {
   if (!isRecord(v)) invalid();
   return { provider: reqName(v.provider), model: reqName(v.model), reason: verdict(v.reason) };
 }
-// Same single-read discipline on the engine response; returns a fresh plain object.
+// Same single-read discipline on the binary response; returns a fresh plain object.
 function toResult(v: unknown): QuotaRouteResult {
   if (!isRecord(v)) invalid();
   const selected = v.selected;
@@ -139,18 +142,75 @@ function toResult(v: unknown): QuotaRouteResult {
   };
 }
 
+class QuotaRouterTransportError extends Error {
+  readonly kind: "engine_unavailable" | "invalid_response";
+  constructor(kind: "engine_unavailable" | "invalid_response", message: string) {
+    super(message);
+    this.name = "QuotaRouterTransportError";
+    this.kind = kind;
+  }
+}
+
+function runQuotaRouter(req: QuotaRouteRequest): unknown {
+  let bin: string;
+  try {
+    bin = resolveRustBinary("PAPERCLIP_QUOTA_ROUTER_BIN", "quota-router", "paperclip-quota-router");
+  } catch (error) {
+    throw new QuotaRouterTransportError(
+      "engine_unavailable",
+      `[quota-router] binary_missing: ${error instanceof Error ? error.message : "unknown"}`,
+    );
+  }
+  let result: ReturnType<typeof spawnSync>;
+  try {
+    result = spawnSync(bin, ["select-model", JSON.stringify(req)], {
+      shell: false,
+      encoding: "utf8",
+      maxBuffer: MAX_BUFFER_BYTES,
+      timeout: TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
+  } catch (error) {
+    throw new QuotaRouterTransportError(
+      "engine_unavailable",
+      `[quota-router] spawn_error: ${error instanceof Error ? error.message : "unknown"}`,
+    );
+  }
+  if (result.error) {
+    throw new QuotaRouterTransportError(
+      "engine_unavailable",
+      `[quota-router] spawn_error: ${result.error.message}`,
+    );
+  }
+  if (result.status !== 0) {
+    throw new QuotaRouterTransportError(
+      "engine_unavailable",
+      `[quota-router] exit_${result.status ?? "signal"} (select-model)`,
+    );
+  }
+  try {
+    return JSON.parse(String(result.stdout));
+  } catch {
+    throw new QuotaRouterTransportError("invalid_response", "[quota-router] bad_json (select-model)");
+  }
+}
+
 export async function routeQuotaWithEngine(
   input: unknown,
   deps?: QuotaRouteDeps,
 ): Promise<QuotaRouteOutcome> {
+  void deps; // Signature compatibility only: strict SSOT always uses the quota-router binary.
   let req: QuotaRouteRequest;
   try { req = toRequest(input); } catch { return { ok: false, kind: "invalid_input" }; }
   let raw: unknown;
   try {
-    const client = await (deps?.getClient ?? getSharedPaperworkEngineClient)();
-    if (client === null || client === undefined) invalid();
-    raw = await client.call("quota.route", req);
-  } catch { return { ok: false, kind: "engine_unavailable" }; }
+    raw = runQuotaRouter(req);
+  } catch (error) {
+    return {
+      ok: false,
+      kind: error instanceof QuotaRouterTransportError ? error.kind : "engine_unavailable",
+    };
+  }
   try { return { ok: true, result: toResult(raw) }; }
   catch { return { ok: false, kind: "invalid_response" }; }
 }
