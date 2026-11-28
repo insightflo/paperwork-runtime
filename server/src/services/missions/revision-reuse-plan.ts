@@ -13,6 +13,11 @@ import { classifyWorkflowStepRole } from "../workflow-step-role.js";
 import { resolveEdges } from "../workflow/control-flow/edge-condition.js";
 import type { PersistedWorkflowStep } from "../workflow/execution-steps.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
+import {
+  buildCanonicalMissionRevisionDeltaViaRust,
+  parseMissionRevisionReusePlanRecordViaRust,
+  resolveMissionRevisionReuseClosureViaRust,
+} from "./mission-core-client.js";
 
 export type RevisionReuseDiagnostic = { code: string; message: string; severity: "invalid" };
 
@@ -30,17 +35,7 @@ export type RevisionReusePlanRecord = {
 };
 
 export function parseRevisionReusePlanRecord(refs: unknown): RevisionReusePlanRecord | null {
-  if (!refs || typeof refs !== "object" || Array.isArray(refs)) return null;
-  const stored = (refs as Record<string, unknown>).revisionReusePlan;
-  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return null;
-  const record = stored as Record<string, unknown>;
-  const sourceWorkflowRunId = typeof record.sourceWorkflowRunId === "string" ? record.sourceWorkflowRunId : null;
-  const roots = Array.isArray(record.roots) ? record.roots.filter((v): v is string => typeof v === "string" && v !== "") : null;
-  const closure = Array.isArray(record.closureUnitIds)
-    ? record.closureUnitIds.filter((v): v is string => typeof v === "string" && v !== "") : null;
-  if (record.schemaVersion !== REUSE_PLAN_REFS_SCHEMA_VERSION || !sourceWorkflowRunId || !roots?.length || !closure?.length) return null;
-  if (roots.some(id => !closure.includes(id))) return null;
-  return { schemaVersion: REUSE_PLAN_REFS_SCHEMA_VERSION, sourceWorkflowRunId, roots, closureUnitIds: closure };
+  return parseMissionRevisionReusePlanRecordViaRust(refs);
 }
 
 /** [A 신원 전용] 에이전트가 저작한 재사용 A 항목이 신원 외 다른 필드를 싣지 않았는지 검증한다. */
@@ -120,41 +115,7 @@ export function resolveReuseClosure(
   sourceSteps: readonly WorkflowStep[],
   roots: readonly string[],
 ): { ok: true; closure: string[] } | { ok: false; diagnostics: RevisionReuseDiagnostic[] } {
-  const byId = new Map(sourceSteps.map(step => [step.id, step]));
-  const snapshotOrder = new Map(sourceSteps.map((step, index) => [step.id, index]));
-  const closureSet = new Set<string>();
-  const state = new Map<string, "visiting" | "done">();
-  const visit = (id: string, path: string[]): string | null => {
-    const marked = state.get(id);
-    if (marked === "done") return null;
-    if (marked === "visiting") return id;
-    const step = byId.get(id);
-    if (!step) return null;
-    state.set(id, "visiting");
-    for (const dependency of resolveEdges(step)) {
-      if (dependency.isBackEdge) continue;
-      const cycle = visit(dependency.stepId, [...path, dependency.stepId]);
-      if (cycle) return cycle;
-    }
-    state.set(id, "done");
-    closureSet.add(id);
-    return null;
-  };
-  for (const root of roots) {
-    if (!byId.has(root)) {
-      return { ok: false, diagnostics: [reuseInvalid(`재사용 루트 ${root} 이(가) 원본 실행 스냅샷에 없습니다.`)] };
-    }
-    const cycle = visit(root, [root]);
-    if (cycle) {
-      return { ok: false, diagnostics: [{
-        code: "mission_revision_reuse_dependency_invalid",
-        message: `재사용 클로저에 정방향 순환이 있습니다(${cycle}).`, severity: "invalid",
-      }] };
-    }
-  }
-  // 원본 스냅샷 순서를 그대로 보존한다(공유 조상 중복 제거 포함).
-  const closure = [...closureSet].sort((left, right) => (snapshotOrder.get(left) ?? 0) - (snapshotOrder.get(right) ?? 0));
-  return { ok: true, closure };
+  return resolveMissionRevisionReuseClosureViaRust(sourceSteps, roots);
 }
 
 /** 원본 스텝을 서버 소유 계획 투영으로 만든다(검토/배치 지원용 — 복사 입력은 copiedSteps 다). */
@@ -231,13 +192,7 @@ export function buildCanonicalRevisionDelta(
   rawDelta: Record<string, unknown>,
   closureUnitIds: readonly string[],
 ): Record<string, unknown> {
-  const parsed = missionRevisionDeltaSchema.safeParse(rawDelta);
-  if (!parsed.success) return rawDelta;
-  const existing = new Set(parsed.data.units.map(unit => unit.unitId));
-  const added = closureUnitIds
-    .filter(id => !existing.has(id))
-    .map(id => ({ unitId: id, operation: "reuse" as const, sourceStepId: id }));
-  return { ...rawDelta, units: [...parsed.data.units, ...added] };
+  return buildCanonicalMissionRevisionDeltaViaRust(rawDelta, closureUnitIds);
 }
 
 export { missionRevisionDeltaSchema };

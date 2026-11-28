@@ -1,19 +1,17 @@
 import { realpath, lstat } from "node:fs/promises";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
 
 export const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 export type ArtifactRoot = { path: string; dev: number; ino: number };
 
+const ARTIFACT_IO_TIMEOUT_MS = 10_000;
+const MAX_STDERR_BYTES = 64 * 1024;
+
 export function resolveArtifactIoBin(): string | null {
-  const configured = process.env.PAPERCLIP_ARTIFACT_IO_BIN?.trim() ?? "";
-  if (!configured) return null;
-  if (!path.isAbsolute(configured) || configured.includes("\0")) {
-    throw new Error("artifact_io_bin_invalid");
-  }
-  return configured;
+  return resolveRustBinary("PAPERCLIP_ARTIFACT_IO_BIN", "artifact-io", "paperclip-artifact-io");
 }
 
 export async function captureArtifactRoot(root: string): Promise<ArtifactRoot> {
@@ -23,52 +21,83 @@ export async function captureArtifactRoot(root: string): Promise<ArtifactRoot> {
   return { path: canonical, dev: s.dev, ino: s.ino };
 }
 
-// A child owns a pinned cwd: replacing any ancestor cannot redirect later opens.
-// Linux walks directory FDs. Darwin O_NOFOLLOW_ANY is the kernel all-components
-// no-symlink flag (fcntl.h), not merely leaf O_NOFOLLOW. No path is reopened after verification.
-const reader = `
-const f = require('node:fs'), c = f.constants;
-const [relative, dev, ino, cap] = process.argv.slice(1), max = Number(cap);
-const base = f.statSync('.');
-if (base.dev !== Number(dev) || base.ino !== Number(ino)) throw Error('artifact_root_replaced');
-const segments = relative.split('/');
-if (segments.some(p => !p || p === '.' || p === '..')) throw Error('artifact_path_invalid');
-let fd;
-if (process.platform === 'darwin') {
-  fd = f.openSync(relative, c.O_RDONLY | c.O_NONBLOCK | 0x20000000);
-} else if (process.platform === 'linux') {
-  let parent = f.openSync('.', c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW);
-  try {
-    for (const segment of segments.slice(0, -1)) {
-      const next = f.openSync('/proc/self/fd/' + parent + '/' + segment, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW);
-      f.closeSync(parent); parent = next;
+function artifactIoError(kind: string, detail?: string): Error {
+  return new Error(`[artifact-io] ${kind} (read)${detail ? `: ${detail}` : ""}`);
+}
+
+function runArtifactIoRead(root: ArtifactRoot, relative: string, maxBytes: number): Promise<Buffer> {
+  const rustBin = resolveArtifactIoBin();
+  if (rustBin === null) throw artifactIoError("missing_binary");
+  return new Promise<Buffer>((resolve, reject) => {
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(rustBin, ["read", relative, String(root.dev), String(root.ino), String(maxBytes)], {
+        cwd: root.path,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (err) {
+      reject(artifactIoError("spawn_error", err instanceof Error ? err.message : String(err)));
+      return;
     }
-    fd = f.openSync('/proc/self/fd/' + parent + '/' + segments.at(-1), c.O_RDONLY | c.O_NONBLOCK | c.O_NOFOLLOW);
-  } finally { f.closeSync(parent); }
-} else throw Error('artifact_safe_open_platform_unsupported');
-try {
-  const before = f.fstatSync(fd);
-  if (!before.isFile() || before.size > max) throw Error('artifact_file_invalid');
-  const bytes = Buffer.alloc(max + 1); let size = 0, n;
-  while ((n = f.readSync(fd, bytes, size, bytes.length - size, null)) > 0) { size += n; if (size > max) throw Error('artifact_oversize'); }
-  const after = f.fstatSync(fd);
-  if (size !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw Error('artifact_changed');
-  f.writeSync(1, bytes.subarray(0, size));
-} finally { f.closeSync(fd); }
-`;
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderr = "";
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const maxStdoutBytes = maxBytes + 16_384;
+
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(error);
+    };
+
+    timer = setTimeout(() => fail(artifactIoError("timeout")), ARTIFACT_IO_TIMEOUT_MS);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > maxStdoutBytes) {
+        fail(artifactIoError("stdout_overflow"));
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR_BYTES);
+    });
+    child.on("error", (err) => fail(artifactIoError("spawn_error", err.message)));
+    child.stdin.on("error", (err) => fail(artifactIoError("stdin_error", err.message)));
+    child.stdout.on("error", (err) => fail(artifactIoError("stdout_error", err.message)));
+    child.stderr.on("error", (err) => fail(artifactIoError("stderr_error", err.message)));
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (code !== 0) {
+        const detail = stderr.trim();
+        reject(artifactIoError(`exit_${code ?? "signal"}`, detail || undefined));
+        return;
+      }
+      resolve(Buffer.concat(stdoutChunks, stdoutBytes));
+    });
+
+    try {
+      child.stdin.end();
+    } catch (err) {
+      fail(artifactIoError("stdin_error", err instanceof Error ? err.message : String(err)));
+    }
+  });
+}
+
 export async function readArtifactBytes(root: ArtifactRoot, relative: string, maxBytes: number): Promise<Buffer> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 32 * 1024 * 1024
     || path.isAbsolute(relative) || relative.split(/[\\\\/]/).some(p => !p || p === '.' || p === '..')) {
     throw new Error("artifact_path_invalid");
   }
-  const rustBin = resolveArtifactIoBin();
-  const executable = rustBin ?? process.execPath;
-  const args = rustBin
-    ? ["read", relative, String(root.dev), String(root.ino), String(maxBytes)]
-    : ["-e", reader, relative, String(root.dev), String(root.ino), String(maxBytes)];
-  const result = await promisify(execFile)(executable, args,
-    { cwd: root.path, encoding: "buffer", maxBuffer: maxBytes + 16384, timeout: 10000 });
-  return result.stdout;
+  return runArtifactIoRead(root, relative, maxBytes);
 }
 
 /**

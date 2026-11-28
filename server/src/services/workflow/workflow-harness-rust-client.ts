@@ -1,11 +1,13 @@
-import { runWorkflowCoreSubcommand, WorkflowCoreContractError } from "./workflow-core-client.js";
+import { spawnSync } from "node:child_process";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
+import { isInsideDbTransaction } from "./workflow-core-tx-guard.js";
 
 /**
  * [목적] Rust paperclip-workflow-core 의 하네스 원시 요소(Stage S22-1 harness_gate)를 부르는 씬 Node
  *   클라이언트. 서브커맨드 4종: evaluate-dispatch-route(확률 게이트 라우팅) · advisor-required-gate /
  *   advisor-checkpoint(자문 3관문 트리거·체크포인트 계약 검증) · apply-step-attribution(검증 결과 →
- *   EWMA 사전 역귀속). 바이너리 해석(PAPERCLIP_WORKFLOW_CORE_BIN 절대경로)·게이트(WORKFLOW_CORE_RUST=0)·
- *   tx 스폰 금지·타임아웃·출력 상한은 workflow-core-client.ts 계약을 그대로 재사용한다.
+ *   EWMA 사전 역귀속). 바이너리는 resolveRustBinary 로 env 우선·workspace release/debug 순 자동 해석하고,
+ *   tx 스폰 금지·타임아웃·출력 상한은 TS 브리지 안전 계약으로 유지한다.
  * [주의] Node fallback 이 없다 — 이 원시 요소에는 TS 등가 구현이 없다. bin 부재·스폰 실패·비정상 종료·
  *   비JSON·shape 불일치는 전부 reject 다(fail-closed). 어떤 경로도 기본값이나 관대한 해석으로
  *   "진행 허용"을 만들지 않는다. advisor-checkpoint 는 Rust 의 valid/allowsProgress 플래그만 믿지
@@ -128,18 +130,33 @@ function isNonNegativeUint(value: unknown): value is number {
 function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value);
 }
-function contractError(reason: string): WorkflowCoreContractError {
-  return new WorkflowCoreContractError(reason);
+function contractError(reason: string): Error { return new Error(reason); }
+
+function runRustStrict(subcommand: HarnessSubcommand, payload: unknown): unknown {
+  if (isInsideDbTransaction()) throw new Error("workflow_core_in_transaction");
+  const bin = resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core");
+  const result = spawnSync(bin, [subcommand], {
+    input: JSON.stringify(payload), encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.error) throw new Error(`[workflow-core] spawn_error (${subcommand}): ${result.error.message}`);
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? "").trim();
+    throw new Error(stderr || `[workflow-core] exit_${result.status ?? "signal"} (${subcommand})`);
+  }
+  try {
+    return JSON.parse(String(result.stdout));
+  } catch {
+    throw new Error(`[workflow-core] bad_json (${subcommand})`);
+  }
 }
 
-/** 하네스 서브커맨드 1회 실행 + 엄격 해석 — fallback 없음, Unavailable/Contract 는 그대로 거절. */
+/** 하네스 서브커맨드 1회 실행 + 엄격 해석 — fallback 없음, 스폰/계약 오류는 그대로 거절. */
 async function runHarness<T>(
   subcommand: HarnessSubcommand,
   payload: unknown,
   interpret: (response: unknown) => T,
 ): Promise<T> {
-  const response = await runWorkflowCoreSubcommand<unknown>(subcommand, payload);
-  return interpret(response);
+  return interpret(runRustStrict(subcommand, payload));
 }
 
 function interpretDispatchRoute(response: unknown): HarnessDispatchRouteDecision {
