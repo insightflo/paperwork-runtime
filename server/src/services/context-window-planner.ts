@@ -56,10 +56,10 @@ export function planContextWindowAllocation(
     let dropped = false;
 
     if (originalChars > 0) {
-      if (remainingChars === 0) {
+      if (remainingChars <= 0) {
         if (section.required === true) {
           content = TRUNCATION_MARKER;
-          allocatedChars = 0;
+          allocatedChars = content.length;
           truncated = true;
         } else {
           content = "";
@@ -68,19 +68,19 @@ export function planContextWindowAllocation(
           totalDroppedChars += originalChars;
         }
       } else if (remainingChars < originalChars) {
-        const truncatedPrefix = section.content.slice(0, remainingChars);
         if (section.required === true) {
-          content = `${truncatedPrefix}${TRUNCATION_MARKER}`;
+          const contentPrefixChars = Math.max(0, remainingChars - TRUNCATION_MARKER.length);
+          content = `${section.content.slice(0, contentPrefixChars)}${TRUNCATION_MARKER}`;
         } else {
-          content = truncatedPrefix;
+          content = section.content.slice(0, remainingChars);
         }
-        allocatedChars = remainingChars;
+        allocatedChars = content.length;
         truncated = true;
       }
     }
 
     if (!dropped) {
-      remainingChars -= allocatedChars;
+      remainingChars = Math.max(0, remainingChars - allocatedChars);
       totalAllocatedChars += allocatedChars;
     }
 

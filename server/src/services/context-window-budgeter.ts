@@ -43,11 +43,12 @@ export function allocateContextWindow(
   segments: readonly ContextSegment[],
   config: ContextBudgetConfig,
 ): ContextBudgetDecision {
+  const modelMaxTokens = sanitizeTokens(config.modelMaxTokens);
+  const reserveOutputTokens = sanitizeTokens(config.reserveOutputTokens);
+  const safetyMarginTokens = sanitizeTokens(config.safetyMarginTokens ?? 0);
   const availableInputTokens = Math.max(
     0,
-    Math.floor(config.modelMaxTokens) -
-      Math.max(0, Math.floor(config.reserveOutputTokens)) -
-      Math.max(0, Math.floor(config.safetyMarginTokens ?? 0)),
+    modelMaxTokens - reserveOutputTokens - safetyMarginTokens,
   );
   const sanitizedSegments = segments.map<SanitizedSegment>((segment, index) => ({
     index,
