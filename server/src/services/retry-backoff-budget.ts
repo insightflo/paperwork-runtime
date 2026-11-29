@@ -18,10 +18,16 @@ export interface RetryBackoffBudgetDecision {
   reason: string;
 }
 
+function sanitizeNonNegativeFinite(value: number | undefined, defaultValue: number): number {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return defaultValue;
+  return value;
+}
+
 export function evaluateTokenAwareRetry(input: RetryBackoffBudgetInput): RetryBackoffBudgetDecision {
-  const baseBackoffMs = input.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
-  const maxBackoffMs = input.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
-  const maxAttempts = input.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const baseBackoffMs = sanitizeNonNegativeFinite(input.baseBackoffMs, DEFAULT_BASE_BACKOFF_MS);
+  const configuredMaxBackoffMs = sanitizeNonNegativeFinite(input.maxBackoffMs, DEFAULT_MAX_BACKOFF_MS);
+  const maxBackoffMs = Math.max(configuredMaxBackoffMs, baseBackoffMs);
+  const maxAttempts = sanitizeNonNegativeFinite(input.maxAttempts, DEFAULT_MAX_ATTEMPTS);
 
   if (!input.transient) {
     return { shouldRetry: false, delayMs: 0, reason: "non_transient_failure" };

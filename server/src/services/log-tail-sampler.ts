@@ -19,17 +19,22 @@ function countSignalLines(lines: string[]): number {
   return lines.reduce((count, line) => count + (SIGNAL_LINE_RE.test(line) ? 1 : 0), 0);
 }
 
+function formatOmittedLinesMarker(omittedLines: number): string {
+  if (omittedLines === 1) return "... [1 line omitted] ...";
+  return `... [${omittedLines} lines omitted] ...`;
+}
+
 export function sampleLogTailForPrompt(
   rawLog: string,
   opts?: { maxLines?: number; tailLines?: number },
 ): LogTailSampleResult {
   const maxLines = normalizeLineCount(opts?.maxLines, DEFAULT_MAX_LOG_LINES);
   const tailLines = Math.min(normalizeLineCount(opts?.tailLines, DEFAULT_TAIL_LINES), maxLines);
-  const lines = rawLog.split("\n");
+  const lines = rawLog.split(/\r?\n/);
 
   if (lines.length <= maxLines) {
     return {
-      text: rawLog,
+      text: lines.join("\n"),
       keptLines: lines.length,
       omittedLines: 0,
       signalLinesPreserved: countSignalLines(lines),
@@ -52,7 +57,7 @@ export function sampleLogTailForPrompt(
   const omittedLines = lines.length - keptLines;
   const sampledLines = [
     ...prefixSignalLines,
-    `... [${omittedLines} lines omitted] ...`,
+    formatOmittedLinesMarker(omittedLines),
     ...tail,
   ];
 

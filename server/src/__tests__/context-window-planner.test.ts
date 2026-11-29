@@ -71,6 +71,57 @@ describe("planContextWindowAllocation", () => {
     expect(plan.remainingChars).toBe(0);
   });
 
+  it("marks truncated required sections while preserving their allocated prefix", () => {
+    const plan = planContextWindowAllocation([
+      { name: "required", content: "abcdefgh", priority: 1, required: true },
+    ], 5);
+
+    expect(plan.sections[0]).toEqual({
+      name: "required",
+      content: "abcde...[truncated]",
+      originalChars: 8,
+      allocatedChars: 5,
+      truncated: true,
+      dropped: false,
+    });
+    expect(plan.totalAllocatedChars).toBe(5);
+    expect(plan.remainingChars).toBe(0);
+  });
+
+  it("keeps a visible truncation marker for required sections after budget exhaustion", () => {
+    const plan = planContextWindowAllocation([
+      { name: "first-required", content: "abcd", priority: 1, required: true },
+      { name: "second-required", content: "wxyz", priority: 2, required: true },
+      { name: "optional", content: "mnop", priority: 3 },
+    ], 4);
+
+    expect(plan.sections[0]).toMatchObject({
+      name: "first-required",
+      content: "abcd",
+      allocatedChars: 4,
+      truncated: false,
+      dropped: false,
+    });
+    expect(plan.sections[1]).toEqual({
+      name: "second-required",
+      content: "...[truncated]",
+      originalChars: 4,
+      allocatedChars: 0,
+      truncated: true,
+      dropped: false,
+    });
+    expect(plan.sections[2]).toMatchObject({
+      name: "optional",
+      content: "",
+      allocatedChars: 0,
+      truncated: false,
+      dropped: true,
+    });
+    expect(plan.totalAllocatedChars).toBe(4);
+    expect(plan.totalDroppedChars).toBe(4);
+    expect(plan.remainingChars).toBe(0);
+  });
+
   it("gives required sections precedence over lower-numbered optional priorities", () => {
     const plan = planContextWindowAllocation([
       { name: "optional-high-priority", content: "oooo", priority: 1 },

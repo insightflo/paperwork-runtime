@@ -62,16 +62,44 @@ describe("extractFocusedArtifactSnippet", () => {
     expect(result.truncated).toBe(false);
   });
 
-  it("clamps the rendered snippet to maxChars and marks it truncated", () => {
+  it("clamps the rendered snippet to maxChars, appends a marker, and clamps included ranges", () => {
     const result = extractFocusedArtifactSnippet(numberedContent(10), [5], {
       contextLines: 2,
       maxChars: 20,
     });
     const untruncated = extractFocusedArtifactSnippet(numberedContent(10), [5], { contextLines: 2 });
 
-    expect(result.snippet).toBe(untruncated.snippet.slice(0, 20));
+    expect(result.snippet).toBe(`${untruncated.snippet.slice(0, 5)}\n...[truncated]`);
     expect(result.snippet).toHaveLength(20);
-    expect(result.includedRanges).toEqual([{ startLine: 3, endLine: 7 }]);
+    expect(result.includedRanges).toEqual([{ startLine: 3, endLine: 3 }]);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("omits the truncation marker when it cannot fit within maxChars", () => {
+    const result = extractFocusedArtifactSnippet(numberedContent(10), [5], {
+      contextLines: 2,
+      maxChars: 10,
+    });
+    const untruncated = extractFocusedArtifactSnippet(numberedContent(10), [5], { contextLines: 2 });
+
+    expect(result.snippet).toBe(untruncated.snippet.slice(0, 10));
+    expect(result.snippet).not.toContain("[truncated]");
+    expect(result.includedRanges).toEqual([{ startLine: 3, endLine: 3 }]);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("drops ranges that do not fit and clamps the partially visible range", () => {
+    const result = extractFocusedArtifactSnippet(numberedContent(30), [5, 20], {
+      contextLines: 1,
+      maxChars: 55,
+    });
+
+    expect(result.snippet).toHaveLength(55);
+    expect(result.snippet.endsWith("\n...[truncated]")).toBe(true);
+    expect(result.includedRanges).toEqual([
+      { startLine: 4, endLine: 6 },
+      { startLine: 19, endLine: 19 },
+    ]);
     expect(result.truncated).toBe(true);
   });
 

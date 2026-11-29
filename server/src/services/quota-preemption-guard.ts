@@ -40,8 +40,9 @@ export function evaluateQuotaPreemption(input: QuotaPreemptionInput): QuotaPreem
   }
 
   const remainingHeadroomPct = clampRemainingHeadroomPct(input.remainingHeadroomPct);
-  const deferralHeadroomPct = input.deferralHeadroomPct ?? DEFAULT_DEFERRAL_HEADROOM_PCT;
   const criticalHeadroomPct = input.criticalHeadroomPct ?? DEFAULT_CRITICAL_HEADROOM_PCT;
+  const configuredDeferralHeadroomPct = input.deferralHeadroomPct ?? DEFAULT_DEFERRAL_HEADROOM_PCT;
+  const deferralHeadroomPct = Math.max(configuredDeferralHeadroomPct, criticalHeadroomPct);
 
   switch (input.priority) {
     case "user_interactive":

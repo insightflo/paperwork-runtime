@@ -72,6 +72,19 @@ describe("buildStablePromptCacheKey", () => {
     expect(second.volatileTokensStripped).toBe(2);
   });
 
+  it("returns identical cache keys across different epoch millisecond timestamps", () => {
+    const first = buildStablePromptCacheKey(baseInput({
+      systemPrompt: "You are a precise operations agent. Epoch: 1764446430123.",
+    }));
+    const second = buildStablePromptCacheKey(baseInput({
+      systemPrompt: "You are a precise operations agent. Epoch: 1793092800999.",
+    }));
+
+    expect(second.cacheKey).toBe(first.cacheKey);
+    expect(second.normalizedPrefixChars).toBe(first.normalizedPrefixChars);
+    expect(second.volatileTokensStripped).toBe(1);
+  });
+
   it("changes the cache key when the model, tool schema hash, or durable content changes", () => {
     const base = buildStablePromptCacheKey(baseInput());
     const modelChanged = buildStablePromptCacheKey(baseInput({ model: "claude-opus-4-1" }));

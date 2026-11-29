@@ -36,6 +36,23 @@ describe("estimateRunTokenCostUsd", () => {
     });
   });
 
+  it("computes exact cache savings for a non-90% cache discount", () => {
+    expect(estimateRunTokenCostUsd({
+      adapterType: "codex_local",
+      model: "gpt-6.2-astra",
+      inputTokens: 1_000_000,
+      cachedInputTokens: 500_000,
+      outputTokens: 0,
+    })).toEqual({
+      totalUsd: 4.2,
+      uncachedInputUsd: 4,
+      cachedInputUsd: 0.2,
+      outputUsd: 0,
+      cacheSavingsUsd: 3.8,
+      isFreeLocal: false,
+    });
+  });
+
   it("clamps cached input tokens to the sanitized input token count", () => {
     expect(estimateRunTokenCostUsd({
       adapterType: "codex_local",

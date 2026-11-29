@@ -55,4 +55,70 @@ describe("evaluateAgentTurnBudget", () => {
       });
     }
   });
+
+  it("clamps repeatToolLimit to a minimum of one", () => {
+    for (const repeatToolLimit of [0, -2]) {
+      expect(
+        evaluateAgentTurnBudget({
+          currentTurn: 2,
+          maxTurns: 10,
+          consecutiveSameToolCount: 0,
+          repeatToolLimit,
+        }),
+      ).toEqual({
+        action: "continue",
+        remainingTurns: 8,
+        reason: "within_turn_budget",
+      });
+    }
+  });
+
+  it("uses the default repeatToolLimit for non-finite values", () => {
+    for (const repeatToolLimit of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(
+        evaluateAgentTurnBudget({
+          currentTurn: 2,
+          maxTurns: 10,
+          consecutiveSameToolCount: 3,
+          repeatToolLimit,
+        }),
+      ).toEqual({
+        action: "warn_wrap_up",
+        remainingTurns: 8,
+        reason: "repeated_tool_loop_detected",
+      });
+    }
+  });
+
+  it("clamps warnRemainingTurns to a minimum of zero", () => {
+    for (const warnRemainingTurns of [-1, -5]) {
+      expect(
+        evaluateAgentTurnBudget({
+          currentTurn: 9,
+          maxTurns: 10,
+          warnRemainingTurns,
+        }),
+      ).toEqual({
+        action: "continue",
+        remainingTurns: 1,
+        reason: "within_turn_budget",
+      });
+    }
+  });
+
+  it("uses the default warnRemainingTurns for non-finite values", () => {
+    for (const warnRemainingTurns of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(
+        evaluateAgentTurnBudget({
+          currentTurn: 7,
+          maxTurns: 10,
+          warnRemainingTurns,
+        }),
+      ).toEqual({
+        action: "warn_wrap_up",
+        remainingTurns: 3,
+        reason: "low_remaining_turns",
+      });
+    }
+  });
 });

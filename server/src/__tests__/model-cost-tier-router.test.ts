@@ -154,6 +154,9 @@ describe("routeOversightOrValidationTask", () => {
       });
       expect(result.reason).toContain("Free devin_local economy routing");
       expect(result.reason).toContain(taskKind);
+      expect(result.selectedModel).toBe(
+        routeModelForTask({ adapterType: "devin_local", complexity: "light" }).selectedModel,
+      );
     },
   );
 

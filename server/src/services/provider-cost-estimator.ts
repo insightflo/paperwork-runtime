@@ -27,6 +27,7 @@ export const PROVIDER_TOKEN_COST_RATES: Readonly<Record<string, ProviderTokenCos
   "claude-opus": { inputPerMillionUsd: 5, cachedInputPerMillionUsd: 0.5, outputPerMillionUsd: 25, isFreeLocal: false },
   "claude-sonnet": { inputPerMillionUsd: 3, cachedInputPerMillionUsd: 0.3, outputPerMillionUsd: 15, isFreeLocal: false },
   "claude-haiku": { inputPerMillionUsd: 1, cachedInputPerMillionUsd: 0.1, outputPerMillionUsd: 5, isFreeLocal: false },
+  "gpt-6.2-astra": { inputPerMillionUsd: 8, cachedInputPerMillionUsd: 0.4, outputPerMillionUsd: 40, isFreeLocal: false },
   "gpt-5.6-terra": { inputPerMillionUsd: 4, cachedInputPerMillionUsd: 0.4, outputPerMillionUsd: 20, isFreeLocal: false },
   "gpt-5.4-mini": { inputPerMillionUsd: 0.75, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 4.5, isFreeLocal: false },
   "gpt-5.4-nano": { inputPerMillionUsd: 0.2, cachedInputPerMillionUsd: 0.02, outputPerMillionUsd: 1.25, isFreeLocal: false },
@@ -40,7 +41,6 @@ export const UNKNOWN_NON_LOCAL_TOKEN_COST_RATE: ProviderTokenCostRate = {
 };
 
 const TOKENS_PER_MILLION = 1_000_000;
-const CACHE_SAVINGS_RATE_MULTIPLIER = 0.9;
 
 function normalizeAdapterType(adapterType: string): string {
   return adapterType.trim().toLowerCase();
@@ -100,7 +100,7 @@ export function estimateRunTokenCostUsd(input: TokenCostInput): TokenCostEstimat
   const cachedInputUsd = roundUsd(cachedInputCostUsd);
   const outputUsd = roundUsd(outputCostUsd);
   const cacheSavingsUsd = roundUsd(
-    costUsd(cachedInputTokens, rate.inputPerMillionUsd * CACHE_SAVINGS_RATE_MULTIPLIER),
+    costUsd(cachedInputTokens, rate.inputPerMillionUsd - rate.cachedInputPerMillionUsd),
   );
   const totalUsd = roundUsd(uncachedInputCostUsd + cachedInputCostUsd + outputCostUsd);
 
