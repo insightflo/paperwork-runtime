@@ -14,6 +14,11 @@ export interface DedupedToolBatch {
   savedCalls: number;
 }
 
+function isPlainJsonRecord(value: object): value is Record<string, unknown> {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function serializeJsonValue(value: unknown, ancestors: WeakSet<object>): string | undefined {
   if (value === undefined || typeof value === "function" || typeof value === "symbol") {
     return undefined;
@@ -23,6 +28,11 @@ function serializeJsonValue(value: unknown, ancestors: WeakSet<object>): string 
   }
   if (typeof value === "number" && !Number.isFinite(value)) return "null";
   if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (!Array.isArray(value) && !isPlainJsonRecord(value)) {
+    // Date/Map/Set 등은 own enumerable 키가 없어 모두 "{}"로 붕괴할 수 있으므로
+    // bigint 과 같은 정책으로 거부해 서로 다른 호출의 잘못된 병합을 막는다.
+    throw new TypeError("tool call args must be JSON-serializable (non-plain object)");
+  }
 
   if (ancestors.has(value)) {
     throw new TypeError("tool call args must not contain circular references");

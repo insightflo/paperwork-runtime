@@ -1,12 +1,14 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { findRuntimeBroadScanCommand } from "../services/runtime-broad-scan-command-policy.js";
 import { extractRuntimeCommand } from "../services/runtime-command-extractor.js";
+import { cleanupStaleRuntimeGuardInputDirs } from "../services/runtime-guard-core-client.js";
 
 /**
  * runtime-guard-core Rust SSOT wiring tests (TS fallback removed; Rust binary is authoritative).
@@ -150,5 +152,29 @@ describe("runtime-guard-core Rust SSOT wiring", () => {
   it("fails closed on relative env path", () => {
     vi.stubEnv("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", "relative/paperclip-runtime-guard-core");
     expect(() => extractRuntimeCommand("codex_local", CODEX_LINE)).toThrow(/Invalid PAPERCLIP_RUNTIME_GUARD_CORE_BIN/);
+  });
+
+  it("rejects --input-file when the path argument is missing", () => {
+    const result = spawnSync(rustBin, ["extract-command", "--input-file"], { encoding: "utf8" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("input_file_missing_path");
+  });
+
+  it("evicts stale runtime guard input dirs without touching fresh or unrelated entries", async () => {
+    const staleDir = path.join(dir, "paperclip-runtime-guard-stale");
+    const freshDir = path.join(dir, "paperclip-runtime-guard-fresh");
+    const unrelatedDir = path.join(dir, "unrelated-runtime-guard");
+    for (const target of [staleDir, freshDir, unrelatedDir]) {
+      await mkdir(target, { recursive: true });
+      await writeFile(path.join(target, "input.json"), "{}", "utf8");
+    }
+    const staleTime = new Date(Date.now() - 31_000);
+    await utimes(staleDir, staleTime, staleTime);
+
+    cleanupStaleRuntimeGuardInputDirs(dir, Date.now());
+
+    expect(existsSync(staleDir)).toBe(false);
+    expect(existsSync(freshDir)).toBe(true);
+    expect(existsSync(unrelatedDir)).toBe(true);
   });
 });

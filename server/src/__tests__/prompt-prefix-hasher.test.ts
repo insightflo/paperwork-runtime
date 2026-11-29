@@ -15,7 +15,10 @@ function sha256Hex24(text: string): string {
 
 function normalizedJoinedPrefix(segments: readonly PrefixSegment[]): string {
   return segments
-    .map((segment) => segment.text.replace(/\r\n/g, "\n"))
+    .map((segment) => {
+      const normalized = segment.text.replace(/\r\n/g, "\n");
+      return `${normalized.length}:${normalized}`;
+    })
     .join("\n\0\n");
 }
 
@@ -56,7 +59,7 @@ describe("computeRollingPrefixHashes", () => {
     ]);
 
     expect(result.map((entry) => entry.id)).toEqual(["first", "second", "third"]);
-    expect(result.map((entry) => entry.cumulativeChars)).toEqual([5, 10, 13]);
+    expect(result.map((entry) => entry.cumulativeChars)).toEqual([7, 14, 19]);
   });
 
   it("distinguishes segment boundaries that plain concatenation would merge", () => {

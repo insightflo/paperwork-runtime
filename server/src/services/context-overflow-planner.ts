@@ -8,8 +8,11 @@ export type OverflowAction =
 export interface OverflowPlanInput {
   currentTokens: number;
   maxContextTokens: number;
+  /** trim 으로 제거 가능한 토큰. 아래 두 풀과 겹치는 토큰을 포함해서는 안 된다. */
   toolOutputTokens: number;
+  /** prune 으로 제거 가능한 토큰. toolOutputTokens 를 중복 포함하면 estimatedTokensAfter 가 과소 계산된다. */
   prunableTurnTokens: number;
+  /** compact 로 제거 가능한 토큰. 앞의 두 풀과 겹치지 않아야 한다. */
   compactableTokens: number;
 }
 

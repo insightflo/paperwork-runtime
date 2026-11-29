@@ -1,6 +1,6 @@
 // Stage 8C definition-step validation and warning functions are Rust SSOT adapters.
 // Original TS implementation archived at tag: archive/ts-engines-pre-rust-removal-20261129.
-import { unprocessable } from "../../errors.js";
+import { badRequest, HttpError, unprocessable } from "../../errors.js";
 import {
   findWorkflowDefinitionStepWarningsViaRust,
   summarizeDefinitionStepWarningsViaRust,
@@ -10,6 +10,34 @@ import {
   findWorkflowToolReferenceErrors,
   type WorkflowArtifactReferenceStep,
 } from "./step-artifact-references.js";
+
+
+const DUPLICATE_PREFIX = "Duplicate workflow step ids:";
+const TOOL_REFERENCE_PREFIX = "Invalid workflow toolArgs references:";
+
+/** Rust validator 의 고정 semantic stderr 를 저장 경계의 기존 4xx 계약으로 번역한다. */
+export function mapWorkflowDefinitionValidationError(
+  error: unknown,
+  steps: readonly WorkflowArtifactReferenceStep[] | undefined,
+): unknown {
+  if (error instanceof HttpError) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.startsWith(DUPLICATE_PREFIX)) {
+    const duplicateStepIds = message.slice(DUPLICATE_PREFIX.length).split(",").map((id) => id.trim()).filter(Boolean);
+    return unprocessable(message, { code: "workflow_step_duplicate_id", duplicateStepIds });
+  }
+  if (message === "Invalid workflow policy") return badRequest(message);
+  if (message.startsWith(TOOL_REFERENCE_PREFIX)) {
+    let errors: ReturnType<typeof findWorkflowToolReferenceErrors> = [];
+    try {
+      errors = steps ? findWorkflowToolReferenceErrors(steps) : [];
+    } catch {
+      // 상세 재구성 실패가 원래 422 계약 복원을 가로막아서는 안 된다.
+    }
+    return unprocessable(message, { code: "workflow_tool_reference_invalid", errors });
+  }
+  return error;
+}
 
 /** Definition writes only. Never run this against workflow_run_definitions snapshots. */
 export function assertWorkflowToolStepReferences(steps: readonly WorkflowArtifactReferenceStep[]): void {
@@ -23,12 +51,16 @@ export function assertWorkflowToolStepReferences(steps: readonly WorkflowArtifac
 
 /** Shared native/plugin/direct-store write boundary; omitted steps leave existing definitions unchanged. */
 export function validateWorkflowDefinitionSteps(steps: readonly WorkflowArtifactReferenceStep[] | undefined): void {
-  validateWorkflowDefinitionStepsViaRust(steps);
+  try {
+    validateWorkflowDefinitionStepsViaRust(steps);
+  } catch (error) {
+    throw mapWorkflowDefinitionValidationError(error, steps);
+  }
 }
 
 export type WorkflowDefinitionStepWarning = {
   kind: "workproduct_selector_missing";
-  stepId: string;
+  stepId?: string;
   referencedStepId: string;
   message: string;
 };

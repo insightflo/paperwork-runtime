@@ -27,20 +27,24 @@ import type { WorkflowExecutionMode, WorkflowStep } from "./dag-engine.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { createWorkflowRunWithDefinition } from "./workflow-run-create.js";
 import { stepTimeoutSignalsFromStep } from "../heartbeat-stability.js";
-import { validateWorkflowDefinitionSteps } from './definition-step-validation.js';
+import { mapWorkflowDefinitionValidationError, validateWorkflowDefinitionSteps } from './definition-step-validation.js';
 import { validateWorkflowDefinitionStepsWithNodeFallback } from './workflow-core-client-s8c.js';
 import { resolveWorkflowRunListPage, type WorkflowRunListFilters } from "./workflow-run-list-pagination.js";
 
-/** [S8/F4] 서브프로세스 스폰은 열린 tx 안에서 금지 — PgTransaction 입력은 순수 TS 검증으로 보전한다(S5 dag-engine 선례). */
+/** [S8/F4] strict Rust SSOT 전환 후에도 tx 내 스폰 창은 최소화한다 — semantic validator 오류는 저장 경계의 4xx 계약으로 번역한다. */
 async function validateWorkflowDefinitionStepsForDb(
   db: Db,
   steps: Parameters<typeof validateWorkflowDefinitionSteps>[0],
 ): Promise<void> {
-  if (is(db, PgTransaction)) {
-    validateWorkflowDefinitionSteps(steps);
-    return;
+  try {
+    if (is(db, PgTransaction)) {
+      validateWorkflowDefinitionSteps(steps);
+      return;
+    }
+    await validateWorkflowDefinitionStepsWithNodeFallback(steps);
+  } catch (error) {
+    throw mapWorkflowDefinitionValidationError(error, steps);
   }
-  await validateWorkflowDefinitionStepsWithNodeFallback(steps);
 }
 
 function inferWorkflowExecutionMode(name: string, steps: WorkflowStep[]): WorkflowExecutionMode {

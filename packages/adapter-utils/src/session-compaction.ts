@@ -40,6 +40,11 @@ const ADAPTER_MANAGED_SESSION_POLICY: SessionCompactionPolicy = {
   maxSessionMessages: 0,
 };
 
+const PI_LOCAL_SESSION_COMPACTION_POLICY: SessionCompactionPolicy = {
+  ...DEFAULT_SESSION_COMPACTION_POLICY,
+  maxRawInputTokens: 300_000,
+};
+
 export const LEGACY_SESSIONED_ADAPTER_TYPES = new Set([
   "claude_local",
   "codex_local",
@@ -90,7 +95,7 @@ export const ADAPTER_SESSION_MANAGEMENT: Record<string, AdapterSessionManagement
   pi_local: {
     supportsSessionResume: true,
     nativeContextManagement: "unknown",
-    defaultSessionCompaction: DEFAULT_SESSION_COMPACTION_POLICY,
+    defaultSessionCompaction: PI_LOCAL_SESSION_COMPACTION_POLICY,
   },
   commandcode_local: {
     supportsSessionResume: true,

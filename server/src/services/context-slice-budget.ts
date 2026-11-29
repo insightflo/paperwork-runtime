@@ -29,7 +29,8 @@ function sanitizeNonNegativeInteger(value: number): number {
 }
 
 function prioritizeRequest(request: FileSliceRequest): number {
-  return request.priority ?? 0;
+  const priority = request.priority;
+  return typeof priority === "number" && Number.isFinite(priority) ? priority : 0;
 }
 
 function prepareRequest(
@@ -41,11 +42,14 @@ function prepareRequest(
   let startLine = 1;
   let endLine = totalLines;
 
-  if (request.focusLines !== undefined && request.focusLines.length > 0) {
+  const validFocusLines = (request.focusLines ?? []).filter(
+    (focusLine) => Number.isInteger(focusLine) && focusLine >= 1 && focusLine <= totalLines,
+  );
+  if (validFocusLines.length > 0) {
     let minFocus = Number.POSITIVE_INFINITY;
     let maxFocus = Number.NEGATIVE_INFINITY;
 
-    for (const focusLine of request.focusLines) {
+    for (const focusLine of validFocusLines) {
       if (focusLine < minFocus) minFocus = focusLine;
       if (focusLine > maxFocus) maxFocus = focusLine;
     }
