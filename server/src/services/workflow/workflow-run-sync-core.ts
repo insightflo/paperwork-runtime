@@ -127,7 +127,7 @@ async function failMalformedCompletedControlNodes(
   // A malformed completed IF means branch selection cannot be trusted. Stop any
   // issue work already launched from that corrupt state, then let the normal skip
   // pass terminalize untouched branches and the normal finalizer fail the run.
-  await cancelOutstandingWorkflowIssues(db, runId);
+  await cancelOutstandingWorkflowIssues(db, runId, context.run.companyId);
   const reloaded = await db.select().from(workflowStepRuns)
     .where(eq(workflowStepRuns.workflowRunId, runId));
   return syncStepRunsFromIssueState(db, reloaded, steps, context);
