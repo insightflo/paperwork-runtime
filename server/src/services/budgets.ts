@@ -24,13 +24,7 @@ import type {
 import { notFound, unprocessable } from "../errors.js";
 import { logActivity } from "./activity-log.js";
 import { countLifecycleActiveRunsForAgent } from "./agents.js";
-
-type ScopeRecord = {
-  companyId: string;
-  name: string;
-  paused: boolean;
-  pauseReason: "manual" | "budget" | "system" | null;
-};
+import { requireScopeRecord, resolveScopeRecord, resolveScopeRecords } from "./budget-scope-resolution.js";
 
 type PolicyRow = typeof budgetPolicies.$inferSelect;
 type IncidentRow = typeof budgetIncidents.$inferSelect;
@@ -77,67 +71,6 @@ function budgetStatusFromObserved(
 function normalizeScopeName(scopeType: BudgetScopeType, name: string) {
   if (scopeType === "company") return name;
   return name.trim().length > 0 ? name : scopeType;
-}
-
-async function resolveScopeRecord(db: Db, scopeType: BudgetScopeType, scopeId: string): Promise<ScopeRecord> {
-  if (scopeType === "company") {
-    const row = await db
-      .select({
-        companyId: companies.id,
-        name: companies.name,
-        status: companies.status,
-        pauseReason: companies.pauseReason,
-        pausedAt: companies.pausedAt,
-      })
-      .from(companies)
-      .where(eq(companies.id, scopeId))
-      .then((rows) => rows[0] ?? null);
-    if (!row) throw notFound("Company not found");
-    return {
-      companyId: row.companyId,
-      name: row.name,
-      paused: row.status === "paused" || Boolean(row.pausedAt),
-      pauseReason: (row.pauseReason as ScopeRecord["pauseReason"]) ?? null,
-    };
-  }
-
-  if (scopeType === "agent") {
-    const row = await db
-      .select({
-        companyId: agents.companyId,
-        name: agents.name,
-        status: agents.status,
-        pauseReason: agents.pauseReason,
-      })
-      .from(agents)
-      .where(eq(agents.id, scopeId))
-      .then((rows) => rows[0] ?? null);
-    if (!row) throw notFound("Agent not found");
-    return {
-      companyId: row.companyId,
-      name: row.name,
-      paused: row.status === "paused",
-      pauseReason: (row.pauseReason as ScopeRecord["pauseReason"]) ?? null,
-    };
-  }
-
-  const row = await db
-    .select({
-      companyId: projects.companyId,
-      name: projects.name,
-      pauseReason: projects.pauseReason,
-      pausedAt: projects.pausedAt,
-    })
-    .from(projects)
-    .where(eq(projects.id, scopeId))
-    .then((rows) => rows[0] ?? null);
-  if (!row) throw notFound("Project not found");
-  return {
-    companyId: row.companyId,
-    name: row.name,
-    paused: Boolean(row.pausedAt),
-    pauseReason: (row.pauseReason as ScopeRecord["pauseReason"]) ?? null,
-  };
 }
 
 async function computeObservedAmount(
@@ -470,32 +403,39 @@ export function budgetService(db: Db, hooks: BudgetServiceHooks = {}) {
       : [];
     const approvalStatusById = new Map(approvalRows.map((row) => [row.id, row.status]));
 
-    return Promise.all(
-      rows.map(async (row) => {
-        const scope = await resolveScopeRecord(db, row.scopeType as BudgetScopeType, row.scopeId);
-        return {
-          id: row.id,
-          companyId: row.companyId,
-          policyId: row.policyId,
-          scopeType: row.scopeType as BudgetScopeType,
-          scopeId: row.scopeId,
-          scopeName: normalizeScopeName(row.scopeType as BudgetScopeType, scope.name),
-          metric: row.metric as BudgetMetric,
-          windowKind: row.windowKind as BudgetWindowKind,
-          windowStart: row.windowStart,
-          windowEnd: row.windowEnd,
-          thresholdType: row.thresholdType as BudgetThresholdType,
-          amountLimit: row.amountLimit,
-          amountObserved: row.amountObserved,
-          status: row.status as BudgetIncident["status"],
-          approvalId: row.approvalId ?? null,
-          approvalStatus: row.approvalId ? approvalStatusById.get(row.approvalId) ?? null : null,
-          resolvedAt: row.resolvedAt ?? null,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-        };
-      }),
+    const scopeRecords = await resolveScopeRecords(
+      db,
+      rows.map((row) => ({
+        scopeType: row.scopeType as BudgetScopeType,
+        scopeId: row.scopeId,
+      })),
     );
+
+    return rows.map((row) => {
+      const scopeType = row.scopeType as BudgetScopeType;
+      const scope = requireScopeRecord(scopeRecords, scopeType, row.scopeId);
+      return {
+        id: row.id,
+        companyId: row.companyId,
+        policyId: row.policyId,
+        scopeType,
+        scopeId: row.scopeId,
+        scopeName: normalizeScopeName(scopeType, scope.name),
+        metric: row.metric as BudgetMetric,
+        windowKind: row.windowKind as BudgetWindowKind,
+        windowStart: row.windowStart,
+        windowEnd: row.windowEnd,
+        thresholdType: row.thresholdType as BudgetThresholdType,
+        amountLimit: row.amountLimit,
+        amountObserved: row.amountObserved,
+        status: row.status as BudgetIncident["status"],
+        approvalId: row.approvalId ?? null,
+        approvalStatus: row.approvalId ? approvalStatusById.get(row.approvalId) ?? null : null,
+        resolvedAt: row.resolvedAt ?? null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      };
+    });
   }
 
   return {

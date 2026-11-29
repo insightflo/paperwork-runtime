@@ -16,7 +16,7 @@ async function assertBelongsToCompany(
   label: string,
 ) {
   const row = await db
-    .select()
+    .select({ companyId: table.companyId })
     .from(table)
     .where(eq(table.id, id))
     .then((rows) => rows[0] ?? null);
@@ -41,12 +41,17 @@ export function financeService(db: Db) {
 
   return {
     createEvent: async (companyId: string, data: Omit<typeof financeEvents.$inferInsert, "companyId">) => {
-      if (data.agentId) await assertBelongsToCompany(db, agents, data.agentId, companyId, "Agent");
-      if (data.issueId) await assertBelongsToCompany(db, issues, data.issueId, companyId, "Issue");
-      if (data.projectId) await assertBelongsToCompany(db, projects, data.projectId, companyId, "Project");
-      if (data.goalId) await assertBelongsToCompany(db, goals, data.goalId, companyId, "Goal");
-      if (data.heartbeatRunId) await assertBelongsToCompany(db, heartbeatRuns, data.heartbeatRunId, companyId, "Heartbeat run");
-      if (data.costEventId) await assertBelongsToCompany(db, costEvents, data.costEventId, companyId, "Cost event");
+      const validations: Promise<void>[] = [];
+      if (data.agentId) validations.push(assertBelongsToCompany(db, agents, data.agentId, companyId, "Agent"));
+      if (data.issueId) validations.push(assertBelongsToCompany(db, issues, data.issueId, companyId, "Issue"));
+      if (data.projectId) validations.push(assertBelongsToCompany(db, projects, data.projectId, companyId, "Project"));
+      if (data.goalId) validations.push(assertBelongsToCompany(db, goals, data.goalId, companyId, "Goal"));
+      if (data.heartbeatRunId) validations.push(assertBelongsToCompany(db, heartbeatRuns, data.heartbeatRunId, companyId, "Heartbeat run"));
+      if (data.costEventId) validations.push(assertBelongsToCompany(db, costEvents, data.costEventId, companyId, "Cost event"));
+
+      for (const result of await Promise.allSettled(validations)) {
+        if (result.status === "rejected") throw result.reason;
+      }
 
       const event = await db
         .insert(financeEvents)
