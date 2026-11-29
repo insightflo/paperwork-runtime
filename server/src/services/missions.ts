@@ -837,7 +837,24 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
     const [mission] = await db.select().from(missions).where(eq(missions.id, missionId)).limit(1);
     if (!mission) throw notFound(`Mission not found: ${missionId}`);
 
-    const runs = await loadMissionWorkflowRunDefinitions(db, mission.companyId, missionId);
+    const runsPromise = loadMissionWorkflowRunDefinitions(db, mission.companyId, missionId);
+    const companyAgentsPromise = db
+      .select({ id: agents.id, name: agents.name })
+      .from(agents)
+      .where(eq(agents.companyId, mission.companyId));
+    const pluginRunEntitiesPromise = db
+      .select()
+      .from(pluginEntities)
+      .where(and(
+        eq(pluginEntities.entityType, "workflow-run"),
+        eq(pluginEntities.scopeKind, "company"),
+        eq(pluginEntities.scopeId, mission.companyId),
+      ))
+      .then((entities) => entities.filter((entity) => {
+        const data = entity.data as PluginWorkflowRunData;
+        return data.companyId === mission.companyId && data.missionId === missionId;
+      }));
+    const [runs, companyAgents, pluginRunEntities] = await Promise.all([runsPromise, companyAgentsPromise, pluginRunEntitiesPromise]);
 
     const allStepRuns = runs.length
       ? await db
@@ -854,8 +871,8 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
       ),
     );
 
-    const stepIssues = stepIssueIds.length
-      ? await db
+    const stepIssuesPromise = stepIssueIds.length
+      ? db
           .select({
             id: issues.id,
             identifier: issues.identifier,
@@ -865,10 +882,9 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
           })
           .from(issues)
           .where(inArray(issues.id, stepIssueIds))
-      : [];
-
-    const stepWorkProducts = stepIssueIds.length
-      ? await db
+      : Promise.resolve([]);
+    const stepWorkProductsPromise = stepIssueIds.length
+      ? db
           .select({
             id: issueWorkProducts.id,
             issueId: issueWorkProducts.issueId,
@@ -884,7 +900,8 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
           .from(issueWorkProducts)
           .where(inArray(issueWorkProducts.issueId, stepIssueIds))
           .orderBy(desc(issueWorkProducts.isPrimary), desc(issueWorkProducts.createdAt))
-      : [];
+      : Promise.resolve([]);
+    const [stepIssues, stepWorkProducts] = await Promise.all([stepIssuesPromise, stepWorkProductsPromise]);
 
     const stepRunsMap = new Map<string, Array<typeof workflowStepRuns.$inferSelect>>();
     for (const stepRun of allStepRuns) {
@@ -914,10 +931,6 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
       stepWorkProductsMap.set(product.issueId, current);
     }
 
-    const companyAgents = await db
-      .select({ id: agents.id, name: agents.name })
-      .from(agents)
-      .where(eq(agents.companyId, mission.companyId));
     const agentIdByName = new Map(companyAgents.map((agent) => [agent.name, agent.id]));
 
     const nativeDetails = runs.map(({ run, workflowName, workflowSteps }) => {
@@ -1000,19 +1013,6 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
       };
     });
 
-    const pluginRunEntities = (await db
-      .select()
-      .from(pluginEntities)
-      .where(and(
-        eq(pluginEntities.entityType, "workflow-run"),
-        eq(pluginEntities.scopeKind, "company"),
-        eq(pluginEntities.scopeId, mission.companyId),
-      )))
-      .filter((entity) => {
-        const data = entity.data as PluginWorkflowRunData;
-        return data.companyId === mission.companyId && data.missionId === missionId;
-      });
-
     if (pluginRunEntities.length === 0) return nativeDetails;
 
     const pluginWorkflowIds = Array.from(
@@ -1020,8 +1020,8 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
     );
     const pluginRunIds = pluginRunEntities.map((entity) => entity.id);
 
-    const pluginDefinitionEntities = pluginWorkflowIds.length
-      ? await db
+    const pluginDefinitionEntitiesPromise = pluginWorkflowIds.length
+      ? db
           .select()
           .from(pluginEntities)
           .where(and(
@@ -1030,9 +1030,8 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
             eq(pluginEntities.scopeId, mission.companyId),
             inArray(pluginEntities.id, pluginWorkflowIds),
           ))
-      : [];
-
-    const pluginStepRunEntities = await db
+      : Promise.resolve([]);
+    const pluginStepRunEntitiesPromise = db
       .select()
       .from(pluginEntities)
       .where(and(
@@ -1040,6 +1039,7 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
         eq(pluginEntities.scopeKind, "company"),
         eq(pluginEntities.scopeId, mission.companyId),
       ));
+    const [pluginDefinitionEntities, pluginStepRunEntities] = await Promise.all([pluginDefinitionEntitiesPromise, pluginStepRunEntitiesPromise]);
     const pluginStepRuns = pluginStepRunEntities.filter((entity) => {
       const data = entity.data as PluginWorkflowStepRunData;
       const runId = asTrimmedString(data.runId);

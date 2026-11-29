@@ -2,7 +2,8 @@
 //
 // [파일 목적] heartbeat.ts 에서 기계적 추출된 순수 컨텍스트 헬퍼군의 Rust SSOT 어댑터.
 //   런 contextSnapshot/payload 파생값 해석(빈 문자열 판정, taskKey 우선순위, 폴백 시도 회차,
-//   에이전트 이름 정규화)만 담는다. 구현은 crates/heartbeat-core 에만 존재한다.
+//   에이전트 이름 정규화)만 담는다. 변환이 필요한 입력의 구현은 crates/heartbeat-core 에만 존재하며,
+//   출력이 입력과 동일하거나 항상 null/0 인 trivial case 만 스폰 없이 조기 반환한다.
 //
 // [불변식]
 //   - readNonEmptyString 은 trim 결과만 반환(빈 문자열·비문자열 → null).
@@ -15,6 +16,14 @@ import type { heartbeatRuns } from "@paperclipai/db";
 import { runContextViaRust } from "./heartbeat-core-client-s2a.js";
 
 export function readNonEmptyString(value: unknown): string | null {
+  if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") {
+    return null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return null;
+    if (trimmed === value) return value;
+  }
   return runContextViaRust({ value }).readNonEmptyString;
 }
 
@@ -25,7 +34,34 @@ export function deriveTaskKey(
   return runContextViaRust({ contextSnapshot, payload }).taskKey;
 }
 
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return (prototype === Object.prototype || prototype === null)
+    && typeof (value as { toJSON?: unknown }).toJSON !== "function";
+}
+
 export function resolveAdapterFallbackAttempt(contextRaw: unknown) {
+  if (contextRaw === null || contextRaw === undefined
+    || typeof contextRaw === "string" || typeof contextRaw === "number" || typeof contextRaw === "boolean") {
+    return 0;
+  }
+  if (Array.isArray(contextRaw) && typeof (contextRaw as { toJSON?: unknown }).toJSON !== "function") {
+    return 0;
+  }
+  if (!isPlainJsonObject(contextRaw)) {
+    return runContextViaRust({ contextRaw }).fallbackAttempt;
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(contextRaw, "fallbackAttempt");
+  if (descriptor === undefined || descriptor.enumerable !== true) return 0;
+  if (!("value" in descriptor)) {
+    return runContextViaRust({ contextRaw }).fallbackAttempt;
+  }
+  const fallbackAttempt = descriptor.value;
+  if (typeof fallbackAttempt !== "number" || !Number.isFinite(fallbackAttempt) || fallbackAttempt <= 0) {
+    return 0;
+  }
+  if (Number.isInteger(fallbackAttempt)) return fallbackAttempt;
   return runContextViaRust({ contextRaw }).fallbackAttempt;
 }
 

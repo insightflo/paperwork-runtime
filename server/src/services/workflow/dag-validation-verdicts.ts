@@ -60,6 +60,7 @@ export async function loadLatestValidationVerdicts(
   if (bindings.size === 0) return verdicts;
 
   const issueIds = [...bindings.keys()];
+  const workflowStepRunIds = [...new Set([...bindings.values()].map((binding) => binding.workflowStepRunId))];
   const issueRows = await db
     .select({
       id: issues.id,
@@ -87,6 +88,7 @@ export async function loadLatestValidationVerdicts(
     .from(workflowTransitionEvents)
     .where(and(
       inArray(workflowTransitionEvents.issueId, issueIds),
+      inArray(workflowTransitionEvents.workflowStepRunId, workflowStepRunIds),
       eq(workflowTransitionEvents.eventType, "workflow_validation_verdict"),
       // structured authority only: ignore legacy comment/heartbeat_result derived events.
       eq(workflowTransitionEvents.reason, "workflow_api"),

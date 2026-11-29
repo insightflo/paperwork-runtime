@@ -45,7 +45,7 @@ export function CompanyRail({ onToggleSidebar }: CompanyRailProps = {}) {
       queryKey: queryKeys.liveRuns(companyId),
       queryFn: () => heartbeatsApi.liveRunsForCompany(companyId),
       enabled: railPollingReady,
-      refetchInterval: companyId === selectedCompanyId ? 10_000 : 60_000,
+      refetchInterval: 60_000,
     })),
   });
   const sidebarBadgeQueries = useQueries({
@@ -53,7 +53,7 @@ export function CompanyRail({ onToggleSidebar }: CompanyRailProps = {}) {
       queryKey: queryKeys.sidebarBadges(companyId),
       queryFn: () => sidebarBadgesApi.get(companyId),
       enabled: railPollingReady,
-      refetchInterval: companyId === selectedCompanyId ? 15_000 : 60_000,
+      refetchInterval: 60_000,
     })),
   });
 

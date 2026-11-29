@@ -45,6 +45,7 @@ import type {
 } from "@paperclipai/plugin-sdk";
 import { logger } from "../middleware/logger.js";
 import { createJobRetention, createWorkerRpc, type ObservedJob, type ObservedTool, type PendingRequest } from "./plugin-job-rpc.js";
+import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -349,6 +350,7 @@ export function createPluginWorkerHandle(
   pluginId: string,
   options: WorkerStartOptions,
   canStart: () => boolean = () => true,
+  isRuntimeShuttingDown: () => boolean = () => runtimeExecutionLifecycle.shutdownState() !== null,
 ): PluginWorkerHandle {
   const log = logger.child({ service: "plugin-worker", pluginId });
   const emitter = new EventEmitter();
@@ -668,7 +670,8 @@ export function createPluginWorkerHandle(
     code: number | null,
     signal: NodeJS.Signals | null,
   ): void {
-    const wasIntentional = intentionalStop;
+    const wasIntentional = intentionalStop
+      || ((signal === "SIGTERM" || signal === "SIGINT") && isRuntimeShuttingDown());
 
     // Clean up readline interfaces
     if (readline) {
@@ -723,10 +726,7 @@ export function createPluginWorkerHandle(
     consecutiveCrashes++;
     lastCrashAt = now;
 
-    log.error(
-      { code, signal, consecutiveCrashes, totalCrashes },
-      "worker process crashed",
-    );
+    log.error({ code, signal, consecutiveCrashes, totalCrashes }, "worker process crashed");
 
     const willRestart =
       autoRestart && consecutiveCrashes <= MAX_CONSECUTIVE_CRASHES;

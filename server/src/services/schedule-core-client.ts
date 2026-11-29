@@ -5,9 +5,15 @@
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
+import { createRustResultMemo, rustMemoKey, type RustResultMemo } from "./rust-result-memo.js";
 
 const SCHEDULE_CORE_TIMEOUT_MS = 10_000;
 const SCHEDULE_CORE_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+const SCHEDULE_STATIC_RESULT_MEMO = createRustResultMemo({
+  ttlMs: 120_000,
+  maxEntries: 256,
+  maxKeyChars: 4 * 1024,
+});
 
 /** cron.ts 의 ParsedCron 와 같은 구조 — 순환 import 없이 클라이언트가 구조적으로 소유한다. */
 export interface ScheduleCoreParsedCron {
@@ -22,10 +28,17 @@ function runScheduleCoreStrict<T>(
   subcommand: "parse" | "validate" | "next-run",
   payload: Record<string, unknown>,
   validateShape: (response: unknown) => T | null,
+  memo?: RustResultMemo,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_SCHEDULE_CORE_BIN", "schedule-core", "paperclip-schedule-core");
+  const input = JSON.stringify(payload);
+  const memoKey = memo === undefined ? null : rustMemoKey(bin, subcommand, input);
+  if (memo !== undefined && memoKey !== null) {
+    const cached = memo.get<T>(memoKey);
+    if (cached !== undefined) return cached;
+  }
   const result = spawnSync(bin, [subcommand], {
-    input: JSON.stringify(payload),
+    input,
     encoding: "utf8",
     timeout: SCHEDULE_CORE_TIMEOUT_MS,
     maxBuffer: SCHEDULE_CORE_MAX_BUFFER_BYTES,
@@ -53,6 +66,7 @@ function runScheduleCoreStrict<T>(
   if (shaped === null) {
     throw new Error(`[schedule-core] bad_shape (${subcommand})`);
   }
+  if (memo !== undefined && memoKey !== null) memo.set(memoKey, shaped);
   return shaped;
 }
 
@@ -81,7 +95,7 @@ export function parseCronViaRust(expression: string): ScheduleCoreParsedCron {
       months: p.months,
       daysOfWeek: p.daysOfWeek,
     };
-  });
+  }, SCHEDULE_STATIC_RESULT_MEMO);
 }
 
 /** validate — {valid:true,error:null} 또는 {valid:false,error:string}. */
@@ -92,7 +106,7 @@ export function validateCronViaRust(expression: string): { error: string | null 
     if (valid === true && error === null) return { error: null };
     if (valid === false && typeof error === "string") return { error };
     return null;
-  });
+  }, SCHEDULE_STATIC_RESULT_MEMO);
 }
 
 /** next-run — 성공 {ok:true,nextMs:number|null}. nextMs:null=탐색 한도 내 매치 없음. */

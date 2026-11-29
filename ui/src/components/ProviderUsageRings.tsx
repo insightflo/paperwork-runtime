@@ -130,8 +130,8 @@ export function ProviderUsageRings({ companyId }: { companyId: string | null }) 
     queryKey: companyId ? queryKeys.usageQuotaWindows(companyId) : ["usage-quota-windows", "none"],
     queryFn: () => costsApi.quotaWindows(companyId!),
     enabled: Boolean(companyId) && ready,
-    refetchInterval: 60_000,
-    staleTime: 30_000,
+    refetchInterval: 300_000,
+    staleTime: 60_000,
   });
 
   const sorted = useMemo(() => sortQuotaProvidersByDepletion(Array.isArray(data) ? data : []), [data]);

@@ -36,7 +36,8 @@ export async function dispatchAcceptedResumeWork(
     blockedCount: 0, cancelledCount: 0, failedCount: 0, skippedCount: 0,
   };
   const claimedRequests = await claimPendingResumeRequests(db, { limit, owner });
-  const claimedExecutions = await claimStaleResumeExecutions(db, { limit, owner });
+  const staleClaimLimit = Math.max(0, limit - claimedRequests.length);
+  const claimedExecutions = staleClaimLimit === 0 ? [] : await claimStaleResumeExecutions(db, { limit: staleClaimLimit, owner });
   result.claimedCount = claimedRequests.length + claimedExecutions.length;
   const drivenRequestIds = new Set<string>();
   for (const request of claimedRequests) {

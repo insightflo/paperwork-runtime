@@ -131,13 +131,22 @@ async function commentOnValidationRecheckQueued(input: {
 // current producer completed. A late finish of an older input is not a recheck.
 // Retain the latest start across all successes: an older A can finish after B's recheck.
 // This is request deduplication only, never an official verdict or correction consumption.
-async function loadLatestSucceededHeartbeatStartedAt(db: Db, issueIds: string[]): Promise<Map<string, Date>> {
+export function singleValidationIssueCompanyId(issueById: Map<string, Pick<ValidationIssueState, "companyId">>, issueIds: string[]): string | null {
+  const companyIds = new Set(issueIds.map((issueId) => issueById.get(issueId)?.companyId));
+  return companyIds.size === 1 && !companyIds.has(undefined) ? [...companyIds][0] as string : null;
+}
+
+async function loadLatestSucceededHeartbeatStartedAt(db: Db, issueIds: string[], companyId: string | null): Promise<Map<string, Date>> {
   const latest = new Map<string, Date>();
   if (issueIds.length === 0) return latest;
   const rows = await db
     .select({ issueId: heartbeatRuns.issueId, startedAt: heartbeatRuns.startedAt })
     .from(heartbeatRuns)
-    .where(and(inArray(heartbeatRuns.issueId, issueIds), eq(heartbeatRuns.status, "succeeded")))
+    .where(and(
+      ...(companyId ? [eq(heartbeatRuns.companyId, companyId)] : []),
+      inArray(heartbeatRuns.issueId, issueIds),
+      eq(heartbeatRuns.status, "succeeded"),
+    ))
     .orderBy(desc(heartbeatRuns.startedAt), desc(heartbeatRuns.createdAt), desc(heartbeatRuns.id));
   for (const row of rows) {
     if (!row.issueId || !row.startedAt || latest.has(row.issueId)) continue;
@@ -165,7 +174,8 @@ export async function recheckValidationStepIssues(input: {
   const { db, stepRuns, stepById, issueById, validationCandidateIssueIds, latestValidationVerdictByIssueId, context } = input;
   const { isValidationGateCandidate, collectGateValidatedProducerStepIds } = callbacks;
   // Successful START evidence is only a duplicate-request fence, not a current-input verdict.
-  const latestSucceededHeartbeatByIssueId = await loadLatestSucceededHeartbeatStartedAt(db, validationCandidateIssueIds);
+  const latestSucceededHeartbeatByIssueId = await loadLatestSucceededHeartbeatStartedAt(db, validationCandidateIssueIds,
+    singleValidationIssueCompanyId(issueById, validationCandidateIssueIds));
 
   const stepRunByStepId = new Map(stepRuns.map((stepRun) => [stepRun.stepId, stepRun]));
   for (const stepRun of stepRuns) {

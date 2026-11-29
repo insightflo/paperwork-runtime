@@ -96,17 +96,14 @@ function isVolatileEnvKey(key: string): boolean {
   return VOLATILE_ENV_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
-function hashValue(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
+// One sha256 over a deterministic sorted serialization keeps key memory bounded
+// without paying one hash per env var on every (even cache-hit) lookup.
+// JSON encoding is injective, so values containing "\n" or "=" cannot collide.
 function discoveryCacheKey(command: string, cwd: string, env: Record<string, string>) {
-  const envKey = Object.entries(env)
+  const entries = Object.entries(env)
     .filter(([key]) => !isVolatileEnvKey(key))
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, value]) => `${key}=${hashValue(value)}`)
-    .join("\n");
-  return `${command}\n${cwd}\n${envKey}`;
+    .sort(([a], [b]) => a.localeCompare(b));
+  return createHash("sha256").update(JSON.stringify([command, cwd, entries])).digest("hex");
 }
 
 function pruneExpiredDiscoveryCache(now: number) {

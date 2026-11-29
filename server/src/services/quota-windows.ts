@@ -14,6 +14,19 @@ function providerSlugForAdapterType(type: string): string {
   }
 }
 
+function listQuotaCapableAdapters() {
+  return listServerAdapters().filter((adapter) => adapter.getQuotaWindows != null);
+}
+
+export function createQuotaWindowsRefreshPendingResults(): ProviderQuotaResult[] {
+  return listQuotaCapableAdapters().map((adapter) => ({
+    provider: providerSlugForAdapterType(adapter.type),
+    ok: false,
+    error: "quota refresh in progress; poll again shortly",
+    windows: [],
+  }));
+}
+
 /**
  * Asks each registered adapter for its provider quota windows and aggregates the results.
  * Adapters that don't implement getQuotaWindows() are silently skipped.
@@ -21,7 +34,7 @@ function providerSlugForAdapterType(type: string): string {
  * letting one provider's outage block the entire response.
  */
 export async function fetchAllQuotaWindows(): Promise<ProviderQuotaResult[]> {
-  const adapters = listServerAdapters().filter((a) => a.getQuotaWindows != null);
+  const adapters = listQuotaCapableAdapters();
 
   const settled = await Promise.allSettled(
     adapters.map((adapter) => withQuotaTimeout(adapter.type, adapter.getQuotaWindows!())),

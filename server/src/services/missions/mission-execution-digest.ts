@@ -169,7 +169,7 @@ export async function buildMissionExecutionDigest(
   const missionIssueRows = await db
     .select({ id: issues.id, identifier: issues.identifier, title: issues.title, status: issues.status })
     .from(issues)
-    .where(eq(issues.missionId, mission.id))
+    .where(and(eq(issues.companyId, mission.companyId), eq(issues.missionId, mission.id)))
     .orderBy(asc(issues.createdAt), asc(issues.id));
   const missionIssueIds = missionIssueRows.map((issue) => issue.id);
   if (missionIssueIds.length > 0) {

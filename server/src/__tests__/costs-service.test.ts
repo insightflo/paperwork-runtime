@@ -85,6 +85,7 @@ vi.mock("../services/index.js", () => ({
 
 vi.mock("../services/quota-windows.js", () => ({
   fetchAllQuotaWindows: mockFetchAllQuotaWindows,
+  createQuotaWindowsRefreshPendingResults: () => [],
 }));
 
 function createApp() {

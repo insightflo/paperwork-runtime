@@ -96,20 +96,20 @@ function InspectorBody(props: { companyId: string | null; issueId?: string | nul
     queryKey: props.companyId ? queryKeys.liveRuns(props.companyId) : ["live-runs", "none"],
     queryFn: () => heartbeatsApi.liveRunsForCompany(props.companyId!),
     enabled: Boolean(props.companyId) && (props.tab === "live" || props.tab === "subagents"),
-    refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? 750 : false),
+    refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? 3_000 : false),
   });
   const activeRun = liveQuery.data?.[0] ?? null;
   const logQuery = useQuery({
     queryKey: ["inspector-run-log", activeRun?.id ?? "none"],
     queryFn: () => heartbeatsApi.log(activeRun!.id, 0, LIVE_LOG_HIGHLIGHT_CAP),
     enabled: props.tab === "live" && Boolean(activeRun),
-    refetchInterval: 750,
+    refetchInterval: 3_000,
   });
   const opsQuery = useQuery({
     queryKey: ["inspector-run-workspace-ops", activeRun?.id ?? "none"],
     queryFn: () => heartbeatsApi.workspaceOperations(activeRun!.id),
     enabled: props.tab === "live" && Boolean(activeRun),
-    refetchInterval: 750,
+    refetchInterval: 3_000,
   });
   const queueQuery = useQuery({
     queryKey: ["ops-console-queue", props.companyId ?? "none"],

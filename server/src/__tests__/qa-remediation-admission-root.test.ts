@@ -411,13 +411,6 @@ it("commits public-sync C02 deferral and captures the corrected request through 
   const started = deferred<{ requestId: string; stepRunId: string;
     capture: NonNullable<Awaited<ReturnType<typeof prepareQaArtifactRequest>>> }>(), release = deferred<void>();
   const intervalMs = 812_347;
-  let scheduledQueueCallback: (() => void) | undefined;
-  const realSetInterval = globalThis.setInterval.bind(globalThis);
-  const intervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((handler: TimerHandler, timeout?: number) => {
-    const timer = realSetInterval(handler, timeout);
-    if (timeout === intervalMs && typeof handler === "function") scheduledQueueCallback = handler as () => void;
-    return timer;
-  }) as typeof globalThis.setInterval);
   let scheduler: ReturnType<typeof createNativeWorkflowScheduler> | undefined;
   const executorEntries: Array<{ requestId: string; stepRunId: string }> = [];
   try {
@@ -599,7 +592,6 @@ it("commits public-sync C02 deferral and captures the corrected request through 
       toolStepQueueIntervalMs: intervalMs, resumeDispatchIntervalMs: intervalMs + 2,
       logger: { info: () => undefined, warn: () => undefined, error: () => undefined } });
     scheduler.start();
-    expect(scheduledQueueCallback).toBeTypeOf("function");
     const dispatched = await within(started.promise, "active default tool queue request capture");
     expect(dispatched).toMatchObject({ requestId: ref.requestId, stepRunId: s.f.qa.id });
     expect(executorStarted).toBe(true);
@@ -683,7 +675,7 @@ it("commits public-sync C02 deferral and captures the corrected request through 
     const acceptedState = await waitForQueueCount(1);
     expect(acceptedState.lastToolStepClaimedCount).toBe(1);
     const acceptedAt = acceptedWhileExecuting!.lastDispatchAcceptedAt;
-    scheduledQueueCallback!();
+    await scheduler!.tick();
     const duplicateState = await waitForQueueCount(0);
     expect(duplicateState.lastToolStepClaimedCount).toBe(0);
     expect(executorEntries).toEqual([{ requestId: ref.requestId, stepRunId: s.f.qa.id }]);
@@ -732,7 +724,6 @@ it("commits public-sync C02 deferral and captures the corrected request through 
   } finally {
     release.resolve();
     scheduler?.stop();
-    intervalSpy.mockRestore();
     setWorkflowToolStepExecutor(null);
     await source.close();
   }

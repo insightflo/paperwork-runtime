@@ -5,18 +5,31 @@
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
+import { createRustResultMemo, rustMemoKey, type RustResultMemo } from "./rust-result-memo.js";
 
 const TIMEOUT_MS = 10_000;
 const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+const TOOL_PURE_RESULT_MEMO = createRustResultMemo({
+  ttlMs: 30_000,
+  maxEntries: 128,
+  maxKeyChars: 8 * 1024,
+});
 
 function runRustStrict<T>(
   subcommand: string,
   payload: unknown,
   validateShape: (response: unknown) => T | null,
+  memo?: RustResultMemo,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_TOOL_HYGIENE_CORE_BIN", "tool-hygiene-core", "paperclip-tool-hygiene-core");
+  const input = JSON.stringify(payload);
+  const memoKey = memo === undefined ? null : rustMemoKey(bin, subcommand, input);
+  if (memo !== undefined && memoKey !== null) {
+    const cached = memo.get<T>(memoKey);
+    if (cached !== undefined) return cached;
+  }
   const result = spawnSync(bin, [subcommand], {
-    input: JSON.stringify(payload),
+    input,
     encoding: "utf8",
     maxBuffer: MAX_BUFFER_BYTES,
     timeout: TIMEOUT_MS,
@@ -39,6 +52,7 @@ function runRustStrict<T>(
   if (shaped === null) {
     throw new Error(`[tool-hygiene-core] bad_shape (${subcommand})`);
   }
+  if (memo !== undefined && memoKey !== null) memo.set(memoKey, shaped);
   return shaped;
 }
 
@@ -94,7 +108,7 @@ export function hasToolSurfaceChangedViaRust(
 
 /** normalize-tool-error-signature — payload {text}. Rust 는 비문자열 text 를 exit 1 로 거절. */
 export function normalizeToolErrorSignatureViaRust(text: string): string {
-  return runRustStrict("normalize-tool-error-signature", { text }, asString);
+  return runRustStrict("normalize-tool-error-signature", { text }, asString, TOOL_PURE_RESULT_MEMO);
 }
 
 /** tool-error-signature-key — TS private signatureKey 의 시임. payload {tool, status, error}. */
@@ -103,7 +117,7 @@ export function toolErrorSignatureKeyViaRust(
   status: unknown,
   error: string,
 ): string {
-  return runRustStrict("tool-error-signature-key", { tool, status, error }, asString);
+  return runRustStrict("tool-error-signature-key", { tool, status, error }, asString, TOOL_PURE_RESULT_MEMO);
 }
 
 /** condense-tool-error-text — TS private condenseErrorText 의 시임. payload {error, count}. */
@@ -113,5 +127,5 @@ export function condenseToolErrorTextViaRust(error: string, count: number): stri
 
 /** is-sensitive-tool-env-key — payload {key}. */
 export function isSensitiveToolEnvKeyViaRust(key: string): boolean {
-  return runRustStrict("is-sensitive-tool-env-key", { key }, asBoolean);
+  return runRustStrict("is-sensitive-tool-env-key", { key }, asBoolean, TOOL_PURE_RESULT_MEMO);
 }

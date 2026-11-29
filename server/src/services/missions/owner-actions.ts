@@ -121,7 +121,7 @@ export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceD
         updatedAt: now,
       })
       .where(and(
-        eq(issues.missionId, mission.id),
+        eq(issues.companyId, mission.companyId), eq(issues.missionId, mission.id),
         eq(issues.originKind, "mission_main_executor_oversight"),
         isNull(issues.hiddenAt),
         sql`${issues.status} not in ('done', 'cancelled')`,
@@ -219,18 +219,18 @@ export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceD
       .where(and(eq(issues.companyId, mission.companyId), inArray(issues.id, issueIdsWithAncestors)));
   }
 
-  async function findMainExecutorIssue(missionId: string, originKind: string) {
+  async function findMainExecutorIssue(mission: MissionRow, originKind: string) {
     return db
       .select()
       .from(issues)
-      .where(and(eq(issues.missionId, missionId), eq(issues.originKind, originKind)))
+      .where(and(eq(issues.companyId, mission.companyId), eq(issues.missionId, mission.id), eq(issues.originKind, originKind)))
       .orderBy(asc(issues.createdAt), asc(issues.id))
       .limit(1)
       .then((rows) => rows[0] ?? null);
   }
 
   async function ensureMainExecutorPlanningIssue(mission: MissionRow) {
-    const existing = await findMainExecutorIssue(mission.id, "mission_main_executor_plan");
+    const existing = await findMainExecutorIssue(mission, "mission_main_executor_plan");
     if (existing) return existing;
     const candidates = await listCompanyExecutionCandidates(db, mission.companyId);
     const runnableRosterLines = formatCandidateRosterLines(candidates, mission.ownerAgentId);
@@ -372,7 +372,7 @@ export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceD
     workflowName: string,
     metadata: { workflowStepIds?: string[]; sourceRunId?: string; executionUnits?: Array<Record<string, unknown>> } = {},
   ): Promise<typeof issues.$inferSelect> {
-    const existing = await findMainExecutorIssue(mission.id, "mission_main_executor_oversight");
+    const existing = await findMainExecutorIssue(mission, "mission_main_executor_oversight");
     if (existing) {
       const nextTitle = `[OVERSIGHT] ${workflowName}`;
       if (!isTerminalMissionStatus(mission.status) && isTerminalIssueStatus(existing.status)) {

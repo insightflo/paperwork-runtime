@@ -12,6 +12,7 @@ import { closeStaleToolFailureOwnerActions } from "./tool-failure-owner-action-c
 export async function cancelOutstandingWorkflowIssues(
   db: Db,
   runId: string,
+  companyId: string,
 ): Promise<void> {
   const now = new Date();
   await db
@@ -25,6 +26,7 @@ export async function cancelOutstandingWorkflowIssues(
       executionLockedAt: null,
     })
     .where(and(
+      eq(issues.companyId, companyId),
       eq(issues.originKind, "workflow_execution"),
       eq(issues.originRunId, runId),
       sql`${issues.status} not in ('done', 'cancelled')`,
@@ -113,7 +115,7 @@ async function cleanupCancelledWorkflowRun(
   db: Db,
   run: { id: string; companyId: string; missionId: string | null },
 ): Promise<void> {
-  await cancelOutstandingWorkflowIssues(db, run.id);
+  await cancelOutstandingWorkflowIssues(db, run.id, run.companyId);
   await syncCancelledWorkflowRunState({
     db,
     run,

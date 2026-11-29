@@ -97,7 +97,7 @@ describe("pi models", () => {
   });
 });
 
-describe("pi models cache TTL", () => {
+describe("pi models cache", () => {
   let root: string;
   let command: string;
   let attemptsPath: string;
@@ -167,5 +167,42 @@ describe("pi models cache TTL", () => {
     await discoverPiModelsCached({ command, cwd: root, onCacheHit: (hit) => hits.push(hit) });
     await discoverPiModelsCached({ command, cwd: root, onCacheHit: (hit) => hits.push(hit) });
     expect(hits).toEqual([false, true]);
+  });
+
+  it("invalidates the cache when a non-volatile env value changes", async () => {
+    const env = { CUSTOM_PI_MODELS_TEST_KEY: "a" };
+    await discoverPiModelsCached({ command, cwd: root, env });
+    await discoverPiModelsCached({ command, cwd: root, env });
+    expect(await readAttempts()).toBe(1);
+    await discoverPiModelsCached({ command, cwd: root, env: { CUSTOM_PI_MODELS_TEST_KEY: "b" } });
+    expect(await readAttempts()).toBe(2);
+    await discoverPiModelsCached({ command, cwd: root, env });
+    expect(await readAttempts()).toBe(2);
+  });
+
+  it("does not invalidate the cache when only volatile env keys change", async () => {
+    await discoverPiModelsCached({
+      command,
+      cwd: root,
+      env: { PAPERCLIP_VOLATILE_TEST: "a", SHLVL: "1", npm_config_cache: "x" },
+    });
+    await discoverPiModelsCached({
+      command,
+      cwd: root,
+      env: { PAPERCLIP_VOLATILE_TEST: "b", SHLVL: "2", npm_config_cache: "y" },
+    });
+    expect(await readAttempts()).toBe(1);
+  });
+
+  it("produces the same cache key regardless of env key insertion order", async () => {
+    await discoverPiModelsCached({ command, cwd: root, env: { ZZ_KEY_A: "1", ZZ_KEY_B: "2" } });
+    await discoverPiModelsCached({ command, cwd: root, env: { ZZ_KEY_B: "2", ZZ_KEY_A: "1" } });
+    expect(await readAttempts()).toBe(1);
+  });
+
+  it("distinguishes env values that would collide under a naive newline-joined serialization", async () => {
+    await discoverPiModelsCached({ command, cwd: root, env: { ZZ_A: "1\nZZ_B=2" } });
+    await discoverPiModelsCached({ command, cwd: root, env: { ZZ_A: "1", ZZ_B: "2" } });
+    expect(await readAttempts()).toBe(2);
   });
 });

@@ -26,6 +26,29 @@ const fail = (): never => { throw conflict("Owner human request current referenc
   reason: "owner_human_request_current_mismatch",
 }); };
 
+const OWNER_HUMAN_READ_SERIALIZATION_ATTEMPTS = 3;
+const MAX_SQLSTATE_CAUSE_DEPTH = 5;
+
+function hasSerializationSqlState(error: unknown, depth: number, seen: Set<unknown>): boolean {
+  if (depth > MAX_SQLSTATE_CAUSE_DEPTH || error == null || seen.has(error)) return false;
+  seen.add(error);
+  if (typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; cause?: unknown };
+  if (typeof candidate.code === "string" && candidate.code === "40001") return true;
+  return candidate.cause === undefined ? false : hasSerializationSqlState(candidate.cause, depth + 1, seen);
+}
+
+async function withOwnerHumanReadSerializationRetry<T>(read: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt >= OWNER_HUMAN_READ_SERIALIZATION_ATTEMPTS
+        || !hasSerializationSqlState(error, 0, new Set<unknown>())) throw error;
+    }
+  }
+}
+
 async function readCardAndDelivery(tx: OwnerHumanTx, current: OwnerHumanCurrentRecord) {
   const lifetime = current.lifetime;
   const keyed = lifetime.identityMode === "keyed";
@@ -97,7 +120,7 @@ export async function readOwnerHumanRequest(input: {
   if (actor.actorType !== "agent" || !actor.agentId) throw forbidden("Agent authentication required");
   if (!actor.runId) throw unauthorized("Agent run id required");
   const agentId = actor.agentId, heartbeatRunId = actor.runId;
-  return input.db.transaction(async (tx) => {
+  return withOwnerHumanReadSerializationRetry(() => input.db.transaction(async (tx) => {
     const [issue] = await tx.select().from(issues).where(and(
       eq(issues.id, input.issueId), eq(issues.companyId, input.companyId)));
     if (!issue?.missionId) return fail();
@@ -175,5 +198,5 @@ export async function readOwnerHumanRequest(input: {
         humanRequest: { schemaVersion: 1 as const, requestKey: lifetime.requestKey,
           expectedCurrentLifetimeId: lifetime.lifetimeId } } : null,
     };
-  }, { isolationLevel: "repeatable read" });
+  }, { isolationLevel: "repeatable read" }));
 }
