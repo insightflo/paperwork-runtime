@@ -456,7 +456,7 @@ export function createRunMainExecutorSupervision({
             safeToAutoApply: false,
           });
           if (sourceIssue && deps.onOwnerActionCreated && input.dispatchStalledOwnerActionWakeups
-            && (await admitHumanCardForSource(db, mission.companyId, sourceIssue.id)).admit) {
+            && (await admitHumanCardForSource(db, mission.companyId, sourceIssue.id)).cause !== "auto_recoverable_error_code") {
             void Promise.resolve(deps.onOwnerActionCreated({
               mission, issue, sourceIssue, reason: "mission_unblock_action_stalled",
             })).catch((err) => {

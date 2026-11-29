@@ -62,6 +62,19 @@ describeDb("owner unblock wake suppression", () => {
     expect(w.onOwnerActionCreated).not.toHaveBeenCalled();
   });
 
+  it("still wakes the owner when creating an anchor while source settlement is pending", async () => {
+    const w = await seedMission();
+    const source = await seedBlockedSource(w);
+    await seedTerminalSourceRun(w, source.id, { errorCode: null, settled: false });
+    const anchor = await w.svc.ensureMainExecutorUnblockIssue(w.mission, source);
+    expect(anchor).toEqual(expect.objectContaining({ originId: source.id, assigneeAgentId: w.ownerAgentId, status: "todo" }));
+    expect(w.onOwnerActionCreated).toHaveBeenCalledTimes(1);
+    expect(w.onOwnerActionCreated).toHaveBeenCalledWith(expect.objectContaining({
+      issue: expect.objectContaining({ id: anchor.id }), sourceIssue: expect.objectContaining({ id: source.id }),
+      reason: "mission_unblock_action_created",
+    }));
+  });
+
   it("still wakes the owner when creating an anchor for a non-auto-recoverable source", async () => {
     const w = await seedMission();
     const source = await seedBlockedSource(w);
@@ -104,6 +117,16 @@ describeDb("owner unblock wake suppression", () => {
     ]));
     expect(await unblockAnchors(w)).toEqual([expect.objectContaining({ id: w.anchor.id })]);
     expect(w.onOwnerActionCreated).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stalled owner-action re-wake while source settlement is pending", async () => {
+    const w = await seedStalledOwnerAction({ errorCode: null, settled: false });
+    await runStalledSweep(w);
+    expect(w.onOwnerActionCreated).toHaveBeenCalledTimes(1);
+    expect(w.onOwnerActionCreated).toHaveBeenCalledWith(expect.objectContaining({
+      issue: expect.objectContaining({ id: w.anchor.id }), sourceIssue: expect.objectContaining({ id: w.source.id }),
+      reason: "mission_unblock_action_stalled",
+    }));
   });
 
   it("keeps the stalled owner-action re-wake for a real blocked non-auto-recoverable cause", async () => {

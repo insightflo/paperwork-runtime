@@ -96,14 +96,14 @@ describeDb("human card runaway repair (R1–R4)", () => {
     expect(onOwnerActionCreated).not.toHaveBeenCalled();
   });
 
-  it("R1a: suppresses the renewal human card while settlement is still pending (errorCode null, settledAt null)", async () => {
+  it("R1a: suppresses the renewal human card while settlement is still pending but preserves the owner wake", async () => {
     const w = await answeredWorld();
     await seedSourceRun(w, { errorCode: null, settled: false, status: "cancelled" });
     const beforeCards = (await cards(w)).length;
     const onOwnerActionCreated = vi.fn();
     await produce(w, { onOwnerActionCreated });
     expect((await cards(w))).toHaveLength(beforeCards);
-    expect(onOwnerActionCreated).not.toHaveBeenCalled();
+    expect(onOwnerActionCreated).toHaveBeenCalledTimes(1);
   });
 
   it("R1a control: still renews the human card for a non-auto-recoverable settled failure", async () => {

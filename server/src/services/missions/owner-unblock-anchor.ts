@@ -202,7 +202,7 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
       }
       const language = await loadCompanySystemLanguage(tx as unknown as Db, mission.companyId);
       const admission = await admitHumanCardForSource(tx, mission.companyId, source.id);
-      suppressOwnerWake = !admission.admit;
+      suppressOwnerWake = admission.cause === "auto_recoverable_error_code";
       const issue = await createMissionOwnerActionIssue(tx as unknown as Db, mission.companyId, {
         assigneeAgentId: mission.ownerAgentId,
         description: buildMissionOwnerUnblockDescription(mission, source, {
