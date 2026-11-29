@@ -18,6 +18,7 @@ describe("runtime command extraction fast path", () => {
       "plain stdout text",
       JSON.stringify({ type: "message_update", delta: "working" }),
       JSON.stringify({ type: "turn_end", message: { role: "assistant", content: "command" } }),
+      String.raw`{"type":"turn_end","message":{"role":"assistant","content":"comm\u0061nd"}}`,
     ];
 
     for (const line of lines) {

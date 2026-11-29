@@ -3,14 +3,13 @@
 import { extractRuntimeCommandViaRust } from "./runtime-guard-core-client.js";
 
 const JSON_OBJECT_MARKER = "{";
-const COMMAND_KEY_MARKER = "\"command\"";
-const JSON_UNICODE_ESCAPE_MARKER = "\\u";
+const COMMAND_KEY_PATTERN = /"(?:c|\\u0063)(?:o|\\u006[fF])(?:m|\\u006[dD])(?:m|\\u006[dD])(?:a|\\u0061)(?:n|\\u006[eE])(?:d|\\u006[dD])"\s*:/;
 const HERMES_SHELL_MARKER = "💻";
 
 export function canLineContainRuntimeCommand(adapterType: string, line: string): boolean {
   if (adapterType === "hermes_local") return line.includes(HERMES_SHELL_MARKER);
   if (!line.includes(JSON_OBJECT_MARKER)) return false;
-  return line.includes(COMMAND_KEY_MARKER) || line.includes(JSON_UNICODE_ESCAPE_MARKER);
+  return COMMAND_KEY_PATTERN.test(line);
 }
 
 export function extractRuntimeCommand(adapterType: string, line: string) {
