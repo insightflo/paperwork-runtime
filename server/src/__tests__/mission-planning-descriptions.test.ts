@@ -13,6 +13,8 @@ describe("mission planning descriptions", () => {
 
     expect(description).toContain("Infer the mission's work type");
     expect(description).toContain("Find suitable public support opportunities");
+    expect(description).toContain("Keep planning exploration bounded");
+    expect(description).toContain("smallest set of files or records needed for concrete unknowns");
     expect(description).toContain("expectedOutput");
     expect(description).toContain("acceptanceCriteria");
     expect(description).toContain("evidenceRequired");

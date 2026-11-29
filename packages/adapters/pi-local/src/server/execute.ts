@@ -186,13 +186,25 @@ const sleepForMs = (ms: number): Promise<void> =>
   });
 
 export const DEFAULT_PI_MAX_TURNS = 60;
+export const DEFAULT_PI_PLAN_MAX_TURNS = 25;
+
+function defaultPiMaxTurnsForConfig(config: Record<string, unknown>): number {
+  return asString(config.taskTitle, "").trimStart().toUpperCase().startsWith("[PLAN]")
+    ? DEFAULT_PI_PLAN_MAX_TURNS
+    : DEFAULT_PI_MAX_TURNS;
+}
 
 export function resolvePiMaxTurns(config: Record<string, unknown>): number {
+  const fallback = defaultPiMaxTurnsForConfig(config);
   const raw = config.maxTurns ?? config.maxTurnsPerRun;
-  if (raw === undefined || raw === null) return DEFAULT_PI_MAX_TURNS;
+  if (raw === undefined || raw === null) return fallback;
   const parsed = asNumber(raw, Number.NaN);
-  if (!Number.isFinite(parsed)) return DEFAULT_PI_MAX_TURNS;
+  if (!Number.isFinite(parsed)) return fallback;
   return Math.max(0, Math.floor(parsed));
+}
+
+export function buildPiTurnBudgetExceededMessage(maxTurns: number): string {
+  return `Pi reached the Paperwork turn budget of ${maxTurns} turns and was aborted`;
 }
 
 async function ensureSessionsDir(sessionsDir: string): Promise<string> {
@@ -694,7 +706,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const parsed = parsePiJsonl(proc.stdout);
     if (promptRejection) parsed.errors.push(promptRejection);
     if (turnBudgetExceeded) {
-      parsed.errors.push(`Pi reached the Paperclip turn budget of ${maxTurns} turns and was aborted`);
+      parsed.errors.push(buildPiTurnBudgetExceededMessage(maxTurns));
     }
     timing.parseMs = hrElapsedMs(parseStart);
     
