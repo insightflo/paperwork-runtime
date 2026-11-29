@@ -97,6 +97,9 @@ export function Dashboard() {
   });
 
   const recentIssues = useMemo(() => (issues ? getRecentIssues(issues) : []), [issues]);
+  const recentMissions = useMemo(() => [...(missions ?? [])]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 5), [missions]);
 
   const issueById = useMemo(() => {
     const map = new Map<string, Issue>();
@@ -133,10 +136,10 @@ export function Dashboard() {
       (controlPlaneSummary?.pendingWorktreeProposals ?? 0) +
       (controlPlaneSummary?.openBudgetIncidents ?? 0));
 
-  const agentName = (id: string | null) => {
-    if (!id || !agents) return null;
-    return agents.find((a) => a.id === id)?.name ?? null;
-  };
+  const agentNameById = useMemo(
+    () => new Map((agents ?? []).map((agent): [string, string] => [agent.id, agent.name])),
+    [agents],
+  );
 
   if (!selectedCompanyId) {
     if (companies.length === 0) {
@@ -308,22 +311,19 @@ export function Dashboard() {
                   최근 미션
                 </h3>
                 <div className="tactile-card overflow-hidden rounded-[12px] border border-slate-200/90 bg-white text-slate-950 divide-y divide-slate-200/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:text-[#eef2f8] dark:divide-white/[0.06] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]">
-                  {[...missions]
-                    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-                    .slice(0, 5)
-                    .map((mission) => (
-                      <Link
-                        key={mission.id}
-                        to={`/missions/${mission.id}`}
-                        className="px-4 py-3 text-sm cursor-pointer hover:bg-slate-50/90 dark:hover:bg-[#141b2a] transition-colors no-underline text-inherit block"
-                      >
-                        <div className="flex items-center gap-3">
-                          <Rocket className="h-4 w-4 shrink-0 text-slate-400 dark:text-[#627089]" />
-                          <span className="flex-1 truncate">{mission.title}</span>
-                          <StatusBadge status={mission.status} />
-                        </div>
-                      </Link>
-                    ))}
+                  {recentMissions.map((mission) => (
+                    <Link
+                      key={mission.id}
+                      to={`/missions/${mission.id}`}
+                      className="px-4 py-3 text-sm cursor-pointer hover:bg-slate-50/90 dark:hover:bg-[#141b2a] transition-colors no-underline text-inherit block"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Rocket className="h-4 w-4 shrink-0 text-slate-400 dark:text-[#627089]" />
+                        <span className="flex-1 truncate">{mission.title}</span>
+                        <StatusBadge status={mission.status} />
+                      </div>
+                    </Link>
+                  ))}
                 </div>
               </div>
             )}
@@ -362,7 +362,7 @@ export function Dashboard() {
                               {issue.identifier ?? issue.id.slice(0, 8)}
                             </span>
                             {issue.assigneeAgentId && (() => {
-                              const name = agentName(issue.assigneeAgentId);
+                              const name = agentNameById.get(issue.assigneeAgentId!) ?? null;
                               return name
                                 ? <span className="hidden sm:inline-flex"><Identity name={name} size="sm" /></span>
                                 : null;
