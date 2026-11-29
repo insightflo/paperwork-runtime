@@ -7,6 +7,7 @@ import { usePluginAction, useWorkflowRunDetail } from "./workflow-page-api.js";
 import { applyStepRunsToGraphSteps } from "./workflow-graph.js";
 import { WorkflowReplacementProposal } from "./workflow-replacement-proposal.js";
 import { deriveHarnessStatus } from "./workflow-harness-status.js";
+import { LiveWorkflowHarnessBar } from "../../components/workflows/LiveWorkflowHarnessBar.js";
 import { WorkflowHarnessStatusBar } from "../../components/workflows/WorkflowHarnessStatusBar.js";
 import { cn } from "../../lib/utils";
 
@@ -93,12 +94,18 @@ export function WorkflowRunDetailPanel({
       ) : null}
       {detail.data.run.status === "failed" && <WorkflowReplacementProposal key={`${companyId}:${runId}`} companyId={companyId} runId={runId} />}
       {harnessStatus ? (
-        <WorkflowHarnessStatusBar
-          route={harnessStatus.route}
-          stallStatus={harnessStatus.stallStatus}
-          idleMs={harnessStatus.idleMs}
-          advisorGate={harnessStatus.advisorGate}
-          successRatePct={harnessStatus.successRatePct}
+        <LiveWorkflowHarnessBar
+          runId={runId}
+          isRunning={detail.data.run.status === "running" || detail.data.run.status === "pending"}
+          fallback={(
+            <WorkflowHarnessStatusBar
+              route={harnessStatus.route}
+              stallStatus={harnessStatus.stallStatus}
+              idleMs={harnessStatus.idleMs}
+              advisorGate={harnessStatus.advisorGate}
+              successRatePct={harnessStatus.successRatePct}
+            />
+          )}
         />
       ) : null}
       <Suspense fallback={null}>

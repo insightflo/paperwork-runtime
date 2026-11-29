@@ -230,5 +230,6 @@ describe("Workflows a11y", () => {
     }
     expect(header!.querySelector("button[aria-label='Help']")).toBeTruthy();
     expect(header!.querySelector("[role='status']")).toBeTruthy();
+    expect(host!.querySelector("#wf-header + section[aria-label='워크플로 하네스 플릿']")).toBeTruthy();
   });
 });
