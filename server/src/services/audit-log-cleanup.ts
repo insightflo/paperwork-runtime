@@ -75,6 +75,7 @@ export async function runAuditLogCleanup(db: Db): Promise<{
 export function createAuditLogCleanupJob(db: Db) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let generation = 0;
+  let runInFlight = false;
   const activeRuns = new Set<Promise<void>>();
 
   function trackRun(promise: Promise<void>): Promise<void> {
@@ -84,6 +85,8 @@ export function createAuditLogCleanupJob(db: Db) {
   }
 
   async function run(): Promise<void> {
+    if (runInFlight) return;
+    runInFlight = true;
     try {
       const result = await runAuditLogCleanup(db);
       const total = result.worktreeAuditLogDeleted + result.toolAuditLogDeleted + result.srbDeliveryLogDeleted;
@@ -92,6 +95,8 @@ export function createAuditLogCleanupJob(db: Db) {
       }
     } catch (err) {
       logger.error({ err }, "Audit log cleanup: failed");
+    } finally {
+      runInFlight = false;
     }
   }
 
@@ -102,6 +107,7 @@ export function createAuditLogCleanupJob(db: Db) {
       timer = setInterval(() => {
         if (timer && currentGeneration === generation) void trackRun(run());
       }, CLEANUP_INTERVAL_MS);
+      timer.unref?.();
       trackRun(run());
     },
     stop() {
