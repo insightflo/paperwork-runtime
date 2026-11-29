@@ -38,12 +38,26 @@ function asPayload(value: unknown): HumanOperatorRequestPayload | null {
   return record as HumanOperatorRequestPayload;
 }
 
+function fallbackCompactSummary(parts: readonly unknown[]): string {
+  const text = parts
+    .map((part) => typeof part === "string" ? part.replace(/\s+/g, " ").trim() : "")
+    .filter((part) => part !== "")
+    .join(" — ");
+  const chars = Array.from(text);
+  return chars.length > 240 ? `${chars.slice(0, 240).join("").trimEnd()}…` : text;
+}
+
 function compactSummary(payload: HumanOperatorRequestPayload, missionTitle: string): string {
-  return formatOperatorDecisionSummary({
+  const input = {
     decision: payload.decision, missionTitle, issueTitle: payload.issueTitle,
     issueIdentifier: payload.issueIdentifier, issueId: payload.issueId,
     reason: payload.reason, nextAction: payload.nextAction, evidence: payload.evidence,
-  });
+  };
+  try {
+    return formatOperatorDecisionSummary(input);
+  } catch {
+    return fallbackCompactSummary([payload.reason, payload.nextAction, missionTitle]);
+  }
 }
 
 function isOpen(status: string): boolean {

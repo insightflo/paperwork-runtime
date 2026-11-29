@@ -71,20 +71,21 @@ describe("planContextWindowAllocation", () => {
     expect(plan.remainingChars).toBe(0);
   });
 
-  it("marks truncated required sections while preserving their allocated prefix", () => {
+  it("reserves truncation-marker space for required sections when it fits the remaining budget", () => {
     const plan = planContextWindowAllocation([
-      { name: "required", content: "abcdefgh", priority: 1, required: true },
-    ], 5);
+      { name: "required", content: "abcdefghijklmnopqrstuvwx", priority: 1, required: true },
+    ], 20);
 
     expect(plan.sections[0]).toEqual({
       name: "required",
-      content: "abcde...[truncated]",
-      originalChars: 8,
-      allocatedChars: 5,
+      content: "abcdef...[truncated]",
+      originalChars: 24,
+      allocatedChars: 20,
       truncated: true,
       dropped: false,
     });
-    expect(plan.totalAllocatedChars).toBe(5);
+    expect(plan.sections[0]?.content.length).toBe(20);
+    expect(plan.totalAllocatedChars).toBe(20);
     expect(plan.remainingChars).toBe(0);
   });
 
@@ -106,7 +107,7 @@ describe("planContextWindowAllocation", () => {
       name: "second-required",
       content: "...[truncated]",
       originalChars: 4,
-      allocatedChars: 0,
+      allocatedChars: 14,
       truncated: true,
       dropped: false,
     });
@@ -117,9 +118,24 @@ describe("planContextWindowAllocation", () => {
       truncated: false,
       dropped: true,
     });
-    expect(plan.totalAllocatedChars).toBe(4);
+    expect(plan.totalAllocatedChars).toBe(18);
     expect(plan.totalDroppedChars).toBe(4);
     expect(plan.remainingChars).toBe(0);
+  });
+
+  it("accounts for every emitted character in allocatedChars and totalAllocatedChars", () => {
+    const plan = planContextWindowAllocation([
+      { name: "first-required", content: "abcd", priority: 1, required: true },
+      { name: "second-required", content: "wxyz", priority: 2, required: true },
+      { name: "optional", content: "mnop", priority: 3 },
+    ], 4);
+
+    for (const section of plan.sections) {
+      expect(section.content.length).toBeLessThanOrEqual(section.allocatedChars);
+    }
+    expect(plan.totalAllocatedChars).toBe(
+      plan.sections.reduce((total, section) => total + section.allocatedChars, 0),
+    );
   });
 
   it("gives required sections precedence over lower-numbered optional priorities", () => {

@@ -34,11 +34,14 @@ function runScheduleCoreStrict<T>(
     throw new Error(`[schedule-core] spawn_error (${subcommand}): ${result.error.message}`);
   }
   if (result.status !== 0) {
-    const stderr = String(result.stderr ?? "").trim();
+    const stderr = String(result.stderr ?? "").trim().slice(-512);
     const exitReason = result.status === null && result.signal
       ? `signal_${result.signal}`
       : `exit_${result.status ?? "signal"}`;
-    throw new Error(stderr || `[schedule-core] ${exitReason} (${subcommand})`);
+    if (result.status === 1 && stderr !== "") {
+      throw new Error(stderr);
+    }
+    throw new Error(`[schedule-core] ${exitReason} (${subcommand})${stderr ? `: ${stderr}` : ""}`);
   }
   let parsed: unknown;
   try {

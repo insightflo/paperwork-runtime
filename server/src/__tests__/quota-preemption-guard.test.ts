@@ -213,6 +213,26 @@ describe("evaluateQuotaPreemption", () => {
     });
   });
 
+  it("falls back to default thresholds when configured headrooms are NaN or infinite", () => {
+    const nonFiniteOverrides = [
+      { criticalHeadroomPct: Number.NaN, deferralHeadroomPct: Number.NaN },
+      { criticalHeadroomPct: Number.POSITIVE_INFINITY, deferralHeadroomPct: Number.POSITIVE_INFINITY },
+      { criticalHeadroomPct: Number.NEGATIVE_INFINITY, deferralHeadroomPct: Number.NEGATIVE_INFINITY },
+    ];
+
+    for (const overrides of nonFiniteOverrides) {
+      expect(evaluate({
+        priority: "background_periodic",
+        remainingHeadroomPct: 10,
+        ...overrides,
+      })).toEqual({
+        action: "defer",
+        reason: "Quota headroom is below the background deferral threshold",
+        retryAfterSec: 60,
+      });
+    }
+  });
+
   it("normalizes inverted deferral and critical thresholds", () => {
     expect(
       evaluate({

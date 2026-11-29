@@ -1,10 +1,6 @@
 // server/src/services/heartbeat-core-client-s2b.ts
 //
 // [목적] crates/heartbeat-core Stage 2B 서브커맨드의 동기(sync) Rust SSOT Node 브리지.
-//   - session-reset: heartbeat-session-reset.ts 3종(hasWorkflowQaReworkContract /
-//     shouldResetTaskSessionForWake / describeSessionResetReason)을 한 번에 계산
-//   - output-validation: heartbeat-output-validation.ts 2종
-//     (canApplyMissingWorkProductRegistrationGate / resolveStepRunRequiresWorkProduct)
 //   - progress-evidence: heartbeat-stability.ts hasRunProgressEvidence
 //   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
@@ -20,8 +16,14 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => T | null,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_HEARTBEAT_CORE_BIN", "heartbeat-core", "paperclip-heartbeat-core");
+  let input: string;
+  try {
+    input = JSON.stringify(payload);
+  } catch (err) {
+    throw new Error(`[heartbeat-core] serialize_error (${subcommand}): ${err instanceof Error ? err.message : String(err)}`);
+  }
   const result = spawnSync(bin, [subcommand], {
-    input: JSON.stringify(payload),
+    input,
     encoding: "utf8",
     maxBuffer: HB_MAX_BUFFER_BYTES,
     timeout: HB_TIMEOUT_MS,
@@ -44,58 +46,6 @@ function runRustStrict<T>(
     throw new Error(`[heartbeat-core] bad_shape (${subcommand})`);
   }
   return shaped;
-}
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetHeartbeatCoreS2bFallbackWarningsForTests(): void {}
-
-// --- session-reset ---------------------------------------------------------
-
-export type SessionResetRustBundle = {
-  hasQaReworkContract: boolean;
-  shouldReset: boolean;
-  reason: string | null;
-};
-
-function isSessionResetBundle(value: unknown): value is SessionResetRustBundle {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const v = value as Partial<SessionResetRustBundle>;
-  return typeof v.hasQaReworkContract === "boolean"
-    && typeof v.shouldReset === "boolean"
-    && (typeof v.reason === "string" || v.reason === null);
-}
-
-/** session-reset 시임. contextSnapshot(null/undefined 포함)을 그대로 payload 로 보낸다. */
-export function sessionResetViaRust(contextSnapshot: unknown): SessionResetRustBundle {
-  return runRustStrict("session-reset", { contextSnapshot }, (r) =>
-    isSessionResetBundle(r) ? r : null);
-}
-
-// --- output-validation -------------------------------------------------------
-
-export type OutputValidationRustResponse = {
-  gate: boolean;
-  stepRequires?: boolean;
-};
-
-function isOutputValidationResponse(value: unknown): value is OutputValidationRustResponse {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const v = value as Partial<OutputValidationRustResponse>;
-  if (typeof v.gate !== "boolean") return false;
-  return v.stepRequires === undefined || typeof v.stepRequires === "boolean";
-}
-
-/**
- * output-validation 시임. metadata 3상 판정에는 gate 계산에 영향을 줄 수 없는 빈 issue({})를
- *   서비스 호출부가 실어 보낸다. stepRequires 의 absent(undefined) 는 "미스탬프"의 정상 결과다.
- */
-export function outputValidationViaRust(payload: {
-  issue: unknown;
-  stepRunRequiresWorkProduct?: unknown;
-  metadata?: unknown;
-}): OutputValidationRustResponse {
-  return runRustStrict("output-validation", payload, (r) =>
-    isOutputValidationResponse(r) ? r : null);
 }
 
 // --- progress-evidence -------------------------------------------------------

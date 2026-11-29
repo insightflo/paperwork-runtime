@@ -46,13 +46,22 @@ describe("cache-key-canonicalizer", () => {
     );
   });
 
+  it("does not collide when namespace and version contain colons", () => {
+    const payload = { same: true };
+    const left = buildCanonicalCacheKey("a:b", payload, "c");
+    const right = buildCanonicalCacheKey("a", payload, "b:c");
+
+    expect(left.sha256).not.toBe(right.sha256);
+    expect(left.key).not.toBe(right.key);
+  });
+
   it("returns deterministic canonical JSON, sha256, and key formats", () => {
     const payload = { z: 1, a: "x" };
     const result = buildCanonicalCacheKey("cache", payload);
 
     expect(result.canonicalJson).toBe('{"a":"x","z":1}');
-    expect(result.sha256).toBe("159c5a97edc4d1ad48460971981bcfec907177e37334df011988b7f0431e27da");
-    expect(result.key).toBe("cache:v1:159c5a97edc4d1ad48460971981bcfec");
+    expect(result.sha256).toBe("718d8311c04fb75d142e5ea907391eace041c3d946c546236928124164c9c87a");
+    expect(result.key).toBe("cache:v1:718d8311c04fb75d142e5ea907391eac");
     expect(result.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(result.key).toMatch(/^cache:v1:[0-9a-f]{32}$/);
     expect(buildCanonicalCacheKey("cache", payload)).toEqual(result);

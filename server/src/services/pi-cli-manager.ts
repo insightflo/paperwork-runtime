@@ -160,7 +160,7 @@ function isRuntimeStatus(value: unknown): value is CliRuntimeStatus {
     && typeof value.name === "string" && typeof value.adapterType === "string"
     && typeof value.installed === "boolean" && isNullableString(value.executablePath)
     && isNullableString(value.version) && typeof value.authConfigured === "boolean"
-    && isNullableString(value.authSource) && isNonNegativeSafeInteger(value.modelCount)
+    && (value.authSource === undefined || isNullableString(value.authSource)) && isNonNegativeSafeInteger(value.modelCount)
     && isStringArray(value.sampleModels) && typeof value.supportsSelfUpdate === "boolean"
     && typeof value.supportsModelUpdate === "boolean" && typeof value.supportsProviderSync === "boolean"
     && (value.latestVersion === undefined || isNullableString(value.latestVersion))
@@ -432,7 +432,7 @@ export async function logoutPiCliProvider(
     piAgentDir: agentDir,
     runtimeId,
     providerId,
-  }, logoutOutputFromResponse);
+  }, logoutOutputFromResponse).catch(() => undefined);
   const { command } = resolvePiCommand(opts);
   let cliError: string | undefined;
   if (runtimeId === "pi") {

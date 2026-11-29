@@ -65,6 +65,18 @@ describe("evictStaleContextEntries", () => {
     expect(result.reclaimedBytes).toBe(160);
   });
 
+  it("treats a NaN maxTotalBytes limit as zero instead of disabling capacity eviction", () => {
+    const result = evictStaleContextEntries([
+      { id: "young", updatedAtMs: 300, ttlMs: 10_000, sizeBytes: 20 },
+      { id: "old", updatedAtMs: 100, ttlMs: 10_000, sizeBytes: 10 },
+    ], { nowMs: 1_000, maxTotalBytes: Number.NaN });
+
+    expect(result.capacityEvictedIds).toEqual(["old", "young"]);
+    expect(result.keptIds).toEqual([]);
+    expect(result.keptBytes).toBe(0);
+    expect(result.reclaimedBytes).toBe(30);
+  });
+
   it("sanitizes entry sizes before byte accounting", () => {
     const result = evictStaleContextEntries([
       { id: "expired-fraction", updatedAtMs: 0, ttlMs: 100, sizeBytes: 10.9 },

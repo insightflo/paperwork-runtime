@@ -31,6 +31,15 @@ function decisionTimestamp(value: Date | string | null): string {
   return Number.isNaN(date.getTime()) ? "1970-01-01T00:00:00.000Z" : date.toISOString();
 }
 
+function fallbackDecisionSummary(parts: readonly unknown[]): string {
+  const text = parts
+    .map((part) => typeof part === "string" ? part.replace(/\s+/g, " ").trim() : "")
+    .filter((part) => part !== "")
+    .join(" — ");
+  const chars = Array.from(text);
+  return chars.length > 240 ? `${chars.slice(0, 240).join("").trimEnd()}…` : text;
+}
+
 function decisionSummary(input: {
   decision: "request_input" | "escalate";
   issueId: string;
@@ -39,7 +48,11 @@ function decisionSummary(input: {
   evidence?: string;
 }): string {
   // [display-only] 구조화된 결정 필드로 한국어 운영자 카드 요약. rule 8: 표시 전용.
-  return formatOperatorDecisionSummary(input);
+  try {
+    return formatOperatorDecisionSummary(input);
+  } catch {
+    return fallbackDecisionSummary([input.reason, input.nextAction]);
+  }
 }
 
 export function missionOwnerHumanReportEvents(input: {
