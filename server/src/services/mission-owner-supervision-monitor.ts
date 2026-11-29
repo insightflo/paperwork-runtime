@@ -13,6 +13,7 @@ import { isStaleSourceWakeupEnabled } from "./missions/stale-source-wakeup-gate.
 import { sweepApprovedRevisionStarts } from "./workflow/approved-revision-start.js";
 import { createMissionOversightFailureLane, type MissionOversightFailureWakeRequestedHandler } from "./mission-oversight-failure-lane.js";
 import { createMissionOversightLivenessLane, type MissionOversightLivenessGhostWakeRequestedHandler } from "./mission-oversight-liveness-lane.js";
+import { skipWakeupWhenMissionBlocksWork } from "./missions/mission-wake-guards.js";
 
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_STALE_AFTER_MINUTES = 30;
@@ -75,16 +76,16 @@ export function createMissionOwnerSupervisionMonitor(
     running = true;
     try {
       const service = missionService(db, {
-        onOwnerActionCreated: options.onOwnerActionCreated,
+        onOwnerActionCreated: skipWakeupWhenMissionBlocksWork(options.onOwnerActionCreated),
         onOwnerDecisionRetrySourceIssueApplied: options.onOwnerDecisionRetrySourceIssueApplied,
-        onStaleSourceIssueWakeupRequested: options.onStaleSourceIssueWakeupRequested,
-        onWorkProductReuseWakeRequested: options.onWorkProductReuseWakeRequested,
+        onStaleSourceIssueWakeupRequested: skipWakeupWhenMissionBlocksWork(options.onStaleSourceIssueWakeupRequested),
+        onWorkProductReuseWakeRequested: skipWakeupWhenMissionBlocksWork(options.onWorkProductReuseWakeRequested),
         onPlanQaIssueCreated: options.onPlanQaIssueCreated,
-        onPlanSubmissionMissing: options.onPlanSubmissionMissing,
-        onPlanRevisionRequested: options.onPlanRevisionRequested,
-        onMissionTerminalRunCloseoutWakeRequested: options.onMissionTerminalRunCloseoutWakeRequested,
-        onOwnerDecisionDispatchStalledWakeRequested: options.onOwnerDecisionDispatchStalledWakeRequested,
-        onMissionOwnerPeriodicReviewWakeRequested: options.onMissionOwnerPeriodicReviewWakeRequested,
+        onPlanSubmissionMissing: skipWakeupWhenMissionBlocksWork(options.onPlanSubmissionMissing),
+        onPlanRevisionRequested: skipWakeupWhenMissionBlocksWork(options.onPlanRevisionRequested),
+        onMissionTerminalRunCloseoutWakeRequested: skipWakeupWhenMissionBlocksWork(options.onMissionTerminalRunCloseoutWakeRequested),
+        onOwnerDecisionDispatchStalledWakeRequested: skipWakeupWhenMissionBlocksWork(options.onOwnerDecisionDispatchStalledWakeRequested),
+        onMissionOwnerPeriodicReviewWakeRequested: skipWakeupWhenMissionBlocksWork(options.onMissionOwnerPeriodicReviewWakeRequested),
       });
 
       // [stale-source wakeup gate 2026-11-13] 하드코딩 off 대신 인스턴스 설정 게이트 —
@@ -179,7 +180,7 @@ export function createMissionOwnerSupervisionMonitor(
           .where(and(eq(missions.companyId, input.companyId), eq(missions.id, input.missionId)))
           .limit(1);
         if (!missionRow) return;
-        await options.onPlanRevisionRequested?.({
+        await skipWakeupWhenMissionBlocksWork(options.onPlanRevisionRequested)?.({
           mission: missionRow,
           planIssueId: input.issueId,
           planQaIssueId: input.planQaIssueId,
