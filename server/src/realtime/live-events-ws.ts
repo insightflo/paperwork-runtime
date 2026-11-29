@@ -8,6 +8,7 @@ import type { DeploymentMode, LiveEvent } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
+import { sendLiveEventToSocket } from "./live-events-broadcast.js";
 import {
   authorizeUpgrade,
   parseHeartbeatReplayCursors,
@@ -20,6 +21,7 @@ export type { HeartbeatReplayCursor, UpgradeContext } from "./live-events-auth.j
 
 interface WsSocket {
   readyState: number;
+  bufferedAmount?: number;
   ping(): void;
   send(data: string): void;
   terminate(): void;
@@ -176,8 +178,7 @@ export function setupLiveEventsWebSocketServer(
     }
 
     const unsubscribe = subscribeCompanyLiveEvents(context.companyId, (event) => {
-      if (socket.readyState !== WebSocket.OPEN) return;
-      socket.send(JSON.stringify(event));
+      sendLiveEventToSocket(socket, event, WebSocket.OPEN);
     });
 
     if (context.heartbeatReplayCursors.length > 0) {
@@ -187,8 +188,7 @@ export function setupLiveEventsWebSocketServer(
         listEvents: (runId, afterSeq, limit) =>
           listHeartbeatRunEventsForReplay(db, context.companyId, runId, afterSeq, limit),
         send: (event) => {
-          if (socket.readyState !== WebSocket.OPEN) return;
-          socket.send(JSON.stringify(event));
+          sendLiveEventToSocket(socket, event, WebSocket.OPEN);
         },
       }).catch((err) => {
         logger.warn({ err, companyId: context.companyId }, "failed to replay heartbeat run events");
