@@ -4,8 +4,25 @@ import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import type { NoProgressAssessment } from "./heartbeat-no-progress.js";
 import type { HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
+import { compactPromptFooter } from "./prompt-footer-compactor.js";
+import { compactToolErrorOutput } from "./tool-error-compactor.js";
+import { truncateToolOutput } from "./tool-output-truncator.js";
 
 export const MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS = 12 * 1024;
+const FAILURE_REASON_EXCERPT_MAX_CHARS = 1200;
+const REPETITIVE_OUTPUT_COMPACTION_THRESHOLD_CHARS = MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS * 2;
+
+function compactCapturedRunOutput(output: string) {
+  if (output.length <= MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS) return output;
+  const compacted = output.length > REPETITIVE_OUTPUT_COMPACTION_THRESHOLD_CHARS
+    ? compactPromptFooter(output).text
+    : output;
+  if (compacted.length <= MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS) return compacted;
+  return truncateToolOutput(compacted, {
+    maxChars: MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS,
+    headRatio: 0.1,
+  }).text;
+}
 
 export const runText = (run: typeof heartbeatRuns.$inferSelect, ko: string, en: string) => parseObject(run.contextSnapshot).paperclipUserFacingLanguage === "ko" ? ko : en;
 export function buildMissionChildRunOutputComment(run: typeof heartbeatRuns.$inferSelect) {
@@ -15,10 +32,7 @@ export function buildMissionChildRunOutputComment(run: typeof heartbeatRuns.$inf
     .filter((value) => value.length > 0)
     .join("\n\n")
     .trim();
-  const excerpt =
-    output.length > MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS
-      ? `${output.slice(output.length - MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS)}`
-      : output;
+  const excerpt = compactCapturedRunOutput(output);
   return [
     "## 자동 캡처: delegated run output",
     runText(run, `- 실행 기록(runId): \`${run.id}\``, `- Run record (runId): \`${run.id}\``),
@@ -158,7 +172,13 @@ export function buildFailedIssueRunAutoBlockedComment(input: {
 }) {
   const { run, classification } = input;
   const rawReason = (run.error ?? run.stderrExcerpt ?? run.stdoutExcerpt ?? "").trim();
-  const reasonExcerpt = rawReason.length > 1200 ? rawReason.slice(0, 1200) : rawReason;
+  const reasonExcerpt = rawReason.length > FAILURE_REASON_EXCERPT_MAX_CHARS
+    ? compactToolErrorOutput(rawReason, {
+      maxChars: FAILURE_REASON_EXCERPT_MAX_CHARS,
+      maxStackFrames: 5,
+      stripNodeModulesFrames: true,
+    }).text
+    : rawReason;
   const recoveryLines = buildRunRecoveryLines(run);
   return [
     runText(run, "## 실행 실패로 업무를 차단했습니다 (linked run ended with failure)\n다음 행동: 아래 오류와 복구 기록을 확인한 뒤 업무 책임자가 재시도·담당 변경 여부를 결정해 주세요. 이 댓글은 재실행 요청이 아닙니다.", "## Issue blocked after linked run failure\nNext action: review the errors and recovery record below, then let the owner decide whether to retry or reassign. This comment does not request another run."),
