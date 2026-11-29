@@ -90,6 +90,8 @@ Read enough ancestor/comment context to understand _why_ the task exists and wha
 Workflow API closeout:
 
 - When your work creates a file artifact, register it with `POST /api/issues/{issueId}/workflow/artifacts` and an existing absolute local `path`. Do this after creating the file and before completing the issue.
+- For local files, `type` must be `artifact` or `document` (`image` and `file` are invalid). Use `type: "artifact"` for image/binary assets (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.bmp`, `.avif`, `.heic`); use `type: "document"` for text/data documents.
+- If artifact registration returns 400 or 422, do not repeat the same payload or cycle `image`/`document`. Correct the `type` once using this rule; if it still fails, stop and report the exact error instead of retrying.
 - When your workflow step publishes or verifies a public delivery URL, register that URL with `POST /api/issues/{issueId}/workflow/artifacts` using `type: "preview_url"` and `url`. Do this before completing the issue so delivery gates can read the official workProduct.
 - When your assignment is QA or validation, submit the official verdict with `POST /api/issues/{issueId}/workflow/verdict`. Valid verdicts: `pass`, `request_changes`, `insufficient_evidence`. On `request_changes`, include `findings`: one entry per blocking defect with `id`, `summary`, `layer` (`artifact` = the produced deliverable, `source_data` = upstream source data). Keep `reason` concise.
 - Complete workflow execution issues with `POST /api/issues/{issueId}/workflow/complete` after required artifact or verdict records exist.
@@ -102,6 +104,10 @@ When writing issue descriptions or comments, follow the ticket-linking rule in *
 POST /api/issues/{issueId}/workflow/artifacts
 Headers: X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID
 { "path": "/absolute/path/to/report.md", "title": "report.md", "type": "document" }
+
+POST /api/issues/{issueId}/workflow/artifacts
+Headers: X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID
+{ "path": "/absolute/path/to/diagram.png", "type": "artifact" }
 
 POST /api/issues/{issueId}/workflow/artifacts
 Headers: X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID
