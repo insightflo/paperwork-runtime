@@ -105,10 +105,10 @@ export function createRunMainExecutorSupervision({
     const enrichRecommendationReason = (reason: string): string => governanceReasonSuffix
       ? `${reason}; governance thread: ${governanceReasonSuffix}`
       : reason;
-    let oversightIssue = await ownerActions.findMainExecutorIssue(mission.id, "mission_main_executor_oversight");
+    let oversightIssue = await ownerActions.findMainExecutorIssue(mission, "mission_main_executor_oversight");
     if (!oversightIssue) {
       await ownerActions.ensureMissionExecutionPlan({ companyId: mission.companyId, missionId: mission.id });
-      oversightIssue = await ownerActions.findMainExecutorIssue(mission.id, "mission_main_executor_oversight");
+      oversightIssue = await ownerActions.findMainExecutorIssue(mission, "mission_main_executor_oversight");
     } else if (!isTerminalMissionStatus(mission.status) && isTerminalIssueStatus(oversightIssue.status)) {
       oversightIssue = await ownerActions.ensureMainExecutorOversightIssue(
         mission,
