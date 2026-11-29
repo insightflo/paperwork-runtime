@@ -136,33 +136,36 @@ describe("mission-core s9 wiring", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", garbageBin);
     expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/bad_json/);
     expect(() => readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toThrow(/bad_json/);
+    expect(() => reviewPlanAgainstIntent(QA_INPUT)).toThrow(/bad_json/);
   });
 
   it("non-zero exit fails closed for strict Rust SSOT entries", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", failingBin);
     expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/exit_1/);
     expect(() => readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toThrow(/exit_1/);
+    expect(() => reviewPlanAgainstIntent(QA_INPUT)).toThrow(/boom|exit_1/);
   });
 
   it("missing binary path fails closed via the spawn-error arm", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", path.join(dir, "does-not-exist"));
     expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/spawn_error/);
+    expect(() => reviewPlanAgainstIntent(QA_INPUT)).toThrow(/spawn_error/);
   });
 
   it("relative env path fails closed with invalid binary error", () => {
     vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", "relative/bin");
     expect(() => formatOperatorDecisionSummary(CARD_INPUT)).toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);
     expect(() => readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);
+    expect(() => reviewPlanAgainstIntent(QA_INPUT)).toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);
   });
 
-  it("active critiqueHook bypasses Rust and runs the TS path directly", async () => {
-    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", cannedBin); // 스폰되면 rust-arm marker — 우회 증명에 사용
+  it("active critiqueHook still routes deterministic plan QA through Rust SSOT", async () => {
+    vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", cannedBin);
     const hook: PlanQaCritiqueHook = async () => [];
     setMissionPlanQaCritiqueHook(hook);
-    const expected = tsReferences(); // 훅 활성 상태 그대로 — TS 기준값도 Rust 를 우회해 계산된다
-    expect(reviewPlanAgainstIntent(QA_INPUT)).toEqual(expected.qa);
-    expect(reviewPlanAgainstIntent(QA_INPUT)[0]?.message).not.toBe("rust-arm-qa");
-    // 우회는 mission-plan-qa 에 한정된다 — 9A/9C 는 여전히 Rust 팔을 쓴다.
+    expect(reviewPlanAgainstIntent(QA_INPUT)).toEqual([
+      { code: "missing_publish_unit", severity: "invalid", message: "rust-arm-qa" },
+    ]);
     expect(formatOperatorDecisionSummary(CARD_INPUT)).toBe("rust-arm-card");
     expect(readStepDeclaredDependencyUnitIds(DECL_DECISION, DECL_UNITS)).toEqual(new Set(["rust-arm-unit"]));
     expect(warn).not.toHaveBeenCalled();
