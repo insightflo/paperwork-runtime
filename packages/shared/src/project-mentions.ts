@@ -106,9 +106,8 @@ export function parseAgentMentionHref(href: string): ParsedAgentMention | null {
 export function extractProjectMentionIds(markdown: string): string[] {
   if (!markdown) return [];
   const ids = new Set<string>();
-  const re = new RegExp(PROJECT_MENTION_LINK_RE);
   let match: RegExpExecArray | null;
-  while ((match = re.exec(markdown)) !== null) {
+  while ((match = PROJECT_MENTION_LINK_RE.exec(markdown)) !== null) {
     const parsed = parseProjectMentionHref(match[1]);
     if (parsed) ids.add(parsed.projectId);
   }
@@ -118,9 +117,8 @@ export function extractProjectMentionIds(markdown: string): string[] {
 export function extractAgentMentionIds(markdown: string): string[] {
   if (!markdown) return [];
   const ids = new Set<string>();
-  const re = new RegExp(AGENT_MENTION_LINK_RE);
   let match: RegExpExecArray | null;
-  while ((match = re.exec(markdown)) !== null) {
+  while ((match = AGENT_MENTION_LINK_RE.exec(markdown)) !== null) {
     const parsed = parseAgentMentionHref(match[1]);
     if (parsed) ids.add(parsed.agentId);
   }
