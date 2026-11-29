@@ -1,5 +1,61 @@
 import { parseObject } from "../adapters/utils.js";
 import { deriveTaskKey, readNonEmptyString } from "./heartbeat-run-context.js";
+import { compactPromptFooter } from "./prompt-footer-compactor.js";
+import { truncateToolOutput } from "./tool-output-truncator.js";
+
+export const WAKE_FREE_TEXT_MAX_CHARS = 12_000;
+
+const WAKE_FREE_TEXT_KEYS = new Set(["note", "prompt"]);
+
+export interface WakeFreeTextCompactionResult {
+  text: string;
+  compacted: boolean;
+  originalChars: number;
+  compactedChars: number;
+  charsSaved: number;
+  duplicateLinesRemoved: number;
+  truncated: boolean;
+  omittedChars: number;
+}
+
+export function compactWakeFreeText(
+  value: string,
+  maxChars = WAKE_FREE_TEXT_MAX_CHARS,
+): WakeFreeTextCompactionResult {
+  const originalChars = value.length;
+  if (originalChars <= maxChars) {
+    return {
+      text: value,
+      compacted: false,
+      originalChars,
+      compactedChars: originalChars,
+      charsSaved: 0,
+      duplicateLinesRemoved: 0,
+      truncated: false,
+      omittedChars: 0,
+    };
+  }
+
+  const footerCompaction = compactPromptFooter(value, {
+    stripDuplicateBlankLines: true,
+    collapseRepeatedLines: true,
+  });
+  const truncation = truncateToolOutput(footerCompaction.text, {
+    maxChars,
+    headRatio: 0.5,
+  });
+
+  return {
+    text: truncation.text,
+    compacted: truncation.text !== value,
+    originalChars,
+    compactedChars: truncation.text.length,
+    charsSaved: Math.max(0, originalChars - truncation.text.length),
+    duplicateLinesRemoved: footerCompaction.duplicateLinesRemoved,
+    truncated: truncation.truncated,
+    omittedChars: truncation.omittedChars,
+  };
+}
 
 export interface WakeupOptions {
   source?: "timer" | "assignment" | "on_demand" | "automation" | "scheduler";
@@ -32,6 +88,12 @@ export function enrichWakeContextSnapshot(input: {
   payload: Record<string, unknown> | null;
 }) {
   const { contextSnapshot, reason, source, triggerDetail, payload } = input;
+  for (const key of WAKE_FREE_TEXT_KEYS) {
+    const value = contextSnapshot[key];
+    if (typeof value === "string") {
+      contextSnapshot[key] = compactWakeFreeText(value).text;
+    }
+  }
   const issueIdFromPayload = readNonEmptyString(payload?.["issueId"]);
   const commentIdFromPayload = readNonEmptyString(payload?.["commentId"]);
   const missionIdFromPayload = readNonEmptyString(payload?.["missionId"]);

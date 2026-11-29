@@ -3,6 +3,115 @@ import { knowledgeService } from "./knowledge/base.js";
 import { buildAgentKbTocContext } from "./knowledge/kb-nodes.js";
 import { buildWorkflowStepGraphContext } from "./data-graph/workflow-context-adapter.js";
 import type { LogicalGraphNodeKind } from "./data-graph/logical-graph.js";
+import { compactPromptFooter } from "./prompt-footer-compactor.js";
+import { compactToolErrorOutput } from "./tool-error-compactor.js";
+import { truncateToolOutput } from "./tool-output-truncator.js";
+
+export const WORKFLOW_KNOWLEDGE_ENTRY_MAX_CHARS = 16_000;
+export const WORKFLOW_KNOWLEDGE_ERROR_MAX_CHARS = 4_000;
+
+export type WorkflowKnowledgeContentCompaction = {
+  compacted: boolean;
+  originalChars: number;
+  compactedChars: number;
+  charsSaved: number;
+  duplicateLinesRemoved: number;
+  truncated: boolean;
+  omittedChars: number;
+};
+
+export type WorkflowKnowledgeErrorCompaction = {
+  compacted: boolean;
+  originalChars: number;
+  compactedChars: number;
+  charsSaved: number;
+  keptFrames: number;
+  omittedFrames: number;
+  truncated: boolean;
+};
+
+export function compactWorkflowKnowledgeContent(
+  content: string,
+  maxChars = WORKFLOW_KNOWLEDGE_ENTRY_MAX_CHARS,
+): { text: string; compaction: WorkflowKnowledgeContentCompaction } {
+  const originalChars = content.length;
+  if (originalChars <= maxChars) {
+    return {
+      text: content,
+      compaction: {
+        compacted: false,
+        originalChars,
+        compactedChars: originalChars,
+        charsSaved: 0,
+        duplicateLinesRemoved: 0,
+        truncated: false,
+        omittedChars: 0,
+      },
+    };
+  }
+
+  const footerCompaction = compactPromptFooter(content, {
+    stripDuplicateBlankLines: true,
+    collapseRepeatedLines: true,
+  });
+  const truncation = truncateToolOutput(footerCompaction.text, {
+    maxChars,
+    headRatio: 0.5,
+  });
+
+  return {
+    text: truncation.text,
+    compaction: {
+      compacted: truncation.text !== content,
+      originalChars,
+      compactedChars: truncation.text.length,
+      charsSaved: Math.max(0, originalChars - truncation.text.length),
+      duplicateLinesRemoved: footerCompaction.duplicateLinesRemoved,
+      truncated: truncation.truncated,
+      omittedChars: truncation.omittedChars,
+    },
+  };
+}
+
+export function compactWorkflowKnowledgeError(
+  error: string,
+  maxChars = WORKFLOW_KNOWLEDGE_ERROR_MAX_CHARS,
+): { text: string; compaction: WorkflowKnowledgeErrorCompaction } {
+  const originalChars = error.length;
+  if (originalChars <= maxChars) {
+    return {
+      text: error,
+      compaction: {
+        compacted: false,
+        originalChars,
+        compactedChars: originalChars,
+        charsSaved: 0,
+        keptFrames: 0,
+        omittedFrames: 0,
+        truncated: false,
+      },
+    };
+  }
+
+  const compactedError = compactToolErrorOutput(error, {
+    maxChars,
+    maxStackFrames: 8,
+    stripNodeModulesFrames: true,
+  });
+
+  return {
+    text: compactedError.text,
+    compaction: {
+      compacted: compactedError.text !== error,
+      originalChars,
+      compactedChars: compactedError.text.length,
+      charsSaved: Math.max(0, originalChars - compactedError.text.length),
+      keptFrames: compactedError.keptFrames,
+      omittedFrames: compactedError.omittedFrames,
+      truncated: compactedError.truncated,
+    },
+  };
+}
 
 export type WorkflowStepKnowledgeContext = {
   workflowRunId: string;
@@ -17,7 +126,9 @@ export type WorkflowStepKnowledgeContext = {
     source: string;
     tokenCount: number;
     content: string;
+    contentCompaction?: WorkflowKnowledgeContentCompaction;
     error?: string;
+    errorCompaction?: WorkflowKnowledgeErrorCompaction;
   }>;
 };
 
@@ -108,14 +219,19 @@ export async function resolveWorkflowStepKnowledgeContext(input: {
         maxTokens: knowledgeBase.maxTokenBudget,
       });
 
+      const contentCompaction = compactWorkflowKnowledgeContent(retrieval.content);
+      const errorCompaction = retrieval.error ? compactWorkflowKnowledgeError(retrieval.error) : null;
+
       return {
         id: knowledgeBase.id,
         name: knowledgeBase.name,
         type: knowledgeBase.type,
         source: retrieval.source,
         tokenCount: retrieval.tokenCount,
-        content: retrieval.content,
-        ...(retrieval.error ? { error: retrieval.error } : {}),
+        content: contentCompaction.text,
+        ...(contentCompaction.compaction.compacted ? { contentCompaction: contentCompaction.compaction } : {}),
+        ...(errorCompaction ? { error: errorCompaction.text } : {}),
+        ...(errorCompaction?.compaction.compacted ? { errorCompaction: errorCompaction.compaction } : {}),
       };
     }),
   );
