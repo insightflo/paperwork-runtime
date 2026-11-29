@@ -1,19 +1,14 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { companySecrets, companySecretVersions } from "@paperclipai/db";
-import type { AgentEnvConfig, EnvBinding, SecretProvider } from "@paperclipai/shared";
-import { envBindingSchema } from "@paperclipai/shared";
+import type { AgentEnvConfig, SecretProvider } from "@paperclipai/shared";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { getSecretProvider, listSecretProviders } from "../secrets/provider-registry.js";
+import { parseEnvBinding, resolveEnvRecordWithBatching } from "./secret-env-resolution.js";
 
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SENSITIVE_ENV_KEY_RE =
   /(api[-_]?key|access[-_]?token|auth(?:_?token)?|authorization|bearer|secret|passwd|password|credential|jwt|private[-_]?key|cookie|connectionstring)/i;
 const REDACTED_SENTINEL = "***REDACTED***";
-
-type CanonicalEnvBinding =
-  | { type: "plain"; value: string }
-  | { type: "secret_ref"; secretId: string; version: number | "latest" };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -22,20 +17,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function isSensitiveEnvKey(key: string) {
   return SENSITIVE_ENV_KEY_RE.test(key);
-}
-
-function canonicalizeBinding(binding: EnvBinding): CanonicalEnvBinding {
-  if (typeof binding === "string") {
-    return { type: "plain", value: binding };
-  }
-  if (binding.type === "plain") {
-    return { type: "plain", value: String(binding.value) };
-  }
-  return {
-    type: "secret_ref",
-    secretId: binding.secretId,
-    version: binding.version ?? "latest",
-  };
 }
 
 export function secretService(db: Db) {
@@ -101,16 +82,7 @@ export function secretService(db: Db) {
 
     const normalized: AgentEnvConfig = {};
     for (const [key, rawBinding] of Object.entries(record)) {
-      if (!ENV_KEY_RE.test(key)) {
-        throw unprocessable(`Invalid environment variable name: ${key}`);
-      }
-
-      const parsed = envBindingSchema.safeParse(rawBinding);
-      if (!parsed.success) {
-        throw unprocessable(`Invalid environment binding for key: ${key}`);
-      }
-
-      const binding = canonicalizeBinding(parsed.data as EnvBinding);
+      const binding = parseEnvBinding(key, rawBinding);
       if (binding.type === "plain") {
         if (opts?.strictMode && isSensitiveEnvKey(key) && binding.value.trim().length > 0) {
           throw unprocessable(
@@ -311,59 +283,24 @@ export function secretService(db: Db) {
 
     resolveEnvBindings: async (companyId: string, envValue: unknown): Promise<{ env: Record<string, string>; secretKeys: Set<string> }> => {
       const record = asRecord(envValue);
-      if (!record) return { env: {} as Record<string, string>, secretKeys: new Set<string>() };
-      const resolved: Record<string, string> = {};
-      const secretKeys = new Set<string>();
-
-      for (const [key, rawBinding] of Object.entries(record)) {
-        if (!ENV_KEY_RE.test(key)) {
-          throw unprocessable(`Invalid environment variable name: ${key}`);
-        }
-        const parsed = envBindingSchema.safeParse(rawBinding);
-        if (!parsed.success) {
-          throw unprocessable(`Invalid environment binding for key: ${key}`);
-        }
-        const binding = canonicalizeBinding(parsed.data as EnvBinding);
-        if (binding.type === "plain") {
-          resolved[key] = binding.value;
-        } else {
-          resolved[key] = await resolveSecretValue(companyId, binding.secretId, binding.version);
-          secretKeys.add(key);
-        }
-      }
-      return { env: resolved, secretKeys };
+      if (!record) return { env: {}, secretKeys: new Set<string>() };
+      return resolveEnvRecordWithBatching({ db, companyId, record, resolveSecretValue });
     },
 
     resolveAdapterConfigForRuntime: async (companyId: string, adapterConfig: Record<string, unknown>): Promise<{ config: Record<string, unknown>; secretKeys: Set<string> }> => {
       const resolved = { ...adapterConfig };
-      const secretKeys = new Set<string>();
+      const emptySecretKeys = new Set<string>();
       if (!Object.prototype.hasOwnProperty.call(adapterConfig, "env")) {
-        return { config: resolved, secretKeys };
+        return { config: resolved, secretKeys: emptySecretKeys };
       }
       const record = asRecord(adapterConfig.env);
       if (!record) {
         resolved.env = {};
-        return { config: resolved, secretKeys };
+        return { config: resolved, secretKeys: emptySecretKeys };
       }
-      const env: Record<string, string> = {};
-      for (const [key, rawBinding] of Object.entries(record)) {
-        if (!ENV_KEY_RE.test(key)) {
-          throw unprocessable(`Invalid environment variable name: ${key}`);
-        }
-        const parsed = envBindingSchema.safeParse(rawBinding);
-        if (!parsed.success) {
-          throw unprocessable(`Invalid environment binding for key: ${key}`);
-        }
-        const binding = canonicalizeBinding(parsed.data as EnvBinding);
-        if (binding.type === "plain") {
-          env[key] = binding.value;
-        } else {
-          env[key] = await resolveSecretValue(companyId, binding.secretId, binding.version);
-          secretKeys.add(key);
-        }
-      }
-      resolved.env = env;
-      return { config: resolved, secretKeys };
+      const resolvedEnv = await resolveEnvRecordWithBatching({ db, companyId, record, resolveSecretValue });
+      resolved.env = resolvedEnv.env;
+      return { config: resolved, secretKeys: resolvedEnv.secretKeys };
     },
   };
 }

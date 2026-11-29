@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, count, eq, gte, lt, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   companies,
@@ -70,43 +70,31 @@ export function companyService(db: Db) {
     };
   }
 
-  async function getMonthlySpendByCompanyIds(
-    companyIds: string[],
-    database: Pick<Db, "select"> = db,
-  ) {
-    if (companyIds.length === 0) return new Map<string, number>();
+  async function getMonthlySpendByCompanyId(companyId: string, database: Pick<Db, "select">) {
     const { start, end } = currentUtcMonthWindow();
     const rows = await database
-      .select({
-        companyId: costEvents.companyId,
-        spentMonthlyCents: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::int`,
-      })
+      .select({ spentMonthlyCents: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::int` })
       .from(costEvents)
-      .where(
-        and(
-          inArray(costEvents.companyId, companyIds),
-          gte(costEvents.occurredAt, start),
-          lt(costEvents.occurredAt, end),
-        ),
-      )
-      .groupBy(costEvents.companyId);
-    return new Map(rows.map((row) => [row.companyId, Number(row.spentMonthlyCents ?? 0)]));
-  }
-
-  async function hydrateCompanySpend<T extends { id: string; spentMonthlyCents: number }>(
-    rows: T[],
-    database: Pick<Db, "select"> = db,
-  ) {
-    const spendByCompanyId = await getMonthlySpendByCompanyIds(rows.map((row) => row.id), database);
-    return rows.map((row) => ({
-      ...row,
-      spentMonthlyCents: spendByCompanyId.get(row.id) ?? 0,
-    }));
+      .where(and(
+        eq(costEvents.companyId, companyId),
+        gte(costEvents.occurredAt, start),
+        lt(costEvents.occurredAt, end),
+      ));
+    return Number(rows[0]?.spentMonthlyCents ?? 0);
   }
 
   function getCompanyQuery(database: Pick<Db, "select">) {
+    const { start, end } = currentUtcMonthWindow();
     return database
-      .select(companySelection)
+      .select({
+        ...companySelection,
+        spentMonthlyCents: sql<number>`coalesce((
+          select sum(${costEvents.costCents}) from ${costEvents}
+          where ${costEvents.companyId} = ${companies.id}
+            and ${costEvents.occurredAt} >= ${start.toISOString()}::timestamptz
+            and ${costEvents.occurredAt} < ${end.toISOString()}::timestamptz
+        ), 0)::int`,
+      })
       .from(companies)
       .leftJoin(companyLogos, eq(companyLogos.companyId, companies.id));
   }
@@ -160,8 +148,7 @@ export function companyService(db: Db) {
   return {
     list: async () => {
       const rows = await getCompanyQuery(db);
-      const hydrated = await hydrateCompanySpend(rows);
-      return hydrated.map((row) => enrichCompany(row));
+      return rows.map((row) => enrichCompany(row));
     },
 
     getById: async (id: string) => {
@@ -169,8 +156,7 @@ export function companyService(db: Db) {
         .where(eq(companies.id, id))
         .then((rows) => rows[0] ?? null);
       if (!row) return null;
-      const [hydrated] = await hydrateCompanySpend([row], db);
-      return enrichCompany(hydrated);
+      return enrichCompany(row);
     },
 
     create: async (data: typeof companies.$inferInsert) => {
@@ -179,8 +165,7 @@ export function companyService(db: Db) {
         .where(eq(companies.id, created.id))
         .then((rows) => rows[0] ?? null);
       if (!row) throw notFound("Company not found after creation");
-      const [hydrated] = await hydrateCompanySpend([row], db);
-      return enrichCompany(hydrated);
+      return enrichCompany(row);
     },
 
     update: (
@@ -188,7 +173,10 @@ export function companyService(db: Db) {
       data: Partial<typeof companies.$inferInsert> & { logoAssetId?: string | null },
     ) =>
       db.transaction(async (tx) => {
-        const existing = await getCompanyQuery(tx)
+        const existing = await tx
+          .select({ id: companies.id, logoAssetId: companyLogos.assetId })
+          .from(companies)
+          .leftJoin(companyLogos, eq(companyLogos.companyId, companies.id))
           .where(eq(companies.id, id))
           .then((rows) => rows[0] ?? null);
         if (!existing) return null;
@@ -237,12 +225,12 @@ export function companyService(db: Db) {
           await tx.delete(assets).where(eq(assets.id, existing.logoAssetId));
         }
 
-        const [hydrated] = await hydrateCompanySpend([{
+        const spentMonthlyCents = await getMonthlySpendByCompanyId(id, tx);
+        return enrichCompany({
           ...updated,
           logoAssetId: logoAssetId === undefined ? existing.logoAssetId : logoAssetId,
-        }], tx);
-
-        return enrichCompany(hydrated);
+          spentMonthlyCents,
+        });
       }),
 
     archive: (id: string) =>
@@ -258,8 +246,7 @@ export function companyService(db: Db) {
           .where(eq(companies.id, id))
           .then((rows) => rows[0] ?? null);
         if (!row) return null;
-        const [hydrated] = await hydrateCompanySpend([row], tx);
-        return enrichCompany(hydrated);
+        return enrichCompany(row);
       }),
 
     remove: (id: string) =>

@@ -82,6 +82,15 @@ export function collabChannelsService(
     return channel ?? null;
   }
 
+  async function loadThread(companyId: string, channelId: string, threadId: string) {
+    const [thread] = await db.select().from(collabThreads).where(and(
+      eq(collabThreads.id, threadId),
+      eq(collabThreads.companyId, companyId),
+      eq(collabThreads.channelId, channelId),
+    )).limit(1);
+    return thread ?? null;
+  }
+
   async function loadMembers(companyId: string, memberAgentIds: string[]): Promise<ChannelRoutingMember[]> {
     if (memberAgentIds.length === 0) return [];
     return db.select({ id: agents.id, name: agents.name })
@@ -168,13 +177,11 @@ export function collabChannelsService(
   }
 
   async function postMessage(companyId: string, channelId: string, threadId: string, input: CollabPostMessageInput) {
-    const [thread] = await db.select().from(collabThreads).where(and(
-      eq(collabThreads.id, threadId),
-      eq(collabThreads.companyId, companyId),
-      eq(collabThreads.channelId, channelId),
-    )).limit(1);
+    const [thread, channel] = await Promise.all([
+      loadThread(companyId, channelId, threadId),
+      loadChannel(companyId, channelId),
+    ]);
     if (!thread) throw notFound("Thread not found");
-    const channel = await loadChannel(companyId, channelId);
     if (!channel) throw notFound("Channel not found");
     const actionKind = input.actionKind ?? "message";
     const evaluation = evaluateChannelAction({
@@ -241,11 +248,7 @@ export function collabChannelsService(
   }
 
   async function resumeThread(companyId: string, channelId: string, threadId: string, actorUserId: string | null) {
-    const [thread] = await db.select().from(collabThreads).where(and(
-      eq(collabThreads.id, threadId),
-      eq(collabThreads.companyId, companyId),
-      eq(collabThreads.channelId, channelId),
-    )).limit(1);
+    const thread = await loadThread(companyId, channelId, threadId);
     if (!thread) throw notFound("Thread not found");
     if (thread.status !== "paused") {
       throw new ChannelActionError(409, "thread_not_paused", "Thread is not paused; nothing to resume.");

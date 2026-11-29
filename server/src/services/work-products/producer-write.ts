@@ -1,5 +1,5 @@
 import { and, eq, ne } from "drizzle-orm";
-import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 import path from "node:path";
 import { issueWorkProducts, type Db } from "@paperclipai/db";
 import { conflict } from "../../errors.js";
@@ -16,20 +16,25 @@ function isLocalFileProvider(provider: string) {
   return provider === "local" || provider === "local_file";
 }
 
-function hasValidLocalFilePath(data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">) {
+async function hasValidLocalFilePath(data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">) {
   if (!isLocalFileProvider(data.provider)) return true;
   if (data.type !== "artifact" && data.type !== "document") return true;
 
   const localPath = metadataPath(data.metadata);
   if (!localPath || !path.isAbsolute(localPath)) return false;
-  return existsSync(localPath);
+  try {
+    await access(localPath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Own producer validation, byte sealing and transactional writes; the public service maps returned rows. */
 export function workProductProducerWrite(db: Db) {
   return {
     createForIssue: async (issueId: string, companyId: string, data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">, delegation?: Parameters<typeof registeredProducer>[4]) => {
-      if (!hasValidLocalFilePath(data)) return null;
+      if (!(await hasValidLocalFilePath(data))) return null;
       // [Task6c-D] resume-linked issue 의 agent artifact 등록은 세대 정체 검증만 수행한다
       //   (새 approval 절차 추가 아님). issue 의 active step run 이 resume run 부모의 현재
       //   stamp 과 어긋나면 그 등록은 이전 세대 결과 — 409 stale_generation 으로 거절한다.

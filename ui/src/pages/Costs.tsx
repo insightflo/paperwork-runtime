@@ -45,6 +45,17 @@ function currentWeekRange(): { from: string; to: string } {
   return { from: mon.toISOString(), to: sun.toISOString() };
 }
 
+function groupRowsBy<T>(rows: readonly T[] | undefined, keyOf: (row: T) => string): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const row of rows ?? []) {
+    const key = keyOf(row);
+    const group = map.get(key);
+    if (group) group.push(row);
+    else map.set(key, [row]);
+  }
+  return map;
+}
+
 function ProviderTabLabel({ provider, rows }: { provider: string; rows: CostByProviderModel[] }) {
   const totalTokens = rows.reduce((sum, row) => sum + row.inputTokens + row.cachedInputTokens + row.outputTokens, 0);
   const totalCost = rows.reduce((sum, row) => sum + row.costCents, 0);
@@ -390,25 +401,9 @@ export function Costs() {
     staleTime: 60_000,
   });
 
-  const byProvider = useMemo(() => {
-    const map = new Map<string, CostByProviderModel[]>();
-    for (const row of providerData ?? []) {
-      const rows = map.get(row.provider) ?? [];
-      rows.push(row);
-      map.set(row.provider, rows);
-    }
-    return map;
-  }, [providerData]);
-
-  const byBiller = useMemo(() => {
-    const map = new Map<string, CostByBiller[]>();
-    for (const row of billerData ?? []) {
-      const rows = map.get(row.biller) ?? [];
-      rows.push(row);
-      map.set(row.biller, rows);
-    }
-    return map;
-  }, [billerData]);
+  const byProvider = useMemo(() => groupRowsBy(providerData, (row) => row.provider), [providerData]);
+  const byBiller = useMemo(() => groupRowsBy(billerData, (row) => row.biller), [billerData]);
+  const providerRowsByBiller = useMemo(() => groupRowsBy(providerData, (row) => row.biller), [providerData]);
 
   const weekSpendByProvider = useMemo(() => {
     const map = new Map<string, number>();
@@ -1176,7 +1171,7 @@ export function Costs() {
                       {billers.map((biller) => {
                         const row = (byBiller.get(biller) ?? [])[0];
                         if (!row) return null;
-                        const providerRows = (providerData ?? []).filter((entry) => entry.biller === biller);
+                        const providerRows = providerRowsByBiller.get(biller) ?? [];
                         return (
                           <BillerSpendCard
                             key={biller}
@@ -1195,7 +1190,7 @@ export function Costs() {
                 {billers.map((biller) => {
                   const row = (byBiller.get(biller) ?? [])[0];
                   if (!row) return null;
-                  const providerRows = (providerData ?? []).filter((entry) => entry.biller === biller);
+                  const providerRows = providerRowsByBiller.get(biller) ?? [];
                   return (
                     <TabsContent key={biller} value={biller} className="mt-4">
                       <BillerSpendCard

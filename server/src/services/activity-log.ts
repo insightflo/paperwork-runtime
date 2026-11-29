@@ -4,12 +4,9 @@ import { activityLog } from "@paperclipai/db";
 import { PLUGIN_EVENT_TYPES, type PluginEventType } from "@paperclipai/shared";
 import type { PluginEvent } from "@paperclipai/plugin-sdk";
 import { publishLiveEvent } from "./live-events.js";
-import { redactCurrentUserValue } from "../log-redaction.js";
-import { sanitizeRecord } from "../redaction.js";
 import { logger } from "../middleware/logger.js";
 import type { PluginEventBus } from "./plugin-event-bus.js";
-import { instanceSettingsService } from "./instance-settings.js";
-import { insertActivityRecord } from "./activity-log-records.js";
+import { insertActivityRecord, redactActivityDetails } from "./activity-log-records.js";
 
 const PLUGIN_EVENT_SET: ReadonlySet<string> = new Set(PLUGIN_EVENT_TYPES);
 
@@ -36,15 +33,9 @@ export interface LogActivityInput {
 }
 
 export async function logActivity(db: Db, input: LogActivityInput) {
-  const currentUserRedactionOptions = {
-    enabled: (await instanceSettingsService(db).getGeneral()).censorUsernameInLogs,
-  };
-  const sanitizedDetails = input.details ? sanitizeRecord(input.details) : null;
-  const redactedDetails = sanitizedDetails
-    ? redactCurrentUserValue(sanitizedDetails, currentUserRedactionOptions)
-    : null;
+  const redactedDetails = await redactActivityDetails(db, input.details);
   // [T3 추출] insert 는 DB 전용 insertActivityRecord(트랜잭션 안에서도 안전)가 담당한다.
-  await insertActivityRecord(db, input);
+  await insertActivityRecord(db, input, { redactedDetails });
 
   publishLiveEvent({
     companyId: input.companyId,

@@ -9,7 +9,7 @@
 //   기존 로직의 순수 이동+export다(로직 변경 없음). searchKnowledgePatterns는 T1c로
 //   관련도 재정렬만 추가했다 — DB 필터를 통과한 행을 재정렬이 버리지 않는다(기존 카드 회귀 0).
 
-import { and, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   companyKnowledgePatterns,
@@ -129,6 +129,38 @@ export function readQueryEntityList(value: unknown, field: "files" | "symbols"):
  *  검증 가능 타입: mission/workflow_run/issue/transition_event/heartbeat_run — 모두 uuid PK + company_id.
  *  'pr'은 외부 GitHub 참조로 DB 테이블이 없어 형식 검증만 적용(존재 검증은 흡수 Top-2에서 별도 논의).
  *  위조·타회사 근거로 즉시 active 카드가 되는 것을 막는다. */
+type EvidenceIdQuery = (
+  db: Pick<Db, "select">,
+  ids: readonly string[],
+  companyId: string,
+) => Promise<Array<{ id: string }>>;
+
+const EVIDENCE_ID_QUERIES: Record<string, EvidenceIdQuery> = {
+  mission: async (db, ids, companyId) => db.select({ id: missions.id }).from(missions)
+    .where(and(eq(missions.companyId, companyId), inArray(missions.id, [...ids]))),
+  workflow_run: async (db, ids, companyId) => db.select({ id: workflowRuns.id }).from(workflowRuns)
+    .where(and(eq(workflowRuns.companyId, companyId), inArray(workflowRuns.id, [...ids]))),
+  issue: async (db, ids, companyId) => db.select({ id: issues.id }).from(issues)
+    .where(and(eq(issues.companyId, companyId), inArray(issues.id, [...ids]))),
+  transition_event: async (db, ids, companyId) => db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
+    .where(and(eq(workflowTransitionEvents.companyId, companyId), inArray(workflowTransitionEvents.id, [...ids]))),
+  heartbeat_run: async (db, ids, companyId) => db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+    .where(and(eq(heartbeatRuns.companyId, companyId), inArray(heartbeatRuns.id, [...ids]))),
+};
+
+async function existingEvidenceIdSet(
+  db: Pick<Db, "select">,
+  type: string,
+  ids: readonly string[],
+  companyId: string,
+): Promise<Set<string>> {
+  if (!companyId || !companyId.trim() || ids.length === 0) return new Set<string>();
+  const query = EVIDENCE_ID_QUERIES[type];
+  if (!query) return new Set(ids);
+  const rows = await query(db, ids, companyId);
+  return new Set(rows.map((row) => row.id));
+}
+
 export async function assertEvidenceExists(
   db: Db,
   evidence: Array<Record<string, unknown>>,
@@ -137,66 +169,38 @@ export async function assertEvidenceExists(
   if (!companyId || !companyId.trim()) {
     throw new Error("knowledge pattern evidence companyId is required");
   }
-  for (const entry of evidence) {
+  const checks = evidence.map((entry) => {
     const type = String(entry.type);
     const id = String(entry.id);
-    if (type === "pr") continue;
-    if (!isUuidLike(id)) {
-      throw new Error(`knowledge pattern evidence ${type} id must be a uuid (got "${id.slice(0, 40)}")`);
+    return { type, id, invalidUuid: type !== "pr" && !isUuidLike(id) };
+  });
+  const idsByType = new Map<string, Set<string>>();
+  for (const check of checks) {
+    if (check.type === "pr" || check.invalidUuid) continue;
+    const ids = idsByType.get(check.type) ?? new Set<string>();
+    ids.add(check.id);
+    idsByType.set(check.type, ids);
+  }
+  const existingByType = new Map<string, Set<string>>(await Promise.all(
+    [...idsByType.entries()].map(async ([type, ids]) => [
+      type,
+      await existingEvidenceIdSet(db, type, [...ids], companyId),
+    ] as const),
+  ));
+  for (const check of checks) {
+    if (check.invalidUuid) {
+      throw new Error(`knowledge pattern evidence ${check.type} id must be a uuid (got "${check.id.slice(0, 40)}")`);
     }
-    const exists = await evidenceRowExists(db, type, id, companyId);
-    if (!exists) {
-      throw new Error(`knowledge pattern evidence ${type} ${id} does not exist`);
+    if (check.type === "pr") continue;
+    if (!existingByType.get(check.type)?.has(check.id)) {
+      throw new Error(`knowledge pattern evidence ${check.type} ${check.id} does not exist`);
     }
   }
 }
 
 export async function evidenceRowExists(db: Db, type: string, id: string, companyId: string): Promise<boolean> {
-  if (!companyId || !companyId.trim()) return false;
-  switch (type) {
-    case "mission": {
-      const rows = await db
-        .select({ id: missions.id })
-        .from(missions)
-        .where(and(eq(missions.id, id), eq(missions.companyId, companyId)))
-        .limit(1);
-      return rows.length > 0;
-    }
-    case "workflow_run": {
-      const rows = await db
-        .select({ id: workflowRuns.id })
-        .from(workflowRuns)
-        .where(and(eq(workflowRuns.id, id), eq(workflowRuns.companyId, companyId)))
-        .limit(1);
-      return rows.length > 0;
-    }
-    case "issue": {
-      const rows = await db
-        .select({ id: issues.id })
-        .from(issues)
-        .where(and(eq(issues.id, id), eq(issues.companyId, companyId)))
-        .limit(1);
-      return rows.length > 0;
-    }
-    case "transition_event": {
-      const rows = await db
-        .select({ id: workflowTransitionEvents.id })
-        .from(workflowTransitionEvents)
-        .where(and(eq(workflowTransitionEvents.id, id), eq(workflowTransitionEvents.companyId, companyId)))
-        .limit(1);
-      return rows.length > 0;
-    }
-    case "heartbeat_run": {
-      const rows = await db
-        .select({ id: heartbeatRuns.id })
-        .from(heartbeatRuns)
-        .where(and(eq(heartbeatRuns.id, id), eq(heartbeatRuns.companyId, companyId)))
-        .limit(1);
-      return rows.length > 0;
-    }
-    default:
-      return true;
-  }
+  const existing = await existingEvidenceIdSet(db, type, [id], companyId);
+  return existing.has(id);
 }
 
 export type CreateKnowledgePatternInput = {

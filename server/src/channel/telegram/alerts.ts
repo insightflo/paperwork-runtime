@@ -51,7 +51,7 @@ let violationAlertFiredAt: number | null = null;
 /**
  * Send an alert message to all active Telegram companies.
  */
-async function broadcastAlert(message: string): Promise<void> {
+export async function broadcastAlert(message: string): Promise<void> {
   let registry: ReturnType<typeof getChannelRegistry>;
   try {
     registry = getChannelRegistry();
@@ -61,19 +61,19 @@ async function broadcastAlert(message: string): Promise<void> {
   }
 
   const companyIds = registry.getActiveCompanyIds();
-  for (const companyId of companyIds) {
+  await Promise.all(companyIds.map(async (companyId) => {
     const chatId = getChatId(companyId);
-    if (chatId === undefined) continue;
+    if (chatId === undefined) return;
 
     const sender = registry.getTelegramSender(companyId);
-    if (!sender) continue;
+    if (!sender) return;
 
     try {
       await sender(chatId, message);
     } catch (err) {
       logger.warn({ err, companyId }, "alerts: failed to send alert to company");
     }
-  }
+  }));
 }
 
 /**

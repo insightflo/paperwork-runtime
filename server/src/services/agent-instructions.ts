@@ -176,19 +176,19 @@ async function listFilesRecursive(rootPath: string): Promise<string[]> {
 
   async function walk(currentPath: string, relativeDir: string) {
     const entries = await fs.readdir(currentPath, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (shouldIgnoreInstructionsEntry(entry)) continue;
+    await Promise.all(entries.map(async (entry) => {
+      if (shouldIgnoreInstructionsEntry(entry)) return;
       const absolutePath = path.join(currentPath, entry.name);
       const relativePath = normalizeRelativeFilePath(
         relativeDir ? path.posix.join(relativeDir, entry.name) : entry.name,
       );
       if (entry.isDirectory()) {
         await walk(absolutePath, relativePath);
-        continue;
+        return;
       }
-      if (!entry.isFile()) continue;
+      if (!entry.isFile()) return;
       output.push(relativePath);
-    }
+    }));
   }
 
   await walk(rootPath, "");
@@ -607,15 +607,15 @@ export function agentInstructionsService() {
     }
     await fs.mkdir(rootPath, { recursive: true });
 
-    const normalizedEntries = Object.entries(files).map(([relativePath, content]) => [
+    const normalizedEntries = [...new Map(Object.entries(files).map(([relativePath, content]) => [
       normalizeRelativeFilePath(relativePath),
       content,
-    ] as const);
-    for (const [relativePath, content] of normalizedEntries) {
+    ] as const)).entries()];
+    await Promise.all(normalizedEntries.map(async ([relativePath, content]) => {
       const absolutePath = resolvePathWithinRoot(rootPath, relativePath);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       await fs.writeFile(absolutePath, content, "utf8");
-    }
+    }));
     if (!normalizedEntries.some(([relativePath]) => relativePath === entryFile)) {
       await fs.writeFile(resolvePathWithinRoot(rootPath, entryFile), "", "utf8");
     }
