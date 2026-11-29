@@ -109,6 +109,7 @@ fn build_retry_metadata(
     retry_number: u64,
     max_retries: u64,
     delay_seconds: u64,
+    error_summary: Option<&str>,
     now_ms: i64,
 ) -> Map<String, Value> {
     let next_ms = now_ms
@@ -122,13 +123,13 @@ fn build_retry_metadata(
     m.insert("sourceCompletedAt".into(), item.source_completed_at.clone());
     m.insert(
         "lastErrorSummary".into(),
-        sanitize_error_summary(Some(&item.error_summary)).map_or(Value::Null, Value::String),
+        error_summary.map_or(Value::Null, |s| Value::String(s.to_string())),
     );
     m
 }
 
 /// buildRetryMetadataPatch — 비객체 metadata 는 `{...snapshot}` 의 빈 스프레드에 근사한다.
-fn patched_metadata(item: &BatchItem, retry_meta: Map<String, Value>, retry_number: u64) -> Value {
+fn patched_metadata(item: &BatchItem, retry_meta: Map<String, Value>, retry_number: u64, error_summary: Option<&str>) -> Value {
     let mut cleaned = item.metadata.as_object().cloned().unwrap_or_default();
     for k in STALE_KEYS {
         cleaned.remove(k);
@@ -139,7 +140,7 @@ fn patched_metadata(item: &BatchItem, retry_meta: Map<String, Value>, retry_numb
     let attempt = json!({
         "retryNumber": prev_number,
         "failedAt": item.source_completed_at,
-        "errorSummary": sanitize_error_summary(Some(&item.error_summary)),
+        "errorSummary": error_summary,
     });
     let attempts = append_retry_attempt(cleaned.get("workflowRetryAttempts"), &attempt);
     cleaned.insert(
@@ -177,8 +178,16 @@ fn classify_item(item: &BatchItem, now_ms: i64) -> Value {
             delay_seconds,
             ..
         } => {
-            let retry_meta =
-                build_retry_metadata(item, retry_number, max_retries, delay_seconds, now_ms);
+            let error_summary = sanitize_error_summary(Some(&item.error_summary));
+            let error_summary = error_summary.as_deref();
+            let retry_meta = build_retry_metadata(
+                item,
+                retry_number,
+                max_retries,
+                delay_seconds,
+                error_summary,
+                now_ms,
+            );
             json!({
                 "id": item.id,
                 "eligible": true,
@@ -186,7 +195,7 @@ fn classify_item(item: &BatchItem, now_ms: i64) -> Value {
                 "maxRetries": max_retries,
                 "delaySeconds": delay_seconds,
                 "retryMetadata": retry_meta.clone(),
-                "metadata": patched_metadata(item, retry_meta, retry_number),
+                "metadata": patched_metadata(item, retry_meta, retry_number, error_summary),
             })
         }
     }
@@ -236,6 +245,7 @@ mod tests {
         assert_eq!(patched["note"], json!("keep"));
         assert_eq!(patched["workflowRetryAttempts"].as_array().unwrap().len(), 2);
         assert_eq!(patched["workflowRetryAttempts"][0]["errorSummary"], json!("Bearer [REDACTED]"));
+        assert_eq!(patched["workflowRetryAttempts"][1]["errorSummary"], a["retryMetadata"]["lastErrorSummary"]);
     }
 
     #[test]

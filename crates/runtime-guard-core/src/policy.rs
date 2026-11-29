@@ -1,8 +1,8 @@
 // Broad-scan policy ported from runtime-broad-scan-command-policy.ts.
 use crate::{clean_shell_token, shell_tokenize, JS_WS_INNER};
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::{cell::OnceCell, collections::HashMap, sync::LazyLock};
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct ScanInput {
@@ -16,48 +16,52 @@ pub(crate) struct ScanInput {
 }
 // Tab-joined "label<TAB>pattern" rows; `~` marks the JS-\s class placeholder.
 const PATTERNS: &str = "find .\t(^|~)find~+\ngit ls-files\t(^|~)git~+ls-files(~|$)\ntree\t(^|~)tree(~|$)\nls -R\t(^|~)ls~+-(?:[A-Za-z]*R[A-Za-z]*)(~|$)\nrg with a root target\t(^|~)rg~+\ngrep -R without path\t(^|~)grep~+-(?:[^\\n]*R|R[^\\n]*)(~|$)";
-pub(crate) fn find_runtime_broad_scan_command(input: &ScanInput) -> Option<&'static str> {
-    let w = format!("[{JS_WS_INNER}]");
-    for entry in PATTERNS.lines() {
-        let (label, pattern) = entry.split_once('\t').unwrap_or(("", entry));
-        let re = Regex::new(&format!("(?i){pattern}").replace('~', &w)).expect("static pattern");
-        if re.is_match(&input.command) {
-            return evaluate_candidate(label, input);
-        }
-    }
-    None
+fn ascii_ci(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes()); h.len() >= n.len() && h.windows(n.len()).any(|w| w.iter().zip(n).all(|(a, b)| a.eq_ignore_ascii_case(b)))
 }
-fn evaluate_candidate(label: &'static str, input: &ScanInput) -> Option<&'static str> {
+fn row_candidate(command: &str, row: usize) -> bool {
+    !command.is_ascii() || match row { 0 => ascii_ci(command, "find"), 1 => ascii_ci(command, "git") && ascii_ci(command, "ls-files"), 2 => ascii_ci(command, "tree"), 3 => ascii_ci(command, "ls"), 4 => ascii_ci(command, "rg"), 5 => ascii_ci(command, "grep"), _ => false }
+}
+pub(crate) fn find_runtime_broad_scan_command(input: &ScanInput) -> Option<&'static str> {
+    let tokens = OnceCell::new();
+    let w = format!("[{JS_WS_INNER}]");
+    let (rows, patterns): (Vec<_>, Vec<_>) = PATTERNS.lines().enumerate()
+        .filter(|(i, _)| row_candidate(&input.command, *i))
+        .map(|(i, e)| (i, format!("(?i){}", e.split_once('\t').map_or(e, |(_, p)| p)).replace('~', &w)))
+        .unzip();
+    if rows.is_empty() { return None; }
+    let set = RegexSet::new(&patterns).expect("static pattern");
+    let Some(pos) = set.matches(&input.command).iter().min() else { return None };
+    let entry = PATTERNS.lines().nth(rows[pos]).unwrap_or("");
+    let (label, _) = entry.split_once('\t').unwrap_or(("", entry));
+    evaluate_candidate(label, input, &tokens)
+}
+fn evaluate_candidate(label: &'static str, input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> Option<&'static str> {
     match label {
-        "find ." => evaluate_find_command(input),
+        "find ." => evaluate_find_command(input, tokens),
         "git ls-files" => (!is_repo_search_allowed(input)).then_some(label),
-        "rg with a root target" | "grep -R without path" => evaluate_search_command(label, input),
-        _ if is_repo_scoped_discovery(input) => None,
-        _ if all_explicit_targets_allowed(input) && !has_repo_wide_target(input) => None,
+        "rg with a root target" | "grep -R without path" => evaluate_search_command(label, input, tokens),
+        _ if is_repo_scoped_discovery(input, tokens) => None,
+        _ if all_explicit_targets_allowed(input, tokens) && !has_repo_wide_target(input, tokens) => None,
         _ => Some(label),
     }
 }
-fn evaluate_find_command(input: &ScanInput) -> Option<&'static str> {
-    let tokens = shell_tokenize(&input.command);
+fn evaluate_find_command(input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> Option<&'static str> {
+    let token_list = tokens.get_or_init(|| shell_tokenize(&input.command));
     // JS findIndex returns -1 when absent; startIndex + 1 == 0 scans from the top.
-    let start = tokens
-        .iter()
-        .position(|t| t.to_lowercase() == "find")
-        .map_or(0, |i| i + 1);
+    let start = token_list.iter().position(|t| t.to_lowercase() == "find").map_or(0, |i| i + 1);
     // `--` is the options terminator, not a flag: skip it, keep scanning targets.
-    let targets: Vec<String> = tokens[start..]
-        .iter()
+    let targets: Vec<String> = token_list[start..].iter()
         .take_while(|t| !t.starts_with('-') || t.as_str() == "--")
         .filter(|t| t.as_str() != "--")
-        .map(|t| clean_shell_token(&resolve_shell_variable_token(t, &input.shell_variables)))
-        .collect();
+        .map(|t| clean_shell_token(&resolve_shell_variable_token(t, &input.shell_variables))).collect();
     let blocked = targets.iter().any(|t| is_broad_scan_target(t, input))
-        || (targets.is_empty() && !is_repo_scoped_discovery(input));
+        || (targets.is_empty() && !is_repo_scoped_discovery(input, tokens));
     blocked.then_some("find .")
 }
-fn evaluate_search_command(label: &'static str, input: &ScanInput) -> Option<&'static str> {
+fn evaluate_search_command(label: &'static str, input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> Option<&'static str> {
     let executable = label.split(' ').next().unwrap_or("grep");
-    let targets = extract_search_target_paths(&input.command, executable);
+    let targets = extract_search_target_paths(&input.command, executable, tokens);
     if targets.iter().any(|t| is_broad_scan_target(t, input)) {
         return Some(label);
     }
@@ -72,12 +76,12 @@ fn evaluate_search_command(label: &'static str, input: &ScanInput) -> Option<&'s
     }
     None
 }
-fn all_explicit_targets_allowed(input: &ScanInput) -> bool {
-    let targets = explicit_target_paths(&input.command, &input.shell_variables);
+fn all_explicit_targets_allowed(input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> bool {
+    let targets = explicit_target_paths(&input.command, &input.shell_variables, tokens);
     !targets.is_empty() && targets.iter().all(|t| is_allowed_target_path(t, input))
 }
-fn has_repo_wide_target(input: &ScanInput) -> bool {
-    shell_tokenize(&input.command).iter().any(|t| {
+fn has_repo_wide_target(input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> bool {
+    tokens.get_or_init(|| shell_tokenize(&input.command)).iter().any(|t| {
         is_repo_wide_target_token(&resolve_shell_variable_token(t, &input.shell_variables))
     })
 }
@@ -91,9 +95,8 @@ fn dot_alnum_end(s: &str) -> bool {
         !suf.is_empty() && suf.bytes().all(|b| b.is_ascii_alphanumeric())
     })
 }
-fn explicit_target_paths(command: &str, vars: &HashMap<String, String>) -> Vec<String> {
-    shell_tokenize(command)
-        .iter()
+fn explicit_target_paths(command: &str, vars: &HashMap<String, String>, tokens: &OnceCell<Vec<String>>) -> Vec<String> {
+    tokens.get_or_init(|| shell_tokenize(command)).iter()
         .filter(|t| !t.starts_with('-'))
         .map(|t| clean_shell_token(&resolve_shell_variable_token(t, vars)))
         .filter(|t| !t.is_empty() && !is_repo_wide_target_token(t))
@@ -103,8 +106,8 @@ fn explicit_target_paths(command: &str, vars: &HashMap<String, String>) -> Vec<S
 // rg/grep options consuming a value token. TS checks the lowercased token, so
 // uppercase-only entries (-A/-B/-C) never match; -T hits -t via lowercase.
 const VALUE_OPTIONS: &str = "e f file g glob type t type-not context after-context before-context";
-fn extract_search_target_paths(command: &str, executable: &str) -> Vec<String> {
-    let tokens = shell_tokenize(command);
+fn extract_search_target_paths(command: &str, executable: &str, tokens: &OnceCell<Vec<String>>) -> Vec<String> {
+    let tokens = tokens.get_or_init(|| shell_tokenize(command));
     let Some(cmd) = tokens.iter().position(|t| t.to_lowercase() == executable) else {
         return Vec::new();
     };
@@ -127,10 +130,7 @@ fn extract_search_target_paths(command: &str, executable: &str) -> Vec<String> {
         }
         pattern_provided |=
             file_opt || opt.starts_with("-e") || opt == "--regexp" || opt.starts_with("--regexp=");
-        if VALUE_OPTIONS
-            .split(' ')
-            .any(|o| o == opt.trim_start_matches('-'))
-            && i + 1 < tokens.len()
+        if VALUE_OPTIONS.split(' ').any(|o| o == opt.trim_start_matches('-')) && i + 1 < tokens.len()
         {
             i += 1;
         }
@@ -160,10 +160,11 @@ fn embedded_absolute_targets(token: &str) -> Vec<String> {
     if !token.contains('\\') {
         return Vec::new();
     }
-    let w = JS_WS_INNER;
-    Regex::new(&format!(r#"/(?:[^{w}"\\|;&<>]+/)*[^{w}"\\|;&<>]+"#))
-        .expect("static pattern")
-        .find_iter(token)
+    static ABSOLUTE_TARGET: LazyLock<Regex> = LazyLock::new(|| {
+        let w = JS_WS_INNER;
+        Regex::new(&format!(r#"/(?:[^{w}"\\|;&<>]+/)*[^{w}"\\|;&<>]+"#)).expect("static pattern")
+    });
+    ABSOLUTE_TARGET.find_iter(token)
         .map(|m| clean_shell_token(m.as_str()))
         .collect()
 }
@@ -257,8 +258,8 @@ fn resolve_shell_variable_token(token: &str, vars: &HashMap<String, String>) -> 
 fn is_repo_search_allowed(input: &ScanInput) -> bool {
     matches!(input.repo_search_root.as_deref(), Some(r) if r.starts_with('/'))
 }
-fn is_repo_scoped_discovery(input: &ScanInput) -> bool {
-    let targets = explicit_target_paths(&input.command, &input.shell_variables);
+fn is_repo_scoped_discovery(input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> bool {
+    let targets = explicit_target_paths(&input.command, &input.shell_variables, tokens);
     is_repo_search_allowed(input)
         && (targets.is_empty()
             || targets.iter().any(|t| is_repo_wide_target_token(t))
@@ -294,3 +295,5 @@ fn path_relative(from: &str, to: &str) -> String {
     let i = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
     format!("{}{}", "../".repeat(f.len() - i), t[i..].join("/"))
 }
+#[cfg(test)]
+mod policy_tests;
