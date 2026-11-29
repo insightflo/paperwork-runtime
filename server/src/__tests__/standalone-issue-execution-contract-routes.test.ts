@@ -70,7 +70,7 @@ const contract = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockIssueService.getByIdentifier.mockResolvedValue(null);
+  mockIssueService.getByIdentifier.mockResolvedValue({ id: "issue-1" });
   mockContractService.get.mockResolvedValue(contract);
   mockContractService.put.mockResolvedValue({ kind: "ok", response: contract, contentHash: "hash-1" });
   mockContractService.validateAssigneeChange.mockResolvedValue(null);

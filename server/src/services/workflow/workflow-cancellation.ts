@@ -28,7 +28,6 @@ export async function cancelOutstandingWorkflowIssues(
     .where(and(
       eq(issues.companyId, companyId),
       eq(issues.originKind, "workflow_execution"),
-      eq(issues.originId, runId),
       eq(issues.originRunId, runId),
       sql`${issues.status} not in ('done', 'cancelled')`,
     ));

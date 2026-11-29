@@ -129,7 +129,7 @@ export function runawayAdvisorySoftBytesViaRust(runawayLogLimitBytes: unknown): 
     if (!isObj(r)) return null;
     const value = r.runawayAdvisorySoftBytes;
     return isFiniteNum(value) ? value : null;
-  }, { cache: S2A_PURE_RESULT_MEMO });
+  }, { cache: S2A_PURE_RESULT_MEMO, extraKey: "runawayAdvisorySoftBytes" });
 }
 
 /**
@@ -148,7 +148,7 @@ export function stepAwareActiveExecutionTimeoutMsViaRust(input: {
     if (!("stepAwareTimeoutMs" in r)) return undefined;
     const value = r.stepAwareTimeoutMs;
     return value === null ? Number.NaN : value;
-  }, { cache: S2A_PURE_RESULT_MEMO });
+  }, { cache: S2A_PURE_RESULT_MEMO, extraKey: "stepAwareActiveExecutionTimeoutMs" });
 }
 
 /** stability-compute — stepTimeoutSignalsFromStep. */
@@ -158,7 +158,7 @@ export function stepTimeoutSignalsViaRust(step: unknown): { stepTimeoutSeconds: 
     return isObj(s) && isFiniteNum(s.stepTimeoutSeconds) && typeof s.isQaStep === "boolean"
       ? { stepTimeoutSeconds: s.stepTimeoutSeconds, isQaStep: s.isQaStep }
       : null;
-  }, { cache: S2A_PURE_RESULT_MEMO });
+  }, { cache: S2A_PURE_RESULT_MEMO, extraKey: "stepTimeoutSignals" });
 }
 
 /** run-context 번들 — 5개 순수 헬퍼가 필요한 키만 골라 쓴다(함수당 최대 스폰 1회(단기 memo hit 시 0회)). */

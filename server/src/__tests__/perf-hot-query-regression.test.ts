@@ -46,8 +46,8 @@ describeEP("perf hot query regressions", () => {
     const companyId = randomUUID();
     const otherCompanyId = randomUUID();
     await db.insert(companies).values([
-      { id: companyId, name: "PerfCo", status: "active" },
-      { id: otherCompanyId, name: "OtherCo", status: "active" },
+      { id: companyId, name: "PerfCo", status: "active", issuePrefix: `PC${companyId.slice(0, 8)}` },
+      { id: otherCompanyId, name: "OtherCo", status: "active", issuePrefix: `PO${otherCompanyId.slice(0, 8)}` },
     ]);
     const workflowId = randomUUID();
     const otherWorkflowId = randomUUID();
@@ -139,11 +139,12 @@ describeEP("perf hot query regressions", () => {
     const companyId = randomUUID();
     const otherCompanyId = randomUUID();
     await db.insert(companies).values([
-      { id: companyId, name: "CancelCo", status: "active" },
-      { id: otherCompanyId, name: "OtherCancelCo", status: "active" },
+      { id: companyId, name: "CancelCo", status: "active", issuePrefix: `CC${companyId.slice(0, 8)}` },
+      { id: otherCompanyId, name: "OtherCancelCo", status: "active", issuePrefix: `OC${otherCompanyId.slice(0, 8)}` },
     ]);
     const runId = randomUUID();
     const scopedIssueId = randomUUID();
+    const legacyIssueId = randomUUID();
     await db.insert(issues).values([
       {
         id: scopedIssueId,
@@ -152,6 +153,14 @@ describeEP("perf hot query regressions", () => {
         status: "in_progress",
         originKind: "workflow_execution",
         originId: runId,
+        originRunId: runId,
+      },
+      {
+        id: legacyIssueId,
+        companyId,
+        title: "legacy workflow issue without origin id",
+        status: "in_progress",
+        originKind: "workflow_execution",
         originRunId: runId,
       },
       {
@@ -176,9 +185,12 @@ describeEP("perf hot query regressions", () => {
 
     const rows = await db.select().from(issues).where(eq(issues.originRunId, runId));
     const scopedAfter = rows.find((row) => row.id === scopedIssueId);
+    const legacyAfter = rows.find((row) => row.id === legacyIssueId);
     const otherAfter = rows.find((row) => row.companyId === otherCompanyId);
     expect(scopedAfter?.status).toBe("cancelled");
     expect(scopedAfter?.checkoutRunId).toBeNull();
+    expect(legacyAfter?.status).toBe("cancelled");
+    expect(legacyAfter?.checkoutRunId).toBeNull();
     expect(otherAfter?.status).toBe("in_progress");
     expect(rows.find((row) => row.title === "already done workflow issue")?.status).toBe("done");
   });

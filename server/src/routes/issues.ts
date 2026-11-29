@@ -952,8 +952,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.status(201).json(product);
   });
 
-  router.patch("/work-products/:id", hermesOpsMutationGuard("issue.work-products.update"), validate(updateIssueWorkProductSchema), async (req, res) => {
-    const id = req.params.id as string;
+  router.patch("/work-products/:workProductId", hermesOpsMutationGuard("issue.work-products.update"), validate(updateIssueWorkProductSchema), async (req, res) => {
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
@@ -980,13 +980,13 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.json(product);
   });
 
-  router.post("/work-products/:id/open", async (req, res) => {
+  router.post("/work-products/:workProductId/open", async (req, res) => {
     if (req.actor.type !== "board") {
       res.status(403).json({ error: "Board authentication required" });
       return;
     }
 
-    const id = req.params.id as string;
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
@@ -1003,8 +1003,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.json({ ok: true, target });
   });
 
-  router.get("/work-products/:id/content", async (req, res, next) => {
-    const id = req.params.id as string;
+  router.get("/work-products/:workProductId/content", async (req, res, next) => {
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
@@ -1043,8 +1043,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     stream.pipe(res);
   });
 
-  router.delete("/work-products/:id", hermesOpsMutationGuard("issue.work-products.delete"), async (req, res) => {
-    const id = req.params.id as string;
+  router.delete("/work-products/:workProductId", hermesOpsMutationGuard("issue.work-products.delete"), async (req, res) => {
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
