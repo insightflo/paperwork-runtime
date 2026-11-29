@@ -16,6 +16,9 @@ import {
   interpretFailureCause,
   interpretTargetFailureStatusSentence,
 } from "../failure-interpretation.js";
+import { compactToolErrorOutput } from "../tool-error-compactor.js";
+import { truncateToolOutput } from "../tool-output-truncator.js";
+import { compactPromptFooter } from "../prompt-footer-compactor.js";
 import { isForeignDominantLine } from "./mission-owner-human-input-card.js";
 import { DEAD_TARGET_RECOVERY_ACTION_OPTIONS } from "./terminal-recovery-card-options.js";
 import {
@@ -45,6 +48,17 @@ export type DeadTargetCardContext = {
 const TARGET_URL_JSON_RE = /"url"\s*:\s*"(https?:\/\/[^"\\]+)"/;
 const TARGET_URL_KO_RE = /\(대상:\s*(https?:\/\/[^\s)]+)\)/;
 const GENERIC_URL_RE = /https?:\/\/[^\s"'<>()[\]{}]+/i;
+const CARD_TEXT_COMPACTION_THRESHOLD = 2_000;
+
+export function compactDeadTargetCardText(value: string): string {
+  if (value.length <= CARD_TEXT_COMPACTION_THRESHOLD) return value;
+  const deduplicated = compactPromptFooter(value).text;
+  if (deduplicated.length <= CARD_TEXT_COMPACTION_THRESHOLD) return deduplicated;
+  return compactToolErrorOutput(deduplicated, {
+    maxChars: CARD_TEXT_COMPACTION_THRESHOLD,
+    maxStackFrames: 4,
+  }).text;
+}
 
 function extractTargetUrl(text: string | null | undefined): string | null {
   if (!text) return null;
@@ -87,7 +101,7 @@ function buildKoreanCardReason(input: {
       ? "도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다.\n자동 복구가 진행되지 않으므로 아래 선택지에서 재계획·새 실행·취소 중 방향을 선택해 주세요."
       : "종결되거나 재실행할 수 없는 원천을 향한 자동 재시도가 반복 거부되어 중단되었습니다.\n자동 재시도로는 진행되지 않으므로 아래 선택지에서 복구 방향을 선택해 주세요.";
   }
-  return input.rawReason.slice(0, 2_000);
+  return compactDeadTargetCardText(input.rawReason);
 }
 
 async function findFailedRunContext(db: Db, input: {
@@ -203,10 +217,13 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     isPermanentNotFound,
     targetUrl,
   });
-  const cardEvidence = [targetUrl, source?.stepError, input.evidence]
-    .filter((item): item is string => Boolean(item && item.trim()))
-    .join("\n")
-    .slice(0, 2_000);
+  const cardEvidence = truncateToolOutput(
+    [targetUrl, source?.stepError, input.evidence]
+      .filter((item): item is string => Boolean(item && item.trim()))
+      .map((item) => compactDeadTargetCardText(item))
+      .join("\n"),
+    { maxChars: CARD_TEXT_COMPACTION_THRESHOLD, headRatio: 0.5 },
+  ).text;
   const effectiveSourceIssueId = input.sourceIssueId && input.sourceIssueId !== input.anchorId
     ? input.sourceIssueId
     : null;

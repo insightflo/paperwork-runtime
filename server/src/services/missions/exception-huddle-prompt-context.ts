@@ -3,6 +3,7 @@ import {
   type ExceptionHuddleDecision,
   type ExceptionHuddleMetadata,
 } from "@paperclipai/shared/validators/exception-huddle";
+import { truncateToolOutput } from "../tool-output-truncator.js";
 
 export interface ExceptionHuddlePromptContextOptions {
   recipientRole: "owner_chair" | "producer" | "validator";
@@ -19,6 +20,12 @@ export interface ExceptionHuddlePromptContextResult {
 const DEFAULT_MAX_CHARS = 2000;
 const MIN_MAX_CHARS = 200;
 const TRUNCATION_MARKER = "... [truncated]";
+const MAX_DECISION_TEXT_CHARS = 1200;
+
+export function compactExceptionHuddleDecisionText(value: string): string {
+  if (value.length <= MAX_DECISION_TEXT_CHARS) return value;
+  return truncateToolOutput(value, { maxChars: MAX_DECISION_TEXT_CHARS, headRatio: 0.65 }).text;
+}
 
 function normalizeMaxChars(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return DEFAULT_MAX_CHARS;
@@ -35,7 +42,7 @@ function code(value: string): string {
 }
 
 function literal(value: string): string {
-  return JSON.stringify(value);
+  return JSON.stringify(compactExceptionHuddleDecisionText(value));
 }
 
 function identifierLines(metadata: ExceptionHuddleMetadata): string[] {

@@ -5,6 +5,7 @@ import { agents, issues, missions } from "@paperclipai/db";
 import { MISSION_OWNER_DECISION_OPTIONS, parseMissionOwnerActionMarker, type ExtractedMissionOwnerDecision } from "./missions/mission-owner-recovery-events.js";
 import { loadLatestMissionOwnerDecision } from "./missions/mission-owner-recovery-ledger.js";
 import { isMissionExecutionLiaisonAgent } from "./missions/agent-role-boundaries.js";
+import { truncateToolOutput } from "./tool-output-truncator.js";
 
 export function isHermesOperationsLiaisonAgent(agent: Pick<typeof agents.$inferSelect, "name" | "adapterType" | "runtimeConfig" | "metadata">) {
   return isMissionExecutionLiaisonAgent(agent);
@@ -14,10 +15,12 @@ export function isMissionOwnerControlIssue(issue: Pick<typeof issues.$inferSelec
   return isMissionOwnerTaskIssue(issue);
 }
 
-function truncateContextText(value: string | null | undefined, max = 220) {
+export function truncateMissionOwnerContextText(value: string | null | undefined, max = 220) {
   const trimmed = value?.trim();
   if (!trimmed) return null;
-  return trimmed.length > max ? `${trimmed.slice(0, max - 3)}...` : trimmed;
+  if (trimmed.length <= max) return trimmed;
+  if (max < 120) return `${trimmed.slice(0, max - 3)}...`;
+  return truncateToolOutput(trimmed, { maxChars: max, headRatio: 0.75 }).text;
 }
 
 function isMissionOwnerTaskIssue(issue: {
@@ -142,13 +145,13 @@ export async function resolveMissionOwnerTaskContext(input: {
       : "mission-owner-action-marker",
     mission: {
       id: mission.id,
-      title: truncateContextText(mission.title, 160) ?? "Untitled mission",
+      title: truncateMissionOwnerContextText(mission.title, 160) ?? "Untitled mission",
       status: mission.status,
     },
     ownerTaskIssue: {
       id: issue.id,
       identifier: issue.identifier,
-      title: truncateContextText(issue.title, 160) ?? "Untitled issue",
+      title: truncateMissionOwnerContextText(issue.title, 160) ?? "Untitled issue",
       originKind: issue.originKind,
       status: issue.status,
     },
@@ -156,7 +159,7 @@ export async function resolveMissionOwnerTaskContext(input: {
       ? {
           id: sourceIssue.id,
           identifier: sourceIssue.identifier,
-          title: truncateContextText(sourceIssue.title, 160) ?? "Untitled source issue",
+          title: truncateMissionOwnerContextText(sourceIssue.title, 160) ?? "Untitled source issue",
           status: sourceIssue.status,
           assigneeAgentId: sourceIssue.assigneeAgentId,
         }
