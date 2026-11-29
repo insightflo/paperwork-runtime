@@ -72,26 +72,14 @@ export async function loadMissionRuntimeSnapshot(
   const { companyId, missionId } = input;
 
   // DAG: workflow_runs + workflow_step_runs for this mission
-  const workflowRunRows = await db
+  const workflowRunRowsPromise = db
     .select()
     .from(workflowRuns)
     .where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)))
     .orderBy(desc(workflowRuns.createdAt));
 
-  const stepRunRows = workflowRunRows.length > 0
-    ? await db
-      .select()
-      .from(workflowStepRuns)
-      .where(
-        inArray(
-          workflowStepRuns.workflowRunId,
-          workflowRunRows.map((row) => row.id),
-        ),
-      )
-    : [];
-
   // Loop: transition_events for this mission (DAG/step/loop layer)
-  const transitionEventRows = await db
+  const transitionEventRowsPromise = db
     .select()
     .from(workflowTransitionEvents)
     .where(
@@ -103,7 +91,7 @@ export async function loadMissionRuntimeSnapshot(
     .orderBy(desc(workflowTransitionEvents.createdAt));
 
   // Queue: agent_wakeup_requests for this mission (typed mission_id column from p1 Task 1C)
-  const wakeupRequestRows = await db
+  const wakeupRequestRowsPromise = db
     .select()
     .from(agentWakeupRequests)
     .where(
@@ -115,13 +103,82 @@ export async function loadMissionRuntimeSnapshot(
     .orderBy(desc(agentWakeupRequests.requestedAt));
 
   // Runs: heartbeat_runs linked to this mission's issues
-  const missionIssueRows = await db
+  const missionIssueRowsPromise = db
     .select({ id: issues.id })
     .from(issues)
     .where(and(eq(issues.companyId, companyId), eq(issues.missionId, missionId)));
 
-  const heartbeatRunRows = missionIssueRows.length > 0
-    ? await db
+  // Domain: plan submissions + QA verdicts + plan artifacts
+  const planSubmissionRowsPromise = db
+    .select()
+    .from(missionPlanDecisionSubmissions)
+    .where(
+      and(
+        eq(missionPlanDecisionSubmissions.companyId, companyId),
+        eq(missionPlanDecisionSubmissions.missionId, missionId),
+      ),
+    )
+    .orderBy(desc(missionPlanDecisionSubmissions.createdAt));
+
+  const planQaVerdictRowsPromise = db
+    .select()
+    .from(missionPlanQaVerdicts)
+    .where(
+      and(
+        eq(missionPlanQaVerdicts.companyId, companyId),
+        eq(missionPlanQaVerdicts.missionId, missionId),
+      ),
+    )
+    .orderBy(desc(missionPlanQaVerdicts.createdAt));
+
+  const planArtifactRowsPromise = db
+    .select()
+    .from(missionPlanArtifacts)
+    .where(
+      and(
+        eq(missionPlanArtifacts.companyId, companyId),
+        eq(missionPlanArtifacts.missionId, missionId),
+        eq(missionPlanArtifacts.status, "active"),
+      ),
+    )
+    .orderBy(desc(missionPlanArtifacts.revision));
+
+  const operatorGuidancePromise = operatorGuidanceSignals(db, companyId, missionId);
+
+  const [
+    workflowRunRows,
+    transitionEventRows,
+    wakeupRequestRows,
+    missionIssueRows,
+    planSubmissionRows,
+    planQaVerdictRows,
+    planArtifactRows,
+    operatorGuidance,
+  ] = await Promise.all([
+    workflowRunRowsPromise,
+    transitionEventRowsPromise,
+    wakeupRequestRowsPromise,
+    missionIssueRowsPromise,
+    planSubmissionRowsPromise,
+    planQaVerdictRowsPromise,
+    planArtifactRowsPromise,
+    operatorGuidancePromise,
+  ]);
+
+  const stepRunRowsPromise = workflowRunRows.length > 0
+    ? db
+      .select()
+      .from(workflowStepRuns)
+      .where(
+        inArray(
+          workflowStepRuns.workflowRunId,
+          workflowRunRows.map((row) => row.id),
+        ),
+      )
+    : Promise.resolve([] as Array<typeof workflowStepRuns.$inferSelect>);
+
+  const heartbeatRunRowsPromise = missionIssueRows.length > 0
+    ? db
       .select()
       .from(heartbeatRuns)
       .where(
@@ -134,46 +191,11 @@ export async function loadMissionRuntimeSnapshot(
         ),
       )
       .orderBy(desc(heartbeatRuns.createdAt))
-    : [];
-
-  // Domain: plan submissions + QA verdicts + plan artifacts
-  const planSubmissionRows = await db
-    .select()
-    .from(missionPlanDecisionSubmissions)
-    .where(
-      and(
-        eq(missionPlanDecisionSubmissions.companyId, companyId),
-        eq(missionPlanDecisionSubmissions.missionId, missionId),
-      ),
-    )
-    .orderBy(desc(missionPlanDecisionSubmissions.createdAt));
-
-  const planQaVerdictRows = await db
-    .select()
-    .from(missionPlanQaVerdicts)
-    .where(
-      and(
-        eq(missionPlanQaVerdicts.companyId, companyId),
-        eq(missionPlanQaVerdicts.missionId, missionId),
-      ),
-    )
-    .orderBy(desc(missionPlanQaVerdicts.createdAt));
-
-  const planArtifactRows = await db
-    .select()
-    .from(missionPlanArtifacts)
-    .where(
-      and(
-        eq(missionPlanArtifacts.companyId, companyId),
-        eq(missionPlanArtifacts.missionId, missionId),
-        eq(missionPlanArtifacts.status, "active"),
-      ),
-    )
-    .orderBy(desc(missionPlanArtifacts.revision));
+    : Promise.resolve([] as Array<typeof heartbeatRuns.$inferSelect>);
 
   // Comments: recent issue comments for this mission (display-only)
-  const commentRows = missionIssueRows.length > 0
-    ? await db
+  const commentRowsPromise = missionIssueRows.length > 0
+    ? db
       .select()
       .from(issueComments)
       .where(
@@ -187,7 +209,13 @@ export async function loadMissionRuntimeSnapshot(
       )
       .orderBy(desc(issueComments.createdAt))
       .limit(50)
-    : [];
+    : Promise.resolve([] as Array<typeof issueComments.$inferSelect>);
+
+  const [stepRunRows, heartbeatRunRows, commentRows] = await Promise.all([
+    stepRunRowsPromise,
+    heartbeatRunRowsPromise,
+    commentRowsPromise,
+  ]);
 
   return {
     missionId,
@@ -213,7 +241,7 @@ export async function loadMissionRuntimeSnapshot(
       recentComments: commentRows as Array<Record<string, unknown>>,
       controlSource: "display_only",
     },
-    operatorGuidance: await operatorGuidanceSignals(db, companyId, missionId),
+    operatorGuidance,
     legacyFallbackDiagnostics: [],
   };
 }

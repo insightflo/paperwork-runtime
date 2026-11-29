@@ -12,7 +12,7 @@ export function sidebarBadgeService(db: Db) {
       companyId: string,
       extra?: { joinRequests?: number; unreadTouchedIssues?: number },
     ): Promise<SidebarBadges> => {
-      const actionableApprovals = await db
+      const actionableApprovalsPromise = db
         .select({ count: sql<number>`count(*)` })
         .from(approvals)
         .where(
@@ -23,7 +23,7 @@ export function sidebarBadgeService(db: Db) {
         )
         .then((rows) => Number(rows[0]?.count ?? 0));
 
-      const latestRunByAgent = await db
+      const latestRunByAgentPromise = db
         .selectDistinctOn([heartbeatRuns.agentId], {
           runStatus: heartbeatRuns.status,
         })
@@ -37,6 +37,11 @@ export function sidebarBadgeService(db: Db) {
           ),
         )
         .orderBy(heartbeatRuns.agentId, desc(heartbeatRuns.createdAt));
+
+      const [actionableApprovals, latestRunByAgent] = await Promise.all([
+        actionableApprovalsPromise,
+        latestRunByAgentPromise,
+      ]);
 
       const failedRuns = latestRunByAgent.filter((row) =>
         FAILED_HEARTBEAT_STATUSES.includes(row.runStatus),
