@@ -14,6 +14,8 @@ export type CompactJsonPayloadResult = {
 
 type ResolvedCompactJsonPayloadOptions = Required<CompactJsonPayloadOptions>;
 
+const MAX_PRUNE_DEPTH = 64;
+
 interface PrunedJsonValue {
   value: unknown;
   removedFields: number;
@@ -25,14 +27,34 @@ function isEmptyContainer(value: unknown): boolean {
   return false;
 }
 
-function pruneJsonValue(value: unknown, options: ResolvedCompactJsonPayloadOptions): PrunedJsonValue {
+function shouldStripPrunedValue(value: unknown, options: ResolvedCompactJsonPayloadOptions): boolean {
+  return (options.stripNulls && value === null)
+    || (options.stripEmptyStrings && value === "")
+    || (options.stripEmptyContainers && isEmptyContainer(value));
+}
+
+function pruneJsonValue(
+  value: unknown,
+  options: ResolvedCompactJsonPayloadOptions,
+  depth = 0,
+): PrunedJsonValue {
+  if (depth >= MAX_PRUNE_DEPTH) {
+    // 과도하게 깊은 서브트리는 원본을 유지해 prune 재귀 스택 오버플로를 막는다.
+    return { value, removedFields: 0 };
+  }
+
   if (Array.isArray(value)) {
     let removedFields = 0;
-    const prunedItems = value.map((item) => {
-      const prunedItem = pruneJsonValue(item, options);
+    const prunedItems: unknown[] = [];
+    for (const item of value) {
+      const prunedItem = pruneJsonValue(item, options, depth + 1);
       removedFields += prunedItem.removedFields;
-      return prunedItem.value;
-    });
+      if (shouldStripPrunedValue(prunedItem.value, options)) {
+        removedFields += 1;
+        continue;
+      }
+      prunedItems.push(prunedItem.value);
+    }
     return { value: prunedItems, removedFields };
   }
 
@@ -40,7 +62,7 @@ function pruneJsonValue(value: unknown, options: ResolvedCompactJsonPayloadOptio
     return { value, removedFields: 0 };
   }
 
-  const prunedObject: Record<string, unknown> = {};
+  const prunedObject = Object.create(null) as Record<string, unknown>;
   let removedFields = 0;
 
   for (const [key, childValue] of Object.entries(value as Record<string, unknown>)) {
@@ -54,7 +76,7 @@ function pruneJsonValue(value: unknown, options: ResolvedCompactJsonPayloadOptio
       continue;
     }
 
-    const prunedChild = pruneJsonValue(childValue, options);
+    const prunedChild = pruneJsonValue(childValue, options, depth + 1);
     removedFields += prunedChild.removedFields;
 
     if (options.stripEmptyContainers && isEmptyContainer(prunedChild.value)) {

@@ -16,11 +16,7 @@
  *   - critiqueHook 은 async outsider — 순수 함수가 아닌 주입점. 기본 undefined(no-op).
  */
 import { intentSignalsByCategory, type MissionIntent } from "./mission-intent.js";
-import {
-  reviewPublicationQaReceiptTopology,
-  reviewQaToolInputContract,
-  type PlanningArtifactTool,
-} from "./mission-plan-publication-contract.js";
+import type { PlanningArtifactTool } from "./mission-plan-publication-contract.js";
 import { reviewPlanAgainstIntentViaRust } from "./mission-core-client-s9.js";
 
 export { extractUnitRoles } from "./mission-plan-unit-roles.js";
@@ -48,9 +44,10 @@ export interface PlanQaDiagnostic {
 }
 
 /**
- * [목적] intent 대 checklist 규칙을 적용해 diagnostic 들을 반환. 순수.
- * [규칙] deterministic checklist 는 crates/mission-core/src/plan_qa.rs 가 SSOT 다.
- *   본 함수는 Rust 결과를 그대로 반환하며 TS fallback 을 두지 않는다.
+ * [목적] intent 대 checklist 규칙을 적용해 diagnostic 들을 반환한다.
+ * [계약] deterministic checklist 는 crates/mission-core/src/plan_qa.rs 가 SSOT 다.
+ *   Rust 바이너리 부재/스폰 실패/non-zero 종료/비JSON/shape 불량 시 TS fallback 없이
+ *   Error 를 그대로 전파한다. 게이트 호출부는 이 인프라 실패를 plan invalid 와 구분해 기록해야 한다.
  * [입력] intent(extractMissionIntent), selectedExecutionUnits, successCriteria(선택).
  */
 export function reviewPlanAgainstIntent(input: {
@@ -59,17 +56,9 @@ export function reviewPlanAgainstIntent(input: {
   successCriteria?: unknown[];
   tools?: readonly PlanningArtifactTool[];
 }): PlanQaDiagnostic[] {
-  const viaRust = reviewPlanAgainstIntentViaRust(input);
-  const { selectedExecutionUnits, tools = [] } = input;
-  const supplementalDiagnostics: PlanQaDiagnostic[] = Array.isArray(tools)
-    ? [
-        ...reviewPublicationQaReceiptTopology(selectedExecutionUnits, tools),
-        ...reviewQaToolInputContract(selectedExecutionUnits, tools),
-      ]
-    : [];
-  if (supplementalDiagnostics.length === 0) return viaRust;
-  const existingCodes = new Set(viaRust.map((diagnostic) => diagnostic.code));
-  return [...viaRust, ...supplementalDiagnostics.filter((diagnostic) => !existingCodes.has(diagnostic.code))];
+  // Rust SSOT(plan_qa.rs)가 publication/receipt/input-contract 토폴로지까지 수행하므로
+  // supplemental TS 병합 없이 그대로 반환한다. dedup 병합은 규칙 drift 를 조용히 마스킹한다.
+  return reviewPlanAgainstIntentViaRust(input);
 }
 
 /**
