@@ -17,6 +17,7 @@ import {
 
 const STORE_LABEL = "run-log-store";
 const NOT_FOUND_MESSAGE = "Run log not found";
+const APPEND_WRITER_IDLE_MS = 30_000;
 export type RunLogStoreType = "local_file";
 
 export interface RunLogHandle {
@@ -67,10 +68,89 @@ function resolveWithin(basePath: string, relativePath: string) {
   return resolved;
 }
 
+type AppendWriter = {
+  handle: fs.FileHandle | null;
+  queue: Promise<void>;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+};
+
 export function createLocalFileRunLogStore(basePath: string): RunLogStore {
+  const appendWriters = new Map<string, AppendWriter>();
+
   async function ensureDir(relativeDir: string) {
     const dir = resolveWithin(basePath, relativeDir);
     await fs.mkdir(dir, { recursive: true });
+  }
+
+  function clearAppendWriterIdleTimer(writer: AppendWriter) {
+    if (!writer.idleTimer) return;
+    clearTimeout(writer.idleTimer);
+    writer.idleTimer = null;
+  }
+
+  async function closeAppendWriter(writer: AppendWriter) {
+    clearAppendWriterIdleTimer(writer);
+    await writer.queue.catch(() => undefined);
+    const handle = writer.handle;
+    writer.handle = null;
+    if (handle) await handle.close().catch(() => undefined);
+  }
+
+  async function closeAndRemoveAppendWriter(absPath: string) {
+    const writer = appendWriters.get(absPath);
+    if (!writer) return;
+    appendWriters.delete(absPath);
+    await closeAppendWriter(writer);
+  }
+
+  function scheduleAppendWriterClose(absPath: string, writer: AppendWriter) {
+    clearAppendWriterIdleTimer(writer);
+    writer.idleTimer = setTimeout(() => {
+      if (appendWriters.get(absPath) !== writer) return;
+      appendWriters.delete(absPath);
+      void closeAppendWriter(writer);
+    }, APPEND_WRITER_IDLE_MS);
+    writer.idleTimer.unref();
+  }
+
+  function enqueueAppendWrite(absPath: string, line: string) {
+    let writer = appendWriters.get(absPath);
+    if (!writer) {
+      writer = { handle: null, queue: Promise.resolve(), idleTimer: null };
+      appendWriters.set(absPath, writer);
+    }
+    clearAppendWriterIdleTimer(writer);
+    const activeWriter = writer;
+    const write = async () => {
+      try {
+        let handle = activeWriter.handle;
+        if (!handle) {
+          handle = await openAppendNoCreate(absPath);
+          activeWriter.handle = handle;
+        } else if ((await handle.stat()).nlink === 0) {
+          activeWriter.handle = null;
+          await handle.close().catch(() => undefined);
+          handle = await openAppendNoCreate(absPath);
+          activeWriter.handle = handle;
+        }
+        await handle.writeFile(line, "utf8");
+      } catch (err) {
+        const handle = activeWriter.handle;
+        activeWriter.handle = null;
+        if (handle) await handle.close().catch(() => undefined);
+        throw err;
+      }
+    };
+    const result = activeWriter.queue.then(write);
+    const chainLink = result.catch(() => undefined);
+    activeWriter.queue = chainLink;
+    const scheduleIfTail = () => {
+      if (appendWriters.get(absPath) === activeWriter && activeWriter.queue === chainLink) {
+        scheduleAppendWriterClose(absPath, activeWriter);
+      }
+    };
+    result.then(scheduleIfTail, scheduleIfTail);
+    return result;
   }
 
   return {
@@ -82,6 +162,7 @@ export function createLocalFileRunLogStore(basePath: string): RunLogStore {
       await ensureDir(relDir);
 
       const absPath = resolveWithin(basePath, relPath);
+      await closeAndRemoveAppendWriter(absPath);
       await fs.writeFile(absPath, "", "utf8");
 
       return { store: "local_file", logRef: relPath };
@@ -90,9 +171,8 @@ export function createLocalFileRunLogStore(basePath: string): RunLogStore {
     async append(handle, event) {
       if (handle.store !== "local_file") return;
       const absPath = resolveWithin(basePath, handle.logRef);
-      let fh: fs.FileHandle;
       try {
-        fh = await openAppendNoCreate(absPath);
+        await enqueueAppendWrite(absPath, serializeRunLogEvent(event));
       } catch (err) {
         // Missing .ndjson with a .gz sibling: finalized — drop quietly. Missing
         // with no .gz: mid-run deletion — rethrow so writeErrors still detects it.
@@ -102,13 +182,6 @@ export function createLocalFileRunLogStore(basePath: string): RunLogStore {
         }
         throw err;
       }
-      try {
-        await fh.writeFile(serializeRunLogEvent(event), "utf8");
-      } catch (writeErr) {
-        await fh.close().catch(() => undefined);
-        throw writeErr;
-      }
-      await fh.close().catch(() => undefined);
     },
 
     async finalize(handle) {
@@ -116,6 +189,7 @@ export function createLocalFileRunLogStore(basePath: string): RunLogStore {
         return { bytes: 0, compressed: false };
       }
       const absPath = resolveWithin(basePath, handle.logRef);
+      await closeAndRemoveAppendWriter(absPath);
       const bin = resolveRunLogBin();
       if (bin) {
         try {
