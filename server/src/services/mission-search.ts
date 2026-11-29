@@ -9,6 +9,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { eq, desc } from "drizzle-orm";
@@ -56,9 +57,8 @@ export async function searchMissionScope(
     case "missionOutput": {
       const files: string[] = [];
       if (permissions.outputDirectory) {
-        const { readdirSync } = await import("node:fs");
         try {
-          for (const entry of readdirSync(permissions.outputDirectory, { withFileTypes: true })) {
+          for (const entry of await readdir(permissions.outputDirectory, { withFileTypes: true })) {
             if (entry.isFile()) {
               const full = path.join(permissions.outputDirectory, entry.name);
               if (matchesQueryTokens(query, full)) files.push(full);

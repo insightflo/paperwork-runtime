@@ -11,7 +11,7 @@
 
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import fs from "node:fs";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -65,9 +65,9 @@ function thresholdsFilePath(stateDir: string, companyId: string): string {
   return path.join(stateDir, `resource-thresholds-${safe}.json`);
 }
 
-function loadThresholds(stateDir: string, companyId: string): ResourceThresholds {
+async function loadThresholds(stateDir: string, companyId: string): Promise<ResourceThresholds> {
   try {
-    const parsed = JSON.parse(fs.readFileSync(thresholdsFilePath(stateDir, companyId), "utf8")) as Partial<ResourceThresholds>;
+    const parsed = JSON.parse(await fs.readFile(thresholdsFilePath(stateDir, companyId), "utf8")) as Partial<ResourceThresholds>;
     return {
       cpuPct: typeof parsed.cpuPct === "number" ? parsed.cpuPct : DEFAULT_THRESHOLDS.cpuPct,
       memPct: typeof parsed.memPct === "number" ? parsed.memPct : DEFAULT_THRESHOLDS.memPct,
@@ -78,12 +78,12 @@ function loadThresholds(stateDir: string, companyId: string): ResourceThresholds
   }
 }
 
-function persistThresholds(stateDir: string, companyId: string, thresholds: ResourceThresholds): void {
-  fs.mkdirSync(stateDir, { recursive: true });
+async function persistThresholds(stateDir: string, companyId: string, thresholds: ResourceThresholds): Promise<void> {
+  await fs.mkdir(stateDir, { recursive: true });
   const file = thresholdsFilePath(stateDir, companyId);
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(thresholds, null, 2), "utf8");
-  fs.renameSync(tmp, file);
+  await fs.writeFile(tmp, JSON.stringify(thresholds, null, 2), "utf8");
+  await fs.rename(tmp, file);
 }
 
 async function runPs(args: string[]): Promise<string> {
@@ -141,7 +141,7 @@ export function opsConsoleTelemetryService(db: Db, hermitGate: HermitGateService
     let diskFreeBytes: number | null = null;
     let diskUsedPct: number | null = null;
     try {
-      const stats = fs.statfsSync(process.cwd());
+      const stats = await fs.statfs(process.cwd());
       diskTotalBytes = stats.blocks * stats.bsize;
       diskFreeBytes = stats.bfree * stats.bsize;
       diskUsedPct = diskTotalBytes > 0 ? Math.round(((diskTotalBytes - diskFreeBytes) / diskTotalBytes) * 100) : null;
@@ -156,7 +156,7 @@ export function opsConsoleTelemetryService(db: Db, hermitGate: HermitGateService
       diskTotalBytes,
       diskFreeBytes,
       diskUsedPct,
-      thresholds: loadThresholds(hermitGate.stateDir, companyId),
+      thresholds: await loadThresholds(hermitGate.stateDir, companyId),
     };
   }
 
@@ -166,7 +166,7 @@ export function opsConsoleTelemetryService(db: Db, hermitGate: HermitGateService
       memPct: clampThreshold(thresholds.memPct),
       diskPct: clampThreshold(thresholds.diskPct),
     };
-    persistThresholds(hermitGate.stateDir, companyId, clamped);
+    await persistThresholds(hermitGate.stateDir, companyId, clamped);
     return clamped;
   }
 
