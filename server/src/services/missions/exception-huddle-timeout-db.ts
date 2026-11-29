@@ -41,11 +41,32 @@ function huddleFingerprint(huddle: ExceptionHuddleMetadata): string {
   return stableStringify(identity);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function withoutSnapshotFields(record: Record<string, unknown>): Record<string, unknown> {
+  const input = { ...record };
+  delete input.roundTurns;
+  delete input.failureSummary;
+  delete input.exceptionHuddle;
+  return input;
+}
+
+function huddleMetadataInput(value: unknown): unknown {
+  if (!isRecord(value)) return undefined;
+  const nested = value.exceptionHuddle;
+  if (isRecord(nested)) return withoutSnapshotFields(nested);
+  if (value.schemaVersion !== "workflow.exception-huddle.v1") return undefined;
+  if (!("roundTurns" in value) && !("failureSummary" in value)) return undefined;
+  return withoutSnapshotFields(value);
+}
+
 function openHuddleSelection(companyId?: string) {
   return and(
     eq(collabThreads.status, "open"),
-    sql`(${collabMessages.metadata}->'exceptionHuddle'->>'schemaVersion') = ${'workflow.exception-huddle.v1'}`,
-    sql`(${collabMessages.metadata}->'exceptionHuddle'->>'status') = ${'open'}`,
+    sql`coalesce(${collabMessages.metadata}->'exceptionHuddle'->>'schemaVersion', ${collabMessages.metadata}->>'schemaVersion') = ${'workflow.exception-huddle.v1'}`,
+    sql`coalesce(${collabMessages.metadata}->'exceptionHuddle'->>'status', ${collabMessages.metadata}->>'status') = ${'open'}`,
     ...(companyId ? [eq(collabThreads.companyId, companyId)] : []),
   );
 }
@@ -74,8 +95,8 @@ export async function runExceptionHuddleTimeoutSweep(
 
     const huddles: ExceptionHuddleMetadata[] = [];
     for (const row of rows) {
-      const metadata = row.metadata ?? {};
-      const huddle = exceptionHuddleMetadataSchema.parse(metadata.exceptionHuddle);
+      const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+      const huddle = exceptionHuddleMetadataSchema.parse(huddleMetadataInput(metadata));
       const record: HuddleMessageRecord = {
         companyId: row.companyId,
         channelId: row.channelId,
@@ -93,14 +114,16 @@ export async function runExceptionHuddleTimeoutSweep(
   async function markTimedOut(nextState: ExceptionHuddleMetadata): Promise<boolean> {
     const record = records.get(huddleFingerprint(nextState));
     if (!record) return false;
-    const metadata = { ...record.metadata, exceptionHuddle: nextState };
+    const metadata = record.metadata.schemaVersion === "workflow.exception-huddle.v1"
+      ? { ...record.metadata, ...nextState, exceptionHuddle: nextState }
+      : { ...record.metadata, exceptionHuddle: nextState };
     const transitioned = await db.transaction(async (tx) => {
       const updated = await tx.update(collabMessages)
         .set({ metadata })
         .where(and(
           eq(collabMessages.id, record.messageId),
           eq(collabMessages.companyId, record.companyId),
-          sql`(${collabMessages.metadata}->'exceptionHuddle'->>'status') = ${'open'}`,
+          sql`coalesce(${collabMessages.metadata}->'exceptionHuddle'->>'status', ${collabMessages.metadata}->>'status') = ${'open'}`,
         ))
         .returning({ id: collabMessages.id });
       if (updated.length === 0) return false;

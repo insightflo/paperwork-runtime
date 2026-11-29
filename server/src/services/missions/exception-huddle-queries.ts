@@ -45,9 +45,27 @@ function asDate(value: unknown): Date {
   return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed;
 }
 
-function nestedHuddle(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  return (value as Record<string, unknown>).exceptionHuddle;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function withoutSnapshotFields(record: Record<string, unknown>): Record<string, unknown> {
+  const input = { ...record };
+  delete input.roundTurns;
+  delete input.failureSummary;
+  delete input.exceptionHuddle;
+  return input;
+}
+
+function huddleMetadataInput(value: unknown): unknown {
+  if (!isRecord(value)) return undefined;
+  const nested = value.exceptionHuddle;
+  if (isRecord(nested)) return withoutSnapshotFields(nested);
+  // Legacy rows written before the envelope fix are flat, but always carry the
+  // snapshot fields roundTurns/failureSummary next to the huddle state.
+  if (value.schemaVersion !== "workflow.exception-huddle.v1") return undefined;
+  if (!("roundTurns" in value) && !("failureSummary" in value)) return undefined;
+  return withoutSnapshotFields(value);
 }
 
 export function summarizeMissionHuddleCounts(
@@ -84,15 +102,14 @@ export async function listMissionExceptionHuddles(
     .where(and(
       eq(collabMessages.companyId, scope.companyId),
       eq(collabThreads.companyId, scope.companyId),
-      sql`${collabMessages.metadata} -> 'exceptionHuddle' is not null`,
-      sql`(${collabMessages.metadata}->'exceptionHuddle'->>'schemaVersion') = ${"workflow.exception-huddle.v1"}`,
-      sql`(${collabMessages.metadata}->'exceptionHuddle'->>'missionId') = ${scope.missionId}`,
+      sql`coalesce(${collabMessages.metadata}->'exceptionHuddle'->>'schemaVersion', ${collabMessages.metadata}->>'schemaVersion') = ${"workflow.exception-huddle.v1"}`,
+      sql`coalesce(${collabMessages.metadata}->'exceptionHuddle'->>'missionId', ${collabMessages.metadata}->>'missionId') = ${scope.missionId}`,
     ))
     .orderBy(desc(collabThreads.updatedAt), desc(collabMessages.createdAt));
 
   const latestByThread = new Map<string, SnapshotItem>();
   for (const row of rows) {
-    const parsed = exceptionHuddleMetadataSchema.safeParse(nestedHuddle(row.metadata));
+    const parsed = exceptionHuddleMetadataSchema.safeParse(huddleMetadataInput(row.metadata));
     if (!parsed.success || parsed.data.missionId !== scope.missionId) continue;
     const snapshotAtMs = asDate(row.messageCreatedAt).getTime();
     const existing = latestByThread.get(row.threadId);
