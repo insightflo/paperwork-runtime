@@ -1,3 +1,6 @@
+import { compactPromptFooter } from "./prompt-footer-compactor.js";
+import { truncateToolOutput } from "./tool-output-truncator.js";
+
 export type ConcurrencyAlertKind =
   | "queue_starvation"
   | "wait_deadlock"
@@ -33,6 +36,16 @@ const alertTitles: Record<ConcurrencyAlertKind, string> = {
   mission_budget_exhausted: "미션 예산 소진",
 };
 
+const ALERT_SUMMARY_COMPACTION_THRESHOLD_CHARS = 4000;
+const ALERT_SUMMARY_MAX_CHARS = 2400;
+
+export function compactConcurrencyAlertSummary(summary: string): string {
+  if (summary.length <= ALERT_SUMMARY_COMPACTION_THRESHOLD_CHARS) return summary;
+  const compactedLines = compactPromptFooter(summary).text;
+  if (compactedLines.length <= ALERT_SUMMARY_MAX_CHARS) return compactedLines;
+  return truncateToolOutput(compactedLines, { maxChars: ALERT_SUMMARY_MAX_CHARS }).text;
+}
+
 function normalizedBaseUrl(baseUrl: string | undefined): string {
   return (baseUrl ?? "").trim().replace(/\/+$/, "");
 }
@@ -51,7 +64,7 @@ export function buildConcurrencyAlertPayload(
     kind: input.kind,
     severity: input.severity,
     title: `${alertTitles[input.kind]}: ${input.targetLabel}`,
-    body: input.summary,
+    body: compactConcurrencyAlertSummary(input.summary),
     deepLink: `${normalizedBaseUrl(input.baseUrl)}${path}`,
     occurredAtIso: input.occurredAtIso,
   };

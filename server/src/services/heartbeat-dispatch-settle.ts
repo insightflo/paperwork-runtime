@@ -29,19 +29,30 @@ import { sanitizeErrorSummary } from "./workflow/retry-metadata.js";
 import { runText } from "./heartbeat-run-presentation.js";
 import { SHUTDOWN_INTERRUPTED_ERROR_CODE } from "./shutdown-flush.js";
 import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
+import { compactToolErrorOutput } from "./tool-error-compactor.js";
 
 type HeartbeatRun = typeof heartbeatRuns.$inferSelect;
 
 const SETTLE_REASON_CODE = "dispatch_run_retries_exhausted";
+const DISPATCH_FAILURE_EXCERPT_MAX_CHARS = 1200;
+const DISPATCH_FAILURE_EXCERPT_MAX_STACK_FRAMES = 6;
 
-function buildDispatchSettleComment(input: {
+export function compactDispatchFailureExcerpt(rawReason: string): string {
+  if (rawReason.length <= DISPATCH_FAILURE_EXCERPT_MAX_CHARS) return rawReason;
+  return compactToolErrorOutput(rawReason, {
+    maxChars: DISPATCH_FAILURE_EXCERPT_MAX_CHARS,
+    maxStackFrames: DISPATCH_FAILURE_EXCERPT_MAX_STACK_FRAMES,
+  }).text;
+}
+
+export function buildDispatchSettleComment(input: {
   run: HeartbeatRun;
   stepRunId: string;
   errorSummary: string | null;
 }): string {
   const { run, stepRunId, errorSummary } = input;
   const rawReason = (run.error ?? run.stderrExcerpt ?? run.stdoutExcerpt ?? "").trim();
-  const reasonExcerpt = rawReason.length > 1200 ? rawReason.slice(0, 1200) : rawReason;
+  const reasonExcerpt = compactDispatchFailureExcerpt(rawReason);
   return [
     runText(
       run,
