@@ -47,7 +47,7 @@ import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
 import { getRunLogStore } from "./run-log-store.js";
 import { createHeartbeatRunLog } from "./heartbeat-run-log.js";
-import { getServerAdapter, runningProcesses } from "../adapters/index.js";
+import { findServerAdapter, getServerAdapter, runningProcesses } from "../adapters/index.js";
 import { createHeartbeatAgentCancellation, publishHeartbeatRunStatus } from "./heartbeat-agent-cancellation.js";
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec, AdapterSessionUpdate } from "../adapters/index.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
@@ -55,6 +55,16 @@ import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbea
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
 import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, selectNextAdapterFallbackEntry, applyAdapterFallbackRuntimeConfig, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
+import {
+  HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE,
+  applyHeartbeatAdapterRoutingToConfig,
+  probeDevinLocalBinaryAvailability,
+  resolveDevinLocalRoutingRecovery,
+  resolveHeartbeatAdapterRouting,
+  shouldBlockDevinLocalFallbackCandidate,
+  shouldProbeDevinLocalAvailability,
+} from "./heartbeat-adapter-routing.js";
+import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-local-recovery.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
@@ -2875,7 +2885,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     // "mission:{missionId}" to ensure reuse across runs within the same mission.
     const missionId = readNonEmptyString(context.missionId);
     const effectiveTaskKey = missionId ? `mission:${missionId}` : taskKey;
-    const sessionCodec = getAdapterSessionCodec(agent.adapterType);
     const issueId = readNonEmptyString(context.issueId);
     const issueContext = issueId
       ? await db
@@ -2926,8 +2935,46 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               isolatedWorkspacesEnabled,
             ))
       : null;
+    const config = mergeAgentConfig(agent);
+    const executionWorkspaceMode = resolveExecutionWorkspaceMode({
+      projectPolicy: projectExecutionWorkspacePolicy,
+      issueSettings: issueExecutionWorkspaceSettings,
+      legacyUseProjectWorkspace: issueAssigneeOverrides?.useProjectWorkspace ?? null,
+    });
+    const workspaceManagedConfig = buildExecutionWorkspaceAdapterConfig({
+      agentConfig: config,
+      projectPolicy: projectExecutionWorkspacePolicy,
+      issueSettings: issueExecutionWorkspaceSettings,
+      mode: executionWorkspaceMode,
+      legacyUseProjectWorkspace: issueAssigneeOverrides?.useProjectWorkspace ?? null,
+    });
+    const mergedConfig = issueAssigneeOverrides?.adapterConfig
+      ? { ...workspaceManagedConfig, ...issueAssigneeOverrides.adapterConfig }
+      : workspaceManagedConfig;
+    const fallbackBaseAdapterType = resolveAdapterFallbackAdapterType({
+      run,
+      context,
+      defaultAdapterType: agent.adapterType,
+    });
+    const adapterRoutingInput = {
+      configuredAdapterType: fallbackBaseAdapterType,
+      adapterConfig: mergedConfig,
+      context,
+      env: process.env,
+      devinLocalRegistered: Boolean(findServerAdapter(HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE)),
+    };
+    const devinLocalAvailable = shouldProbeDevinLocalAvailability(adapterRoutingInput)
+      ? await probeDevinLocalBinaryAvailability({ adapterConfig: mergedConfig, env: process.env })
+      : false;
+    const adapterRouting = resolveHeartbeatAdapterRouting({
+      ...adapterRoutingInput,
+      devinLocalAvailable,
+    });
+    if (adapterRouting.routed) Object.assign(context, adapterRouting.contextMetadata);
+    const effectiveExecutionAdapterType = adapterRouting.adapterType;
+    const sessionCodec = getAdapterSessionCodec(effectiveExecutionAdapterType);
     const taskSession = effectiveTaskKey
-      ? await getTaskSession(agent.companyId, agent.id, agent.adapterType, effectiveTaskKey)
+      ? await getTaskSession(agent.companyId, agent.id, effectiveExecutionAdapterType, effectiveTaskKey)
       : null;
     const resetTaskSession = shouldResetTaskSessionForWake(context);
     const sessionResetReason = describeSessionResetReason(context);
@@ -2939,41 +2986,29 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       ? await resolveMissionSessionAuthority({
           agent,
           missionId,
-          adapterType: agent.adapterType,
+          adapterType: effectiveExecutionAdapterType,
           taskSessionDisplayId: taskSessionForRun?.sessionDisplayId ?? null,
           taskSessionLegacySessionId: readNonEmptyString(previousSessionParams?.sessionId),
-          runtimeSessionId: runtime.sessionId,
+          runtimeSessionId: adapterRouting.routed ? null : runtime.sessionId,
           resetTaskSession,
         })
       : null;
     const missionSessionBinding = missionSessionAuthority?.missionSessionBinding ?? null;
     const missionSessionId = missionSessionAuthority?.decision.preferredSessionId ?? null;
-    const config = mergeAgentConfig(agent);
-    const executionWorkspaceMode = resolveExecutionWorkspaceMode({
-      projectPolicy: projectExecutionWorkspacePolicy,
-      issueSettings: issueExecutionWorkspaceSettings,
-      legacyUseProjectWorkspace: issueAssigneeOverrides?.useProjectWorkspace ?? null,
-    });
     const resolvedWorkspace = await resolveWorkspaceForRun(
       agent,
       context,
       previousSessionParams,
       { useProjectWorkspace: executionWorkspaceMode !== "agent_default" },
     );
-    const workspaceManagedConfig = buildExecutionWorkspaceAdapterConfig({
-      agentConfig: config,
-      projectPolicy: projectExecutionWorkspacePolicy,
-      issueSettings: issueExecutionWorkspaceSettings,
-      mode: executionWorkspaceMode,
-      legacyUseProjectWorkspace: issueAssigneeOverrides?.useProjectWorkspace ?? null,
-    });
-    const mergedConfig = issueAssigneeOverrides?.adapterConfig
-      ? { ...workspaceManagedConfig, ...issueAssigneeOverrides.adapterConfig }
-      : workspaceManagedConfig;
-    const { config: resolvedConfig, secretKeys } = await secretsSvc.resolveAdapterConfigForRuntime(
+    const { config: resolvedConfigBase, secretKeys } = await secretsSvc.resolveAdapterConfigForRuntime(
       agent.companyId,
       mergedConfig,
     );
+    const resolvedConfig = applyHeartbeatAdapterRoutingToConfig({
+      config: resolvedConfigBase,
+      decision: adapterRouting,
+    });
     const runtimeSkillEntries = await companySkills.listRuntimeSkillEntries(agent.companyId);
     const {
       missionAgentRuntimeForRun,
@@ -2984,7 +3019,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       companyId: agent.companyId,
       missionId,
       agentId: agent.id,
-      adapterType: agent.adapterType,
+      adapterType: effectiveExecutionAdapterType,
       resolvedConfig,
       workspaceId: resolvedWorkspace.workspaceId ?? null,
       workspaceKey: resolvedWorkspace.workspaceId ?? resolvedWorkspace.cwd ?? "default",
@@ -3564,7 +3599,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     }
     const runtimeSessionFallback = resetTaskSession
       ? null
-      : missionSessionId ?? (taskKey ? null : runtime.sessionId);
+      : missionSessionId ?? (taskKey || adapterRouting.routed ? null : runtime.sessionId);
     let previousSessionDisplayId = truncateDisplayId(
       missionSessionId ??
         taskSessionForRun?.sessionDisplayId ??
@@ -3648,7 +3683,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     const runLog = createHeartbeatRunLog({
       db,
       getRun: () => run,
-      adapterType: agent.adapterType,
+      adapterType: effectiveExecutionAdapterType,
       context,
       config: resolvedConfig,
       store: runLogStore,
@@ -3677,7 +3712,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         runId: run.id,
         sessionId: nextSessionState.displayId ?? nextSessionState.legacySessionId,
         rawUsage,
-        adapterType: agent.adapterType,
+        adapterType: effectiveExecutionAdapterType,
       });
       const normalizedUsage = sessionUsageResolution.normalizedUsage;
       const usageJson = normalizedUsage || result.costUsd != null
@@ -3867,10 +3902,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
       // [s27-w2 폴백 어댑터 해석] 폴백 런은 컨텍스트의 fallbackAdapterType 으로 어댑터를 고른다.
       //   비폴백 런(또는 fallbackAdapterType 미설정)은 defaultAdapterType 과 동일해 기존 동작과 100% 같다.
-      const effectiveAdapterType = resolveAdapterFallbackAdapterType({ run, context, defaultAdapterType: agent.adapterType });
+      const effectiveAdapterType = resolveAdapterFallbackAdapterType({ run, context, defaultAdapterType: effectiveExecutionAdapterType });
       const adapter = getServerAdapter(effectiveAdapterType);
       const authToken = adapter.supportsLocalAgentJwt
-        ? createLocalAgentJwt(agent.id, agent.companyId, agent.adapterType, run.id)
+        ? createLocalAgentJwt(agent.id, agent.companyId, effectiveAdapterType, run.id)
         : null;
       if (authToken) {
         runtimeConfig = {
@@ -3887,7 +3922,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             companyId: agent.companyId,
             agentId: agent.id,
             runId: run.id,
-            adapterType: agent.adapterType,
+            adapterType: effectiveAdapterType,
           },
           "local agent jwt secret missing or invalid; running without injected PAPERCLIP_API_KEY",
         );
@@ -3913,7 +3948,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
       let contextBudgetPreflight = await evaluateContextBudgetPreflight({
         runtimeConfig: agent.runtimeConfig,
-        adapterType: agent.adapterType,
+        adapterType: effectiveAdapterType,
         adapterConfig: runtimeConfig,
         agent,
         runId: run.id,
@@ -3961,7 +3996,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         refreshStepInputManifest(context, taskKey);
         contextBudgetPreflight = await evaluateContextBudgetPreflight({
           runtimeConfig: agent.runtimeConfig,
-          adapterType: agent.adapterType,
+          adapterType: effectiveAdapterType,
           adapterConfig: runtimeConfig,
           agent,
           runId: run.id,
@@ -4044,7 +4079,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           refreshStepInputManifest(context, taskKey);
           contextBudgetPreflight = await evaluateContextBudgetPreflight({
             runtimeConfig: agent.runtimeConfig,
-            adapterType: agent.adapterType,
+            adapterType: effectiveAdapterType,
             adapterConfig: runtimeConfig,
             agent,
             runId: run.id,
@@ -4173,7 +4208,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               : null,
         },
         params: {
-          adapterType: agent.adapterType,
+          adapterType: effectiveAdapterType,
           command: readNonEmptyString(runtimeConfig.command) ?? null,
           model: readNonEmptyString(runtimeConfig.model) ?? null,
           provider: readNonEmptyString(runtimeConfig.provider) ?? null,
@@ -4250,7 +4285,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       const adapterManagedRuntimeServices = adapterResult.runtimeServices
         ? await persistAdapterManagedRuntimeServices({
             db,
-            adapterType: agent.adapterType,
+            adapterType: effectiveAdapterType,
             runId: run.id,
             agent: {
               id: agent.id,
@@ -4405,7 +4440,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       const codexAuthAutoBlock =
         outcome === "failed" && !shutdownInterruptedExit
           ? detectCodexAuthFailureForAutoBlock({
-              adapterType: agent.adapterType,
+              adapterType: effectiveAdapterType,
               errorCode: adapterResult.errorCode ?? null,
               errorMessage: adapterResult.errorMessage ?? null,
               stdoutExcerpt: runLog.stdoutExcerpt,
@@ -4485,19 +4520,19 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
       const completedRun = { ...run, status } as typeof heartbeatRuns.$inferSelect;
       await updateRuntimeState(agent, completedRun, adapterResult, {
-          legacySessionId: nextSessionState.legacySessionId,
+          legacySessionId: adapterRouting.routed ? runtime.sessionId : nextSessionState.legacySessionId,
         }, normalizedUsage);
       if (effectiveTaskKey) {
         if (adapterResult.clearSession || (!nextSessionState.params && !nextSessionState.displayId)) {
           await clearTaskSessions(agent.companyId, agent.id, {
             taskKey: effectiveTaskKey,
-            adapterType: agent.adapterType,
+            adapterType: effectiveExecutionAdapterType,
           });
         } else {
           await upsertTaskSession({
             companyId: agent.companyId,
             agentId: agent.id,
-            adapterType: agent.adapterType,
+            adapterType: effectiveExecutionAdapterType,
             taskKey: effectiveTaskKey,
             sessionParamsJson: nextSessionState.params,
             sessionDisplayId: nextSessionState.displayId,
@@ -4711,8 +4746,13 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               });
             }
           }
+          const devinLocalRoutingRecovery = resolveDevinLocalRoutingRecovery({
+            context: finalizedRun.contextSnapshot,
+            retryOfRunId: finalizedRun.retryOfRunId,
+          });
           const transientRetryQueued =
             !overloadFailure.isOverload &&
+            !devinLocalRoutingRecovery &&
             failedErrorCode === "adapter_failed" &&
             transientRetryMaxSec > 0 &&
             (finalizedRun.processLossRetryCount ?? 0) < 1 &&
@@ -4755,10 +4795,23 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                 currentAttempt: currentFallbackAttempt,
                 defaultAdapterType: agent.adapterType,
                 defaultCommand: readNonEmptyString(parseObject(agent.adapterConfig).command) ?? undefined,
-                isCandidateBlocked: (candidate) => globalUsageLimitGate.isBlocked(candidate).blocked,
+                isCandidateBlocked: (candidate) =>
+                  globalUsageLimitGate.isBlocked(candidate).blocked ||
+                  (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE &&
+                    shouldBlockDevinLocalFallbackCandidate(finalizedRun.contextSnapshot)),
               })
             : null;
-          if (fb && fb.order.length > 0 && !fb.automatic) {
+          if (devinLocalRoutingRecovery) {
+            queuedAdapterFallbackRun = await enqueueDevinLocalRoutingRecoveryFallback({
+              deps: retryEnqueueDeps,
+              run: finalizedRun,
+              agent,
+              seq: seq++,
+              recovery: devinLocalRoutingRecovery,
+              exitCode: adapterResult.exitCode ?? null,
+              errorMessage: adapterResult.errorMessage ?? null,
+            });
+          } else if (fb && fb.order.length > 0 && !fb.automatic) {
             await appendRunEvent(finalizedRun, seq++, {
               eventType: "lifecycle",
               stream: "system",
@@ -4972,7 +5025,11 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             });
           }
         }
-        if (!c5Held && !overloadFailure.isOverload && actual?.outcome === "rejected" && actual.error === err
+        const devinLocalRoutingRecovery = resolveDevinLocalRoutingRecovery({
+          context: failedRun.contextSnapshot,
+          retryOfRunId: failedRun.retryOfRunId,
+        });
+        if (!c5Held && !overloadFailure.isOverload && !devinLocalRoutingRecovery && actual?.outcome === "rejected" && actual.error === err
           && errorCode === "child_process_start_rejected" && adapterStartScope && adapterStartIdentity
           && isHeartbeatUnstartedDeferral(err, adapterStartScope, adapterStartIdentity, runtimeExecutionLifecycle)
           && retryMaxSec > 0 && failedDurationSec <= retryMaxSec && (failedRun.processLossRetryCount ?? 0) < 1
@@ -4984,7 +5041,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         if (!c5Held && !overloadFailure.isOverload && (actual === null || (actual.outcome === "rejected" && actual.error === err))
         && errorCode === "adapter_failed") {
           const fb = resolveAdapterFallbackConfig(agent.adapterConfig);
-          if (fb && shouldQueueRunFailureAdapterFallback({ run: failedRun, fallback: fb })) {
+          if (devinLocalRoutingRecovery) {
+            queuedAdapterFallbackRun = await enqueueDevinLocalRoutingRecoveryFallback({
+              deps: retryEnqueueDeps,
+              run: failedRun,
+              agent,
+              seq: seq++,
+              recovery: devinLocalRoutingRecovery,
+              errorMessage: message,
+            });
+          } else if (fb && shouldQueueRunFailureAdapterFallback({ run: failedRun, fallback: fb })) {
             const fallbackRun = await enqueueAdapterFallbackRun(retryEnqueueDeps, failedRun, agent, new Date(), {
               fallbackCommand: fb.command,
               fallbackProvider: fb.provider,
@@ -5048,14 +5114,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             timedOut: false,
             errorMessage: message,
           }, {
-            legacySessionId: runtimeForAdapter.sessionId,
+            legacySessionId: adapterRouting.routed ? runtime.sessionId : runtimeForAdapter.sessionId,
           });
 
           if (effectiveTaskKey && (previousSessionParams || previousSessionDisplayId || taskSession)) {
             await upsertTaskSession({
               companyId: agent.companyId,
               agentId: agent.id,
-              adapterType: agent.adapterType,
+              adapterType: effectiveExecutionAdapterType,
               taskKey: effectiveTaskKey,
               sessionParamsJson: previousSessionParams,
               sessionDisplayId: previousSessionDisplayId,

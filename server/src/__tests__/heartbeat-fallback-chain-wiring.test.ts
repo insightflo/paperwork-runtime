@@ -11,6 +11,8 @@ import {
   selectNextAdapterFallbackEntry,
 } from "../services/heartbeat-adapter-fallback.js";
 import { globalUsageLimitGate } from "../services/usage-limit-gate.js";
+import { resolveHeartbeatAdapterRouting } from "../services/heartbeat-adapter-routing.js";
+import { enqueueDevinLocalRoutingRecoveryFallback } from "../services/heartbeat-devin-local-recovery.js";
 
 // enqueueAdapterFallbackRun 의 DB/트랜잭션 의존만 가짜로 대체한다 — 컨텍스트 스냅샷 구성이 검증 대상이다.
 const enqueueMocks = vi.hoisted(() => {
@@ -142,6 +144,89 @@ describe("enqueueAdapterFallbackRun fallback context wiring", () => {
     expect(snapshot.fallbackCommand).toBeUndefined();
     expect(runEvents[0]?.payload).toMatchObject({ fallbackAdapterType: "codex_local", fallbackCandidateIndex: 1 });
     expect(queued.id).toBe("child-run-1");
+  });
+
+  it("queues routed-primary fallback to pi_local without allowing devin_local re-routing", async () => {
+    enqueueMocks.captured.insertedRunValues = undefined;
+    const runEvents: Array<{ eventType: string; payload?: Record<string, unknown> }> = [];
+    const deps: HeartbeatRetryEnqueueDeps = {
+      db: {} as Db,
+      resolveSessionBeforeForWakeup: async () => null,
+      appendRunEvent: async (_run, _seq, event) => {
+        runEvents.push({ eventType: event.eventType, payload: event.payload });
+        return {};
+      },
+    };
+    const routedRun = {
+      ...parentRun,
+      id: "devin-routed-run-1",
+      retryOfRunId: null,
+      contextSnapshot: {
+        wakeReason: "mission_owner_periodic_review",
+        paperclipAdapterRouting: {
+          targetAdapterType: "devin_local",
+          routedFromAdapterType: "pi_local",
+          routingReason: "wake_reason:mission_owner_periodic_review",
+          fallbackAdapterType: "pi_local",
+          model: "swe-2-flash-medium",
+        },
+      },
+    } as unknown as typeof heartbeatRuns.$inferSelect;
+
+    const queued = await enqueueDevinLocalRoutingRecoveryFallback({
+      deps,
+      run: routedRun,
+      agent: parentAgent,
+      seq: 9,
+      recovery: {
+        routedFromAdapterType: "pi_local",
+        fallbackAdapterType: "pi_local",
+        routingReason: "wake_reason:mission_owner_periodic_review",
+      },
+      exitCode: 1,
+      errorMessage: "devin local failed",
+    });
+    const snapshot = enqueueMocks.captured.insertedRunValues?.contextSnapshot as Record<string, unknown>;
+
+    expect(queued.id).toBe("child-run-1");
+    expect(snapshot).toMatchObject({
+      wakeReason: "adapter_fallback",
+      retryOfRunId: "devin-routed-run-1",
+      fallbackOfRunId: "devin-routed-run-1",
+      fallbackReason: "devin_local_routing_failed",
+      fallbackAdapterType: "pi_local",
+    });
+    expect(snapshot.paperclipAdapterRouting).toMatchObject({
+      targetAdapterType: "devin_local",
+      routedFromAdapterType: "pi_local",
+    });
+    expect(snapshot.fallbackCommand).toBeUndefined();
+
+    const effectiveAdapterType = resolveAdapterFallbackAdapterType({
+      run: { retryOfRunId: "devin-routed-run-1" } as unknown as typeof heartbeatRuns.$inferSelect,
+      context: snapshot,
+      defaultAdapterType: "pi_local",
+    });
+    expect(effectiveAdapterType).toBe("pi_local");
+    expect(resolveHeartbeatAdapterRouting({
+      configuredAdapterType: effectiveAdapterType,
+      adapterConfig: { command: "pi" },
+      context: snapshot,
+      env: {},
+      devinLocalRegistered: true,
+      devinLocalAvailable: true,
+    })).toMatchObject({
+      routed: false,
+      adapterType: "pi_local",
+      notRoutedReason: "adapter_fallback_loop_prevention",
+    });
+    expect(runEvents[1]?.payload).toMatchObject({
+      exitCode: 1,
+      errorMessage: "devin local failed",
+      fallbackRunId: "child-run-1",
+      routedFromAdapterType: "pi_local",
+      routingReason: "wake_reason:mission_owner_periodic_review",
+    });
   });
 });
 
