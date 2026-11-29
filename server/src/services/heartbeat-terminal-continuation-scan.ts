@@ -24,6 +24,7 @@ export type TerminalContinuationWarningState = {
 };
 
 const HELD_WARN_INTERVAL_MS = 10 * 60_000;
+const WARNING_STATE_TTL_MS = 60 * 60_000;
 
 /** Pure rate-limit decision for repeated terminal-continuation hold warnings. */
 export function recordTerminalContinuationWarning(
@@ -43,6 +44,16 @@ export function recordTerminalContinuationWarning(
   };
 }
 
+export function evictStaleTerminalContinuationWarningStates(
+  states: Map<string, TerminalContinuationWarningState>,
+  nowMs: number,
+  maxAgeMs = WARNING_STATE_TTL_MS,
+): void {
+  for (const [eventId, state] of states) {
+    if (nowMs - state.lastWarnAtMs >= maxAgeMs) states.delete(eventId);
+  }
+}
+
 const warningStates = new Map<string, TerminalContinuationWarningState>();
 
 export function resetTerminalContinuationScanStateForTests(): void {
@@ -57,6 +68,7 @@ function noteHeld(eventId: string, reason: string) {
 
 /** Scan durable terminal-release continuations while rate-limiting repeated identical hold warnings. */
 export async function scanTerminalReleaseContinuations(deps: TerminalContinuationScanDeps): Promise<void> {
+  evictStaleTerminalContinuationWarningStates(warningStates, Date.now());
   const continuationCursor = deps.getTerminalContinuationScanCursor();
   const continuationPredicate = continuationCursor
     ? and(eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE), or(
@@ -99,8 +111,11 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
         warningStates.delete(row.id);
       }
     }).catch(error => {
-      logger.warn({ err: error, continuationEventId: row.id },
-        "terminal release reaper continuation failed; durable obligation remains pending");
+      const notice = noteHeld(row.id, "continuation_execution_error");
+      if (notice.shouldWarn) {
+        logger.warn({ err: error, continuationEventId: row.id, holds: notice.state.holds },
+          "terminal release reaper continuation failed; durable obligation remains pending");
+      }
     });
     trackHeartbeatExecution(deps.db, execution);
   }

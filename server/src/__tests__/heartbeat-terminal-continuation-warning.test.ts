@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "../middleware/logger.js";
 import {
+  evictStaleTerminalContinuationWarningStates,
   recordTerminalContinuationWarning,
   resetTerminalContinuationScanStateForTests,
   scanTerminalReleaseContinuations,
@@ -93,5 +94,38 @@ describe("terminal continuation reaper warning rate limit", () => {
     await flushMicrotasks();
     expect(runTerminalReleaseContinuation).toHaveBeenCalledTimes(2);
     expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("rate-limits repeated continuation execution errors", async () => {
+    const warnSpy = vi.spyOn(logger, "warn");
+    const { deps } = scanDeps({ kind: "complete" });
+    const failingContinuation = vi.fn(async (): Promise<{ kind: "complete" }> => {
+      throw new Error("continuation boom");
+    });
+    deps.runTerminalReleaseContinuation = failingContinuation;
+
+    await scanTerminalReleaseContinuations(deps);
+    await flushMicrotasks();
+    await scanTerminalReleaseContinuations(deps);
+    await flushMicrotasks();
+
+    expect(failingContinuation).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ continuationEventId: EVENT_ID, holds: 1 }),
+      "terminal release reaper continuation failed; durable obligation remains pending",
+    );
+  });
+
+  it("evicts stale warning states without dropping fresh entries", () => {
+    const states = new Map<string, TerminalContinuationWarningState>([
+      ["stale", { reason: REASON, holds: 4, lastWarnAtMs: 1_000 }],
+      ["fresh", { reason: REASON, holds: 2, lastWarnAtMs: 2_000 }],
+    ]);
+
+    evictStaleTerminalContinuationWarningStates(states, 3_601_000);
+
+    expect(states.has("stale")).toBe(false);
+    expect(states.has("fresh")).toBe(true);
   });
 });

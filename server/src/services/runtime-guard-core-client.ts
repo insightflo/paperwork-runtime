@@ -4,13 +4,43 @@
 //   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 const GUARD_CORE_TIMEOUT_MS = 10_000;
 const GUARD_CORE_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+const GUARD_CORE_TMP_PREFIX = "paperclip-runtime-guard-";
+const GUARD_CORE_TMP_STALE_MS = 30_000;
+const GUARD_CORE_TMP_CLEANUP_INTERVAL_MS = 30_000;
+
+let lastGuardCoreTmpCleanupAtMs = 0;
+
+export function cleanupStaleRuntimeGuardInputDirs(rootDir: string, nowMs: number): void {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(GUARD_CORE_TMP_PREFIX)) continue;
+    const fullPath = path.join(rootDir, entry.name);
+    try {
+      const stat = statSync(fullPath);
+      if (nowMs - stat.mtimeMs < GUARD_CORE_TMP_STALE_MS) continue;
+      rmSync(fullPath, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function cleanupStaleRuntimeGuardInputDirsThrottled(): void {
+  const nowMs = Date.now();
+  if (lastGuardCoreTmpCleanupAtMs !== 0 && nowMs - lastGuardCoreTmpCleanupAtMs < GUARD_CORE_TMP_CLEANUP_INTERVAL_MS) return;
+  lastGuardCoreTmpCleanupAtMs = nowMs;
+  cleanupStaleRuntimeGuardInputDirs(tmpdir(), nowMs);
+}
 
 type RustOutcome<T> = {
   readonly ok: true;
@@ -28,10 +58,20 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => RustOutcome<T> | null,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", "runtime-guard-core", "paperclip-runtime-guard-core");
-  const inputDir = mkdtempSync(path.join(tmpdir(), "paperclip-runtime-guard-"));
+  cleanupStaleRuntimeGuardInputDirsThrottled();
+  let inputDir: string;
+  try {
+    inputDir = mkdtempSync(path.join(tmpdir(), GUARD_CORE_TMP_PREFIX));
+  } catch (error) {
+    throw new Error(`[runtime-guard-core] mkdtemp_error (${subcommand}): ${(error as Error).message}`);
+  }
   try {
     const inputPath = path.join(inputDir, "input.json");
-    writeFileSync(inputPath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
+    try {
+      writeFileSync(inputPath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
+    } catch (error) {
+      throw new Error(`[runtime-guard-core] input_write_error (${subcommand}): ${(error as Error).message}`);
+    }
     const result = spawnSync(bin, [subcommand, "--input-file", inputPath], {
       encoding: "utf8",
       maxBuffer: GUARD_CORE_MAX_BUFFER_BYTES,
@@ -57,7 +97,9 @@ function runRustStrict<T>(
     }
     return shaped.value;
   } finally {
-    rmSync(inputDir, { recursive: true, force: true });
+    try {
+      rmSync(inputDir, { recursive: true, force: true });
+    } catch {}
   }
 }
 
