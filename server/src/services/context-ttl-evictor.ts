@@ -32,6 +32,11 @@ function sanitizeSizeBytes(sizeBytes: number): number {
   return Math.max(0, Math.floor(Number.isFinite(sizeBytes) ? sizeBytes : 0));
 }
 
+function sanitizeCapacityLimit(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  return Math.max(0, Math.floor(Number.isFinite(value) ? value : 0));
+}
+
 function compareEvictionOrder(left: NormalizedTtlContextEntry, right: NormalizedTtlContextEntry): number {
   if (left.updatedAtMs !== right.updatedAtMs) {
     return left.updatedAtMs - right.updatedAtMs;
@@ -74,8 +79,8 @@ export function evictStaleContextEntries(
     keptBytes += normalized.sizeBytes;
   });
 
-  const maxTotalBytes = options.maxTotalBytes;
-  if (maxTotalBytes !== undefined && maxTotalBytes >= 0 && keptBytes > maxTotalBytes) {
+  const maxTotalBytes = sanitizeCapacityLimit(options.maxTotalBytes);
+  if (maxTotalBytes !== undefined && keptBytes > maxTotalBytes) {
     const evictionOrder = survivors
       .filter((entry) => !entry.pinned)
       .sort(compareEvictionOrder);

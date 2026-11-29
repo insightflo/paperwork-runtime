@@ -21,6 +21,15 @@ describe("normalizeErrorMessage", () => {
     )).toBe("Failure request <uuid> at <ts> hash <hex> tx <hex> attempt <num>");
   });
 
+  it("masks space-separated timestamps with timezone offsets", () => {
+    expect(normalizeErrorMessage(
+      "Failure at 2026-01-02 03:04:05.123 +09:00 retry 42",
+    )).toBe("Failure at <ts> retry <num>");
+    expect(normalizeErrorMessage(
+      "Failure at 2026-01-02 03:04:05+0900 retry 42",
+    )).toBe("Failure at <ts> retry <num>");
+  });
+
   it("uses the documented sha256 fingerprint prefix", () => {
     const groups = groupErrorOccurrences([occurrence("sample", "foo", 1)]);
 

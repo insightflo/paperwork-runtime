@@ -26,6 +26,10 @@ function clampRemainingHeadroomPct(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
+function sanitizeConfiguredHeadroomPct(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 function allow(reason: string): QuotaPreemptionDecision {
   return { action: "allow", reason, retryAfterSec: 0 };
 }
@@ -40,8 +44,8 @@ export function evaluateQuotaPreemption(input: QuotaPreemptionInput): QuotaPreem
   }
 
   const remainingHeadroomPct = clampRemainingHeadroomPct(input.remainingHeadroomPct);
-  const criticalHeadroomPct = input.criticalHeadroomPct ?? DEFAULT_CRITICAL_HEADROOM_PCT;
-  const configuredDeferralHeadroomPct = input.deferralHeadroomPct ?? DEFAULT_DEFERRAL_HEADROOM_PCT;
+  const criticalHeadroomPct = sanitizeConfiguredHeadroomPct(input.criticalHeadroomPct, DEFAULT_CRITICAL_HEADROOM_PCT);
+  const configuredDeferralHeadroomPct = sanitizeConfiguredHeadroomPct(input.deferralHeadroomPct, DEFAULT_DEFERRAL_HEADROOM_PCT);
   const deferralHeadroomPct = Math.max(configuredDeferralHeadroomPct, criticalHeadroomPct);
 
   switch (input.priority) {

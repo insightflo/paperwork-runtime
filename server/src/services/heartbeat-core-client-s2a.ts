@@ -19,8 +19,14 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => T | null,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_HEARTBEAT_CORE_BIN", "heartbeat-core", "paperclip-heartbeat-core");
+  let input: string;
+  try {
+    input = JSON.stringify(payload);
+  } catch (err) {
+    throw new Error(`[heartbeat-core] serialize_error (${subcommand}): ${err instanceof Error ? err.message : String(err)}`);
+  }
   const result = spawnSync(bin, [subcommand], {
-    input: JSON.stringify(payload),
+    input,
     encoding: "utf8",
     maxBuffer: S2A_MAX_BUFFER_BYTES,
     timeout: S2A_TIMEOUT_MS,
@@ -44,9 +50,6 @@ function runRustStrict<T>(
   }
   return shaped;
 }
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetHeartbeatCoreS2aFallbackWarningsForTests(): void {}
 
 type JsonObj = Record<string, unknown>;
 const isObj = (v: unknown): v is JsonObj => typeof v === "object" && v !== null && !Array.isArray(v);

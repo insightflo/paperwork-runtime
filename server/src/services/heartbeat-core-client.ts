@@ -17,8 +17,14 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => T | null,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_HEARTBEAT_CORE_BIN", "heartbeat-core", "paperclip-heartbeat-core");
+  let input: string;
+  try {
+    input = JSON.stringify(payload);
+  } catch (err) {
+    throw new Error(`[heartbeat-core] serialize_error (${subcommand}): ${err instanceof Error ? err.message : String(err)}`);
+  }
   const result = spawnSync(bin, [subcommand], {
-    input: JSON.stringify(payload),
+    input,
     encoding: "utf8",
     maxBuffer: HB_MAX_BUFFER_BYTES,
     timeout: HB_TIMEOUT_MS,
@@ -42,9 +48,6 @@ function runRustStrict<T>(
   }
   return shaped;
 }
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetHeartbeatCoreFallbackWarningsForTests(): void {}
 
 // heartbeat-failure-classification.ts HeartbeatFailureClassification["category"] 집합과
 // 같은 목록 — Rust 포트도 같은 집합만 낸다.

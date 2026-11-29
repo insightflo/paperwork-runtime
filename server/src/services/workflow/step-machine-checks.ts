@@ -257,7 +257,12 @@ export async function evaluateStepMachineChecks(input: {
       results: [{ kind: "machineChecks", path: "", ok: false, detail: "no valid machineChecks on gate step" }],
     };
   }
-  const fsScanBin = resolveFsScanBin();
+  let fsScanBin: string | null = null;
+  try {
+    fsScanBin = resolveFsScanBin();
+  } catch {
+    fsScanBin = null;
+  }
   if (fsScanBin) {
     const accelerated = await evaluateWithFsScan(fsScanBin, checks, input.resolvePath, input.workspaceCwd);
     if (accelerated) {

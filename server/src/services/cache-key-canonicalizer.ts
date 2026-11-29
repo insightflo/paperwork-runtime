@@ -79,7 +79,7 @@ export function buildCanonicalCacheKey(
   const normalizedVersion = normalizeKeyPart(version, "v1");
   const canonicalJson = canonicalizeJsonValue(payload);
   const sha256 = createHash("sha256")
-    .update(`${normalizedNamespace}:${normalizedVersion}:${canonicalJson}`, "utf8")
+    .update(JSON.stringify([normalizedNamespace, normalizedVersion, canonicalJson]), "utf8")
     .digest("hex");
   return {
     canonicalJson,

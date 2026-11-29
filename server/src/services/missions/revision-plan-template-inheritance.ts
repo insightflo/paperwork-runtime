@@ -165,7 +165,22 @@ export async function inheritCurrentTemplateWiring(input: {
     declaredUnits.map((unit) => { const id = readUnitId(unit); return id ? [id, unit] as const : null; })
       .filter((entry): entry is readonly [string, Record<string, unknown>] => entry !== null),
   );
-  const stepDeclaredDependencyUnitIds = readStepDeclaredDependencyUnitIds(input.decision, declaredUnits);
+  let stepDeclaredDependencyUnitIds: Set<string>;
+  try {
+    stepDeclaredDependencyUnitIds = readStepDeclaredDependencyUnitIds(input.decision, declaredUnits);
+  } catch (error) {
+    const detail = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
+    const detailChars = Array.from(detail);
+    const clippedDetail = detailChars.length > 160 ? `${detailChars.slice(0, 160).join("")}…` : detail;
+    const detailSuffix = clippedDetail ? ` (${clippedDetail})` : "";
+    return {
+      ok: false,
+      reason: "mission_revision_delta_invalid",
+      diagnostics: [deltaInvalid(
+        `구조화된 steps 의존성 선언을 확인하지 못해 현재 템플릿 상속을 적용할 수 없습니다.${detailSuffix}`,
+      )],
+    };
+  }
   const deltaUnitByUnitId = new Map(delta.units.map((deltaUnit) => [deltaUnit.unitId, deltaUnit] as const));
   const diagnostics: RevisionPlanDeltaDiagnostic[] = [];
 

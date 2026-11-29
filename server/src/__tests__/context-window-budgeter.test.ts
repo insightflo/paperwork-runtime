@@ -110,6 +110,32 @@ describe("allocateContextWindow", () => {
     });
   });
 
+  it("clamps non-finite and negative budget config values before deriving input budget", () => {
+    const nanConfig = allocateContextWindow([], {
+      modelMaxTokens: Number.NaN,
+      reserveOutputTokens: Number.NaN,
+      safetyMarginTokens: Number.NaN,
+    });
+
+    expect(nanConfig.availableInputTokens).toBe(0);
+    expect(Number.isFinite(nanConfig.availableInputTokens)).toBe(true);
+    expect(allocateContextWindow([], {
+      modelMaxTokens: Number.POSITIVE_INFINITY,
+      reserveOutputTokens: 0,
+      safetyMarginTokens: 0,
+    }).availableInputTokens).toBe(0);
+    expect(allocateContextWindow([], {
+      modelMaxTokens: 50,
+      reserveOutputTokens: Number.POSITIVE_INFINITY,
+      safetyMarginTokens: Number.NaN,
+    }).availableInputTokens).toBe(50);
+    expect(allocateContextWindow([], {
+      modelMaxTokens: 50,
+      reserveOutputTokens: -20,
+      safetyMarginTokens: -5,
+    }).availableInputTokens).toBe(50);
+  });
+
   it("sanitizes negative and non-finite token counts to zero", () => {
     const segments: ContextSegment[] = [
       { id: "negative", role: "history", tokens: -10, priority: 5 },

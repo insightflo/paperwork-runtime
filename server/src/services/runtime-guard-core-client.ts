@@ -36,7 +36,8 @@ function runRustStrict<T>(
   }
   if (result.status !== 0) {
     const stderr = String(result.stderr ?? "").trim();
-    throw new Error(stderr.slice(-512) || `[runtime-guard-core] exit_${result.status ?? "signal"} (${subcommand})`);
+    const exitStatus = result.status ?? result.signal ?? "signal";
+    throw new Error(`[runtime-guard-core] exit_${exitStatus} (${subcommand})${stderr ? `: ${stderr.slice(-512)}` : ""}`);
   }
   let parsed: unknown;
   try {

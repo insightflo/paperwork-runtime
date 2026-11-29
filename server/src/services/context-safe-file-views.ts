@@ -44,7 +44,12 @@ type InspectedFile = { exists: boolean; sha256: string | null };
 
 async function inspectFilesBatch(absolutePaths: string[]): Promise<InspectedFile[]> {
   if (absolutePaths.length === 0) return [];
-  const fsScanBin = resolveFsScanBin();
+  let fsScanBin: string | null = null;
+  try {
+    fsScanBin = resolveFsScanBin();
+  } catch {
+    fsScanBin = null;
+  }
   if (fsScanBin) {
     try {
       const response = await runFsScanJson<{ files?: InspectedFile[] }>(
