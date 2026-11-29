@@ -185,8 +185,6 @@ describe("computeNextRun", () => {
 
 describe("createScheduler", () => {
   it("forwards mission-aware scheduler wakeups to heartbeat enqueueWakeup", async () => {
-    const updateWhere = vi.fn(async () => undefined);
-    const updateSet = vi.fn(() => ({ where: updateWhere }));
     const db = {
       execute: vi.fn(async () => [
         {
@@ -198,7 +196,6 @@ describe("createScheduler", () => {
           timezone: "UTC",
         },
       ]),
-      update: vi.fn(() => ({ set: updateSet })),
     } as unknown as import("@paperclipai/db").Db;
     const enqueueWakeup = vi.fn(async () => undefined);
     const scheduler = createScheduler(db, {
@@ -213,7 +210,7 @@ describe("createScheduler", () => {
       missionId: "mission-1",
       reason: "scheduled_wakeup",
     });
-    expect(updateWhere).toHaveBeenCalled();
+    expect(db.execute).toHaveBeenCalledTimes(2);
   });
 });
 

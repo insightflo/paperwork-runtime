@@ -70,7 +70,6 @@ describe("runtime producer drains", () => {
           cron_expression: "* * * * *",
           timezone: "UTC",
         }]),
-      update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(async () => undefined) })) })),
     } as unknown as Db;
     const enqueueWakeup = vi.fn(async () => undefined);
     const scheduler = createScheduler(db, { heartbeat: { enqueueWakeup } });
@@ -88,7 +87,7 @@ describe("runtime producer drains", () => {
     expect(db.execute).toHaveBeenCalledTimes(1);
 
     await scheduler.pollCycle();
-    expect(db.execute).toHaveBeenCalledTimes(2);
+    expect(db.execute).toHaveBeenCalledTimes(3);
     expect(enqueueWakeup).toHaveBeenCalledWith("agent-1", {
       source: "scheduler",
       triggerDetail: "schedule:schedule-1",
