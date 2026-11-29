@@ -288,7 +288,7 @@ pub fn normalize_mission_plan_dependency_graph(units: &[Value], draft_steps: &[V
         m.shift_remove("after");
         norm_units.push(Value::Object(m));
     }
-    let mat_units: Vec<Value> = norm_units.iter().filter(|u| !is_cross_company(u) && !is_oversight(u)).cloned().collect();
+    let mat_units: Vec<Value> = norm_units.iter().zip(mat.iter().copied()).filter(|(_, m)| *m).map(|(u, _)| u.clone()).collect();
     Ok(json!({"ok": true, "graph": {
         "units": norm_units,
         "draftSteps": norm_steps,
