@@ -17,7 +17,7 @@ import {
   issueDocumentKeySchema,
   updateIssueWorkProductSchema,
   upsertIssueDocumentSchema,
-  updateIssueSchema,
+  updateIssueSchema, isUuidLike,
 } from "@paperclipai/shared";
 import type { StorageService } from "../storage/types.js";
 import { validate } from "../middleware/validate.js";
@@ -37,7 +37,7 @@ import {
   workProductService,
 } from "../services/index.js";
 import { logger } from "../middleware/logger.js";
-import { forbidden, HttpError, unauthorized } from "../errors.js";
+import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
 import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
@@ -323,11 +323,11 @@ export function issueRoutes(db: Db, storage: StorageService) {
   async function normalizeIssueIdentifier(rawId: string): Promise<string> {
     if (/^[A-Z]+-\d+$/i.test(rawId)) {
       const issue = await svc.getByIdentifier(rawId);
-      if (issue) {
-        return issue.id;
-      }
+      if (issue) return issue.id;
+      throw notFound("Issue not found");
     }
-    return rawId;
+    if (!isUuidLike(rawId)) throw badRequest("Invalid issue id");
+    return rawId.trim();
   }
 
   async function resolveIssueProjectAndGoal(issue: {
