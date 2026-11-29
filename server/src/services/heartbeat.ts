@@ -226,6 +226,7 @@ import {
 } from "./heartbeat-finalization/shadow-writes.js";
 import { deriveTaskKey, readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { enqueueAdapterFallbackRun, enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
+import { handleTurnBudgetFailureRetry } from "./heartbeat-turn-budget-retry.js";
 import {
   overloadBackoffEventMessage,
   resolveOverloadFailureHandling,
@@ -4695,6 +4696,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         }
         let queuedAdapterFallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
         let transientAdapterRetryQueued = false;
+        let turnBudgetContinuationQueued = false;
         // [s34-w1 overload] 과부하 run 은 release(→ dispatch_run_retries_exhausted 정산)를 하지 않고 defer 한다.
         let overloadBackoffDeferred = false;
         // Adapter failures can use a fallback command, but do not repeat the same
@@ -4750,6 +4752,18 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             context: finalizedRun.contextSnapshot,
             retryOfRunId: finalizedRun.retryOfRunId,
           });
+          const turnBudgetFailureRetry = await handleTurnBudgetFailureRetry({
+            deps: retryEnqueueDeps,
+            run: finalizedRun,
+            agent,
+            errorCode: failedErrorCode,
+            errorMessage: adapterResult.errorMessage ?? null,
+            exitCode: adapterResult.exitCode ?? null,
+            overload: overloadFailure.isOverload,
+            appendRunEvent: (event) => appendRunEvent(finalizedRun, seq++, event),
+          });
+          turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
+          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback;
           const transientRetryQueued =
             !overloadFailure.isOverload &&
             !devinLocalRoutingRecovery &&
@@ -4784,7 +4798,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                   return queued;
                 }).catch(() => false)
               : false;
-          if (!transientRetryQueued && !overloadFailure.isOverload) {
+          if (!transientRetryQueued && !overloadFailure.isOverload && !turnBudgetContinuationQueued && !suppressFailureFallback) {
           const fb = resolveAdapterFallbackConfig(agent.adapterConfig);
           const currentFallbackAttempt = resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot);
           // [s27-w2 순차 폴백 체인] 게이트로 차단된 후보를 건너뛰고 다음 유효 후보를 고른다.
@@ -4869,7 +4883,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         }
         // [shutdown-interrupted exit] 이슈 처분(릴리즈/후계 이관)은 종료 플러시 계약이 소유한다 — 완료
         // 경로가 재릴리즈하면 플러시가 큐잉한 재시도와 충돌한다.
-        if (!queuedAdapterFallbackRun && !transientAdapterRetryQueued && !overloadBackoffDeferred && !shutdownInterruptedExit) {
+        if (!queuedAdapterFallbackRun && !transientAdapterRetryQueued && !turnBudgetContinuationQueued && !overloadBackoffDeferred && !shutdownInterruptedExit) {
           const releaseDisposition = await releaseFinishedRun(finalizedRun);
           // [instant-advance v1.2] 런 종결+이슈 정산 커밋 후 즉시 진행. fallback/retry 재큐 시엔 스텝이
           // 아직 미종결(재시도 런이 완료 시점에 훅 발화)이라 스킵한다.

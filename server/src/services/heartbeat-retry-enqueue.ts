@@ -15,7 +15,12 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { withTxTimeout } from "@paperclipai/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperclipai/db";
-import { retryContext } from "./heartbeat-retry-context.js";
+import {
+  TURN_BUDGET_CONTINUATION_COUNT_KEY,
+  TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
+  retryContext,
+  turnBudgetContinuationCount,
+} from "./heartbeat-retry-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { parseObject } from "../adapters/utils.js";
@@ -58,12 +63,22 @@ export async function enqueueProcessLossRetry(
   run: HeartbeatRunRow,
   agent: AgentRow,
   now: Date,
-  opts?: { kind?: "process_lost" | "adapter_failed_transient" },
+  opts?: { kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation" },
 ) {
   const kind = opts?.kind ?? "process_lost";
-  const retryWakeReason = kind === "adapter_failed_transient" ? "adapter_failed_retry" : "process_lost_retry";
-  const retryReasonValue = kind === "adapter_failed_transient" ? "adapter_failed" : "process_lost";
+  const retryWakeReason = kind === "turn_budget_continuation" || kind === "adapter_failed_transient"
+    ? "adapter_failed_retry"
+    : "process_lost_retry";
+  const retryReasonValue = kind === "turn_budget_continuation"
+    ? "turn_budget_exceeded"
+    : kind === "adapter_failed_transient"
+      ? "adapter_failed"
+      : "process_lost";
   const contextSnapshot = parseObject(run.contextSnapshot);
+  const parentTurnBudgetContinuationCount = turnBudgetContinuationCount(contextSnapshot);
+  if (kind === "turn_budget_continuation" && parentTurnBudgetContinuationCount >= 1) {
+    throw new Error("turn_budget_continuation_retry_exhausted");
+  }
   const issueId = run.issueId ?? readNonEmptyString(contextSnapshot.issueId);
   const { missionId: retryMissionId, workflowRunId: retryWorkflowRunId, stepId: retryStepId } =
     await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
@@ -71,6 +86,9 @@ export async function enqueueProcessLossRetry(
   const sessionBefore = await deps.resolveSessionBeforeForWakeup(agent, taskKey, {
     missionId: retryMissionId,
   });
+  if (kind === "turn_budget_continuation" && !readNonEmptyString(sessionBefore)) {
+    throw new Error("turn_budget_continuation_missing_session_checkpoint");
+  }
   const retryContextSnapshot = {
     ...contextSnapshot,
     ...(issueId ? { issueId } : {}),
@@ -80,6 +98,12 @@ export async function enqueueProcessLossRetry(
     retryOfRunId: run.id,
     wakeReason: retryWakeReason,
     retryReason: retryReasonValue,
+    ...(kind === "turn_budget_continuation"
+      ? {
+          [TURN_BUDGET_CONTINUATION_COUNT_KEY]: parentTurnBudgetContinuationCount + 1,
+          [TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY]: run.id,
+        }
+      : {}),
   };
 
   const queued = await withTxTimeout(deps.db, async (tx) => {
@@ -176,9 +200,11 @@ export async function enqueueProcessLossRetry(
     eventType: "lifecycle",
     stream: "system",
     level: "warn",
-    message: kind === "adapter_failed_transient"
-      ? "Queued automatic retry after transient adapter failure"
-      : "Queued automatic retry after orphaned child process was confirmed dead",
+    message: kind === "turn_budget_continuation"
+      ? "Queued one session-resume continuation after turn budget exhaustion"
+      : kind === "adapter_failed_transient"
+        ? "Queued automatic retry after transient adapter failure"
+        : "Queued automatic retry after orphaned child process was confirmed dead",
     payload: {
       retryOfRunId: run.id,
     },
