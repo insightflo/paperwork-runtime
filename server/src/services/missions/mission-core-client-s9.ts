@@ -1,24 +1,16 @@
 // server/src/services/missions/mission-core-client-s9.ts
 //
 // [목적] crates/mission-core Stage 9A/9C/9D 서브커맨드의 동기(sync) Node 브리지.
-//   - 9A revision-plan-declaration-targets: read-step-declared-dependency-unit-ids
-//   - 9C operator-card-summary: format-operator-decision-summary
-//   - 9D mission-plan-qa: review-plan-against-intent
-//   대상 TS 공개 함수들이 동기 계약이라 spawnSync 기반 try-*ViaRust 시임으로 제공한다 —
-//   서비스 파일은 null 이면 자기 TS 본문으로 조용히 폴백하므로 호출부 시그니처가 불변이다.
-//   9A의 read-unit-id / has-dependency-declaration, 9D의 build-clarification-request /
-//   extract-unit-roles 는 조합 헬퍼·순수 mapper 라 스폰 비용 대비 이득이 없어 시임에서 뺐다
-//   (전수 parity 는 mission-core-*-parity.test.ts 직접 스폰 계열이 담당한다).
-// [게이트] PAPERCLIP_MISSION_CORE_BIN 만 본다: 빈값·NUL·상대경로는 게이트 폐쇄 = 스폰 없는
-//   조용한 TS 직행. s6/s8 클라이언트(mission-core-client.ts)의 MISSION_CORE_RUST 플래그와
-//   기본 bin 탐색과는 독립이다 — 이 파일은 transport 를 재사용하지 않고 동기 시임을 소유한다.
-// [폴백 계약] 스폰 오류(ENOENT·timeout)·non-zero 종료(lone surrogate 입력의 serde 거부 등)·
-//   비JSON·shape 불일치는 전부 null → TS 팔. stderr 는 파싱하지 않는다 — 판단 근거는
-//   종료코드 + JSON 파싱 + shape 검증(기계 계약)뿐이다. TS 본문이 parity 의 최종 출처다.
-// [수정시 영향] shape 검증을 느슷히 하면 parity 를 깨뜨린 채 Rust 결과가 흐른다. 게이트 규칙이나
-//   시임 이름을 바꾸면 서비스 3개 파일의 opt-in 호출과 mission-core-s9-wiring 테스트가 깨진다.
+//   - 9A read-step-declared-dependency-unit-ids / 9C format-operator-decision-summary 는
+//     Rust SSOT strict 실행이다. 스폰 오류, non-zero 종료, 비JSON, shape 불량이면 TS 폴백 없이
+//     명시적 Error 로 실패한다.
+//   - 9D review-plan-against-intent 는 mission-plan-qa.ts 가 아직 TS 본문을 소유하므로
+//     기존처럼 PlanQaDiagnostic[] | null 을 돌려준다.
+// [수정시 영향] shape 검증을 느슨히 하면 parity 를 깨뜨린 채 Rust 결과가 흐른다. strict 시임의
+//   오류 계약이나 서브커맨드 이름을 바꾸면 Rust SSOT 호출부와 wiring 테스트가 깨진다.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
 import type { OperatorCardSummaryInput } from "./operator-card-summary.js";
 import type { MissionIntent } from "./mission-intent.js";
 import type { PlanningArtifactTool } from "./mission-plan-publication-contract.js";
@@ -27,40 +19,26 @@ import type { PlanQaDiagnostic } from "./mission-plan-qa.js";
 const S9_TIMEOUT_MS = 10_000;
 const S9_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 
-/** 게이트 — 설정 env 는 절대경로만 허용한다(NUL 은 env 로 운반되지 않지만 방어한다). */
-function resolveS9Bin(): string | null {
+/** 9D 전용 레거시 게이트 — mission-plan-qa 의 TS 폴백이 남아 있는 동안 env 절대경로만 허용한다. */
+function resolveS9BinForPlanQa(): string | null {
   const configured = process.env.PAPERCLIP_MISSION_CORE_BIN ?? "";
   if (configured === "" || configured.includes("\0") || !path.isAbsolute(configured)) return null;
   return configured;
 }
 
-/** 프로세스당 1회 fallback 경고. 게이트 폐쇄는 경고하지 않는다(조용한 TS 경로가 기본값이다). */
-const fallbackWarnedKeys = new Set<string>();
-function warnFallbackOnce(subcommand: string, reason: string): void {
-  const key = `${subcommand}:${reason}`;
-  if (fallbackWarnedKeys.has(key)) return;
-  fallbackWarnedKeys.add(key);
-  console.warn(`[mission-core-s9] Rust helper fallback to Node (${subcommand}): ${reason}`);
-}
-
-/** 테스트 전용 — warn-once 상태는 프로세스 전역이라 케이스 간 오염을 막는다. */
-export function resetMissionCoreS9FallbackWarningsForTests(): void {
-  fallbackWarnedKeys.clear();
-}
+/** No-op kept only for backwards test-import compatibility. */
+export function resetMissionCoreS9FallbackWarningsForTests(): void {}
 
 /**
- * [목적] 동기 Rust 시임. 성공 종료 + JSON 파싱 + shape 통과일 때만 Rust 결과를 돌려주고,
- *   그 외(게이트 폐쇄/스폰 오류/non-zero 종료/비JSON/shape 불량)는 null(TS 팔 신호)을 돌려준다.
- * [주의] validateShape 는 던지지 않고 불량 시 null 을 돌려준다 — 시임이 실패 원인을 종료코드·
- *   JSON·shape 의 기계 신호로만 분류한다.
+ * 9A/9C strict Rust 실행. 성공 종료 + JSON 파싱 + shape 통과만 정상 결과로 인정하고,
+ * 그 외 모든 전송/계약 실패는 TS 폴백 없이 명시적 Error 로 드러낸다.
  */
-function runRustOrNull<T>(
+function runRustStrict<T>(
   subcommand: string,
   payload: unknown,
   validateShape: (response: unknown) => T | null,
-): T | null {
-  const bin = resolveS9Bin();
-  if (bin === null) return null;
+): T {
+  const bin = resolveRustBinary("PAPERCLIP_MISSION_CORE_BIN", "mission-core", "paperclip-mission-core");
   let result: ReturnType<typeof spawnSync>;
   try {
     result = spawnSync(bin, [subcommand], {
@@ -70,32 +48,60 @@ function runRustOrNull<T>(
       timeout: S9_TIMEOUT_MS,
     });
   } catch (error) {
-    warnFallbackOnce(subcommand, `spawn_error:${error instanceof Error ? error.name : "unknown"}`);
-    return null;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`[mission-core-s9] spawn_error (${subcommand}): ${message}`);
   }
   if (result.error) {
-    warnFallbackOnce(subcommand, `spawn_error:${result.error.name}`);
-    return null;
+    throw new Error(`[mission-core-s9] spawn_error (${subcommand}): ${result.error.message}`);
   }
   if (result.status !== 0) {
-    // lone surrogate 입력처럼 Rust 가 거부하는 입력도 여기서 TS 팔로 간다 — TS 본문이 같은
-    // 입력에 대해 정의된 동작(parity 출처)이므로 결과는 TS-동일하게 관측된다.
-    warnFallbackOnce(subcommand, `exit_${result.status ?? "signal"}`);
-    return null;
+    const stderr = String(result.stderr ?? "").trim();
+    const detail = stderr !== "" ? `: ${stderr}` : "";
+    throw new Error(`[mission-core-s9] exit_${result.status ?? "signal"} (${subcommand})${detail}`);
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(String(result.stdout));
   } catch {
-    warnFallbackOnce(subcommand, "bad_json");
-    return null;
+    throw new Error(`[mission-core-s9] bad_json (${subcommand})`);
   }
   const shaped = validateShape(parsed);
   if (shaped === null) {
-    warnFallbackOnce(subcommand, "bad_shape");
-    return null;
+    throw new Error(`[mission-core-s9] bad_shape (${subcommand})`);
   }
   return shaped;
+}
+
+/**
+ * 9D 전용 레거시 실행. 게이트 폐쇄/스폰 오류/non-zero 종료/비JSON/shape 불량은 null 을
+ * 돌려주며, TS 본문 실행 여부는 호출자(mission-plan-qa.ts)가 결정한다.
+ */
+function runRustOrNull<T>(
+  subcommand: string,
+  payload: unknown,
+  validateShape: (response: unknown) => T | null,
+): T | null {
+  const bin = resolveS9BinForPlanQa();
+  if (bin === null) return null;
+  let result: ReturnType<typeof spawnSync>;
+  try {
+    result = spawnSync(bin, [subcommand], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      maxBuffer: S9_MAX_BUFFER_BYTES,
+      timeout: S9_TIMEOUT_MS,
+    });
+  } catch {
+    return null;
+  }
+  if (result.error || result.status !== 0) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(result.stdout));
+  } catch {
+    return null;
+  }
+  return validateShape(parsed);
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -123,14 +129,14 @@ function isPlanQaDiagnostics(value: unknown): value is PlanQaDiagnostic[] {
     if (typeof item !== "object" || item === null || Array.isArray(item)) return false;
     const d = item as Partial<PlanQaDiagnostic>;
     return typeof d.code === "string" && PLAN_QA_CODES.has(d.code)
-      && (d.severity === "invalid" || d.severity === "needs_clarification")
+      && typeof d.severity === "string" && PLAN_QA_SEVERITIES.has(d.severity)
       && typeof d.message === "string";
   });
 }
 
 /** 9C — format-operator-decision-summary. payload 는 카드 입력 객체 그 자체다. */
-export function formatOperatorDecisionSummaryViaRust(input: OperatorCardSummaryInput): string | null {
-  return runRustOrNull("format-operator-decision-summary", input, (r) =>
+export function formatOperatorDecisionSummaryViaRust(input: OperatorCardSummaryInput): string {
+  return runRustStrict("format-operator-decision-summary", input, (r) =>
     typeof r === "string" ? r : null);
 }
 
@@ -138,8 +144,8 @@ export function formatOperatorDecisionSummaryViaRust(input: OperatorCardSummaryI
 export function readStepDeclaredDependencyUnitIdsViaRust(
   decision: Record<string, unknown>,
   declaredUnits: readonly Record<string, unknown>[],
-): Set<string> | null {
-  return runRustOrNull("read-step-declared-dependency-unit-ids", { decision, declaredUnits }, (r) =>
+): Set<string> {
+  return runRustStrict("read-step-declared-dependency-unit-ids", { decision, declaredUnits }, (r) =>
     isStringArray(r) ? new Set(r) : null);
 }
 

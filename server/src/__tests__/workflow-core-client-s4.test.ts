@@ -1,12 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { evaluateWorkflowConditionGroup } from "../services/workflow/control-flow/condition-evaluator.js";
 import { WorkProductConditionWaitableError } from "../services/workflow/control-flow/waitable-condition-error.js";
-import { resetWorkflowCoreFallbackWarningsForTests } from "../services/workflow/workflow-core-client.js";
 import {
   classifyRetryBatchWithNodeFallback,
   evaluateConditionsWithNodeFallback,
@@ -15,14 +14,13 @@ import {
 import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
 
 /**
- * [목적] Stage 4B Node 브리지(workflow-core-client-s4)의 양 팔 검증.
- *   - Node fallback 팔: WORKFLOW_CORE_RUST=0 → TS 구현 결과 그대로.
- *   - 실 Rust bin 팔: PAPERCLIP_WORKFLOW_CORE_BIN=release bin → 동일 계약.
- *   - 시맨틱 에러(waitable/evaluation_failed)는 어느 팔이든 fallback 없이 전파 —
- *     fake bin 이 TS 와 다른 페이로드를 주는 것으로 어느 팔이 응답했는지 구분한다.
+ * [목적] Stage 4 workflow-core-client-s4 strict Rust SSOT wiring 검증.
+ *   - PAPERCLIP_WORKFLOW_CORE_BIN 미설정 → workspace Rust binary auto-resolution.
+ *   - canned bin → Rust binary 가 직접 호출됨을 rust-arm marker 로 증명.
+ *   - missing/relative/bad JSON/bad shape/non-zero exit → TS fallback 없이 fail-closed throw.
+ *   - 시맨틱 에러(waitable/evaluation_failed)는 fallback 없이 그대로 전파.
  */
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
 
 let dir: string;
@@ -31,7 +29,8 @@ let waitableBin: string;
 let evalFailBin: string;
 let wrongShapeBin: string;
 let wrongIdBin: string;
-let warn: MockInstance;
+let garbageBin: string;
+let failingBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -41,7 +40,9 @@ async function writeBin(name: string, body: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  execFileSync(process.env.CARGO || "cargo",
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
     ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
     { stdio: "inherit" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s4-"));
@@ -50,17 +51,17 @@ beforeAll(async () => {
   evalFailBin = await writeBin("eval-fail", 'cat >/dev/null; echo \'{"error":{"code":"evaluation_failed","message":"Workflow IF condition failed: rust boom"}}\'');
   wrongShapeBin = await writeBin("wrong-shape", 'cat >/dev/null; echo "{}"');
   wrongIdBin = await writeBin("wrong-id", 'cat >/dev/null; echo \'{"items":[{"id":"WRONG","eligible":false,"reason":"disabled"}]}\'');
-}, 120_000);
+  garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
+  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom' >&2; exit 1");
+}, 240_000);
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  vi.stubEnv("WORKFLOW_CORE_RUST", ""); // 게이트 열림(unset 과 동급)
-  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", ""); // 기본: bin 미설정
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetWorkflowCoreFallbackWarningsForTests();
+  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", undefined);
+  vi.stubEnv("WORKFLOW_CORE_RUST", undefined);
 });
 
 afterEach(() => {
@@ -94,28 +95,44 @@ const conditions = [
 const roots = new Map<unknown, unknown>([[srcA, { status: "selected" }], [srcB, { n: 5 }]]);
 
 describe("evaluateConditionsWithNodeFallback", () => {
-  it("Node arm (WORKFLOW_CORE_RUST=0) returns the TS evaluation without spawning", async () => {
-    vi.stubEnv("WORKFLOW_CORE_RUST", "0");
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin); // 스폰되면 계약 위반 — Node 팔 증명
+  it("auto-resolves the workspace Rust binary when PAPERCLIP_WORKFLOW_CORE_BIN is unset", async () => {
     const group = groupOf(conditions);
     const resolveSource = resolverFor(roots);
     expect(await evaluateConditionsWithNodeFallback({ group, resolveSource }))
       .toEqual(evaluateWorkflowConditionGroup({ group, resolveSource }));
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("live Rust arm returns the same evaluation", async () => {
+  it("explicit PAPERCLIP_WORKFLOW_CORE_BIN override works", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
     const group = groupOf(conditions);
     const resolveSource = resolverFor(roots);
     expect(await evaluateConditionsWithNodeFallback({ group, resolveSource }))
       .toEqual(evaluateWorkflowConditionGroup({ group, resolveSource }));
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("waitable_type_mismatch propagates as WorkProductConditionWaitableError (no fallback)", async () => {
+  it("canned bin proves the Rust binary is invoked directly", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", okEvalBin);
+    const srcC = wpSrc("pc", "$.status");
+    const group = groupOf([cond({ source: srcC, operator: "starts_with", rightValue: "sel" })]);
+    const resolveSource = resolverFor(new Map([[srcC, { status: "nope" }]]));
+    expect(evaluateWorkflowConditionGroup({ group, resolveSource })).toEqual({ outcome: false, results: [false] });
+    expect(await evaluateConditionsWithNodeFallback({ group, resolveSource })).toEqual({ outcome: true, results: [true] });
+  });
+
+  it("legacy WORKFLOW_CORE_RUST gate flags do not re-enable a TS fallback", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", okEvalBin);
+    const srcC = wpSrc("pc", "$.status");
+    const group = groupOf([cond({ source: srcC })]);
+    const resolveSource = resolverFor(new Map([[srcC, { status: "nope" }]]));
+    for (const flag of ["", "0", "yes"]) {
+      vi.stubEnv("WORKFLOW_CORE_RUST", flag);
+      expect(await evaluateConditionsWithNodeFallback({ group, resolveSource })).toEqual({ outcome: true, results: [true] });
+    }
+  });
+
+  it("waitable_type_mismatch propagates as WorkProductConditionWaitableError without fallback", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", waitableBin);
-    const srcW = wpSrc("real"); // TS fallback 이 던졌다면 stepId "real" — rust-step 이면 Rust 팔 증명
+    const srcW = wpSrc("real");
     const group = groupOf([cond({ source: srcW, dataType: "number" })]);
     await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(new Map([[srcW, "x"]])) }))
       .rejects.toSatisfy((err) =>
@@ -123,26 +140,51 @@ describe("evaluateConditionsWithNodeFallback", () => {
         && err.sourceStepId === "rust-step"
         && err.sourceTitle === "rust.json"
         && err.message === "Workflow IF condition failed: rust-side mismatch");
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("evaluation_failed propagates as a plain Error (no fallback)", async () => {
+  it("evaluation_failed propagates as a plain Error without fallback", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", evalFailBin);
     const group = groupOf(conditions);
     const promise = evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) });
     await expect(promise).rejects.toThrowError("Workflow IF condition failed: rust boom");
     await expect(promise).rejects.toSatisfy((err) => !(err instanceof WorkProductConditionWaitableError));
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("contract violations fall back to the TS evaluation and warn once", async () => {
+  it("fails closed on wrong response shape", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
     const group = groupOf(conditions);
-    const resolveSource = resolverFor(roots);
-    expect(await evaluateConditionsWithNodeFallback({ group, resolveSource }))
-      .toEqual(evaluateWorkflowConditionGroup({ group, resolveSource }));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("evaluate-conditions"));
+    await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(evaluate-conditions\)/);
+  });
+
+  it("fails closed on non-JSON stdout", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
+    const group = groupOf(conditions);
+    await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
+      .rejects.toThrow(/\[workflow-core\] bad_json \(evaluate-conditions\)/);
+  });
+
+  it("fails closed on non-zero exit and passes stderr through", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
+    const group = groupOf(conditions);
+    await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
+      .rejects.toThrow(/boom/);
+  });
+
+  it("fails closed on missing binary path", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
+    const group = groupOf(conditions);
+    await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
+      .rejects.toThrow(/\[workflow-core\] spawn_error \(evaluate-conditions\)/);
+  });
+
+  it("fails closed on relative or blank non-empty env paths", async () => {
+    const group = groupOf(conditions);
+    for (const invalid of ["relative/paperclip-workflow-core", "   "]) {
+      vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
+      await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
+        .rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
+    }
   });
 
   it("readRestrictedJsonPath stays in TS — path errors beat a canned Rust success", async () => {
@@ -151,7 +193,6 @@ describe("evaluateConditionsWithNodeFallback", () => {
     const group = groupOf([cond({ source: srcP })]);
     await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(new Map([[srcP, {}]])) }))
       .rejects.toThrowError('Workflow IF condition failed: invalid JSON path "$.[bad"');
-    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -200,16 +241,10 @@ describe("classifyRetryBatchWithNodeFallback", () => {
   it("returns [] for an empty batch without spawning", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
     expect(await classifyRetryBatchWithNodeFallback({ items: [] })).toEqual([]);
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("live Rust arm and Node arm produce identical decisions and patches", async () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
+  it("auto-resolved live Rust arm produces the expected decisions and patches", async () => {
     const rustArm = await classifyRetryBatchWithNodeFallback({ items, nowIso });
-    vi.stubEnv("WORKFLOW_CORE_RUST", "0");
-    const nodeArm = await classifyRetryBatchWithNodeFallback({ items, nowIso });
-    expect(rustArm).toEqual(nodeArm);
-    expect(warn).not.toHaveBeenCalled();
 
     const ok = rustArm.find((r) => r.id === "ok");
     if (ok?.eligible !== true) throw new Error("expected eligible ok result");
@@ -234,24 +269,18 @@ describe("classifyRetryBatchWithNodeFallback", () => {
     ]));
   });
 
-  it("unavailable helper falls back to Node classification and warns once", async () => {
+  it("fails closed when the helper is unavailable", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
-    const first = await classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso });
-    const second = await classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso });
-    expect(second).toEqual(first);
-    expect(first[0]).toMatchObject({ id: "ok", eligible: true });
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("classify-retry-batch"));
+    await expect(classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso }))
+      .rejects.toThrow(/\[workflow-core\] spawn_error \(classify-retry-batch\)/);
   });
 
-  it("bad shape and id-echo mismatches fall back with contract warnings", async () => {
+  it("fails closed on bad shape and id-echo mismatches", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
-    const viaShape = await classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso });
-    expect(viaShape[0]).toMatchObject({ id: "ok", eligible: true });
+    await expect(classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso }))
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(classify-retry-batch\)/);
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongIdBin);
-    const viaId = await classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso });
-    expect(viaId).toEqual(viaShape);
-    expect(warn).toHaveBeenCalledTimes(2);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("classify_retry_batch_bad"));
+    await expect(classifyRetryBatchWithNodeFallback({ items: [items[0]], nowIso }))
+      .rejects.toThrow(/\[workflow-core\] bad_shape \(classify-retry-batch\)/);
   });
 });

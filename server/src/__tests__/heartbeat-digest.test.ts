@@ -104,4 +104,32 @@ describe("buildCompactHeartbeatDigest", () => {
     expect(result.omittedRuns).toBe(1);
     expect(result.digest.length).toBeLessThanOrEqual(DEFAULT_MAX_DIGEST_CHARS);
   });
+
+  it("collapses summary line breaks into single spaces", () => {
+    const result = buildCompactHeartbeatDigest([
+      run({
+        runId: "run-1-aaaa",
+        summary: "first line\r\nsecond line\nthird line\rfourth line",
+      }),
+    ]);
+
+    expect(result.digest).toBe("- [completed] run-1-aa: first line second line third line fourth line");
+  });
+
+  it("uses default limits for non-finite maxRuns and maxChars", () => {
+    const runs = Array.from({ length: DEFAULT_MAX_DIGEST_RUNS + 1 }, (_, index) => run({
+      runId: `run-${index}-aaaa`,
+      summary: "x".repeat(500),
+      finishedAtMs: 10_000 - index,
+    }));
+
+    for (const limit of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const result = buildCompactHeartbeatDigest(runs, { maxRuns: limit, maxChars: limit });
+
+      expect(result.includedRuns).toBe(DEFAULT_MAX_DIGEST_RUNS);
+      expect(result.omittedRuns).toBe(1);
+      expect(result.digest.length).toBe(DEFAULT_MAX_DIGEST_CHARS);
+      expect(result.truncated).toBe(true);
+    }
+  });
 });

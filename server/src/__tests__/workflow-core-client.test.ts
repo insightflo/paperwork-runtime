@@ -1,13 +1,15 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   findRunnableStepsWithNodeFallback,
   findSkippableStepsWithNodeFallback,
   renderToolArgsWithNodeFallback,
-  resetWorkflowCoreFallbackWarningsForTests,
   resolveWorkflowCoreBin,
+  runWithNodeFallback,
   runWorkflowCoreSubcommand,
   validateDagWithNodeFallback,
   WorkflowCoreUnavailableError,
@@ -18,16 +20,19 @@ import { validateDag as validateDagNode } from "../services/workflow/dag-validat
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";
 
 /**
- * [목적] workflow-core-client 의 Rust→Node fallback 정책 단위 검증 — 실 Rust bin 이 아니라
- *   동작 스크립트 fake bin 으로 spawn 경로(ENOENT/비JSON/시맨틱 envelope/타임아웃)를 흉내낸다.
+ * [목적] workflow-core-client strict Rust SSOT wiring 검증.
+ *   - PAPERCLIP_WORKFLOW_CORE_BIN 미설정 → workspace Rust binary auto-resolution.
+ *   - canned bin → Rust binary 가 직접 호출됨을 rust-arm marker 로 증명.
+ *   - missing/relative/bad JSON/bad shape/non-zero exit → TS fallback 없이 fail-closed throw.
  *   결과 패리티는 workflow-core-rust-parity.test.ts 계열이 담당한다(여기서 범위 밖).
  */
+const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
+
 const steps: WorkflowStep[] = [
   { id: "s1", name: "s1", agentId: "g1", dependencies: [] },
   { id: "s2", name: "s2", agentId: "g1", dependencies: ["s1"] },
 ];
-// TS validateDag 는 s2 에 unreachable warning 을 남긴다(계획 F1 기존 결함) — canned Rust
-// 성공 응답과 달라서 "TS fallback 이 실제로 돌았는가"의 구분자로 쓴다.
 
 let dir: string;
 let okBin: string;
@@ -35,7 +40,7 @@ let garbageBin: string;
 let emptyShapeBin: string;
 let semanticBin: string;
 let sleepBin: string;
-let warn: MockInstance;
+let failingBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -45,6 +50,11 @@ async function writeBin(name: string, body: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
+    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
+    { stdio: "inherit" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-client-"));
   okBin = await writeBin("ok", [
     'sub="$1"; cat >/dev/null',
@@ -63,17 +73,16 @@ beforeAll(async () => {
     "cat >/dev/null; echo '{\"error\":{\"code\":\"unresolved_child_inputs\",\"token\":\"{$childInputs.rustOnly}\",\"message\":\"rust unresolved\"}}'",
   );
   sleepBin = await writeBin("sleep", "cat >/dev/null; sleep 30");
-});
+  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom' >&2; exit 1");
+}, 240_000);
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  vi.stubEnv("WORKFLOW_CORE_RUST", ""); // unset 과 동급 — 게이트 열림
-  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", ""); // 기본: bin 미설정
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetWorkflowCoreFallbackWarningsForTests();
+  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", undefined);
+  vi.stubEnv("WORKFLOW_CORE_RUST", undefined);
 });
 
 afterEach(() => {
@@ -82,74 +91,104 @@ afterEach(() => {
 });
 
 describe("resolveWorkflowCoreBin", () => {
-  it("accepts an absolute path, trimmed", () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "  /opt/bin/paperclip-workflow-core  ");
-    expect(resolveWorkflowCoreBin()).toBe("/opt/bin/paperclip-workflow-core");
+  it("auto-resolves the workspace Rust binary when the env override is unset", () => {
+    expect(resolveWorkflowCoreBin()).toBe(rustBin);
+    expect(resolveWorkflowCoreBin(undefined)).toBe(rustBin);
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "");
+    expect(resolveWorkflowCoreBin()).toBe(rustBin);
   });
 
-  it("nulls relative, whitespace-only, unset, and NUL-containing values", () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "bin/relative");
-    expect(resolveWorkflowCoreBin()).toBeNull();
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "   ");
-    expect(resolveWorkflowCoreBin()).toBeNull();
-    expect(resolveWorkflowCoreBin(undefined)).toBeNull(); // env 미설정
-    // env 값은 NUL 을 운반하지 못해 잘리므로(Node 가 C 문자열로 저장) 직접 주입해 검증.
-    expect(resolveWorkflowCoreBin("/opt/bin/pa\0th")).toBeNull();
+  it("accepts explicit absolute paths and env absolute paths", () => {
+    expect(resolveWorkflowCoreBin("  /opt/bin/paperclip-workflow-core  ")).toBe("/opt/bin/paperclip-workflow-core");
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
+    expect(resolveWorkflowCoreBin()).toBe(rustBin);
+  });
+
+  it("throws on relative, whitespace-only, and NUL-containing values", () => {
+    for (const invalid of ["bin/relative", "   "]) {
+      vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
+      expect(() => resolveWorkflowCoreBin()).toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
+    }
+    expect(() => resolveWorkflowCoreBin("bin/relative")).toThrow(/invalid PAPERCLIP_WORKFLOW_CORE_BIN override/);
+    expect(() => resolveWorkflowCoreBin("/opt/bin/pa\0th")).toThrow(/invalid PAPERCLIP_WORKFLOW_CORE_BIN override/);
   });
 });
 
-describe("WORKFLOW_CORE_RUST gate", () => {
-  it("'0' forces the Node path silently even with a working bin", async () => {
+describe("strict Rust execution", () => {
+  it("auto-resolves the workspace Rust binary when PAPERCLIP_WORKFLOW_CORE_BIN is unset", async () => {
+    expect(await validateDagWithNodeFallback(steps)).toEqual(validateDagNode(steps));
+  });
+
+  it("explicit PAPERCLIP_WORKFLOW_CORE_BIN override works", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
+    expect(await validateDagWithNodeFallback(steps)).toEqual(validateDagNode(steps));
+  });
+
+  it("canned bin proves the Rust binary is invoked directly", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", okBin);
-    vi.stubEnv("WORKFLOW_CORE_RUST", "0");
-    const result = await validateDagWithNodeFallback(steps);
-    expect(result).toEqual(validateDagNode(steps));
-    expect(result.warnings).toHaveLength(1); // TS 결과 — canned Rust 와 다름
-    expect(warn).not.toHaveBeenCalled();
+    expect(await validateDagWithNodeFallback(steps)).toEqual({ valid: true, errors: [], warnings: [] });
   });
 
-  it("bin unset also uses Node silently", async () => {
-    const result = await validateDagWithNodeFallback(steps);
-    expect(result).toEqual(validateDagNode(steps));
-    expect(warn).not.toHaveBeenCalled();
+  it("legacy WORKFLOW_CORE_RUST gate flags do not re-enable a TS fallback", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", okBin);
+    for (const flag of ["", "0", "yes"]) {
+      vi.stubEnv("WORKFLOW_CORE_RUST", flag);
+      expect(await validateDagWithNodeFallback(steps)).toEqual({ valid: true, errors: [], warnings: [] });
+    }
+  });
+
+  it("runWithNodeFallback keeps the compatibility name without invoking its fallback", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", okBin);
+    let fallbackCalled = false;
+    const result = await runWithNodeFallback<unknown>({
+      subcommand: "validate-dag",
+      payload: () => ({ steps }),
+      fallback: () => {
+        fallbackCalled = true;
+        return { valid: false, errors: ["ts"], warnings: [] };
+      },
+      interpret: (response) => response,
+    });
+    expect(result).toEqual({ valid: true, errors: [], warnings: [] });
+    expect(fallbackCalled).toBe(false);
   });
 });
 
-describe("unavailable fallback", () => {
-  it("falls back to TS on ENOENT and warns once per process", async () => {
+describe("fail-closed transport and contract errors", () => {
+  it("fails closed on missing binary path", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
-    const first = await validateDagWithNodeFallback(steps);
-    expect(first).toEqual(validateDagNode(steps));
-    const second = await validateDagWithNodeFallback(steps);
-    expect(second).toEqual(first);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("validate-dag"));
+    await expect(validateDagWithNodeFallback(steps)).rejects.toSatisfy(
+      (err: unknown) => err instanceof WorkflowCoreUnavailableError && err.message.startsWith("workflow_core_spawn_"),
+    );
   });
-});
 
-describe("contract fallback", () => {
-  it("falls back on unparsable stdout", async () => {
+  it("fails closed on relative or blank non-empty env paths", async () => {
+    for (const invalid of ["relative/paperclip-workflow-core", "   "]) {
+      vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
+      await expect(validateDagWithNodeFallback(steps)).rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
+    }
+  });
+
+  it("fails closed on non-zero exit and passes stderr through", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
+    await expect(validateDagWithNodeFallback(steps)).rejects.toThrow(/workflow_core_exit_1: boom/);
+  });
+
+  it("fails closed on unparsable stdout", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
-    const result = await validateDagWithNodeFallback(steps);
-    expect(result).toEqual(validateDagNode(steps));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("workflow_core_bad_json"));
+    await expect(validateDagWithNodeFallback(steps)).rejects.toThrow(/workflow_core_bad_json/);
   });
 
-  it("falls back on wrong response shape", async () => {
+  it("fails closed on wrong response shape", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", emptyShapeBin);
-    const result = await validateDagWithNodeFallback(steps);
-    expect(result).toEqual(validateDagNode(steps));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("workflow_core_validate_dag_bad_shape"));
+    await expect(validateDagWithNodeFallback(steps)).rejects.toThrow(/workflow_core_validate_dag_bad_shape/);
   });
 });
 
 describe("semantic error passthrough", () => {
-  it("throws unresolved childInputs from Rust without Node fallback", async () => {
+  it("throws unresolved childInputs from Rust without TS fallback", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", semanticBin);
-    // 이 인자엔 미해결 토큰이 없다 — TS fallback 이 돌았으면 정상 렌더된다.
-    // Rust 만 알려주는 rustOnly 토큰이 그대로 던져지는지로 passthrough 를 증명한다.
+    // 이 인자엔 미해결 토큰이 없다 — rustOnly 토큰이 그대로 던져지는지로 passthrough 를 증명한다.
     await expect(renderToolArgsWithNodeFallback({
       args: "plain",
       runDate: "2026-11-20",
@@ -157,7 +196,6 @@ describe("semantic error passthrough", () => {
       pathsByStepId: new Map(),
       runMetadata: {},
     })).rejects.toThrowError(/\{\$childInputs\.rustOnly\}/);
-    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -175,9 +213,8 @@ describe("success path", () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", okBin);
   });
 
-  it("validateDag returns the helper verdict without warning", async () => {
+  it("validateDag returns the helper verdict", async () => {
     expect(await validateDagWithNodeFallback(steps)).toEqual({ valid: true, errors: [], warnings: [] });
-    expect(warn).not.toHaveBeenCalled();
   });
 
   it("findRunnableSteps maps stepIds back to step objects", async () => {
@@ -202,6 +239,5 @@ describe("success path", () => {
       runMetadata: {},
     });
     expect(args).toEqual({ k: "rendered" });
-    expect(warn).not.toHaveBeenCalled();
   });
 });

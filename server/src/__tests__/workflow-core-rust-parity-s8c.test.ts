@@ -52,6 +52,9 @@ function parityThrow(sub: string, payload: unknown, ts: () => unknown) {
   expect(ts).toThrow();
   expect(() => rust(sub, payload)).toThrow();
 }
+function strictShapeThrow(subcommand: string, ts: () => unknown) {
+  expect(ts).toThrow(new RegExp(`bad_shape \\(${subcommand}\\)`));
+}
 
 const yt = (value: unknown) => ({ videoId: extractYoutubeVideoId(value as string) });
 const decl = (runInputs: unknown) => {
@@ -182,11 +185,12 @@ describe("paperclip-workflow-core Rust parity (s8c: run-input derivations + defi
       [step("p"), step("c", { dependencies: ["p"], toolArgs: "{$steps.p.workProductPath} {$steps.ghost.workProductPath}" })],
       [step("a"), step("b"), step("c", { toolArgs: "{$steps.a.workProductPath} {$steps.b.workProductPath}" })],
       [step("p"), "x", 5, step("c", { dependencies: ["p", "x"], toolArgs: "{$steps.p.workProductPath} {$steps.x.workProductPath}" })],
-      [step("p"), step(5, { dependencies: ["p"], toolArgs: "{$steps.p.workProductPath}" })],
       [step("p"), step("c", { dependencies: ["p"], toolArgs: 5 })],
       [step("c", { dependencies: ["p"], workProductSelectors: "xy", toolArgs: "{$steps.p.workProductPath}" }), step("p")],
       5, "ab", { length: 0 },
     ]) run("definition-step-warnings", { steps }, () => warns(steps));
+    const numericStepId = [step("p"), step(5, { dependencies: ["p"], toolArgs: "{$steps.p.workProductPath}" })];
+    strictShapeThrow("definition-step-warnings", () => warns(numericStepId));
     parityThrow("definition-step-warnings", { steps: [null] }, () => warns([null]));
     parityThrow("definition-step-warnings",
       { steps: [step("a", { dependencies: ["b"], toolArgs: "{$steps.b.workProductPath}" }), step("b", { dependencies: {} })] },
@@ -195,11 +199,14 @@ describe("paperclip-workflow-core Rust parity (s8c: run-input derivations + defi
 
   it("summarize-step-warnings: key projection and element edge cases", () => {
     for (const warnings of [
-      [], [{ kind: "k", stepId: "s", referencedStepId: "r", message: "m", extra: 1 }],
-      [{ kind: "k" }, {}, { stepId: "s", extra: "x" }],
-      [5, "x", true, [1, 2], { kind: 5, stepId: null, referencedStepId: ["a"] }],
+      [], [{ kind: "workproduct_selector_missing", stepId: "s", referencedStepId: "r", message: "m", extra: 1 }],
       5, "ab", true, {},
     ]) run("summarize-step-warnings", { warnings }, () => summ(warnings));
+    for (const warnings of [
+      [{ kind: "k", stepId: "s", referencedStepId: "r", message: "m", extra: 1 }],
+      [{ kind: "k" }, {}, { stepId: "s", extra: "x" }],
+      [5, "x", true, [1, 2], { kind: 5, stepId: null, referencedStepId: ["a"] }],
+    ]) strictShapeThrow("summarize-step-warnings", () => summ(warnings));
     parityThrow("summarize-step-warnings", { warnings: [null] }, () => summ([null]));
     parityThrow("summarize-step-warnings", {}, () => summ(undefined));
   });
@@ -207,8 +214,7 @@ describe("paperclip-workflow-core Rust parity (s8c: run-input derivations + defi
   it("apply-run-input-derivations: provided keeps, required gate, metadata spread", () => {
     for (const payload of [
       { runInputs: undefined, metadata: { a: 1 } }, { runInputs: [], metadata: undefined },
-      { runInputs: null, metadata: "ab" }, { runInputs: [{ key: "x" }], metadata: [1, "y"] },
-      { runInputs: [5, "s", true], metadata: 9 }, { runInputs: [null], metadata: {} },
+      { runInputs: [null], metadata: {} },
       { runInputs: drv("v"), metadata: { u: `youtu.be/${V}` } },
       { runInputs: drv("v"), metadata: { u: `youtu.be/${V}`, v: "keep" } },
       { runInputs: drv("v"), metadata: { u: `youtu.be/${V}`, v: "   " } },
@@ -231,6 +237,14 @@ describe("paperclip-workflow-core Rust parity (s8c: run-input derivations + defi
     ]) {
       const p = payload as { runInputs?: unknown; metadata?: unknown };
       run("apply-run-input-derivations", p, () => deriv(p.runInputs, p.metadata));
+    }
+    for (const payload of [
+      { runInputs: null, metadata: "ab" },
+      { runInputs: [{ key: "x" }], metadata: [1, "y"] },
+      { runInputs: [5, "s", true], metadata: 9 },
+    ]) {
+      const p = payload as { runInputs?: unknown; metadata?: unknown };
+      strictShapeThrow("apply-run-input-derivations", () => deriv(p.runInputs, p.metadata));
     }
   });
 });

@@ -116,4 +116,36 @@ describe("evaluateMissionTokenCap", () => {
       remainingTokens: 667,
     });
   });
+
+  it("disables the soft cap when softCapRatio is zero or negative", () => {
+    for (const softCapRatio of [0, -0.25]) {
+      expect(
+        evaluateMissionTokenCap({
+          usedTokens: 1,
+          hardCapTokens: 1_000,
+          softCapRatio,
+        }),
+      ).toEqual({
+        action: "continue",
+        usagePct: 0.1,
+        remainingTokens: 999,
+        reason: "within_token_budget",
+      });
+    }
+  });
+
+  it("clamps infinite used tokens to the hard cap without infinite usage", () => {
+    const decision = evaluateMissionTokenCap({
+      usedTokens: Number.POSITIVE_INFINITY,
+      hardCapTokens: 1_000,
+    });
+
+    expect(decision).toEqual({
+      action: "pause_for_approval",
+      usagePct: 100,
+      remainingTokens: 0,
+      reason: "hard_token_cap_reached",
+    });
+    expect(Number.isFinite(decision.usagePct)).toBe(true);
+  });
 });

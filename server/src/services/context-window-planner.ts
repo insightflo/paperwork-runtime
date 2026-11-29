@@ -1,3 +1,5 @@
+const TRUNCATION_MARKER = "...[truncated]";
+
 export interface ContextSectionRequest {
   name: string;
   content: string;
@@ -55,12 +57,23 @@ export function planContextWindowAllocation(
 
     if (originalChars > 0) {
       if (remainingChars === 0) {
-        content = "";
-        allocatedChars = 0;
-        dropped = true;
-        totalDroppedChars += originalChars;
+        if (section.required === true) {
+          content = TRUNCATION_MARKER;
+          allocatedChars = 0;
+          truncated = true;
+        } else {
+          content = "";
+          allocatedChars = 0;
+          dropped = true;
+          totalDroppedChars += originalChars;
+        }
       } else if (remainingChars < originalChars) {
-        content = section.content.slice(0, remainingChars);
+        const truncatedPrefix = section.content.slice(0, remainingChars);
+        if (section.required === true) {
+          content = `${truncatedPrefix}${TRUNCATION_MARKER}`;
+        } else {
+          content = truncatedPrefix;
+        }
         allocatedChars = remainingChars;
         truncated = true;
       }

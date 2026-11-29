@@ -6,12 +6,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createDb } from "@paperclipai/db";
 import { isInsideDbTransaction, runInsideDbTransaction } from "../services/workflow/workflow-core-tx-guard.js";
 import {
+  resolveWorkflowCoreBin,
   runWithNodeFallback,
   runWorkflowCoreSubcommand,
   validateDagWithNodeFallback,
   WorkflowCoreUnavailableError,
 } from "../services/workflow/workflow-core-client.js";
-import { validateDag as validateDagNode } from "../services/workflow/dag-validation.js";
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";
 import { setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { withReplacementFirstDelivery } from "../services/workflow/replacement-first-delivery.js";
@@ -21,14 +21,15 @@ import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.j
 import { seedReplacement } from "./helpers/replacement-scenario.js";
 
 /**
- * [목적] Observation ① — 표시된 DB 트랜잭션 안에서 workflow-core 서브프로세스 스폰 금지를 증명한다.
- *   countBin 은 스폰될 때마다 카운터 파일에 한 줄을 남긴다 — "0 spawns" 를 파일 내용으로 검증한다.
+ * [목적] workflow-core-tx-guard 의 AsyncLocalStorage 표시 전파 자체와, strict Rust SSOT
+ *   workflow-core-client 가 그 표시를 TS fallback 게이트로 소비하지 않는 현재 계약을 분리해 증명한다.
+ *   countBin 은 스폰될 때마다 카운터 파일에 한 줄을 남긴다 — tx 표시 안에서도 Rust helper 가
+ *   실제로 스폰됐는지를 파일 내용으로 검증한다.
  */
 const steps: WorkflowStep[] = [
   { id: "s1", name: "s1", agentId: "g1", dependencies: [] },
   { id: "s2", name: "s2", agentId: "g1", dependencies: ["s1"] },
 ];
-// TS validateDag 는 s2 에 unreachable warning 1개를 남긴다 — canned Rust 응답과 다른 TS 판별자.
 
 let binDir: string;
 let countFile: string;
@@ -43,14 +44,19 @@ async function spawnCount(): Promise<number> {
 }
 
 beforeAll(async () => {
+  const realBin = resolveWorkflowCoreBin();
   binDir = await mkdtemp(path.join(tmpdir(), "wf-tx-guard-"));
   countFile = path.join(binDir, "count");
   countBin = path.join(binDir, "count-bin");
   await writeFile(countBin, [
     "#!/bin/bash",
     'echo spawn >> "$WF_CORE_SPAWN_COUNT"',
-    "cat >/dev/null",
-    'echo \'{"valid":true,"errors":[],"warnings":[]}\'',
+    'case "$1" in',
+    "  validate-dag) cat >/dev/null; echo '{\"valid\":true,\"errors\":[],\"warnings\":[]}' ;;",
+    "  runnable-steps) cat >/dev/null; echo '{\"stepIds\":[]}' ;;",
+    "  sort-steps-by-priority) cat >/dev/null; echo '{\"steps\":[]}' ;;",
+    `  *) exec ${JSON.stringify(realBin)} "$1" ;;`,
+    "esac",
     "",
   ].join("\n"), "utf8");
   await chmod(countBin, 0o755);
@@ -110,58 +116,76 @@ describe("isInsideDbTransaction", () => {
   });
 });
 
-describe("workflow-core subprocess gate", () => {
+describe("workflow-core strict subprocess behavior around the transaction marker", () => {
   it("spawns the helper normally outside a marked transaction", async () => {
     const before = await spawnCount();
     const result = await validateDagWithNodeFallback(steps);
-    expect(result).toEqual({ valid: true, errors: [], warnings: [] }); // canned Rust 응답
+    expect(result).toEqual({ valid: true, errors: [], warnings: [] });
     expect(await spawnCount()).toBe(before + 1);
   });
 
-  it("inside a marked transaction it returns the in-process TS result with zero spawns", async () => {
+  it("inside a marked transaction it still uses the strict Rust helper", async () => {
     const before = await spawnCount();
     const result = await runInsideDbTransaction(async () => {
       expect(isInsideDbTransaction()).toBe(true);
       return validateDagWithNodeFallback(steps);
     });
-    expect(result).toEqual(validateDagNode(steps));
-    expect(result.warnings).toHaveLength(1); // TS 팔 증명 — Rust 응답은 warnings 빈 배열
-    expect(await spawnCount()).toBe(before);
+    expect(result).toEqual({ valid: true, errors: [], warnings: [] });
+    expect(await spawnCount()).toBe(before + 1);
   });
 
-  it("runWithNodeFallback takes the TS arm without touching payload or the helper", async () => {
+  it("runWithNodeFallback keeps the strict Rust arm inside a marked transaction", async () => {
     const before = await spawnCount();
     let payloadCalled = false;
+    let fallbackCalled = false;
     let interpretCalled = false;
     const result = await runInsideDbTransaction(() => runWithNodeFallback({
       subcommand: "validate-dag",
       payload: () => { payloadCalled = true; return {}; },
-      fallback: () => "ts-result",
+      fallback: () => { fallbackCalled = true; return "ts-result"; },
       interpret: () => { interpretCalled = true; return "rust-result"; },
     }));
-    expect(result).toBe("ts-result");
-    expect(payloadCalled).toBe(false);
-    expect(interpretCalled).toBe(false);
-    expect(await spawnCount()).toBe(before);
+    expect(result).toBe("rust-result");
+    expect(payloadCalled).toBe(true);
+    expect(fallbackCalled).toBe(false);
+    expect(interpretCalled).toBe(true);
+    expect(await spawnCount()).toBe(before + 1);
   });
 
-  it("runWorkflowCoreSubcommand rejects inside a transaction without spawning", async () => {
+  it("runWorkflowCoreSubcommand does not reject solely because the marker is set", async () => {
     const before = await spawnCount();
     await expect(runInsideDbTransaction(() => runWorkflowCoreSubcommand("validate-dag", {})))
-      .rejects.toSatisfy(
-        (err: unknown) => err instanceof WorkflowCoreUnavailableError
-          && err.message === "workflow_core_in_transaction",
-      );
+      .resolves.toEqual({ valid: true, errors: [], warnings: [] });
+    expect(await spawnCount()).toBe(before + 1);
+  });
+
+  it("transport failure inside a marked transaction fails closed without a TS fallback", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(binDir, "does-not-exist"));
+    const before = await spawnCount();
+    let fallbackCalled = false;
+    await expect(runInsideDbTransaction(() => runWithNodeFallback({
+      subcommand: "validate-dag",
+      payload: () => ({}),
+      fallback: () => { fallbackCalled = true; return "ts-result"; },
+      interpret: () => "rust-result",
+    }))).rejects.toSatisfy(
+      (err: unknown) => err instanceof WorkflowCoreUnavailableError
+        && err.message.startsWith("workflow_core_spawn_"),
+    );
+    expect(fallbackCalled).toBe(false);
     expect(await spawnCount()).toBe(before);
   });
 
-  it("the helper path is usable again after the marked scope exits", async () => {
+  it("the helper path remains usable after the marked scope exits", async () => {
+    const insideBefore = await spawnCount();
     await runInsideDbTransaction(async () => {
       await validateDagWithNodeFallback(steps);
     });
-    const before = await spawnCount();
+    expect(await spawnCount()).toBe(insideBefore + 1);
+
+    const outsideBefore = await spawnCount();
     expect(await validateDagWithNodeFallback(steps)).toEqual({ valid: true, errors: [], warnings: [] });
-    expect(await spawnCount()).toBe(before + 1);
+    expect(await spawnCount()).toBe(outsideBefore + 1);
   });
 });
 
@@ -183,7 +207,7 @@ describe("withReplacementFirstDelivery (embedded PostgreSQL)", () => {
     roots.forEach((root) => rmSync(root, { recursive: true, force: true }));
   });
 
-  it("marks deliver(tx): workflow-core inside uses TS with zero subprocess spawns", async () => {
+  it("marks deliver(tx), while strict workflow-core still spawns inside that scope", async () => {
     const s = await seedReplacement(db);
     roots.push(s.tempRoot);
     const target = (await admitReplacement(db, s.input, s.actor)).run;
@@ -200,8 +224,8 @@ describe("withReplacementFirstDelivery (embedded PostgreSQL)", () => {
       dag = await validateDagWithNodeFallback(steps);
     });
     expect(flag).toBe(true);
-    expect(dag).toEqual(validateDagNode(steps));
-    expect(await spawnCount()).toBe(before);
+    expect(dag).toEqual({ valid: true, errors: [], warnings: [] });
+    expect(await spawnCount()).toBe(before + 1);
     expect(isInsideDbTransaction()).toBe(false);
   }, 60_000);
 });

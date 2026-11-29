@@ -34,7 +34,9 @@ interface AdapterTierModels {
   frontier: string;
 }
 
-const ADAPTER_TIER_MODELS: Partial<Record<string, AdapterTierModels>> = {
+type KnownAdapterType = "devin_local" | "codex_local" | "claude_local" | "pi_local";
+
+const ADAPTER_TIER_MODELS: Record<KnownAdapterType, AdapterTierModels> & Partial<Record<string, AdapterTierModels>> = {
   devin_local: {
     economy: "swe-2-flash-medium",
     balanced: "swe-2-flash-high",
@@ -140,10 +142,10 @@ export function routeOversightOrValidationTask(input: OversightRouteInput): Mode
   if (isFreeRoutingCandidate) {
     return {
       adapterType: "devin_local",
-      selectedModel: "swe-2-flash-medium",
+      selectedModel: ADAPTER_TIER_MODELS.devin_local.economy,
       tier: "economy",
       downgradedForBudget: input.configuredAdapterType !== "devin_local" || input.budgetPressure === "critical",
-      reason: `Free devin_local economy routing for ${input.taskKind} work selected swe-2-flash-medium.`,
+      reason: `Free devin_local economy routing for ${input.taskKind} work selected ${ADAPTER_TIER_MODELS.devin_local.economy}.`,
     };
   }
 

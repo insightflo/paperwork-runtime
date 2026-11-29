@@ -132,7 +132,7 @@ control-origin issues and trimmed, case-insensitive `[Unblock]` or `[PLAN]` titl
 cannot become new unblock sources. Completed/cancelled native runs and failed runs
 superseded by a strictly newer non-cancelled run in the same company/mission cannot
 mint anchors; the latest failed run remains recoverable. Each source has at most
-five visible anchors, including done/cancelled history; at the cap, producers reuse
+three visible anchors, including done/cancelled history; at the cap, producers reuse
 an existing anchor. A reused terminal heartbeat anchor does not enqueue a wakeup.
 
 ### 6.4.0.1 Workflow child-step start ownership (0101)

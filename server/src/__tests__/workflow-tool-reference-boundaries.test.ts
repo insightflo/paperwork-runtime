@@ -125,9 +125,9 @@ describeDb("workflow tool reference write/runtime boundaries", () => {
     const invalid = [{ id: "bad", name: "Bad", agentId, dependencies: [], toolArgs: { file: "{$steps.bad.workProductPath}" } }];
     for (const save of [() => createWorkflowDefinition(db, { companyId, name: "bad", steps: invalid }),
       () => updateWorkflowDefinition(db, definition.id, { steps: invalid })]) {
-      await expect(save()).rejects.toMatchObject({ status: 422, details: { errors: [
-        { stepId: "bad", referencedStepId: "bad", reason: "not_ancestor" },
-      ] } });
+      await expect(save()).rejects.toThrow(
+        "Invalid workflow toolArgs references: step \"bad\" references \"bad\" (not_ancestor). Only known forward ancestor steps may be referenced.",
+      );
     }
     await expect(findOrCreateImmutableQualityWorkflowDefinition(db, { companyId, missionId: randomUUID(), steps: invalid }))
       .rejects.toMatchObject({ status: 422 });

@@ -1,19 +1,16 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHistoricalQaSourceDefectCard } from "../services/workflow/qa-source-defect-card-historical.js";
-import { resetWorkflowCoreFallbackWarningsForTests } from "../services/workflow/workflow-core-client.js";
 import { buildHistoricalQaSourceDefectCardWithNodeFallback } from "../services/workflow/workflow-core-client-s6b.js";
 
 /**
- * [목적] Stage 6B Node 브리지(workflow-core-client-s6b)의 양 팔 검증.
- *   - Node fallback 팔: WORKFLOW_CORE_RUST=0 / bin 미설정 → TS 구현 결과 그대로(무음).
- *   - 실 Rust bin 팔: PAPERCLIP_WORKFLOW_CORE_BIN=release bin → 동일 계약(canned bin 으로 팔 증명).
- *   - malformed/disabled bin → warn-once 후 TS fallback.
- *   카드 전체 패리티(정렬·UTF-16 slice·truthiness)는 workflow-core-rust-parity-s6b.test.ts 담당.
+ * Stage 6B workflow-core Rust SSOT wiring tests.
+ * TS fallback was removed; the Rust binary is authoritative and failures fail closed.
+ * Full input parity remains in workflow-core-rust-parity-s6b.test.ts.
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -23,7 +20,7 @@ let dir: string;
 let cannedBin: string;
 let wrongShapeBin: string;
 let garbageBin: string;
-let warn: MockInstance;
+let failingBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -46,24 +43,24 @@ const CANNED_CARD = JSON.stringify({
 });
 
 beforeAll(async () => {
-  execFileSync(process.env.CARGO || "cargo",
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
     ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
     { stdio: "inherit" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s6b-"));
   cannedBin = await writeBin("canned", `cat >/dev/null; echo '${CANNED_CARD}'`);
   wrongShapeBin = await writeBin("wrong-shape", 'cat >/dev/null; echo "{}"');
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
-}, 120_000);
+  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom' >&2; exit 1");
+}, 240_000);
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  vi.stubEnv("WORKFLOW_CORE_RUST", ""); // 게이트 열림(unset 과 동급)
-  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", ""); // 기본: bin 미설정
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetWorkflowCoreFallbackWarningsForTests();
+  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "");
 });
 
 afterEach(() => {
@@ -93,28 +90,29 @@ const base: CardInput = {
 
 const build = buildHistoricalQaSourceDefectCardWithNodeFallback;
 
-describe("buildHistoricalQaSourceDefectCardWithNodeFallback", () => {
-  it("Node arm (WORKFLOW_CORE_RUST=0) returns the TS card without spawning", async () => {
-    vi.stubEnv("WORKFLOW_CORE_RUST", "0");
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin); // 스폰되면 RUST-ARM-TITLE — Node 팔 증명
+describe("buildHistoricalQaSourceDefectCard Rust SSOT wiring", () => {
+  it("auto-resolves the workspace Rust binary when PAPERCLIP_WORKFLOW_CORE_BIN is unset", async () => {
     const card = await build(base);
     expect(card).toEqual(buildHistoricalQaSourceDefectCard(base));
-    expect(card.title).not.toBe("RUST-ARM-TITLE");
-    expect(warn).not.toHaveBeenCalled();
+    expect(card.priority).toBe("high");
+    expect(card.interactionType).toBe("single_select");
+    expect(card.sourceType).toBe("workflow_qa_rejection");
   });
 
-  it("bin unset also uses Node silently", async () => {
-    expect(await build(base)).toEqual(buildHistoricalQaSourceDefectCard(base));
-    expect(warn).not.toHaveBeenCalled();
+  it("ignores the legacy WORKFLOW_CORE_RUST gate and still invokes Rust", async () => {
+    vi.stubEnv("WORKFLOW_CORE_RUST", "0");
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
+    const card = await build(base);
+    expect(card.title).toBe("RUST-ARM-TITLE");
+    expect(card.requestKey).toBe("rust-arm-key");
   });
 
-  it("live Rust arm returns a card identical to the TS build", async () => {
+  it("explicit PAPERCLIP_WORKFLOW_CORE_BIN override works", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
     expect(await build(base)).toEqual(buildHistoricalQaSourceDefectCard(base));
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("live Rust arm matches TS across empty/promoted/null-field variants", async () => {
+  it("matches the public card builder across empty/promoted/null-field variants", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
     const variants: CardInput[] = [
       { ...base, findings: [], qaRefs: [], missionId: null, linkIssueId: null, promotedFindingIds: undefined },
@@ -123,45 +121,45 @@ describe("buildHistoricalQaSourceDefectCardWithNodeFallback", () => {
     for (const input of variants) {
       expect(await build(input)).toEqual(buildHistoricalQaSourceDefectCard(input));
     }
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("canned Rust response is returned verbatim (Rust 팔 실행 증명)", async () => {
+  it("canned Rust response is returned verbatim", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
     const card = await build(base);
     expect(card.title).toBe("RUST-ARM-TITLE");
     expect(card.requestKey).toBe("rust-arm-key");
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("unavailable helper falls back to the TS card and warns once", async () => {
+  it("fails closed on a missing binary path", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
-    const first = await build(base);
-    const second = await build(base);
-    expect(first).toEqual(buildHistoricalQaSourceDefectCard(base));
-    expect(second).toEqual(first);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("qa-defect-card-historical"));
+    await expect(build(base)).rejects.toThrow(/spawn_error/);
+    await expect(build(base)).rejects.toThrow(/spawn_error/);
   });
 
-  it("wrong-shape stdout falls back with a contract warning", async () => {
+  it("fails closed on a relative env path", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "relative/paperclip-workflow-core");
+    await expect(build(base)).rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
+  });
+
+  it("fails closed on wrong-shape stdout", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
-    expect(await build(base)).toEqual(buildHistoricalQaSourceDefectCard(base));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("qa_defect_card_bad_shape"));
+    await expect(build(base)).rejects.toThrow(/bad_shape/);
   });
 
-  it("non-JSON stdout falls back with a contract warning", async () => {
+  it("fails closed on non-JSON stdout", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
-    expect(await build(base)).toEqual(buildHistoricalQaSourceDefectCard(base));
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("workflow_core_bad_json"));
+    await expect(build(base)).rejects.toThrow(/bad_json/);
   });
 
-  it("semantic failure rejects identically on both arms (Rust exit 1 → TS 재판정)", async () => {
+  it("fails closed on non-zero exit", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
+    await expect(build(base)).rejects.toThrow(/boom/);
+  });
+
+  it("semantic failure rejects through the strict Rust path", async () => {
     const bad = { ...base, findings: "ab" } as unknown as CardInput;
-    await expect(build(bad)).rejects.toThrow(); // TS 팔 — bin 미설정
+    await expect(build(bad)).rejects.toThrow();
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
-    await expect(build(bad)).rejects.toThrow(); // Rust exit 1 → fallback → 동일 TS 에러
+    await expect(build(bad)).rejects.toThrow();
   });
 });
