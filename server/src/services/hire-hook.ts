@@ -29,7 +29,11 @@ export async function notifyHireApproved(
   const approvedAt = input.approvedAt ?? new Date();
 
   const row = await db
-    .select()
+    .select({
+      name: agents.name,
+      adapterType: agents.adapterType,
+      adapterConfig: agents.adapterConfig,
+    })
     .from(agents)
     .where(and(eq(agents.id, agentId), eq(agents.companyId, companyId)))
     .then((rows) => rows[0] ?? null);
