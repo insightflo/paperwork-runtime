@@ -24,6 +24,8 @@ export interface AutoResealDeps {
   sealFn?: typeof sealProducerWrite;
 }
 
+const AUTO_RESEAL_SEAL_BATCH_SIZE = 4;
+
 export function needsProducerReseal(
   existingMetadata: Record<string, unknown> | null | undefined,
   currentProducer: ActiveProducerIdentity,
@@ -95,9 +97,20 @@ export async function autoResealStaleProducerWorkProductsOnDone(
       );
       if (eligible.length === 0) return { resealed: 0, productIds: [] };
 
+      const sealedRows: Array<{
+        row: (typeof eligible)[number];
+        metadata: Record<string, unknown>;
+      }> = [];
+      for (let offset = 0; offset < eligible.length; offset += AUTO_RESEAL_SEAL_BATCH_SIZE) {
+        const batch = eligible.slice(offset, offset + AUTO_RESEAL_SEAL_BATCH_SIZE);
+        sealedRows.push(...await Promise.all(batch.map(async (row) => ({
+          row,
+          metadata: (await sealFn(row, producer)).metadata,
+        }))));
+      }
+
       const resealedIds: string[] = [];
-      for (const row of eligible) {
-        const { metadata } = await sealFn(row, producer);
+      for (const { row, metadata } of sealedRows) {
         await tx
           .update(issueWorkProducts)
           .set({
