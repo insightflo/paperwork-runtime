@@ -24,7 +24,7 @@ import {
 } from "@paperclipai/db";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
-import { configureHttpServerTransport } from "./http-transport.js";
+import { closeHttpServerForShutdown, configureHttpServerTransport } from "./http-transport.js";
 import { toPublicSocialAuthProviders, type PublicSocialAuthProvider } from "./auth/social-providers.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
@@ -120,9 +120,7 @@ function trackStartup<T>(context: ServerShutdownContext, promise: Promise<T>): P
 
 async function closeRemainingIngress(context: ServerShutdownContext): Promise<void> {
   const serverClose = context.server?.listening
-    ? new Promise<void>((resolveClose, rejectClose) => {
-      context.server!.close((error) => error ? rejectClose(error) : resolveClose());
-    })
+    ? closeHttpServerForShutdown(context.server)
     : Promise.resolve();
 
   if (context.liveEvents) {

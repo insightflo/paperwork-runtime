@@ -57,7 +57,7 @@ describe("perf storage service optimizations", () => {
         metadata: { createdByRuntime: false },
       },
       projectWorkspace: null,
-      teardownCommand: "node -e \"for(let i=0;i<200;i++)process.stdout.write('out'+i+';');for(let i=0;i<200;i++)process.stderr.write('err'+i+';');process.exit(1)\"",
+      teardownCommand: "node -e \"for(let i=0;i<200;i++)process.stdout.write('out'+i+';');for(let i=0;i<200;i++)process.stderr.write('err'+i+';');process.exitCode=1\"",
     });
 
     const warning = result.warnings.join("\n");

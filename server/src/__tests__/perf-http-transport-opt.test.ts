@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createServer } from "node:http";
+import { Agent, createServer, get } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
 import request from "supertest";
 import {
+  closeHttpServerForShutdown,
   configureHttpServerTransport,
   HTTP_SERVER_HEADERS_TIMEOUT_MS,
   HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS,
@@ -23,6 +24,47 @@ describe("configureHttpServerTransport", () => {
     expect(HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS).toBeGreaterThan(120_000);
     expect(HTTP_SERVER_HEADERS_TIMEOUT_MS).toBeGreaterThan(HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS);
     expect(server.requestTimeout).toBe(requestTimeoutBefore);
+  });
+
+  it("closes keep-alive sockets that become idle after shutdown starts", async () => {
+    let sawRequest!: () => void;
+    const requestStarted = new Promise<void>((resolve) => { sawRequest = resolve; });
+    const server = createServer((_req, res) => {
+      sawRequest();
+      setTimeout(() => res.end("ok"), 50);
+    });
+    server.keepAliveTimeout = HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS;
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const agent = new Agent({ keepAlive: true });
+
+    try {
+      const response = new Promise<void>((resolve, reject) => {
+        const req = get({ host: "127.0.0.1", port: address.port, path: "/", agent }, (res) => {
+          res.resume();
+          res.on("end", resolve);
+        });
+        req.on("error", reject);
+      });
+      await requestStarted;
+      const closing = closeHttpServerForShutdown(server);
+      await response;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          closing,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("timed out closing server")), 1_500);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+    } finally {
+      agent.destroy();
+      server.closeAllConnections();
+    }
   });
 });
 
