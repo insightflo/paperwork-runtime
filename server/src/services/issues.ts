@@ -505,7 +505,7 @@ const ACTIVE_RUN_STATUSES = ["queued", "running"];
 
 async function activeRunMapForIssues(
   dbOrTx: any,
-  issueRows: IssueWithLabels[],
+  issueRows: Array<Pick<IssueRow, "executionRunId">>,
 ): Promise<Map<string, IssueActiveRunRow>> {
   const map = new Map<string, IssueActiveRunRow>();
   const runIds = issueRows
@@ -1068,13 +1068,13 @@ export function issueService(db: Db) {
       const rows: IssueRow[] = view === "full"
         ? selectedRows
         : selectedRows.map((row) => ({ ...row, description: null }));
-      const withLabels = await withIssueLabels(db, rows);
-      const runMap = await activeRunMapForIssues(db, withLabels);
-      const withRunsBase = withActiveRuns(withLabels, runMap);
       // [approval-waiting marker] 목록 응답에 파생 필드 부착 — 배치 1회 판정.
-      const approvalWaitByIssueId = await operatorApprovalWaitService(db).markersForIssueIds(
-        withRunsBase.map((row) => row.id),
-      );
+      const [withLabels, runMap, approvalWaitByIssueId] = await Promise.all([
+        withIssueLabels(db, rows),
+        activeRunMapForIssues(db, rows),
+        operatorApprovalWaitService(db).markersForIssueIds(rows.map((row) => row.id)),
+      ]);
+      const withRunsBase = withActiveRuns(withLabels, runMap);
       const withRuns = withOperatorApprovalWait(withRunsBase, approvalWaitByIssueId);
       if (!contextUserId || withRuns.length === 0) {
         return withRuns;
