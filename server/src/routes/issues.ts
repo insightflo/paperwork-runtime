@@ -17,7 +17,7 @@ import {
   issueDocumentKeySchema,
   updateIssueWorkProductSchema,
   upsertIssueDocumentSchema,
-  updateIssueSchema,
+  updateIssueSchema, isUuidLike,
 } from "@paperclipai/shared";
 import type { StorageService } from "../storage/types.js";
 import { validate } from "../middleware/validate.js";
@@ -37,7 +37,7 @@ import {
   workProductService,
 } from "../services/index.js";
 import { logger } from "../middleware/logger.js";
-import { forbidden, HttpError, unauthorized } from "../errors.js";
+import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
 import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
@@ -323,11 +323,11 @@ export function issueRoutes(db: Db, storage: StorageService) {
   async function normalizeIssueIdentifier(rawId: string): Promise<string> {
     if (/^[A-Z]+-\d+$/i.test(rawId)) {
       const issue = await svc.getByIdentifier(rawId);
-      if (issue) {
-        return issue.id;
-      }
+      if (issue) return issue.id;
+      throw notFound("Issue not found");
     }
-    return rawId;
+    if (!isUuidLike(rawId)) throw badRequest("Invalid issue id");
+    return rawId.trim();
   }
 
   async function resolveIssueProjectAndGoal(issue: {
@@ -952,8 +952,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.status(201).json(product);
   });
 
-  router.patch("/work-products/:id", hermesOpsMutationGuard("issue.work-products.update"), validate(updateIssueWorkProductSchema), async (req, res) => {
-    const id = req.params.id as string;
+  router.patch("/work-products/:workProductId", hermesOpsMutationGuard("issue.work-products.update"), validate(updateIssueWorkProductSchema), async (req, res) => {
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
@@ -980,13 +980,13 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.json(product);
   });
 
-  router.post("/work-products/:id/open", async (req, res) => {
+  router.post("/work-products/:workProductId/open", async (req, res) => {
     if (req.actor.type !== "board") {
       res.status(403).json({ error: "Board authentication required" });
       return;
     }
 
-    const id = req.params.id as string;
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
@@ -1003,8 +1003,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     res.json({ ok: true, target });
   });
 
-  router.get("/work-products/:id/content", async (req, res, next) => {
-    const id = req.params.id as string;
+  router.get("/work-products/:workProductId/content", async (req, res, next) => {
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });
@@ -1043,8 +1043,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     stream.pipe(res);
   });
 
-  router.delete("/work-products/:id", hermesOpsMutationGuard("issue.work-products.delete"), async (req, res) => {
-    const id = req.params.id as string;
+  router.delete("/work-products/:workProductId", hermesOpsMutationGuard("issue.work-products.delete"), async (req, res) => {
+    const id = req.params.workProductId as string;
     const existing = await workProductsSvc.getById(id);
     if (!existing) {
       res.status(404).json({ error: "Work product not found" });

@@ -1,6 +1,20 @@
-function truncateSummaryText(value: unknown, maxLength = 500) {
+import { compactToolErrorOutput } from "./tool-error-compactor.js";
+
+const SUMMARY_TEXT_MAX_CHARS = 500;
+const SUMMARY_ERROR_COMPACTION_THRESHOLD_CHARS = 2_000;
+
+function truncateSummaryText(value: unknown, maxLength = SUMMARY_TEXT_MAX_CHARS) {
   if (typeof value !== "string") return null;
   return value.length > maxLength ? value.slice(0, maxLength) : value;
+}
+
+function compactOversizedSummaryError(value: unknown) {
+  if (typeof value !== "string" || value.length <= SUMMARY_ERROR_COMPACTION_THRESHOLD_CHARS) return value;
+  return compactToolErrorOutput(value, {
+    maxChars: SUMMARY_TEXT_MAX_CHARS,
+    maxStackFrames: 5,
+    stripNodeModulesFrames: true,
+  }).text;
 }
 
 function readNumericField(record: Record<string, unknown>, key: string) {
@@ -17,7 +31,8 @@ export function summarizeHeartbeatRunResultJson(
   const summary: Record<string, unknown> = {};
   const textFields = ["summary", "result", "message", "error"] as const;
   for (const key of textFields) {
-    const value = truncateSummaryText(resultJson[key]);
+    const text = key === "error" ? compactOversizedSummaryError(resultJson[key]) : resultJson[key];
+    const value = truncateSummaryText(text);
     if (value !== null) {
       summary[key] = value;
     }

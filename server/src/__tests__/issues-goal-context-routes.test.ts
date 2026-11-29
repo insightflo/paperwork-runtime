@@ -235,4 +235,13 @@ describe("issue goal context routes", () => {
       },
     ]);
   });
+
+  it("rejects malformed UUID issue ids before querying the database", async () => {
+    const res = await request(createApp())
+      .get("/api/issues/fc334c25--9d24-475e-aceb-6760ddde527c");
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Invalid issue id" });
+    expect(mockIssueService.getById).not.toHaveBeenCalled();
+  });
 });

@@ -1,5 +1,5 @@
 import type { Db } from "@paperclipai/db";
-import { activityLog, agentWakeupRequests } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
 import { and, count, eq, isNotNull, or } from "drizzle-orm";
 
 // [P5 honesty guard] 응답이 durable side-effect(wakeup/comment/supervision)를 "했다/깨웠다/남겼다"고
@@ -65,19 +65,28 @@ export async function applyRunHonestyCaveat(
   const claimed = detectClaimedAction(body);
   if (!claimed) return body;
 
-  const [wakeupRow] = await db
-    .select({ n: count() })
-    .from(agentWakeupRequests)
-    .where(
-      and(
-        eq(agentWakeupRequests.runId, run.id),
-        or(
-          isNotNull(agentWakeupRequests.missionId),
-          isNotNull(agentWakeupRequests.issueId),
-          isNotNull(agentWakeupRequests.workflowRunId),
+  const [runScope] = await db
+    .select({ companyId: heartbeatRuns.companyId, agentId: heartbeatRuns.agentId })
+    .from(heartbeatRuns)
+    .where(eq(heartbeatRuns.id, run.id))
+    .limit(1);
+  const [wakeupRow] = runScope
+    ? await db
+      .select({ n: count() })
+      .from(agentWakeupRequests)
+      .where(
+        and(
+          eq(agentWakeupRequests.runId, run.id),
+          eq(agentWakeupRequests.companyId, runScope.companyId),
+          eq(agentWakeupRequests.agentId, runScope.agentId),
+          or(
+            isNotNull(agentWakeupRequests.missionId),
+            isNotNull(agentWakeupRequests.issueId),
+            isNotNull(agentWakeupRequests.workflowRunId),
+          ),
         ),
-      ),
-    );
+      )
+    : [{ n: 0 }];
 
   const [commentActivityRow] = await db
     .select({ n: count() })

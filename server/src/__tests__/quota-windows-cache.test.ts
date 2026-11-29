@@ -16,7 +16,7 @@ vi.mock("../services/index.js", () => ({
   companyService: () => h.company, agentService: () => h.agent,
   heartbeatService: () => h.heartbeat, logActivity: h.logActivity,
 }));
-vi.mock("../services/quota-windows.js", () => ({ fetchAllQuotaWindows: h.fetchAllQuotaWindows }));
+vi.mock("../services/quota-windows.js", () => ({ fetchAllQuotaWindows: h.fetchAllQuotaWindows, createQuotaWindowsRefreshPendingResults: () => [] }));
 
 import { costRoutes } from "../routes/costs.js";
 import { errorHandler } from "../middleware/index.js";
@@ -254,13 +254,13 @@ describe("GET /companies/:companyId/costs/quota-windows", () => {
     expect(h.fetchAllQuotaWindows).toHaveBeenCalledTimes(2);
   });
 
-  it("caches per company and per router instance", async () => {
+  it("shares provider probes across companies and isolates them per router instance", async () => {
     const app = createApp();
     await Promise.all([request(app).get(url), request(app).get(url)]);
     h.company.getById.mockResolvedValue({ id: "company-2" });
     await request(app).get("/api/companies/company-2/costs/quota-windows");
     await request(createApp()).get(url); // fresh router → fresh cache
-    expect(h.fetchAllQuotaWindows).toHaveBeenCalledTimes(3);
+    expect(h.fetchAllQuotaWindows).toHaveBeenCalledTimes(2);
   });
 
   it("preserves the 404 for unknown companies without caching it or touching upstream", async () => {

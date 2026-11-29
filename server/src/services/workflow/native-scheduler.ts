@@ -13,10 +13,14 @@ import {
   refreshAgentFitProfiles,
 } from "../agent-fit-evaluator.js";
 import { logger as defaultLogger } from "../../middleware/logger.js";
+import { createSelfSchedulingLane } from "./automatic-lane.js";
 
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
 const DEFAULT_TOOL_STEP_QUEUE_INTERVAL_MS = 10_000;
 const DEFAULT_RESUME_DISPATCH_INTERVAL_MS = 30_000;
+const DEFAULT_TOOL_STEP_QUEUE_BATCH_SIZE = 5;
+const DEFAULT_RESUME_DISPATCH_BATCH_SIZE = 5;
+const AUTOMATIC_LANE_START_DELAY_MS = 1_000;
 const DEFAULT_FIT_PROFILE_INTERVAL_MS = AGENT_FIT_REFRESH_INTERVAL_MS;
 
 export type NativeWorkflowSchedulerMode = "shadow" | "active";
@@ -57,6 +61,8 @@ export interface CreateNativeWorkflowSchedulerOptions {
   mode: NativeWorkflowSchedulerMode;
   tickIntervalMs?: number;
   toolStepQueueIntervalMs?: number;
+  toolStepQueueBatchSize?: number;
+  resumeDispatchBatchSize?: number;
   listCandidates?: (
     db: Db,
     options?: ComputeDueScheduledWorkflowCandidatesOptions,
@@ -100,6 +106,10 @@ function serializeCandidate(candidate: ScheduledWorkflowCandidate): Record<strin
   };
 }
 
+function hasPositiveCount(result: object): boolean {
+  return Object.values(result).some((value) => typeof value === "number" && value > 0);
+}
+
 export function createNativeWorkflowScheduler(
   options: CreateNativeWorkflowSchedulerOptions,
 ): NativeWorkflowScheduler {
@@ -112,10 +122,12 @@ export function createNativeWorkflowScheduler(
   const resumeDispatchIntervalMs = options.resumeDispatchIntervalMs ?? DEFAULT_RESUME_DISPATCH_INTERVAL_MS;
   const refreshFitProfiles = options.refreshFitProfiles ?? refreshAgentFitProfiles;
   const readRunActivitySignature = options.readRunActivitySignature ?? defaultReadRunActivitySignature;
+  const toolStepQueueBatchSize = Math.max(1, Math.min(options.toolStepQueueBatchSize ?? DEFAULT_TOOL_STEP_QUEUE_BATCH_SIZE, 100));
+  const resumeDispatchBatchSize = Math.max(1, Math.min(options.resumeDispatchBatchSize ?? DEFAULT_RESUME_DISPATCH_BATCH_SIZE, 100));
   const log = options.logger ?? defaultLogger;
   let interval: ReturnType<typeof setInterval> | null = null;
-  let toolStepQueueInterval: ReturnType<typeof setInterval> | null = null;
-  let resumeDispatchInterval: ReturnType<typeof setInterval> | null = null;
+  let toolStepQueueLane: ReturnType<typeof createSelfSchedulingLane> | null = null;
+  let resumeDispatchLane: ReturnType<typeof createSelfSchedulingLane> | null = null;
   let resumeDispatchTickInFlight = false;
   let fitProfileInterval: ReturnType<typeof setInterval> | null = null;
   let fitProfileTickInFlight = false;
@@ -164,7 +176,7 @@ export function createNativeWorkflowScheduler(
 
     toolStepQueueTickInFlight = true;
     try {
-      const result = await dispatchQueuedToolSteps(options.db, { now });
+      const result = await dispatchQueuedToolSteps(options.db, { now, limit: toolStepQueueBatchSize });
       lastToolStepClaimedCount = result.claimedCount;
       lastToolStepExecutedCount = result.executedCount;
       lastToolStepFailedCount = result.failedCount;
@@ -195,7 +207,7 @@ export function createNativeWorkflowScheduler(
     }
     resumeDispatchTickInFlight = true;
     try {
-      const result = await dispatchResumeWork(options.db, { now });
+      const result = await dispatchResumeWork(options.db, { now, maxItems: resumeDispatchBatchSize });
       lastResumeClaimedCount = result.claimedCount;
       lastResumeCompletedCount = result.completedCount;
       lastResumeFailedCount = result.failedCount;
@@ -278,7 +290,7 @@ export function createNativeWorkflowScheduler(
     }
   }
 
-  async function runTick(now = new Date(), generation?: number): Promise<void> {
+  async function runTick(now = new Date(), generation?: number, includeAuxiliaryDispatches = true): Promise<void> {
     if (tickInFlight) {
       log.warn({ mode: options.mode }, "Native workflow scheduler tick skipped because previous tick is still running");
       return;
@@ -332,8 +344,14 @@ export function createNativeWorkflowScheduler(
           }
         }
 
-        toolStepQueueResult = await dispatchToolStepQueue(now);
-        const resumeResult = await dispatchResumeWorkTick(now);
+        let resumeResult: ResumeDispatchResult = {
+          claimedCount: 0, acceptedCount: 0, completedCount: 0,
+          blockedCount: 0, cancelledCount: 0, failedCount: 0, skippedCount: 0,
+        };
+        if (includeAuxiliaryDispatches) {
+          toolStepQueueResult = await dispatchToolStepQueue(now);
+          resumeResult = await dispatchResumeWorkTick(now);
+        }
 
         // [agent fit re-arm] 런 활동이 생겼는데 fit 스케줄이 꺼져 있으면 다시 켠다.
         //   (fit 틱 자신은 조용한 주기에 자기자신을 끈다 — 런이 스케줄을 켜고 끈다.)
@@ -356,12 +374,14 @@ export function createNativeWorkflowScheduler(
         lastClaimedCount = claimedCount;
         lastSkippedCount = skippedCount;
         lastErrorCount = errorCount;
-        lastToolStepClaimedCount = toolStepQueueResult.claimedCount;
-        lastToolStepExecutedCount = toolStepQueueResult.executedCount;
-        lastToolStepFailedCount = toolStepQueueResult.failedCount;
-        lastResumeClaimedCount = resumeResult.claimedCount;
-        lastResumeCompletedCount = resumeResult.completedCount;
-        lastResumeFailedCount = resumeResult.failedCount;
+        if (includeAuxiliaryDispatches) {
+          lastToolStepClaimedCount = toolStepQueueResult.claimedCount;
+          lastToolStepExecutedCount = toolStepQueueResult.executedCount;
+          lastToolStepFailedCount = toolStepQueueResult.failedCount;
+          lastResumeClaimedCount = resumeResult.claimedCount;
+          lastResumeCompletedCount = resumeResult.completedCount;
+          lastResumeFailedCount = resumeResult.failedCount;
+        }
         log.info({
           mode: options.mode,
           candidateCount: candidates.length,
@@ -408,7 +428,7 @@ export function createNativeWorkflowScheduler(
 
   function runAutomaticTick(generation: number): void {
     if (!isCurrentAutomaticGeneration(generation)) return;
-    void trackTask(runTick(new Date(), generation));
+    void trackTask(runTick(new Date(), generation, false));
   }
 
   return {
@@ -424,52 +444,36 @@ export function createNativeWorkflowScheduler(
       interval = setInterval(() => runAutomaticTick(generation), tickIntervalMs);
       interval.unref?.();
       if (options.mode === "active") {
-        toolStepQueueInterval = setInterval(() => {
-          if (!isCurrentAutomaticGeneration(generation)) return;
-          void trackTask(dispatchToolStepQueue().then((result) => {
-            if (
-              result.claimedCount === 0
-              && result.executedCount === 0
-              && result.failedCount === 0
-              && result.skippedCount === 0
-            ) return;
-            log.info({
-              mode: options.mode,
-              claimedCount: result.claimedCount,
-              executedCount: result.executedCount,
-              failedCount: result.failedCount,
-              skippedCount: result.skippedCount,
-            }, "Native workflow tool-step queue tick");
-          }));
-        }, toolStepQueueIntervalMs);
-        toolStepQueueInterval.unref?.();
+        toolStepQueueLane = createSelfSchedulingLane({
+          intervalMs: toolStepQueueIntervalMs,
+          initialDelayMs: AUTOMATIC_LANE_START_DELAY_MS,
+          isCurrent: () => isCurrentAutomaticGeneration(generation),
+          trackTask,
+          onError: (error) => log.error({
+            mode: options.mode,
+            err: error instanceof Error ? error.message : String(error),
+          }, "Native workflow tool-step queue lane failed"),
+          run: async () => {
+            const result = await dispatchToolStepQueue();
+            if (hasPositiveCount(result)) log.info({ mode: options.mode, ...result }, "Native workflow tool-step queue tick");
+          },
+        });
         // [Task6b-2] durable resume delivery tick — pending 요청/만료 실행 임대 → accept → sync.
-        //   tool 큐와 동일한 interval+in-flight guard 패턴, active 전용, 자체 로그 라인.
-        resumeDispatchInterval = setInterval(() => {
-          if (!isCurrentAutomaticGeneration(generation)) return;
-          void trackTask(dispatchResumeWorkTick().then((result) => {
-            if (
-              result.claimedCount === 0
-              && result.acceptedCount === 0
-              && result.completedCount === 0
-              && result.blockedCount === 0
-              && result.cancelledCount === 0
-              && result.failedCount === 0
-              && result.skippedCount === 0
-            ) return;
-            log.info({
-              mode: options.mode,
-              claimedCount: result.claimedCount,
-              acceptedCount: result.acceptedCount,
-              completedCount: result.completedCount,
-              blockedCount: result.blockedCount,
-              cancelledCount: result.cancelledCount,
-              failedCount: result.failedCount,
-              skippedCount: result.skippedCount,
-            }, "Native workflow resume dispatch tick");
-          }));
-        }, resumeDispatchIntervalMs);
-        resumeDispatchInterval.unref?.();
+        //   tool 큐와 동일한 self-scheduling+in-flight guard 패턴, active 전용, 자체 로그 라인.
+        resumeDispatchLane = createSelfSchedulingLane({
+          intervalMs: resumeDispatchIntervalMs,
+          initialDelayMs: AUTOMATIC_LANE_START_DELAY_MS,
+          isCurrent: () => isCurrentAutomaticGeneration(generation),
+          trackTask,
+          onError: (error) => log.error({
+            mode: options.mode,
+            err: error instanceof Error ? error.message : String(error),
+          }, "Native workflow resume dispatch lane failed"),
+          run: async () => {
+            const result = await dispatchResumeWorkTick();
+            if (hasPositiveCount(result)) log.info({ mode: options.mode, ...result }, "Native workflow resume dispatch tick");
+          },
+        });
         // [agent fit observation] 런 종료 후 수 분 내 자동 누계·제안 계산 (metadata 관찰 전용,
         //   실패해도 어떤 실행 경로에도 영향 없음). 활동 구동: 조용하면 자기중단.
         armFitProfileInterval(generation);
@@ -483,14 +487,10 @@ export function createNativeWorkflowScheduler(
         clearInterval(interval);
         interval = null;
       }
-      if (toolStepQueueInterval) {
-        clearInterval(toolStepQueueInterval);
-        toolStepQueueInterval = null;
-      }
-      if (resumeDispatchInterval) {
-        clearInterval(resumeDispatchInterval);
-        resumeDispatchInterval = null;
-      }
+      toolStepQueueLane?.stop();
+      toolStepQueueLane = null;
+      resumeDispatchLane?.stop();
+      resumeDispatchLane = null;
       disarmFitProfileInterval();
       log.info({ mode: options.mode }, "Native workflow scheduler stopped");
     },
@@ -502,7 +502,7 @@ export function createNativeWorkflowScheduler(
     tick,
     getState() {
       return {
-        running: interval !== null || toolStepQueueInterval !== null || resumeDispatchInterval !== null,
+        running: interval !== null || toolStepQueueLane?.isActive() === true || resumeDispatchLane?.isActive() === true,
         tickCount,
         lastTickAt,
         lastCandidateCount,

@@ -11,8 +11,16 @@ import { materializeProviderSkills, resolveProviderSkillsDir } from "./skills.js
 import { sanitizeInheritedPaperclipEnv } from "./paperclip-env.js";
 import { createChildProcessOutput } from "./child-process-output.js";
 import { startChildProcessAtBoundary } from "./child-process-start-boundary.js";
+import { listPaperclipSkillEntries, type PaperclipSkillEntry } from "./paperclip-skill-entries.js";
 
 export * from "./child-process-start-boundary.js";
+
+export type { PaperclipSkillEntry } from "./paperclip-skill-entries.js";
+export {
+  listPaperclipSkillEntries,
+  resolvePaperclipSkillsDir,
+  resetPaperclipSkillEntriesScanCacheForTests,
+} from "./paperclip-skill-entries.js";
 
 export {
   type BuildPaperclipEnvOptions,
@@ -60,18 +68,6 @@ export const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 export const STDOUT_KILL_BYTES = 64 * 1024 * 1024;
 export const MAX_EXCERPT_BYTES = 32 * 1024;
 const SENSITIVE_ENV_KEY = /(key|token|secret|password|passwd|authorization|cookie)/i;
-const PAPERCLIP_SKILL_ROOT_RELATIVE_CANDIDATES = [
-  "../../skills",
-  "../../../../../skills",
-];
-
-export interface PaperclipSkillEntry {
-  key: string;
-  runtimeName: string;
-  source: string;
-  required?: boolean;
-  requiredReason?: string | null;
-}
 
 export interface InstalledSkillTarget {
   targetPath: string | null;
@@ -325,49 +321,6 @@ export async function ensureAbsoluteDirectory(
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new Error(`Could not create working directory "${cwd}": ${reason}`);
-  }
-}
-
-export async function resolvePaperclipSkillsDir(
-  moduleDir: string,
-  additionalCandidates: string[] = [],
-): Promise<string | null> {
-  const candidates = [
-    ...PAPERCLIP_SKILL_ROOT_RELATIVE_CANDIDATES.map((relativePath) => path.resolve(moduleDir, relativePath)),
-    ...additionalCandidates.map((candidate) => path.resolve(candidate)),
-  ];
-  const seenRoots = new Set<string>();
-
-  for (const root of candidates) {
-    if (seenRoots.has(root)) continue;
-    seenRoots.add(root);
-    const isDirectory = await fs.stat(root).then((stats) => stats.isDirectory()).catch(() => false);
-    if (isDirectory) return root;
-  }
-
-  return null;
-}
-
-export async function listPaperclipSkillEntries(
-  moduleDir: string,
-  additionalCandidates: string[] = [],
-): Promise<PaperclipSkillEntry[]> {
-  const root = await resolvePaperclipSkillsDir(moduleDir, additionalCandidates);
-  if (!root) return [];
-
-  try {
-    const entries = await fs.readdir(root, { withFileTypes: true });
-    return entries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => ({
-        key: `paperclipai/paperclip/${entry.name}`,
-        runtimeName: entry.name,
-        source: path.join(root, entry.name),
-        required: true,
-        requiredReason: "Bundled Paperclip skills are always available for local adapters.",
-      }));
-  } catch {
-    return [];
   }
 }
 

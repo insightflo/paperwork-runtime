@@ -7,6 +7,52 @@ import { budgetService } from "./budgets.js";
 export function dashboardService(db: Db) {
   const budgets = budgetService(db);
   return {
+    sidebarAlertInputs: async (companyId: string) => {
+      const companyRowsPromise = db
+        .select({ budgetMonthlyCents: companies.budgetMonthlyCents })
+        .from(companies)
+        .where(eq(companies.id, companyId));
+
+      const agentErrorRowsPromise = db
+        .select({ count: sql<number>`count(*)` })
+        .from(agents)
+        .where(and(eq(agents.companyId, companyId), eq(agents.status, "error")));
+
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthSpendRowsPromise = db
+        .select({
+          monthSpend: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::int`,
+        })
+        .from(costEvents)
+        .where(
+          and(
+            eq(costEvents.companyId, companyId),
+            gte(costEvents.occurredAt, monthStart),
+          ),
+        );
+
+      const [companyRows, agentErrorRows, monthSpendRows] = await Promise.all([
+        companyRowsPromise,
+        agentErrorRowsPromise,
+        monthSpendRowsPromise,
+      ]);
+      const company = companyRows[0] ?? null;
+      if (!company) throw notFound("Company not found");
+
+      const monthSpendCents = Number(monthSpendRows[0]?.monthSpend ?? 0);
+      const utilization =
+        company.budgetMonthlyCents > 0
+          ? (monthSpendCents / company.budgetMonthlyCents) * 100
+          : 0;
+
+      return {
+        agentErrorCount: Number(agentErrorRows[0]?.count ?? 0),
+        monthBudgetCents: company.budgetMonthlyCents,
+        monthUtilizationPercent: Number(utilization.toFixed(2)),
+      };
+    },
+
     summary: async (companyId: string) => {
       const company = await db
         .select()

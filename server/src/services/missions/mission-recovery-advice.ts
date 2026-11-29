@@ -619,9 +619,25 @@ export async function getMissionRecoveryAdvice(
     .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
     .where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)));
 
+  // Latest step-run attempt per issue (current generation) — mirrors resolveWorkflowValidationContext.
+  const latestStepByIssue = new Map<string, typeof workflowStepRuns.$inferSelect>();
+  for (const row of workflowRows) {
+    const issueId = row.stepRun.issueId;
+    if (!issueId) continue;
+    const existing = latestStepByIssue.get(issueId);
+    if (!existing) {
+      latestStepByIssue.set(issueId, row.stepRun);
+      continue;
+    }
+    const existingTs = Math.max(existing.startedAt?.getTime() ?? 0, existing.completedAt?.getTime() ?? 0);
+    const candidateTs = Math.max(row.stepRun.startedAt?.getTime() ?? 0, row.stepRun.completedAt?.getTime() ?? 0);
+    if (candidateTs >= existingTs) latestStepByIssue.set(issueId, row.stepRun);
+  }
+  const currentWorkflowStepRunIds = [...new Set([...latestStepByIssue.values()].map((stepRun) => stepRun.id))];
+
   // Official workflow_api validation verdicts only, scoped to issue + same-issue heartbeat.
   // Current run+step binding is applied after resolving the latest step run per issue.
-  const verdictRows = issueIds.length > 0
+  const verdictRows = currentWorkflowStepRunIds.length > 0
     ? await db
       .select({
         issueId: workflowTransitionEvents.issueId,
@@ -639,6 +655,7 @@ export async function getMissionRecoveryAdvice(
       .where(and(
         eq(workflowTransitionEvents.companyId, companyId),
         inArray(workflowTransitionEvents.issueId, issueIds),
+        inArray(workflowTransitionEvents.workflowStepRunId, currentWorkflowStepRunIds),
         eq(workflowTransitionEvents.eventType, "workflow_validation_verdict"),
         eq(workflowTransitionEvents.reason, "workflow_api"),
         isNotNull(workflowTransitionEvents.heartbeatRunId),
@@ -647,27 +664,6 @@ export async function getMissionRecoveryAdvice(
       .orderBy(desc(workflowTransitionEvents.createdAt))
       .limit(100)
     : [];
-
-  // Latest step-run attempt per issue (current generation) — mirrors resolveWorkflowValidationContext.
-  const latestStepByIssue = new Map<string, typeof workflowStepRuns.$inferSelect>();
-  for (const row of workflowRows) {
-    const issueId = row.stepRun.issueId;
-    if (!issueId) continue;
-    const existing = latestStepByIssue.get(issueId);
-    if (!existing) {
-      latestStepByIssue.set(issueId, row.stepRun);
-      continue;
-    }
-    const existingTs = Math.max(
-      existing.startedAt?.getTime() ?? 0,
-      existing.completedAt?.getTime() ?? 0,
-    );
-    const candidateTs = Math.max(
-      row.stepRun.startedAt?.getTime() ?? 0,
-      row.stepRun.completedAt?.getTime() ?? 0,
-    );
-    if (candidateTs >= existingTs) latestStepByIssue.set(issueId, row.stepRun);
-  }
 
   // 캡처된 실행정의의 canonical step 을 run 별 1회 로드해 id 로 매핑한다. live stepsJson 재판단 없음
   // (DTO projection 일 뿐, graph normalization 아님). corrupt/미인증 snapshot 은 422 로 실패한다.

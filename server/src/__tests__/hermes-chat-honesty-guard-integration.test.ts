@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agents, companies, createDb, heartbeatRuns } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, agents, companies, createDb, heartbeatRuns } from "@paperclipai/db";
 
 import {
   getEmbeddedPostgresTestSupport,
@@ -113,6 +113,25 @@ describeEmbeddedPostgres("applyRunHonestyCaveat (activity_log exact proof)", () 
     );
     expect(body).toContain("[서버 검증]");
     expect(body).toContain("확인되지 않았습니다");
+  });
+
+  it("does NOT append caveat when THIS run has exact targeted wakeup proof", async () => {
+    const [proofRun] = await db
+      .insert(heartbeatRuns)
+      .values({ companyId, agentId })
+      .returning({ id: heartbeatRuns.id });
+    await db.insert(agentWakeupRequests).values({
+      companyId,
+      agentId,
+      issueId: randomUUID(),
+      source: "automation",
+      status: "completed",
+      runId: proofRun.id,
+    });
+
+    const text = "RES-1076 에이전트를 깨웠습니다.";
+    const body = await applyRunHonestyCaveat(db, { id: proofRun.id }, text);
+    expect(body).toBe(text);
   });
 
   it("does NOT append caveat when THIS run logged the claimed comment (activity_log.runId = run.id)", async () => {

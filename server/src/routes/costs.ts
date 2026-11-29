@@ -34,7 +34,7 @@ export function costRoutes(db: Db) {
   const budgets = budgetService(db, budgetHooks);
   const companies = companyService(db);
   const agents = agentService(db);
-  // Slow upstream quota poll (10s+) behind a 60s UI poll → per-company single-flight SWR cache.
+  // Slow upstream quota poll (10s+) behind dashboard polls → shared non-blocking single-flight SWR cache.
   const quotaWindows = createQuotaWindowsCache();
 
   router.post("/companies/:companyId/cost-events", validate(createCostEventSchema), async (req, res) => {

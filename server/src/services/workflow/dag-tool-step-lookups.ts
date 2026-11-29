@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ne } from "drizzle-orm";
+import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import type { Db, workflowDefinitions } from "@paperclipai/db";
 import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowStep } from "./dag-engine.js";
@@ -19,17 +19,19 @@ export async function findCachedToolStepRun(input: {
   const ttlSeconds = getCacheTtlSeconds(input.step);
   const cutoff = ttlSeconds ? new Date(input.now.getTime() - ttlSeconds * 1000) : null;
   const conditions = [
-    eq(workflowRuns.companyId, input.run.companyId),
-    eq(workflowRuns.workflowId, input.definition.id),
-    ne(workflowRuns.id, input.run.id),
     eq(workflowStepRuns.stepId, input.step.id),
     eq(workflowStepRuns.status, "completed"),
+    sql`${workflowStepRuns.workflowRunId} = any(array(
+      select ${workflowRuns.id} from ${workflowRuns}
+      where ${workflowRuns.companyId} = ${input.run.companyId}
+        and ${workflowRuns.workflowId} = ${input.definition.id}
+        and ${workflowRuns.id} <> ${input.run.id}
+    ))`,
     ...(cutoff ? [gte(workflowStepRuns.completedAt, cutoff)] : []),
   ];
   const rows = await input.db
     .select({ stepRun: workflowStepRuns })
     .from(workflowStepRuns)
-    .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
     .where(and(...conditions))
     .orderBy(desc(workflowStepRuns.completedAt))
     .limit(25);

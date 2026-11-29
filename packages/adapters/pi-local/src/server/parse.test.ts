@@ -234,6 +234,52 @@ describe("parsePiJsonl", () => {
     expect(parsed.usage.cachedInputTokens).toBe(25);
     expect(parsed.usage.costUsd).toBe(0.003);
   });
+
+  it("bounds oversized tool result text on both assignment paths without breaking usage/error extraction", () => {
+    const oversized = "x".repeat(20_000);
+    const line = (event: Record<string, unknown>) => JSON.stringify(event);
+    const stdout = [
+      line({ type: "tool_execution_start", toolCallId: "tool_1", toolName: "read", args: {} }),
+      line({ type: "tool_execution_end", toolCallId: "tool_1", toolName: "read", result: oversized, isError: false }),
+      line({
+        type: "turn_end",
+        message: {
+          role: "assistant",
+          content: "Done",
+          usage: { input: 100, output: 50, cacheRead: 20, cost: { total: 0.0026 } },
+        },
+        toolResults: [{ toolCallId: "tool_1", content: oversized, isError: false }],
+      }),
+      line({ type: "error", message: "provider unavailable" }),
+    ].join("\n");
+
+    const parsed = parsePiJsonl(stdout);
+    const stored = parsed.toolCalls[0]?.result ?? "";
+    expect(stored.startsWith("x".repeat(8192))).toBe(true);
+    expect(stored).toContain("[paperclip] truncated 11808 chars of tool result output");
+    expect(stored.length).toBeLessThan(oversized.length);
+    expect(parsed.usage.inputTokens).toBe(100);
+    expect(parsed.usage.outputTokens).toBe(50);
+    expect(parsed.usage.cachedInputTokens).toBe(20);
+    expect(parsed.usage.costUsd).toBeCloseTo(0.0026, 4);
+    expect(parsed.errors).toEqual(["provider unavailable"]);
+    expect(parsed.finalMessage).toBe("Done");
+  });
+
+  it("bounds oversized object tool results after serialization and keeps the error flag", () => {
+    const objectResult = { content: [{ type: "text", text: "y".repeat(20_000) }] };
+    const stdout = [
+      JSON.stringify({ type: "tool_execution_start", toolCallId: "tool_1", toolName: "bash", args: {} }),
+      JSON.stringify({ type: "tool_execution_end", toolCallId: "tool_1", toolName: "bash", result: objectResult, isError: true }),
+    ].join("\n");
+
+    const parsed = parsePiJsonl(stdout);
+    const stored = parsed.toolCalls[0]?.result ?? "";
+    expect(stored.length).toBeLessThan(JSON.stringify(objectResult).length);
+    expect(stored).toContain("[paperclip] truncated");
+    expect(stored.startsWith('{"content":[{"type":"text","text":"')).toBe(true);
+    expect(parsed.toolCalls[0]?.isError).toBe(true);
+  });
 });
 
 describe("isPiUnknownSessionError", () => {

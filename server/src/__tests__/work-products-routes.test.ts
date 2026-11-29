@@ -125,7 +125,7 @@ describe("work product routes", () => {
       companyId: "company-1",
       projectId: null,
     });
-    mockIssueService.getByIdentifier.mockResolvedValue(null);
+    mockIssueService.getByIdentifier.mockResolvedValue({ id: "issue-1" });
     mockWorkProductRouteGuard.mockResolvedValue(allowWorkProductRoute());
     mockWorkProductsService.createForIssue.mockResolvedValue({
       id: "work-product-2",
