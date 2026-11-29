@@ -14,14 +14,9 @@ import { isRunReopenGuardEnabled, isRunRecoveryServiceEnabled, RUN_REOPEN_RESUMA
 import { latestTerminalDecision, recoverTerminalRun } from "./run-recovery-authority.js";
 import { archiveWorkflowDefinitionWithGuard } from "./workflow-definition-delete-guard.js";
 import type {
-  WorkflowDefinition,
-  WorkflowRun,
-  WorkflowRunInput,
-  WorkflowRunSlot,
-  WorkflowStepRun,
-  WorkflowStepExecutionContract,
+  WorkflowDefinition, WorkflowRun, WorkflowRunInput, WorkflowRunSlot, WorkflowStepRun, WorkflowStepExecutionContract,
+  CreateWorkflowDefinitionInput, CreateWorkflowRunInput,
 } from "./types.js";
-import type { CreateWorkflowDefinitionInput, CreateWorkflowRunInput } from "./types.js";
 import { isDynamicOwnerPlanWorkflowDefinition, normalizeWorkflowStepsForExecution } from "./execution-steps.js";
 import type { WorkflowExecutionMode, WorkflowStep } from "./dag-engine.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
@@ -29,6 +24,7 @@ import { createWorkflowRunWithDefinition } from "./workflow-run-create.js";
 import { stepTimeoutSignalsFromStep } from "../heartbeat-stability.js";
 import { mapWorkflowDefinitionValidationError, validateWorkflowDefinitionSteps } from './definition-step-validation.js';
 import { validateWorkflowDefinitionStepsWithNodeFallback } from './workflow-core-client-s8c.js';
+import { applyComplexityAutoSplitExpansion } from "../missions/complexity-auto-split.js";
 import { resolveWorkflowRunListPage, type WorkflowRunListFilters } from "./workflow-run-list-pagination.js";
 
 /** [S8/F4] strict Rust SSOT 전환 후에도 tx 내 스폰 창은 최소화한다 — semantic validator 오류는 저장 경계의 4xx 계약으로 번역한다. */
@@ -169,10 +165,11 @@ export async function createWorkflowDefinition(
   db: Db,
   input: CreateWorkflowDefinitionInput,
 ): Promise<WorkflowDefinition> {
-  await validateWorkflowDefinitionStepsForDb(db, input.steps);
+  const steps = applyComplexityAutoSplitExpansion({ units: input.steps as unknown as Record<string, unknown>[], steps: input.steps, copiedStepIds: input.copiedStepIds }).steps;
+  await validateWorkflowDefinitionStepsForDb(db, steps);
   const id = crypto.randomUUID();
   const now = new Date();
-  const executionMode = input.executionMode ?? inferWorkflowExecutionMode(input.name, input.steps);
+  const executionMode = input.executionMode ?? inferWorkflowExecutionMode(input.name, steps);
 
   await db.insert(workflowDefinitions).values({
     id,
@@ -180,7 +177,7 @@ export async function createWorkflowDefinition(
     name: input.name,
     description: input.description ?? null,
     status: input.status ?? "active",
-    stepsJson: input.steps,
+    stepsJson: steps,
     schedule: input.schedule ?? null,
     timezone: input.timezone ?? null,
     deadlineTime: input.deadlineTime ?? null,
@@ -247,8 +244,9 @@ export async function updateWorkflowDefinition(
   id: string,
   updates: Partial<Omit<WorkflowDefinition, "id" | "createdAt" | "updatedAt">>,
 ): Promise<WorkflowDefinition | null> {
-  await validateWorkflowDefinitionStepsForDb(db, updates.steps);
-  const { steps, ...rest } = updates;
+  const steps = updates.steps ? applyComplexityAutoSplitExpansion({ units: updates.steps as unknown as Record<string, unknown>[], steps: updates.steps }).steps : undefined;
+  await validateWorkflowDefinitionStepsForDb(db, steps);
+  const { steps: _rawSteps, ...rest } = updates;
   const patch: Partial<typeof workflowDefinitions.$inferInsert> = { updatedAt: new Date() };
   for (const [key, value] of Object.entries(rest) as [keyof typeof rest, unknown][]) {
     if (value !== undefined) {
