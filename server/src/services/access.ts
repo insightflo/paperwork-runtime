@@ -13,6 +13,7 @@ import type { PermissionKey, PrincipalType } from "@paperclipai/shared";
 import { conflict } from "../errors.js";
 
 type MembershipRow = typeof companyMemberships.$inferSelect;
+const ACCESS_INSERT_BATCH_SIZE = 500;
 type GrantInput = {
   permissionKey: PermissionKey;
   scope?: Record<string, unknown> | null;
@@ -451,15 +452,14 @@ export function accessService(db: Db) {
         await tx.delete(companyMemberships).where(inArray(companyMemberships.id, toDelete));
       }
 
-      for (const companyId of target) {
-        if (existingByCompany.has(companyId)) continue;
-        await tx.insert(companyMemberships).values({
-          companyId,
-          principalType: "user",
-          principalId: userId,
-          status: "active",
-          membershipRole: "member",
-        });
+      const toInsert = Array.from(target)
+        .filter((companyId) => !existingByCompany.has(companyId))
+        .map((companyId) => ({
+          companyId, principalType: "user", principalId: userId,
+          status: "active", membershipRole: "member",
+        }));
+      for (let index = 0; index < toInsert.length; index += ACCESS_INSERT_BATCH_SIZE) {
+        await tx.insert(companyMemberships).values(toInsert.slice(index, index + ACCESS_INSERT_BATCH_SIZE));
       }
     });
 
@@ -703,7 +703,7 @@ export function accessService(db: Db) {
     groupId: string,
     input: { addUserIds?: string[]; removeUserIds?: string[] },
   ) {
-    const add = input.addUserIds ?? [];
+    const add = Array.from(new Set(input.addUserIds ?? []));
     const remove = input.removeUserIds ?? [];
     await db.transaction(async (tx) => {
       if (remove.length > 0) {
@@ -717,10 +717,11 @@ export function accessService(db: Db) {
             ),
           );
       }
-      for (const userId of add) {
+      const rows = add.map((userId) => ({ companyId, groupId, userId, status: "active" }));
+      for (let index = 0; index < rows.length; index += ACCESS_INSERT_BATCH_SIZE) {
         await tx
           .insert(permissionGroupMembers)
-          .values({ companyId, groupId, userId, status: "active" })
+          .values(rows.slice(index, index + ACCESS_INSERT_BATCH_SIZE))
           .onConflictDoNothing();
       }
     });

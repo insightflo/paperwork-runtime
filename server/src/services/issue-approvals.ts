@@ -12,7 +12,7 @@ interface LinkActor {
 export function issueApprovalService(db: Db) {
   async function getIssue(issueId: string) {
     return db
-      .select()
+      .select({ id: issues.id, companyId: issues.companyId })
       .from(issues)
       .where(eq(issues.id, issueId))
       .then((rows) => rows[0] ?? null);
@@ -20,17 +20,15 @@ export function issueApprovalService(db: Db) {
 
   async function getApproval(approvalId: string) {
     return db
-      .select()
+      .select({ id: approvals.id, companyId: approvals.companyId })
       .from(approvals)
       .where(eq(approvals.id, approvalId))
       .then((rows) => rows[0] ?? null);
   }
 
   async function assertIssueAndApprovalSameCompany(issueId: string, approvalId: string) {
-    const issue = await getIssue(issueId);
+    const [issue, approval] = await Promise.all([getIssue(issueId), getApproval(approvalId)]);
     if (!issue) throw notFound("Issue not found");
-
-    const approval = await getApproval(approvalId);
     if (!approval) throw notFound("Approval not found");
 
     if (issue.companyId !== approval.companyId) {
@@ -135,17 +133,18 @@ export function issueApprovalService(db: Db) {
     linkManyForApproval: async (approvalId: string, issueIds: string[], actor?: LinkActor) => {
       if (issueIds.length === 0) return;
 
-      const approval = await getApproval(approvalId);
-      if (!approval) throw notFound("Approval not found");
-
       const uniqueIssueIds = Array.from(new Set(issueIds));
-      const rows = await db
-        .select({
-          id: issues.id,
-          companyId: issues.companyId,
-        })
-        .from(issues)
-        .where(inArray(issues.id, uniqueIssueIds));
+      const [approval, rows] = await Promise.all([
+        getApproval(approvalId),
+        db
+          .select({
+            id: issues.id,
+            companyId: issues.companyId,
+          })
+          .from(issues)
+          .where(inArray(issues.id, uniqueIssueIds)),
+      ]);
+      if (!approval) throw notFound("Approval not found");
 
       if (rows.length !== uniqueIssueIds.length) {
         throw notFound("One or more issues not found");
