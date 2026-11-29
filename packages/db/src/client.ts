@@ -6,14 +6,13 @@ import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import * as schema from "./schema/index.js";
 import { registerDbConnectionUrl } from "./connection-url-registry.js";
+import { createPostgresPoolOptions } from "./postgres-pool-options.js";
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL("./migrations", import.meta.url));
 const DRIZZLE_MIGRATIONS_TABLE = "__drizzle_migrations";
 const MIGRATIONS_JOURNAL_JSON = fileURLToPath(new URL("./migrations/meta/_journal.json", import.meta.url));
 
-function createUtilitySql(url: string) {
-  return postgres(url, { max: 1, onnotice: () => {} });
-}
+function createUtilitySql(url: string) { return postgres(url, { max: 1, onnotice: () => {} }); }
 
 function isSafeIdentifier(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
@@ -47,7 +46,7 @@ export type MigrationState =
     };
 
 export function createDb(url: string) {
-  return registerDbConnectionUrl(drizzlePg(postgres(url), { schema }), url);
+  return registerDbConnectionUrl(drizzlePg(postgres(url, createPostgresPoolOptions(url)), { schema }), url);
 }
 
 export async function getPostgresDataDirectory(url: string): Promise<string | null> {
