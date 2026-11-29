@@ -52,8 +52,12 @@ export class ProviderAuthClientError extends Error {
 }
 const invalid = () => new ProviderAuthClientError("invalid_json");
 
+function providerAuthBinEnvOverride(): string | undefined {
+  return process.env.PAPERCLIP_PROVIDER_AUTH_CORE_BIN ?? process.env.PAPERCLIP_PROVIDER_AUTH_BIN;
+}
+
 export function resolveProviderAuthBin(
-  configured = process.env.PAPERCLIP_PROVIDER_AUTH_CORE_BIN,
+  configured = providerAuthBinEnvOverride(),
   defaultBin = DEFAULT_PROVIDER_AUTH_BIN,
 ): string | null {
   if (configured !== undefined) {
@@ -83,8 +87,7 @@ function selectEngine(opts?: RunOpts): PaperworkEngineClient | null {
   if (
     opts?.engineClient === null
     || opts?.binPath !== undefined
-    || process.env.PAPERCLIP_PROVIDER_AUTH_BIN !== undefined
-    || process.env.PAPERCLIP_PROVIDER_AUTH_CORE_BIN !== undefined
+    || providerAuthBinEnvOverride() !== undefined
   ) {
     return null;
   }

@@ -35,10 +35,8 @@ function runScheduleCoreStrict<T>(
   }
   if (result.status !== 0) {
     const stderr = String(result.stderr ?? "").trim();
-    const exitReason = result.status === null && result.signal
-      ? `signal_${result.signal}`
-      : `exit_${result.status ?? "signal"}`;
-    throw new Error(stderr || `[schedule-core] ${exitReason} (${subcommand})`);
+    const exitStatus = result.status ?? result.signal ?? "signal";
+    throw new Error(`[schedule-core] exit_${exitStatus} (${subcommand})${stderr ? `: ${stderr.slice(-512)}` : ""}`);
   }
   let parsed: unknown;
   try {
