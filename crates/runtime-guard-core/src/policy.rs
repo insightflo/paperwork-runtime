@@ -31,7 +31,7 @@ pub(crate) fn find_runtime_broad_scan_command(input: &ScanInput) -> Option<&'sta
         .unzip();
     if rows.is_empty() { return None; }
     let set = RegexSet::new(&patterns).expect("static pattern");
-    let Some(pos) = set.matches(&input.command).iter().min() else { return None };
+    let pos = set.matches(&input.command).iter().min()?;
     let entry = PATTERNS.lines().nth(rows[pos]).unwrap_or("");
     let (label, _) = entry.split_once('\t').unwrap_or(("", entry));
     evaluate_candidate(label, input, &tokens)

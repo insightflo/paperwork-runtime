@@ -58,7 +58,7 @@ mod js {
     /// regexes use Unicode simple folding = native `(?i)` and must NOT go
     /// through this — there 'ſ' really does match 's'.)
     pub fn js_canon(s: &str) -> Cow<'_, str> {
-        if !s.contains(|c| matches!(c, '\u{17f}' | '\u{37e}' | '\u{212a}')) {
+        if !s.contains(['\u{17f}', '\u{37e}', '\u{212a}']) {
             return Cow::Borrowed(s);
         }
         Cow::Owned(s.chars()
