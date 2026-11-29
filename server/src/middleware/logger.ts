@@ -5,6 +5,12 @@ import { pinoHttp } from "pino-http";
 import { readConfigFile } from "../config-file.js";
 import { resolveDefaultLogsDir, resolveHomeAwarePath } from "../home-paths.js";
 import { httpLogIgnore } from "./http-log-fields.js";
+import {
+  omitResponseAccessLogField,
+  resolveHttpAccessLogLevel,
+  serializeAccessLogRequest,
+  serializeAccessLogResponse,
+} from "./http-log-output.js";
 
 function resolveServerLogDir(): string {
   const envOverride = process.env.PAPERCLIP_LOG_DIR?.trim();
@@ -46,10 +52,26 @@ export const logger = pino({
 
 export const httpLogger = pinoHttp({
   logger,
-  customLogLevel(_req, res, err) {
-    if (err || res.statusCode >= 500) return "error";
-    if (res.statusCode >= 400) return "warn";
-    return "info";
+  quietReqLogger: true,
+  quietResLogger: true,
+  wrapSerializers: false,
+  serializers: {
+    req: serializeAccessLogRequest,
+    res: serializeAccessLogResponse,
+  },
+  customLogLevel(req, res, err) {
+    return resolveHttpAccessLogLevel({
+      method: req.method,
+      url: req.url,
+      statusCode: res.statusCode,
+      hasError: Boolean(err),
+    });
+  },
+  customSuccessObject(_req, _res, value) {
+    return omitResponseAccessLogField(value);
+  },
+  customErrorObject(_req, _res, _err, value) {
+    return omitResponseAccessLogField(value);
   },
   customSuccessMessage(req, res) {
     return `${req.method} ${req.url} ${res.statusCode}`;
