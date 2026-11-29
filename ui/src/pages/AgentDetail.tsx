@@ -190,11 +190,11 @@ export function AgentDetail() {
     staleTime: 5_000,
   });
 
-  const assignedIssues = (allIssues ?? [])
+  const assignedIssues = useMemo(() => (allIssues ?? [])
     .filter((i) => i.assigneeAgentId === agent?.id)
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-  const reportsToAgent = (allAgents ?? []).find((a) => a.id === agent?.reportsTo);
-  const directReports = (allAgents ?? []).filter((a) => a.reportsTo === agent?.id && a.status !== "terminated");
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()), [allIssues, agent?.id]);
+  const reportsToAgent = useMemo(() => (allAgents ?? []).find((a) => a.id === agent?.reportsTo), [allAgents, agent?.reportsTo]);
+  const directReports = useMemo(() => (allAgents ?? []).filter((a) => a.reportsTo === agent?.id && a.status !== "terminated"), [allAgents, agent?.id]);
   const agentBudgetSummary = useMemo(() => {
     const matched = budgetOverview?.policies.find(
       (policy) => policy.scopeType === "agent" && policy.scopeId === (agent?.id ?? routeAgentRef),
@@ -230,6 +230,9 @@ export function AgentDetail() {
     () => (mobileLiveRuns ?? []).find((r) => r.status === "running" || r.status === "queued") ?? null,
     [mobileLiveRuns],
   );
+  // Visible (non-subscription) cost of the loaded run page; dashboard-only queries render "—" until loaded.
+  const runsCost = useMemo(() => (runPage?.items ?? []).reduce((sum, run) => sum + runMetrics(run).cost, 0), [runPage?.items]);
+  const liveRunCount = useMemo(() => (mobileLiveRuns ?? []).filter((r) => r.status === "running" || r.status === "queued").length, [mobileLiveRuns]);
 
   useEffect(() => {
     if (!agent) return;
@@ -390,9 +393,6 @@ export function AgentDetail() {
   const agentWriteRequiredTitle = "Member, admin, or owner role required to modify agents";
   const showConfigActionBar = canWrite && (activeView === "configuration" || activeView === "instructions") && (configDirty || configSaving);
   const metricLabel = "text-[10px] uppercase tracking-[0.08em]";
-  // Visible (non-subscription) cost of the loaded run page; dashboard-only queries render "—" until loaded.
-  const runsCost = (runPage?.items ?? []).reduce((sum, run) => sum + runMetrics(run).cost, 0);
-  const liveRunCount = (mobileLiveRuns ?? []).filter((r) => r.status === "running" || r.status === "queued").length;
   const budget = agentBudgetSummary;
 
   return (
