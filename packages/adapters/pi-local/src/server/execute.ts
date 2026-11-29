@@ -179,6 +179,16 @@ const sleepForMs = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
+export const DEFAULT_PI_MAX_TURNS = 40;
+
+export function resolvePiMaxTurns(config: Record<string, unknown>): number {
+  const raw = config.maxTurns ?? config.maxTurnsPerRun;
+  if (raw === undefined || raw === null) return DEFAULT_PI_MAX_TURNS;
+  const parsed = asNumber(raw, Number.NaN);
+  if (!Number.isFinite(parsed)) return DEFAULT_PI_MAX_TURNS;
+  return Math.max(0, Math.floor(parsed));
+}
+
 async function ensureSessionsDir(sessionsDir: string): Promise<string> {
   await fs.mkdir(sessionsDir, { recursive: true });
   return sessionsDir;
@@ -340,6 +350,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const timeoutSec = asNumber(config.timeoutSec, 0);
   const graceSec = asNumber(config.graceSec, 20);
+  const maxTurns = resolvePiMaxTurns(config);
   const extraArgs = (() => {
     const fromExtraArgs = asStringArray(config.extraArgs);
     if (fromExtraArgs.length > 0) return fromExtraArgs;
@@ -491,7 +502,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       resumeSessionId: canResumeSession ? sessionFile : null,
       model,
       effort: thinking,
-      maxTurns: 0,
+      maxTurns,
       extraArgs,
       config,
       provider,
@@ -517,6 +528,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     // Buffer stdout by lines to handle partial JSON chunks
     let stdoutBuffer = "";
+    let turnStartCount = 0;
+    let turnBudgetExceeded = false;
     // pi --mode rpc exits on stdin EOF: if stdin closes right after the prompt
     // is written, pi accepts the prompt, records the user message, and exits 0
     // before any model call (4s no-op "succeeded" runs). Hold stdin open until
@@ -575,6 +588,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           break;
       }
     };
+    const enforceTurnBudget = (line: string): void => {
+      if (maxTurns <= 0 || turnBudgetExceeded || !line.includes('"turn_start"')) return;
+      let event: { type?: unknown };
+      try {
+        event = JSON.parse(line) as typeof event;
+      } catch {
+        return;
+      }
+      if (event.type !== "turn_start") return;
+      turnStartCount += 1;
+      if (turnStartCount <= maxTurns) return;
+      turnBudgetExceeded = true;
+      writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
+    };
     const bufferedOnLog = async (stream: "stdout" | "stderr", chunk: string) => {
       if (stream === "stderr") {
         // Pass stderr through immediately (not JSONL)
@@ -601,6 +628,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           }
           releaseOnPromptRejection(line);
           releaseStdinOnSettledEvent(line);
+          enforceTurnBudget(line);
           await onLog(stream, line + "\n");
         }
       }
@@ -658,6 +686,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const parseStart = process.hrtime.bigint();
     const parsed = parsePiJsonl(proc.stdout);
     if (promptRejection) parsed.errors.push(promptRejection);
+    if (turnBudgetExceeded) {
+      parsed.errors.push(`Pi reached the Paperclip turn budget of ${maxTurns} turns and was aborted`);
+    }
     timing.parseMs = hrElapsedMs(parseStart);
     
     return {

@@ -18,6 +18,7 @@ const DEFAULT_MAX_DEPTH = 6;
 const DEFAULT_SUFFIX = "...[truncated]";
 const MAX_DEPTH_MARKER = "[max-depth]";
 const CIRCULAR_MARKER = "[circular]";
+const UNSUPPORTED_OBJECT_MARKER = "[unsupported-object]";
 
 type ResolvedTruncateToolArgsOptions = {
   maxStringChars: number;
@@ -73,9 +74,19 @@ function cloneValue(
   state: TruncationState,
   activeObjects: WeakSet<object>,
 ): unknown {
+  if (typeof value === "bigint" || typeof value === "function" || typeof value === "symbol") {
+    state.truncatedFields += 1;
+    return `[unsupported-${typeof value}]`;
+  }
   if (typeof value === "string") return cloneString(value, options, state);
   if (Array.isArray(value)) return cloneArray(value, depth, options, state, activeObjects);
   if (isPlainObject(value)) return clonePlainObject(value, depth, options, state, activeObjects);
+  if (typeof value === "object" && value !== null) {
+    // Date/Map/Set/클래스 인스턴스는 입력과 가변 참조를 공유하거나 JSON.stringify 시
+    // 식별성을 잃으므로, 정제 결과에는 마커만 남긴다.
+    state.truncatedFields += 1;
+    return UNSUPPORTED_OBJECT_MARKER;
+  }
   return value;
 }
 

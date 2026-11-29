@@ -1,6 +1,9 @@
 import type { Db } from "@paperclipai/db";
 import { toolService } from "./tools/registry.js";
 import { listDefaultWorkflowPluginAgentTools } from "./workflow/plugin-agent-tools.js";
+import { compactPromptFooter } from "./prompt-footer-compactor.js";
+import { compactToolSchemas } from "./tool-schema-compactor.js";
+import { truncateToolOutput } from "./tool-output-truncator.js";
 
 type WorkflowStepToolContext = {
   workflowRunId: string;
@@ -26,6 +29,39 @@ type ResolvedWorkflowToolDefinition = {
   enabled: boolean;
   instructions: string | null;
 };
+
+const MAX_TOOL_DESCRIPTION_CHARS = 320;
+const MAX_TOOL_INSTRUCTION_CHARS = 3000;
+
+export function compactWorkflowToolDescription(description: string): string {
+  if (description.length <= MAX_TOOL_DESCRIPTION_CHARS) return description;
+  return compactToolSchemas(
+    [{ name: "workflow-tool", description }],
+    { maxDescriptionChars: MAX_TOOL_DESCRIPTION_CHARS },
+  ).tools[0]?.description ?? description;
+}
+
+export function compactWorkflowToolInstructions(instructions: string | null): string | null {
+  if (!instructions || instructions.length <= MAX_TOOL_INSTRUCTION_CHARS) return instructions;
+  const deduplicated = compactPromptFooter(instructions).text;
+  if (deduplicated.length <= MAX_TOOL_INSTRUCTION_CHARS) return deduplicated;
+  return truncateToolOutput(deduplicated, {
+    maxChars: MAX_TOOL_INSTRUCTION_CHARS,
+    headRatio: 0.65,
+  }).text;
+}
+
+export function compactWorkflowToolDefinition(
+  definition: ResolvedWorkflowToolDefinition,
+): WorkflowStepToolContext["tools"][number] {
+  return {
+    name: definition.name,
+    description: compactWorkflowToolDescription(definition.description),
+    inputSchema: definition.inputSchema,
+    adapterType: definition.adapterType,
+    instructions: compactWorkflowToolInstructions(definition.instructions),
+  };
+}
 
 /**
  * toolDefinitions.adapterConfig.instructions를 안전하게 string으로 꺼낸다.
@@ -108,12 +144,6 @@ export async function resolveWorkflowStepToolContext(input: {
     tools: contract.toolNames
       .map((toolName) => definitionByName.get(toolName))
       .filter((definition): definition is NonNullable<typeof definition> => Boolean(definition))
-      .map((definition) => ({
-        name: definition.name,
-        description: definition.description,
-        inputSchema: definition.inputSchema,
-        adapterType: definition.adapterType,
-        instructions: definition.instructions,
-      })),
+      .map((definition) => compactWorkflowToolDefinition(definition)),
   };
 }

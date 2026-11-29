@@ -17,26 +17,28 @@ function normalizeSegmentText(text: string): string {
   return text.replace(/\r\n/g, "\n");
 }
 
-function hashNormalizedPrefix(normalizedPrefix: string): string {
-  return createHash("sha256").update(normalizedPrefix, "utf8").digest("hex").slice(0, 24);
-}
-
 export function computeRollingPrefixHashes(
   segments: readonly PrefixSegment[],
 ): PrefixHashEntry[] {
   const entries: PrefixHashEntry[] = [];
-  let normalizedPrefix = "";
+  const rolling = createHash("sha256");
+  let cumulativeChars = 0;
 
   for (const segment of segments) {
     const normalizedText = normalizeSegmentText(segment.text);
-    normalizedPrefix = entries.length === 0
-      ? normalizedText
-      : `${normalizedPrefix}${PREFIX_SEPARATOR}${normalizedText}`;
+    // 길이 프리픽스 프레이밍으로 세그먼트 경계를 비모호하게 만든다.
+    const framedText = `${normalizedText.length}:${normalizedText}`;
+    if (entries.length > 0) {
+      rolling.update(PREFIX_SEPARATOR, "utf8");
+      cumulativeChars += PREFIX_SEPARATOR.length;
+    }
+    rolling.update(framedText, "utf8");
+    cumulativeChars += framedText.length;
 
     entries.push({
       id: segment.id,
-      cumulativeChars: normalizedPrefix.length,
-      prefixHash: hashNormalizedPrefix(normalizedPrefix),
+      cumulativeChars,
+      prefixHash: rolling.copy().digest("hex").slice(0, 24),
     });
   }
 

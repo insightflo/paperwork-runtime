@@ -43,11 +43,13 @@ describe("stripPromptNoise", () => {
 
     const result = stripPromptNoise(raw);
 
-    expect(result.cleaned).toBe("abcde");
+    expect(result.cleaned).toBe("ab\u200Cc\u200Dde");
     expect(result.ansiCodesRemoved).toBe(0);
     expect(result.htmlCommentsRemoved).toBe(0);
-    expect(result.zeroWidthCharsRemoved).toBe(4);
-    expect(result.savedChars).toBe(4);
+    expect(result.zeroWidthCharsRemoved).toBe(2);
+    expect(result.savedChars).toBe(2);
+
+    expect(stripPromptNoise(raw, { stripJoiners: true }).cleaned).toBe("abcde");
   });
 
   it("allows each stripping pass to be disabled independently", () => {
@@ -78,11 +80,11 @@ describe("stripPromptNoise", () => {
     const result = stripPromptNoise(raw);
 
     expect(result).toEqual({
-      cleaned: "AZ",
+      cleaned: "A\u200CZ",
       ansiCodesRemoved: 2,
       htmlCommentsRemoved: 1,
-      zeroWidthCharsRemoved: 3,
-      savedChars: 24,
+      zeroWidthCharsRemoved: 2,
+      savedChars: 23,
     });
   });
 });

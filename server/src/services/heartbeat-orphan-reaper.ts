@@ -29,10 +29,9 @@ import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { SHUTDOWN_INTERRUPTED_ERROR_CODE } from "./shutdown-flush.js";
 import { shouldRetryProcessLostRun, sweepOrphanedLocks } from "./heartbeat-orphan-lock-sweeper.js";
 import { discoverActiveRunsForReaper } from "./heartbeat-orphan-reaper-cutover.js";
-import { scanTerminalReleaseContinuations } from "./heartbeat-terminal-continuation-scan.js";
+import { scanTerminalReleaseContinuations, type TerminalContinuationCursor } from "./heartbeat-terminal-continuation-scan.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
-type TerminalContinuationCursor = { createdAt: string; id: string };
 
 /**
  * HeartbeatOrphanReaperDeps — heartbeatService 클로저가 보유한 상태/함수의 주입 계약.

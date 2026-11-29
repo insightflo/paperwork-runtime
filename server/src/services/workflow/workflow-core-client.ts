@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import type { EdgeBearingStep, PredFacts } from "./control-flow/edge-condition.js";
 import { buildPredFactsMap, type ValidationVerdictObservation } from "./dag-readiness-facts.js";
@@ -56,27 +56,84 @@ function spawnErrorCode(error: Error): string {
   return String((error as NodeJS.ErrnoException).code ?? "error");
 }
 
+type WorkflowCoreProcessResult = { status: number | null; stdout: string; stderr: string; error?: Error };
+
+function asError(error: unknown): Error { return error instanceof Error ? error : new Error(String(error)); }
+
+function killWorkflowCoreProcess(child: ReturnType<typeof spawn>): void {
+  if (process.platform !== "win32" && child.pid) {
+    try { process.kill(-child.pid, "SIGKILL"); return; } catch {}
+  }
+  child.kill("SIGKILL");
+}
+
+/** Rust helper 를 비동기 spawn으로 실행해 이벤트 루프 점유 없이 strict SSOT 계약을 유지한다. */
+function spawnWorkflowCoreProcess(
+  bin: string,
+  subcommand: string,
+  payload: unknown,
+  timeoutMs: number,
+): Promise<WorkflowCoreProcessResult> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(bin, [subcommand], { stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
+    } catch (error) {
+      resolve({ status: null, stdout: "", stderr: "", error: asError(error) });
+      return;
+    }
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0, stderrText = "", settled = false;
+    const finish = (status: number | null, error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status, stdout: Buffer.concat(stdoutChunks).toString("utf8"), stderr: stderrText, error });
+    };
+    const timer = setTimeout(() => {
+      killWorkflowCoreProcess(child);
+      finish(null, Object.assign(new Error("workflow core process timed out"), { code: "ETIMEDOUT" }));
+    }, timeoutMs);
+
+    child.stdout!.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
+        killWorkflowCoreProcess(child);
+        finish(null, Object.assign(new Error("workflow core stdout exceeded maxBuffer"), { code: "ENOBUFS" }));
+      } else stdoutChunks.push(chunk);
+    });
+    child.stderr!.on("data", (chunk: Buffer) => {
+      stderrText += chunk.toString("utf8");
+      if (stderrText.length > MAX_STDERR_BYTES * 2) stderrText = stderrText.slice(-MAX_STDERR_BYTES);
+    });
+    child.stdin!.on("error", () => {}); // 자식 선종료 EPIPE 는 close/error 결과가 더 정확하게 분류한다.
+    child.on("error", (error) => finish(null, error));
+    child.on("close", (status) => finish(status));
+    try {
+      child.stdin!.end(JSON.stringify(payload));
+    } catch {
+      // close/error 핸들러가 spawn 실패를 수집한다.
+    }
+  });
+}
+
 /** Rust helper 1회 strict 실행 — 모든 전송/계약 실패를 명시적 Error 로 거절한다. */
 export async function runWorkflowCoreSubcommand<T = unknown>(
   subcommand: string,
   payload: unknown,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<T> {
-  const bin = resolveWorkflowCoreBin();
-  let result: ReturnType<typeof spawnSync>;
+  let bin: string;
   try {
-    result = spawnSync(bin, [subcommand], {
-      input: JSON.stringify(payload),
-      encoding: "utf8",
-      maxBuffer: MAX_STDOUT_BYTES,
-      timeout: timeoutMs,
-      killSignal: "SIGKILL",
-    });
+    bin = resolveWorkflowCoreBin();
   } catch (error) {
     throw new WorkflowCoreUnavailableError(
       `workflow_core_spawn_error: ${error instanceof Error ? error.message : "unknown"}`,
     );
   }
+  const result = await spawnWorkflowCoreProcess(bin, subcommand, payload, timeoutMs);
   if (result.error) {
     const code = spawnErrorCode(result.error);
     if (code === "ETIMEDOUT") throw new WorkflowCoreUnavailableError("workflow_core_timeout");
@@ -95,9 +152,6 @@ export async function runWorkflowCoreSubcommand<T = unknown>(
     throw new WorkflowCoreContractError("workflow_core_bad_json");
   }
 }
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetWorkflowCoreFallbackWarningsForTests(): void {}
 
 async function runWorkflowCoreStrict<T>(input: {
   subcommand: string;

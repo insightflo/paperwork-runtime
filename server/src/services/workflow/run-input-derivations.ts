@@ -27,7 +27,7 @@ export function validateRunInputDeclarations(runInputs: readonly WorkflowRunInpu
 export type RunInputDerivationResult =
   | { status: "ok"; metadata: Record<string, unknown> }
   // [care] 규칙 9 — key/code 필드가 흐름 제어·식별의 근거다. message는 표시용이며 파싱 대상이 아니다.
-  | { status: "error"; key: string; message: string };
+  | { status: "error"; key?: string; message: string };
 
 /**
  * 실행 입력 파생 적용:

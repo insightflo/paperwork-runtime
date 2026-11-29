@@ -78,7 +78,9 @@ function derivationResult(response: unknown): Shape<RunInputDerivationResult> | 
     return { value: { status: "ok", metadata: response.metadata } };
   }
   if (response.status === "error") {
-    if (typeof response.key !== "string" || typeof response.message !== "string") return null;
+    // Rust 는 선언에 key 가 없으면 error arm 의 key 를 생략한다(구 derivationError 계약).
+    if (typeof response.message !== "string"
+      || (response.key !== undefined && typeof response.key !== "string")) return null;
     return { value: { status: "error", key: response.key, message: response.message } };
   }
   return null;
@@ -87,7 +89,7 @@ function derivationResult(response: unknown): Shape<RunInputDerivationResult> | 
 function isDefinitionStepWarning(raw: unknown): raw is WorkflowDefinitionStepWarning {
   return isRecord(raw)
     && raw.kind === "workproduct_selector_missing"
-    && typeof raw.stepId === "string"
+    && (raw.stepId === undefined || typeof raw.stepId === "string")
     && typeof raw.referencedStepId === "string"
     && typeof raw.message === "string";
 }
@@ -95,7 +97,8 @@ function isDefinitionStepWarning(raw: unknown): raw is WorkflowDefinitionStepWar
 function warningsField(response: unknown): Shape<WorkflowDefinitionStepWarning[]> | null {
   const warnings = isRecord(response) ? response.warnings : undefined;
   if (!Array.isArray(warnings) || !warnings.every(isDefinitionStepWarning)) return null;
-  return { value: warnings };
+  // Rust 는 id 없는 step 의 stepId 키를 생략한다 — TS 소비자가 키 존재 여부를 일관되게 보게 보정한다.
+  return { value: warnings.map((raw) => ({ stepId: undefined, ...(raw as Record<string, unknown>) })) as WorkflowDefinitionStepWarning[] };
 }
 
 export type DefinitionStepWarningSummaryItem = Pick<
@@ -108,8 +111,9 @@ const SUMMARY_KEYS = new Set(["kind", "stepId", "referencedStepId"]);
 /** summary 요소 — TS 반환 계약의 세 필드를 모두 갖추고 추가 키가 없어야 한다. */
 function summaryItem(raw: unknown): DefinitionStepWarningSummaryItem | null {
   if (!isRecord(raw) || !Object.keys(raw).every((key) => SUMMARY_KEYS.has(key))) return null;
+  // Rust 는 id 없는 step 의 stepId 키를 생략해 직렬화한다 — 부재/undefined 를 허용한다.
   if (raw.kind !== "workproduct_selector_missing"
-    || typeof raw.stepId !== "string"
+    || (raw.stepId !== undefined && typeof raw.stepId !== "string")
     || typeof raw.referencedStepId !== "string") {
     return null;
   }

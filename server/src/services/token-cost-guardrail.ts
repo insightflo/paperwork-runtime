@@ -16,6 +16,9 @@ export interface CostGuardrailResult {
   overageUsd: number;
 }
 
+/** 캐시 입력을 정가의 10%로 과금하는 프로바이더 요율 가정(할인율 90%). */
+export const DEFAULT_CACHED_INPUT_DISCOUNT_RATIO = 0.9;
+
 function sanitizeNonNegativeFinite(value: number | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 0;
   return value;
@@ -28,7 +31,7 @@ export function evaluateCallCostGuardrail(input: CostGuardrailInput): CostGuardr
   const inputRate = sanitizeNonNegativeFinite(input.inputUsdPerMillion);
   const outputRate = sanitizeNonNegativeFinite(input.outputUsdPerMillion);
   const maxSingleCallUsd = sanitizeNonNegativeFinite(input.maxSingleCallUsd);
-  const discountInput = sanitizeNonNegativeFinite(input.cachedInputDiscountRatio ?? 0.9);
+  const discountInput = sanitizeNonNegativeFinite(input.cachedInputDiscountRatio ?? DEFAULT_CACHED_INPUT_DISCOUNT_RATIO);
   const discount = Math.min(1, Math.max(0, discountInput));
 
   const cached = Math.min(inputTokens, cachedInputTokens);
