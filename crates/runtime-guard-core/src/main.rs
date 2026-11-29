@@ -1,13 +1,13 @@
 // Stage 1.1 soft-mode Rust port of runtime-shell-command-utils.ts,
 // runtime-command-extractor.ts and the pure broad-scan decision policy.
-// stdin JSON -> stdout JSON subcommands; see policy.rs for the guard evaluator.
+// stdin/file JSON -> stdout JSON subcommands; see policy.rs for the guard evaluator.
+mod input;
 mod policy;
 use policy::{find_runtime_broad_scan_command, ScanInput};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::io::Read;
 use std::process;
 use std::sync::OnceLock;
 // JS \s = Unicode White_Space minus U+0085 (NEL) plus U+FEFF (ZWNBSP); Rust
@@ -242,12 +242,12 @@ fn extract_runtime_command(adapter: &str, line: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sub = args.first().map(String::as_str).unwrap_or("");
-    let mut input = String::new();
-    if std::io::stdin().read_to_string(&mut input).is_err() {
+    let input_text = input::read_input(&args).unwrap_or_else(|error| {
+        eprintln!("bad input: {error}");
         process::exit(1);
-    }
-    let payload: Value = serde_json::from_str(&input).unwrap_or_else(|e| {
-        eprintln!("bad stdin json: {e}");
+    });
+    let payload: Value = serde_json::from_str(&input_text).unwrap_or_else(|e| {
+        eprintln!("bad input json: {e}");
         process::exit(1);
     });
     let out = match sub {

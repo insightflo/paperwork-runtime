@@ -52,6 +52,7 @@ let cannedBin: string;
 let cannedNullBin: string;
 let garbageBin: string;
 let failingBin: string;
+let fileProbeBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -60,12 +61,15 @@ async function writeBin(name: string, body: string): Promise<string> {
   return binPath;
 }
 
-const CANNED_SCRIPT = `cat >/dev/null
-case "$1" in
+const CANNED_SCRIPT = `case "$1" in
   extract-command) echo '"rust-arm-cmd"' ;;
   broad-scan) echo '"rust-arm-scan"' ;;
 esac`;
-const CANNED_NULL_SCRIPT = "cat >/dev/null; echo null";
+const CANNED_NULL_SCRIPT = "echo null";
+const FILE_TRANSPORT_PROBE_SCRIPT = `[ "$2" = "--input-file" ] || exit 2
+bytes=$(wc -c < "$3" | tr -d " ")
+[ "$bytes" -gt 1000000 ] || exit 4
+echo null`;
 
 beforeAll(async () => {
   const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
@@ -76,8 +80,9 @@ beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "runtime-guard-core-wiring-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   cannedNullBin = await writeBin("canned-null", CANNED_NULL_SCRIPT);
-  garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
-  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom' >&2; exit 1");
+  garbageBin = await writeBin("garbage", 'echo "not-json"');
+  failingBin = await writeBin("failing", "echo 'boom' >&2; exit 1");
+  fileProbeBin = await writeBin("file-transport-probe", FILE_TRANSPORT_PROBE_SCRIPT);
 }, 240_000);
 
 afterAll(async () => {
@@ -130,6 +135,11 @@ describe("runtime-guard-core Rust SSOT wiring", () => {
     vi.stubEnv("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", failingBin);
     expect(() => extractRuntimeCommand("codex_local", CODEX_LINE)).toThrow(/boom/);
     expect(() => findRuntimeBroadScanCommand(scan("find . -type f"))).toThrow(/boom/);
+  });
+
+  it("passes oversized payloads through an input file instead of a stdin pipe", () => {
+    vi.stubEnv("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", fileProbeBin);
+    expect(extractRuntimeCommand("codex_local", "x".repeat(1_100_000))).toBeNull();
   });
 
   it("fails closed on missing binary path", () => {
