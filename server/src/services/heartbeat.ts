@@ -69,6 +69,7 @@ import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-loca
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
+import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
 import { hasSatisfiedWorkProductRegistration } from "./heartbeat-artifact-registration.js";
 export { hasSatisfiedWorkProductRegistration, workProductReferencesClaimedArtifact } from "./heartbeat-artifact-registration.js";
 import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
@@ -2093,12 +2094,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       if (selfExcludedRunId !== null && run.id === selfExcludedRunId) continue;
       const trackedProcess = runningProcesses.get(run.id) ?? null;
       if (trackedProcess) {
-        trackedProcess.child.kill("SIGTERM");
-        setTimeout(() => {
-          if (!trackedProcess.child.killed) {
-            trackedProcess.child.kill("SIGKILL");
-          }
-        }, Math.max(1, trackedProcess.graceSec) * 1000);
+        terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
         runningProcesses.delete(run.id);
       } else if (terminateRecordedProcess(run.processPid, "SIGTERM")) {
         setTimeout(() => {
