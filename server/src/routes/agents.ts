@@ -865,8 +865,8 @@ export function agentRoutes(db: Db) {
   router.get("/companies/:companyId/agents", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const result = await svc.list(companyId);
-    const canReadConfigs = await actorCanReadConfigurationsForCompany(req, companyId);
+    const agentsPromise = svc.list(companyId);
+    const [result, canReadConfigs] = await Promise.all([agentsPromise, actorCanReadConfigurationsForCompany(req, companyId)]);
     if (canReadConfigs || req.actor.type === "board") {
       res.json(result);
       return;
@@ -2323,8 +2323,8 @@ export function agentRoutes(db: Db) {
 
     const afterSeq = Number(req.query.afterSeq ?? 0);
     const limit = Number(req.query.limit ?? 200);
-    const events = await heartbeat.listEvents(runId, Number.isFinite(afterSeq) ? afterSeq : 0, Number.isFinite(limit) ? limit : 200);
-    const currentUserRedactionOptions = await getCurrentUserRedactionOptions();
+    const eventsPromise = heartbeat.listEvents(runId, Number.isFinite(afterSeq) ? afterSeq : 0, Number.isFinite(limit) ? limit : 200);
+    const [events, currentUserRedactionOptions] = await Promise.all([eventsPromise, getCurrentUserRedactionOptions()]);
     const redactedEvents = events.map((event) =>
       redactCurrentUserValue({
         ...event,
