@@ -15,10 +15,16 @@ export function configureHttpServerTransport<T extends HttpTransportTimeoutTarge
 type HttpTransportShutdownTarget = {
   close(callback: (error?: Error) => void): void;
   closeIdleConnections(): void;
+  closeAllConnections(): void;
 };
 
-export function closeHttpServerForShutdown(server: HttpTransportShutdownTarget): Promise<void> {
-  return new Promise((resolveClose, rejectClose) => {
+export type HttpServerShutdownFlight = {
+  completion: Promise<void>;
+  closeRemainingConnections(): void;
+};
+
+export function startHttpServerShutdown(server: HttpTransportShutdownTarget): HttpServerShutdownFlight {
+  const completion = new Promise<void>((resolveClose, rejectClose) => {
     const closeIdleTimer = setInterval(() => server.closeIdleConnections(), 100);
     closeIdleTimer.unref?.();
     server.close((error) => {
@@ -28,4 +34,19 @@ export function closeHttpServerForShutdown(server: HttpTransportShutdownTarget):
     });
     server.closeIdleConnections();
   });
+  void completion.catch(() => undefined);
+  return { completion, closeRemainingConnections: () => server.closeAllConnections() };
+}
+
+export async function finishHttpServerShutdownAfterDrain(
+  shutdown: HttpServerShutdownFlight,
+  forceCloseGraceMs = 100,
+): Promise<void> {
+  const forceCloseTimer = setTimeout(() => shutdown.closeRemainingConnections(), forceCloseGraceMs);
+  forceCloseTimer.unref?.();
+  try {
+    await shutdown.completion;
+  } finally {
+    clearTimeout(forceCloseTimer);
+  }
 }

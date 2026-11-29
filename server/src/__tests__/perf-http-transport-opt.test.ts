@@ -6,7 +6,8 @@ import path from "node:path";
 import express from "express";
 import request from "supertest";
 import {
-  closeHttpServerForShutdown,
+  startHttpServerShutdown,
+  finishHttpServerShutdownAfterDrain,
   configureHttpServerTransport,
   HTTP_SERVER_HEADERS_TIMEOUT_MS,
   HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS,
@@ -48,7 +49,7 @@ describe("configureHttpServerTransport", () => {
         req.on("error", reject);
       });
       await requestStarted;
-      const closing = closeHttpServerForShutdown(server);
+      const closing = startHttpServerShutdown(server).completion;
       await response;
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -61,6 +62,29 @@ describe("configureHttpServerTransport", () => {
       } finally {
         if (timeout) clearTimeout(timeout);
       }
+    } finally {
+      agent.destroy();
+      server.closeAllConnections();
+    }
+  });
+
+  it("force-closes drained connections that never become idle", async () => {
+    let sawRequest!: () => void;
+    const requestStarted = new Promise<void>((resolve) => { sawRequest = resolve; });
+    const server = createServer((_req, _res) => sawRequest());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("server address unavailable");
+    const agent = new Agent({ keepAlive: true });
+
+    try {
+      const clientFailure = new Promise<void>((resolve) => {
+        const req = get({ host: "127.0.0.1", port: address.port, path: "/", agent }, (res) => res.resume());
+        req.on("error", () => resolve());
+      });
+      await requestStarted;
+      await finishHttpServerShutdownAfterDrain(startHttpServerShutdown(server), 10);
+      await clientFailure;
     } finally {
       agent.destroy();
       server.closeAllConnections();

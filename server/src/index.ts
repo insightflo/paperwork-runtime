@@ -24,7 +24,7 @@ import {
 } from "@paperclipai/db";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
-import { closeHttpServerForShutdown, configureHttpServerTransport } from "./http-transport.js";
+import { configureHttpServerTransport, finishHttpServerShutdownAfterDrain, startHttpServerShutdown } from "./http-transport.js";
 import { toPublicSocialAuthProviders, type PublicSocialAuthProvider } from "./auth/social-providers.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
@@ -118,10 +118,8 @@ function trackStartup<T>(context: ServerShutdownContext, promise: Promise<T>): P
   return promise;
 }
 
-async function closeRemainingIngress(context: ServerShutdownContext): Promise<void> {
-  const serverClose = context.server?.listening
-    ? closeHttpServerForShutdown(context.server)
-    : Promise.resolve();
+async function closeRemainingIngress(context: ServerShutdownContext, drainHttpCallbacks: () => Promise<void>): Promise<void> {
+  const serverShutdown = context.server?.listening ? startHttpServerShutdown(context.server) : null;
 
   if (context.liveEvents) {
     for (const socket of context.liveEvents.clients) socket.terminate();
@@ -129,7 +127,8 @@ async function closeRemainingIngress(context: ServerShutdownContext): Promise<vo
       context.liveEvents!.close((error) => error ? rejectClose(error) : resolveClose());
     });
   }
-  await serverClose;
+  await drainHttpCallbacks();
+  if (serverShutdown) await finishHttpServerShutdownAfterDrain(serverShutdown);
 }
 
 async function terminateDrainedChildren(
@@ -184,8 +183,7 @@ async function performServerShutdown(
   if (context.backupFlight) await context.backupFlight;
   await context.appShutdown.drain();
   context.appShutdown.sealHttpIngress();
-  await closeRemainingIngress(context);
-  await context.appShutdown.drainHttpCallbacks();
+  await closeRemainingIngress(context, () => context.appShutdown!.drainHttpCallbacks());
   await context.appShutdown.drain();
   await terminateDrainedChildren(context, signal);
   const client = (context.db as unknown as { $client?: { end(options: { timeout: number }): Promise<void> } }).$client;
