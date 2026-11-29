@@ -16,6 +16,19 @@ import { resolveDevTsxLoaderPath } from "../services/plugin-loader.js";
 import { toolDefinitionRoutes } from "../routes/tool-definitions.js";
 import { errorHandler } from "../middleware/index.js";
 
+const toolEnvSensitivityMock = vi.hoisted(() => ({ throwForKeys: new Set<string>() }));
+
+vi.mock("../services/tool-env-sensitivity.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/tool-env-sensitivity.js")>();
+  return {
+    ...actual,
+    isSensitiveToolEnvKey: (key: string) => {
+      if (toolEnvSensitivityMock.throwForKeys.has(key)) throw new Error("sensitivity probe failure");
+      return actual.isSensitiveToolEnvKey(key);
+    },
+  };
+});
+
 const root = path.resolve("data/security-check/probes");
 describe("tool env secrets (real DB and child process)", () => {
   let db: ReturnType<typeof createDb>;
@@ -45,6 +58,7 @@ describe("tool env secrets (real DB and child process)", () => {
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
+    toolEnvSensitivityMock.throwForKeys.clear();
     await db.delete(activityLog);
     await db.delete(toolDefinitions);
     await db.delete(companySecretVersions);
@@ -188,6 +202,22 @@ describe("tool env secrets (real DB and child process)", () => {
     const [stored] = await db.select().from(toolDefinitions).where(eq(toolDefinitions.id, toolId));
     expect(isDeepStrictEqual(stored.adapterConfig, adapterConfig)).toBe(true);
   });
+
+  it("fails closed and masks env values when sensitivity detection throws", async () => {
+    const key = "SENSITIVITY_PROBE_FAILURE";
+    const secretValue = "synthetic-unmasked-value";
+    toolEnvSensitivityMock.throwForKeys.add(key);
+    await db.insert(toolDefinitions).values({ id: toolId, companyId, name: "fail-closed-probe",
+      adapterType: "builtin", adapterConfig: config({ [key]: secretValue, CLOUDFLARE_ACCOUNT_ID: "account" }) });
+
+    const list = await request(app()).get(toolsPath());
+
+    expect(list.status).toBe(200);
+    expect(list.body[0].adapterConfig.env[key]).toBe("***REDACTED***");
+    expect(list.body[0].adapterConfig.env.CLOUDFLARE_ACCOUNT_ID).toBe("account");
+    expect(JSON.stringify(list.body[0].adapterConfig.env)).not.toContain(secretValue);
+  });
+
   it.each([false, true])("rejects placeholders and strict inline values for POST/PATCH (strict=%s)", async (strict) => {
     await db.insert(toolDefinitions).values({ id: toolId, companyId, name: "existing",
       adapterType: "builtin", adapterConfig: {} });

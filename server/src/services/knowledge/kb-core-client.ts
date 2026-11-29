@@ -84,7 +84,10 @@ function runKbCoreStrict<T>(
   }
   if (result.status !== 0) {
     const stderr = String(result.stderr ?? "").trim();
-    throw new Error(stderr || `[kb-core] exit_${result.status ?? "signal"} (${subcommand})`);
+    const status = result.status ?? "signal";
+    throw new Error(stderr
+      ? `[kb-core] exit_${status} (${subcommand}): ${stderr.slice(-512)}`
+      : `[kb-core] exit_${status} (${subcommand})`);
   }
   let parsed: unknown;
   try {
@@ -181,9 +184,6 @@ function compileMissionResponseShape(response: unknown): RustCompileMissionRespo
     sourceRefs,
   };
 }
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetKbCoreFallbackWarningsForTests(): void {}
 
 export async function runKbCoreSubcommand<T>(
   subcommand: KbCoreSubcommand,

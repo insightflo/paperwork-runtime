@@ -212,4 +212,19 @@ describe("evaluateQuotaPreemption", () => {
       retryAfterSec: 0,
     });
   });
+
+  it("normalizes inverted deferral and critical thresholds", () => {
+    expect(
+      evaluate({
+        priority: "oversight_poll",
+        remainingHeadroomPct: 15,
+        deferralHeadroomPct: 10,
+        criticalHeadroomPct: 20,
+      }),
+    ).toEqual({
+      action: "reroute_free_local",
+      reason: "Oversight poll can use free local capacity",
+      retryAfterSec: 0,
+    });
+  });
 });

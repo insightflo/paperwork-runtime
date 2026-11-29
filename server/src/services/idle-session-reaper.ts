@@ -20,6 +20,12 @@ function sanitizeTokenFootprint(value: number | undefined): number {
   return value;
 }
 
+function normalizeIdleTtlMs(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_IDLE_SESSION_TTL_MS;
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_IDLE_SESSION_TTL_MS;
+  return value;
+}
+
 function normalizeMaxReap(value: number | undefined): number {
   const rawValue = value ?? DEFAULT_MAX_REAP_PER_SWEEP;
   if (Number.isNaN(rawValue) || rawValue <= 0) return 0;
@@ -38,7 +44,7 @@ export function planIdleSessionReap(
   nowMs: number,
   opts: { idleTtlMs?: number; maxReap?: number } = {},
 ): IdleSessionReapPlan {
-  const idleTtlMs = opts.idleTtlMs ?? DEFAULT_IDLE_SESSION_TTL_MS;
+  const idleTtlMs = normalizeIdleTtlMs(opts.idleTtlMs);
   const maxReap = normalizeMaxReap(opts.maxReap);
   const selected = sessions
     .filter((session) => {

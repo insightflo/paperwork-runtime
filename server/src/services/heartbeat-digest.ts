@@ -17,12 +17,21 @@ export interface HeartbeatDigestResult {
   truncated: boolean;
 }
 
+function normalizeDigestLimit(value: number | undefined, defaultValue: number): number {
+  if (value === undefined || !Number.isFinite(value)) return defaultValue;
+  return Math.max(0, Math.floor(value));
+}
+
+function normalizeSummary(summary: string): string {
+  return summary.replace(/[\r\n]+/g, " ").trim();
+}
+
 export function buildCompactHeartbeatDigest(
   runs: HeartbeatRunDigestEntry[],
   opts?: { maxRuns?: number; maxChars?: number },
 ): HeartbeatDigestResult {
-  const maxRuns = Math.max(0, Math.floor(opts?.maxRuns ?? DEFAULT_MAX_DIGEST_RUNS));
-  const maxChars = Math.max(0, Math.floor(opts?.maxChars ?? DEFAULT_MAX_DIGEST_CHARS));
+  const maxRuns = normalizeDigestLimit(opts?.maxRuns, DEFAULT_MAX_DIGEST_RUNS);
+  const maxChars = normalizeDigestLimit(opts?.maxChars, DEFAULT_MAX_DIGEST_CHARS);
 
   const sortedRuns = [...runs].sort((a, b) => {
     if (a.finishedAtMs !== b.finishedAtMs) return b.finishedAtMs - a.finishedAtMs;
@@ -37,7 +46,7 @@ export function buildCompactHeartbeatDigest(
     0,
   );
 
-  const lines = included.map((run) => `- [${run.status}] ${run.runId.slice(0, 8)}: ${run.summary.trim()}`);
+  const lines = included.map((run) => `- [${run.status}] ${run.runId.slice(0, 8)}: ${normalizeSummary(run.summary)}`);
   if (omittedRuns > 0) {
     lines.push(`... ${omittedRuns} more ${omittedRuns === 1 ? "run" : "runs"} omitted`);
   }

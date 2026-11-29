@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_CHARS_PER_TOKEN,
   DEFAULT_PROMPT_CRITICAL_CHARS,
   DEFAULT_PROMPT_WARN_CHARS,
   summarizePromptBudget,
@@ -58,6 +59,24 @@ describe("summarizePromptBudget", () => {
       [{ name: "prompt", chars: totalChars }],
       { warnChars: 10, criticalChars: 20 },
     ).level).toBe(level);
+  });
+
+  it("normalizes inverted warn and critical thresholds before classification", () => {
+    expect(summarizePromptBudget(
+      [{ name: "prompt", chars: 15 }],
+      { warnChars: 20, criticalChars: 10 },
+    ).level).toBe("critical");
+    expect(summarizePromptBudget(
+      [{ name: "prompt", chars: 5 }],
+      { warnChars: 20, criticalChars: 10 },
+    ).level).toBe("ok");
+  });
+
+  it("estimates tokens with the exported chars-per-token constant", () => {
+    expect(DEFAULT_CHARS_PER_TOKEN).toBe(4);
+    expect(summarizePromptBudget([
+      { name: "prompt", chars: DEFAULT_CHARS_PER_TOKEN * 2 + 1 },
+    ]).estimatedTokens).toBe(3);
   });
 
   it("uses the default warn and critical thresholds", () => {

@@ -9,6 +9,10 @@ export interface ArtifactSnippetResult {
 }
 
 type LineRange = { startLine: number; endLine: number };
+type RenderedRange = { range: LineRange; text: string };
+
+const RANGE_SEPARATOR = "\n---\n";
+const TRUNCATION_MARKER = "\n...[truncated]";
 
 function normalizeNonNegativeInteger(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
@@ -31,6 +35,42 @@ function mergeRanges(ranges: LineRange[]): LineRange[] {
   }
 
   return merged;
+}
+
+function renderRange(lines: string[], range: LineRange): string {
+  const renderedLines: string[] = [];
+  for (let lineNumber = range.startLine; lineNumber <= range.endLine; lineNumber += 1) {
+    renderedLines.push(`L${lineNumber}: ${lines[lineNumber - 1]}`);
+  }
+  return renderedLines.join("\n");
+}
+
+function clampRenderedRanges(renderedRanges: RenderedRange[], charLimit: number): LineRange[] {
+  const clamped: LineRange[] = [];
+  let rangeStart = 0;
+
+  for (const renderedRange of renderedRanges) {
+    if (charLimit <= rangeStart) break;
+    const rangeEnd = rangeStart + renderedRange.text.length;
+    const visibleChars = Math.min(renderedRange.text.length, charLimit - rangeStart);
+    const renderedLines = renderedRange.text.split("\n");
+    let cursor = 0;
+    let endLine = renderedRange.range.startLine - 1;
+
+    for (let index = 0; index < renderedLines.length; index += 1) {
+      if (visibleChars <= cursor) break;
+      endLine = renderedRange.range.startLine + index;
+      cursor += renderedLines[index].length + 1;
+    }
+
+    if (endLine >= renderedRange.range.startLine) {
+      clamped.push({ startLine: renderedRange.range.startLine, endLine });
+    }
+    if (charLimit < rangeEnd) break;
+    rangeStart = rangeEnd + RANGE_SEPARATOR.length;
+  }
+
+  return clamped;
 }
 
 export function extractFocusedArtifactSnippet(
@@ -61,20 +101,26 @@ export function extractFocusedArtifactSnippet(
   }
 
   const includedRanges = mergeRanges(expandedRanges);
-  const rendered = includedRanges
-    .map((range) => {
-      const renderedLines: string[] = [];
-      for (let lineNumber = range.startLine; lineNumber <= range.endLine; lineNumber += 1) {
-        renderedLines.push(`L${lineNumber}: ${lines[lineNumber - 1]}`);
-      }
-      return renderedLines.join("\n");
-    })
-    .join("\n---\n");
+  const renderedRanges = includedRanges.map((range) => ({ range, text: renderRange(lines, range) }));
+  const rendered = renderedRanges.map((renderedRange) => renderedRange.text).join(RANGE_SEPARATOR);
   const truncated = rendered.length > maxChars;
 
+  if (!truncated) {
+    return {
+      snippet: rendered,
+      includedRanges,
+      totalLines,
+      truncated,
+    };
+  }
+
+  const markerFits = maxChars >= TRUNCATION_MARKER.length;
+  const contentCharLimit = markerFits ? maxChars - TRUNCATION_MARKER.length : maxChars;
+  const truncatedContent = rendered.slice(0, contentCharLimit);
+
   return {
-    snippet: truncated ? rendered.slice(0, maxChars) : rendered,
-    includedRanges,
+    snippet: markerFits ? `${truncatedContent}${TRUNCATION_MARKER}` : truncatedContent,
+    includedRanges: clampRenderedRanges(renderedRanges, contentCharLimit),
     totalLines,
     truncated,
   };

@@ -20,11 +20,20 @@ function sanitizeWithMinimum(value: number, minimum: number): number {
   return Math.max(minimum, value);
 }
 
+function sanitizeOptionalWithMinimum(
+  value: number | undefined,
+  minimum: number,
+  defaultValue: number,
+): number {
+  if (value === undefined || !Number.isFinite(value)) return defaultValue;
+  return Math.max(minimum, value);
+}
+
 export function evaluateAgentTurnBudget(input: AgentTurnBudgetInput): AgentTurnBudgetDecision {
   const currentTurn = sanitizeWithMinimum(input.currentTurn, 0);
   const maxTurns = sanitizeWithMinimum(input.maxTurns, 1);
-  const repeatToolLimit = input.repeatToolLimit ?? DEFAULT_REPEAT_TOOL_LIMIT;
-  const warnRemainingTurns = input.warnRemainingTurns ?? DEFAULT_WARN_REMAINING_TURNS;
+  const repeatToolLimit = sanitizeOptionalWithMinimum(input.repeatToolLimit, 1, DEFAULT_REPEAT_TOOL_LIMIT);
+  const warnRemainingTurns = sanitizeOptionalWithMinimum(input.warnRemainingTurns, 0, DEFAULT_WARN_REMAINING_TURNS);
   const consecutiveSameToolCount = input.consecutiveSameToolCount ?? 0;
   const remainingTurns = Math.max(0, maxTurns - currentTurn);
 

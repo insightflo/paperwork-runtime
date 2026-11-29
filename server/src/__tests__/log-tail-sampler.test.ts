@@ -52,6 +52,49 @@ describe("sampleLogTailForPrompt", () => {
     expect(result.signalLinesPreserved).toBe(3);
   });
 
+  it("splits CRLF logs without retaining carriage returns", () => {
+    const rawLog = [
+      "boot started",
+      "noise alpha",
+      "tail one",
+      "tail two",
+    ].join("\r\n");
+
+    const result = sampleLogTailForPrompt(rawLog, { maxLines: 3, tailLines: 2 });
+
+    expect(result.text).toBe([
+      "... [2 lines omitted] ...",
+      "tail one",
+      "tail two",
+    ].join("\n"));
+    expect(result.text).not.toContain("\r");
+  });
+
+  it("normalizes CRLF line endings for logs under the line budget", () => {
+    const result = sampleLogTailForPrompt("first\r\nsecond", { maxLines: 2, tailLines: 1 });
+
+    expect(result.text).toBe("first\nsecond");
+    expect(result.text).not.toContain("\r");
+    expect(result.keptLines).toBe(2);
+  });
+
+  it("uses singular wording when exactly one line is omitted", () => {
+    const rawLog = [
+      "noise one",
+      "tail one",
+      "tail two",
+    ].join("\n");
+
+    const result = sampleLogTailForPrompt(rawLog, { maxLines: 2, tailLines: 2 });
+
+    expect(result.text).toBe([
+      "... [1 line omitted] ...",
+      "tail one",
+      "tail two",
+    ].join("\n"));
+    expect(result.omittedLines).toBe(1);
+  });
+
   it("always preserves the requested tail lines", () => {
     const rawLog = Array.from({ length: 12 }, (_, index) => `line-${index + 1}`).join("\n");
 

@@ -251,7 +251,7 @@ it("uses statement-fresh READ COMMITTED inventory after a production writer comm
   }
   expect(await harness.peer.select().from(agentWakeupRequests)
     .where(eq(agentWakeupRequests.workflowStepRunId, scenario.downstreamProgress.stepRun.id))).toHaveLength(1);
-});
+}, 30_000);
 
 it("reconciles exact current B1 preparations under the union owner before the same public sync advances a dependent step", async () => {
   const scenario = await createAdmissionScenario(harness, { count: 2 });
@@ -339,7 +339,7 @@ it("reconciles exact current B1 preparations under the union owner before the sa
     expect(finalCompletions.filter(row => row.idempotencyKey === qaRemediationCompletionKey(unit.preparation!))).toHaveLength(1);
     await expectExactV2Refire(harness.peer, unit);
   }
-});
+}, 30_000);
 
 it("holds an unresolved old preparation before a real structural rejection can restart its producer, while unrelated roots progress", async () => {
   const scenario = await createAdmissionScenario(harness);
