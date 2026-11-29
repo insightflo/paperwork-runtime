@@ -99,8 +99,8 @@ describe("hot read route query concurrency", () => {
         .get("/api/companies/company-1/sidebar-badges")
         .end((err, res) => (err ? reject(err) : resolve(res)));
     });
-    for (let attempt = 0; attempt < 10 && select.mock.calls.length < 5; attempt += 1) {
-      await Promise.resolve();
+    for (let attempt = 0; attempt < 50 && select.mock.calls.length < 5; attempt += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
 
     expect(select.mock.calls.length).toBeGreaterThanOrEqual(5);

@@ -176,6 +176,8 @@ describe("native workflow scheduler shadow loop", () => {
       mode: "active",
       listCandidates,
       dispatchQueuedToolSteps,
+      readRunActivitySignature: vi.fn().mockResolvedValue("0:"),
+      refreshFitProfiles: vi.fn().mockResolvedValue({ updatedCount: 0, skippedFreshCount: 0 }),
       logger,
     });
 
@@ -217,6 +219,8 @@ describe("native workflow scheduler shadow loop", () => {
       mode: "active",
       listCandidates: vi.fn().mockResolvedValue([]),
       dispatchQueuedToolSteps,
+      readRunActivitySignature: vi.fn().mockResolvedValue("0:"),
+      refreshFitProfiles: vi.fn().mockResolvedValue({ updatedCount: 0, skippedFreshCount: 0 }),
       logger,
     });
 
