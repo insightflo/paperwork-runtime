@@ -91,8 +91,8 @@ export function companyService(db: Db) {
         spentMonthlyCents: sql<number>`coalesce((
           select sum(${costEvents.costCents}) from ${costEvents}
           where ${costEvents.companyId} = ${companies.id}
-            and ${costEvents.occurredAt} >= ${start}
-            and ${costEvents.occurredAt} < ${end}
+            and ${costEvents.occurredAt} >= ${start.toISOString()}::timestamptz
+            and ${costEvents.occurredAt} < ${end.toISOString()}::timestamptz
         ), 0)::int`,
       })
       .from(companies)
