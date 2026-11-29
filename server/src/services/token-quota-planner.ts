@@ -52,7 +52,12 @@ export function planTokenQuotaGrants(
   demands: readonly QuotaLaneDemand[],
 ): TokenQuotaPlan {
   const pool = sanitizeNonNegativeInteger(totalPoolTokens);
+  const seenLaneIds = new Set<string>();
   const lanes = demands.map<NormalizedQuotaLaneDemand>((demand, inputIndex) => {
+    if (typeof demand.laneId !== "string" || demand.laneId.trim().length === 0 || seenLaneIds.has(demand.laneId)) {
+      throw new TypeError(`demands[${inputIndex}].laneId must be a non-empty, unique string`);
+    }
+    seenLaneIds.add(demand.laneId);
     const demandTokens = sanitizeNonNegativeInteger(demand.demandTokens);
     const floorTokens = Math.min(
       sanitizeNonNegativeInteger(demand.floorTokens),

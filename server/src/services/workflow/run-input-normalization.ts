@@ -45,7 +45,7 @@ export function normalizeWorkflowRunInputs(
   const derived = applyRunInputDerivations(inputs, defaults);
   if (derived.status === "error") {
     throw new WorkflowRunInputValidationError([
-      { key: derived.key, code: "derivation_failed", message: derived.message },
+      { key: derived.key ?? "", code: "derivation_failed", message: derived.message },
     ]);
   }
   const errors = validateWorkflowRunInputValues(inputs, derived.metadata, policy);

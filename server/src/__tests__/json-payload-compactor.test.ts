@@ -46,26 +46,26 @@ describe("compactJsonPayload", () => {
     });
   });
 
-  it("strips null object properties recursively while preserving null array elements", () => {
+  it("strips null object properties recursively, including array elements", () => {
     const raw =
       '{"keep":1,"drop":null,"nested":{"drop":null,"keep":true},"items":[{"drop":null,"keep":"x"},null]}';
 
     const result = compactJsonPayload(raw, { stripNulls: true });
 
-    expect(result.text).toBe('{"keep":1,"nested":{"keep":true},"items":[{"keep":"x"},null]}');
+    expect(result.text).toBe('{"keep":1,"nested":{"keep":true},"items":[{"keep":"x"}]}');
     expect(result.validJson).toBe(true);
-    expect(result.removedFields).toBe(3);
+    expect(result.removedFields).toBe(4);
   });
 
-  it("strips empty-string object properties recursively while preserving empty-string array elements", () => {
+  it("strips empty-string object properties recursively, including array elements", () => {
     const raw =
       '{"keep":"text","drop":"","nested":{"drop":"","keep":"value"},"items":[{"drop":"","keep":"x"},""]}';
 
     const result = compactJsonPayload(raw, { stripEmptyStrings: true });
 
-    expect(result.text).toBe('{"keep":"text","nested":{"keep":"value"},"items":[{"keep":"x"},""]}');
+    expect(result.text).toBe('{"keep":"text","nested":{"keep":"value"},"items":[{"keep":"x"}]}');
     expect(result.validJson).toBe(true);
-    expect(result.removedFields).toBe(3);
+    expect(result.removedFields).toBe(4);
   });
 
   it("strips empty containers, including parents emptied by child stripping", () => {
@@ -77,11 +77,11 @@ describe("compactJsonPayload", () => {
       stripEmptyContainers: true,
     });
 
-    expect(result.text).toBe('{"keep":{"value":1},"arrayOfEmpties":[{}]}');
-    expect(result.removedFields).toBe(4);
+    expect(result.text).toBe('{"keep":{"value":1}}');
+    expect(result.removedFields).toBe(6);
   });
 
-  it("preserves array positions and container elements while pruning objects inside arrays", () => {
+  it("strips null, empty-string, and empty-container array elements while pruning objects inside arrays", () => {
     const raw = '{"items":[null,"",{},[],{"drop":null,"keep":1}]}';
 
     const result = compactJsonPayload(raw, {
@@ -90,8 +90,8 @@ describe("compactJsonPayload", () => {
       stripEmptyContainers: true,
     });
 
-    expect(result.text).toBe('{"items":[null,"",{},[],{"keep":1}]}');
-    expect(result.removedFields).toBe(1);
+    expect(result.text).toBe('{"items":[{"keep":1}]}');
+    expect(result.removedFields).toBe(5);
   });
 
   it("reports charsSaved and removedFields for pruned minified output", () => {

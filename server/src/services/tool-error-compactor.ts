@@ -33,16 +33,9 @@ function shouldStripFrame(line: string, stripNodeModulesFrames: boolean): boolea
   return line.includes("node_modules/") || line.includes("node:internal/");
 }
 
-function appendOmittedFramesLine(text: string, omittedFrames: number): string {
-  if (omittedFrames === 0) return text;
-  const omittedFramesLine = `  ... (${omittedFrames} stack frames omitted)`;
-  if (text.length === 0) return omittedFramesLine;
-  if (text.endsWith("\n")) return `${text}${omittedFramesLine}`;
-  return `${text}\n${omittedFramesLine}`;
-}
-
 function truncateToMaxChars(text: string, maxChars: number): { text: string; truncated: boolean } {
   if (text.length <= maxChars) return { text, truncated: false };
+  if (maxChars < TRUNCATION_SUFFIX_LENGTH) return { text: text.slice(0, Math.max(0, maxChars)), truncated: true };
   return {
     text: `${text.slice(0, maxChars - TRUNCATION_SUFFIX_LENGTH)}${TRUNCATION_SUFFIX}`,
     truncated: true,
@@ -81,11 +74,14 @@ export function compactToolErrorOutput(
     outputLines.push(line);
   }
 
-  const compactedText = appendOmittedFramesLine(outputLines.join("\n"), omittedFrames);
-  const truncationResult = truncateToMaxChars(compactedText, maxChars);
+  const bodyText = outputLines.join("\n");
+  const omittedFramesLine = omittedFrames > 0 ? `  ... (${omittedFrames} stack frames omitted)` : "";
+  const summary = omittedFramesLine === "" ? "" : `${bodyText.length === 0 ? "" : "\n"}${omittedFramesLine}`;
+  // 생략 프레임 요약 공간을 먼저 확보해 maxChars 절단이 그 요약을 지우지 못하게 한다.
+  const truncationResult = truncateToMaxChars(bodyText, Math.max(0, maxChars - summary.length));
 
   return {
-    text: truncationResult.text,
+    text: `${truncationResult.text}${summary}`,
     keptFrames,
     omittedFrames,
     truncated: truncationResult.truncated,

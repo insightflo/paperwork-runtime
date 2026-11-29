@@ -17,6 +17,9 @@ import {
  *   수행한다. 같은 트랜잭션 안에서 Rust fail-closed 렌더를 한 번 검증하므로 unresolved 토큰은
  *   핀 전체 롤백으로 닫힌다(all-or-none — workflow-selector-registration-race.test.ts 의
  *   선-핀 롤백 계약 유지). 검증 실패·바이너리 실패 모두 TS fallback 없이 롤백된다.
+ *   [의도된 트레이드오프] Rust SSOT 검증을 커밋 후로 옮기면 실패 시 첫 핀을 원자적으로
+ *   롤백할 수 없으므로 이 검증은 트랜잭션 안에 둔다. workflow-core-client 는 비동기 spawn
+ *   으로 이벤트 루프 점유를 제거하지만, 잠금 창은 helper timeout 까지 연장될 수 있다.
  */
 export const resolveWorkflowToolStepArgValues = withSelectedInputTransaction(
   async (input: ToolStepArgsResolutionInput): Promise<ResolvedToolStepArgValues> => {

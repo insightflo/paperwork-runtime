@@ -2,6 +2,8 @@ export interface StripNoiseOptions {
   stripAnsi?: boolean;
   stripHtmlComments?: boolean;
   stripZeroWidth?: boolean;
+  /** ZWNJ/ZWJ 도 제거한다. 이모지 합성·인도계 문자 표기를 깨므로 기본값은 false 다. */
+  stripJoiners?: boolean;
 }
 
 export interface StrippedNoiseResult {
@@ -33,7 +35,14 @@ export function stripPromptNoise(raw: string, options?: StripNoiseOptions): Stri
   }
 
   if (options?.stripZeroWidth !== false) {
-    cleaned = cleaned.replace(/[\u200B-\u200D\uFEFF]/g, () => {
+    cleaned = cleaned.replace(/[\u200B\uFEFF]/g, () => {
+      zeroWidthCharsRemoved += 1;
+      return "";
+    });
+  }
+
+  if (options?.stripJoiners === true) {
+    cleaned = cleaned.replace(/[\u200C\u200D]/g, () => {
       zeroWidthCharsRemoved += 1;
       return "";
     });
