@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { hasWorkflowExecutionHint } from "../services/workflow/control-flow/qa-workflow-hint.js";
+
+describe("queued run claim stall regression", () => {
+  it("does not treat a mission terminal closeout's context-only workflowRunId as workflow execution scope", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      wake: {
+        reason: "mission_terminal_run_closeout",
+        requestKind: "mission_terminal_run_closeout",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(false);
+  });
+
+  it("keeps an ordinary workflowRunId hint fail-closed when it is not the closeout context shape", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      wake: {
+        reason: "workflow_step_runnable",
+        requestKind: "workflow_step_runnable",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(true);
+  });
+
+  it.each([
+    ["step run", { workflowStepRunId: "step-1" }],
+    ["execution generation", { workflowExecutionGeneration: 2 }],
+    ["workflow attempt ref", { wakeRef: { attempt: 1 } }],
+  ])("does not broaden the closeout exemption when %s exists", (_label, patch) => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      wake: {
+        reason: "mission_terminal_run_closeout",
+        requestKind: "mission_terminal_run_closeout",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+      ...patch,
+    })).toBe(true);
+  });
+});
