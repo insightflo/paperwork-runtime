@@ -12,20 +12,15 @@
  *   입력: mission-intent(extractMissionIntent) + draft.refs.selectedExecutionUnits + successCriteria.
  * [수정시 주의]
  *   - Publication roles come only from scoped artifact contracts. Prose never grants roles or coverage.
- *   - 새 checklist 규칙 추가 시 reviewPlanAgainstIntent 에 추가하고 PlanQaDiagnosticCode/테스트 확장.
+ *   - 새 checklist 규칙 추가 시 crates/mission-core/src/plan_qa.rs 와 PlanQaDiagnosticCode/테스트 확장.
  *   - critiqueHook 은 async outsider — 순수 함수가 아닌 주입점. 기본 undefined(no-op).
  */
 import { intentSignalsByCategory, type MissionIntent } from "./mission-intent.js";
 import {
-  hasDeliveryActionRole,
-  hasArtifactProducerRole,
-  hasArtifactQaRole,
-  reviewDeliveryToolPreflightMarkers,
-  reviewArtifactWorkProductMarkers,
-} from "./mission-plan-artifact-contract.js";
-import { buildDependencyIndex, unitDependsOn } from "./mission-plan-unit-dependencies.js";
-import { reviewPublicationQaReceiptTopology, reviewPublicationVerificationTopology, reviewQaToolInputContract, type PlanningArtifactTool } from "./mission-plan-publication-contract.js";
-import { extractUnitRoles, hasPostDeliveryReadbackQa, type PlanQaUnitRole } from "./mission-plan-unit-roles.js";
+  reviewPublicationQaReceiptTopology,
+  reviewQaToolInputContract,
+  type PlanningArtifactTool,
+} from "./mission-plan-publication-contract.js";
 import { reviewPlanAgainstIntentViaRust } from "./mission-core-client-s9.js";
 
 export { extractUnitRoles } from "./mission-plan-unit-roles.js";
@@ -52,66 +47,10 @@ export interface PlanQaDiagnostic {
   message: string;
 }
 
-function reviewArtifactQaDeliveryOrder(input: {
-  intent: MissionIntent;
-  selectedExecutionUnits: ReadonlyArray<Record<string, unknown>>;
-  tools: readonly PlanningArtifactTool[];
-}): PlanQaDiagnostic[] {
-  if (!input.intent.publish) return [];
-
-  const deliveryIndexes = input.selectedExecutionUnits
-    .map((unit, index) => ({ unit, index }))
-    .filter(({ unit }) => hasDeliveryActionRole(unit, input.tools))
-    .map(({ index }) => index);
-  if (deliveryIndexes.length === 0) return [];
-
-  const artifactProducerIndexes = input.selectedExecutionUnits
-    .map((unit, index) => ({ unit, index }))
-    .filter(({ unit }) => hasArtifactProducerRole(unit) && !hasDeliveryActionRole(unit, input.tools))
-    .map(({ index }) => index);
-  if (artifactProducerIndexes.length === 0) return [];
-
-  const artifactQaIndexes = input.selectedExecutionUnits
-    .map((unit, index) => ({ unit, index }))
-    .filter(({ unit }) => hasArtifactQaRole(unit))
-    .map(({ index }) => index);
-
-  if (artifactQaIndexes.length === 0) {
-    return [{
-      code: "missing_artifact_qa_before_delivery",
-      severity: "invalid",
-      message: "배포할 산출물을 만드는 plan 이지만 배포 전에 산출물 자체(내용/형식/필수 조건/근거/템플릿 적용 등)를 검증하는 QA unit 이 없습니다. 산출물 작성 후, 배포 전에 [QA] 산출물 검증 unit 을 추가하세요.",
-    }];
-  }
-
-  const dependencyIndex = buildDependencyIndex(input.selectedExecutionUnits);
-  const ordered = deliveryIndexes.every((deliveryIndex) =>
-    artifactQaIndexes.some((qaIndex) =>
-      unitDependsOn(dependencyIndex, deliveryIndex, qaIndex) &&
-      artifactProducerIndexes.some((producerIndex) => unitDependsOn(dependencyIndex, qaIndex, producerIndex)),
-    ),
-  );
-  const reversed = artifactProducerIndexes.some((producerIndex) =>
-    artifactQaIndexes.some((qaIndex) => unitDependsOn(dependencyIndex, producerIndex, qaIndex)));
-
-  if (!ordered || reversed) {
-    return [{
-      code: "invalid_artifact_qa_delivery_order",
-      severity: "invalid",
-      message: "산출물 배포 workflow 의 순서가 잘못되었습니다. 조건 확인/사전 조사 → 산출물 작성 → [QA] 산출물 자체 검증 → 배포 → 배포 readback/최종 QA 순서가 되도록 dependsOn 을 수정하세요.",
-    }];
-  }
-
-  return [];
-}
-
 /**
  * [목적] intent 대 checklist 규칙을 적용해 diagnostic 들을 반환. 순수.
- * [규칙]
- *   - publish intent + publish/stage/deploy/readback unit 없음 → missing_publish_unit (invalid).
- *   - publish intent + publish unit 은 있으나 readback/QA 검증 unit 없음 → missing_publish_readback_qa (invalid).
- *   - audienceSplit intent + 대상 분기 근거 unit 없음(또는 successCriteria 에도 없음) → missing_audience_split (needs_clarification).
- *   - scenario intent + 시나리오/상황별 unit 없음(successCriteria 에도 없음) → missing_scenario_taxonomy (needs_clarification).
+ * [규칙] deterministic checklist 는 crates/mission-core/src/plan_qa.rs 가 SSOT 다.
+ *   본 함수는 Rust 결과를 그대로 반환하며 TS fallback 을 두지 않는다.
  * [입력] intent(extractMissionIntent), selectedExecutionUnits, successCriteria(선택).
  */
 export function reviewPlanAgainstIntent(input: {
@@ -120,79 +59,17 @@ export function reviewPlanAgainstIntent(input: {
   successCriteria?: unknown[];
   tools?: readonly PlanningArtifactTool[];
 }): PlanQaDiagnostic[] {
-  // [Rust opt-in] PAPERCLIP_MISSION_CORE_BIN 설정 시 9D 서브커맨드를 우선 실행한다. 단 critiqueHook
-  //   이 등록돼 있으면 Rust 를 우회하고 TS 를 직접 실행한다(LLM 확장점 활성 시 검증된 TS 경로 유지).
-  //   null(게이트 폐쇄/스폰 실패/non-zero 종료/shape 불량)이면 아래 TS 본문이 실행된다.
-  const { intent, selectedExecutionUnits, tools = [] } = input;
-  const viaRust = getMissionPlanQaCritiqueHook() === null ? reviewPlanAgainstIntentViaRust(input) : null;
-  if (viaRust !== null) {
-    // Always enforce Stage 40+ publication/QA input contract gates even when the Rust
-    // mission-core binary returns early (Rust 9D may lag TS topology rules).
-    const supplementalDiagnostics: PlanQaDiagnostic[] = Array.isArray(tools)
-      ? [
-          ...reviewPublicationQaReceiptTopology(selectedExecutionUnits, tools),
-          ...reviewQaToolInputContract(selectedExecutionUnits, tools),
-        ]
-      : [];
-    if (supplementalDiagnostics.length === 0) return viaRust;
-    const existingCodes = new Set(viaRust.map((diagnostic) => diagnostic.code));
-    return [...viaRust, ...supplementalDiagnostics.filter((diagnostic) => !existingCodes.has(diagnostic.code))];
-  }
-  const diagnostics: PlanQaDiagnostic[] = [
-    ...reviewArtifactWorkProductMarkers(selectedExecutionUnits, tools),
-    ...reviewDeliveryToolPreflightMarkers(selectedExecutionUnits),
-    ...reviewPublicationVerificationTopology(selectedExecutionUnits, tools),
-    ...reviewPublicationQaReceiptTopology(selectedExecutionUnits, tools),
-    ...reviewQaToolInputContract(selectedExecutionUnits, tools),
-  ];
-  if (!intent.publish && !intent.audienceSplit && !intent.scenario) {
-    return diagnostics;
-  }
-
-  const roles = selectedExecutionUnits.map(unit => extractUnitRoles(unit, tools));
-  const hasRole = (key: keyof PlanQaUnitRole): boolean => roles.some((role) => role[key]);
-
-  if (intent.publish) {
-    const publishTokens = intentSignalsByCategory(intent, "publish");
-    const why = publishTokens.length > 0 ? `(선언된 역할: ${publishTokens.join(", ")})` : "(게시 계약 필요)";
-    if (!hasRole("publish")) {
-      diagnostics.push({
-        code: "missing_publish_unit",
-        severity: "invalid",
-        message: `게시 계약이 필요하지만 ${why} selectedExecutionUnits 에 publication 역할이 선언된 도구가 없습니다. 게시 도구를 명시적으로 선택하세요.`,
-      });
-    } else if (!hasPostDeliveryReadbackQa(selectedExecutionUnits, tools)) {
-      diagnostics.push({
-        code: "missing_publish_readback_qa",
-        severity: "invalid",
-        message: `게시/배포 unit 은 있으나 게시물 검증(QA/readback) unit 이 없습니다 ${why}. 게시 후 산출물을 검증하는 [QA] unit 또는 readback 단계를 추가하세요.`,
-      });
-    }
-    diagnostics.push(...reviewArtifactQaDeliveryOrder({ intent, selectedExecutionUnits, tools }));
-  }
-
-  if (intent.audienceSplit) {
-    const audiences = intent.audiences.length > 0 ? intent.audiences.join(", ") : "복수 대상";
-    if (!hasRole("audienceSplit")) {
-      diagnostics.push({
-        code: "missing_audience_split",
-        severity: "needs_clarification",
-        message: `Brief 가 복수 대상(${audiences})을 구분하지만 selectedExecutionUnits/successCriteria 에 대상별 분기 근거가 없습니다. 각 대상별 가이드를 다루는 unit 또는 success criteria 를 추가하거나, 단일 대상으로 한정하려면 그 의도를 명시하세요.`,
-      });
-    }
-  }
-
-  if (intent.scenario) {
-    if (!hasRole("scenario")) {
-      diagnostics.push({
-        code: "missing_scenario_taxonomy",
-        severity: "needs_clarification",
-        message: `Brief 가 상황별/케이스별 처리를 요구하지만 시나리오 taxonomy unit 또는 success criteria 가 없습니다. 상황별 케이스를 다루는 unit 이나 success criteria 를 추가하세요.`,
-      });
-    }
-  }
-
-  return diagnostics;
+  const viaRust = reviewPlanAgainstIntentViaRust(input);
+  const { selectedExecutionUnits, tools = [] } = input;
+  const supplementalDiagnostics: PlanQaDiagnostic[] = Array.isArray(tools)
+    ? [
+        ...reviewPublicationQaReceiptTopology(selectedExecutionUnits, tools),
+        ...reviewQaToolInputContract(selectedExecutionUnits, tools),
+      ]
+    : [];
+  if (supplementalDiagnostics.length === 0) return viaRust;
+  const existingCodes = new Set(viaRust.map((diagnostic) => diagnostic.code));
+  return [...viaRust, ...supplementalDiagnostics.filter((diagnostic) => !existingCodes.has(diagnostic.code))];
 }
 
 /**
