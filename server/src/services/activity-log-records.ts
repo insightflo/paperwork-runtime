@@ -12,15 +12,26 @@ import { sanitizeRecord } from "../redaction.js";
 import { instanceSettingsService } from "./instance-settings.js";
 import type { LogActivityInput } from "./activity-log.js";
 
-/** DB 전용 감사 행 insert. redaction 만 적용하고 이벤트를 발행하지 않는다. */
-export async function insertActivityRecord(db: Db, input: LogActivityInput): Promise<void> {
+export async function redactActivityDetails(
+  db: Db,
+  details: Record<string, unknown> | null | undefined,
+): Promise<Record<string, unknown> | null> {
+  if (!details) return null;
   const currentUserRedactionOptions = {
     enabled: (await instanceSettingsService(db).getGeneral()).censorUsernameInLogs,
   };
-  const sanitizedDetails = input.details ? sanitizeRecord(input.details) : null;
-  const redactedDetails = sanitizedDetails
-    ? redactCurrentUserValue(sanitizedDetails, currentUserRedactionOptions)
-    : null;
+  return redactCurrentUserValue(sanitizeRecord(details), currentUserRedactionOptions);
+}
+
+/** DB 전용 감사 행 insert. redaction 만 적용하고 이벤트를 발행하지 않는다. */
+export async function insertActivityRecord(
+  db: Db,
+  input: LogActivityInput,
+  prepared?: { redactedDetails?: Record<string, unknown> | null },
+): Promise<void> {
+  const redactedDetails = prepared
+    ? prepared.redactedDetails ?? null
+    : await redactActivityDetails(db, input.details);
   await db.insert(activityLog).values({
     companyId: input.companyId,
     actorType: input.actorType,

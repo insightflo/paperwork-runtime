@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, companySkills } from "@paperclipai/db";
 import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
@@ -2226,8 +2226,17 @@ export function companySkillService(db: Db) {
 
   async function upsertImportedSkills(companyId: string, imported: ImportedSkill[]): Promise<CompanySkill[]> {
     const out: CompanySkill[] = [];
+    if (imported.length === 0) return out;
+    const importedKeys = Array.from(new Set(imported.map((skill) => skill.key)));
+    const existingRows = await db
+      .select()
+      .from(companySkills)
+      .where(and(eq(companySkills.companyId, companyId), inArray(companySkills.key, importedKeys)));
+    const existingByKey = new Map<string, CompanySkill>(
+      existingRows.map((row) => [row.key, toCompanySkill(row)] as [string, CompanySkill]),
+    );
     for (const skill of imported) {
-      const existing = await getByKey(companyId, skill.key);
+      const existing = existingByKey.get(skill.key) ?? null;
       const existingMeta = existing ? getSkillMeta(existing) : {};
       const incomingMeta = skill.metadata && isPlainRecord(skill.metadata) ? skill.metadata : {};
       const incomingOwner = asString(incomingMeta.owner);
@@ -2277,7 +2286,9 @@ export function companySkillService(db: Db) {
           .returning()
           .then((rows) => rows[0] ?? null);
       if (!row) throw notFound("Failed to persist company skill");
-      out.push(toCompanySkill(row));
+      const persisted = toCompanySkill(row);
+      existingByKey.set(skill.key, persisted);
+      out.push(persisted);
     }
     return out;
   }
