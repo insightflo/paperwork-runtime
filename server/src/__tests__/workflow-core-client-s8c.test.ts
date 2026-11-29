@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyRunInputDerivations,
   extractYoutubeVideoId,
@@ -14,7 +14,6 @@ import {
   summarizeDefinitionStepWarnings,
   validateWorkflowDefinitionSteps,
 } from "../services/workflow/definition-step-validation.js";
-import { resetWorkflowCoreFallbackWarningsForTests } from "../services/workflow/workflow-core-client.js";
 import {
   applyRunInputDerivationsWithNodeFallback,
   extractYoutubeVideoIdWithNodeFallback,
@@ -25,13 +24,9 @@ import {
 } from "../services/workflow/workflow-core-client-s8c.js";
 
 /**
- * [목적] Stage 8C Node 브리지(workflow-core-client-s8c)의 양 팔 검증.
- *   - Node fallback 팔: WORKFLOW_CORE_RUST=0 / bin 미설정 → TS 구현 결과 그대로(무음).
- *   - 실 Rust bin 팔: PAPERCLIP_WORKFLOW_CORE_BIN=release bin → TS 와 동일 결과.
- *   - canned bin: 서브커맨드별 고정 응답으로 Rust 팔 실행을 증명.
- *   - missing/malformed/wrong-shape bin → warn-once 후 TS fallback.
- *   입력별 전수 패리티(zod union·derivation·warning edge case)는
- *   workflow-core-rust-parity-s8c.test.ts 담당.
+ * Stage 8C workflow-core Rust SSOT wiring tests.
+ * TS fallback was removed; the Rust binary is authoritative and failures fail closed.
+ * Input-by-input parity remains in workflow-core-rust-parity-s8c.test.ts.
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -42,7 +37,7 @@ let cannedBin: string;
 let errArmBin: string;
 let wrongShapeBin: string;
 let garbageBin: string;
-let warn: MockInstance;
+let failingBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -67,7 +62,9 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
-  execFileSync(process.env.CARGO || "cargo",
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
     ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
     { stdio: "inherit" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s8c-"));
@@ -75,17 +72,15 @@ beforeAll(async () => {
   errArmBin = await writeBin("err-arm", ERR_ARM_SCRIPT);
   wrongShapeBin = await writeBin("wrong-shape", 'cat >/dev/null; echo "{}"');
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
-}, 120_000);
+  failingBin = await writeBin("failing", "cat >/dev/null; echo 'boom' >&2; exit 1");
+}, 240_000);
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  vi.stubEnv("WORKFLOW_CORE_RUST", ""); // 게이트 열림(unset 과 동급)
-  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", ""); // 기본: bin 미설정
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetWorkflowCoreFallbackWarningsForTests();
+  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "");
 });
 
 afterEach(() => {
@@ -112,7 +107,7 @@ const WARNINGS = [
   { kind: "workproduct_selector_missing", stepId: "c", referencedStepId: "p", message: "m" },
 ] as never;
 
-/** [서브커맨드, 브리지 호출, TS 직접 호출] — 같은 입력을 양 팔에 먹인다. */
+/** [subcommand, bridge call, public service call] — the same input reaches both surfaces. */
 const CASES: [string, () => Promise<unknown>, () => unknown][] = [
   ["extract-youtube-video-id",
     () => extractYoutubeVideoIdWithNodeFallback(YT_VALUE),
@@ -134,7 +129,7 @@ const CASES: [string, () => Promise<unknown>, () => unknown][] = [
     () => summarizeDefinitionStepWarnings(WARNINGS)],
 ];
 
-/** canned 응답 해석 결과 — CASES 와 같은 순서. ok arm 은 TS 결과와 달라 Rust 팔 실행을 증명한다. */
+/** Canned responses in CASES order; differing marker values prove Rust execution. */
 const CANNED: unknown[] = [
   "rust-arm-id",
   undefined,
@@ -144,72 +139,79 @@ const CANNED: unknown[] = [
   [{ kind: "workproduct_selector_missing", stepId: "s", referencedStepId: "rust-arm" }],
 ];
 
-describe("workflow-core-client-s8c bridges", () => {
-  it("Node arm (WORKFLOW_CORE_RUST=0) returns TS results without spawning or warning", async () => {
+async function expectAllCasesToReject(pattern: RegExp): Promise<void> {
+  for (const [name, run] of CASES) {
+    await expect(run(), name).rejects.toThrow(pattern);
+  }
+}
+
+describe("workflow-core-client-s8c Rust SSOT wiring", () => {
+  it("auto-resolves the workspace Rust binary when PAPERCLIP_WORKFLOW_CORE_BIN is unset", async () => {
+    for (const [name, run, service] of CASES) {
+      expect(await run(), name).toEqual(service());
+    }
+  });
+
+  it("ignores the legacy WORKFLOW_CORE_RUST gate and still invokes Rust", async () => {
     vi.stubEnv("WORKFLOW_CORE_RUST", "0");
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin); // 스폰되면 rust-arm marker — Node 팔 증명
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
-    }
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("bin unset also uses Node silently on all six", async () => {
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
-    }
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("live Rust arm matches the TS implementations on all six subcommands", async () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
-    }
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("canned Rust output is returned verbatim (Rust 팔 실행 증명)", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
     for (const [index, [name, run]] of CASES.entries()) {
       expect(await run(), name).toEqual(CANNED[index]);
     }
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("canned error arm maps to the TS derivation error shape", async () => {
+  it("explicit PAPERCLIP_WORKFLOW_CORE_BIN override works on all six subcommands", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
+    for (const [name, run, service] of CASES) {
+      expect(await run(), name).toEqual(service());
+    }
+  });
+
+  it("canned Rust output is returned verbatim", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
+    for (const [index, [name, run]] of CASES.entries()) {
+      expect(await run(), name).toEqual(CANNED[index]);
+    }
+  });
+
+  it("canned error arm maps to the derivation error shape", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", errArmBin);
     expect(await applyRunInputDerivationsWithNodeFallback(RUN_INPUTS, METADATA))
       .toEqual({ status: "error", key: "k", message: "m" });
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("missing binary falls back to TS and warns once per subcommand", async () => {
+  it("a valid null YouTube extraction remains a valid Rust result", async () => {
+    expect(await extractYoutubeVideoIdWithNodeFallback("no video token here")).toBeNull();
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
+    expect(await extractYoutubeVideoIdWithNodeFallback("no video token here")).toBeNull();
+  });
+
+  it("fails closed on a missing binary path for all six subcommands", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
-    const [, run, ts] = CASES[0];
-    expect(await run()).toEqual(ts());
-    expect(await run()).toEqual(ts());
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("extract-youtube-video-id"));
+    await expectAllCasesToReject(/spawn_error/);
   });
 
-  it("non-JSON stdout falls back with a contract warning", async () => {
+  it("fails closed on a relative env path for all six subcommands", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "relative/paperclip-workflow-core");
+    await expectAllCasesToReject(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
+  });
+
+  it("fails closed on non-JSON stdout for all six subcommands", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
-    expect(await CASES[5][1]()).toEqual(CASES[5][2]());
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("workflow_core_bad_json"));
+    await expectAllCasesToReject(/bad_json/);
   });
 
-  it("wrong-shape stdout falls back per subcommand with a contract warning", async () => {
+  it("fails closed on wrong-shape stdout for all six subcommands", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
-    }
-    expect(warn).toHaveBeenCalledTimes(CASES.length);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("bad_shape"));
+    await expectAllCasesToReject(/bad_shape/);
   });
 
-  it("semantic errors reject identically on both arms (Rust exit 1 → TS 재판정)", async () => {
+  it("fails closed on non-zero exit for all six subcommands", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
+    await expectAllCasesToReject(/boom/);
+  });
+
+  it("semantic errors reject through the strict Rust path", async () => {
     const rejecting = [
       () => extractYoutubeVideoIdWithNodeFallback(null as never),
       () => validateRunInputDeclarationsWithNodeFallback([{ key: "a-b" }] as never),
