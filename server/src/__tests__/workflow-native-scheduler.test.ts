@@ -152,7 +152,7 @@ describe("native workflow scheduler shadow loop", () => {
 
     await scheduler.tick(now);
 
-    expect(dispatchQueuedToolSteps).toHaveBeenCalledWith({} as never, { now });
+    expect(dispatchQueuedToolSteps).toHaveBeenCalledWith({} as never, { now, limit: 5 });
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({
       mode: "active",
       candidateCount: 0,
@@ -194,7 +194,7 @@ describe("native workflow scheduler shadow loop", () => {
     scheduler.stop();
   });
 
-  it("does not overlap a ten-second queue tick with an unresolved dispatch", async () => {
+  it("self-schedules the ten-second queue lane instead of overlapping an unresolved dispatch", async () => {
     let resolveDispatch!: () => void;
     let markDispatchStarted!: () => void;
     const dispatchStarted = new Promise<void>((resolve) => {
@@ -221,14 +221,12 @@ describe("native workflow scheduler shadow loop", () => {
     });
 
     scheduler.start();
+    await vi.advanceTimersByTimeAsync(1_000);
     await dispatchStarted;
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(dispatchQueuedToolSteps).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(
-      { mode: "active" },
-      "Native workflow tool-step queue tick skipped because previous tick is still running",
-    );
+    expect(logger.warn).not.toHaveBeenCalled();
 
     resolveDispatch();
     await Promise.resolve();
