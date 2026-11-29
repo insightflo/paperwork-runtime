@@ -55,12 +55,12 @@ interface KanbanBoardProps {
 function KanbanColumn({
   status,
   issues,
-  agents,
+  agentNameById,
   liveIssueIds,
 }: {
   status: string;
   issues: Issue[];
-  agents?: Agent[];
+  agentNameById: Map<string, string>;
   liveIssueIds?: Set<string>;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status });
@@ -93,7 +93,7 @@ function KanbanColumn({
             <KanbanCard
               key={issue.id}
               issue={issue}
-              agents={agents}
+              agentNameById={agentNameById}
               isLive={liveIssueIds?.has(issue.id)}
             />
           ))}
@@ -107,12 +107,12 @@ function KanbanColumn({
 
 function KanbanCard({
   issue,
-  agents,
+  agentNameById,
   isLive,
   isOverlay,
 }: {
   issue: Issue;
-  agents?: Agent[];
+  agentNameById: Map<string, string>;
   isLive?: boolean;
   isOverlay?: boolean;
 }) {
@@ -131,8 +131,8 @@ function KanbanCard({
   };
 
   const agentName = (id: string | null) => {
-    if (!id || !agents) return null;
-    return agents.find((a) => a.id === id)?.name ?? null;
+    if (!id) return null;
+    return agentNameById.get(id) ?? null;
   };
 
   return (
@@ -202,6 +202,14 @@ export function KanbanBoard({
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
+
+  const agentNameById = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const agent of agents ?? []) {
+      if (!byId.has(agent.id)) byId.set(agent.id, agent.name);
+    }
+    return byId;
+  }, [agents]);
 
   const columnIssues = useMemo(() => {
     const grouped: Record<string, Issue[]> = {};
@@ -274,14 +282,14 @@ export function KanbanBoard({
             key={status}
             status={status}
             issues={columnIssues[status] ?? []}
-            agents={agents}
+            agentNameById={agentNameById}
             liveIssueIds={liveIssueIds}
           />
         ))}
       </div>
       <DragOverlay>
         {activeIssue ? (
-          <KanbanCard issue={activeIssue} agents={agents} isOverlay />
+          <KanbanCard issue={activeIssue} agentNameById={agentNameById} isOverlay />
         ) : null}
       </DragOverlay>
     </DndContext>

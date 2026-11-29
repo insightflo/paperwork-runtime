@@ -15,6 +15,7 @@ import { resolveAgentWaitState } from "./SidebarWaitChip";
 import { AgentRow, classifyAgentActivity, sortByHierarchy, type AgentEntry } from "./SidebarAgentRow";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Agent } from "@paperclipai/shared";
+import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
 
 const IDLE_TOGGLE =
   "mt-1 flex w-full items-center rounded-[7px] font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-slate-200/50 hover:text-foreground dark:hover:bg-white/[0.04] dark:hover:text-foreground";
@@ -59,6 +60,21 @@ export function SidebarAgents() {
     return counts;
   }, [liveRuns]);
 
+  const pendingDecisionsByAgent = useMemo(() => {
+    const grouped = new Map<string, OperatorDecisionView[]>();
+    for (const decision of pendingDecisions?.data ?? []) {
+      const requestedBy = decision.requestedBy;
+      if (decision.status !== "pending" || !requestedBy || requestedBy.type !== "agent") continue;
+      const existing = grouped.get(requestedBy.id);
+      if (existing) {
+        existing.push(decision);
+      } else {
+        grouped.set(requestedBy.id, [decision]);
+      }
+    }
+    return grouped;
+  }, [pendingDecisions?.data]);
+
   const visibleAgents = useMemo(() => {
     const filtered = (agents ?? []).filter((a: Agent) => a.status !== "terminated");
     return sortByHierarchy(filtered);
@@ -75,14 +91,14 @@ export function SidebarAgents() {
       const runCount = liveCountByAgent.get(agent.id) ?? 0;
       const waitState = resolveAgentWaitState({
         agentId: agent.id,
-        pendingDecisions: pendingDecisions?.data,
+        pendingDecisions: pendingDecisionsByAgent.get(agent.id),
         liveRunCount: runCount,
       });
       const entry: AgentEntry = { agent, runCount, waitState, activity: classifyAgentActivity(agent, waitState) };
       (entry.activity === "idle" ? groups.idle : groups.pinned).push(entry);
     }
     return groups;
-  }, [visibleAgents, liveCountByAgent, pendingDecisions]);
+  }, [visibleAgents, liveCountByAgent, pendingDecisionsByAgent]);
 
   const idleLabel = `대기 (${idle.length})`;
   const renderRow = (entry: AgentEntry) => (
