@@ -16,6 +16,11 @@ import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { renewOwnerHumanRequestWithCard } from "./owner-human-request-renew.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";
 import { loadCompanySystemLanguage } from "./system-language.js";
+import {
+  createOwnerUnblockCapEscalationCard,
+  ensureOwnerUnblockCapEscalation,
+  type OwnerUnblockCapEscalation,
+} from "./owner-unblock-cap-escalation.js";
 import { isIneligibleUnblockSourceIssue, loadIneligibleUnblockRunIds, MAX_SOURCE_ANCHORS } from "./unblock-source-eligibility.js";
 
 type OwnerUnblockAnchorDependencies = {
@@ -27,13 +32,21 @@ const fail = (): never => { throw conflict("Owner unblock anchor conflict", {
   reason: "owner_unblock_anchor_changed",
 }); };
 
+type EnsureOwnerUnblockResult = {
+  mission: MissionRow;
+  source: IssueRow;
+  issue: IssueRow;
+  created: boolean;
+  capEscalation?: OwnerUnblockCapEscalation;
+};
+
 export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIssue }: OwnerUnblockAnchorDependencies) {
   return async function ensureMainExecutorUnblockIssue(
     observedMission: MissionRow,
     blockedIssue: IssueRow,
     options: { renewAfterNoActionWaiting?: boolean; governanceEvidence?: string[]; notifyOwner?: boolean } = {},
   ): Promise<IssueRow> {
-    const result = await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx): Promise<EnsureOwnerUnblockResult> => {
       const [mission] = await tx.select().from(missions).where(and(
         eq(missions.id, observedMission.id), eq(missions.companyId, observedMission.companyId))).for("update");
       if (!mission || mission.ownerAgentId !== observedMission.ownerAgentId
@@ -146,12 +159,17 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
         }
       }
       // Anchor cap: bound how many anchors one source issue can accumulate even
-      // when every card keeps dying without recovery. Reuse the latest anchor.
+      // when every card keeps dying without recovery. Once the cap is exhausted,
+      // exactly one mission-level operator card is the live escalation surface;
+      // reusing a dead anchor must not become a repeating warning loop.
       if (visible.length >= MAX_SOURCE_ANCHORS) {
         const latest = visible[visible.length - 1]!;
-        logger.warn({ missionId: mission.id, sourceIssueId: source.id, anchors: visible.length },
-          "owner unblock anchor cap reached; reusing the latest anchor instead of creating another");
-        return { mission, source, issue: latest, created: false };
+        const capEscalation = await ensureOwnerUnblockCapEscalation(tx as unknown as Db, {
+          mission, source, latestAnchor: latest, visibleAnchors: visible.length,
+          workflowRunId: run?.id ?? null,
+        });
+        return { mission, source, issue: latest, created: false,
+          ...(capEscalation ? { capEscalation } : {}) };
       }
       // A real blocked source needs a live anchor even without any human lifetime.
       // Preserve the existing explicit no-action renewal for nonblocked legacy callers.
@@ -213,6 +231,11 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
       }
       return { mission, source, issue, created: true };
     });
+    if (result.capEscalation) {
+      await createOwnerUnblockCapEscalationCard(db, {
+        mission: result.mission, source: result.source, escalation: result.capEscalation,
+      });
+    }
     if (result.created && options.notifyOwner !== false && deps.onOwnerActionCreated) {
       void Promise.resolve(deps.onOwnerActionCreated({
         mission: result.mission, issue: result.issue, sourceIssue: result.source,
