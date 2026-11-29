@@ -1,11 +1,18 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Agent, Issue, LiveEvent } from "@paperclipai/shared";
 import { authApi } from "../api/auth";
 import { useCompany } from "./CompanyContext";
 import type { ToastInput } from "./ToastContext";
 import { useToast } from "./ToastContext";
 import { queryKeys } from "../lib/queryKeys";
+import {
+  createLiveQueryInvalidationBatcher,
+  invalidateActivityQueries,
+  invalidateHeartbeatQueries,
+  resolveIssueQueryRefs,
+  type LiveQueryClient,
+} from "../lib/live-query-invalidations";
 
 const TOAST_COOLDOWN_WINDOW_MS = 10_000;
 const TOAST_COOLDOWN_MAX = 3;
@@ -25,7 +32,7 @@ function shortId(value: string) {
 }
 
 function resolveAgentName(
-  queryClient: QueryClient,
+  queryClient: LiveQueryClient,
   companyId: string,
   agentId: string,
 ): string | null {
@@ -41,7 +48,7 @@ function truncate(text: string, max: number): string {
 }
 
 function resolveActorLabel(
-  queryClient: QueryClient,
+  queryClient: LiveQueryClient,
   companyId: string,
   actorType: string | null,
   actorId: string | null,
@@ -63,38 +70,8 @@ interface IssueToastContext {
   href: string;
 }
 
-function resolveIssueQueryRefs(
-  queryClient: QueryClient,
-  companyId: string,
-  issueId: string,
-  details: Record<string, unknown> | null,
-): string[] {
-  const refs = new Set<string>([issueId]);
-  const detailIssue = queryClient.getQueryData<Issue>(queryKeys.issues.detail(issueId));
-  const listIssues = queryClient.getQueryData<Issue[]>(queryKeys.issues.list(companyId));
-  const detailsIdentifier =
-    readString(details?.identifier) ??
-    readString(details?.issueIdentifier);
-
-  if (detailsIdentifier) refs.add(detailsIdentifier);
-
-  if (detailIssue?.id) refs.add(detailIssue.id);
-  if (detailIssue?.identifier) refs.add(detailIssue.identifier);
-
-  const listIssue = listIssues?.find((issue) => {
-    if (issue.id === issueId) return true;
-    if (issue.identifier && issue.identifier === issueId) return true;
-    if (detailsIdentifier && issue.identifier === detailsIdentifier) return true;
-    return false;
-  });
-  if (listIssue?.id) refs.add(listIssue.id);
-  if (listIssue?.identifier) refs.add(listIssue.identifier);
-
-  return Array.from(refs);
-}
-
 function resolveIssueToastContext(
-  queryClient: QueryClient,
+  queryClient: LiveQueryClient,
   companyId: string,
   issueId: string,
   details: Record<string, unknown> | null,
@@ -150,7 +127,7 @@ function describeIssueUpdate(details: Record<string, unknown> | null): string | 
 }
 
 function buildActivityToast(
-  queryClient: QueryClient,
+  queryClient: LiveQueryClient,
   companyId: string,
   payload: Record<string, unknown>,
   currentActor: { userId: string | null; agentId: string | null },
@@ -264,7 +241,7 @@ function buildJoinRequestToast(
 function buildAgentStatusToast(
   payload: Record<string, unknown>,
   nameOf: (id: string) => string | null,
-  queryClient: QueryClient,
+  queryClient: LiveQueryClient,
   companyId: string,
 ): ToastInput | null {
   const agentId = readString(payload.agentId);
@@ -328,110 +305,6 @@ function buildRunStatusToast(
   };
 }
 
-function invalidateHeartbeatQueries(
-  queryClient: ReturnType<typeof useQueryClient>,
-  companyId: string,
-  payload: Record<string, unknown>,
-) {
-  queryClient.invalidateQueries({ queryKey: queryKeys.liveRuns(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatAttention(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatStats(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatCount(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.costs(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(companyId) });
-
-  const agentId = readString(payload.agentId);
-  if (agentId) {
-    queryClient.invalidateQueries({ queryKey: queryKeys.agents.detail(agentId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(companyId, agentId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatStats(companyId, agentId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatCount(companyId, agentId) });
-  }
-}
-
-function invalidateActivityQueries(
-  queryClient: ReturnType<typeof useQueryClient>,
-  companyId: string,
-  payload: Record<string, unknown>,
-) {
-  queryClient.invalidateQueries({ queryKey: queryKeys.activity(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(companyId) });
-  queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(companyId) });
-
-  const entityType = readString(payload.entityType);
-  const entityId = readString(payload.entityId);
-
-  if (entityType === "issue") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(companyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.listTouchedByMe(companyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.issues.listUnreadTouchedByMe(companyId) });
-    if (entityId) {
-      const details = readRecord(payload.details);
-      const issueRefs = resolveIssueQueryRefs(queryClient, companyId, entityId, details);
-      for (const ref of issueRefs) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.detail(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.comments(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.activity(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.runs(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.documents(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.attachments(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.approvals(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.liveRuns(ref) });
-        queryClient.invalidateQueries({ queryKey: queryKeys.issues.activeRun(ref) });
-      }
-    }
-    return;
-  }
-
-  if (entityType === "agent") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(companyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.org(companyId) });
-    if (entityId) {
-      queryClient.invalidateQueries({ queryKey: queryKeys.agents.detail(entityId) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(companyId, entityId) });
-    }
-    return;
-  }
-
-  if (entityType === "project") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.list(companyId) });
-    if (entityId) queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(entityId) });
-    return;
-  }
-
-  if (entityType === "goal") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.goals.list(companyId) });
-    if (entityId) queryClient.invalidateQueries({ queryKey: queryKeys.goals.detail(entityId) });
-    return;
-  }
-
-  if (entityType === "approval") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(companyId) });
-    return;
-  }
-
-  if (entityType === "join_request") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.access.joinRequests(companyId) });
-    return;
-  }
-
-  if (entityType === "cost_event") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.costs(companyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.usageByProvider(companyId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.usageWindowSpend(companyId) });
-    // usageQuotaWindows is intentionally excluded: quota windows come from external provider
-    // apis on a 5-minute poll and do not change in response to cost events logged by agents
-    return;
-  }
-
-  if (entityType === "company") {
-    queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
-  }
-}
-
 interface ToastGate {
   cooldownHits: Map<string, number[]>;
   suppressUntil: number;
@@ -468,7 +341,7 @@ function gatedPushToast(
 }
 
 function handleLiveEvent(
-  queryClient: QueryClient,
+  queryClient: LiveQueryClient,
   expectedCompanyId: string,
   event: LiveEvent,
   pushToast: (toast: ToastInput) => string | null,
@@ -541,6 +414,9 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
     let reconnectTimer: number | null = null;
     let socket: WebSocket | null = null;
 
+    const invalidationBatcher = createLiveQueryInvalidationBatcher(queryClient);
+    const liveQueryClient = invalidationBatcher.queryClient;
+
     const clearReconnect = () => {
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
@@ -577,7 +453,7 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
 
         try {
           const parsed = JSON.parse(raw) as LiveEvent;
-          handleLiveEvent(queryClient, selectedCompanyId, parsed, pushToast, gateRef.current, {
+          handleLiveEvent(liveQueryClient, selectedCompanyId, parsed, pushToast, gateRef.current, {
             userId: currentUserId,
             agentId: null,
           });
@@ -600,6 +476,7 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
 
     return () => {
       closed = true;
+      invalidationBatcher.dispose();
       clearReconnect();
       if (socket) {
         socket.onopen = null;

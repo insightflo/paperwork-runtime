@@ -47,6 +47,7 @@ export async function cleanupExpiredNonces(db: Db): Promise<number> {
 export function createNonceCleanupJob(db: Db) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let generation = 0;
+  let runInFlight = false;
   const activeRuns = new Set<Promise<void>>();
 
   function trackRun(promise: Promise<void>): Promise<void> {
@@ -56,6 +57,8 @@ export function createNonceCleanupJob(db: Db) {
   }
 
   async function run(): Promise<void> {
+    if (runInFlight) return;
+    runInFlight = true;
     try {
       const count = await cleanupExpiredNonces(db);
       if (count > 0) {
@@ -63,6 +66,8 @@ export function createNonceCleanupJob(db: Db) {
       }
     } catch (err) {
       logger.error({ err }, "SRB nonce cleanup: failed");
+    } finally {
+      runInFlight = false;
     }
   }
 
@@ -73,6 +78,7 @@ export function createNonceCleanupJob(db: Db) {
       timer = setInterval(() => {
         if (timer && currentGeneration === generation) void trackRun(run());
       }, CLEANUP_INTERVAL_MS);
+      timer.unref?.();
       // Run immediately on start
       void trackRun(run());
     },

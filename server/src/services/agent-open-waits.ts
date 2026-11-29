@@ -59,12 +59,15 @@ export function createAgentOpenWaitStore() {
   const waits = new Map<string, AgentOpenWait>();
 
   function pruneExpired(nowMs: number): void {
+    const expiredIds: string[] = [];
     for (const wait of waits.values()) {
       if (wait.status === "waiting" && wait.expiresAtMs !== null && wait.expiresAtMs <= nowMs) {
         wait.status = "expired";
         wait.updatedAtMs = nowMs;
+        expiredIds.push(wait.id);
       }
     }
+    for (const id of expiredIds) waits.delete(id);
   }
 
   return {
@@ -106,6 +109,7 @@ export function createAgentOpenWaitStore() {
           resumed.push({ ...wait });
         }
       }
+      for (const wait of resumed) waits.delete(wait.id);
       return resumed;
     },
 
@@ -116,6 +120,7 @@ export function createAgentOpenWaitStore() {
       }
       wait.status = "cancelled";
       wait.updatedAtMs = defaultNowMs();
+      waits.delete(waitId);
       return true;
     },
 
@@ -132,6 +137,10 @@ export function createAgentOpenWaitStore() {
         active.push({ ...wait });
       }
       return active;
+    },
+
+    storedWaitCount(): number {
+      return waits.size;
     },
   };
 }

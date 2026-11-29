@@ -142,23 +142,18 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
   });
 
   let projectId = readNonEmptyString(enrichedContextSnapshot.projectId);
-  if (!projectId && issueId) {
-    projectId = await db
-      .select({ projectId: issues.projectId })
+  const missionIdFromContext = readNonEmptyString(enrichedContextSnapshot.missionId);
+  let missionIdFromIssue: string | null = null;
+  if (issueId && (!projectId || !missionIdFromContext)) {
+    const issueScope = await db
+      .select({ projectId: issues.projectId, missionId: issues.missionId })
       .from(issues)
       .where(and(eq(issues.id, issueId), eq(issues.companyId, agent.companyId)))
-      .then((rows) => rows[0]?.projectId ?? null);
+      .then((rows) => rows[0] ?? null);
+    projectId = projectId ?? issueScope?.projectId ?? null;
+    missionIdFromIssue = issueScope?.missionId ?? null;
   }
-
-  const missionIdForWake =
-    readNonEmptyString(enrichedContextSnapshot.missionId) ??
-    (issueId
-      ? await db
-          .select({ missionId: issues.missionId })
-          .from(issues)
-          .where(and(eq(issues.id, issueId), eq(issues.companyId, agent.companyId)))
-          .then((rows) => rows[0]?.missionId ?? null)
-      : null);
+  const missionIdForWake = missionIdFromContext ?? missionIdFromIssue;
   const requestedWorkflowRunId = readNonEmptyString(enrichedContextSnapshot.workflowRunId)
     ?? readNonEmptyString((payload as Record<string, unknown> | null)?.["workflowRunId"] as string)
     ?? null;
@@ -184,7 +179,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
       ?? reason
       ?? source,
     issueId: issueId ?? null,
-    missionId: (missionIdForWake ?? readNonEmptyString(enrichedContextSnapshot.missionId)) ?? null,
+    missionId: missionIdForWake,
     workflowRunId: workflowRunIdForWake,
     workflowStepRunId: workflowStepRunIdForWake,
     ...(workflowExecutionGeneration !== null ? { workflowExecutionGeneration } : {}),
@@ -326,7 +321,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
   if (issueId && !bypassIssueExecutionLock) {
     const agentNameKey = normalizeAgentNameKey(agent.name);
     const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey, {
-      missionId: readNonEmptyString(enrichedContextSnapshot.missionId),
+      missionId: missionIdFromContext,
     });
     const isWorkflowStepResume = isWorkflowStepResumeWake({
       requestKind: typedQueueColumns.requestKind,
@@ -544,7 +539,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
         };
 
         const existingDeferred = await tx
-          .select()
+          .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
           .from(agentWakeupRequests)
           .where(
             and(
@@ -600,7 +595,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
       // 않는다(중복 run/issue 차단). 대신 wakeup request 를 runId=null queued
       // 상태로 남겨 실행요청 Queue 처럼 처리하고, agent/mission slot 이 비면
       // startNextQueuedRunForAgent 가 실제 heartbeat run 으로 승격한다.
-      const missionIdForDedup = readNonEmptyString(enrichedContextSnapshot.missionId);
+      const missionIdForDedup = missionIdFromContext;
       if (missionIdForDedup) {
         const inFlightClause = await lifecycleInFlightClause(tx as unknown as Parameters<typeof lifecycleInFlightClause>[0]);
         const existingMissionRun = await tx
@@ -623,7 +618,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             [deferredWakeContextKey]: enrichedContextSnapshot,
           };
           const existingQueuedWake = await tx
-            .select()
+            .select({ id: agentWakeupRequests.id, coalescedCount: agentWakeupRequests.coalescedCount, payload: agentWakeupRequests.payload })
             .from(agentWakeupRequests)
             .where(
               and(
@@ -789,7 +784,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
 
     const wakeupRequest = await insertWorkflowWakeRequest(execDb, wakeDefaults).then((rows) => rows[0]);
 
-    const wakeupMissionId = readNonEmptyString(enrichedContextSnapshot.missionId);
+    const wakeupMissionId = missionIdFromContext;
     const wakeupEffectiveTaskKey = wakeupMissionId ? `mission:${wakeupMissionId}` : taskKey;
     const sessionBefore = await resolveSessionBeforeForWakeup(agent, wakeupEffectiveTaskKey, {
       missionId: wakeupMissionId,

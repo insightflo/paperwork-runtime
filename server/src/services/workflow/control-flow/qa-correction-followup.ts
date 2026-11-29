@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, count, eq, is, sql } from "drizzle-orm";
+import { and, count, eq, inArray, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, missions, qualityActions,
   qualityActionGroups, qualityEvidenceRefs, qualityPolicyVersions, workflowRuns, workflowStepRuns,
@@ -58,10 +58,10 @@ export async function readIssuedQaCorrectionFollowup(db: QaCorrectionDb, value: 
   const issued = await readIssued(db, { companyId: ref.companyId, workflowRunId: ref.workflowRunId, appliedEventId: ref.appliedEventId });
   const matches = issued.followups.filter(f => f.requestId === ref.requestId);
   requireFollowup(matches.length === 1, "request");
-  const followup = matches[0]!, rows: Event[] = [];
-  for (const id of issued.applied.followupEventIds) {
-    const [row] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.id, id));
-    requireFollowup(row, "record");
+  const followup = matches[0]!, rows: Event[] = [], ids = issued.applied.followupEventIds;
+  const eventsById = new Map((ids.length ? await db.select().from(workflowTransitionEvents).where(inArray(workflowTransitionEvents.id, ids)) : []).map(row => [row.id, row] as const));
+  for (const id of ids) {
+    const row = eventsById.get(id); requireFollowup(row, "record");
     if (same(parseQaCorrectionEventPayload("qa_correction_followup_requested", row.payload), followup)) rows.push(row);
   }
   requireFollowup(rows.length === 1 && rows[0]!.companyId === ref.companyId

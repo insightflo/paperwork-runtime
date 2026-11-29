@@ -14,7 +14,8 @@ use std::sync::OnceLock;
 const DUPLICATE_EXCERPT_CHARS: usize = 140;
 
 fn sha256_hex(s: &str) -> String {
-    Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    const H: &[u8; 16] = b"0123456789abcdef";
+    Sha256::digest(s.as_bytes()).iter().flat_map(|b| [H[usize::from(b >> 4)] as char, H[usize::from(b & 0x0f)] as char]).collect()
 }
 
 /// Node localeCompare 기본 로케일: LC_ALL > LANG, C/POSIX·미설정 → en-US.

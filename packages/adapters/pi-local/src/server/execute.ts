@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +48,11 @@ import {
 } from "./rate-limit-backoff.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
+export function buildPiRuntimeResourceArgs(extensionPath?: string): string[] {
+  const compiledExtensionPath = path.join(__moduleDir, "tool-output-budget-extension.js");
+  const sourceExtensionPath = path.join(__moduleDir, "tool-output-budget-extension.ts");
+  return ["--no-skills", "--extension", extensionPath ?? (existsSync(compiledExtensionPath) ? compiledExtensionPath : sourceExtensionPath)];
+}
 
 function firstNonEmptyLine(text: string): string {
   return (
@@ -351,11 +357,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const timeoutSec = asNumber(config.timeoutSec, 0);
   const graceSec = asNumber(config.graceSec, 20);
   const maxTurns = resolvePiMaxTurns(config);
-  const extraArgs = (() => {
+  const configuredExtraArgs = (() => {
     const fromExtraArgs = asStringArray(config.extraArgs);
     if (fromExtraArgs.length > 0) return fromExtraArgs;
     return asStringArray(config.args);
   })();
+  const extraArgs = [...buildPiRuntimeResourceArgs(), ...configuredExtraArgs];
 
   // Handle session
   const sessionResolveStart = process.hrtime.bigint();

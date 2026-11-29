@@ -7,6 +7,35 @@ export type UsageTotals = {
   outputTokens: number;
 };
 
+const PER_PROCESS_USAGE_ADAPTER_TYPES = new Set(["pi_local"]);
+
+export function usageAdapterReportsSessionCumulativeTotals(adapterType: string | null | undefined): boolean {
+  return !PER_PROCESS_USAGE_ADAPTER_TYPES.has((adapterType ?? "").trim());
+}
+
+export function resolveSessionUsageDelta(
+  current: UsageTotals | null,
+  previous: UsageTotals | null,
+  adapterType: string | null | undefined,
+): {
+  normalizedUsage: UsageTotals | null;
+  previousRawUsage: UsageTotals | null;
+  derivedFromSessionTotals: boolean;
+} {
+  if (!usageAdapterReportsSessionCumulativeTotals(adapterType)) {
+    return {
+      normalizedUsage: current,
+      previousRawUsage: null,
+      derivedFromSessionTotals: false,
+    };
+  }
+  return {
+    normalizedUsage: deriveNormalizedUsageDelta(current, previous),
+    previousRawUsage: previous,
+    derivedFromSessionTotals: previous !== null,
+  };
+}
+
 export function normalizeUsageTotals(usage: UsageSummary | null | undefined): UsageTotals | null {
   if (!usage) return null;
   return {

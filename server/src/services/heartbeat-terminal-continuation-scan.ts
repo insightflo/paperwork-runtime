@@ -66,6 +66,18 @@ function noteHeld(eventId: string, reason: string) {
   return decision;
 }
 
+type TerminalContinuationSweepWarning = {
+  readonly eventId: string;
+  readonly reason: string;
+  readonly holds: number;
+  readonly kind: "malformed" | "pending" | "execution_error";
+  readonly errorMessage?: string;
+};
+
+function readErrorMessage(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 240);
+}
+
 /** Scan durable terminal-release continuations while rate-limiting repeated identical hold warnings. */
 export async function scanTerminalReleaseContinuations(deps: TerminalContinuationScanDeps): Promise<void> {
   evictStaleTerminalContinuationWarningStates(warningStates, Date.now());
@@ -89,34 +101,83 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
   }
   const last = continuationRows[continuationRows.length - 1]!;
   deps.setTerminalContinuationScanCursor({ createdAt: last.createdAt, id: last.id });
+
+  const executions: Promise<void>[] = [];
+  const sweepWarnings: TerminalContinuationSweepWarning[] = [];
+  let suppressedWarningCount = 0;
+  let completedCount = 0;
+  let inflightCount = 0;
+  const noteSweepHeld = (
+    eventId: string,
+    reason: string,
+    kind: TerminalContinuationSweepWarning["kind"],
+    error?: unknown,
+  ) => {
+    const notice = noteHeld(eventId, reason);
+    if (notice.shouldWarn) {
+      sweepWarnings.push({
+        eventId,
+        reason,
+        holds: notice.state.holds,
+        kind,
+        ...(error === undefined ? {} : { errorMessage: readErrorMessage(error) }),
+      });
+    } else {
+      suppressedWarningCount += 1;
+    }
+  };
+
   for (const row of continuationRows) {
-    if (deps.terminalContinuationInflight.has(row.id)) continue;
+    if (deps.terminalContinuationInflight.has(row.id)) {
+      inflightCount += 1;
+      continue;
+    }
     const manifest = await deps.readTerminalReleaseManifest(deps.db, row.id);
     if (manifest.kind !== "found") {
-      const notice = noteHeld(row.id, manifest.reason);
-      if (notice.shouldWarn) {
-        logger.warn({ continuationEventId: row.id, reason: manifest.reason, holds: notice.state.holds },
-          "terminal release reaper left malformed continuation held");
-      }
+      noteSweepHeld(row.id, manifest.reason, "malformed");
       continue;
     }
     const execution = deps.runTerminalReleaseContinuation(row.id).then(result => {
       if (result.kind === "held") {
-        const notice = noteHeld(row.id, result.reason);
-        if (notice.shouldWarn) {
-          logger.warn({ continuationEventId: row.id, reason: result.reason, holds: notice.state.holds },
-            "terminal release reaper left continuation pending");
-        }
+        noteSweepHeld(row.id, result.reason, "pending");
       } else {
         warningStates.delete(row.id);
+        completedCount += 1;
       }
     }).catch(error => {
-      const notice = noteHeld(row.id, "continuation_execution_error");
-      if (notice.shouldWarn) {
-        logger.warn({ err: error, continuationEventId: row.id, holds: notice.state.holds },
-          "terminal release reaper continuation failed; durable obligation remains pending");
-      }
+      noteSweepHeld(row.id, "continuation_execution_error", "execution_error", error);
     });
+    executions.push(execution);
     trackHeartbeatExecution(deps.db, execution);
   }
+
+  if (executions.length === 0 && sweepWarnings.length === 0) return;
+  void Promise.allSettled(executions).then(() => {
+    if (sweepWarnings.length === 0) return;
+    const reasonCounts: Record<string, number> = {};
+    let malformedCount = 0;
+    let pendingCount = 0;
+    let executionErrorCount = 0;
+    let totalHolds = 0;
+    for (const warning of sweepWarnings) {
+      reasonCounts[warning.reason] = (reasonCounts[warning.reason] ?? 0) + 1;
+      totalHolds += warning.holds;
+      if (warning.kind === "malformed") malformedCount += 1;
+      if (warning.kind === "pending") pendingCount += 1;
+      if (warning.kind === "execution_error") executionErrorCount += 1;
+    }
+    logger.warn({
+      scannedCount: continuationRows.length,
+      pendingCount,
+      malformedCount,
+      executionErrorCount,
+      completedCount,
+      inflightCount,
+      suppressedWarningCount,
+      reasonCounts,
+      totalHolds,
+      sampleContinuationEventIds: sweepWarnings.slice(0, 5).map(warning => warning.eventId),
+      firstErrorMessage: sweepWarnings.find(warning => warning.errorMessage)?.errorMessage ?? null,
+    }, "terminal release reaper left continuation pending");
+  });
 }

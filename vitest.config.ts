@@ -8,6 +8,8 @@ export default defineConfig({
       "packages/adapter-utils",
       "packages/adapters/pi-local",
       "packages/adapters/commandcode-local",
+      "packages/adapters/claude-local",
+      "packages/adapters/codex-local",
       "server",
       "ui",
       "cli",

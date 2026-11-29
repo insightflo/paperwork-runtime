@@ -22,6 +22,7 @@ mod stability;
 mod js {
     use regex::Regex;
     use serde_json::Value;
+    use std::borrow::Cow;
     use std::sync::LazyLock;
 
     /// String#trim domain: Unicode White_Space minus U+0085 (NEL), plus U+FEFF.
@@ -56,13 +57,16 @@ mod js {
     /// sentinel makes `(?i)` + `(?-u:\b)` exactly JS-equivalent. (`iu`-flag
     /// regexes use Unicode simple folding = native `(?i)` and must NOT go
     /// through this — there 'ſ' really does match 's'.)
-    pub fn js_canon(s: &str) -> String {
-        s.chars()
+    pub fn js_canon(s: &str) -> Cow<'_, str> {
+        if !s.contains(['\u{17f}', '\u{37e}', '\u{212a}']) {
+            return Cow::Borrowed(s);
+        }
+        Cow::Owned(s.chars()
             .map(|c| match c {
                 '\u{17f}' | '\u{37e}' | '\u{212a}' => '\u{fffe}',
                 c => c,
             })
-            .collect()
+            .collect())
     }
 
     /// Recover the original-text slice for a capture taken on `mapped` (the

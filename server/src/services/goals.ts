@@ -1,44 +1,22 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { goals } from "@paperclipai/db";
 
 type GoalReader = Pick<Db, "select">;
 
 export async function getDefaultCompanyGoal(db: GoalReader, companyId: string) {
-  const activeRootGoal = await db
-    .select()
-    .from(goals)
-    .where(
-      and(
-        eq(goals.companyId, companyId),
-        eq(goals.level, "company"),
-        eq(goals.status, "active"),
-        isNull(goals.parentId),
-      ),
-    )
-    .orderBy(asc(goals.createdAt))
-    .then((rows) => rows[0] ?? null);
-  if (activeRootGoal) return activeRootGoal;
-
-  const anyRootGoal = await db
-    .select()
-    .from(goals)
-    .where(
-      and(
-        eq(goals.companyId, companyId),
-        eq(goals.level, "company"),
-        isNull(goals.parentId),
-      ),
-    )
-    .orderBy(asc(goals.createdAt))
-    .then((rows) => rows[0] ?? null);
-  if (anyRootGoal) return anyRootGoal;
+  const fallbackPriority = sql`CASE
+    WHEN ${goals.parentId} IS NULL AND ${goals.status} = 'active' THEN 0
+    WHEN ${goals.parentId} IS NULL THEN 1
+    ELSE 2
+  END`;
 
   return db
     .select()
     .from(goals)
     .where(and(eq(goals.companyId, companyId), eq(goals.level, "company")))
-    .orderBy(asc(goals.createdAt))
+    .orderBy(fallbackPriority, asc(goals.createdAt))
+    .limit(1)
     .then((rows) => rows[0] ?? null);
 }
 
