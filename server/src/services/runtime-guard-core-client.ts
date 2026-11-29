@@ -4,6 +4,9 @@
 //   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
 
 const GUARD_CORE_TIMEOUT_MS = 10_000;
@@ -25,31 +28,37 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => RustOutcome<T> | null,
 ): T {
   const bin = resolveRustBinary("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", "runtime-guard-core", "paperclip-runtime-guard-core");
-  const result = spawnSync(bin, [subcommand], {
-    input: JSON.stringify(payload),
-    encoding: "utf8",
-    maxBuffer: GUARD_CORE_MAX_BUFFER_BYTES,
-    timeout: GUARD_CORE_TIMEOUT_MS,
-  });
-  if (result.error) {
-    throw new Error(`[runtime-guard-core] spawn_error (${subcommand}): ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    const stderr = String(result.stderr ?? "").trim();
-    const exitStatus = result.status ?? result.signal ?? "signal";
-    throw new Error(`[runtime-guard-core] exit_${exitStatus} (${subcommand})${stderr ? `: ${stderr.slice(-512)}` : ""}`);
-  }
-  let parsed: unknown;
+  const inputDir = mkdtempSync(path.join(tmpdir(), "paperclip-runtime-guard-"));
   try {
-    parsed = JSON.parse(String(result.stdout));
-  } catch {
-    throw new Error(`[runtime-guard-core] bad_json (${subcommand})`);
+    const inputPath = path.join(inputDir, "input.json");
+    writeFileSync(inputPath, JSON.stringify(payload), { encoding: "utf8", mode: 0o600 });
+    const result = spawnSync(bin, [subcommand, "--input-file", inputPath], {
+      encoding: "utf8",
+      maxBuffer: GUARD_CORE_MAX_BUFFER_BYTES,
+      timeout: GUARD_CORE_TIMEOUT_MS,
+    });
+    if (result.error) {
+      throw new Error(`[runtime-guard-core] spawn_error (${subcommand}): ${result.error.message}`);
+    }
+    if (result.status !== 0) {
+      const stderr = String(result.stderr ?? "").trim();
+      const exitStatus = result.status ?? result.signal ?? "signal";
+      throw new Error(`[runtime-guard-core] exit_${exitStatus} (${subcommand})${stderr ? `: ${stderr.slice(-512)}` : ""}`);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(String(result.stdout));
+    } catch {
+      throw new Error(`[runtime-guard-core] bad_json (${subcommand})`);
+    }
+    const shaped = validateShape(parsed);
+    if (shaped === null) {
+      throw new Error(`[runtime-guard-core] bad_shape (${subcommand})`);
+    }
+    return shaped.value;
+  } finally {
+    rmSync(inputDir, { recursive: true, force: true });
   }
-  const shaped = validateShape(parsed);
-  if (shaped === null) {
-    throw new Error(`[runtime-guard-core] bad_shape (${subcommand})`);
-  }
-  return shaped.value;
 }
 
 function nullableStringFromResponse(response: unknown): RustOutcome<string | null> | null {

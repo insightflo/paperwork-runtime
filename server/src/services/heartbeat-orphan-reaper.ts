@@ -1,8 +1,8 @@
 // [파일 목적] heartbeat.ts 에서 추출된 고아 런 정리(reaper) 스윕.
 //   heartbeatService 클로저 값과 인스턴스 스코프 스캔 커서는 deps 로 주입받는다.
-import { and, asc, eq, gt, or, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { type agents, heartbeatRuns, issues, workflowTransitionEvents } from "@paperclipai/db";
+import { type agents, heartbeatRuns, issues } from "@paperclipai/db";
 import type { agentWakeupRequests } from "@paperclipai/db";
 import { logger } from "../middleware/logger.js";
 import { runningProcesses } from "../adapters/index.js";
@@ -11,7 +11,6 @@ import type { agentWikiService } from "./agent-wiki.js";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
 import { resolveAdapterFallbackConfig, resolveAdapterFallbackThinking } from "./heartbeat-adapter-fallback.js";
 import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
-import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
 import {
   DETACHED_GRACE_SEC,
@@ -30,6 +29,7 @@ import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { SHUTDOWN_INTERRUPTED_ERROR_CODE } from "./shutdown-flush.js";
 import { shouldRetryProcessLostRun, sweepOrphanedLocks } from "./heartbeat-orphan-lock-sweeper.js";
 import { discoverActiveRunsForReaper } from "./heartbeat-orphan-reaper-cutover.js";
+import { scanTerminalReleaseContinuations } from "./heartbeat-terminal-continuation-scan.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
 type TerminalContinuationCursor = { createdAt: string; id: string };
@@ -490,40 +490,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
     reaped.push(...queuedRecovery.reapedRunIds);
   }
 
-  const continuationCursor = deps.getTerminalContinuationScanCursor();
-  const continuationPredicate = continuationCursor
-    ? and(eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE), or(
-        gt(workflowTransitionEvents.createdAt, sql`${continuationCursor.createdAt}::timestamptz`),
-        and(eq(workflowTransitionEvents.createdAt, sql`${continuationCursor.createdAt}::timestamptz`),
-          gt(workflowTransitionEvents.id, continuationCursor.id)),
-      ))
-    : eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE);
-  const continuationRows = await deps.db.select({ id: workflowTransitionEvents.id, createdAt: sql<string>`${workflowTransitionEvents.createdAt}::text` })
-    .from(workflowTransitionEvents).where(continuationPredicate)
-    .orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id)).limit(50);
-  if (continuationRows.length === 0) {
-    deps.setTerminalContinuationScanCursor(null);
-  } else {
-    const last = continuationRows[continuationRows.length - 1]!;
-    deps.setTerminalContinuationScanCursor({ createdAt: last.createdAt, id: last.id });
-    for (const row of continuationRows) {
-      if (deps.terminalContinuationInflight.has(row.id)) continue;
-      const manifest = await deps.readTerminalReleaseManifest(deps.db, row.id);
-      if (manifest.kind !== "found") {
-        logger.warn({ continuationEventId: row.id, reason: manifest.reason },
-          "terminal release reaper left malformed continuation held");
-        continue;
-      }
-      const execution = deps.runTerminalReleaseContinuation(row.id).then(result => {
-        if (result.kind === "held") logger.warn({ continuationEventId: row.id, reason: result.reason },
-          "terminal release reaper left continuation pending");
-      }).catch(error => {
-        logger.warn({ err: error, continuationEventId: row.id },
-          "terminal release reaper continuation failed; durable obligation remains pending");
-      });
-      trackHeartbeatExecution(deps.db, execution);
-    }
-  }
+  await scanTerminalReleaseContinuations(deps);
 
   await sweepOrphanedLocks(deps.db, {
     now,
