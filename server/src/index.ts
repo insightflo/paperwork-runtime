@@ -24,6 +24,7 @@ import {
 } from "@paperclipai/db";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
+import { configureHttpServerTransport } from "./http-transport.js";
 import { toPublicSocialAuthProviders, type PublicSocialAuthProvider } from "./auth/social-providers.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
@@ -680,7 +681,7 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       await context.heartbeatScheduler?.drain();
     },
   });
-  const server = createServer(app as unknown as Parameters<typeof createServer>[0]);
+  const server = configureHttpServerTransport(createServer(app as unknown as Parameters<typeof createServer>[0]));
   context.server = server;
   
   if (listenPort !== config.port) {
@@ -688,10 +689,9 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
   }
   
   const runtimeListenHost = config.host;
-  const runtimeApiHost =
-    runtimeListenHost === "0.0.0.0" || runtimeListenHost === "::"
-      ? "localhost"
-      : runtimeListenHost;
+  const runtimeApiHost = runtimeListenHost === "0.0.0.0" || runtimeListenHost === "::"
+    ? "localhost"
+    : runtimeListenHost;
   process.env.PAPERCLIP_LISTEN_HOST = runtimeListenHost;
   process.env.PAPERCLIP_LISTEN_PORT = String(listenPort);
   process.env.PAPERCLIP_API_URL = `http://${runtimeApiHost}:${listenPort}`;
