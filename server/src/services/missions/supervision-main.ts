@@ -47,6 +47,7 @@ import {
 } from "./stale-source-wakeup-gate.js";
 import { isIneligibleUnblockSourceIssue, loadIneligibleUnblockRunIds } from "./unblock-source-eligibility.js";
 import { canRelaxSingleLaneForAutoRecoverableSource } from "./supervision-single-lane-relax.js";
+import { admitHumanCardForSource } from "./human-card-admission.js";
 
 export function createRunMainExecutorSupervision({
   db,
@@ -454,12 +455,10 @@ export function createRunMainExecutorSupervision({
             reason: `Mission recovery is blocked because owner-action issue ${label} is not live; owner should recover, replan, or escalate if re-wake fails`,
             safeToAutoApply: false,
           });
-          if (sourceIssue && deps.onOwnerActionCreated && input.dispatchStalledOwnerActionWakeups) {
+          if (sourceIssue && deps.onOwnerActionCreated && input.dispatchStalledOwnerActionWakeups
+            && (await admitHumanCardForSource(db, mission.companyId, sourceIssue.id)).admit) {
             void Promise.resolve(deps.onOwnerActionCreated({
-              mission,
-              issue,
-              sourceIssue,
-              reason: "mission_unblock_action_stalled",
+              mission, issue, sourceIssue, reason: "mission_unblock_action_stalled",
             })).catch((err) => {
               logger.warn({ err, missionId: mission.id, issueId: issue.id }, "failed to notify owner about stalled mission unblock action");
             });
