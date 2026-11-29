@@ -44,10 +44,15 @@ export function createLocalDiskStorageProvider(baseDir: string): StorageProvider
     async putObject(input) {
       const targetPath = resolveWithin(root, input.objectKey);
       const dir = path.dirname(targetPath);
-      await fs.mkdir(dir, { recursive: true });
-
       const tempPath = `${targetPath}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      await fs.writeFile(tempPath, input.body);
+
+      try {
+        await fs.writeFile(tempPath, input.body);
+      } catch (err) {
+        if ((err as { code?: string }).code !== "ENOENT") throw err;
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(tempPath, input.body);
+      }
       await fs.rename(tempPath, targetPath);
     },
 
