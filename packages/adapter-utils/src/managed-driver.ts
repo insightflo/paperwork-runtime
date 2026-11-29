@@ -159,20 +159,6 @@ export function createManagedProviderDriver(
     };
     const promptTemplate = asString(config.promptTemplate, "");
     const bootstrapTemplate = asString(config.bootstrapPromptTemplate, "");
-    const prompt = joinPromptSections([
-      bootstrapTemplate ? renderTemplate(bootstrapTemplate, templateData).trim() : "",
-      buildPaperclipRuntimeBrief(context),
-      promptTemplate ? renderTemplate(promptTemplate, templateData) : "",
-    ]);
-    const model = asString(config.model, "");
-    const effort = asString(config.effort, "") || asString(config.modelReasoningEffort, "");
-    const maxTurns = asNumber(config.maxTurns, 0);
-    const timeoutSec = asNumber(config.timeoutSec, 0), graceSec = asNumber(config.graceSec, 20);
-    const extraArgs = stripReservedDriverArgs(
-      [...driverArgsList(config.args), ...driverArgsList(config.extraArgs)],
-      flavor.reservedArgs ?? [],
-    );
-
     const storedParams = codec?.deserialize(runtime.sessionParams) ?? parseObject(runtime.sessionParams);
     const storedSessionId = asString(storedParams.sessionId, "") || asString(runtime.sessionId, "");
     const storedCwd = asString(storedParams.cwd, "");
@@ -183,6 +169,20 @@ export function createManagedProviderDriver(
       const msg = `[paperclip] ${flavor.key} session "${storedSessionId}" was saved for cwd "${storedCwd || "unknown"}" and will not be resumed in "${cwd}".\n`;
       await onLog("stdout", msg);
     }
+
+    const bootstrapPrompt = bootstrapTemplate ? renderTemplate(bootstrapTemplate, templateData).trim() : "";
+    const runtimeBrief = buildPaperclipRuntimeBrief(context);
+    const renderedPrompt = promptTemplate ? renderTemplate(promptTemplate, templateData) : "";
+    const buildPrompt = (includeBootstrap: boolean) =>
+      joinPromptSections([includeBootstrap ? bootstrapPrompt : "", runtimeBrief, renderedPrompt]);
+    const model = asString(config.model, "");
+    const effort = asString(config.effort, "") || asString(config.modelReasoningEffort, "");
+    const maxTurns = asNumber(config.maxTurns, 0);
+    const timeoutSec = asNumber(config.timeoutSec, 0), graceSec = asNumber(config.graceSec, 20);
+    const extraArgs = stripReservedDriverArgs(
+      [...driverArgsList(config.args), ...driverArgsList(config.extraArgs)],
+      flavor.reservedArgs ?? [],
+    );
 
     const seenSessions = new Set<string>();
     let latestSessionId: string | null = null;
@@ -228,6 +228,7 @@ export function createManagedProviderDriver(
     const attempt = async (sessionResumeId: string) => {
       sawUnknownSession = false; trustedErrorCodes = [];
       usageRollup.inputTokens = 0; usageRollup.outputTokens = 0; usageRollup.cachedInputTokens = 0;
+      const prompt = buildPrompt(!canResume || !sessionResumeId);
       const argsInput = { command, prompt, resumeSessionId: sessionResumeId || null, model, effort, maxTurns, extraArgs, config };
       const args = flavor.buildArgs(argsInput);
       if (ctx.onMeta) await ctx.onMeta({ adapterType: flavor.key, command, cwd, commandArgs: args, env: redactEnvForLogs(finalEnv), prompt });

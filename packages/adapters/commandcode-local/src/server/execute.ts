@@ -139,13 +139,6 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     run: { id: runId, source: "on_demand" },
     context,
   };
-  const renderedInstructions = instructionsText ? renderTemplate(instructionsText, templateData) : "";
-  const renderedBootstrap =
-    bootstrapPromptTemplate.trim().length > 0 ? renderTemplate(bootstrapPromptTemplate, templateData).trim() : "";
-  const runtimeBrief = buildPaperclipRuntimeBrief(context);
-  const renderedHeartbeat = renderTemplate(promptTemplate, templateData);
-  const userPrompt = joinPromptSections([renderedInstructions, renderedBootstrap, runtimeBrief, renderedHeartbeat]);
-
   // Session resume: target an explicit id when the cwd still matches.
   const storedSession = commandcodeFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? {};
   const runtimeSessionId = asString(storedSession.sessionId, asString(runtime.sessionId, ""));
@@ -162,10 +155,17 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     );
   }
 
+  const renderedInstructions = instructionsText ? renderTemplate(instructionsText, templateData) : "";
+  const renderedBootstrap = bootstrapPromptTemplate.trim().length > 0 ? renderTemplate(bootstrapPromptTemplate, templateData).trim() : "";
+  const runtimeBrief = buildPaperclipRuntimeBrief(context);
+  const renderedHeartbeat = renderTemplate(promptTemplate, templateData);
+  const buildUserPrompt = (includeBootstrap: boolean) => joinPromptSections([renderedInstructions, includeBootstrap ? renderedBootstrap : "", runtimeBrief, renderedHeartbeat]);
+
   const provider = parseModelProvider(model || null);
   const biller = resolveCommandCodeBiller(runtimeEnv, provider);
 
   const runAttempt = async (sessionResumeId: string) => {
+    const userPrompt = buildUserPrompt(!canResumeSession || !sessionResumeId);
     const args = commandcodeFlavor.buildArgs({
       command, prompt: userPrompt, resumeSessionId: sessionResumeId || null,
       model, effort, maxTurns, extraArgs, config,
@@ -182,7 +182,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         promptMetrics: {
           instructionsChars: renderedInstructions.length,
           promptChars: userPrompt.length,
-          bootstrapPromptChars: renderedBootstrap.length,
+          bootstrapPromptChars: (!canResumeSession || !sessionResumeId) ? renderedBootstrap.length : 0,
           sessionHandoffChars: runtimeBrief.length,
           heartbeatPromptChars: renderedHeartbeat.length,
         },
