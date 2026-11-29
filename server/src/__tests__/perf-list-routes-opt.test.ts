@@ -47,7 +47,9 @@ describe("perf list routes optimization", () => {
     const chain = makeQueryChain("goals", [goalRow], events);
     const db = createSelectDb([chain]);
 
-    const result = await getDefaultCompanyGoal(db as any, "company-1");
+    const resultPromise = getDefaultCompanyGoal(db as any, "company-1");
+    chain.resolve();
+    const result = await resultPromise;
 
     expect(result).toBe(goalRow);
     expect(db.select).toHaveBeenCalledTimes(1);
