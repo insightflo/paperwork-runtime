@@ -159,7 +159,12 @@ export async function recoverTerminalUnsettledRuns(
     }
   }
 
-  const rustResult = await runRustSettlerRecoverOnce(db, now, graceMs);
+  let rustResult: Awaited<ReturnType<typeof runRustSettlerRecoverOnce>> = null;
+  try {
+    rustResult = await runRustSettlerRecoverOnce(db, now, graceMs);
+  } catch (error) {
+    logger.warn({ err: error }, "rust settler recovery failed; falling back to TypeScript recovery loop");
+  }
   if (rustResult) {
     for (const item of rustResult.settled) {
       if (item.agentStatusReleased) {
