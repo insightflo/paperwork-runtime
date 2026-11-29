@@ -19,6 +19,23 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
+// Tool results can embed unbounded command or file output (hundreds of KB in
+// one JSONL event). Execution consumers only match tool calls by id and count
+// them — never read the result body — so cap what the parsed record stores
+// instead of duplicating multi-hundred-KB strings through JSON.stringify.
+// Usage/cost/error extraction reads structured fields, not this text.
+const TOOL_RESULT_TEXT_CAP_CHARS = 8_192;
+
+function capToolResultText(text: string): string {
+  if (typeof text !== "string" || text.length <= TOOL_RESULT_TEXT_CAP_CHARS) return text;
+  const omitted = text.length - TOOL_RESULT_TEXT_CAP_CHARS;
+  return `${text.slice(0, TOOL_RESULT_TEXT_CAP_CHARS)}\n[paperclip] truncated ${omitted} chars of tool result output`;
+}
+
+function serializeToolResult(result: unknown): string {
+  return capToolResultText(typeof result === "string" ? result : JSON.stringify(result));
+}
+
 function isWellShapedContent(content: unknown): content is string | Array<{ type: string; text?: string }> {
   if (typeof content === "string") return true;
   return Array.isArray(content) && content.every((part) => {
@@ -163,7 +180,7 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
           // Find matching tool call by toolCallId
           const existingCall = result.toolCalls.find((tc) => tc.toolCallId === toolCallId);
           if (existingCall) {
-            existingCall.result = typeof content === "string" ? content : JSON.stringify(content);
+            existingCall.result = serializeToolResult(content);
             existingCall.isError = isError;
           }
         }
@@ -216,7 +233,7 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
       // Find the tool call by toolCallId (not toolName, to handle multiple calls to same tool)
       const existingCall = result.toolCalls.find((tc) => tc.toolCallId === toolCallId);
       if (existingCall) {
-        existingCall.result = typeof toolResult === "string" ? toolResult : JSON.stringify(toolResult);
+        existingCall.result = serializeToolResult(toolResult);
         existingCall.isError = isError;
       }
       currentToolCall = null;
