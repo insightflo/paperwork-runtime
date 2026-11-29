@@ -1,4 +1,4 @@
-import { and, eq, is, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, is, isNull, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { workflowStepOutputBindings as bindings } from "@paperclipai/db";
 import { requireQaCorrection, type QaCorrectionDb } from "./qa-correction-authority.js";
@@ -14,10 +14,13 @@ export type QaCorrectionBindingSnapshot = {
 export async function readQaCorrectionCommitBindings(
   db: QaCorrectionDb, p: QaCorrectionPreparation,
 ): Promise<QaCorrectionBindingSnapshot[]> {
+  const ids = p.bindings.map(expected => expected.bindingId);
+  const rows = ids.length ? await db.select({ row: bindings, resolvedAt: sql<string>`${bindings.resolvedAt}::text` })
+    .from(bindings).where(inArray(bindings.id, ids)) : [];
+  const rowsById = new Map(rows.map(found => [found.row.id, found] as const));
   const snapshots: QaCorrectionBindingSnapshot[] = [];
   for (const expected of p.bindings) {
-    const [found] = await db.select({ row: bindings, resolvedAt: sql<string>`${bindings.resolvedAt}::text` })
-      .from(bindings).where(eq(bindings.id, expected.bindingId));
+    const found = rowsById.get(expected.bindingId);
     requireQaCorrection(found && found.row.companyId === p.companyId
       && found.row.workflowRunId === p.workflowRunId
       && found.row.consumerStepRunId === expected.consumer.stepRunId

@@ -208,6 +208,17 @@ Headers:
 }
 ```
 
+For an image or binary asset:
+
+```json
+{
+  "path": "/absolute/path/to/diagram.png",
+  "type": "artifact",
+  "summary": "Optional short summary",
+  "isPrimary": false
+}
+```
+
 For a published public URL:
 
 ```json
@@ -224,7 +235,9 @@ For a published public URL:
 Rules:
 
 - `path` must be an existing absolute local file path.
-- `type` is `artifact` or `document`; default is `artifact`.
+- `type` is `artifact` or `document`; default is `artifact`. `image` and `file` are invalid local-file types.
+- Use `type: "artifact"` for image/binary assets (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.bmp`, `.avif`, `.heic`); use `type: "document"` for text/data documents. The server rejects image files sent as `document`.
+- If registration returns 400 or 422, do not repeat the same payload or cycle `image`/`document`. Correct the `type` once using this rule; if it still fails, stop and report the exact error instead of retrying.
 - For public delivery URLs, use `type: "preview_url"` and an HTTP(S) `url`; include a stable `marker`, `contentMarker`, `expectedTitle`, or `topic` when the completion gate must read back page content.
 - This creates an official issue workProduct. Do not use the generic `/api/issues/{issueId}/work-products` route for workflow closeout unless an operator explicitly asks.
 

@@ -72,10 +72,20 @@ pub fn tokenize(query: &str) -> Vec<String> {
 }
 
 fn extract_char_snippet(text: &str, needle: Option<&str>) -> String {
-    let nfc: String = text.nfc().collect();
-    let collapsed: String = nfc.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chars: Vec<char> = collapsed.chars().collect();
-    if chars.is_empty() {
+    let mut collapsed = String::with_capacity(text.len());
+    let mut in_whitespace = true;
+    for ch in text.nfc() {
+        if ch.is_whitespace() {
+            in_whitespace = true;
+        } else {
+            if in_whitespace && !collapsed.is_empty() {
+                collapsed.push(' ');
+            }
+            in_whitespace = false;
+            collapsed.push(ch);
+        }
+    }
+    if collapsed.is_empty() {
         return String::new();
     }
     let start_char = needle
@@ -86,8 +96,8 @@ fn extract_char_snippet(text: &str, needle: Option<&str>) -> String {
                 .map(|byte_idx| lower[..byte_idx].chars().count().saturating_sub(30))
         })
         .unwrap_or(0);
-    chars
-        .into_iter()
+    collapsed
+        .chars()
         .skip(start_char)
         .take(MAX_SNIPPET_CHARS)
         .collect()

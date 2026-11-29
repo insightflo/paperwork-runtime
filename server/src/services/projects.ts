@@ -57,14 +57,12 @@ interface ResolveProjectNameOptions {
   excludeProjectId?: string | null;
 }
 
-/** Batch-load goal refs for a set of projects. */
-async function attachGoals(db: Db, rows: ProjectRow[]): Promise<ProjectWithGoals[]> {
+/** Batch-load goal and workspace refs for a set of projects. */
+async function enrichProjects(db: Db, rows: ProjectRow[]): Promise<ProjectWithGoals[]> {
   if (rows.length === 0) return [];
 
   const projectIds = rows.map((r) => r.id);
-
-  // Fetch join rows + goal titles in one query
-  const links = await db
+  const goalRowsPromise = db
     .select({
       projectId: projectGoals.projectId,
       goalId: projectGoals.goalId,
@@ -73,25 +71,65 @@ async function attachGoals(db: Db, rows: ProjectRow[]): Promise<ProjectWithGoals
     .from(projectGoals)
     .innerJoin(goals, eq(projectGoals.goalId, goals.id))
     .where(inArray(projectGoals.projectId, projectIds));
+  const workspaceRowsPromise = db
+    .select()
+    .from(projectWorkspaces)
+    .where(inArray(projectWorkspaces.projectId, projectIds))
+    .orderBy(desc(projectWorkspaces.isPrimary), asc(projectWorkspaces.createdAt), asc(projectWorkspaces.id));
+  const [goalRows, workspaceRows] = await Promise.all([goalRowsPromise, workspaceRowsPromise]);
+  const runtimeServicesByWorkspaceId = await listWorkspaceRuntimeServicesForProjectWorkspaces(
+    db,
+    rows[0]!.companyId,
+    workspaceRows.map((workspace) => workspace.id),
+  );
+  const sharedRuntimeServicesByWorkspaceId = new Map(
+    Array.from(runtimeServicesByWorkspaceId.entries()).map(([workspaceId, services]) => [
+      workspaceId,
+      services.map(toRuntimeService),
+    ]),
+  );
 
-  const map = new Map<string, ProjectGoalRef[]>();
-  for (const link of links) {
-    let arr = map.get(link.projectId);
+  const goalMap = new Map<string, ProjectGoalRef[]>();
+  for (const link of goalRows) {
+    let arr = goalMap.get(link.projectId);
     if (!arr) {
       arr = [];
-      map.set(link.projectId, arr);
+      goalMap.set(link.projectId, arr);
     }
     arr.push({ id: link.goalId, title: link.goalTitle });
   }
 
-  return rows.map((r) => {
-    const g = map.get(r.id) ?? [];
+  const workspaceMap = new Map<string, ProjectWorkspaceRow[]>();
+  for (const row of workspaceRows) {
+    let arr = workspaceMap.get(row.projectId);
+    if (!arr) {
+      arr = [];
+      workspaceMap.set(row.projectId, arr);
+    }
+    arr.push(row);
+  }
+
+  return rows.map((row) => {
+    const goalRefs = goalMap.get(row.id) ?? [];
+    const projectWorkspaceRows = workspaceMap.get(row.id) ?? [];
+    const workspaces = projectWorkspaceRows.map((workspace) =>
+      toWorkspace(workspace, sharedRuntimeServicesByWorkspaceId.get(workspace.id) ?? []),
+    );
+    const primaryWorkspace = pickPrimaryWorkspace(projectWorkspaceRows, sharedRuntimeServicesByWorkspaceId);
     return {
-      ...r,
-      urlKey: deriveProjectUrlKey(r.name, r.id),
-      goalIds: g.map((x) => x.id),
-      goals: g,
-      executionWorkspacePolicy: parseProjectExecutionWorkspacePolicy(r.executionWorkspacePolicy),
+      ...row,
+      urlKey: deriveProjectUrlKey(row.name, row.id),
+      goalIds: goalRefs.map((goal) => goal.id),
+      goals: goalRefs,
+      executionWorkspacePolicy: parseProjectExecutionWorkspacePolicy(row.executionWorkspacePolicy),
+      codebase: deriveProjectCodebase({
+        companyId: row.companyId,
+        projectId: row.id,
+        primaryWorkspace,
+        fallbackWorkspaces: workspaces,
+      }),
+      workspaces,
+      primaryWorkspace,
     } as ProjectWithGoals;
   });
 }
@@ -206,61 +244,6 @@ function pickPrimaryWorkspace(
   const explicitPrimary = rows.find((row) => row.isPrimary);
   const primary = explicitPrimary ?? rows[0];
   return toWorkspace(primary, runtimeServicesByWorkspaceId?.get(primary.id) ?? []);
-}
-
-/** Batch-load workspace refs for a set of projects. */
-async function attachWorkspaces(db: Db, rows: ProjectWithGoals[]): Promise<ProjectWithGoals[]> {
-  if (rows.length === 0) return [];
-
-  const projectIds = rows.map((r) => r.id);
-  const workspaceRows = await db
-    .select()
-    .from(projectWorkspaces)
-    .where(inArray(projectWorkspaces.projectId, projectIds))
-    .orderBy(desc(projectWorkspaces.isPrimary), asc(projectWorkspaces.createdAt), asc(projectWorkspaces.id));
-  const runtimeServicesByWorkspaceId = await listWorkspaceRuntimeServicesForProjectWorkspaces(
-    db,
-    rows[0]!.companyId,
-    workspaceRows.map((workspace) => workspace.id),
-  );
-  const sharedRuntimeServicesByWorkspaceId = new Map(
-    Array.from(runtimeServicesByWorkspaceId.entries()).map(([workspaceId, services]) => [
-      workspaceId,
-      services.map(toRuntimeService),
-    ]),
-  );
-
-  const map = new Map<string, ProjectWorkspaceRow[]>();
-  for (const row of workspaceRows) {
-    let arr = map.get(row.projectId);
-    if (!arr) {
-      arr = [];
-      map.set(row.projectId, arr);
-    }
-    arr.push(row);
-  }
-
-  return rows.map((row) => {
-    const projectWorkspaceRows = map.get(row.id) ?? [];
-    const workspaces = projectWorkspaceRows.map((workspace) =>
-      toWorkspace(
-        workspace,
-        sharedRuntimeServicesByWorkspaceId.get(workspace.id) ?? [],
-      ),
-    );
-    const primaryWorkspace = pickPrimaryWorkspace(projectWorkspaceRows, sharedRuntimeServicesByWorkspaceId);
-    return {
-      ...row,
-      codebase: deriveProjectCodebase({
-        companyId: row.companyId,
-        projectId: row.id,
-        primaryWorkspace,
-        fallbackWorkspaces: workspaces,
-      }),
-      workspaces,
-      primaryWorkspace,
-    };
-  });
 }
 
 /** Sync the project_goals join table for a single project. */
@@ -394,8 +377,7 @@ export function projectService(db: Db) {
   return {
     list: async (companyId: string): Promise<ProjectWithGoals[]> => {
       const rows = await db.select().from(projects).where(eq(projects.companyId, companyId));
-      const withGoals = await attachGoals(db, rows);
-      return attachWorkspaces(db, withGoals);
+      return enrichProjects(db, rows);
     },
 
     listByIds: async (companyId: string, ids: string[]): Promise<ProjectWithGoals[]> => {
@@ -405,9 +387,8 @@ export function projectService(db: Db) {
         .select()
         .from(projects)
         .where(and(eq(projects.companyId, companyId), inArray(projects.id, dedupedIds)));
-      const withGoals = await attachGoals(db, rows);
-      const withWorkspaces = await attachWorkspaces(db, withGoals);
-      const byId = new Map(withWorkspaces.map((project) => [project.id, project]));
+      const enrichedRows = await enrichProjects(db, rows);
+      const byId = new Map(enrichedRows.map((project) => [project.id, project]));
       return dedupedIds.map((id) => byId.get(id)).filter((project): project is ProjectWithGoals => Boolean(project));
     },
 
@@ -418,9 +399,7 @@ export function projectService(db: Db) {
         .where(eq(projects.id, id))
         .then((rows) => rows[0] ?? null);
       if (!row) return null;
-      const [withGoals] = await attachGoals(db, [row]);
-      if (!withGoals) return null;
-      const [enriched] = await attachWorkspaces(db, [withGoals]);
+      const [enriched] = await enrichProjects(db, [row]);
       return enriched ?? null;
     },
 
@@ -458,8 +437,7 @@ export function projectService(db: Db) {
         await syncGoalLinks(db, row.id, companyId, ids);
       }
 
-      const [withGoals] = await attachGoals(db, [row]);
-      const [enriched] = withGoals ? await attachWorkspaces(db, [withGoals]) : [];
+      const [enriched] = await enrichProjects(db, [row]);
       return enriched!;
     },
 
@@ -511,8 +489,7 @@ export function projectService(db: Db) {
         await syncGoalLinks(db, id, row.companyId, ids);
       }
 
-      const [withGoals] = await attachGoals(db, [row]);
-      const [enriched] = withGoals ? await attachWorkspaces(db, [withGoals]) : [];
+      const [enriched] = await enrichProjects(db, [row]);
       return enriched ?? null;
     },
 

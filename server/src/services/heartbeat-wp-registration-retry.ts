@@ -17,7 +17,7 @@ export const WORK_PRODUCT_REGISTRATION_RETRY_BUDGET = 1;
 
 /** 재시도 웨이크에 실리는 등록 전용 지시문(120자 이하 — terminal release 검증 한도와 호환). */
 export const WORK_PRODUCT_REGISTRATION_RETRY_REQUIRED_ACTION =
-  "register the required work product via the official Workflow API and call workflow/complete";
+  "register required work product via Workflow API; use type=artifact for image assets; then workflow/complete";
 
 export type WorkProductRegistrationRetryEntry = {
   readonly companyId: string;

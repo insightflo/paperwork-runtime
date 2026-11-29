@@ -176,19 +176,24 @@ export async function ensureCodexSkillsInjected(
   const skillsHome = options.skillsHome ?? resolveCodexWorkspaceSkillsDir(process.cwd());
   await fs.mkdir(skillsHome, { recursive: true });
   const linkSkill = options.linkSkill;
-  for (const entry of skillsEntries) {
+  const seenRuntimeNames = new Set<string>();
+  const uniqueSkillsEntries = skillsEntries.filter((entry) => {
+    if (seenRuntimeNames.has(entry.runtimeName)) return false;
+    seenRuntimeNames.add(entry.runtimeName);
+    return true;
+  });
+  const injectionLogs = await Promise.all(uniqueSkillsEntries.map(async (entry) => {
     const target = path.join(skillsHome, entry.runtimeName);
+    const logs: Array<{ stream: "stdout" | "stderr"; chunk: string }> = [];
 
     try {
       const existing = await fs.lstat(target).catch(() => null);
       if (existing?.isSymbolicLink()) {
         const linkedPath = await fs.readlink(target).catch(() => null);
-        const resolvedLinkedPath = linkedPath
-          ? path.resolve(path.dirname(target), linkedPath)
-          : null;
+        const resolvedLinkedPath = linkedPath ? path.resolve(path.dirname(target), linkedPath) : null;
+        if (resolvedLinkedPath === entry.source) return logs;
         if (
           resolvedLinkedPath &&
-          resolvedLinkedPath !== entry.source &&
           (await isLikelyPaperclipRuntimeSkillPath(resolvedLinkedPath, entry.runtimeName))
         ) {
           await fs.unlink(target);
@@ -197,32 +202,27 @@ export async function ensureCodexSkillsInjected(
           } else {
             await fs.symlink(entry.source, target);
           }
-          await onLog(
-            "stdout",
-            `[paperclip] Repaired Codex skill "${entry.runtimeName}" into ${skillsHome}\n`,
-          );
-          continue;
+          logs.push({ stream: "stdout", chunk: `[paperclip] Repaired Codex skill "${entry.runtimeName}" into ${skillsHome}\n` });
+          return logs;
         }
       }
 
       const result = await ensurePaperclipSkillSymlink(entry.source, target, linkSkill);
-      if (result === "skipped") continue;
-
-      await onLog(
-        "stdout",
-        `[paperclip] ${result === "repaired" ? "Repaired" : "Injected"} Codex skill "${entry.runtimeName}" into ${skillsHome}\n`,
-      );
+      if (result !== "skipped") {
+        logs.push({ stream: "stdout", chunk: `[paperclip] ${result === "repaired" ? "Repaired" : "Injected"} Codex skill "${entry.runtimeName}" into ${skillsHome}\n` });
+      }
     } catch (err) {
-      await onLog(
-        "stderr",
-        `[paperclip] Failed to inject Codex skill "${entry.key}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
+      logs.push({ stream: "stderr", chunk: `[paperclip] Failed to inject Codex skill "${entry.key}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n` });
     }
+    return logs;
+  }));
+  for (const entryLogs of injectionLogs) {
+    for (const message of entryLogs) await onLog(message.stream, message.chunk);
   }
 
   await pruneBrokenUnavailablePaperclipSkillSymlinks(
     skillsHome,
-    skillsEntries.map((entry) => entry.runtimeName),
+    uniqueSkillsEntries.map((entry) => entry.runtimeName),
     onLog,
   );
 }

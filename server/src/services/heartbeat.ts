@@ -80,7 +80,7 @@ import { resolveWorkflowStepKnowledgeContext } from "./heartbeat-workflow-knowle
 import { applyWorkflowAndAgentKbContext } from "./knowledge/kb-auto-compile.js";
 import { resolveMaintenanceGuidanceContext } from "./heartbeat-maintenance-guidance.js";
 import { classifyHeartbeatRunFailure, heartbeatRunFailureText, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
-import { normalizeUsageTotals, readRawUsageTotals, deriveNormalizedUsageDelta, formatCount, type UsageTotals } from "./heartbeat-usage-totals.js";
+import { normalizeUsageTotals, readRawUsageTotals, resolveSessionUsageDelta, usageAdapterReportsSessionCumulativeTotals, formatCount, type UsageTotals } from "./heartbeat-usage-totals.js";
 import { MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS, runText, buildMissionChildRunOutputComment, buildSuccessfulIssueRunAutoCompletedComment, buildNoProgressAutoBlockedComment, buildMissionWorkerNoProgressOversightComment, buildFailedIssueRunAutoBlockedComment, buildMissionWorkerFailureOversightComment, buildMissionOversightRunFailureComment, buildMissionOversightRunSucceededReleaseComment } from "./heartbeat-run-presentation.js";
 import { buildRequestChangesValidationGateComment, buildMissingWorkflowValidationVerdictGateComment, buildInsufficientEvidenceWorkflowVerdictGateComment, type RequestChangesVerdict } from "./heartbeat-validation-presentation.js";
 export { classifyHeartbeatRunFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
@@ -935,9 +935,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     runId: string;
     sessionId: string | null;
     rawUsage: UsageTotals | null;
+    adapterType: string | null;
   }) {
-    const { companyId, agentId, runId, sessionId, rawUsage } = input;
-    if (!sessionId || !rawUsage) {
+    const { companyId, agentId, runId, sessionId, rawUsage, adapterType } = input;
+    if (!sessionId || !rawUsage || !usageAdapterReportsSessionCumulativeTotals(adapterType)) {
       return {
         normalizedUsage: rawUsage,
         previousRawUsage: null as UsageTotals | null,
@@ -948,11 +949,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     const previousRawUsage = await getLatestRawUsageForSession(companyId, agentId, sessionId, {
       excludeRunId: runId,
     });
-    return {
-      normalizedUsage: deriveNormalizedUsageDelta(rawUsage, previousRawUsage),
-      previousRawUsage,
-      derivedFromSessionTotals: previousRawUsage !== null,
-    };
+    return resolveSessionUsageDelta(rawUsage, previousRawUsage, adapterType);
   }
 
   async function evaluateSessionCompaction(input: {
@@ -3680,6 +3677,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         runId: run.id,
         sessionId: nextSessionState.displayId ?? nextSessionState.legacySessionId,
         rawUsage,
+        adapterType: agent.adapterType,
       });
       const normalizedUsage = sessionUsageResolution.normalizedUsage;
       const usageJson = normalizedUsage || result.costUsd != null

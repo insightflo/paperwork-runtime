@@ -13,9 +13,12 @@ import {
 
 const REASON = "terminal_successor_original_scope_or_actual_invalid";
 const EVENT_ID = "11111111-1111-4111-8111-111111111111";
+const SUMMARY_MESSAGE = "terminal release reaper left continuation pending";
 
-function scanDeps(result: { kind: "complete" } | { kind: "held"; reason: string }) {
-  const rows = [{ id: EVENT_ID, createdAt: "2026-01-01T00:00:00.000Z" }];
+function scanDeps(
+  result: { kind: "complete" } | { kind: "held"; reason: string },
+  rows = [{ id: EVENT_ID, createdAt: "2026-01-01T00:00:00.000Z" }],
+) {
   const query = {
     from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => rows }) }) }),
   };
@@ -34,7 +37,10 @@ function scanDeps(result: { kind: "complete" } | { kind: "held"; reason: string 
   return { deps, runTerminalReleaseContinuation };
 }
 
-const flushMicrotasks = () => new Promise<void>(resolve => setImmediate(resolve));
+const flushMicrotasks = async () => {
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await new Promise<void>(resolve => setImmediate(resolve));
+};
 
 beforeEach(() => resetTerminalContinuationScanStateForTests());
 afterEach(() => vi.restoreAllMocks());
@@ -82,6 +88,37 @@ describe("terminal continuation reaper warning rate limit", () => {
     expect(later.state).toMatchObject({ reason: changed.state.reason, holds: 2, lastWarnAtMs: 610_000 });
   });
 
+  it("aggregates many pending holds in one sweep while still re-evaluating every event", async () => {
+    const warnSpy = vi.spyOn(logger, "warn");
+    const rows = [
+      { id: EVENT_ID, createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "22222222-2222-4222-8222-222222222222", createdAt: "2026-01-01T00:00:01.000Z" },
+      { id: "33333333-3333-4333-8333-333333333333", createdAt: "2026-01-01T00:00:02.000Z" },
+    ];
+    const { deps, runTerminalReleaseContinuation } = scanDeps({ kind: "held", reason: REASON }, rows);
+
+    await scanTerminalReleaseContinuations(deps);
+    await flushMicrotasks();
+
+    expect(runTerminalReleaseContinuation).toHaveBeenCalledTimes(3);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scannedCount: 3,
+        pendingCount: 3,
+        malformedCount: 0,
+        executionErrorCount: 0,
+        completedCount: 0,
+        inflightCount: 0,
+        suppressedWarningCount: 0,
+        reasonCounts: { [REASON]: 3 },
+        totalHolds: 3,
+        sampleContinuationEventIds: rows.map(row => row.id),
+      }),
+      SUMMARY_MESSAGE,
+    );
+  });
+
   it("scan keeps the C5 re-evaluation contract but does not re-warn an unchanged hold", async () => {
     const warnSpy = vi.spyOn(logger, "warn");
     const { deps, runTerminalReleaseContinuation } = scanDeps({ kind: "held", reason: REASON });
@@ -89,6 +126,10 @@ describe("terminal continuation reaper warning rate limit", () => {
     await flushMicrotasks();
     expect(runTerminalReleaseContinuation).toHaveBeenCalledTimes(1);
     expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pendingCount: 1, suppressedWarningCount: 0 }),
+      SUMMARY_MESSAGE,
+    );
 
     await scanTerminalReleaseContinuations(deps);
     await flushMicrotasks();
@@ -96,7 +137,7 @@ describe("terminal continuation reaper warning rate limit", () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("rate-limits repeated continuation execution errors", async () => {
+  it("rate-limits repeated continuation execution errors in the sweep summary", async () => {
     const warnSpy = vi.spyOn(logger, "warn");
     const { deps } = scanDeps({ kind: "complete" });
     const failingContinuation = vi.fn(async (): Promise<{ kind: "complete" }> => {
@@ -112,8 +153,12 @@ describe("terminal continuation reaper warning rate limit", () => {
     expect(failingContinuation).toHaveBeenCalledTimes(2);
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ continuationEventId: EVENT_ID, holds: 1 }),
-      "terminal release reaper continuation failed; durable obligation remains pending",
+      expect.objectContaining({
+        executionErrorCount: 1,
+        sampleContinuationEventIds: [EVENT_ID],
+        firstErrorMessage: "continuation boom",
+      }),
+      SUMMARY_MESSAGE,
     );
   });
 

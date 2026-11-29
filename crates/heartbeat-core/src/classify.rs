@@ -266,4 +266,11 @@ mod tests {
         assert_eq!(v["reasonCode"], "CODEX_AUTH_401_TOKEN_EXPIRED");
         assert!(detect_codex_auth(&json!({"adapterType":"claude_local"})).unwrap().is_null());
     }
+
+    #[test]
+    fn js_canon_borrows_when_no_js_case_fold_sentinel_exists() {
+        assert!(matches!(js::js_canon("plain ASCII"), std::borrow::Cow::Borrowed("plain ASCII")));
+        assert!(matches!(js::js_canon("maps \u{17f}"), std::borrow::Cow::Owned(_)));
+        assert_eq!(js::js_canon("a\u{17f}\u{212a}\u{37e}").as_ref(), "a\u{fffe}\u{fffe}\u{fffe}");
+    }
 }
