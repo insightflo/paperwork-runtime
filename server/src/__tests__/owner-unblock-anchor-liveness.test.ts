@@ -94,7 +94,7 @@ describeDb("owner unblock anchor cap liveness", () => {
       targetSnapshot: { issueId: w.oversightId } });
     expect(createdCards[0]!.definition.humanReview).toBeTruthy();
     expect(createdCards[0]!.definition.options.map((option) => option.id)).toEqual(expect.arrayContaining([
-      "retry_with_revised_input", "replan", "reassign", "cancel",
+      "retry-revised-input", "replan-mission", "reassign-owner", "cancel-mission",
     ]));
 
     const stable = await counts(w);

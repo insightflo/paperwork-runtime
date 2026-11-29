@@ -97,13 +97,13 @@ describe("performance-focused service reads", () => {
     vi.stubEnv("PAPERCLIP_SECRETS_MASTER_KEY", "0".repeat(64));
     const companyId = "company-1";
     const secretOne = {
-      id: "secret-1",
+      id: "11111111-1111-4111-8111-111111111111",
       companyId,
       provider: "local_encrypted",
       externalRef: null,
       latestVersion: 2,
     };
-    const secretTwo = { ...secretOne, id: "secret-2", latestVersion: 1 };
+    const secretTwo = { ...secretOne, id: "22222222-2222-4222-8222-222222222222", latestVersion: 1 };
     const versionRows = [
       { secretId: secretOne.id, version: 1, material: await encryptedMaterial("first-old") },
       { secretId: secretOne.id, version: 2, material: await encryptedMaterial("first-new") },
