@@ -2,6 +2,18 @@
 // Original TS implementation archived at tag: archive/ts-engines-pre-rust-removal-20261129.
 import { extractRuntimeCommandViaRust } from "./runtime-guard-core-client.js";
 
+const JSON_OBJECT_MARKER = "{";
+const COMMAND_KEY_MARKER = "\"command\"";
+const JSON_UNICODE_ESCAPE_MARKER = "\\u";
+const HERMES_SHELL_MARKER = "💻";
+
+export function canLineContainRuntimeCommand(adapterType: string, line: string): boolean {
+  if (adapterType === "hermes_local") return line.includes(HERMES_SHELL_MARKER);
+  if (!line.includes(JSON_OBJECT_MARKER)) return false;
+  return line.includes(COMMAND_KEY_MARKER) || line.includes(JSON_UNICODE_ESCAPE_MARKER);
+}
+
 export function extractRuntimeCommand(adapterType: string, line: string) {
+  if (!canLineContainRuntimeCommand(adapterType, line)) return null;
   return extractRuntimeCommandViaRust(adapterType, line);
 }

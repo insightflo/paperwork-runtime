@@ -7,10 +7,20 @@ import {
 } from "./session-compaction.js";
 
 describe("session compaction policy", () => {
-  it("gives threshold-based adapters a default resumed-message cap", () => {
+  it("gives pi_local a tightened default token ceiling and resumed-message cap", () => {
     const resolved = resolveSessionCompactionPolicy("pi_local", {});
     expect(resolved.policy.enabled).toBe(true);
+    expect(resolved.policy.maxRawInputTokens).toBe(300_000);
     expect(resolved.policy.maxSessionMessages).toBeGreaterThan(0);
+  });
+
+  it("preserves explicit pi_local token overrides including zero", () => {
+    expect(resolveSessionCompactionPolicy("pi_local", {
+      heartbeat: { sessionCompaction: { maxRawInputTokens: 750_000 } },
+    }).policy.maxRawInputTokens).toBe(750_000);
+    expect(resolveSessionCompactionPolicy("pi_local", {
+      heartbeat: { sessionCompaction: { maxRawInputTokens: 0 } },
+    }).policy.maxRawInputTokens).toBe(0);
   });
 
   it("keeps adapter-managed sessions (claude/codex/hermes) free of threshold rotation", () => {
