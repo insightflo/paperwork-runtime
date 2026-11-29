@@ -4,6 +4,8 @@ import type {
   MissionSupervisionWorkflowStepRow,
 } from "./mission-supervision-context.js";
 import { isQaLikeStep } from "./supervision-helpers.js";
+import { isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
+import { isIneligibleUnblockSourceIssue } from "./unblock-source-eligibility.js";
 
 export function selectTerminalWorkflowAuthoritySource(input: {
   missionIssues: MissionSupervisionIssue[];
@@ -13,6 +15,22 @@ export function selectTerminalWorkflowAuthoritySource(input: {
   const steps = Array.isArray(input.workflowStepRows[0]?.definition.stepsJson)
     ? input.workflowStepRows[0]!.definition.stepsJson as WorkflowStep[]
     : [];
+  const visibleUnblockSourceIds = new Set(
+    input.missionIssues
+      .filter((issue) =>
+        !issue.hiddenAt
+        && issue.originKind === "mission_main_executor_unblock"
+        && issue.originId)
+      .map((issue) => issue.originId as string),
+  );
+  // Terminal report authority must be an issue on which owner-unblock-anchor can
+  // actually anchor: live work may receive a new anchor, while terminal work may
+  // only reuse an already visible historical anchor. Picking a done source without
+  // that history makes every supervision sweep throw owner_unblock_anchor_changed.
+  const canAnchorTerminalReport = (issue: MissionSupervisionIssue) =>
+    !issue.hiddenAt
+    && !isIneligibleUnblockSourceIssue(issue)
+    && (!isTerminalIssueStatus(issue.status) || visibleUnblockSourceIds.has(issue.id));
   const sourceCandidates = input.workflowStepRows
     .filter((row) => row.stepRun.status === "failed" && row.stepRun.issueId)
     .map((row) => ({
@@ -23,13 +41,13 @@ export function selectTerminalWorkflowAuthoritySource(input: {
       ),
     }))
     .filter((candidate): candidate is { issue: MissionSupervisionIssue; qaLike: boolean } =>
-      Boolean(candidate.issue))
+      candidate.issue !== null && canAnchorTerminalReport(candidate.issue))
     .sort((left, right) =>
       Number(right.qaLike) - Number(left.qaLike)
         || left.issue.id.localeCompare(right.issue.id));
   const missionAuthoritySource = input.missionIssues
     .filter((issue) =>
-      !issue.hiddenAt
+      canAnchorTerminalReport(issue)
       && (
         issue.originKind === "mission_main_executor_oversight"
         || issue.originKind === "mission_main_executor_plan"
@@ -43,6 +61,7 @@ export function selectTerminalWorkflowAuthoritySource(input: {
     .map((row) => row.stepRun.issueId
       ? input.missionIssueById.get(row.stepRun.issueId) ?? null
       : null)
-    .find((issue): issue is MissionSupervisionIssue => Boolean(issue))
+    .find((issue): issue is MissionSupervisionIssue =>
+      issue !== null && canAnchorTerminalReport(issue))
     ?? missionAuthoritySource;
 }

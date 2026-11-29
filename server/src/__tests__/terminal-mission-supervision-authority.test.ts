@@ -47,4 +47,48 @@ describe("selectTerminalWorkflowAuthoritySource", () => {
 
     expect(selected).toBeNull();
   });
+
+  it("does not use plan authority directly because owner-unblock sources reject plan cards", () => {
+    const plan = issue({ id: "plan-only", originKind: "mission_main_executor_plan", status: "blocked" });
+
+    const selected = selectTerminalWorkflowAuthoritySource({
+      missionIssues: [plan],
+      missionIssueById: new Map(),
+      workflowStepRows: [row("tool-step", null, [{ id: "tool-step", type: "tool" }])],
+    });
+
+    expect(selected).toBeNull();
+  });
+
+  it("falls back to live oversight when the failed step issue is already terminal without unblock history", () => {
+    const doneStepIssue = issue({ id: "done-step", originKind: "workflow_execution", status: "done" });
+    const oversight = issue({ id: "oversight-live", originKind: "mission_main_executor_oversight", status: "blocked" });
+
+    const selected = selectTerminalWorkflowAuthoritySource({
+      missionIssues: [doneStepIssue, oversight],
+      missionIssueById: new Map([[doneStepIssue.id, doneStepIssue]]),
+      workflowStepRows: [row("qa-review", doneStepIssue.id, [{ id: "qa-review", type: "qa" }])],
+    });
+
+    expect(selected?.id).toBe("oversight-live");
+  });
+
+  it("keeps a terminal step issue selectable when it already owns visible unblock history", () => {
+    const doneStepIssue = issue({ id: "done-step", originKind: "workflow_execution", status: "done" });
+    const existingUnblock = issue({
+      id: "unblock-history",
+      originKind: "mission_main_executor_unblock",
+      originId: doneStepIssue.id,
+      status: "blocked",
+    });
+    const oversight = issue({ id: "oversight-live", originKind: "mission_main_executor_oversight", status: "blocked" });
+
+    const selected = selectTerminalWorkflowAuthoritySource({
+      missionIssues: [doneStepIssue, existingUnblock, oversight],
+      missionIssueById: new Map([[doneStepIssue.id, doneStepIssue]]),
+      workflowStepRows: [row("qa-review", doneStepIssue.id, [{ id: "qa-review", type: "qa" }])],
+    });
+
+    expect(selected?.id).toBe("done-step");
+  });
 });

@@ -3,6 +3,7 @@ import {
   agentWakeupRequests,
   heartbeatRuns,
   issues,
+  missions,
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
@@ -19,6 +20,7 @@ import { activateStepsWithNodeFallback } from "./workflow-core-client-s5.js";
 import type { ReconciliationResult } from "./reconciler.js";
 import { hasActiveWorkflowReworkIteration } from "./rework-liveness.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
+import { MISSION_RUNTIME_WORK_BLOCKING_STATUSES } from "../missions/mission-runtime-admission.js";
 
 export async function reconcileRunnableWorkflowStepWakeups(
   db: Db,
@@ -33,6 +35,18 @@ export async function reconcileRunnableWorkflowStepWakeups(
   const results: ReconciliationResult[] = [];
   for (const run of candidates) {
     try {
+      // Execution admission already rejects completed/cancelled/paused missions. An
+      // orphaned running workflow row under one must not be re-woken every reconciler
+      // tick; leave lifecycle/orphan cleanup or mission resume to own that state.
+      if (run.missionId) {
+        const missionStatus = await db
+          .select({ status: missions.status })
+          .from(missions)
+          .where(and(eq(missions.id, run.missionId), eq(missions.companyId, run.companyId)))
+          .limit(1)
+          .then((rows) => rows[0]?.status ?? null);
+        if (missionStatus && MISSION_RUNTIME_WORK_BLOCKING_STATUSES.has(missionStatus)) continue;
+      }
       if (await hasActiveWorkflowReworkIteration(db, {
         companyId: run.companyId,
         workflowRunId: run.id,
