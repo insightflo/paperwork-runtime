@@ -185,7 +185,7 @@ const sleepForMs = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-export const DEFAULT_PI_MAX_TURNS = 40;
+export const DEFAULT_PI_MAX_TURNS = 60;
 
 export function resolvePiMaxTurns(config: Record<string, unknown>): number {
   const raw = config.maxTurns ?? config.maxTurnsPerRun;

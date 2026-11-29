@@ -185,10 +185,10 @@ describeEmbeddedPostgres("closeout missing-evidence gate", () => {
     const { companyId, agentId } = await seedBase();
     const { missionId, issueId } = await seedWorkflowStepIssue(companyId, agentId);
     // Existing live wake coverage for the issue: the bounded re-dispatch must NOT duplicate it.
-    // deferred_issue_execution counts as DIRECT live coverage and is NOT auto-dispatched by the
-    // queue lane (unlike queued), keeping this test deterministic.
+    // claimed counts as DIRECT live coverage but is not picked up by the deferred-wake
+    // promotion lane, keeping this test deterministic.
     await db.insert(agentWakeupRequests).values({
-      companyId, agentId, issueId, source: "on_demand", reason: "test-live-coverage", status: "deferred_issue_execution",
+      companyId, agentId, issueId, source: "on_demand", reason: "test-live-coverage", status: "claimed", claimedAt: new Date(),
     });
 
     await invokeSuccessfulRun(agentId, companyId, issueId, missionId);

@@ -547,12 +547,8 @@ export function isPluginPackageName(name: string): boolean {
  * Read and parse a package.json from a directory path.
  * Returns null if no package.json exists.
  */
-async function readPackageJson(
-  dir: string,
-): Promise<Record<string, unknown> | null> {
+async function readPackageJson(dir: string): Promise<Record<string, unknown> | null> {
   const pkgPath = path.join(dir, "package.json");
-  if (!existsSync(pkgPath)) return null;
-
   try {
     const raw = await readFile(pkgPath, "utf-8");
     return JSON.parse(raw) as Record<string, unknown>;
@@ -842,6 +838,7 @@ export function pluginLoader(
     // Step 1 & 2: Resolve and install package
     let resolvedPackagePath: string;
     let resolvedPackageName: string;
+    let pkgJson: Record<string, unknown> | null = null;
 
     if (localPath) {
       // Local path install — validate the directory exists
@@ -850,7 +847,7 @@ export function pluginLoader(
         throw new Error(`Local plugin path does not exist: ${absLocalPath}`);
       }
       resolvedPackagePath = absLocalPath;
-      const pkgJson = await readPackageJson(absLocalPath);
+      pkgJson = await readPackageJson(absLocalPath);
       resolvedPackageName =
         typeof pkgJson?.["name"] === "string"
           ? pkgJson["name"]
@@ -903,7 +900,7 @@ export function pluginLoader(
 
     // Step 3: Read and validate plugin manifest
     // Note: this.loadManifest (used via current context)
-    const pkgJson = await readPackageJson(resolvedPackagePath);
+    pkgJson ??= await readPackageJson(resolvedPackagePath);
     if (!pkgJson) throw new Error(`Missing package.json at ${resolvedPackagePath}`);
 
     const manifestPath = resolveManifestPath(resolvedPackagePath, pkgJson);
@@ -1046,16 +1043,18 @@ export function pluginLoader(
       const allErrors: Array<{ packagePath: string; packageName: string; error: string }> = [];
       const sources: PluginSource[] = [];
 
-      if (enableLocalFilesystem) {
+      const fsPromise = enableLocalFilesystem ? this.discoverFromLocalFilesystem() : null;
+      const npmPromise = enableNpmDiscovery ? this.discoverFromNpm(npmSearchDirs) : null;
+      const [fsResult, npmResult] = await Promise.all([fsPromise, npmPromise]);
+
+      if (fsResult) {
         sources.push("local-filesystem");
-        const fsResult = await this.discoverFromLocalFilesystem();
         allDiscovered.push(...fsResult.discovered);
         allErrors.push(...fsResult.errors);
       }
 
-      if (enableNpmDiscovery) {
+      if (npmResult) {
         sources.push("npm");
-        const npmResult = await this.discoverFromNpm(npmSearchDirs);
         // Deduplicate against already-discovered packages (same package path)
         const existingPaths = new Set(allDiscovered.map((d) => d.packagePath));
         for (const plugin of npmResult.discovered) {

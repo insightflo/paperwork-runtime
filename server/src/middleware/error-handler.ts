@@ -30,6 +30,16 @@ function attachErrorContext(
   }
 }
 
+function hasPostgresInvalidTextRepresentationError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (!current || typeof current !== "object") return false;
+    if ("code" in current && current.code === "22P02") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export function errorHandler(
   err: unknown,
   req: Request,
@@ -63,6 +73,11 @@ export function errorHandler(
 
   if (err instanceof ZodError) {
     res.status(400).json({ error: "Validation error", details: err.errors });
+    return;
+  }
+
+  if (hasPostgresInvalidTextRepresentationError(err)) {
+    res.status(400).json({ error: "Invalid input syntax" });
     return;
   }
 

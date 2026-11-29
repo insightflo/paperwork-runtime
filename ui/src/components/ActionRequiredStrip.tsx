@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link } from "@/lib/router";
 import { agentUrl } from "../lib/utils";
 import type { Agent, DashboardSummary, Issue } from "@paperclipai/shared";
@@ -12,10 +12,16 @@ function plural(count: number, noun: string): string {
 /** Inline strip for anything waiting on the operator. Shown only when non-empty. */
 export function ActionRequiredStrip({ data, agents, issues }: { data: DashboardSummary; agents?: Agent[]; issues?: Issue[] }) {
   const approvals = data.pendingApprovals + data.budgets.pendingApprovals;
-  const erroredAgents = (agents ?? []).filter((agent) => agent.status === "error");
-  const blockedIssues = issues
-    ? issues.filter((issue) => issue.status === "blocked").sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    : [];
+  const erroredAgents = useMemo(
+    () => (agents ?? []).filter((agent) => agent.status === "error"),
+    [agents],
+  );
+  const blockedIssues = useMemo(
+    () => issues
+      ? issues.filter((issue) => issue.status === "blocked").sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      : [],
+    [issues],
+  );
   const chips: ReactNode[] = [];
 
   if (approvals > 0) {

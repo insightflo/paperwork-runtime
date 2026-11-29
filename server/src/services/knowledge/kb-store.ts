@@ -216,6 +216,28 @@ export const kbStore = {
     return rows.length > 0;
   },
 
+  async hasAgentAccess(
+    db: Db,
+    agentId: string,
+    companyId: string,
+    kbId: string,
+  ): Promise<boolean> {
+    const rows = await db
+      .select({ id: agentKbGrants.id })
+      .from(agentKbGrants)
+      .innerJoin(knowledgeBases, eq(knowledgeBases.id, agentKbGrants.kbId))
+      .where(
+        and(
+          eq(agentKbGrants.agentId, agentId),
+          eq(agentKbGrants.kbId, kbId),
+          eq(knowledgeBases.companyId, companyId),
+        ),
+      )
+      .limit(1);
+
+    return rows.length > 0;
+  },
+
   /**
    * List knowledge bases accessible to an agent.
    */

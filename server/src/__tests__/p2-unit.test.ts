@@ -318,7 +318,7 @@ describe("knowledgeService.retrieve", () => {
       updatedAt: kb.updatedAt,
     };
     db._mockResult.limit.mockResolvedValueOnce([fakeRow]);
-    db._mockResult.orderBy.mockResolvedValueOnce([fakeRow]);
+    db._mockResult.limit.mockResolvedValueOnce([{ id: "grant-1" }]);
 
     const result = await knowledgeService.retrieve(db, {
       kbId: "kb-1",
@@ -348,7 +348,7 @@ describe("knowledgeService.retrieve", () => {
       updatedAt: new Date(),
     };
     db._mockResult.limit.mockResolvedValueOnce([fakeRow]);
-    db._mockResult.orderBy.mockResolvedValueOnce([fakeRow]);
+    db._mockResult.limit.mockResolvedValueOnce([{ id: "grant-1" }]);
 
     const result = await knowledgeService.retrieve(db, {
       kbId: "kb-1",
@@ -376,7 +376,7 @@ describe("knowledgeService.retrieve", () => {
       updatedAt: new Date(),
     };
     db._mockResult.limit.mockResolvedValueOnce([fakeRow]);
-    db._mockResult.orderBy.mockResolvedValueOnce([]);
+    db._mockResult.limit.mockResolvedValueOnce([]);
 
     const result = await knowledgeService.retrieve(db, {
       kbId: "kb-private",
@@ -415,7 +415,7 @@ describe("knowledgeService.retrieve", () => {
       updatedAt: new Date(),
     };
     db._mockResult.limit.mockResolvedValueOnce([fakeRow]);
-    db._mockResult.orderBy.mockResolvedValueOnce([fakeRow]);
+    db._mockResult.limit.mockResolvedValueOnce([{ id: "grant-1" }]);
 
     const result = await knowledgeService.retrieve(db, {
       kbId: "kb-rag",
@@ -447,7 +447,7 @@ describe("knowledgeService.retrieve", () => {
       updatedAt: new Date(),
     };
     db._mockResult.limit.mockResolvedValueOnce([fakeRow]);
-    db._mockResult.orderBy.mockResolvedValueOnce([fakeRow]);
+    db._mockResult.limit.mockResolvedValueOnce([{ id: "grant-1" }]);
 
     const result = await knowledgeService.retrieve(db, {
       kbId: "kb-rag-2",
@@ -473,7 +473,7 @@ describe("knowledgeService.retrieve", () => {
       updatedAt: new Date(),
     };
     db._mockResult.limit.mockResolvedValueOnce([fakeRow]);
-    db._mockResult.orderBy.mockResolvedValueOnce([fakeRow]);
+    db._mockResult.limit.mockResolvedValueOnce([{ id: "grant-1" }]);
 
     const result = await knowledgeService.retrieve(db, {
       kbId: "kb-rag-empty",

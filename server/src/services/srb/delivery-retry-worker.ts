@@ -104,6 +104,7 @@ export function createDeliveryRetryWorker(
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let automaticGeneration = 0;
+  let pollInFlight = false;
   const activePolls = new Set<Promise<void>>();
   let pollFailure: unknown;
   let hasPollFailure = false;
@@ -124,7 +125,12 @@ export function createDeliveryRetryWorker(
   }
 
   function launchPoll(errorMessage: string): void {
-    void trackPoll(pollCycle()).catch((err) => logger.error({ err }, errorMessage));
+    if (pollInFlight) return;
+    pollInFlight = true;
+    const poll = pollCycle().finally(() => {
+      pollInFlight = false;
+    });
+    void trackPoll(poll).catch((err) => logger.error({ err }, errorMessage));
   }
 
   /**
@@ -133,15 +139,10 @@ export function createDeliveryRetryWorker(
    */
   async function attemptDelivery(
     row: typeof srbDeliveryLog.$inferSelect,
+    link: typeof srbLinks.$inferSelect | undefined,
     onExternalStart: () => void,
   ): Promise<"delivered" | "retryable" | "abandoned" | "deferred_before_start"> {
-    // Load the link to get remoteServerUrl and sharedSecretId
-    const [link] = await db
-      .select()
-      .from(srbLinks)
-      .where(eq(srbLinks.id, row.linkId))
-      .limit(1);
-
+    // Use the link preloaded for this polling cycle.
     if (!link || !link.remoteServerUrl) {
       logger.warn({ deliveryId: row.id, linkId: row.linkId }, "SRB retry: link not found or no remote URL");
       return "retryable";
@@ -196,6 +197,24 @@ export function createDeliveryRetryWorker(
     }
   }
 
+  async function finalizeDelivery(
+    row: typeof srbDeliveryLog.$inferSelect,
+    status: "delivered" | "abandoned" | "dead" | "failed",
+    attemptCount: number,
+    nextRetryAt: Date | null,
+  ): Promise<void> {
+    await db
+      .update(srbDeliveryLog)
+      .set({
+        status,
+        attemptCount,
+        lastAttemptAt: new Date(),
+        nextRetryAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(srbDeliveryLog.id, row.id));
+  }
+
   /**
    * Execute a single polling cycle.
    */
@@ -229,6 +248,14 @@ export function createDeliveryRetryWorker(
 
     if (due.length === 0) return;
 
+    const linkIds = [...new Set(due.map((row) => row.linkId))];
+    const linkRows = await db
+      .select()
+      .from(srbLinks)
+      .where(inArray(srbLinks.id, linkIds))
+      .limit(linkIds.length);
+    const linksById = new Map(linkRows.map((link) => [link.id, link] as const));
+
     for (const row of due) {
       const claimUpdatedAt = new Date();
       const claimed = await db
@@ -254,7 +281,7 @@ export function createDeliveryRetryWorker(
         state.totalAttempts++;
         srbRetryTransitions.inc({ event: row.status === "retrying" ? "reclaimed_retrying" : "claimed_failed" });
       };
-      const outcome = await attemptDelivery(row, countAttempt);
+      const outcome = await attemptDelivery(row, linksById.get(row.linkId), countAttempt);
 
       if (outcome === "deferred_before_start") {
         await db
@@ -289,59 +316,23 @@ export function createDeliveryRetryWorker(
       const newAttemptCount = (row.attemptCount ?? 0) + 1;
 
       if (outcome === "delivered") {
-        await db
-          .update(srbDeliveryLog)
-          .set({
-            status: "delivered",
-            attemptCount: newAttemptCount,
-            lastAttemptAt: new Date(),
-            nextRetryAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(srbDeliveryLog.id, row.id));
+        await finalizeDelivery(row, "delivered", newAttemptCount, null);
         state.totalDelivered++;
         srbRetryTransitions.inc({ event: "delivered" });
         logger.info({ deliveryId: row.id, attempts: newAttemptCount }, "SRB retry: delivered");
       } else if (outcome === "abandoned") {
-        await db
-          .update(srbDeliveryLog)
-          .set({
-            status: "abandoned",
-            attemptCount: newAttemptCount,
-            lastAttemptAt: new Date(),
-            nextRetryAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(srbDeliveryLog.id, row.id));
+        await finalizeDelivery(row, "abandoned", newAttemptCount, null);
         state.totalDead++;
         srbRetryTransitions.inc({ event: "abandoned" });
         logger.warn({ deliveryId: row.id, attempts: newAttemptCount }, "SRB retry: delivery abandoned due to missing replay payload");
       } else if (newAttemptCount >= MAX_DELIVERY_ATTEMPTS) {
-        await db
-          .update(srbDeliveryLog)
-          .set({
-            status: "dead",
-            attemptCount: newAttemptCount,
-            lastAttemptAt: new Date(),
-            nextRetryAt: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(srbDeliveryLog.id, row.id));
+        await finalizeDelivery(row, "dead", newAttemptCount, null);
         state.totalDead++;
         srbRetryTransitions.inc({ event: "dead" });
         logger.warn({ deliveryId: row.id, attempts: newAttemptCount }, "SRB retry: delivery dead after max attempts");
       } else {
         const nextRetryAt = computeNextRetryAt(newAttemptCount);
-        await db
-          .update(srbDeliveryLog)
-          .set({
-            status: "failed",
-            attemptCount: newAttemptCount,
-            lastAttemptAt: new Date(),
-            nextRetryAt,
-            updatedAt: new Date(),
-          })
-          .where(eq(srbDeliveryLog.id, row.id));
+        await finalizeDelivery(row, "failed", newAttemptCount, nextRetryAt);
         srbRetryTransitions.inc({ event: "rescheduled" });
         logger.info({ deliveryId: row.id, attempts: newAttemptCount, nextRetryAt }, "SRB retry: rescheduled");
       }

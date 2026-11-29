@@ -294,12 +294,8 @@ export const knowledgeService = {
       };
     }
 
-    const accessibleKnowledgeBases = await kbStore.listAccessibleKnowledgeBases(
-      db,
-      request.agentId,
-      kb.companyId,
-    );
-    if (!accessibleKnowledgeBases.some((candidate) => candidate.id === kb.id)) {
+    const hasAccess = await kbStore.hasAgentAccess(db, request.agentId, kb.companyId, kb.id);
+    if (!hasAccess) {
       return {
         content: "",
         tokenCount: 0,

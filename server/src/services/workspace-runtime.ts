@@ -240,16 +240,16 @@ async function executeProcess(input: {
       stdio: ["ignore", "pipe", "pipe"],
       env: input.env ?? process.env,
     });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.on("data", (chunk) => {
-      stdout += String(chunk);
-    });
-    child.stderr?.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    child.stdout?.on("data", (chunk) => stdoutChunks.push(String(chunk)));
+    child.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
     child.on("error", reject);
-    child.on("close", (code) => resolve({ stdout, stderr, code }));
+    child.on("close", (code) => resolve({
+      stdout: stdoutChunks.join(""),
+      stderr: stderrChunks.join(""),
+      code,
+    }));
   });
   return proc;
 }

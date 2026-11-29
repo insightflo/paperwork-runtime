@@ -8,9 +8,9 @@
  */
 
 import type { Db } from "@paperclipai/db";
-import { schedules } from "@paperclipai/db";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { computeNextRun } from "./cron-next-run.js";
+import { batchUpdateScheduleNextRuns } from "./schedule-next-run-batch.js";
 import type { ScheduleClaimResult } from "./types.js";
 import { schedulerDueToWakeupLatency } from "../../routes/metrics.js";
 import { withSpan } from "../../lib/tracer.js";
@@ -85,13 +85,13 @@ export async function claimDueSchedules(db: Db): Promise<ScheduleClaimResult["cl
   }>;
 
   // Now compute and update next_run_at for each claimed schedule
-  for (const row of rows) {
-    const nextRun = computeNextRun(row.cron_expression, row.timezone, now);
-    await db
-      .update(schedules)
-      .set({ nextRunAt: nextRun })
-      .where(eq(schedules.id, row.id));
-  }
+  await batchUpdateScheduleNextRuns(
+    db,
+    rows.map((row) => ({
+      id: row.id,
+      nextRunAt: computeNextRun(row.cron_expression, row.timezone, now),
+    })),
+  );
 
   return rows.map((row) => ({
     id: row.id,
@@ -141,6 +141,7 @@ export function createScheduler(db: Db, deps: SchedulerDeps) {
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let pollGeneration = 0;
+  let automaticPollInFlight = false;
   const activePolls = new Set<Promise<void>>();
 
   function trackPoll(poll: Promise<void>): Promise<void> {
@@ -217,10 +218,15 @@ export function createScheduler(db: Db, deps: SchedulerDeps) {
   }
 
   function runAutomaticPoll(generation: number, initial = false): void {
-    if (!state.running || pollGeneration !== generation) return;
-    pollCycle().catch((err) => {
-      console.error(initial ? "[Scheduler] Initial poll error:" : "[Scheduler] Poll error:", err);
-    });
+    if (!state.running || pollGeneration !== generation || automaticPollInFlight) return;
+    automaticPollInFlight = true;
+    void pollCycle()
+      .catch((err) => {
+        console.error(initial ? "[Scheduler] Initial poll error:" : "[Scheduler] Poll error:", err);
+      })
+      .finally(() => {
+        automaticPollInFlight = false;
+      });
   }
 
   /**

@@ -33,7 +33,7 @@ function mapIssueDocumentRow(
     key: string;
     title: string | null;
     format: string;
-    latestBody: string;
+    latestBody?: string;
     latestRevisionId: string | null;
     latestRevisionNumber: number;
     createdByAgentId: string | null;
@@ -98,7 +98,6 @@ export function documentService(db: Db) {
             key: issueDocuments.key,
             title: documents.title,
             format: documents.format,
-            latestBody: documents.latestBody,
             latestRevisionId: documents.latestRevisionId,
             latestRevisionNumber: documents.latestRevisionNumber,
             createdByAgentId: documents.createdByAgentId,
