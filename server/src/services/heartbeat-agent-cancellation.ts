@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { agentApiKeys, agents, agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, workflowStepRuns, type Db } from "@paperclipai/db";
+import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
 import type { runningProcesses } from "../adapters/index.js";
 import { conflict, notFound } from "../errors.js";
 import { agentService } from "./agents.js";
@@ -157,35 +158,27 @@ export function createHeartbeatAgentCancellation(deps: HeartbeatAgentCancellatio
     return result.changed.length;
   }
 
+  function stopRecordedProcess(run: HeartbeatRun) {
+    if (!terminateRecordedProcess(run.processPid, "SIGTERM")) return;
+    const timer = setTimeout(() => {
+      terminateRecordedProcess(run.processPid, "SIGKILL");
+    }, 5_000);
+    timer.unref();
+  }
+
   function stopSingleRun(run: HeartbeatRun) {
     const running = runningProcesses.get(run.id);
-    if (running) {
-      running.child.kill("SIGTERM");
-      const graceMs = Math.max(1, running.graceSec) * 1000;
-      setTimeout(() => {
-        if (!running.child.killed) {
-          running.child.kill("SIGKILL");
-        }
-      }, graceMs);
-    } else if (terminateRecordedProcess(run.processPid, "SIGTERM")) {
-      setTimeout(() => {
-        terminateRecordedProcess(run.processPid, "SIGKILL");
-      }, 5_000);
-    }
-
+    if (running) terminateChildProcessWithEscalation(running.child, running.graceSec);
+    else stopRecordedProcess(run);
     runningProcesses.delete(run.id);
   }
 
   function stopBulkRun(run: HeartbeatRun) {
     const running = runningProcesses.get(run.id);
     if (running) {
-      running.child.kill("SIGTERM");
+      terminateChildProcessWithEscalation(running.child, running.graceSec);
       runningProcesses.delete(run.id);
-    } else if (terminateRecordedProcess(run.processPid, "SIGTERM")) {
-      setTimeout(() => {
-        terminateRecordedProcess(run.processPid, "SIGKILL");
-      }, 5_000);
-    }
+    } else stopRecordedProcess(run);
   }
 
   const activeRuns = (connection: Db, agentId: string) => connection.select().from(heartbeatRuns)

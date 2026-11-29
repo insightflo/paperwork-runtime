@@ -10,6 +10,7 @@ import { joinPromptSections, renderTemplate } from "./prompt-utils.js";
 import { materializeProviderSkills, resolveProviderSkillsDir } from "./skills.js";
 import { sanitizeInheritedPaperclipEnv } from "./paperclip-env.js";
 import { createChildProcessOutput } from "./child-process-output.js";
+import { terminateChildProcessWithEscalation } from "./child-process-termination.js";
 import { startChildProcessAtBoundary } from "./child-process-start-boundary.js";
 import { listPaperclipSkillEntries, type PaperclipSkillEntry } from "./paperclip-skill-entries.js";
 
@@ -856,6 +857,11 @@ export async function runChildProcess(
         const startedAt = new Date().toISOString();
 
         if (opts.stdin != null && child.stdin) {
+          child.stdin.on("error", (err) => {
+            if ((err as NodeJS.ErrnoException).code !== "EPIPE") {
+              onLogError(err, runId, "child stdin write failed");
+            }
+          });
           child.stdin.write(opts.stdin);
           const writeStdinChunk = (chunk: string): boolean => {
             const stdin = child.stdin;
@@ -904,12 +910,7 @@ export async function runChildProcess(
         let idleTimedOut = false;
 
         const terminateChild = () => {
-          child.kill("SIGTERM");
-          setTimeout(() => {
-            if (!child.killed) {
-              child.kill("SIGKILL");
-            }
-          }, Math.max(1, opts.graceSec) * 1000);
+          terminateChildProcessWithEscalation(child, opts.graceSec);
         };
 
         const output = createChildProcessOutput({
@@ -921,9 +922,7 @@ export async function runChildProcess(
             onLogError(err, runId, `failed to append ${stream} log chunk`);
           },
           fatalOnLogError: opts.fatalOnLogError,
-          terminate: () => {
-            if (!child.killed) terminateChild();
-          },
+          terminate: terminateChild,
         });
 
         const timeout =
