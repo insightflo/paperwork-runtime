@@ -189,7 +189,6 @@ function CloudAccessGate() {
         ? 2000
         : false;
     },
-    refetchIntervalInBackground: true,
   });
 
   const isAuthenticatedMode = healthQuery.data?.deploymentMode === "authenticated";
