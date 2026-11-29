@@ -169,11 +169,12 @@ describe("resolvePiRateLimitBackoffConfig", () => {
   it("applies defaults and clamps overrides", () => {
     const defaults = resolvePiRateLimitBackoffConfig({});
     expect(defaults).toEqual({
-      maxRetries: 2,
+      maxRetries: 0,
       baseDelayMs: 15_000,
       maxDelayMs: 90_000,
       jitterRatio: 0.3,
     });
+    expect(resolvePiRateLimitBackoffConfig({ PAPERCLIP_PI_429_MAX_RETRIES: "2" }).maxRetries).toBe(2);
     expect(resolvePiRateLimitBackoffConfig({ PAPERCLIP_PI_429_MAX_RETRIES: "9" }).maxRetries).toBe(5);
     expect(resolvePiRateLimitBackoffConfig({ PAPERCLIP_PI_429_MAX_RETRIES: "-3" }).maxRetries).toBe(0);
     expect(resolvePiRateLimitBackoffConfig({ PAPERCLIP_PI_429_BASE_DELAY_MS: "20" }).baseDelayMs).toBe(20);
