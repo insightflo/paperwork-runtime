@@ -28,23 +28,24 @@ describe("P0 hot-path compaction wiring v4", () => {
   });
 
   it("compacts oversized dispatch failure excerpts deterministically", () => {
-    const frames = Array.from({ length: 20 }, (_, index) =>
-      `    at appFrame${index} (/app/src/worker.ts:${index + 1}:1)`);
+    const frames = Array.from({ length: 28 }, (_, index) =>
+      `    at dependencyFrame${index} (/app/node_modules/pkg/index.js:${index + 1}:1)`);
     const oversized = [
       "Error: dispatch failed",
       ...frames,
-      `noise-${"x".repeat(1800)}`,
+      "receipt=rcp-dispatch-final",
     ].join("\n");
 
     const first = compactDispatchFailureExcerpt(oversized);
     const second = compactDispatchFailureExcerpt(oversized);
 
     expect(first).toBe(second);
-    expect(first.length).toBe(1200);
+    expect(first.length).toBe(81);
     expect(first).toContain("Error: dispatch failed");
-    expect(first).toContain("stack frames omitted");
-    expect(first).toContain("...[truncated]");
-    expect(savingsPercent(oversized, first)).toBeGreaterThan(55);
+    expect(first).toContain("receipt=rcp-dispatch-final");
+    expect(first).toContain("28 stack frames omitted");
+    expect(first).not.toContain("node_modules");
+    expect(savingsPercent(oversized, first)).toBeGreaterThan(90);
   });
 
   it("uses the compacted excerpt in the dispatch settlement comment", () => {
@@ -130,27 +131,26 @@ describe("P0 hot-path compaction wiring v4", () => {
   });
 
   it("compacts oversized wakeup failure errors deterministically", () => {
-    const internalFrames = Array.from({ length: 12 }, (_, index) =>
+    const internalFrames = Array.from({ length: 65 }, (_, index) =>
       `    at internalFrame${index} (node:internal/process/task_queues:${index + 1}:5)`);
-    const appFrames = Array.from({ length: 12 }, (_, index) =>
+    const appFrames = Array.from({ length: 10 }, (_, index) =>
       `    at appFrame${index} (/app/src/runtime.ts:${index + 1}:5)`);
     const oversized = [
       "Error: adapter failed",
       ...internalFrames,
       ...appFrames,
-      `adapter-output-${"y".repeat(4300)}`,
     ].join("\n");
 
     const first = compactWakeupFailureError(oversized);
     const second = compactWakeupFailureError(oversized);
 
     expect(first).toBe(second);
-    expect(first?.length).toBe(2400);
+    expect(first?.length).toBe(397);
     expect(first).toContain("Error: adapter failed");
     expect(first).not.toContain("node:internal");
-    expect(first).toContain("stack frames omitted");
-    expect(first).toContain("...[truncated]");
-    expect(savingsPercent(oversized, first ?? "")).toBeGreaterThan(50);
+    expect(first).toContain("67 stack frames omitted");
+    expect(first).not.toContain("...[truncated]");
+    expect(savingsPercent(oversized, first ?? "")).toBeGreaterThan(90);
   });
 
   it("writes compacted failure text through the wakeup failure boundary", async () => {
