@@ -6,7 +6,7 @@ import {
 
 describe("session compaction UI contract", () => {
   it("shows the adapter default when the override is unset", () => {
-    expect(sessionTokenThresholdFieldValue("pi_local", {})).toBe(2_000_000);
+    expect(sessionTokenThresholdFieldValue("pi_local", {})).toBe(300_000);
     expect(sessionTokenThresholdFieldValue("commandcode_local", {})).toBe(2_000_000);
   });
 
