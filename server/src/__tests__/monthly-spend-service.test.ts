@@ -1,3 +1,4 @@
+import { SQL } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { companyService } from "../services/companies.ts";
 import { agentService } from "../services/agents.ts";
@@ -24,7 +25,7 @@ describe("monthly spend hydration", () => {
     vi.clearAllMocks();
   });
 
-  it("recomputes company spentMonthlyCents from the current utc month instead of returning stale stored values", async () => {
+  it("embeds company monthly spend recomputation in one list query instead of issuing a hydration query", async () => {
     const dbStub = createSelectSequenceDb([
       [{
         id: "company-1",
@@ -41,16 +42,14 @@ describe("monthly spend hydration", () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       }],
-      [{
-        companyId: "company-1",
-        spentMonthlyCents: 420,
-      }],
     ]);
 
     const companies = companyService(dbStub.db as any);
-    const [company] = await companies.list();
+    await companies.list();
 
-    expect(company.spentMonthlyCents).toBe(420);
+    expect(dbStub.db.select).toHaveBeenCalledTimes(1);
+    const selection = dbStub.db.select.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(selection.spentMonthlyCents).toBeInstanceOf(SQL);
   });
 
   it("recomputes agent spentMonthlyCents from the current utc month instead of returning stale stored values", async () => {

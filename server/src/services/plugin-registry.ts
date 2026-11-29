@@ -294,30 +294,19 @@ export function pluginRegistryService(db: Db) {
       const plugin = await getById(pluginId);
       if (!plugin) throw notFound("Plugin not found");
 
-      const existing = await db
-        .select()
-        .from(pluginConfig)
-        .where(eq(pluginConfig.pluginId, pluginId))
-        .then((rows) => rows[0] ?? null);
-
-      if (existing) {
-        return db
-          .update(pluginConfig)
-          .set({
-            configJson: input.configJson,
-            lastError: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(pluginConfig.pluginId, pluginId))
-          .returning()
-          .then((rows) => rows[0]);
-      }
-
       return db
         .insert(pluginConfig)
         .values({
           pluginId,
           configJson: input.configJson,
+        })
+        .onConflictDoUpdate({
+          target: pluginConfig.pluginId,
+          set: {
+            configJson: input.configJson,
+            lastError: null,
+            updatedAt: new Date(),
+          },
         })
         .returning()
         .then((rows) => rows[0]);
@@ -331,31 +320,19 @@ export function pluginRegistryService(db: Db) {
       const plugin = await getById(pluginId);
       if (!plugin) throw notFound("Plugin not found");
 
-      const existing = await db
-        .select()
-        .from(pluginConfig)
-        .where(eq(pluginConfig.pluginId, pluginId))
-        .then((rows) => rows[0] ?? null);
-
-      if (existing) {
-        const merged = { ...existing.configJson, ...input.configJson };
-        return db
-          .update(pluginConfig)
-          .set({
-            configJson: merged,
-            lastError: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(pluginConfig.pluginId, pluginId))
-          .returning()
-          .then((rows) => rows[0]);
-      }
-
       return db
         .insert(pluginConfig)
         .values({
           pluginId,
           configJson: input.configJson,
+        })
+        .onConflictDoUpdate({
+          target: pluginConfig.pluginId,
+          set: {
+            configJson: sql`${pluginConfig.configJson} || excluded."config_json"`,
+            lastError: null,
+            updatedAt: new Date(),
+          },
         })
         .returning()
         .then((rows) => rows[0]);
@@ -540,25 +517,6 @@ export function pluginRegistryService(db: Db) {
       jobKey: string,
       input: { schedule: string; status?: PluginJobStatus },
     ) => {
-      const existing = await db
-        .select()
-        .from(pluginJobs)
-        .where(and(eq(pluginJobs.pluginId, pluginId), eq(pluginJobs.jobKey, jobKey)))
-        .then((rows) => rows[0] ?? null);
-
-      if (existing) {
-        return db
-          .update(pluginJobs)
-          .set({
-            schedule: input.schedule,
-            status: input.status ?? existing.status,
-            updatedAt: new Date(),
-          })
-          .where(eq(pluginJobs.id, existing.id))
-          .returning()
-          .then((rows) => rows[0]);
-      }
-
       return db
         .insert(pluginJobs)
         .values({
@@ -566,6 +524,14 @@ export function pluginRegistryService(db: Db) {
           jobKey,
           schedule: input.schedule,
           status: input.status ?? "active",
+        })
+        .onConflictDoUpdate({
+          target: [pluginJobs.pluginId, pluginJobs.jobKey],
+          set: {
+            schedule: input.schedule,
+            status: input.status === undefined ? sql`${pluginJobs.status}` : input.status,
+            updatedAt: new Date(),
+          },
         })
         .returning()
         .then((rows) => rows[0]);
