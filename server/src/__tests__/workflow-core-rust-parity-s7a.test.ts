@@ -90,7 +90,7 @@ describe("paperclip-workflow-core Rust parity (s7a: artifact refs + structural g
       { id: "b", dependencies: ["s"] },
       { id: "n", dependencies: null, dependsOn: ["a"] },
     ];
-    parity("ancestor-step-ids", { currentStepId: "s", steps: weird }, () => ancOf("s", weird));
+    expect(() => ancOf("s", weird)).toThrow(/bad_shape \(ancestor-step-ids\)/);
     parity("ancestor-step-ids", { currentStepId: "n", steps: weird }, () => ancOf("n", weird));
     const dup = [{ id: "dup", dependencies: ["x"] }, { id: "dup" }, { id: "x" }];
     parity("ancestor-step-ids", { currentStepId: "dup", steps: dup }, () => ancOf("dup", dup));
@@ -117,12 +117,17 @@ describe("paperclip-workflow-core Rust parity (s7a: artifact refs + structural g
         id: "leaf",
         toolArgs: "{$steps.ghost.workProductDir} {$steps.mid.siblingAssetsDir} {$steps.leaf.workProductPath} {$steps.prod.workProductPath}",
       },
-      { id: 7, toolArgs: "{$steps.prod.workProductPath}" },
+      { id: "7", toolArgs: "{$steps.prod.workProductPath}" },
       { toolArgs: "{$steps.prod.workProductPath}" },
       { id: "quiet", dependencies: ["leaf"] },
       { id: "empty", toolArgs: 5 },
     ];
     parity("tool-reference-errors", { steps }, () => toolErrs(steps));
+    const nonStringStepId = [
+      { id: "prod" },
+      { id: 7, toolArgs: "{$steps.prod.workProductPath}" },
+    ];
+    expect(() => toolErrs(nonStringStepId)).toThrow(/bad_shape \(tool-reference-errors\)/);
     const depCrash = [
       { id: "a", dependencies: ["b"], toolArgs: "{$steps.b.workProductPath}" },
       { id: "b", dependencies: 5 },

@@ -1,57 +1,100 @@
-import { buildHistoricalQaSourceDefectCard } from "./qa-source-defect-card-historical.js";
-import { runWithNodeFallback, WorkflowCoreContractError } from "./workflow-core-client.js";
+// server/src/services/workflow/workflow-core-client-s6b.ts
+//
+// [목적] crates/workflow-core Stage 6B Rust SSOT 동기(sync) Node 브리지.
+//   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
+//   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/종료/JSON/shape 오류 시
+//   폴백 없이 즉시 실패한다.
+import { spawnSync } from "node:child_process";
+import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
+import type { QaSourceDefectCardQaRef } from "./qa-source-defect-owner-card.js";
 
-/**
- * [목적] Stage 6B 서브커맨드(qa-defect-card-historical)의 Node 브리지.
- *   workflow-core-client.ts 의 runWithNodeFallback/게이트/warn-once 계약을 그대로 재사용한다.
- * [주의] Rust 팔은 카드 JSON 텍스트를 stdout 에 직접 출력한다 — UTF-16 slice 경계에서 갈라진
- *   서로게이트는 \uXXXX 이스케이프로 심겨 있어 JSON.parse 가 TS 문자열과 동일하게 복원한다.
- *   입력이 시맨틱하게 불량하면(비문자열 sort key, 비반복 findings/qaRefs) Rust 는 exit 1 로
- *   종료한다 — Unavailable 과 구분할 수 없으므로 TS fallback 이 같은 TypeError 를 다시 던진다
- *   (호출자는 어느 판정이든 동일 실패를 본다 — fallback 이 판정을 갈아끼우지 않는다).
- *   F4: 서브프로세스 스폰은 db.transaction 밖 async 호출자에서만 — 호출자가 보장한다.
- * [수정시 영향] 호출처: qa-source-defect-owner-card.ts(legacy 카드 replay 후보 buildHistorical).
- *   응답 shape 검증을 느슨히 하면 parity 를 깨뜨린 채 fallback 없이 흐른다.
- */
+const TIMEOUT_MS = 10_000;
+const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 
-type HistoricalCardInput = Parameters<typeof buildHistoricalQaSourceDefectCard>[0];
-type HistoricalCard = ReturnType<typeof buildHistoricalQaSourceDefectCard>;
+export type HistoricalQaSourceDefectCardInput = {
+  readonly workflowRunId: string;
+  readonly producerStepId: string;
+  readonly iteration: number;
+  readonly maxIterations: number;
+  readonly findings: readonly WorkflowVerdictFinding[];
+  readonly qaRefs: readonly QaSourceDefectCardQaRef[];
+  readonly missionId: string | null;
+  readonly linkIssueId: string | null;
+  readonly promotedFindingIds?: readonly string[];
+};
+
+type Shape<T> = { value: T };
+
+function runRustStrict<T>(
+  subcommand: string,
+  payload: unknown,
+  validateShape: (response: unknown) => Shape<T> | null,
+): T {
+  const bin = resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core");
+  const result = spawnSync(bin, [subcommand], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    maxBuffer: MAX_BUFFER_BYTES,
+    timeout: TIMEOUT_MS,
+  });
+  if (result.error) {
+    throw new Error(`[workflow-core] spawn_error (${subcommand}): ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? "").trim();
+    throw new Error(stderr || `[workflow-core] exit_${result.status ?? "signal"} (${subcommand})`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(result.stdout));
+  } catch {
+    throw new Error(`[workflow-core] bad_json (${subcommand})`);
+  }
+  const shaped = validateShape(parsed);
+  if (shaped === null) {
+    throw new Error(`[workflow-core] bad_shape (${subcommand})`);
+  }
+  return shaped.value;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Rust 우선 · Node fallback — qa-defect-card-historical 은 카드 전체를 JSON 으로 반환한다.
- *   응답이 카드 최소 shape 를 만족하지 못하면 계약 위반으로 조용히 TS 팔로 되돌아간다(warn-once).
- */
-export function buildHistoricalQaSourceDefectCardWithNodeFallback(
-  input: HistoricalCardInput,
-): Promise<HistoricalCard> {
-  return runWithNodeFallback({
-    subcommand: "qa-defect-card-historical",
-    payload: () => input,
-    fallback: () => buildHistoricalQaSourceDefectCard(input),
-    interpret: (response) => {
-      const r = response as Record<string, unknown> | null;
-      const definition = r?.definition;
-      if (!isRecord(r)
-        || r.schemaVersion !== 1
-        || typeof r.requestKey !== "string"
-        || r.priority !== "high"
-        || r.interactionType !== "single_select"
-        || typeof r.title !== "string"
-        || typeof r.description !== "string"
-        || r.sourceType !== "workflow_qa_rejection"
-        || typeof r.sourceId !== "string"
-        || !isRecord(r.sourceContext)
-        || !isRecord(definition)
-        || !Array.isArray(definition.options)
-        || !isRecord(definition.humanReview)
-        || (r.continuationMode !== "issue_current_assignee" && r.continuationMode !== "none")) {
-        throw new WorkflowCoreContractError("workflow_core_qa_defect_card_bad_shape");
-      }
-      return r as unknown as HistoricalCard;
-    },
-  });
+function historicalCardShape(response: unknown): Shape<CreateOperatorDecisionInput> | null {
+  if (!isRecord(response)) return null;
+  const definition = response.definition;
+  const sourceContext = response.sourceContext;
+  if (response.schemaVersion !== 1
+    || typeof response.requestKey !== "string"
+    || response.priority !== "high"
+    || response.interactionType !== "single_select"
+    || typeof response.title !== "string"
+    || typeof response.description !== "string"
+    || response.sourceType !== "workflow_qa_rejection"
+    || typeof response.sourceId !== "string"
+    || !isRecord(sourceContext)
+    || !isRecord(definition)
+    || !Array.isArray(definition.options)
+    || !isRecord(definition.humanReview)
+    || (response.continuationMode !== "issue_current_assignee" && response.continuationMode !== "none")) {
+    return null;
+  }
+  return { value: response as unknown as CreateOperatorDecisionInput };
+}
+
+/** qa-defect-card-historical — 카드 전체를 JSON 으로 반환한다. */
+export function buildHistoricalQaSourceDefectCardViaRust(
+  input: HistoricalQaSourceDefectCardInput,
+): CreateOperatorDecisionInput {
+  return runRustStrict("qa-defect-card-historical", input, historicalCardShape);
+}
+
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function buildHistoricalQaSourceDefectCardWithNodeFallback(
+  input: HistoricalQaSourceDefectCardInput,
+): Promise<CreateOperatorDecisionInput> {
+  return buildHistoricalQaSourceDefectCardViaRust(input);
 }

@@ -1,25 +1,50 @@
-import { forwardReachable as forwardReachableNode } from "./resume/graph.js";
+// server/src/services/workflow/workflow-core-client-s8a.ts
+//
+// [목적] crates/workflow-core Stage 8A Rust SSOT 동기(sync) Node 브리지.
+//   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
+//   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/종료/JSON/shape 오류 시
+//   폴백 없이 즉시 실패한다.
+import { spawnSync } from "node:child_process";
+import { resolveRustBinary } from "../rust-binary-resolver.js";
 import type { ResumeNode } from "./resume/types.js";
-import {
-  normalizeWorkflowStepContract as normalizeWorkflowStepContractNode,
-  normalizeWorkflowStepMachineChecks as normalizeWorkflowStepMachineChecksNode,
-} from "./step-contract.js";
 import type { WorkflowStepContract, WorkflowStepMachineCheck } from "@paperclipai/shared";
-import { runWithNodeFallback, WorkflowCoreContractError } from "./workflow-core-client.js";
 
-/**
- * [목적] Stage 8A 서브커맨드(forward-reachable / normalize-step-contract /
- *   normalize-step-machine-checks)의 Node 브리지.
- *   workflow-core-client.ts 의 runWithNodeFallback/게이트/warn-once 계약을 그대로 재사용한다.
- * [주의] 응답 shape 는 TS 반환 타입 계약으로 엄격히 검증한다 — 선언 계약 밖 값
- *   (비문자열 reachable id, 알 수 없는 contract 키, kind 집합 밖 machine check)는
- *   계약 위반으로 TS fallback 하고 TS 팔이 원래 동작을 그대로 재현한다.
- *   시맨틱 에러(unsupported_graph, 비iterable deps·null node TypeError)는 Rust 가
- *   exit 1 로 재현하므로 Unavailable 과 구분할 수 없어 warn 후 TS 팔이 같은 예외를
- *   다시 던진다(호출자는 어느 판정이든 동일 실패를 본다).
- *   F4: 서브프로세스 스폰은 db.transaction 밖 async 호출자에서만 — 호출자가 보장한다.
- * [수정시 영향] shape 검증을 느슨히 하면 parity 를 깨뜨린 채 fallback 없이 흐른다.
- */
+const TIMEOUT_MS = 10_000;
+const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+
+type Shape<T> = { value: T };
+
+function runRustStrict<T>(
+  subcommand: string,
+  payload: unknown,
+  validateShape: (response: unknown) => Shape<T> | null,
+): T {
+  const bin = resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core");
+  const result = spawnSync(bin, [subcommand], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    maxBuffer: MAX_BUFFER_BYTES,
+    timeout: TIMEOUT_MS,
+  });
+  if (result.error) {
+    throw new Error(`[workflow-core] spawn_error (${subcommand}): ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const stderr = String(result.stderr ?? "").trim();
+    throw new Error(stderr || `[workflow-core] exit_${result.status ?? "signal"} (${subcommand})`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(result.stdout));
+  } catch {
+    throw new Error(`[workflow-core] bad_json (${subcommand})`);
+  }
+  const shaped = validateShape(parsed);
+  if (shaped === null) {
+    throw new Error(`[workflow-core] bad_shape (${subcommand})`);
+  }
+  return shaped.value;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,14 +54,11 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-/** `{key: [...]}` 봉투에서 문자열 배열 필드를 꺼낸다 — shape 불량은 계약 위반.
- *   빈 배열도 거부한다(reachable 은 start 를 항상 포함해 TS 가 [] 를 내지 않는다). */
-function stringArrayField(response: unknown, key: string, reason: string): string[] {
+/** `{key: [...]}` 봉투에서 문자열 배열 필드를 꺼낸다 — 빈 배열도 계약 밖이다. */
+function stringArrayField(response: unknown, key: string): Shape<string[]> | null {
   const value = isRecord(response) ? response[key] : undefined;
-  if (!isStringArray(value) || value.length === 0) {
-    throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-  }
-  return value;
+  if (!isStringArray(value) || value.length === 0) return null;
+  return { value };
 }
 
 /** machineStepCheckSchema 분기별 필드 — "int" 는 Number.isInteger + 최솟값. */
@@ -63,31 +85,13 @@ function isMachineCheck(value: unknown): value is WorkflowStepMachineCheck {
   });
 }
 
-/** `{machineChecks: [...]|null}` — TS 는 전부 drop 시 undefined 를 반환한다. */
-function machineChecksField(response: unknown, key: string, reason: string): WorkflowStepMachineCheck[] | undefined {
-  if (!isRecord(response) || !(key in response)) {
-    throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-  }
+/** `{machineChecks: [...]|null}` — TS 계약상 전부 drop 시 undefined 다. */
+function machineChecksField(response: unknown, key: string): Shape<WorkflowStepMachineCheck[] | undefined> | null {
+  if (!isRecord(response) || !(key in response)) return null;
   const value = response[key];
-  if (value === null) return undefined;
-  // TS 는 전부 drop 시 undefined — 빈 배열은 계약 밖.
-  if (!Array.isArray(value) || value.length === 0 || !value.every(isMachineCheck)) {
-    throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-  }
-  return value;
-}
-
-export function forwardReachableWithNodeFallback(
-  nodes: ResumeNode[],
-  startId: string,
-): Promise<string[]> {
-  return runWithNodeFallback({
-    subcommand: "forward-reachable",
-    payload: () => ({ nodes, startId }),
-    fallback: () => forwardReachableNode(nodes, startId),
-    interpret: (response) =>
-      stringArrayField(response, "reachable", "workflow_core_forward_reachable"),
-  });
+  if (value === null) return { value: undefined };
+  if (!Array.isArray(value) || value.length === 0 || !value.every(isMachineCheck)) return null;
+  return { value };
 }
 
 const CONTRACT_SECTION_KEYS = new Set([
@@ -96,55 +100,66 @@ const CONTRACT_SECTION_KEYS = new Set([
   "undefinedBehaviors",
 ]);
 
-/** `{contract: <obj|null>}` — 섹션은 문자열 배열, machineChecks 는 검증 술어 배열만 허용. */
-function contractField(response: unknown, reason: string): WorkflowStepContract | null {
-  if (!isRecord(response) || !("contract" in response)) {
-    throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-  }
+/** `{contract: <obj|null>}` — 섹션은 비어 있지 않은 문자열 배열만 허용한다. */
+function contractField(response: unknown): Shape<WorkflowStepContract | null> | null {
+  if (!isRecord(response) || !("contract" in response)) return null;
   const contract = response.contract;
-  if (contract === null) return null;
-  if (!isRecord(contract)) {
-    throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-  }
+  if (contract === null) return { value: null };
+  if (!isRecord(contract)) return null;
   const keys = Object.keys(contract);
-  if (keys.length === 0) throw new WorkflowCoreContractError(`${reason}_bad_shape`);
+  if (keys.length === 0) return null;
   for (const key of keys) {
     const value = contract[key];
     if (CONTRACT_SECTION_KEYS.has(key)) {
-      // TS 는 빈 섹션을 키 자체를 생략해 표현 — 빈 배열은 계약 밖.
-      if (!isStringArray(value) || value.length === 0) {
-        throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-      }
+      if (!isStringArray(value) || value.length === 0) return null;
     } else if (key === "machineChecks") {
-      if (!Array.isArray(value) || value.length === 0 || !value.every(isMachineCheck)) {
-        throw new WorkflowCoreContractError(`${reason}_bad_shape`);
-      }
+      if (!Array.isArray(value) || value.length === 0 || !value.every(isMachineCheck)) return null;
     } else {
-      throw new WorkflowCoreContractError(`${reason}_bad_shape`);
+      return null;
     }
   }
-  return contract as unknown as WorkflowStepContract;
+  return { value: contract as unknown as WorkflowStepContract };
 }
 
-export function normalizeWorkflowStepContractWithNodeFallback(
+export function forwardReachableViaRust(
+  nodes: ResumeNode[],
+  startId: string,
+): string[] {
+  return runRustStrict("forward-reachable", { nodes, startId }, (response) =>
+    stringArrayField(response, "reachable"));
+}
+
+export function normalizeWorkflowStepContractViaRust(
+  value: unknown,
+): WorkflowStepContract | null {
+  return runRustStrict("normalize-step-contract", { value }, contractField);
+}
+
+export function normalizeWorkflowStepMachineChecksViaRust(
+  value: unknown,
+): WorkflowStepMachineCheck[] | undefined {
+  return runRustStrict("normalize-step-machine-checks", { value }, (response) =>
+    machineChecksField(response, "machineChecks"));
+}
+
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function forwardReachableWithNodeFallback(
+  nodes: ResumeNode[],
+  startId: string,
+): Promise<string[]> {
+  return forwardReachableViaRust(nodes, startId);
+}
+
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function normalizeWorkflowStepContractWithNodeFallback(
   value: unknown,
 ): Promise<WorkflowStepContract | null> {
-  return runWithNodeFallback({
-    subcommand: "normalize-step-contract",
-    payload: () => ({ value }),
-    fallback: () => normalizeWorkflowStepContractNode(value),
-    interpret: (response) => contractField(response, "workflow_core_step_contract"),
-  });
+  return normalizeWorkflowStepContractViaRust(value);
 }
 
-export function normalizeWorkflowStepMachineChecksWithNodeFallback(
+/** 기존 비동기 브리지 이름의 strict 호환 래퍼 — TS 폴백은 없다. */
+export async function normalizeWorkflowStepMachineChecksWithNodeFallback(
   value: unknown,
 ): Promise<WorkflowStepMachineCheck[] | undefined> {
-  return runWithNodeFallback({
-    subcommand: "normalize-step-machine-checks",
-    payload: () => ({ value }),
-    fallback: () => normalizeWorkflowStepMachineChecksNode(value),
-    interpret: (response) =>
-      machineChecksField(response, "machineChecks", "workflow_core_step_machine_checks"),
-  });
+  return normalizeWorkflowStepMachineChecksViaRust(value);
 }

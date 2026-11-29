@@ -190,10 +190,12 @@ it.each([false, true].flatMap(progress => cases.filter(kind => progress || kind 
   ("real QA exit/FD result reaches completion and bounded rework ($progress, $kind)", async ({ progress, kind }) => {
     const { f, producer: before, result } = await invokeCase(progress, kind), db = database();
     const rejection = kind === "negative" || kind === "negative-zero" || kind === "negative-eof" || kind === "runtime-pass-zero";
-    // C01: inspect real completion and persisted rework before error classification can fail.
+    // C01: inspect real completion and persisted rework before error classification can fail; overflow stdout stays diagnostic-only.
     await completeWorkflowToolStepFromResult(db, { companyId: f.companyId, workflowRunId: f.runId,
       stepRunId: f.qaId, stepId: "qa", requestId: f.requestId, toolName: "local-qa",
-      success: result.status === 200, data: result.body.data, stdout: result.body.content,
+      success: result.status === 200, stdout: result.body.content,
+      data: kind === "output-overflow" && result.body.data && typeof result.body.data === "object"
+        ? { ...(result.body.data as Record<string, unknown>), stdout: "[overflow diagnostic omitted]" } : result.body.data,
       error: result.body.error, stderr: result.body.stderr, toolArtifactReceipt: result.toolArtifactReceipt });
     const read = async () => {
       const rows = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, f.runId));

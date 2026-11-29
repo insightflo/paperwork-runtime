@@ -130,17 +130,17 @@ describe("paperclip-workflow-core Rust parity (s7c: resume eligibility + dag ste
       P("j", 4), P("k", "low"), P("l", "critical"), P("m", true), P("n", null),
     ]);
     sorted([]);
-    // 비객체 요소 — `.executionControls` 는 undefined, rank 0, 안정 유지
-    sorted(["b", "a", { id: "x", executionControls: { priority: "low" } }, 5, true, [], "c"]);
+    // 비객체 요소는 strict 응답 shape 계약 밖 — Rust 성공 출력도 bad_shape 로 차단
+    expect(() => sortedOf(["b", "a", { id: "x", executionControls: { priority: "low" } }, 5, true, [], "c"]))
+      .toThrow(/bad_shape \(sort-steps-by-priority\)/);
     sorted([{ id: "s", executionControls: { priority: "low" } }]);
-    sorted([null]); // len<2 — comparator 미호출, null 통과
+    expect(() => sortedOf([null])).toThrow();
   });
 
   it("sort-steps-by-priority: iterable/TypeError boundaries", () => {
-    // [...steps] — 문자열은 code-point iterable
-    sorted("ba");
-    sorted("");
-    sorted("a😀b");
+    // 비어있지 않은 문자열은 Rust iterable 성공 출력도 object permutation shape 를 못 맞춘다
+    expect(() => sortedOf("ba")).toThrow(/bad_shape \(sort-steps-by-priority\)/);
+    expect(() => sortedOf("a😀b")).toThrow(/bad_shape \(sort-steps-by-priority\)/);
     // len>=2 null 요소 — comparator 의 `.executionControls` 접근이 TypeError
     parityThrow("sort-steps-by-priority", { steps: [null, null] }, () => sortedOf([null, null]));
     parityThrow("sort-steps-by-priority", { steps: [{ id: "a" }, null] },

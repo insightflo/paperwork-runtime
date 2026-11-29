@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@paperclipai/db";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { forwardReachable } from "../services/workflow/resume/graph.js";
@@ -13,9 +13,9 @@ import {
   findWorkflowDefinitionStepWarnings,
   summarizeDefinitionStepWarnings,
   validateWorkflowDefinitionSteps,
+  type WorkflowDefinitionStepWarning,
 } from "../services/workflow/definition-step-validation.js";
 import { evaluateStepMachineChecks } from "../services/workflow/step-machine-checks.js";
-import { resetWorkflowCoreFallbackWarningsForTests } from "../services/workflow/workflow-core-client.js";
 import {
   forwardReachableWithNodeFallback,
   normalizeWorkflowStepMachineChecksWithNodeFallback,
@@ -28,24 +28,25 @@ import {
 import { createWorkflowDefinition, updateWorkflowDefinition } from "../services/workflow/workflow-store.js";
 
 /**
- * [목적] Stage 8A/8C 프로덕션 와이어링(step-machine-checks.ts, workflow-store.ts,
- *   routes/workflows.ts)과 fallback 계약 검증.
- *   - bin 미설정 → TS 경로 무음 통과(와이어링 전과 동일 동작).
- *   - bin 설정(canned mock 또는 release bin) → Rust 팔 실행, TS 결과와 1:1.
- *   - 깨진 bin(부재/비JSON) → warn-once 후 TS fallback, 예외 없음.
- *   - evaluateStepMachineChecks 실 프로덕션 함수로 Rust marker 전파를 증명한다.
- *   - [F4] resume/preview.ts 는 항상 열린 DB tx 안에서 실행돼 순수 TS 로 복원(와이어링 제외).
- *     workflow-store 의 create/update 도 db 가 PgTransaction 이면 Rust 스폰을 건너뛰고
- *     순수 TS 검증으로 보전한다 — 아래 마지막 describe 가 그 가드를 증명한다.
+ * [목적] Stage 8A/8C 프로덕션 와이어링(step-machine-checks.ts, workflow-store.ts)의
+ *   strict Rust SSOT 계약 검증.
+ *   - bin 미설정 → workspace Rust binary auto-resolution.
+ *   - canned bin → Rust marker 응답이 호출자까지 그대로 도달.
+ *   - missing/garbage/non-zero/wrong-shape bin → TS fallback 없이 fail-closed throw.
+ *   - legacy WORKFLOW_CORE_RUST 게이트와 PgTransaction 분기는 TS 실행 경로를 복원하지 않는다.
+ *     workflow-store 의 create/update 는 PgTransaction 안에서도 validation 이 Rust 를 스폰함을
+ *     스폰 카운터와 canned 승인 marker 로 증명한다.
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
+const rustBin = path.join(repoRoot, "target/release/paperclip-workflow-core");
 
 let dir: string;
+let countFile: string;
 let cannedBin: string;
 let garbageBin: string;
-let warn: MockInstance;
+let wrongShapeBin: string;
+let failingBin: string;
 
 async function writeBin(name: string, body: string): Promise<string> {
   const binPath = path.join(dir, name);
@@ -54,7 +55,16 @@ async function writeBin(name: string, body: string): Promise<string> {
   return binPath;
 }
 
-const CANNED_SCRIPT = `cat >/dev/null
+async function spawnCount(): Promise<number> {
+  try {
+    return (await readFile(countFile, "utf8")).split("\n").filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+}
+
+const CANNED_SCRIPT = `[ -n "$WF_CORE_SPAWN_COUNT" ] && echo spawn >> "$WF_CORE_SPAWN_COUNT"
+cat >/dev/null
 case "$1" in
   forward-reachable) echo '{"reachable":["rust-arm"]}' ;;
   normalize-step-machine-checks) echo '{"machineChecks":[{"kind":"file_exists","path":"rust-arm"}]}' ;;
@@ -64,21 +74,28 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
+  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
+  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
+  execFileSync(cargoBin,
+    ["build", "--release", "--locked", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
+    { stdio: "inherit" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s8-wiring-"));
+  countFile = path.join(dir, "spawn-count");
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
-});
+  wrongShapeBin = await writeBin("wrong-shape", 'cat >/dev/null; echo "{}"');
+  failingBin = await writeBin("failing", "cat >/dev/null; exit 1");
+}, 240_000);
 
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  vi.stubEnv("WORKFLOW_CORE_RUST", ""); // 게이트 열림(unset 과 동급)
-  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", ""); // 기본: bin 미설정 → TS 직행
+  vi.stubEnv("WF_CORE_SPAWN_COUNT", countFile);
+  vi.stubEnv("WORKFLOW_CORE_RUST", ""); // legacy 게이트는 strict SSOT 에서 무시된다.
+  vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", undefined); // 기본: workspace binary auto-resolution
   vi.stubEnv("PAPERCLIP_FS_SCAN_BIN", ""); // evaluateStepMachineChecks 는 Node 스캔 경로 유지
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  resetWorkflowCoreFallbackWarningsForTests();
 });
 
 afterEach(() => {
@@ -98,8 +115,11 @@ const DEF_STEPS = [
   { id: "a", dependencies: ["a-root"], toolArgs: {} },
   { id: "b", dependencies: ["a"], toolArgs: { out: "{$steps.a.workProductPath}" } },
 ];
+const DEF_WARNINGS: WorkflowDefinitionStepWarning[] = [
+  { kind: "workproduct_selector_missing", stepId: "b", referencedStepId: "a", message: "missing selector" },
+];
 
-/** [서브커맨드, 브리지 호출, TS 직접 호출, canned 응답] — canned 은 TS 결과와 달라 Rust 팔 실행을 증명한다. */
+/** [서브커맨드, 브리지 호출, 공개 strict service 호출, canned 응답] — canned marker 는 Rust 스폰을 증명한다. */
 const CASES: [string, () => Promise<unknown>, () => unknown, unknown][] = [
   ["forward-reachable",
     () => forwardReachableWithNodeFallback(GRAPH, "a"),
@@ -118,17 +138,22 @@ const CASES: [string, () => Promise<unknown>, () => unknown, unknown][] = [
     () => findWorkflowDefinitionStepWarnings(DEF_STEPS),
     [{ kind: "workproduct_selector_missing", stepId: "rust-step", referencedStepId: "rust-arm", message: "rust-arm" }]],
   ["summarize-step-warnings",
-    () => summarizeDefinitionStepWarningsWithNodeFallback(findWorkflowDefinitionStepWarnings(DEF_STEPS)),
-    () => summarizeDefinitionStepWarnings(findWorkflowDefinitionStepWarnings(DEF_STEPS)),
+    () => summarizeDefinitionStepWarningsWithNodeFallback(DEF_WARNINGS),
+    () => summarizeDefinitionStepWarnings(DEF_WARNINGS),
     [{ kind: "workproduct_selector_missing", stepId: "rust-step", referencedStepId: "rust-arm" }]],
 ];
 
-describe("workflow-core s8 wiring & fallback", () => {
-  it("bin unset: wired functions run the TS path cleanly without warning", async () => {
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
+async function expectAllCasesToReject(pattern: RegExp): Promise<void> {
+  for (const [name, run] of CASES) {
+    await expect(run(), name).rejects.toThrow(pattern);
+  }
+}
+
+describe("workflow-core s8 strict Rust SSOT wiring", () => {
+  it("bin unset: auto-resolved workspace Rust binary matches the public strict services", async () => {
+    for (const [name, run, service] of CASES) {
+      expect(await run(), name).toEqual(service());
     }
-    expect(warn).not.toHaveBeenCalled();
   });
 
   it("canned bin: Rust arm executes (marker responses reach the caller)", async () => {
@@ -136,47 +161,46 @@ describe("workflow-core s8 wiring & fallback", () => {
     for (const [name, run, , canned] of CASES) {
       expect(await run(), name).toEqual(canned);
     }
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("missing bin: graceful TS fallback with warn-once, no throw", async () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "/nonexistent/paperclip-workflow-core");
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
-    }
-    expect(warn).toHaveBeenCalled();
+  it("missing bin: every subcommand fails closed instead of using a TS result", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", path.join(dir, "does-not-exist"));
+    await expectAllCasesToReject(/spawn_error/);
   });
 
-  it("garbage bin (non-JSON stdout): graceful TS fallback with warn-once", async () => {
+  it("garbage bin (non-JSON stdout): every subcommand fails closed with bad_json", async () => {
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", garbageBin);
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
-    }
-    expect(warn).toHaveBeenCalled();
+    await expectAllCasesToReject(/bad_json/);
   });
 
-  it("WORKFLOW_CORE_RUST=0: silent TS direct path even with bin configured", async () => {
+  it("wrong-shape bin: every subcommand fails closed with bad_shape", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", wrongShapeBin);
+    await expectAllCasesToReject(/bad_shape/);
+  });
+
+  it("failing bin (exit 1): every subcommand fails closed with exit_1", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", failingBin);
+    await expectAllCasesToReject(/exit_1/);
+  });
+
+  it("WORKFLOW_CORE_RUST=0: legacy gate is ignored and Rust still executes", async () => {
     vi.stubEnv("WORKFLOW_CORE_RUST", "0");
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin); // 스폰되면 rust-arm marker — Node 팔 증명
-    for (const [name, run, ts] of CASES) {
-      expect(await run(), name).toEqual(ts());
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
+    for (const [name, run, , canned] of CASES) {
+      expect(await run(), name).toEqual(canned);
     }
-    expect(warn).not.toHaveBeenCalled();
   });
 
-  describe.skipIf(!existsSync(rustBin))("release binary parity", () => {
-    it("Rust release bin matches TS output 1:1 for every wired function", async () => {
-      vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
-      for (const [name, run, ts] of CASES) {
-        expect(await run(), name).toEqual(ts());
-      }
-      expect(warn).not.toHaveBeenCalled();
-    });
+  it("release binary: bridge output matches the public strict services 1:1", async () => {
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
+    for (const [name, run, service] of CASES) {
+      expect(await run(), name).toEqual(service());
+    }
   });
 
   describe("production wiring proof (evaluateStepMachineChecks)", () => {
-    const run = (bin: string | null) => {
-      if (bin) vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", bin);
+    const run = (bin: string) => {
+      vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", bin);
       return evaluateStepMachineChecks({
         checks: CHECKS,
         resolvePath: () => null, // 어떤 경로도 해석 못하게 해 check.path 마커를 결과에 그대로 남긴다
@@ -190,50 +214,56 @@ describe("workflow-core s8 wiring & fallback", () => {
       expect(results.map((result) => result.path)).toEqual(["rust-arm"]);
     });
 
-    it("keeps the TS path untouched when bin is unset", async () => {
-      const { results } = await run(null);
+    it("release Rust normalization preserves the valid input checks", async () => {
+      const { results } = await run(rustBin);
       expect(results.map((result) => result.path)).toEqual(["p", "d"]);
     });
 
-    it("falls back to the TS path without throwing when the bin is broken", async () => {
-      const { results } = await run("/nonexistent/paperclip-workflow-core");
-      expect(results.map((result) => result.path)).toEqual(["p", "d"]);
-      expect(warn).toHaveBeenCalled();
+    it("rejects instead of evaluating fallback data when the bin is missing", async () => {
+      await expect(run(path.join(dir, "does-not-exist"))).rejects.toThrow(/spawn_error/);
+    });
+
+    it("rejects instead of evaluating fallback data when the bin emits garbage", async () => {
+      await expect(run(garbageBin)).rejects.toThrow(/bad_json/);
     });
   });
 
-  describe("workflow-store PgTransaction guard (F4)", () => {
-    // TS 검증만 잡는 중복 id — canned bin 은 어떤 입력에도 {ok:true} 를 돌려주므로,
-    //   중복 id 가 throw 되면 TS 팔이, 조용히 통과하면 Rust 팔이 실행된 것으로 증명된다.
+  describe("workflow-store PgTransaction strict Rust behavior", () => {
+    // TS 시절에는 중복 id 가 순수 TS 검증 실패 marker 였다. strict SSOT 에서는 canned Rust 의
+    //   {ok:true} 가 중복 id 도 통과시키므로, Rust validation 이 실제로 실행됐음을 증명한다.
     const DUP_STEPS = [
       { id: "dup", dependencies: [], toolArgs: {} },
       { id: "dup", dependencies: [], toolArgs: {} },
     ];
-    // is(db, PgTransaction) 이 true 를 돌려주는 최소 객체 — 가드가 참이면 db 메서드는 호출되지 않는다.
-    const txDb = () => Object.create(PgTransaction.prototype) as unknown as Db;
-    // tx 가 아닌 최소 체인 — updateWorkflowDefinition 이 쓰는 update→set→where,
-    //   getWorkflowDefinitionById 가 쓰는 select→from→where→limit 만 지원한다.
-    const nonTxDb = () => ({
+    const crudDb = () => ({
+      insert: () => ({ values: () => Promise.resolve() }),
       update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
       select: () => ({ from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }) }),
-    }) as unknown as Db;
+    });
+    // is(db, PgTransaction) 이 true 를 돌려주는 최소 객체에 store 가 쓰는 체인만 붙인다.
+    const txDb = () => Object.assign(Object.create(PgTransaction.prototype), crudDb()) as unknown as Db;
+    const nonTxDb = () => crudDb() as unknown as Db;
 
-    it("updateWorkflowDefinition skips the Rust spawn inside a PgTransaction (pure TS arm)", async () => {
+    it("updateWorkflowDefinition still invokes strict Rust validation inside a PgTransaction", async () => {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
-      await expect(updateWorkflowDefinition(txDb(), "wf-1", { steps: DUP_STEPS as never }))
-        .rejects.toThrow(/Duplicate workflow step ids: dup/);
+      const before = await spawnCount();
+      await expect(updateWorkflowDefinition(txDb(), "wf-1", { steps: DUP_STEPS as never })).resolves.toBeNull();
+      expect(await spawnCount()).toBe(before + 1);
     });
 
-    it("updateWorkflowDefinition still uses the Rust bridge outside a transaction", async () => {
+    it("updateWorkflowDefinition uses the same strict Rust bridge outside a transaction", async () => {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
-      // canned {ok:true} 가 중복 id 도 통과시킨다 — TS 팔이었다면 422 로 던졌어야 한다.
+      const before = await spawnCount();
       await expect(updateWorkflowDefinition(nonTxDb(), "wf-1", { steps: DUP_STEPS as never })).resolves.toBeNull();
+      expect(await spawnCount()).toBe(before + 1);
     });
 
-    it("createWorkflowDefinition skips the Rust spawn inside a PgTransaction (pure TS arm)", async () => {
+    it("createWorkflowDefinition still invokes strict Rust validation inside a PgTransaction", async () => {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", cannedBin);
+      const before = await spawnCount();
       await expect(createWorkflowDefinition(txDb(), { companyId: "c-1", name: "wf", steps: DUP_STEPS as never }))
-        .rejects.toThrow(/Duplicate workflow step ids: dup/);
+        .resolves.toBeNull();
+      expect(await spawnCount()).toBe(before + 1);
     });
   });
 });
