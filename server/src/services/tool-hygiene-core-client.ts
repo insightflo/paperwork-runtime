@@ -26,7 +26,7 @@ function runRustStrict<T>(
   }
   if (result.status !== 0) {
     const stderr = String(result.stderr ?? "").trim();
-    throw new Error(stderr || `[tool-hygiene-core] exit_${result.status ?? "signal"} (${subcommand})`);
+    throw new Error(stderr.slice(-512) || `[tool-hygiene-core] exit_${result.status ?? "signal"} (${subcommand})`);
   }
   let parsed: unknown;
   try {
@@ -62,9 +62,6 @@ export function hasLoneSurrogate(text: string): boolean {
   }
   return false;
 }
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetToolHygieneCoreFallbackWarningsForTests(): void {}
 
 const asString = (r: unknown): string | null => (typeof r === "string" ? r : null);
 const asBoolean = (r: unknown): boolean | null => (typeof r === "boolean" ? r : null);

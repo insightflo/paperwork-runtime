@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { deduplicateContextBlocks } from "../services/context-dedup-cache.js";
 
 function expectedSha256(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 12);
+  return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
 function expectedReplacement(key: string, content: string): string {
@@ -121,6 +121,56 @@ describe("deduplicateContextBlocks", () => {
         key: "small",
         content: exactThresholdContent,
         sha256: expectedSha256(exactThresholdContent),
+        deduplicated: false,
+        savedChars: 0,
+      },
+    ]);
+    expect(result.totalSavedChars).toBe(0);
+  });
+
+  it("stores full 64-character SHA-256 digests", () => {
+    const result = deduplicateContextBlocks([
+      { key: "instructions", content: longContent },
+    ], {});
+
+    expect(result.blocks[0]?.sha256).toHaveLength(64);
+    expect(result.nextSeenHashes.instructions).toHaveLength(64);
+  });
+
+  it("does not deduplicate when only a truncated hash prefix matches", () => {
+    const fullHash = expectedSha256(longContent);
+    const result = deduplicateContextBlocks([
+      { key: "instructions", content: longContent },
+    ], {
+      instructions: fullHash.slice(0, 12),
+    });
+
+    expect(result.blocks).toEqual([
+      {
+        key: "instructions",
+        content: longContent,
+        sha256: fullHash,
+        deduplicated: false,
+        savedChars: 0,
+      },
+    ]);
+    expect(result.totalSavedChars).toBe(0);
+  });
+
+  it("keeps full content when the placeholder would not be shorter", () => {
+    const longKey = "long-key-".repeat(15);
+    const content = "x".repeat(81);
+    const result = deduplicateContextBlocks([
+      { key: longKey, content },
+    ], {
+      [longKey]: expectedSha256(content),
+    });
+
+    expect(result.blocks).toEqual([
+      {
+        key: longKey,
+        content,
+        sha256: expectedSha256(content),
         deduplicated: false,
         savedChars: 0,
       },

@@ -32,17 +32,23 @@ export async function finalizeHttpCoreResponse(input: {
   condense?: boolean;
   errorPath?: "error" | "result.error";
 }) {
+  let body = input.response.body;
+  if (input.condense !== false) {
+    try {
+      body = condenseDuplicateToolErrorBody({
+        runId: input.receipt.runId,
+        tool: input.receipt.tool,
+        status: input.response.status,
+        body: input.response.body,
+        errorPath: input.errorPath,
+      }).body;
+    } catch (error) {
+      console.warn("[tool-result-hygiene] condenseDuplicateToolErrorBody failed; using original response body", error);
+    }
+  }
   const response = {
     status: input.response.status,
-    body: input.condense === false
-      ? input.response.body
-      : condenseDuplicateToolErrorBody({
-          runId: input.receipt.runId,
-          tool: input.receipt.tool,
-          status: input.response.status,
-          body: input.response.body,
-          errorPath: input.errorPath,
-        }).body,
+    body,
   };
   const snapshot = {
     receipt: input.receipt,

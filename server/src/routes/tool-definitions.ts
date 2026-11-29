@@ -63,7 +63,13 @@ export function toolDefinitionRoutes(db: Db, options: ToolDefinitionRoutesOption
     if (adapterConfig.env && typeof adapterConfig.env === "object" && !Array.isArray(adapterConfig.env)) {
       const env = { ...adapterConfig.env as Record<string, unknown> };
       for (const [key, binding] of Object.entries(env)) {
-        if (!isSensitiveToolEnvKey(key)) continue;
+        let sensitive = true;
+        try {
+          sensitive = isSensitiveToolEnvKey(key);
+        } catch {
+          sensitive = true;
+        }
+        if (!sensitive) continue;
         if (typeof binding === "string") {
           env[key] = REDACTED_EVENT_VALUE;
         } else if (binding && typeof binding === "object" && !Array.isArray(binding)) {

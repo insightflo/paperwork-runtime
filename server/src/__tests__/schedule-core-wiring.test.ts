@@ -43,13 +43,16 @@ const PARSED_STATIC = {
   daysOfWeek: [0],
 };
 
-function entrypointCalls(): Array<() => unknown> {
+function throwingEntrypointCalls(): Array<() => unknown> {
   return [
     () => parseCron("* * * * *"),
-    () => validateCron("* * * * *"),
     () => nextCronTick(PARSED_STATIC, new Date(0)),
     () => nextCronTickFromExpression("* * * * *", new Date(0)),
   ];
+}
+
+function expectValidateCronError(pattern: RegExp): void {
+  expect(validateCron("* * * * *")).toMatch(pattern);
 }
 
 beforeAll(async () => {
@@ -125,42 +128,53 @@ describe("schedule-core Rust SSOT wiring", () => {
 
   it("fails closed on non-JSON stdout instead of falling back to TS", () => {
     vi.stubEnv(ENV, garbageBin);
-    for (const call of entrypointCalls()) {
+    for (const call of throwingEntrypointCalls()) {
       expect(call).toThrow(/bad_json/);
     }
+    expectValidateCronError(/bad_json/);
   });
 
   it("fails closed on malformed response shape instead of falling back to TS", () => {
     vi.stubEnv(ENV, badShapeBin);
-    for (const call of entrypointCalls()) {
+    for (const call of throwingEntrypointCalls()) {
       expect(call).toThrow(/bad_shape/);
     }
+    expectValidateCronError(/bad_shape/);
   });
 
   it("fails closed on non-zero exit instead of falling back to TS", () => {
     vi.stubEnv(ENV, failingBin);
-    for (const call of entrypointCalls()) {
+    for (const call of throwingEntrypointCalls()) {
       expect(call).toThrow(/boom/);
     }
+    expectValidateCronError(/boom/);
   });
 
   it("fails closed on a missing binary path", () => {
     vi.stubEnv(ENV, path.join(dir, "does-not-exist"));
-    for (const call of entrypointCalls()) {
+    for (const call of throwingEntrypointCalls()) {
       expect(call).toThrow(/spawn_error/);
     }
+    expectValidateCronError(/spawn_error/);
   });
 
   it("fails closed on a relative binary path", () => {
     vi.stubEnv(ENV, "relative/paperclip-schedule-core");
-    for (const call of entrypointCalls()) {
+    for (const call of throwingEntrypointCalls()) {
       expect(call).toThrow(/Invalid PAPERCLIP_SCHEDULE_CORE_BIN/);
     }
+    expectValidateCronError(/Invalid PAPERCLIP_SCHEDULE_CORE_BIN/);
   });
 
-  it("non-finite Date input returns null without invoking the Rust binary", () => {
+  it("non-finite Date input validates the expression before returning null", () => {
     vi.stubEnv(ENV, cannedBin);
     expect(nextCronTickFromExpression("* * * * *", new Date(NaN))).toBeNull();
     expect(nextCronTick(PARSED_STATIC, new Date(NaN))).toBeNull();
+
+    vi.stubEnv(ENV, rustBin);
+    expect(() => nextCronTickFromExpression("60 * * * *", new Date(NaN)))
+      .toThrow("Value 60 out of range [0–59] for cron minute field");
+    expect(() => nextCronTick({ ...PARSED_STATIC, minutes: [60] }, new Date(NaN)))
+      .toThrow("Value 60 out of range [0–59] for cron minute field");
   });
 });

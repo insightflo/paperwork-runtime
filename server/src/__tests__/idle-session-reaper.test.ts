@@ -53,6 +53,36 @@ describe("idle session reaper policy", () => {
     expect(result.keptCount).toBe(1);
   });
 
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -1,
+  ])("falls back to the default TTL for invalid idleTtlMs %s", (idleTtlMs) => {
+    const nowMs = DEFAULT_IDLE_SESSION_TTL_MS + 10_000;
+    const result = planIdleSessionReap(
+      [
+        session({ sessionId: "idle", lastActivityAtMs: 10_000 }),
+        session({ sessionId: "fresh", lastActivityAtMs: 10_001 }),
+      ],
+      nowMs,
+      { idleTtlMs },
+    );
+
+    expect(result.reapIds).toEqual(["idle"]);
+    expect(result.keptCount).toBe(1);
+  });
+
+  it("accepts zero as a valid TTL override", () => {
+    const result = planIdleSessionReap(
+      [session({ sessionId: "immediate", lastActivityAtMs: 10_000 })],
+      10_000,
+      { idleTtlMs: 0 },
+    );
+
+    expect(result.reapIds).toEqual(["immediate"]);
+  });
+
   it("uses the default TTL when no override is provided", () => {
     const nowMs = DEFAULT_IDLE_SESSION_TTL_MS + 10_000;
     const result = planIdleSessionReap(

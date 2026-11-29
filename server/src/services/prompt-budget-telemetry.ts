@@ -1,5 +1,6 @@
 export const DEFAULT_PROMPT_WARN_CHARS = 24_000;
 export const DEFAULT_PROMPT_CRITICAL_CHARS = 48_000;
+export const DEFAULT_CHARS_PER_TOKEN = 4;
 
 export interface PromptSectionSample {
   name: string;
@@ -53,17 +54,20 @@ export function summarizePromptBudget(
     });
 
   const totalChars = sortedSections.reduce((sum, section) => sum + section.chars, 0);
-  const warnChars = opts.warnChars ?? DEFAULT_PROMPT_WARN_CHARS;
   const criticalChars = opts.criticalChars ?? DEFAULT_PROMPT_CRITICAL_CHARS;
-  const level = totalChars >= criticalChars
-    ? "critical"
-    : totalChars >= warnChars
-      ? "warn"
-      : "ok";
+  const warnChars = Math.min(opts.warnChars ?? DEFAULT_PROMPT_WARN_CHARS, criticalChars);
+  let level: PromptBudgetSummary["level"];
+  if (totalChars >= criticalChars) {
+    level = "critical";
+  } else if (totalChars >= warnChars) {
+    level = "warn";
+  } else {
+    level = "ok";
+  }
 
   return {
     totalChars,
-    estimatedTokens: Math.ceil(totalChars / 4),
+    estimatedTokens: Math.ceil(totalChars / DEFAULT_CHARS_PER_TOKEN),
     level,
     topDrivers: sortedSections.slice(0, normalizeTopN(opts.topN)).map((section) => ({
       name: section.name,

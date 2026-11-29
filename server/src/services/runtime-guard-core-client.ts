@@ -36,7 +36,7 @@ function runRustStrict<T>(
   }
   if (result.status !== 0) {
     const stderr = String(result.stderr ?? "").trim();
-    throw new Error(stderr || `[runtime-guard-core] exit_${result.status ?? "signal"} (${subcommand})`);
+    throw new Error(stderr.slice(-512) || `[runtime-guard-core] exit_${result.status ?? "signal"} (${subcommand})`);
   }
   let parsed: unknown;
   try {
@@ -79,9 +79,6 @@ function variablesFromResponse(response: unknown): RustOutcome<ReadonlyMap<strin
   if (!entries.every(([, value]) => typeof value === "string")) return null;
   return { ok: true, value: new Map(entries as [string, string][]) };
 }
-
-/** No-op kept only for backwards test-import compatibility. */
-export function resetRuntimeGuardCoreFallbackWarningsForTests(): void {}
 
 /** extract-command — extractRuntimeCommand 의 Rust SSOT 실행. */
 export function extractRuntimeCommandViaRust(

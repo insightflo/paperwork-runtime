@@ -21,15 +21,20 @@ export interface MissionTokenCapDecision {
 
 function normalizeSoftCapRatio(softCapRatio: number | undefined): number {
   const ratio = softCapRatio ?? DEFAULT_SOFT_CAP_RATIO;
-  if (Number.isNaN(ratio)) return DEFAULT_SOFT_CAP_RATIO;
-  if (ratio <= 0) return Number.MIN_VALUE;
+  if (!Number.isFinite(ratio)) return DEFAULT_SOFT_CAP_RATIO;
+  if (ratio <= 0) return 0;
   if (ratio > 1) return 1;
   return ratio;
 }
 
-export function evaluateMissionTokenCap(input: MissionTokenCapInput): MissionTokenCapDecision {
-  const usedTokens = input.usedTokens < 0 || Number.isNaN(input.usedTokens) ? 0 : input.usedTokens;
+function normalizeUsedTokens(usedTokens: number, hardCapTokens: number): number {
+  if (Number.isNaN(usedTokens)) return 0;
+  if (usedTokens === Number.POSITIVE_INFINITY) return hardCapTokens;
+  if (!Number.isFinite(usedTokens)) return 0;
+  return Math.max(0, usedTokens);
+}
 
+export function evaluateMissionTokenCap(input: MissionTokenCapInput): MissionTokenCapDecision {
   if (input.hardCapTokens <= 0 || !Number.isFinite(input.hardCapTokens)) {
     return {
       action: "continue",
@@ -39,6 +44,7 @@ export function evaluateMissionTokenCap(input: MissionTokenCapInput): MissionTok
     };
   }
 
+  const usedTokens = normalizeUsedTokens(input.usedTokens, input.hardCapTokens);
   const remainingTokens = Math.max(0, input.hardCapTokens - usedTokens);
   const usagePct = Math.round((usedTokens / input.hardCapTokens) * 1000) / 10;
 
@@ -61,7 +67,7 @@ export function evaluateMissionTokenCap(input: MissionTokenCapInput): MissionTok
   }
 
   const softCapRatio = normalizeSoftCapRatio(input.softCapRatio);
-  if (usedTokens / input.hardCapTokens >= softCapRatio) {
+  if (softCapRatio > 0 && usedTokens / input.hardCapTokens >= softCapRatio) {
     return {
       action: "downgrade_economy",
       usagePct,

@@ -21,10 +21,9 @@ export interface ContextDedupResult {
 }
 
 const DEDUP_MIN_CHARS = 80;
-const HASH_HEX_CHARS = 12;
 
 function hashContent(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex").slice(0, HASH_HEX_CHARS);
+  return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
 export function deduplicateContextBlocks(
@@ -54,7 +53,17 @@ export function deduplicateContextBlocks(
     }
 
     const replacement = `[unchanged: ${block.key} sha256=${sha256} (${block.content.length} chars)]`;
-    const savedChars = Math.max(0, block.content.length - replacement.length);
+    if (replacement.length >= block.content.length) {
+      return {
+        key: block.key,
+        content: block.content,
+        sha256,
+        deduplicated: false,
+        savedChars: 0,
+      };
+    }
+
+    const savedChars = block.content.length - replacement.length;
     totalSavedChars += savedChars;
 
     return {
