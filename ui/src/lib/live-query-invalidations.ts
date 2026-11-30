@@ -4,6 +4,9 @@ import { queryKeys } from "./queryKeys";
 
 export const LIVE_INVALIDATION_COALESCE_MS = 200;
 
+const ISSUE_LIVE_RUNS_ROOT_KEY = ["issues", "live-runs"] as const;
+const ISSUE_ACTIVE_RUN_ROOT_KEY = ["issues", "active-run"] as const;
+
 export interface LiveQueryInvalidationInput {
   queryKey: readonly unknown[];
 }
@@ -111,6 +114,8 @@ export function invalidateHeartbeatQueries(
   payload: Record<string, unknown>,
 ) {
   queryClient.invalidateQueries({ queryKey: queryKeys.liveRuns(companyId) });
+  queryClient.invalidateQueries({ queryKey: ISSUE_LIVE_RUNS_ROOT_KEY });
+  queryClient.invalidateQueries({ queryKey: ISSUE_ACTIVE_RUN_ROOT_KEY });
   queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(companyId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatAttention(companyId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.heartbeatStats(companyId) });

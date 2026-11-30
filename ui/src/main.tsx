@@ -13,7 +13,6 @@ import { DialogProvider } from "./context/DialogContext";
 import { ToastProvider } from "./context/ToastContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import "@mdxeditor/editor/style.css";
 import "./index.css";
 import "./styles/paperwork-tokens.css";
 
@@ -42,7 +41,7 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30_000,
-      refetchOnWindowFocus: true,
+      refetchOnWindowFocus: false,
       retry: (failureCount, error) => failureCount < 1 && isRetryableQueryError(error),
       retryDelay: 800,
     },
