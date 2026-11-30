@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, issues, missions, operatorDecisions, workflowRuns } from "@paperclipai/db";
+import { activityLog, agents, issues, missions, operatorDecisions } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, forbidden, unprocessable } from "../errors.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -12,6 +12,7 @@ import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanR
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
 import { withdrawPendingMissionHumanCard } from "./missions/mission-owner-human-input-card.js";
 import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
+import { resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -82,20 +83,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     let committed: { id: string; replayed: boolean };
     try {
       committed = await db.transaction(async (tx) => {
-        const fenceMissionIds = new Set<string>();
-        if (validated.input.sourceContext.missionId) fenceMissionIds.add(validated.input.sourceContext.missionId);
-        if (validated.input.issueId) {
-          const linked = await tx.select({ missionId: issues.missionId }).from(issues)
-            .where(and(eq(issues.companyId, companyId), eq(issues.id, validated.input.issueId))).limit(1);
-          if (linked[0]?.missionId) fenceMissionIds.add(linked[0].missionId);
-        }
-        const linkedRunId = validated.input.sourceContext.workflowRunId ?? targetSnapshot?.workflowRunId ?? null;
-        if (linkedRunId) {
-          const linkedRun = await tx.select({ missionId: workflowRuns.missionId }).from(workflowRuns)
-            .where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.id, linkedRunId))).limit(1);
-          if (linkedRun[0]?.missionId) fenceMissionIds.add(linkedRun[0].missionId);
-        }
-        const orderedFenceMissionIds = [...fenceMissionIds].sort();
+        const orderedFenceMissionIds = await resolveOperatorDecisionFenceMissionIds(tx, companyId, validated.input);
         for (const missionId of orderedFenceMissionIds) await lockMissionTerminalFence(tx, companyId, missionId);
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };

@@ -1,4 +1,4 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, issues, missionAgents, missionPlanArtifacts, missionSessions, missions, operatorDecisions } from "@paperclipai/db";
 import type { MissionRow } from "../missions.js";
@@ -11,6 +11,7 @@ import {
 import { resetSafeTerminalAgents, settleMissionTerminalResources } from "./terminal-cleanup-resources.js";
 import { stopMissionTerminalProcesses } from "./terminal-cleanup-processes.js";
 import { closeLockedOwnerHumanSettlements, lockMissionOwnerHumanSettlements } from "./mission-work-settlement.js";
+import { missionFenceIdentity, operatorDecisionMissionLinkPredicates } from "./mission-identity.js";
 
 /** Terminal status and DB cleanup share one epoch-checked transaction, including no-run missions.
  * Producer-owned child handles are captured under locks and signalled only after commit.
@@ -46,7 +47,8 @@ export interface MissionTerminalCleanupResult {
 
 /** Mission-scoped closeout fence shared by terminal settlement and mission work producers. */
 export async function lockMissionTerminalFence(executor: MissionTerminalCleanupDb, companyId: string, missionId: string) {
-  await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mission-terminal-fence:${companyId}:${missionId}`}, 0))`);
+  const canonicalMissionId = missionFenceIdentity(missionId);
+  await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mission-terminal-fence:${companyId}:${canonicalMissionId}`}, 0))`);
 }
 
 async function executeMissionTerminalCleanup(
@@ -90,10 +92,10 @@ async function executeMissionTerminalCleanup(
       .where(and(
         eq(operatorDecisions.companyId, companyId),
         eq(operatorDecisions.status, "pending"),
-        or(
-          sql`${operatorDecisions.sourceContext}->>'missionId' = ${missionId}`,
+        sql`(${sql.join([
           inArray(operatorDecisions.issueId, missionIssueIds),
-        ),
+          ...operatorDecisionMissionLinkPredicates(companyId, missionId),
+        ], sql` OR `)})`,
       ))
       .returning({ id: operatorDecisions.id, requestKey: operatorDecisions.requestKey });
     if (withdrawn.length > 0) {

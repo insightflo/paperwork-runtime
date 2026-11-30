@@ -9,6 +9,7 @@ export type MissionWakeupScopeInput = {
   issueIds: string[];
   wakeupIds: string[];
   runIds: string[];
+  workflowRunIds?: string[];
   stepRunIds?: string[];
 };
 
@@ -46,6 +47,10 @@ function missionWakeupScopePredicates(input: MissionWakeupScopeInput): SQL[] {
     predicates.push(inArray(agentWakeupRequests.issueId, input.issueIds));
     predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'issueId'`, input.issueIds));
   }
+  if ((input.workflowRunIds?.length ?? 0) > 0) {
+    predicates.push(inArray(agentWakeupRequests.workflowRunId, input.workflowRunIds!));
+    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowRunId'`, input.workflowRunIds!));
+  }
   if ((input.stepRunIds?.length ?? 0) > 0) {
     predicates.push(inArray(agentWakeupRequests.workflowStepRunId, input.stepRunIds!));
     predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowStepRunId'`, input.stepRunIds!));
@@ -82,7 +87,7 @@ type ScopedHeartbeat = {
 
 /** Resolve mission-scoped wake/heartbeat linkage to a fixed point in both directions. */
 export async function listMissionScopedWakesAndHeartbeats(db: Db, input: {
-  companyId: string; missionId: string; issueIds: string[]; stepIds: string[];
+  companyId: string; missionId: string; issueIds: string[]; stepIds: string[]; workflowRunIds?: string[];
 }) {
   const wakes = new Map<string, ScopedWake>();
   const hearts = new Map<string, ScopedHeartbeat>();
@@ -93,6 +98,7 @@ export async function listMissionScopedWakesAndHeartbeats(db: Db, input: {
       missionId: input.missionId,
       issueIds: input.issueIds,
       stepRunIds: input.stepIds,
+      workflowRunIds: input.workflowRunIds ?? [],
       wakeupIds: [...hearts.values()].map((heart) => heart.wakeupRequestId).filter((id): id is string => Boolean(id)),
       runIds: [...hearts.keys()],
     });
@@ -105,6 +111,9 @@ export async function listMissionScopedWakesAndHeartbeats(db: Db, input: {
       heartConditions.push(inArray(sql`${heartbeatRuns.contextSnapshot}->>'issueId'`, input.issueIds));
     }
     if (input.stepIds.length > 0) heartConditions.push(inArray(heartbeatRuns.workflowStepRunId, input.stepIds));
+    if ((input.workflowRunIds?.length ?? 0) > 0) {
+      heartConditions.push(inArray(sql`${heartbeatRuns.contextSnapshot}->>'workflowRunId'`, input.workflowRunIds!));
+    }
     if (wakeIds.length > 0) heartConditions.push(inArray(heartbeatRuns.wakeupRequestId, wakeIds));
     if (wakeRunIds.length > 0) heartConditions.push(inArray(heartbeatRuns.id, wakeRunIds));
     const heartRows = await db.select({

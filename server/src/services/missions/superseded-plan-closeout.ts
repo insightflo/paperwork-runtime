@@ -9,6 +9,7 @@ import { isRejectedMissionPlanDecisionSubmissionStatus } from "./mission-plan-de
 import { readPlanQaVerdict } from "./mission-plan-qa-completion-gate.js";
 import { readPlanQaRef } from "./owner-plan-qa-consumers.js";
 import { runMissionTerminalCleanup, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";
+import { operatorDecisionMissionLinkPredicates } from "./mission-identity.js";
 
 const RUN_SUCCESS = new Set(["completed", "succeeded", "done"]);
 const RUN_FAILURE = new Set(["failed", "error"]);
@@ -121,7 +122,11 @@ async function evaluateAndClosePlans(tx: CloseoutTx, input: {
   if (text(paqoWorkflow.workflowRunId) !== latest.id || paqoWorkflow.awaitingBoardStart === true) return false;
   const planQaRef = readPlanQaRef(activeRefs);
   if (!planQaRef || planQaRef.decisionHash !== activeHash || planQaRef.status !== "pass" || planQaRef.verdict !== "pass") return false;
-  const [scopedQaRow] = await tx.select({ verdict: missionPlanQaVerdicts.verdict }).from(missionPlanQaVerdicts)
+  const scopedQaRows = await tx.select({
+    verdict: missionPlanQaVerdicts.verdict,
+    createdAt: missionPlanQaVerdicts.createdAt,
+    updatedAt: missionPlanQaVerdicts.updatedAt,
+  }).from(missionPlanQaVerdicts)
     .where(and(
       eq(missionPlanQaVerdicts.companyId, companyId),
       eq(missionPlanQaVerdicts.missionId, missionId),
@@ -129,8 +134,8 @@ async function evaluateAndClosePlans(tx: CloseoutTx, input: {
       eq(missionPlanQaVerdicts.planQaIssueId, planQaRef.issueId),
       eq(missionPlanQaVerdicts.decisionHash, activeHash),
       isNull(missionPlanQaVerdicts.sourceCommentId),
-    )).limit(1);
-  if (scopedQaRow?.verdict !== "pass") return false;
+    ));
+  if (!scopedQaRows.some((row) => row.verdict === "pass")) return false;
   const verifiedQa = await readPlanQaVerdict({
     db: tx as Db,
     companyId,
@@ -165,7 +170,9 @@ async function evaluateAndClosePlans(tx: CloseoutTx, input: {
   }
 
   const issueIds = missionIssues.map((issue) => issue.id);
-  const { wakes, hearts } = await listMissionScopedWakesAndHeartbeats(tx as Db, { companyId, missionId, issueIds, stepIds });
+  const { wakes, hearts } = await listMissionScopedWakesAndHeartbeats(tx as Db, {
+    companyId, missionId, issueIds, stepIds, workflowRunIds: runIds,
+  });
   const liveWakes = wakes.filter((wake) => DIRECT_LIVE_WAKES.has(norm(wake.status)) || norm(wake.status) === "coalesced");
   if (liveWakes.some((wake) => DIRECT_LIVE_WAKES.has(norm(wake.status)))) return false;
   if (liveWakes.some((wake) => norm(wake.status) === "coalesced" && !wake.runId)) return false;
@@ -185,9 +192,8 @@ async function evaluateAndClosePlans(tx: CloseoutTx, input: {
   const enabledSchedules = await tx.select({ id: schedules.id }).from(schedules)
     .where(and(eq(schedules.companyId, companyId), eq(schedules.missionId, missionId), eq(schedules.enabled, true))).limit(1);
   if (enabledSchedules.length > 0) return false;
-  const decisionConditions = [sql`${operatorDecisions.sourceContext}->>'missionId' = ${missionId}`];
+  const decisionConditions = operatorDecisionMissionLinkPredicates(companyId, missionId);
   if (issueIds.length > 0) decisionConditions.push(inArray(operatorDecisions.issueId, issueIds));
-  if (runIds.length > 0) decisionConditions.push(inArray(sql`${operatorDecisions.sourceContext}->>'workflowRunId'`, runIds));
   const decisionRows = await tx.select({
     id: operatorDecisions.id,
     status: operatorDecisions.status,
@@ -202,7 +208,9 @@ async function evaluateAndClosePlans(tx: CloseoutTx, input: {
   if (decisionRows.some((row) => norm(row.status) === "pending")) return false;
 
   const times: number[] = [];
-  pushTime(times, latest.completedAt, active.createdAt, active.updatedAt);
+  pushTime(times, active.createdAt, active.updatedAt);
+  for (const run of runs) pushTime(times, run.startedAt, run.completedAt);
+  for (const row of scopedQaRows) pushTime(times, row.createdAt, row.updatedAt);
   for (const artifact of artifacts) pushTime(times, artifact.createdAt, artifact.updatedAt);
   for (const issue of missionIssues) pushTime(times, issue.createdAt, issue.updatedAt, issue.executionLockedAt, issue.lastOperatorInstructionAt);
   for (const row of submissions) pushTime(times, row.createdAt, row.updatedAt);
