@@ -47,7 +47,8 @@ import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
 import { getRunLogStore } from "./run-log-store.js";
 import { createHeartbeatRunLog } from "./heartbeat-run-log.js";
-import { findServerAdapter, getServerAdapter, runningProcesses } from "../adapters/index.js";
+import * as serverAdapters from "../adapters/index.js";
+import { getServerAdapter, runningProcesses } from "../adapters/index.js";
 import { createHeartbeatAgentCancellation, publishHeartbeatRunStatus } from "./heartbeat-agent-cancellation.js";
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec, AdapterSessionUpdate } from "../adapters/index.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
@@ -341,6 +342,11 @@ export {
 const TERMINAL_MISSION_STATUSES = new Set(["completed", "cancelled"]);
 export const DEFERRED_WAKE_CONTEXT_KEY = "_paperclipWakeContext";
 
+function findRegisteredServerAdapter(type: string) {
+  return Object.hasOwn(serverAdapters, "findServerAdapter") && typeof serverAdapters.findServerAdapter === "function"
+    ? serverAdapters.findServerAdapter(type)
+    : undefined;
+}
 
 export const CODEX_REAUTH_REQUIRED_PAUSE_REASON = "reauth_required";
 
@@ -2962,7 +2968,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       adapterConfig: mergedConfig,
       context,
       env: process.env,
-      devinLocalRegistered: Boolean(findServerAdapter(HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE)),
+      devinLocalRegistered: Boolean(findRegisteredServerAdapter(HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE)),
     };
     const devinLocalAvailable = shouldProbeDevinLocalAvailability(adapterRoutingInput)
       ? await probeDevinLocalBinaryAvailability({ adapterConfig: mergedConfig, env: process.env })

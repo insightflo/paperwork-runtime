@@ -153,6 +153,25 @@ describe("maybeConveneQaFailureHuddle", () => {
     });
   });
 
+  it("falls back without convening when one agent would occupy multiple huddle roles", async () => {
+    const sameAgentId = randomUUID();
+    const convene = forbiddenConvene();
+
+    const result = await maybeConveneQaFailureHuddle(hookInput({
+      ownerAgentId: sameAgentId,
+      producerAgentId: sameAgentId,
+      validatorAgentId: sameAgentId,
+    }), { db, convene });
+
+    expect(convene).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      action: "fallback_standard_flow",
+      reason: "missing_huddle_participants",
+      skipUnblockIssue: false,
+      eligibility: { eligible: true, category: "qa_content_rejection" },
+    });
+  });
+
   it("falls back if the injected convene service declines the huddle", async () => {
     const eligibility = {
       eligible: false as const,
