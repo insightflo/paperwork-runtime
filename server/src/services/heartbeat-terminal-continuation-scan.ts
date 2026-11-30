@@ -141,10 +141,9 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
 
   const remainingScanSlots = 50 - continuationRows.length;
   if (remainingScanSlots > 0) {
-    let backlogRows = await scanRows(backlogCursor, "desc", remainingScanSlots);
+    const backlogRows = await scanRows(backlogCursor, "desc", remainingScanSlots);
     if (backlogRows.length === 0 && backlogCursor !== null) {
       backlogCursor = null;
-      backlogRows = await scanRows(null, "desc", remainingScanSlots);
     }
     if (backlogRows.length > 0) {
       if (initialScan && highWater === null) highWater = positionOf(backlogRows[0]!);
