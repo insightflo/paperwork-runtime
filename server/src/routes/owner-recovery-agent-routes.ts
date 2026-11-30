@@ -1,5 +1,6 @@
 import type { Router } from "express";
-import type { Db, issues } from "@paperclipai/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { workflowTransitionEvents, type Db, type issues } from "@paperclipai/db";
 import type {
   missionOwnerDecisionSubmitSchema,
   MissionOwnerDecisionSubmit,
@@ -14,6 +15,7 @@ import type { submitMissionOwnerDecision } from "../services/missions/mission-ow
 import type { ownerSelfReplacement } from "../services/workflow/owner-self-replacement.js";
 import { readOwnerHumanRequest } from "../services/missions/owner-human-request-read.js";
 import type { ownerExecuteDecisionWindow } from "../services/missions/owner-execute-decision-window.js";
+import { HttpError } from "../errors.js";
 
 type OwnerRecoveryAgentRouteDependencies = {
   readonly db: Db;
@@ -39,11 +41,28 @@ export function registerOwnerRecoveryAgentRoutes(router: Router, deps: OwnerReco
     ownerSelfReplacementSchema, ownerSelfReplacement, ownerExecuteApiSchema, ownerExecuteDecisionWindow,
   } = deps;
 
+  // [P0-21] 읽기는 409 를 쓰지 않는다. 요청 레코드가 아예 없는 앵커에서 read 가 fail-closed 되면
+  // 그 상황은 '현재 요청 없음'이므로 라우트의 기존 null 현재요청 shape(200)로 답한다. 앵커에
+  // 요청 흔적이 있는 불일치는 문서화된 fail-closed(409) 그대로이고, 401/403 은 손대지 않는다.
+  const noCurrentRequest = (anchorIssueId: string) => ({ lifetimeId: null, requestKey: null,
+    anchorIssueId, scope: null, recoveryNeeded: false, closure: null, card: null, delivery: null, resubmit: null });
+  const hasAnyOwnerHumanRequestRecord = async (companyId: string, issueId: string) => {
+    const [row] = await db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
+      .where(and(eq(workflowTransitionEvents.companyId, companyId), eq(workflowTransitionEvents.issueId, issueId),
+        inArray(workflowTransitionEvents.eventType, ["owner_human_current_v1", "owner_human_lifetime_v1"]))).limit(1);
+    return Boolean(row);
+  };
+
   router.get("/issues/:id/owner-recovery/decision/current", async (req, res) => {
     const issue = await loadIssue(db, routeParam(req.params.id, "id"));
     assertCompanyAccess(req, issue.companyId);
     const current = await readOwnerHumanRequest({ db, issueId: issue.id,
-      companyId: issue.companyId, actor: getActorInfo(req) });
+      companyId: issue.companyId, actor: getActorInfo(req) })
+      .catch(async (error: unknown) => {
+        if (!(error instanceof HttpError) || error.status !== 409) throw error;
+        if (await hasAnyOwnerHumanRequestRecord(issue.companyId, issue.id)) throw error;
+        return noCurrentRequest(issue.id);
+      });
     res.json(current);
   });
 
