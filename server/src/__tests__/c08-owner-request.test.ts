@@ -20,8 +20,15 @@ import { closeOwnerHumanRequest } from "../services/missions/owner-human-request
 import { renewOwnerHumanRequestWithCard } from "../services/missions/owner-human-request-renew.js";
 import { ownerHumanLifetimeSchema } from "../services/missions/owner-human-request-contract.js";
 import { publishLiveEvent } from "../services/live-events.js";
+import { createMissionOwnerHumanInputDecisionCard } from "../services/missions/mission-owner-human-input-card.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
+// [루트 트랜잭션 카드 실패 주입] 카드 생성은 이제 제출 루트 트랜잭션 안에서 일어난다 — 실패 주입은
+//   실제 구현을 유지하는 vi.fn 래퍼로 카드 생성 자체를 거부한다(옛 post-commit 이중 트랜잭션 경계는 폐기).
+vi.mock("../services/missions/mission-owner-human-input-card.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/missions/mission-owner-human-input-card.js")>();
+  return { ...actual, createMissionOwnerHumanInputDecisionCard: vi.fn(actual.createMissionOwnerHumanInputDecisionCard) };
+});
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
 type World = { companyId: string; missionId: string; agentId: string; issueId: string; sourceId: string; runId: string; oldRunId: string };
@@ -129,7 +136,13 @@ describeDb("C08 actual owner human submission", () => {
     const b = await submit(w, keyed("B", a.lifetimeId!, "B"));
     expect(await submit(w, keyed("B", a.lifetimeId!, "B"))).toEqual(b);
     await answerPendingCard(w); // CAS 거부 계약 검증은 카드가 답답한 상태에서(과거 상태 그대로).
-    await unchanged(w, () => submit(w, keyed("A1", b.lifetimeId!)));
+    // [P0-12 내구 순서 2026-11-30 6de64703] 소비된 과거 키(A1)의 재전송은 원장 멱등으로 옛 이벤트를
+    //   가리키고, 그 이벤트보다 새로 접수된 같은-kind 카드(B)가 존재한다 — stale-key 409 이전에
+    //   superseded_workflow_run 422 로 fail-closed 한다(상태 불변 계약은 동일).
+    const beforeSuperseded = await snapshot(w), emissionsSuperseded = alerts(w).length;
+    await expect(submit(w, keyed("A1", b.lifetimeId!))).rejects.toMatchObject({ status: 422,
+      details: expect.objectContaining({ code: "superseded_workflow_run" }) });
+    expect(await snapshot(w)).toEqual(beforeSuperseded); expect(alerts(w)).toHaveLength(emissionsSuperseded);
     await unchanged(w, () => submit(w, keyed("B", b.lifetimeId!, "different")));
     await unchanged(w, () => submit(w, keyed("B", null, "B")));
     await unchanged(w, () => submit(w, keyed("C", a.lifetimeId!)));
@@ -163,18 +176,30 @@ describeDb("C08 actual owner human submission", () => {
     expect(await cards(w)).toHaveLength(1); expect(alerts(w)).toHaveLength(1);
   });
 
-  it("preserves legacy first/revised/current replay and moi1; ABA returns an exact structured current resubmission", async () => {
+  it("preserves legacy first/repeat merge and moi1 one-card semantics; structured current replay stays exact", async () => {
     const w = await world(), a = await submit(w, { decision: "request_input", reason: "A" });
     expect(await submit(w, { decision: "request_input", reason: "A" })).toEqual(a);
     expect((await cards(w))[0]!.requestKey).toBe(`moi1:${a.eventId}`);
+    // [P0-12/13 one-card merge 2026-12-01 3337c835] 같은 run/anchor 의 legacy 무키 반복은 내용이
+    //   달라도 현재 lifetime 에 채택된다 — 새 판단 이벤트는 원장에 남지만 lifetime·카드는 하나로
+    //   유지된다(교체 없음). 따라서 과거 내용 재전송은 더 이상 identityRequired 회귀가 아니라
+    //   채택된 현재 lifetime 의 멱등 replay 다. cross-run 모호성 거부는 아래 별도 테스트가 커버한다.
     const b = await submit(w, { decision: "request_input", reason: "B" });
     expect(b.eventId).not.toBe(a.eventId);
-    await unchanged(w, () => submit(w, { decision: "request_input", reason: "A" }));
-    await expect(submit(w, { decision: "request_input", reason: "A" })).rejects.toMatchObject({
-      status: 409, details: { code: "owner_human_request_identity_required", currentLifetimeId: b.lifetimeId,
-        resubmit: { decision: "request_input", reason: "B", humanRequest: b.humanRequest } } });
-    expect(await submit(w, { ...b.submission, humanRequest: b.humanRequest })).toEqual(b);
-    expect(await lifetimes(w)).toHaveLength(2); expect(alerts(w)).toHaveLength(2);
+    expect(b.lifetimeId).toBe(a.lifetimeId);
+    expect(b.operatorDecisionId).toBe(a.operatorDecisionId);
+    expect(await lifetimes(w)).toHaveLength(1);
+    expect(await cards(w)).toHaveLength(1);
+    // 과거 내용(A)의 재전송 — 대체가 일어난 적 없으므로 현재 lifetime 의 정확한 replay 로 수용된다.
+    expect(await submit(w, { decision: "request_input", reason: "A" })).toEqual(a);
+    // 구조화 현재 재제출 — 원본 내용 그대로 봉인 키를 명시하면 같은 응답으로 멱등 replay 된다.
+    expect(await submit(w, { decision: "request_input", reason: "A", humanRequest: a.humanRequest })).toEqual(a);
+    // 봉인 키를 다른 내용으로 쓰면 key-conflict 409 — 상태는 불변이다.
+    await unchanged(w, () => submit(w, { decision: "request_input", reason: "B", humanRequest: b.humanRequest }));
+    expect(await lifetimes(w)).toHaveLength(1);
+    expect(await cards(w)).toHaveLength(1);
+    // 사람 알림은 접수된 새 판단 이벤트(A, 채택된 B)마다 1회씩 — replay/충돌 재전송은 추가 발행하지 않는다.
+    expect(alerts(w)).toHaveLength(2);
   });
 
   it("ambiguous cross-run legacy input rolls back checkout adoption and returns the current structured request", async () => {
@@ -210,19 +235,20 @@ describeDb("C08 actual owner human submission", () => {
     expect(await events(w)).toHaveLength(0); expect(await cards(w)).toHaveLength(0);
   });
 
-  it("a real failed card transaction preserves one committed request and exact retry repairs that lifetime without another alert", async () => {
-    const w = await world(), transaction = db.transaction.bind(db);
-    const spy = vi.spyOn(db, "transaction").mockImplementationOnce((callback) => transaction(callback))
-      .mockImplementationOnce((callback) => transaction(async (tx) => {
-        await callback(tx); throw new Error("card transaction interrupted");
-      }));
-    try { await expect(submit(w)).rejects.toMatchObject({ status: 500, details: { code: "mission_owner_human_input_card_failed" } }); }
-    finally { spy.mockRestore(); }
-    const saved = (await lifetimes(w))[0]!; expect(await cards(w)).toHaveLength(0);
+  it("rolls back the whole submission when the in-transaction card write fails and recovers on fresh resubmission", async () => {
+    // [루트 트랜잭션 계약 2026-11-30 c2d3b3b9 + shaped 500 2026-12-01 58373b52] 카드 생성은 제출
+    //   루트 트랜잭션 안에서 일어난다 — 실패하면 checkout/원장/lifetime/포인터/알림이 전부 함께
+    //   롤백된다(옛 post-commit 경계: 커밋된 요청만 남기고 카드만 실패하는 모델은 폐기). 유지되는
+    //   불변식은 카드 없는 커밋된 요청이 운영자에게 보이지 않는다는 것이고, 복구는 같은 lifetime
+    //   수리가 아니라 완전히 새로운 접수다.
+    const w = await world();
+    vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("card transaction interrupted"));
+    await expect(submit(w)).rejects.toMatchObject({ status: 500, details: { code: "mission_owner_human_input_card_failed" } });
+    expect(await events(w)).toHaveLength(0); expect(await cards(w)).toHaveLength(0);
+    expect(alerts(w)).toHaveLength(0);
+    const recovered = await submit(w); expect(await lifetimes(w)).toHaveLength(1);
+    expect((await cards(w))[0]!.requestKey).toBe(`moi2:${recovered.lifetimeId}`);
     expect(alerts(w)).toHaveLength(1);
-    const recovered = await submit(w); expect(recovered.lifetimeId).toBe(saved.lifetimeId);
-    expect(recovered.eventId).toBe(saved.decisionEventId); expect(await lifetimes(w)).toHaveLength(1);
-    expect((await cards(w))[0]!.requestKey).toBe(`moi2:${saved.lifetimeId}`);
     expect(await submit(w)).toEqual(recovered); expect(alerts(w)).toHaveLength(1);
   });
 
