@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   omitResponseAccessLogField,
+  redactSensitiveQueryValue,
+  redactSensitiveUrlQuery,
   resolveHttpAccessLogLevel,
   serializeAccessLogRequest,
   serializeAccessLogResponse,
@@ -50,6 +52,77 @@ describe("middleware hot-path access logs", () => {
     ]) {
       expect(resolveHttpAccessLogLevel(input)).toBe("info");
     }
+  });
+
+  it("redacts sensitive query values while preserving benign parameters", () => {
+    expect(redactSensitiveUrlQuery("/api/companies?token=abc123&foo=bar"))
+      .toBe("/api/companies?token=[REDACTED]&foo=bar");
+    expect(redactSensitiveUrlQuery("/api/companies?foo=bar&access_token=abc%2F%2B%3D&API_KEY=xyz&limit=50"))
+      .toBe("/api/companies?foo=bar&access_token=[REDACTED]&API_KEY=[REDACTED]&limit=50");
+  });
+
+  it("redacts every sensitive query key including percent-encoded key names", () => {
+    for (const key of [
+      "token",
+      "access_token",
+      "refresh_token",
+      "api_key",
+      "apikey",
+      "key",
+      "auth",
+      "authorization",
+      "secret",
+      "password",
+      "jwt",
+      "session",
+      "sig",
+      "signature",
+    ]) {
+      expect(redactSensitiveUrlQuery(`/x?${key}=secret&ok=1`)).toBe(`/x?${key}=[REDACTED]&ok=1`);
+    }
+    expect(redactSensitiveUrlQuery("/x?%61ccess_%74oken=secret"))
+      .toBe("/x?%61ccess_%74oken=[REDACTED]");
+  });
+
+  it("leaves benign query strings and queryless paths unchanged", () => {
+    const benign = "/api/runs?limit=50&status=queued";
+    expect(redactSensitiveUrlQuery(benign)).toBe(benign);
+    expect(redactSensitiveUrlQuery("/api/runs")).toBe("/api/runs");
+  });
+
+  it("redacts sensitive values in serialized request URLs without mutating the request", () => {
+    const rawReq = {
+      method: "GET",
+      url: "/api/companies?token=abc123&limit=50",
+      originalUrl: "/api/companies?token=abc123&limit=50",
+    };
+
+    expect(serializeAccessLogRequest(rawReq)).toEqual({
+      id: undefined,
+      method: "GET",
+      url: "/api/companies?token=[REDACTED]&limit=50",
+    });
+    expect(rawReq.url).toBe("/api/companies?token=abc123&limit=50");
+    expect(rawReq.originalUrl).toBe("/api/companies?token=abc123&limit=50");
+  });
+
+  it("redacts parsed query objects without mutating the original object", () => {
+    const query = {
+      token: "abc123",
+      nested: { API_KEY: "xyz", ok: "1" },
+      values: [{ secret: "shh" }, "plain"],
+    };
+
+    expect(redactSensitiveQueryValue(query)).toEqual({
+      token: "[REDACTED]",
+      nested: { API_KEY: "[REDACTED]", ok: "1" },
+      values: [{ secret: "[REDACTED]" }, "plain"],
+    });
+    expect(query).toEqual({
+      token: "abc123",
+      nested: { API_KEY: "xyz", ok: "1" },
+      values: [{ secret: "shh" }, "plain"],
+    });
   });
 
   it("omits the response object while preserving error details and responseTime", () => {
