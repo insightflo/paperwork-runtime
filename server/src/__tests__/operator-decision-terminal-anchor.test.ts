@@ -1,9 +1,8 @@
 /**
  * [purpose] B5(2026-11-16 실운영 확증): 종결(done/cancelled) 앵커 이슈에 묶인 mission_owner_human_input
  *   카드 처리 계약.
- *   - 스윕(sweepTerminalAnchorDeadCards): pending + 종결 앵커 + safety window(60초) 경과 카드만
- *     operator_decision.cancelled(reason anchor-issue-terminal)로 시스템 취소한다. 활성 앵커,
- *     앵커 없음(issueId null), 윈도우 이내 종결, 비-moi 카드, 비-pending 카드는 쓰지 않는다.
+ *   - 스윕(sweepTerminalAnchorDeadCards): 공유 수명 규칙에 태운다 — 신선한 카드는 종결 앵커만으로
+ *     취소하지 않고, 미션 종결/대체/TTL+완료 앵커만 취소한다. 비-moi·비-pending 카드는 쓰지 않는다.
  *   - resolve 가드: 종결 앵커 카드의 승인(approve)은 결정 기록만 남기고 승인 파생(revision run)을
  *     실행하지 않는다 — operator_decision.approved_revision_skipped 에 사유를 남긴다.
  *     활성 앵커 대조군은 파생이 실제 workflowRuns 행을 만든다(가드가 정당한 시작을 막지 않음).
@@ -142,66 +141,50 @@ describeEmbeddedPostgres("terminal-anchor dead card handling", () => {
     .where(eq(operatorDecisions.id, id)).then((rows) => rows[0] ?? null);
   const cardActivities = (id: string) => db.select().from(activityLog).where(eq(activityLog.entityId, id));
 
-  describe("terminal-anchor dead card sweep", () => {
-    it.each(["done", "cancelled"] as const)("cancels a pending moi card on a %s anchor with sweep-authored activity", async (terminalStatus) => {
+  describe("lifetime-routed dead card sweep", () => {
+    it.each(["done", "cancelled"] as const)("keeps a fresh moi card on a %s anchor because anchor age is not card TTL", async (terminalStatus) => {
       const anchorId = await seedAnchor({ status: terminalStatus });
       const cardId = await insertCard({ issueId: anchorId });
       const now = new Date();
+      await expect(sweepTerminalAnchorDeadCards(db, now)).resolves.toEqual({ checked: 1, cancelled: 0 });
+      expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
+      expect(await cardActivities(cardId)).toHaveLength(0);
+    });
 
-      await expect(sweepTerminalAnchorDeadCards(db, now)).resolves.toEqual({ checked: 1, cancelled: 1 });
-
-      expect(await cardRow(cardId)).toMatchObject({ status: "cancelled", cancelledAt: now });
-      const [cancelActivity] = (await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled");
-      expect(cancelActivity).toMatchObject({ actorType: "user", actorId: DEAD_CARD_SWEEP_ACTOR_ID });
-      expect(cancelActivity?.details).toMatchObject({
-        cancelledByActorType: "user",
-        cancelledByActorId: DEAD_CARD_SWEEP_ACTOR_ID,
-        reason: "anchor-issue-terminal",
-        issueId: anchorId,
-        issueStatus: terminalStatus,
-        missionId,
+    it("expires once after card TTL plus a done anchor with dead-sweep audit, then the second sweep is a no-op", async () => {
+      const anchorId = await seedAnchor({ status: "done" });
+      const cardId = await insertCard({ issueId: anchorId });
+      const future = new Date(Date.now() + 25 * 60 * 60 * 1000);
+      await expect(sweepTerminalAnchorDeadCards(db, future)).resolves.toEqual({ checked: 1, cancelled: 1 });
+      expect(await cardRow(cardId)).toMatchObject({ status: "cancelled", cancelledAt: future });
+      const cancels = (await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled");
+      expect(cancels).toHaveLength(1);
+      expect(cancels[0]).toMatchObject({ actorType: "user", actorId: DEAD_CARD_SWEEP_ACTOR_ID });
+      expect(cancels[0]?.details).toMatchObject({
+        cancelledByActorType: "user", cancelledByActorId: DEAD_CARD_SWEEP_ACTOR_ID,
+        reason: "ttl_expired", missionId,
       });
-      // 두 번째 스윕은 멱등 — 추가 취소·감사 기록이 생기지 않는다.
-      await expect(sweepTerminalAnchorDeadCards(db, now)).resolves.toEqual({ checked: 0, cancelled: 0 });
+      await expect(sweepTerminalAnchorDeadCards(db, future)).resolves.toEqual({ checked: 0, cancelled: 0 });
       expect((await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled")).toHaveLength(1);
     });
 
-    it("keeps a pending moi card whose anchor issue is still active", async () => {
+    it("uses the shared mission-terminal rule even when the anchor is still active", async () => {
       const anchorId = await seedAnchor({ status: "in_progress" });
       const cardId = await insertCard({ issueId: anchorId });
-      await expect(sweepTerminalAnchorDeadCards(db, new Date())).resolves.toEqual({ checked: 0, cancelled: 0 });
-      expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
+      await db.update(missions).set({ status: "completed" }).where(eq(missions.id, missionId));
+      await expect(sweepTerminalAnchorDeadCards(db, new Date())).resolves.toEqual({ checked: 1, cancelled: 1 });
+      expect(await cardRow(cardId)).toMatchObject({ status: "cancelled" });
+      const [cancelActivity] = (await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled");
+      expect(cancelActivity?.details).toMatchObject({ reason: "mission_terminal", missionId });
     });
 
-    it("keeps a pending moi card without an anchor issue", async () => {
-      const cardId = await insertCard({ issueId: null });
-      await expect(sweepTerminalAnchorDeadCards(db, new Date())).resolves.toEqual({ checked: 0, cancelled: 0 });
-      expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
-    });
-
-    it("keeps a pending moi card whose anchor went terminal inside the safety window", async () => {
-      const anchorId = await seedAnchor({ status: "done", terminalAge: "fresh" });
-      const cardId = await insertCard({ issueId: anchorId });
-      await expect(sweepTerminalAnchorDeadCards(db, new Date())).resolves.toEqual({ checked: 0, cancelled: 0 });
-      expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
-      // 창을 지나면 다음 틱에서 회수된다.
-      await expect(sweepTerminalAnchorDeadCards(db, new Date(Date.now() + SAFETY_WINDOW_MS + 1_000)))
-        .resolves.toEqual({ checked: 1, cancelled: 1 });
-    });
-
-    it("keeps a pending non-moi card on a terminal anchor (stale sweep's contract)", async () => {
+    it("does not scan non-moi or already-resolved cards", async () => {
       const anchorId = await seedAnchor({ status: "done" });
-      const cardId = await insertCard({ issueId: anchorId, sourceType: "workflow_step" });
+      const nonMoiId = await insertCard({ issueId: anchorId, sourceType: "workflow_step" });
+      const resolvedId = await insertCard({ issueId: anchorId, status: "resolved" });
       await expect(sweepTerminalAnchorDeadCards(db, new Date())).resolves.toEqual({ checked: 0, cancelled: 0 });
-      expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
-    });
-
-    it("keeps an already-resolved moi card on a terminal anchor", async () => {
-      const anchorId = await seedAnchor({ status: "done" });
-      const cardId = await insertCard({ issueId: anchorId, status: "resolved" });
-      await expect(sweepTerminalAnchorDeadCards(db, new Date())).resolves.toEqual({ checked: 0, cancelled: 0 });
-      expect(await cardRow(cardId)).toMatchObject({ status: "resolved" });
-      expect(await cardActivities(cardId)).toHaveLength(0);
+      expect(await cardRow(nonMoiId)).toMatchObject({ status: "pending", cancelledAt: null });
+      expect(await cardRow(resolvedId)).toMatchObject({ status: "resolved" });
     });
   });
 

@@ -5,7 +5,7 @@ import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { issues, missions, workflowTransitionEvents } from "@paperclipai/db";
 import { ownerHumanRequestSchema } from "@paperclipai/shared/validators/owner-human-request";
 import { and, eq } from "drizzle-orm";
-import { conflict, forbidden, unauthorized } from "../../errors.js";
+import { conflict, forbidden, unauthorized, unprocessable } from "../../errors.js";
 import type { OwnerRecoveryApiActor } from "./mission-owner-recovery-agent-api.js";
 import { ownerDecisionRequestsHuman } from "./owner-tool-recovery-eligibility.js";
 import { ownerRecoveryOwnerMatches } from "./owner-recovery-submission-guards.js";
@@ -22,6 +22,10 @@ import {
 } from "./mission-owner-recovery-ledger.js";
 import { materializeHumanOperatorRequestEvent } from "./human-operator-alert-events.js";
 import type { MissionOwnerHumanInputCardSpec } from "./mission-owner-human-input-card.js";
+import {
+  findNewerAdmittedSameKindMissionHumanCard,
+  missionHumanDecisionKind,
+} from "../operator-decision-stale-card-reconciler.js";
 
 export type OwnerHumanSubmissionInput = MissionOwnerDecisionSubmission & {
   readonly humanRequest?: NonNullable<MissionOwnerDecisionSubmit["humanRequest"]>;
@@ -146,6 +150,27 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
     schemaVersion: 1, requestKey, expectedCurrentLifetimeId: expected, identityMode,
     decisionEventId: recorded.eventId, submission,
   });
+  const admissionKind = missionHumanDecisionKind(submission.decision);
+  const newerAdmitted = admissionKind ? await findNewerAdmittedSameKindMissionHumanCard(auth.tx as unknown as Db, {
+    companyId: auth.scope.companyId,
+    missionId: auth.scope.missionId,
+    kind: admissionKind,
+    runId: auth.run?.id ?? null,
+    requestEventId: saved.lifetime.lifetimeId,
+  }) : null;
+  if (newerAdmitted) {
+    throw unprocessable(
+      "같은 종류의 사람 결정 카드가 더 최신 실행/요청으로 이미 접수되었습니다 — 지연된 과거 실행의 요청은 새 카드를 만들지 않습니다.",
+      {
+        code: "superseded_workflow_run",
+        missionId: auth.scope.missionId,
+        workflowRunId: auth.run?.id ?? null,
+        newerWorkflowRunId: newerAdmitted.runId,
+        newerOperatorDecisionId: newerAdmitted.id,
+        decision: submission.decision,
+      },
+    );
+  }
   const lifetime = saved.lifetime;
   const card = lifetime.cardInput;
   // A replay's notification and card input belong to the immutable original anchor/display,

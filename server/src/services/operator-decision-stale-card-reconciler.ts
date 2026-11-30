@@ -2,22 +2,21 @@ import { and, asc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
-
 export const STALE_HUMAN_CARD_RECONCILER_ACTOR_ID = "system:operator-decision-stale-card-reconciler";
 export const DEFAULT_HUMAN_CARD_TTL_MS = 24 * 60 * 60 * 1000;
 export const CHOICE_CARD_TTL_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_MISSION_STATUSES = new Set(["completed", "cancelled"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
+const OWNER_HUMAN_LIFETIME_EVENT_TYPE = "owner_human_lifetime_v1";
+const MISSION_OWNER_DECISION_EVENT_TYPE = "mission_owner_decision";
+const SWEEP_PAGE_SIZE = 50;
 type PendingMissionHumanCard = Pick<typeof operatorDecisions.$inferSelect,
   "id" | "companyId" | "requestKey" | "issueId" | "sourceId" | "sourceContext" | "createdAt">;
-type CardIdentity = { missionId: string; kind: string; runId: string | null; anchorIssueId: string | null };
 type Replacement = { id: string; runId: string | null; runReplaced: boolean };
-
+type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 function readString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
-
 /** expiresAt 명시가 최우선 — 없거나 파싱 불가면 ttlMs → choice(2h) → 기본(24h) 순으로 계산한다. */
 export function humanCardExpiryAtMs(input: {
   createdAt: Date;
@@ -36,7 +35,6 @@ export function humanCardExpiryAtMs(input: {
   const kind = (readString(input.decisionKind) ?? readString(ctx.decisionKind))?.toLowerCase();
   return input.createdAt.getTime() + (ttlOverride ?? (kind === "choice" ? CHOICE_CARD_TTL_MS : DEFAULT_HUMAN_CARD_TTL_MS));
 }
-
 export type MissionHumanCardLifetimeFacts = {
   missionStatus: string;
   replacement: Replacement | null;
@@ -45,7 +43,6 @@ export type MissionHumanCardLifetimeFacts = {
   missionId: string;
   workflowRunId: string | null;
 };
-
 /** 사람 카드 수명의 단일 분류점: 미션 종결 → 진짜 접수된 대체 → TTL+앵커 완료. 실패 런은 종결이 아니다. */
 export function decideMissionHumanCardLifetime(facts: MissionHumanCardLifetimeFacts):
   { reason: string; details: Record<string, unknown> } | null {
@@ -65,7 +62,6 @@ export function decideMissionHumanCardLifetime(facts: MissionHumanCardLifetimeFa
   }
   return null;
 }
-
 function cardWorkflowRunId(sourceContext: unknown): string | null {
   const ctx = sourceContext && typeof sourceContext === "object" ? sourceContext as Record<string, unknown> : {};
   const direct = typeof ctx.workflowRunId === "string" ? ctx.workflowRunId : null;
@@ -74,101 +70,230 @@ function cardWorkflowRunId(sourceContext: unknown): string | null {
   const runId = typeof snapshot.workflowRunId === "string" ? snapshot.workflowRunId : null;
   return runId && UUID_RE.test(runId) ? runId : null;
 }
-
-async function missionHumanCardKind(db: Db, companyId: string, sourceId: string, sourceContext: unknown): Promise<string | null> {
+function normalizedKindToken(value: unknown): string | null {
+  const text = readString(value)?.toLowerCase().replace(/\s+/g, "-");
+  return text || null;
+}
+/** 명시 decisionKind 와 원장 decision 을 하나의 의미 kind 인코딩으로 정규화한다. */
+export function missionHumanDecisionKind(decision: unknown): string | null {
+  const token = normalizedKindToken(decision);
+  return token ? `decision:${token}` : null;
+}
+async function missionHumanCardKind(db: Db, companyId: string, missionId: string,
+  sourceId: string, sourceContext: unknown): Promise<string | null> {
   const ctx = sourceContext && typeof sourceContext === "object" ? sourceContext as Record<string, unknown> : {};
-  const explicit = readString(ctx.decisionKind);
-  if (explicit) return `decision_kind:${explicit.toLowerCase()}`;
+  const explicit = missionHumanDecisionKind(ctx.decisionKind);
+  if (explicit) return explicit;
   if (!UUID_RE.test(sourceId)) return null;
-  const event = await db.select({ eventType: workflowTransitionEvents.eventType, payload: workflowTransitionEvents.payload })
-    .from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, companyId), eq(workflowTransitionEvents.id, sourceId)))
+  const event = await db.select({
+    eventType: workflowTransitionEvents.eventType,
+    missionId: workflowTransitionEvents.missionId,
+    payload: workflowTransitionEvents.payload,
+  }).from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, companyId), eq(workflowTransitionEvents.id, sourceId)))
     .then((rows) => rows[0] ?? null);
-  if (!event) return null;
-  if (event.eventType !== "mission_owner_decision") return `event:${event.eventType}`;
+  if (!event || event.missionId !== missionId) return null;
+  if (event.eventType !== MISSION_OWNER_DECISION_EVENT_TYPE) {
+    const token = normalizedKindToken(event.eventType);
+    return token ? `event:${token}` : null;
+  }
   const decision = event.payload && typeof event.payload === "object" ? (event.payload as Record<string, unknown>).decision : null;
-  return typeof decision === "string" && decision.trim() ? `decision:${decision.trim()}` : null;
+  return missionHumanDecisionKind(decision);
+}
+/** 카드의 내구 요청 순서 — 런 생성 순서를 먼저 보고, 같은 런이면 lifetime/decision 이벤트 순서를 본다. */
+export type MissionHumanRequestOrder = {
+  runId: string | null;
+  runCreatedAt: Date | null;
+  requestEventId: string | null;
+  requestEventCreatedAt: Date | null;
+};
+function cardRequestEventId(requestKey: string, sourceId: string): string | null {
+  const lifetime = /^moi2:([0-9a-f-]{36})$/i.exec(requestKey)?.[1];
+  if (lifetime) return lifetime;
+  return UUID_RE.test(sourceId) ? sourceId : null;
 }
 
-async function newerRunInMission(db: Db, companyId: string, missionId: string, oldRunId: string | null, newRunId: string | null) {
-  if (!oldRunId || !newRunId || oldRunId === newRunId) return false;
-  const rows = await db.select({ id: workflowRuns.id, missionId: workflowRuns.missionId, createdAt: workflowRuns.createdAt })
-    .from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId), inArray(workflowRuns.id, [oldRunId, newRunId])));
-  const oldRun = rows.find((row) => row.id === oldRunId);
-  const newRun = rows.find((row) => row.id === newRunId);
-  return Boolean(oldRun?.missionId === missionId && newRun?.missionId === missionId && newRun.createdAt > oldRun.createdAt);
+export async function readMissionHumanRequestOrder(db: Db, input: {
+  companyId: string; missionId: string; runId: string | null; requestEventId: string | null;
+}): Promise<MissionHumanRequestOrder | null> {
+  let runCreatedAt: Date | null = null;
+  if (input.runId) {
+    const run = await db.select({ missionId: workflowRuns.missionId, createdAt: workflowRuns.createdAt })
+      .from(workflowRuns).where(and(eq(workflowRuns.companyId, input.companyId), eq(workflowRuns.id, input.runId)))
+      .then((rows) => rows[0] ?? null);
+    if (!run || run.missionId !== input.missionId) return null;
+    runCreatedAt = run.createdAt;
+  }
+  let requestEventCreatedAt: Date | null = null;
+  if (input.requestEventId) {
+    if (!UUID_RE.test(input.requestEventId)) return null;
+    const event = await db.select({
+      missionId: workflowTransitionEvents.missionId,
+      eventType: workflowTransitionEvents.eventType,
+      createdAt: workflowTransitionEvents.createdAt,
+    }).from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, input.companyId), eq(workflowTransitionEvents.id, input.requestEventId)))
+      .then((rows) => rows[0] ?? null);
+    if (!event || event.missionId !== input.missionId
+      || ![OWNER_HUMAN_LIFETIME_EVENT_TYPE, MISSION_OWNER_DECISION_EVENT_TYPE].includes(event.eventType)) return null;
+    requestEventCreatedAt = event.createdAt;
+  }
+  if (!runCreatedAt && !requestEventCreatedAt) return null;
+  return { runId: input.runId, runCreatedAt, requestEventId: input.requestEventId, requestEventCreatedAt };
 }
 
-async function findAdmittedReplacement(db: Db, card: PendingMissionHumanCard, identity: CardIdentity): Promise<Replacement | null> {
-  const rows = await db.select({
-    id: operatorDecisions.id, issueId: operatorDecisions.issueId, sourceId: operatorDecisions.sourceId,
-    sourceContext: operatorDecisions.sourceContext,
-  }).from(operatorDecisions).where(and(
-    eq(operatorDecisions.companyId, card.companyId), ne(operatorDecisions.id, card.id),
+/** 공유 순서 규칙: 1이면 left 가 더 새 요청, -1이면 더 오래된 요청, null 이면 내구 순서를 증명할 수 없다. */
+export function compareMissionHumanRequestOrder(
+  left: MissionHumanRequestOrder, right: MissionHumanRequestOrder,
+): -1 | 0 | 1 | null {
+  const leftRun = left.runCreatedAt?.getTime() ?? null;
+  const rightRun = right.runCreatedAt?.getTime() ?? null;
+  if (leftRun !== null && rightRun !== null && leftRun !== rightRun) return leftRun > rightRun ? 1 : -1;
+  const leftEvent = left.requestEventCreatedAt?.getTime() ?? null;
+  const rightEvent = right.requestEventCreatedAt?.getTime() ?? null;
+  if (leftEvent !== null && rightEvent !== null && leftEvent !== rightEvent) return leftEvent > rightEvent ? 1 : -1;
+  if (leftEvent !== null && rightEvent !== null && leftEvent === rightEvent
+    && left.requestEventId === right.requestEventId && left.runId === right.runId) return 0;
+  return null;
+}
+
+function cardKeysetAfter(cursor: { createdAtKey: string; id: string } | null) {
+  return cursor
+    ? sql`(${operatorDecisions.createdAt}, ${operatorDecisions.id}) > (${cursor.createdAtKey}, ${cursor.id})`
+    : null;
+}
+
+async function readCardOrder(db: Db, card: PendingMissionHumanCard, missionId: string) {
+  return readMissionHumanRequestOrder(db, {
+    companyId: card.companyId, missionId,
+    runId: cardWorkflowRunId(card.sourceContext),
+    requestEventId: cardRequestEventId(card.requestKey, card.sourceId),
+  });
+}
+
+async function findNewerAdmittedSameKindCardByOrder(db: Db, input: {
+  companyId: string; missionId: string; kind: string; order: MissionHumanRequestOrder; excludeCardId?: string;
+}): Promise<Replacement | null> {
+  const base = [
+    eq(operatorDecisions.companyId, input.companyId),
     inArray(operatorDecisions.status, ["pending", "resolved"]),
     eq(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
-    sql`${operatorDecisions.sourceContext}->>'missionId' = ${identity.missionId}`,
-    gt(operatorDecisions.createdAt, card.createdAt),
-  )).orderBy(asc(operatorDecisions.createdAt), asc(operatorDecisions.id)).limit(20);
-  for (const row of rows) {
-    if (await missionHumanCardKind(db, card.companyId, row.sourceId, row.sourceContext) !== identity.kind) continue;
-    const runId = cardWorkflowRunId(row.sourceContext);
-    const sameAnchor = row.issueId === identity.anchorIssueId;
-    const runReplaced = await newerRunInMission(db, card.companyId, identity.missionId, identity.runId, runId);
-    if (sameAnchor || runReplaced) return { id: row.id, runId, runReplaced };
+    sql`${operatorDecisions.sourceContext}->>'missionId' = ${input.missionId}`,
+    ...(input.excludeCardId ? [ne(operatorDecisions.id, input.excludeCardId)] : []),
+  ];
+  const countRow = await db.select({ count: sql<number>`count(*)::int` }).from(operatorDecisions)
+    .where(and(...base)).then((rows) => rows[0] ?? null);
+  let remaining = Number(countRow?.count ?? 0);
+  let cursor: { createdAtKey: string; id: string } | null = null;
+  while (remaining > 0) {
+    const keyset = cardKeysetAfter(cursor);
+    const rows = await db.select({
+      id: operatorDecisions.id, companyId: operatorDecisions.companyId, requestKey: operatorDecisions.requestKey,
+      issueId: operatorDecisions.issueId, sourceId: operatorDecisions.sourceId,
+      sourceContext: operatorDecisions.sourceContext, createdAt: operatorDecisions.createdAt,
+      createdAtKey: sql<string>`${operatorDecisions.createdAt}::text`,
+    }).from(operatorDecisions).where(and(...base, ...(keyset ? [keyset] : [])))
+      .orderBy(asc(operatorDecisions.createdAt), asc(operatorDecisions.id)).limit(SWEEP_PAGE_SIZE);
+    if (rows.length === 0) break;
+    remaining -= rows.length;
+    cursor = rows[rows.length - 1]!;
+    for (const row of rows) {
+      if (await missionHumanCardKind(db, row.companyId, input.missionId, row.sourceId, row.sourceContext) !== input.kind) continue;
+      const order = await readCardOrder(db, row, input.missionId);
+      if (!order || compareMissionHumanRequestOrder(order, input.order) !== 1) continue;
+      const runReplaced = Boolean(order.runId && input.order.runId && order.runId !== input.order.runId
+        && order.runCreatedAt && input.order.runCreatedAt && order.runCreatedAt > input.order.runCreatedAt);
+      return { id: row.id, runId: order.runId, runReplaced };
+    }
   }
   return null;
 }
 
-async function cancelStaleMissionHumanCard(db: Db, card: PendingMissionHumanCard, now: Date, reason: string, details: Record<string, unknown>) {
-  return db.transaction(async (tx) => {
-    const updated = await tx.update(operatorDecisions).set({ status: "cancelled", cancelledAt: now, updatedAt: now })
-      .where(and(eq(operatorDecisions.id, card.id), eq(operatorDecisions.status, "pending"))).returning({ id: operatorDecisions.id });
-    if (updated.length !== 1) return false;
-    await tx.insert(activityLog).values({ companyId: card.companyId, actorType: "user", actorId: STALE_HUMAN_CARD_RECONCILER_ACTOR_ID,
-      action: "operator_decision.cancelled", entityType: "operator_decision", entityId: card.id,
-      details: { schemaVersion: 1, operatorDecisionId: card.id, requestKey: card.requestKey,
-        cancelledByActorType: "user", cancelledByActorId: STALE_HUMAN_CARD_RECONCILER_ACTOR_ID,
-        cancelledAt: now.toISOString(), reason, ...details } });
-    return true;
+/** 접수된 pending/resolved 같은-kind 카드가 현재 요청보다 내구 순서상 새 것인지 조회한다. */
+export async function findNewerAdmittedSameKindMissionHumanCard(db: Db, input: {
+  companyId: string; missionId: string; kind: string; runId: string | null; requestEventId: string | null;
+  excludeCardId?: string;
+}): Promise<Replacement | null> {
+  const order = await readMissionHumanRequestOrder(db, input);
+  if (!order) return null;
+  return findNewerAdmittedSameKindCardByOrder(db, { ...input, order });
+}
+
+async function cancelMissionHumanCard(tx: DbTx, card: PendingMissionHumanCard, now: Date,
+  reason: string, details: Record<string, unknown>, actorId: string) {
+  const updated = await tx.update(operatorDecisions).set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+    .where(and(eq(operatorDecisions.id, card.id), eq(operatorDecisions.status, "pending"))).returning({ id: operatorDecisions.id });
+  if (updated.length !== 1) return false;
+  await tx.insert(activityLog).values({ companyId: card.companyId, actorType: "user", actorId,
+    action: "operator_decision.cancelled", entityType: "operator_decision", entityId: card.id,
+    details: { schemaVersion: 1, operatorDecisionId: card.id, requestKey: card.requestKey,
+      cancelledByActorType: "user", cancelledByActorId: actorId,
+      cancelledAt: now.toISOString(), reason, ...details } });
+  return true;
+}
+
+async function evaluateMissionHumanCardLifetime(db: Db, card: PendingMissionHumanCard, now: Date) {
+  const missionId = typeof card.sourceContext?.missionId === "string" ? card.sourceContext.missionId : null;
+  if (!missionId || !UUID_RE.test(missionId)) return null;
+  const mission = await db.select({ status: missions.status }).from(missions)
+    .where(and(eq(missions.id, missionId), eq(missions.companyId, card.companyId))).then((rows) => rows[0] ?? null);
+  if (!mission) return null;
+  const runId = cardWorkflowRunId(card.sourceContext);
+  const kind = await missionHumanCardKind(db, card.companyId, missionId, card.sourceId, card.sourceContext);
+  const order = kind ? await readCardOrder(db, card, missionId) : null;
+  const replacement = kind && order
+    ? await findNewerAdmittedSameKindCardByOrder(db, {
+      companyId: card.companyId, missionId, kind, order, excludeCardId: card.id })
+    : null;
+  const anchor = card.issueId ? await db.select({ status: issues.status }).from(issues)
+    .where(and(eq(issues.id, card.issueId), eq(issues.companyId, card.companyId))).then((rows) => rows[0] ?? null) : null;
+  return decideMissionHumanCardLifetime({
+    missionStatus: mission.status,
+    replacement,
+    ttlExpired: now.getTime() >= humanCardExpiryAtMs({ createdAt: card.createdAt, sourceContext: card.sourceContext }),
+    anchorDoneOrMissing: !card.issueId || !anchor || anchor.status === "done",
+    missionId,
+    workflowRunId: runId,
   });
 }
 
 export async function reconcileStaleMissionHumanCards(db: Db, input: {
-  companyId?: string; missionId?: string; now?: Date; batchLimit?: number;
+  companyId?: string; missionId?: string; now?: Date; batchLimit?: number; actorId?: string;
 } = {}): Promise<{ checked: number; cancelled: number; cancelledIds: string[]; cancellations: { id: string; reason: string }[] }> {
   const now = input.now ?? new Date();
-  const cards = await db.select({ id: operatorDecisions.id, companyId: operatorDecisions.companyId,
-    requestKey: operatorDecisions.requestKey, issueId: operatorDecisions.issueId, sourceId: operatorDecisions.sourceId,
-    sourceContext: operatorDecisions.sourceContext, createdAt: operatorDecisions.createdAt }).from(operatorDecisions)
-    .where(and(eq(operatorDecisions.status, "pending"), eq(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
-      ...(input.companyId ? [eq(operatorDecisions.companyId, input.companyId)] : []),
-      ...(input.missionId ? [sql`${operatorDecisions.sourceContext}->>'missionId' = ${input.missionId}`] : [])))
-    .orderBy(asc(operatorDecisions.createdAt), asc(operatorDecisions.id)).limit(input.batchLimit ?? 50);
+  const actorId = input.actorId ?? STALE_HUMAN_CARD_RECONCILER_ACTOR_ID;
+  const pageSize = Math.max(1, input.batchLimit ?? SWEEP_PAGE_SIZE);
+  const base = [
+    eq(operatorDecisions.status, "pending"),
+    eq(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
+    ...(input.companyId ? [eq(operatorDecisions.companyId, input.companyId)] : []),
+    ...(input.missionId ? [sql`${operatorDecisions.sourceContext}->>'missionId' = ${input.missionId}`] : []),
+  ];
+  const countRow = await db.select({ count: sql<number>`count(*)::int` }).from(operatorDecisions)
+    .where(and(...base)).then((rows) => rows[0] ?? null);
+  let remaining = Number(countRow?.count ?? 0);
+  let cursor: { createdAtKey: string; id: string } | null = null;
+  let checked = 0;
   const cancellations: { id: string; reason: string }[] = [];
-  for (const card of cards) {
-    const missionId = typeof card.sourceContext?.missionId === "string" ? card.sourceContext.missionId : null;
-    if (!missionId || !UUID_RE.test(missionId)) continue;
-    const mission = await db.select({ status: missions.status }).from(missions)
-      .where(and(eq(missions.id, missionId), eq(missions.companyId, card.companyId))).then((rows) => rows[0] ?? null);
-    if (!mission) continue;
-    const runId = cardWorkflowRunId(card.sourceContext);
-    const kind = await missionHumanCardKind(db, card.companyId, card.sourceId, card.sourceContext);
-    const identity: CardIdentity = { missionId, kind: kind ?? "", runId, anchorIssueId: card.issueId ?? null };
-    const replacement = kind ? await findAdmittedReplacement(db, card, identity) : null;
-    const anchor = card.issueId ? await db.select({ status: issues.status }).from(issues)
-      .where(and(eq(issues.id, card.issueId), eq(issues.companyId, card.companyId))).then((rows) => rows[0] ?? null) : null;
-    const decision = decideMissionHumanCardLifetime({
-      missionStatus: mission.status,
-      replacement,
-      ttlExpired: now.getTime() >= humanCardExpiryAtMs({ createdAt: card.createdAt, sourceContext: card.sourceContext }),
-      anchorDoneOrMissing: !card.issueId || !anchor || anchor.status === "done",
-      missionId,
-      workflowRunId: runId,
-    });
-    if (decision && await cancelStaleMissionHumanCard(db, card, now, decision.reason, decision.details)) {
-      cancellations.push({ id: card.id, reason: decision.reason });
+  while (remaining > 0) {
+    const keyset = cardKeysetAfter(cursor);
+    const cards = await db.select({ id: operatorDecisions.id, companyId: operatorDecisions.companyId,
+      requestKey: operatorDecisions.requestKey, issueId: operatorDecisions.issueId, sourceId: operatorDecisions.sourceId,
+      sourceContext: operatorDecisions.sourceContext, createdAt: operatorDecisions.createdAt,
+      createdAtKey: sql<string>`${operatorDecisions.createdAt}::text` }).from(operatorDecisions)
+      .where(and(...base, ...(keyset ? [keyset] : [])))
+      .orderBy(asc(operatorDecisions.createdAt), asc(operatorDecisions.id)).limit(pageSize);
+    if (cards.length === 0) break;
+    remaining -= cards.length;
+    cursor = cards[cards.length - 1]!;
+    for (const card of cards) {
+      checked += 1;
+      const decision = await evaluateMissionHumanCardLifetime(db, card, now);
+      if (!decision) continue;
+      const applied = await db.transaction(async (tx) => cancelMissionHumanCard(tx, card, now, decision.reason, decision.details, actorId));
+      if (applied) cancellations.push({ id: card.id, reason: decision.reason });
     }
   }
-  return { checked: cards.length, cancelled: cancellations.length,
+  return { checked, cancelled: cancellations.length,
     cancelledIds: cancellations.map((row) => row.id), cancellations };
 }
