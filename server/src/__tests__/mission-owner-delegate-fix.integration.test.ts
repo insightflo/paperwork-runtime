@@ -208,12 +208,11 @@ it("[①GREEN] artifact finding reworks the real producer and resolves only via 
   expect(resolved).toMatchObject({ state: "resolved", operation: "delegate_fix" });
   expect(resolved.evidence).toContainEqual(expect.objectContaining({ kind: "qa" }));
   expect(resolved.evidence).toContainEqual(expect.objectContaining({ kind: "artifact" }));
+  await waitForHeartbeatExecutionsToDrain(db, 10_000);
   await syncWorkflowRunState(db, w.workflowRunId);
   const [finishedRun] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, w.workflowRunId));
   expect(finishedRun?.status).toBe("completed");
-  console.info("T16A_M03_EVIDENCE", JSON.stringify({ companyId: w.companyId, missionId: w.missionId,
-    workflowRunId: w.workflowRunId, producerStepRunId: w.producerStepRunId, productId: restamped.id,
-    producerHeartbeat, qaHeartbeat: freshQaHeartbeat, oldHash, newHash, actionId: action.actionId }));
+  console.info("T16A_M03_EVIDENCE", JSON.stringify({ companyId: w.companyId, missionId: w.missionId, workflowRunId: w.workflowRunId, producerStepRunId: w.producerStepRunId, productId: restamped.id, producerHeartbeat, qaHeartbeat: freshQaHeartbeat, oldHash, newHash, actionId: action.actionId }));
 }, 60000);
 
 it("[②GREEN] source_data finding routes to the real collection path without touching the producer", async () => {

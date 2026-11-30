@@ -268,7 +268,12 @@ export async function commitIssueUpdate<T extends IssueRow>({
     }
   }
 
-  if (updatedIssue && issueData.status && issueData.status !== existing.status) {
+  if (
+    updatedIssue &&
+    issueData.status &&
+    issueData.status !== existing.status &&
+    workflowSyncSource !== "workflow_agent_api"
+  ) {
     try {
       const { workflowService } = await import("./workflow/engine.js");
       await workflowService.syncRunStatusForIssue(db, updatedIssue.id, workflowSyncSource);
