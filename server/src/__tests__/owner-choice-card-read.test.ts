@@ -29,6 +29,28 @@ const choicePayload = () => ({
   autoAdvanceProposal: { defaultOptionId: "topic-beta", safe: true, rationale: "권장안이며 되돌릴 수 있습니다." },
 });
 
+// [mission 정체성 2026-11-24] 대소문자만 다른 mission 표기가 카드를 가리지 않는지 검증하기 위한
+//   비-choice(일반 action) 카드 정의. 같은 미션의 비-choice 행이 결과에 섞이지 않는지도 본다.
+const nonChoiceDefinition = {
+  options: [],
+  actions: [{ id: "hold", label: "Hold", outcome: "hold", tone: "neutral", requiresSelection: false }],
+  selection: null,
+  comment: { mode: "disabled", label: null, placeholder: null, maxLength: 0 },
+  approvedScope: [],
+  forbiddenScope: [],
+  humanReview: {
+    schemaVersion: "human-review-v1" as const,
+    decisionSubject: "Hold this work?",
+    evidence: [{ label: "Decision request", href: "/operator-decisions/fixture", location: "Decision fixture > request" }],
+    interpretation: "The operator is choosing whether this fixture work should remain stopped.",
+    impact: { ifApproved: "The action is recorded.", ifRejected: "The alternate action is recorded.", ifWrong: "Wrong state could be retained." },
+    unresolvedFacts: [],
+    questions: ["Does the requested action match the linked work?"],
+    recommendedNextStep: "Review the request and choose one action.",
+    requiredReviewer: "Human Operator",
+  },
+};
+
 describeDb("owner choice card read route (embedded pg)", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
   let db: Db;
@@ -151,5 +173,68 @@ describeDb("owner choice card read route (embedded pg)", () => {
 
   it("returns 404 for a missing mission", async () => {
     expect((await getCards(boardActor(), randomUUID())).status).toBe(404);
+  });
+
+  // [mission 정체성 2026-11-24] 라우터의 mission 조회는 PostgreSQL uuid 동등성으로 통과하고,
+  //   카드 판독은 저장된 sourceContext.missionId 를 정규화 비교한다. 두 방향 모두 decision ID 로 확인한다.
+  it("returns the stored upper-case mission card for a lower-case request", async () => {
+    const { decision } = await emitCard(missionId.toUpperCase());
+
+    const res = await getCards(boardActor(), missionId);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].id).toBe(decision.id);
+  });
+
+  it("returns the stored lower-case mission card for an upper-case request", async () => {
+    const { decision } = await emitCard();
+
+    const res = await getCards(boardActor(), missionId.toUpperCase());
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].id).toBe(decision.id);
+  });
+
+  it("excludes a non-choice mission decision stored for the same mission", async () => {
+    const { decision } = await emitCard();
+    // 같은 미션의 비-choice pending 사람 카드 — 대소문자가 달라 부분 유니크 인덱스를 통과한다.
+    await db.insert(operatorDecisions).values({
+      companyId,
+      requestKey: `non-choice:${randomUUID()}`,
+      requestHash: `non-choice:${randomUUID()}`,
+      interactionType: "action",
+      title: "Non-choice mission decision",
+      sourceType: "mission_owner_human_input",
+      sourceId: `non-choice:${randomUUID()}`,
+      sourceContext: {
+        missionId: missionId.toUpperCase(), workflowId: null, workflowRunId: null, artifactRefs: [],
+        decisionKind: "escalate",
+      },
+      definition: nonChoiceDefinition,
+      requestedByAgentId: ownerAgentId,
+      requestedByUserId: null,
+      continuationMode: "none",
+    });
+
+    const res = await getCards(boardActor(), missionId);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.map((item: { id: string }) => item.id)).toEqual([decision.id]);
+  });
+
+  it("rejects a mission owned by another company under an authorized company path", async () => {
+    const otherCompanyId = randomUUID();
+    const otherCompanyAgentId = randomUUID();
+    const otherCompanyMissionId = randomUUID();
+    await db.insert(companies).values({
+      id: otherCompanyId, name: "OtherChoiceCo", issuePrefix: `D${otherCompanyId.slice(0, 4)}`,
+    });
+    await db.insert(agents).values({ id: otherCompanyAgentId, companyId: otherCompanyId, name: "OtherOwner" });
+    await db.insert(missions).values({
+      id: otherCompanyMissionId, companyId: otherCompanyId, ownerAgentId: otherCompanyAgentId,
+      title: "Foreign mission", status: "active",
+    });
+
+    const res = await getCards(boardActor(), otherCompanyMissionId);
+    expect(res.status, JSON.stringify(res.body)).toBe(404);
   });
 });

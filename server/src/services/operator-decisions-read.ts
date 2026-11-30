@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { operatorDecisions } from "@paperclipai/db";
 import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
@@ -49,9 +49,21 @@ function pendingTuple(item: OperatorDecisionView): [number, string, string] {
 function historyTuple(item: OperatorDecisionView): [string, string] {
   return [item.resolvedAt ?? item.cancelledAt ?? item.updatedAt, item.id];
 }
-function isOwnerChoiceCardForMission(item: OperatorDecisionView, missionId: string): boolean {
+// [mission 정체성 2026-11-24] 미션 조회(라우터)는 PostgreSQL uuid 동등성으로 통과시키지만
+//   카드 판독은 저장된 sourceContext.missionId 를 문자열 완전 일치로 비교했다 — 대소문자만
+//   다른 요청/저장값이면 200 + 빈 목록이 됐다. 비교 전에 양쪽을 정규 UUID 표기(trim + 소문자)로
+//   맞춘다. 저장 표기(owner-choice-card-emit)는 변경하지 않는다 — 이미 대문자로 저장된 컨텍스트도
+//   이 정규화로 읽힌다.
+function canonicalMissionId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return normalized.length > 0 ? normalized : null;
+}
+
+function isOwnerChoiceCardForMission(item: OperatorDecisionView, targetMissionId: string): boolean {
   const sourceContext = item.sourceContext as OperatorDecisionView["sourceContext"] & { decisionKind?: unknown };
-  return sourceContext.missionId === missionId && sourceContext.decisionKind === "choice";
+  return canonicalMissionId(sourceContext.missionId) === targetMissionId
+    && sourceContext.decisionKind === "choice";
 }
 function compareAscending(left: readonly (number | string)[], right: readonly (number | string)[]) {
   for (let index = 0; index < left.length; index += 1) {
@@ -124,15 +136,20 @@ export function operatorDecisionReadService(db: Db) {
   }
 
   async function listPendingOwnerChoiceCards(companyId: string, missionId: string) {
+    const targetMissionId = canonicalMissionId(missionId);
+    if (!targetMissionId) return [];
+    // [조회 범위 2026-11-24] 미션 술어를 쿼리로 내려 회사 전체 pending 사람 카드 적재를 피한다.
+    //   저장 표기가 대소문자 혼용일 수 있으므로 비교는 trim+lower 로 한다(JS 필터와 동일 의미).
     const rows = await db.select().from(operatorDecisions).where(and(
       eq(operatorDecisions.companyId, companyId),
       eq(operatorDecisions.status, "pending"),
       eq(operatorDecisions.sourceType, "mission_owner_human_input"),
+      sql`trim(lower(${operatorDecisions.sourceContext} ->> 'missionId')) = ${targetMissionId}`,
     ));
     const projections = await loadOperatorDecisionProjections(db, rows);
     const items = projections
       .map((item) => item.view)
-      .filter((item) => isOwnerChoiceCardForMission(item, missionId));
+      .filter((item) => isOwnerChoiceCardForMission(item, targetMissionId));
     items.sort((left, right) => compareAscending(pendingTuple(left), pendingTuple(right)));
     return items;
   }
