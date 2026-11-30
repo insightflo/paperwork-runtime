@@ -1,4 +1,4 @@
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, isNull, notInArray, or, sql } from "drizzle-orm";
 import { heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import type { MissionRow, MissionServiceDeps } from "../missions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
@@ -108,6 +108,17 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
     if (!definition || definition.companyId !== mission.companyId || matching.length !== 1 || !stepRun
       || stepRun.workflowRunId !== run.id || input.stepRun.workflowRunId !== run.id || stepRun.stepId !== input.stepRun.stepId
       || input.run.companyId !== mission.companyId || input.run.missionId !== mission.id) return fail();
+    for (const link of links) {
+      const anchor = locked.get(link.issueId!);
+      if (!anchor || anchor.assigneeAgentId !== null) continue;
+      const [repaired] = await tx.update(issues).set({ assigneeAgentId: mission.ownerAgentId })
+        .where(and(
+          eq(issues.id, anchor.id), eq(issues.companyId, mission.companyId), eq(issues.missionId, mission.id),
+          eq(issues.originKind, "mission_main_executor_unblock"), eq(issues.originId, source.id),
+          isNull(issues.hiddenAt), notInArray(issues.status, ["done", "cancelled"]), isNull(issues.assigneeAgentId),
+        )).returning();
+      if (repaired) locked.set(repaired.id, repaired);
+    }
     const anchors: IssueRow[] = [];
     for (const link of links.sort((a, b) => String(a.issueId).localeCompare(String(b.issueId)))) {
       const anchor = locked.get(link.issueId!);

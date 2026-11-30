@@ -117,16 +117,21 @@ export async function lockOwnerHumanRequestAuthority(tx: OwnerHumanTx, input: Ow
   const [heartbeat] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, input.heartbeatRunId)).for("share");
   const locked = new Map<string, typeof issues.$inferSelect>();
   for (const id of [...new Set([observed.id, ...(source ? [source.id] : []),
-    ...(input.renewal ? [input.renewal.anchorIssueId] : [])])].sort()) {
+    ...(input.renewal ? [input.renewal.anchorIssueId] : []),
+    ...(purpose === "settle" && heartbeat?.issueId ? [heartbeat.issueId] : [])])].sort()) {
     const [row] = await tx.select().from(issues).where(eq(issues.id, id)).for("update");
     if (!row || row.companyId !== input.companyId || row.missionId !== input.missionId) return reject();
     locked.set(id, row);
   }
   const anchor = locked.get(observed.id)!;
+  const heartbeatIssue = heartbeat?.issueId ? locked.get(heartbeat.issueId) : undefined;
+  const exactAnchorHeartbeat = heartbeat?.issueId === anchor.id;
+  const oversightInspectionHeartbeat = purpose === "settle" && !exactAnchorHeartbeat
+    && heartbeatIssue !== undefined && heartbeatIssue.originKind === "mission_main_executor_oversight" && !heartbeatIssue.hiddenAt;
   if ((tool && anchor.hiddenAt) || anchor.originKind !== observed.originKind || anchor.originId !== observed.originId
     || anchor.assigneeAgentId !== input.agentId || !heartbeat || heartbeat.companyId !== input.companyId
     || heartbeat.agentId !== input.agentId
-    || (purpose !== "renew" && heartbeat.issueId !== anchor.id)) return reject();
+    || (purpose !== "renew" && !exactAnchorHeartbeat && !oversightInspectionHeartbeat)) return reject();
   if (purpose === "submit" && (["done", "cancelled"].includes(anchor.status)
     || (oversight && heartbeat.status !== "running"))) return reject();
   if (source) {
