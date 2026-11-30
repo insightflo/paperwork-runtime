@@ -188,6 +188,8 @@ import { missionPlanArtifactService } from "./mission-plan-artifacts.js";
 import { missionService } from "./missions.js";
 import { type PlanQaWakeupHandler, type PlanningIssueWakeupHandler } from "./mission-owner-plan-decisions.js";
 import { blockMissionPlanQaCompletionWithoutLedger, hasMissionPlanQaCompletionLedger } from "./missions/mission-plan-qa-completion-gate.js";
+import { insertMissingEvidenceOperatorCard, missingEvidenceCardRequestHash, missingEvidenceRequestKey } from "./missions/missing-evidence-card.js";
+import { isMissionTerminalOperatorDecisionRejection } from "./missions/operator-decision-mission-scope.js";
 import { buildMissionOwnerPlanningContext } from "./missions/mission-owner-planning-context.js";
 import { createPlanQaWakeupHandler, createPlanningIssueWakeupHandler } from "./missions/plan-qa-wakeup.js";
 import { buildMissingWorkProductRegistrationGateComment } from "./work-products/artifact-registration-instructions.js";
@@ -6795,85 +6797,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       for (const entry of postTransactionMissingEvidenceRedispatches) {
         try {
           if (entry.attempt > MISSING_EVIDENCE_REDISPATCH_BUDGET) {
-            const requestKey = `missing-evidence:${entry.issueId}`;
-            const requestHash = createHash("sha256")
-              .update(JSON.stringify({ requestKey, issueId: entry.issueId, requiredAction: entry.requiredAction }), "utf8")
-              .digest("hex");
-            const inserted = await db
-              .insert(operatorDecisions)
-              .values({
-                companyId: entry.companyId,
-                requestKey,
-                requestHash,
-                schemaVersion: 1,
-                status: "pending",
-                priority: "high",
-                interactionType: "single_select",
-                title: "Completion evidence missing after successful runs",
-                description: entry.requiredAction,
-                sourceType: "issue",
-                sourceId: entry.issueId,
-                sourceContext: { missionId: null, workflowId: null, workflowRunId: null, artifactRefs: [] },
-                issueId: entry.issueId,
-                requestedByAgentId: entry.agentId,
-                definition: {
-                  options: [
-                    {
-                      id: "redispatch-once",
-                      label: "Re-dispatch once more",
-                      description: "Queue one more execution attempt for the assignee.",
-                      facts: [
-                        { label: "Required action", value: entry.requiredAction, status: "known" },
-                        { label: "Attempts already made", value: String(entry.attempt), status: "known" },
-                      ],
-                      evidenceRefs: [],
-                    },
-                    {
-                      id: "block-issue",
-                      label: "Block the issue",
-                      description: "Keep the issue blocked until a human unblocks it.",
-                      facts: [
-                        { label: "Required action", value: entry.requiredAction, status: "known" },
-                      ],
-                      evidenceRefs: [],
-                    },
-                    {
-                      id: "cancel-issue",
-                      label: "Cancel the issue",
-                      description: "Cancel the issue as unfinishable.",
-                      facts: [
-                        { label: "Required action", value: entry.requiredAction, status: "known" },
-                      ],
-                      evidenceRefs: [],
-                    },
-                  ],
-                  actions: [
-                    { id: "apply", label: "Apply selected option", outcome: "submit", tone: "primary", requiresSelection: true },
-                  ],
-                  selection: { min: 1, max: 1 },
-                  comment: { mode: "optional", label: null, placeholder: null, maxLength: 2000 },
-                  approvedScope: [],
-                  forbiddenScope: [],
-                  humanReview: {
-                    schemaVersion: "human-review-v1",
-                    decisionSubject: `Issue ${entry.issueId} repeatedly finished runs without registering the required completion evidence`,
-                    evidence: [],
-                    interpretation: `The assignee succeeded ${entry.attempt} runs but registered none of the required work products. Auto re-dispatch stopped after the budget (${MISSING_EVIDENCE_REDISPATCH_BUDGET}).`,
-                    impact: {
-                      ifApproved: "The selected option is applied by an operator-driven flow.",
-                      ifRejected: "The issue stays as-is (not auto-completed) until a human acts.",
-                      ifWrong: "A wrong option could cancel or block work that only needed a different evidence format.",
-                    },
-                    unresolvedFacts: ["Why the assignee does not register the required work product"],
-                    questions: ["Is the required evidence list still accurate for this issue?"],
-                    recommendedNextStep: entry.requiredAction,
-                    requiredReviewer: "operator",
-                  },
-                },
-              })
-              .onConflictDoNothing({ target: [operatorDecisions.companyId, operatorDecisions.requestKey] })
-              .returning({ id: operatorDecisions.id });
-            if (inserted.length === 0) {
+            const outcome = await insertMissingEvidenceOperatorCard(db, entry);
+            if (outcome === "replayed") {
               logger.info({ issueId: entry.issueId }, "missing-evidence exception card already exists; skipped");
             }
           } else {
@@ -6896,7 +6821,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             }
           }
         } catch (err) {
-          logger.warn({ err, ...entry }, "missing-evidence closeout follow-up failed");
+          if (!isMissionTerminalOperatorDecisionRejection(err)) {
+            logger.warn({ err, ...entry }, "missing-evidence closeout follow-up failed");
+          }
         }
       }
     }
@@ -7195,39 +7122,24 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           || action.agentId !== sourceRead.manifest.source.agentId || action.missionId !== sourceRead.manifest.source.missionId) {
           effect = { kind: "held", reason: "terminal_missing_evidence_scope_mismatch" };
         } else if (action.attempt > 2) {
-          const requestKey = `missing-evidence:${action.issueId}`;
-          const requestHash = createHash("sha256").update(JSON.stringify({ requestKey, issueId: action.issueId,
-            requiredAction: action.requiredAction }), "utf8").digest("hex");
-          await db.insert(operatorDecisions).values({ companyId: action.companyId, requestKey, requestHash,
-            schemaVersion: 1, status: "pending", priority: "high", interactionType: "single_select",
-            title: "Completion evidence missing after successful runs", description: action.requiredAction,
-            sourceType: "issue", sourceId: action.issueId, sourceContext: { missionId: null,
-              workflowId: null, workflowRunId: null, artifactRefs: [] },
-            issueId: action.issueId, requestedByAgentId: action.agentId,
-            definition: { options: [{ id: "redispatch-once", label: "Re-dispatch once more",
-              description: "Queue one more execution attempt for the assignee.", facts: [{ label: "Required action",
-                value: action.requiredAction, status: "known" }, { label: "Attempts already made", value: String(action.attempt), status: "known" }], evidenceRefs: [] },
-              { id: "block-issue", label: "Block the issue", description: "Keep the issue blocked until a human unblocks it.",
-                facts: [{ label: "Required action", value: action.requiredAction, status: "known" }], evidenceRefs: [] },
-              { id: "cancel-issue", label: "Cancel the issue", description: "Cancel the issue as unfinishable.",
-                facts: [{ label: "Required action", value: action.requiredAction, status: "known" }], evidenceRefs: [] }],
-              actions: [{ id: "apply", label: "Apply selected option", outcome: "submit", tone: "primary", requiresSelection: true }],
-              selection: { min: 1, max: 1 }, comment: { mode: "optional", label: null, placeholder: null, maxLength: 2000 },
-              approvedScope: [], forbiddenScope: [], humanReview: { schemaVersion: "human-review-v1",
-                decisionSubject: `Issue ${action.issueId} repeatedly finished runs without registering the required completion evidence`,
-                evidence: [], interpretation: `The assignee succeeded ${action.attempt} runs but registered none of the required work products. Auto re-dispatch stopped after the budget (2).`,
-                impact: { ifApproved: "The selected option is applied by an operator-driven flow.",
-                  ifRejected: "The issue stays as-is (not auto-completed) until a human acts.",
-                  ifWrong: "A wrong option could cancel or block work that only needed a different evidence format." },
-                unresolvedFacts: ["Why the assignee does not register the required work product"],
-                questions: ["Is the required evidence list still accurate for this issue?"],
-                recommendedNextStep: action.requiredAction, requiredReviewer: "operator" } },
-          }).onConflictDoNothing({ target: [operatorDecisions.companyId, operatorDecisions.requestKey] });
-          const cards = await db.select().from(operatorDecisions).where(and(
-            eq(operatorDecisions.companyId, action.companyId), eq(operatorDecisions.requestKey, requestKey),
-          ));
-          if (cards.length !== 1 || cards[0]!.requestHash !== requestHash || cards[0]!.issueId !== action.issueId
-            || cards[0]!.requestedByAgentId !== action.agentId) effect = { kind: "held", reason: "terminal_missing_evidence_card_not_durable" };
+          const requestKey = missingEvidenceRequestKey(action.issueId);
+          const requestHash = missingEvidenceCardRequestHash(action.issueId, action.requiredAction);
+          let terminalSkipped = false;
+          try {
+            await insertMissingEvidenceOperatorCard(db, { companyId: action.companyId, issueId: action.issueId,
+              agentId: action.agentId, missionId: action.missionId, attempt: action.attempt, requiredAction: action.requiredAction });
+          } catch (err) {
+            if (!isMissionTerminalOperatorDecisionRejection(err)) throw err;
+            // Terminal mission: the card is moot; closeout visibility owns operator attention.
+            terminalSkipped = true;
+          }
+          if (!terminalSkipped) {
+            const cards = await db.select().from(operatorDecisions).where(and(
+              eq(operatorDecisions.companyId, action.companyId), eq(operatorDecisions.requestKey, requestKey),
+            ));
+            if (cards.length !== 1 || cards[0]!.requestHash !== requestHash || cards[0]!.issueId !== action.issueId
+              || cards[0]!.requestedByAgentId !== action.agentId) effect = { kind: "held", reason: "terminal_missing_evidence_card_not_durable" };
+          }
         } else {
           const { hasLiveWakeCoverage } = await import("./missions/qa-rework-cap-oversight-wake.js");
           let covered = await hasLiveWakeCoverage(db, action.companyId, action.issueId);
