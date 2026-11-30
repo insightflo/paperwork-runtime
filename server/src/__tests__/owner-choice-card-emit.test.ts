@@ -1,7 +1,7 @@
 // [owner-choice-card Stage 3] 정상 흐름 선택 카드 생산자의 종단 계약 시험(embedded pg).
 //   - emit 이 계약 위반 payload 를 fail-closed 로 거부하고, 유효 카드를 pending
 //     mission_owner_human_input 행(decisionKind:"choice" + 서버 소유 선택 힌트)으로 저장하는지
-//   - 저장 카드가 2h TTL 엔진(auto_advance/withdraw)과 기존 resolve 쓰기 경로에 그대로 연결되는지
+//   - 저장 카드가 2h TTL 회수(자동 제출 없음)와 기존 resolve 쓰기 경로에 그대로 연결되는지
 import { randomUUID } from "node:crypto";
 import express from "express"; import request from "supertest";
 import { eq } from "drizzle-orm";
@@ -116,28 +116,26 @@ describeDb("emitMissionOwnerChoiceCard (embedded pg)", () => {
       expect.arrayContaining(["operator_decision.created", OWNER_CHOICE_CARD_REQUESTED_ACTION]));
   });
 
-  it("auto-advances a non-irreversible choice card with safeAutoAdvance after the 2h TTL", async () => {
+  it("expires even a safe choice card after the 2h TTL without auto-submitting it", async () => {
     const { decision } = await emit(topicPayload());
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
     await expect(sweepExpiredPendingHumanCards(db, { companyId, missionId, now: expiredNow() }))
-      .resolves.toEqual({ sweptCount: 1, autoAdvancedIds: [decision.id], withdrawnIds: [] });
-    expect(await card(decision.id)).toMatchObject({
-      status: "resolved",
-      result: { actionId: "auto_advance", outcome: "submit", selectedOptionIds: ["topic-beta"] },
-    });
-    expect(await db.select().from(operatorDecisionContinuations))
-      .toEqual([expect.objectContaining({ operatorDecisionId: decision.id, state: "pending", issueId })]);
-    expect(await actions(decision.id)).toContain("mission.owner.human_input_auto_resolved");
+      .resolves.toEqual({ sweptCount: 1, autoAdvancedIds: [], withdrawnIds: [decision.id] });
+    expect(await card(decision.id)).toMatchObject({ status: "cancelled", result: null });
+    expect(await db.select().from(operatorDecisionContinuations)).toHaveLength(0);
+    expect(await actions(decision.id)).not.toContain("mission.owner.human_input_auto_resolved");
   });
 
-  it("never auto-advances an irreversible publish_approval card — withdraws it after the 2h TTL", async () => {
+  it("expires an irreversible publish_approval card after the 2h TTL without auto-submitting it", async () => {
     const { decision } = await emit(publishPayload());
     const row = await card(decision.id);
     expect(row!.sourceContext).toMatchObject({ irreversible: true, safeAutoAdvance: true });
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
     await expect(sweepExpiredPendingHumanCards(db, { companyId, missionId, now: expiredNow() }))
       .resolves.toEqual({ sweptCount: 1, autoAdvancedIds: [], withdrawnIds: [decision.id] });
     expect(await card(decision.id)).toMatchObject({ status: "cancelled" });
     const seen = await actions(decision.id);
-    expect(seen).toContain("mission.owner.human_input_withdrawn");
+    expect(seen).toContain("operator_decision.cancelled");
     expect(seen).not.toContain("mission.owner.human_input_auto_resolved");
   });
 

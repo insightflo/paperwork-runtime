@@ -1,177 +1,181 @@
+// P0-12 사람 카드 수명 계약 회귀 시험. 카드/누적 상태는 실제 제출·emit 경로로 만들고,
+// 시간·legacy 중복 상태만 최소한으로 조작한다. 모든 취소는 감사 reason 과 두 번째 스윕 멱등을 단정한다.
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
-import {
-  activityLog, agents, companies, createDb, issueComments, issues, missions,
-  operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns,
-  workflowTransitionEvents,
-} from "@paperclipai/db";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
+import { activityLog, agents, companies, createDb, heartbeatRuns, issues, missions,
+  operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
-import { reconcileStaleMissionHumanCards } from "../services/operator-decision-stale-card-reconciler.js";
-import { sweepTerminalAnchorDeadCards } from "../services/operator-decision-dead-card-sweep.js";
+import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
+import { emitMissionOwnerChoiceCard } from "../services/missions/owner-choice-card-emit.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { reconcileStaleMissionHumanCards } from "../services/operator-decision-stale-card-reconciler.js";
+vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-const definition = {
-  options: [{ id: "wait", label: "Wait", description: null, facts: [], evidenceRefs: [] }],
-  actions: [{ id: "choose", label: "Choose", outcome: "submit" as const, tone: "primary" as const, requiresSelection: true }],
-  selection: { min: 1, max: 1 },
-  comment: { mode: "optional" as const, label: "Note", placeholder: null, maxLength: 100 },
-  approvedScope: [], forbiddenScope: [],
-};
+if (!support.supported) console.warn(`Skip stale-card reconciler db tests: ${support.reason ?? "unsupported"}`);
+const T0 = new Date("2026-11-20T00:00:00.000Z");
+const choicePayload = (auto = false) => ({
+  decisionKind: "choice", decisionPoint: "topic_selection", prompt: "주제를 선택해 주세요.",
+  options: [{ id: "topic-alpha", label: "알파", summary: "알파 요약" }, { id: "topic-beta", label: "베타", summary: "베타 요약", recommended: true }],
+  ...(auto ? { autoAdvanceProposal: { defaultOptionId: "topic-beta", safe: true, rationale: "되돌릴 수 있습니다." } } : {}),
+});
+const keyed = (requestKey: string, expectedCurrentLifetimeId: string | null = null): MissionOwnerDecisionSubmit => ({
+  decision: "request_input", reason: "사람 확인 필요", nextAction: "사람 확인", evidence: "원천 근거",
+  humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId },
+});
 
-async function cancellationReason(db: ReturnType<typeof createDb>, cardId: string) {
-  const rows = await db.select().from(activityLog).where(and(
-    eq(activityLog.entityId, cardId), eq(activityLog.action, "operator_decision.cancelled")));
-  return rows.map((row) => row.details?.reason);
-}
-
-describeDb("stale mission human card reconciler", () => {
-  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
-  let db: ReturnType<typeof createDb>;
-  let companyId: string;
-  let agentId: string;
-
+describeDb("stale mission human card reconciler (embedded pg)", () => {
+  let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: Db;
   beforeAll(async () => {
-    tempDb = await startEmbeddedPostgresTestDatabase("stale-card-reconciler-");
-    db = createDb(tempDb.connectionString);
+    database = await startEmbeddedPostgresTestDatabase("stale-card-reconciler-");
+    db = createDb(database.connectionString);
   }, 60_000);
-  afterAll(async () => { await db.$client.end({ timeout: 5 }); await tempDb?.cleanup(); });
-  beforeEach(async () => {
-    await db.delete(activityLog);
-    await db.delete(operatorDecisionContinuations);
-    await db.delete(operatorDecisions);
-    await db.delete(workflowTransitionEvents);
-    await db.delete(workflowRuns);
-    await db.delete(workflowDefinitions);
-    await db.delete(issueComments);
-    await db.delete(issues);
-    await db.delete(missions);
-    await db.delete(agents);
-    await db.delete(companies);
-    companyId = randomUUID();
-    agentId = randomUUID();
-    await db.insert(companies).values({ id: companyId, name: "Company", issuePrefix: `C${companyId.slice(0, 4)}` });
-    await db.insert(agents).values({ id: agentId, companyId, name: "Owner" });
-  });
+  afterAll(async () => { await db?.$client.end({ timeout: 5 }); await database?.cleanup(); });
 
-  async function addMission(input: {
-    title?: string; status?: string; createdAt?: Date; projectId?: string | null;
-  } = {}) {
-    const id = randomUUID();
-    await db.insert(missions).values({
-      id, companyId, ownerAgentId: agentId, title: input.title ?? "Mission",
-      status: input.status ?? "active", projectId: input.projectId ?? null,
-      createdAt: input.createdAt ?? new Date("2026-11-29T00:00:00Z"),
-    });
-    return id;
+  async function world(runStatus = "failed") {
+    const w = { companyId: randomUUID(), missionId: randomUUID(), agentId: randomUUID(), definitionId: randomUUID(),
+      runId: randomUUID(), sourceId: randomUUID(), anchorId: randomUUID(), heartbeatId: randomUUID() };
+    await db.insert(companies).values({ id: w.companyId, name: "StaleCo", issuePrefix: `S${randomUUID().slice(0, 4)}` });
+    await db.insert(agents).values({ id: w.agentId, companyId: w.companyId, name: "Owner", status: "active" });
+    await db.insert(missions).values({ id: w.missionId, companyId: w.companyId, ownerAgentId: w.agentId, title: "Mission", status: "active" });
+    await db.insert(workflowDefinitions).values({ id: w.definitionId, companyId: w.companyId, name: "wf" });
+    await db.insert(workflowRuns).values({ id: w.runId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
+      status: runStatus, triggeredBy: "test", createdAt: new Date("2026-11-19T00:00:00.000Z") });
+    await db.insert(issues).values([
+      { id: w.sourceId, companyId: w.companyId, missionId: w.missionId, title: "Source", status: "blocked", originRunId: w.runId },
+      { id: w.anchorId, companyId: w.companyId, missionId: w.missionId, title: "Owner action", status: "in_progress",
+        assigneeAgentId: w.agentId, originKind: "mission_main_executor_unblock", originId: w.sourceId },
+    ]);
+    await db.insert(heartbeatRuns).values({ id: w.heartbeatId, companyId: w.companyId, agentId: w.agentId,
+      issueId: w.anchorId, status: "running" });
+    await db.update(issues).set({ checkoutRunId: w.heartbeatId }).where(eq(issues.id, w.anchorId));
+    return w;
+  }
+  type World = Awaited<ReturnType<typeof world>>;
+  async function submitCard(w: World, key: string, expectedLifetime: string | null = null) {
+    const submitted = await submitMissionOwnerDecision({ db, issueId: w.anchorId,
+      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId }, data: keyed(key, expectedLifetime) });
+    const card = await db.select().from(operatorDecisions).where(eq(operatorDecisions.sourceId, submitted.eventId)).then((rows) => rows[0]!);
+    expect(card.status).toBe("pending");
+    return { submitted, card };
+  }
+  const card = (id: string) => db.select().from(operatorDecisions).where(eq(operatorDecisions.id, id)).then((rows) => rows[0]!);
+  const cancelAudits = async (id: string) => (await db.select().from(activityLog).where(eq(activityLog.entityId, id)))
+    .filter((row) => row.action === "operator_decision.cancelled");
+  const sweep = (input: { companyId?: string; missionId?: string; now?: Date; batchLimit?: number } = {}) =>
+    reconcileStaleMissionHumanCards(db, input);
+  async function expectRetained(id: string, input: Parameters<typeof sweep>[0] = {}) {
+    expect(await sweep(input)).toMatchObject({ cancelled: 0 });
+    expect((await card(id)).status).toBe("pending");
+    expect(await sweep(input)).toMatchObject({ cancelled: 0 });
+    expect(await cancelAudits(id)).toHaveLength(0);
+  }
+  async function expectCancelledOnce(id: string, reason: string, input: Parameters<typeof sweep>[0] = {}) {
+    expect(await sweep(input)).toMatchObject({ cancelled: 1, cancelledIds: [id] });
+    expect((await card(id)).status).toBe("cancelled");
+    const audits = await cancelAudits(id);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.details).toMatchObject({ operatorDecisionId: id, reason });
+    expect(await sweep(input)).toMatchObject({ cancelled: 0 });
+    expect(await cancelAudits(id)).toHaveLength(1);
+  }
+  async function answer(id: string) {
+    await operatorDecisionWriteService(db).resolve(id,
+      { actionId: "approve", selectedOptionIds: ["approve"], comment: "테스트 응답" }, "board");
+  }
+  async function emitChoice(input: { companyId: string; missionId: string; agentId: string; issueId?: string | null; auto?: boolean }) {
+    const emitted = await emitMissionOwnerChoiceCard(db, { companyId: input.companyId, missionId: input.missionId,
+      issueId: input.issueId ?? null, actor: { type: "agent", id: input.agentId }, requestKey: `moc1:${randomUUID()}`, payload: choicePayload(input.auto) });
+    return emitted.decision;
   }
 
-  async function addCard(input: {
-    missionId: string; issueStatus?: string; runStatus?: string | null; createdAt?: Date;
-    requestKey?: string; title?: string;
-  }) {
-    const issueId = randomUUID();
-    const eventId = randomUUID();
-    const cardId = randomUUID();
-    const createdAt = input.createdAt ?? new Date("2026-11-29T01:00:00Z");
-    await db.insert(issues).values({
-      id: issueId, companyId, missionId: input.missionId, title: input.title ?? "Owner action",
-      assigneeAgentId: agentId, status: input.issueStatus ?? "todo",
-    });
-    let workflowRunId: string | null = null;
-    if (input.runStatus) {
-      const workflowId = randomUUID();
-      workflowRunId = randomUUID();
-      await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Workflow" });
-      await db.insert(workflowRuns).values({
-        id: workflowRunId, workflowId, companyId, missionId: input.missionId,
-        triggeredBy: "test", status: input.runStatus, createdAt,
-      });
+  it("a. latest run failed while the mission is active -> card stays", async () => {
+    const w = await world("failed"); const { card: created } = await submitCard(w, "failed-run");
+    expect((await db.select().from(workflowRuns).where(eq(workflowRuns.id, w.runId)))[0]!.status).toBe("failed");
+    await expectRetained(created.id, { companyId: w.companyId, now: T0 });
+  });
+
+  it("b. admitted newer same-kind run -> old card cancelled once as run_replaced", async () => {
+    const w = await world("failed"); const older = await submitCard(w, "older");
+    await answer(older.card.id);
+    const newerRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
+      status: "running", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));
+    const newer = await submitCard(w, "newer", older.submitted.lifetimeId!);
+    expect(newer.card.sourceContext).toMatchObject({ workflowRunId: newerRunId });
+    await answer(newer.card.id);
+    // legacy 배포 전 중복 상태 재현: 새 카드는 접수/응답됐고, 옛 카드만 pending 으로 남아 있다.
+    await db.update(operatorDecisions).set({ createdAt: new Date("2026-11-19T02:00:00.000Z") }).where(eq(operatorDecisions.id, older.card.id));
+    await db.update(operatorDecisions).set({ createdAt: new Date("2026-11-19T03:00:00.000Z") }).where(eq(operatorDecisions.id, newer.card.id));
+    await db.update(operatorDecisions).set({ status: "pending", cancelledAt: null }).where(eq(operatorDecisions.id, older.card.id));
+    await expectCancelledOnce(older.card.id, "run_replaced", { companyId: w.companyId, now: T0 });
+    expect((await card(newer.card.id)).status).toBe("resolved");
+  });
+
+  it("c. terminal mission -> cancelled once with audit", async () => {
+    const w = await world(); const { card: created } = await submitCard(w, "terminal");
+    await db.update(missions).set({ status: "completed" }).where(eq(missions.id, w.missionId));
+    await expectCancelledOnce(created.id, "mission_terminal", { companyId: w.companyId, now: T0 });
+  });
+
+  it("d. anchor closes before TTL -> card stays and a human answer is accepted", async () => {
+    const w = await world(); const { card: created } = await submitCard(w, "anchor-closed");
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, w.anchorId));
+    await expectRetained(created.id, { companyId: w.companyId, now: T0 });
+    await answer(created.id);
+    expect((await card(created.id)).status).toBe("resolved");
+    expect(await sweep({ companyId: w.companyId, now: T0 })).toMatchObject({ cancelled: 0 });
+  });
+
+  it("e. TTL elapsed plus done anchor -> expires; nothing is granted or retried", async () => {
+    const w = await world(); const choice = await emitChoice({ companyId: w.companyId, missionId: w.missionId, agentId: w.agentId, issueId: w.anchorId, auto: true });
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, w.anchorId));
+    const future = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    const heartbeatCount = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.companyId, w.companyId));
+    await expectCancelledOnce(choice.id, "ttl_expired", { companyId: w.companyId, now: future });
+    expect(await db.select().from(operatorDecisionContinuations).where(eq(operatorDecisionContinuations.operatorDecisionId, choice.id))).toHaveLength(0);
+    expect(await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.companyId, w.companyId))).toHaveLength(heartbeatCount.length);
+    const actions = (await db.select().from(activityLog).where(eq(activityLog.entityId, choice.id))).map((row) => row.action);
+    expect(actions).not.toContain("mission.owner.human_input_auto_resolved");
+    expect((await card(choice.id)).result).toBeNull();
+  });
+
+  it("f. replacement rejected at admission -> old card stays", async () => {
+    const w = await world("failed"); const older = await submitCard(w, "old-live");
+    await db.insert(workflowRuns).values({ id: randomUUID(), workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
+      status: "running", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await expect(submitMissionOwnerDecision({ db, issueId: w.anchorId,
+      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId },
+      data: keyed("rejected", older.submitted.lifetimeId!) })).rejects.toMatchObject({ status: 422,
+      details: expect.objectContaining({ code: "superseded_workflow_run" }) });
+    await expectRetained(older.card.id, { companyId: w.companyId, now: T0 });
+  });
+
+  it("g. missing anchor -> retained before TTL, then expires on TTL", async () => {
+    const w = await world();
+    const choice = await emitChoice({ companyId: w.companyId, missionId: w.missionId, agentId: w.agentId, issueId: null });
+    await expectRetained(choice.id, { companyId: w.companyId, now: new Date() });
+    const future = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    await expectCancelledOnce(choice.id, "ttl_expired", { companyId: w.companyId, now: future });
+  });
+
+  it("h. more than 50 pre-TTL cards -> bounded sweep terminates without cancellation", async () => {
+    const companyId = randomUUID(), agentId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "BulkCo", issuePrefix: `B${randomUUID().slice(0, 4)}` });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Owner", status: "active" });
+    for (let index = 0; index < 51; index += 1) {
+      const missionId = randomUUID(), issueId = randomUUID();
+      await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: `Bulk ${index}`, status: "active" });
+      await db.insert(issues).values({ id: issueId, companyId, missionId, title: `Anchor ${index}`, status: "in_progress", assigneeAgentId: agentId });
+      await emitChoice({ companyId, missionId, agentId, issueId });
     }
-    await db.insert(workflowTransitionEvents).values({
-      id: eventId, companyId, missionId: input.missionId, issueId,
-      eventType: "mission_owner_decision", layer: "mission_owner", decision: "request_input",
-      idempotencyKey: `test:${eventId}`, payload: { decision: "request_input" }, createdAt,
-    });
-    await db.insert(operatorDecisions).values({
-      id: cardId, companyId, requestKey: input.requestKey ?? `moi2:${eventId}`, requestHash: randomUUID(),
-      priority: "high", interactionType: "single_select", title: "Choose", description: "Choose",
-      sourceType: "mission_owner_human_input", sourceId: eventId,
-      sourceContext: { missionId: input.missionId, workflowId: null, workflowRunId, artifactRefs: [] },
-      issueId, definition, createdAt,
-    });
-    return { cardId, issueId, eventId, workflowRunId };
-  }
-
-  it("cancels a pending card on a terminal mission once and is idempotent", async () => {
-    const missionId = await addMission({ status: "completed" });
-    const card = await addCard({ missionId });
-    const now = new Date("2026-11-30T00:00:00Z");
-    const service = operatorDecisionWriteService(db);
-    expect(await service.sweepStalePendingCards(now)).toMatchObject({ checked: 1, cancelled: 1 });
-    expect(await service.sweepStalePendingCards(now)).toMatchObject({ checked: 0, cancelled: 0 });
-    expect(await cancellationReason(db, card.cardId)).toEqual(["mission_terminal"]);
-    const [row] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, card.cardId));
-    expect(row.status).toBe("cancelled");
-  });
-
-  it("cancels an old terminal run's card when a newer non-cancelled run replaces it", async () => {
-    const missionId = await addMission();
-    const card = await addCard({ missionId, runStatus: "failed", createdAt: new Date("2026-11-29T01:00:00Z") });
-    const workflowId = randomUUID();
-    const replacementRunId = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Replacement" });
-    await db.insert(workflowRuns).values({
-      id: replacementRunId, workflowId, companyId, missionId, triggeredBy: "restart", status: "running",
-      createdAt: new Date("2026-11-29T02:00:00Z"),
-    });
-    expect(await reconcileStaleMissionHumanCards(db)).toMatchObject({ cancelled: 1, cancelledIds: [card.cardId] });
-    expect(await cancellationReason(db, card.cardId)).toEqual(["run_replaced"]);
-  });
-
-  it("does not cancel an active mission's live open card merely because its escalation run failed", async () => {
-    const missionId = await addMission();
-    const card = await addCard({ missionId, issueStatus: "blocked", runStatus: "failed" });
-    const result = await reconcileStaleMissionHumanCards(db);
-    expect(result).toMatchObject({ checked: 1, cancelled: 0, cancelledIds: [] });
-    const [row] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, card.cardId));
-    expect(row.status).toBe("pending");
-    expect(await cancellationReason(db, card.cardId)).toEqual([]);
-  });
-
-  it("cancels a terminal run card when there is no live open anchor", async () => {
-    const missionId = await addMission();
-    const card = await addCard({ missionId, issueStatus: "cancelled", runStatus: "failed" });
-    expect(await reconcileStaleMissionHumanCards(db)).toMatchObject({ cancelled: 1, cancelledIds: [card.cardId] });
-    expect(await cancellationReason(db, card.cardId)).toEqual(["run_terminal"]);
-  });
-
-  it("supersedes the older same-series request-input card when a newer cycle has a pending replacement", async () => {
-    const projectId = null;
-    const oldMissionId = await addMission({
-      title: "2026-11-29 service-onboarding — suversal/warehouse", projectId,
-      createdAt: new Date("2026-11-29T00:00:00Z"),
-    });
-    const newMissionId = await addMission({
-      title: "2026-11-30 service-onboarding — suversal/warehouse", projectId,
-      createdAt: new Date("2026-11-30T00:00:00Z"),
-    });
-    const oldCard = await addCard({ missionId: oldMissionId, createdAt: new Date("2026-11-29T01:00:00Z") });
-    const newCard = await addCard({ missionId: newMissionId, createdAt: new Date("2026-11-30T01:00:00Z") });
-    expect(await reconcileStaleMissionHumanCards(db)).toMatchObject({ cancelled: 1, cancelledIds: [oldCard.cardId] });
-    expect(await cancellationReason(db, oldCard.cardId)).toEqual([`superseded_by:${newCard.cardId}`]);
-    const [replacement] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, newCard.cardId));
-    expect(replacement.status).toBe("pending");
-    expect(await reconcileStaleMissionHumanCards(db)).toMatchObject({ cancelled: 0 });
-  });
-
-  it("terminal-anchor sweep expires a fresh done-anchor card without waiting for the 24h TTL", async () => {
-    const missionId = await addMission();
-    const card = await addCard({ missionId, issueStatus: "done", createdAt: new Date() });
-    const result = await sweepTerminalAnchorDeadCards(db, new Date(), 0);
-    expect(result).toEqual({ checked: 1, cancelled: 1 });
-    expect(await cancellationReason(db, card.cardId)).toEqual(["anchor-issue-terminal"]);
+    await expect(sweep({ companyId, now: new Date(), batchLimit: 50 })).resolves.toMatchObject({ checked: 50, cancelled: 0 });
+    await expect(sweep({ companyId, now: new Date(), batchLimit: 50 })).resolves.toMatchObject({ checked: 50, cancelled: 0 });
+    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, companyId)))
+      .toHaveLength(51);
   });
 });
