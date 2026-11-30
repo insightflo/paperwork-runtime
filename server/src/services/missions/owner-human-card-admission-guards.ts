@@ -5,7 +5,7 @@ import { agents, agentToolGrants, issues, toolDefinitions, workflowRecoveryAutho
 import { unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
-import { workflowRunInputContractMetadata } from "../workflow/workflow-run-create.js";
+import { workflowRunInputContractMetadataProvenance } from "../workflow/workflow-run-create.js";
 import { latestWorkflowRunOrder } from "../workflow/workflow-run-order.js";
 import { decideToolStepRetryEligibility, getWorkflowStepToolNames } from "./tool-step-failure.js";
 
@@ -78,24 +78,27 @@ export type OwnerHumanAdmissionResult = { accepted: false; causeCode: OwnerHuman
 type AuthorityInput = { targetKind: "oversight" | "source_issue" | "tool_step"; sourceIssueId?: string | null;
   workflowRunId?: string | null; stepRunId?: string | null; agentId: string };
 type Resolution = { run: typeof workflowRuns.$inferSelect | null; steps: Array<typeof workflowStepRuns.$inferSelect>;
-  definitionSteps: unknown[]; definitionRunInputs: unknown[]; hasInputContract: boolean; definitionError: string | null };
+  definitionSteps: unknown[]; definitionRunInputs: unknown[]; hasInputContract: boolean; inputContractProvenance: string; definitionError: string | null };
 const rejected = (causeCode: OwnerHumanAdmissionCauseCode, guidance: string): OwnerHumanAdmissionResult => ({ accepted: false, causeCode, guidance });
 const accepted = (causeCode: Extract<OwnerHumanAdmissionCauseCode, "G_MISSING_TOOL_GRANT" | "X_MISSING_EXTERNAL_INPUT" | "T_RETRY_EXHAUSTED" | "O_MISSION_RECOVERY_RECORD">, guidance: string): OwnerHumanAdmissionResult => ({ accepted: true, causeCode, guidance });
 
 async function resolveAdmissionTarget(db: SelectDb, companyId: string, missionId: string): Promise<Resolution> {
   const [run] = await db.select().from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)))
     .orderBy(...latestWorkflowRunOrder()).limit(1);
-  if (!run) return { run: null, steps: [], definitionSteps: [], definitionRunInputs: [], hasInputContract: false, definitionError: null };
+  if (!run) return { run: null, steps: [], definitionSteps: [], definitionRunInputs: [], hasInputContract: false, inputContractProvenance: "absent", definitionError: null };
   const steps = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id));
   const metadata = isRecord(run.metadata) ? run.metadata : {};
-  const contract = workflowRunInputContractMetadata(metadata);
+  const contractInfo = workflowRunInputContractMetadataProvenance(metadata);
+  const contract = contractInfo.value;
+  const contractProven = contractInfo.provenance === "server_owned" || contractInfo.provenance === "legacy_injected";
   try {
-    const definition = await loadExecutionDefinition(db, run.id, { requireHistorical: false });
+    const definition = await loadExecutionDefinition(db, run.id, { requireHistorical: true });
     return { run, steps, definitionSteps: definition.steps, definitionRunInputs: Array.isArray(contract) ? contract : [],
-      hasInputContract: Array.isArray(contract), definitionError: null };
+      hasInputContract: contractProven && Array.isArray(contract), inputContractProvenance: contractInfo.provenance, definitionError: null };
   } catch (error) {
     return { run, steps, definitionSteps: [], definitionRunInputs: Array.isArray(contract) ? contract : [],
-      hasInputContract: Array.isArray(contract), definitionError: error instanceof Error ? error.message : String(error) };
+      hasInputContract: contractProven && Array.isArray(contract), inputContractProvenance: contractInfo.provenance,
+      definitionError: error instanceof Error ? error.message : String(error) };
   }
 }
 function evidenceStep(resolution: Resolution, target: z.infer<typeof targetSchema>) {
@@ -140,7 +143,8 @@ async function validateMissingExternalInput(input: { evidence: OwnerHumanResolut
   const cause = input.evidence.humanRequiredCause, ref = input.evidence.evidenceRef, run = input.resolution.run;
   if (!cause || cause.kind !== "missing_external_input" || !ref || !run) return "missing external input requires a failed_run evidence reference on the current latest run";
   if (ref.kind !== "failed_run" || ref.id !== run.id) return "the external-input evidence reference must name the mission's current latest run";
-  if (!input.resolution.hasInputContract) return "the run has no frozen input contract; do not use the live workflow definition — create a replacement run with a captured contract";
+  if (run.status !== "failed") return "the referenced failed_run did not fail; cite the actual failed current run";
+  if (!input.resolution.hasInputContract) return "the run has no server-proven frozen input contract; do not use the live workflow definition or user metadata — create a replacement run with a captured contract";
   const declarations = input.resolution.definitionRunInputs.filter((item): item is Record<string, unknown> => isRecord(item) && item.key === cause.inputName);
   if (declarations.length !== 1) return `the frozen launch contract has no workflow runInputs declaration for "${cause.inputName}"; declare it as required before asking a human`;
   if (declarations[0]!.required === false) return `frozen workflow run input "${cause.inputName}" is not declared required`;
@@ -198,7 +202,6 @@ export async function evaluateOwnerHumanCardAdmission(db: SelectDb, input: {
   }
   const parsed = evaluateOwnerHumanResolutionEvidence(input.evidence);
   if (!parsed.ok) {
-    if (input.authority.targetKind === "source_issue" && !resolution.run) return accepted("O_MISSION_RECOVERY_RECORD", "legacy source-issue human request outside workflow-run recovery authority; submitted prose remains display-only");
     return rejected("EVIDENCE_REQUIRED", parsed.reason === "invalid_shape"
       ? `structured schemaVersion 1 evidence is invalid (${parsed.detail ?? "schema mismatch"}); use a loadable independent recovery/diagnosis reference, not self-authored prose`
       : "structured schemaVersion 1 evidence is required; missing or corrupt diagnosis JSON cannot justify a human card — cite a valid unresolved independent diagnosis or recovery record");

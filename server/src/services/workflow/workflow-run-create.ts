@@ -17,11 +17,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** New runs use the server-owned key; legacy runs only had the colliding injected key. */
 export function workflowRunInputContractMetadata(metadata: unknown): unknown {
-  if (!isRecord(metadata)) return undefined;
+  return workflowRunInputContractMetadataProvenance(metadata).value;
+}
+
+export type WorkflowRunInputContractProvenance = "server_owned" | "legacy_injected" | "unproven" | "absent";
+
+/**
+ * Distinguishes a launch-time server injection from user-controlled metadata. New runs use
+ * workflowRunInputContract; pre-repair runs prove the legacy colliding key through the
+ * server-owned executionDefinitionVersion creation marker. Anything else is display data only.
+ */
+export function workflowRunInputContractMetadataProvenance(metadata: unknown): {
+  value: unknown; provenance: WorkflowRunInputContractProvenance;
+} {
+  if (!isRecord(metadata)) return { value: undefined, provenance: "absent" };
   if (Object.prototype.hasOwnProperty.call(metadata, WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY)) {
-    return metadata[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+    return { value: metadata[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY], provenance: "server_owned" };
   }
-  return metadata[LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+  if (Object.prototype.hasOwnProperty.call(metadata, LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY)) {
+    return {
+      value: metadata[LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY],
+      provenance: metadata.executionDefinitionVersion === EXECUTION_DEFINITION_CREATION_MARKER_VERSION
+        ? "legacy_injected" : "unproven",
+    };
+  }
+  return { value: undefined, provenance: "absent" };
 }
 
 

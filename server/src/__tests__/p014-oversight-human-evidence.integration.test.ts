@@ -87,7 +87,10 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
     if (options.stepStatus !== null) {
       const [step] = await db.insert(workflowStepRuns).values({
         workflowRunId, stepId: "collect", status: options.stepStatus ?? "failed", retryCount: options.retryCount ?? 0,
-        executionGeneration: 3, metadata: options.stepMetadata ?? {},
+        executionGeneration: 3,
+        metadata: options.stepMetadata ?? ((options.retryCount ?? 0) > 0
+          ? { toolResult: { success: false, failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } } }
+          : {}),
       }).returning({ id: workflowStepRuns.id });
       stepRunId = step!.id;
     }
@@ -244,13 +247,14 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
     });
   });
 
-  it("applies the input-contract configured ceiling while transient tool failures stay capped at two", async () => {
-    const configured = await seed({ toolNames: ["input-validation"], maxRetries: 5, retryCount: 2 });
+  it("does not retry a typed permanent input-contract failure while typed transient failures stay capped at two", async () => {
+    const configured = await seed({ toolNames: ["input-validation"], maxRetries: 5, retryCount: 2,
+      stepMetadata: { toolResult: { success: false, failure: { schemaVersion: 1, code: "input_contract", retryability: "permanent" } } } });
     await expect(submit(configured, { decision: "request_input", reason: "Retries exhausted.", evidence: retryEvidence(targetOf(configured)) })).rejects.toMatchObject({
-      status: 422, details: expect.objectContaining({ guidance: expect.stringContaining("has not reached its retry ceiling of 5") }),
+      status: 422, details: expect.objectContaining({ guidance: expect.stringContaining("has not reached its retry ceiling of 0") }),
     });
     const transient = await seed({ toolNames: ["fetch"], maxRetries: 5, retryCount: 2,
-      stepMetadata: { toolResult: { error: "provider request timed out" } } });
+      stepMetadata: { toolResult: { success: false, error: "provider request timed out", failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } } } });
     const accepted = await submit(transient, { decision: "request_input", reason: "Retries exhausted.", nextAction: "Choose recovery.",
       evidence: retryEvidence(targetOf(transient)) });
     expect(accepted.operatorDecisionId).toBeTruthy();
