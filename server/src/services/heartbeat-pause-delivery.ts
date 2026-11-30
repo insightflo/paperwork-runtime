@@ -12,6 +12,7 @@ import { resolveNextDispatchGeneration } from "./effect-envelope.js";
 import { deriveTaskKey, normalizeAgentNameKey } from "./heartbeat-run-context.js";
 import { readWorkflowRetryMetadata } from "./workflow/retry-policy.js";
 import { assertExecutableWakeMissionAdmission } from "./heartbeat-workflow-wake.js";
+import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Wake = typeof agentWakeupRequests.$inferSelect;
@@ -184,7 +185,7 @@ export async function deliverPauseResume(db: Db, receiptId: string): Promise<Run
         eq(heartbeatRuns.agentId, i.agentId), await lifecycleInFlightClause(t),
         or(i.issueId ? eq(heartbeatRuns.issueId, i.issueId) : undefined,
           f ? eq(heartbeatRuns.workflowStepRunId, f.stepRunId) : undefined,
-          i.missionId ? sql`heartbeat_runs.context_snapshot ->> 'missionId' = ${i.missionId}` : undefined)));
+          i.missionId ? uuidAwareTextEqualitySql(sql`heartbeat_runs.context_snapshot ->> 'missionId'`, i.missionId) : undefined)));
       if (others.some(h => h.id !== parent.id)) return reject();
       const [agent] = await t.select().from(agents).where(eq(agents.id, i.agentId));
       if (!agent) return reject();

@@ -3,6 +3,7 @@ import { agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import { wakeMissionCloseoutScopePredicates } from "./wake-mission-scope.js";
+import { uuidTextSql } from "./mission-identity.js";
 
 export type MissionWakeupScopeInput = {
   companyId: string;
@@ -87,14 +88,14 @@ export async function listMissionScopedWakesAndHeartbeats(db: Db, input: {
     for (const wake of wakeRows) if (!wakes.has(wake.id)) { wakes.set(wake.id, wake); changed = true; }
     const wakeIds = [...wakes.keys()];
     const wakeRunIds = [...new Set([...wakes.values()].map((wake) => wake.runId).filter((id): id is string => Boolean(id)))];
-    const heartConditions = [sql`${heartbeatRuns.contextSnapshot}->>'missionId' = ${input.missionId}`];
+    const heartConditions = [sql`${uuidTextSql(sql`${heartbeatRuns.contextSnapshot}->>'missionId'`)} = ${input.missionId}::uuid`];
     if (input.issueIds.length > 0) {
       heartConditions.push(inArray(heartbeatRuns.issueId, input.issueIds));
-      heartConditions.push(inArray(sql`${heartbeatRuns.contextSnapshot}->>'issueId'`, input.issueIds));
+      heartConditions.push(inArray(uuidTextSql(sql`${heartbeatRuns.contextSnapshot}->>'issueId'`), input.issueIds));
     }
     if (input.stepIds.length > 0) heartConditions.push(inArray(heartbeatRuns.workflowStepRunId, input.stepIds));
     if ((input.workflowRunIds?.length ?? 0) > 0) {
-      heartConditions.push(inArray(sql`${heartbeatRuns.contextSnapshot}->>'workflowRunId'`, input.workflowRunIds!));
+      heartConditions.push(inArray(uuidTextSql(sql`${heartbeatRuns.contextSnapshot}->>'workflowRunId'`), input.workflowRunIds!));
     }
     if (wakeIds.length > 0) heartConditions.push(inArray(heartbeatRuns.wakeupRequestId, wakeIds));
     if (wakeRunIds.length > 0) heartConditions.push(inArray(heartbeatRuns.id, wakeRunIds));

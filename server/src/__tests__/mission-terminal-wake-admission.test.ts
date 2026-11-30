@@ -93,7 +93,7 @@ describeDb("mission terminal executable wake admission", () => {
     const runOnlyKey = `wake-run-closeout-${randomUUID()}`;
     const [payloadOnly] = await insertWorkflowWakeRequest(seed.db, wakeValues(seed, {
       workflowRunId: null,
-      payload: { missionId: seed.missionId },
+      payload: { missionId: `\t${seed.missionId}\n` },
       idempotencyKey: payloadOnlyKey,
     }));
     const [runOnly] = await insertWorkflowWakeRequest(seed.db, wakeValues(seed, {

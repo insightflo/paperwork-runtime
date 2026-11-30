@@ -141,6 +141,14 @@ describeDb("mission superseded executor-plan closeout", () => {
       createdAt: OLDER, updatedAt: OLDER });
     await expectNoCloseout(seed);
   });
+  it("does not close with a pending card using ASCII-whitespace-wrapped mission UUID spelling", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    await seed.db.insert(operatorDecisions).values({ companyId: seed.companyId, requestKey: `tabbed-${randomUUID()}`, requestHash: "h", status: "pending",
+      interactionType: "action", title: "tab-wrapped mission", sourceType: "test", sourceId: "test",
+      sourceContext: { missionId: `\t${seed.missionId}\r\n`, workflowId: null, workflowRunId: null, artifactRefs: [] }, definition,
+      createdAt: OLDER, updatedAt: OLDER });
+    await expectNoCloseout(seed);
+  });
   it("does not close when an older-created run completed within the grace", async () => {
     const seed = await seedCloseoutMission(tempDb!.connectionString); const now = new Date();
     await seed.db.insert(workflowRuns).values({ id: randomUUID(), workflowId: seed.workflowId, companyId: seed.companyId, missionId: seed.missionId,

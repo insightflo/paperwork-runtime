@@ -21,6 +21,7 @@ import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot, type WakeupOp
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { lockExecutableWakeMissionThenIssue } from "./missions/wake-mission-scope.js";
+import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { preserveWorkflowAttemptProof, withoutWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import { resolveWorkflowExecutionLink } from "./heartbeat-finalization/workflow-link.js";
@@ -407,7 +408,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             and(
               eq(heartbeatRuns.companyId, issue.companyId),
               inArray(heartbeatRuns.status, ["queued", "running"]),
-              or(eq(heartbeatRuns.issueId, issue.id), sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${issue.id}`),
+              or(eq(heartbeatRuns.issueId, issue.id), uuidAwareTextEqualitySql(sql`${heartbeatRuns.contextSnapshot} ->> 'issueId'`, issue.id)),
             ),
           )
           .orderBy(
@@ -604,7 +605,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             and(
               eq(heartbeatRuns.agentId, agentId),
               inFlightClause,
-              sql`heartbeat_runs.context_snapshot ->> 'missionId' = ${missionIdForDedup}`,
+              uuidAwareTextEqualitySql(sql`heartbeat_runs.context_snapshot ->> 'missionId'`, missionIdForDedup),
               // [oversight exemption] 정기 점검(리뷰) 실행은 같은 미션의 새 단계 실행 등록을 막지 않는다.
               missionDedupExemptOversightReviewClause,
             ),

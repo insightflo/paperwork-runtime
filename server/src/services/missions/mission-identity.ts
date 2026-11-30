@@ -4,22 +4,37 @@ import { issues, operatorDecisions, workflowRuns, workflowStepRuns } from "@pape
 export const UUID_TEXT_PATTERN =
   "^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
+const ASCII_UUID_EDGE_WHITESPACE = /^[ \t\n\r]+|[ \t\n\r]+$/g;
+
+/** The single UUID edge-whitespace grammar shared by TS keys and SQL JSON predicates. */
+export function trimAsciiUuidWhitespace(value: string): string {
+  return value.replace(ASCII_UUID_EDGE_WHITESPACE, "");
+}
+
 /** Canonical UUID text (lowercase, hyphenated); non-UUID text is not an identifier. */
 export function canonicalUuidText(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const compact = value.trim().toLowerCase().replace(/-/g, "");
+  const compact = trimAsciiUuidWhitespace(value).toLowerCase().replace(/-/g, "");
   if (!/^[0-9a-f]{32}$/.test(compact)) return null;
   return [compact.slice(0, 8), compact.slice(8, 12), compact.slice(12, 16), compact.slice(16, 20),
     compact.slice(20)].join("-");
 }
 
 export function missionFenceIdentity(missionId: string) {
-  return canonicalUuidText(missionId) ?? missionId.trim();
+  return canonicalUuidText(missionId) ?? trimAsciiUuidWhitespace(missionId);
 }
 
-function uuidTextSql(expression: SQL) {
-  const compact = sql`regexp_replace(trim(${expression}), ${"-"}, ${""}, ${"g"})`;
+export function uuidTextSql(expression: SQL) {
+  const compact = sql`regexp_replace(btrim(${expression}, chr(32) || chr(9) || chr(10) || chr(13)), ${"-"}, ${""}, ${"g"})`;
   return sql`(case when ${compact} ~* ${"^[0-9a-f]{32}$"} then (${compact})::uuid end)`;
+}
+
+
+/** Compare JSON text with UUID value semantics when the probe is a UUID, preserving exact non-UUID text behavior. */
+export function uuidAwareTextEqualitySql(expression: SQL, value: string): SQL {
+  const canonical = canonicalUuidText(value);
+  if (canonical) return sql`${uuidTextSql(expression)} = ${canonical}::uuid`;
+  return sql`${expression} = ${value}`;
 }
 
 function workflowRunLinkPredicate(companyId: string, missionId: string, expression: SQL) {

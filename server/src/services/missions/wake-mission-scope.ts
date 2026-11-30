@@ -2,7 +2,7 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agentWakeupRequests, issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { conflict } from "../../errors.js";
-import { canonicalUuidText } from "./mission-identity.js";
+import { canonicalUuidText, uuidTextSql } from "./mission-identity.js";
 import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 
 type WakeScopeInsert = Pick<typeof agentWakeupRequests.$inferInsert,
@@ -108,19 +108,19 @@ export function wakeMissionCloseoutScopePredicates(input: WakeMissionCloseoutSco
   if (input.runIds.length > 0) predicates.push(inArray(agentWakeupRequests.runId, input.runIds));
   if (input.missionId.trim().length > 0) {
     predicates.push(eq(agentWakeupRequests.missionId, input.missionId));
-    predicates.push(sql`${agentWakeupRequests.payload}->>'missionId' = ${input.missionId}`);
+    predicates.push(sql`${uuidTextSql(sql`${agentWakeupRequests.payload}->>'missionId'`)} = ${input.missionId}::uuid`);
   }
   if (input.issueIds.length > 0) {
     predicates.push(inArray(agentWakeupRequests.issueId, input.issueIds));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'issueId'`, input.issueIds));
+    predicates.push(inArray(uuidTextSql(sql`${agentWakeupRequests.payload}->>'issueId'`), input.issueIds));
   }
   if ((input.workflowRunIds?.length ?? 0) > 0) {
     predicates.push(inArray(agentWakeupRequests.workflowRunId, input.workflowRunIds!));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowRunId'`, input.workflowRunIds!));
+    predicates.push(inArray(uuidTextSql(sql`${agentWakeupRequests.payload}->>'workflowRunId'`), input.workflowRunIds!));
   }
   if ((input.stepRunIds?.length ?? 0) > 0) {
     predicates.push(inArray(agentWakeupRequests.workflowStepRunId, input.stepRunIds!));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowStepRunId'`, input.stepRunIds!));
+    predicates.push(inArray(uuidTextSql(sql`${agentWakeupRequests.payload}->>'workflowStepRunId'`), input.stepRunIds!));
   }
   return predicates;
 }

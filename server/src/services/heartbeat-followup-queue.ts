@@ -13,6 +13,7 @@ import { lockStoredRecoveryAdmission } from "./heartbeat-stored-recovery-admissi
 import { lockQueuedIssueAdmission, queuedIssueExecutionIsBusy } from "./heartbeat-queued-issue-admission.js";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { missionDedupExemptOversightReviewClause } from "./heartbeat-mission-dedup.js";
+import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
 import { shouldNoOpOversightWakeup } from "./missions/recovery-ownership-guard.js";
 import { assertMissionRuntimeAcceptsWork } from "./missions/mission-runtime-manager.js";
 import type { FollowupContextInput, FollowupTx, HeartbeatFollowupPromotionDeps, QueuedWakeupPromotionInput } from "./heartbeat-followup-promotion.js";
@@ -246,7 +247,7 @@ async function promoteQueuedWakeupRequest(
         .where(and(
           eq(heartbeatRuns.agentId, agent.id),
           inFlightClause,
-          sql`heartbeat_runs.context_snapshot ->> 'missionId' = ${missionIdForWake}`,
+          uuidAwareTextEqualitySql(sql`heartbeat_runs.context_snapshot ->> 'missionId'`, missionIdForWake),
           // [oversight exemption] 정기 점검(리뷰) 실행은 같은 미션 단계 실행의 승격을 막지 않는다.
           missionDedupExemptOversightReviewClause,
         ))
