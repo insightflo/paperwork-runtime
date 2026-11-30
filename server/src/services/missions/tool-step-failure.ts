@@ -30,6 +30,13 @@ export type ToolStepFailureClassification = {
 
 export const TOOL_STEP_FAILURE_AUTO_RETRY_MAX = 2;
 
+export function toolStepFailureAutoRetryMaxRetries(step: WorkflowStep | Record<string, unknown> | null | undefined): number {
+  const raw = step && isRecord(step) && typeof step.maxRetries === "number" && Number.isFinite(step.maxRetries)
+    ? Math.floor(step.maxRetries)
+    : undefined;
+  return raw !== undefined && raw >= 0 ? Math.min(raw, TOOL_STEP_FAILURE_AUTO_RETRY_MAX) : TOOL_STEP_FAILURE_AUTO_RETRY_MAX;
+}
+
 export function isToolStepFailureAutoRetryable(classification: ToolStepFailureClassification): boolean {
   return classification.autoRetryEligible === true
     && classification.retryPolicy === "retry_with_bounded_backoff"
@@ -206,9 +213,9 @@ export function classifyToolStepFailure(
 
   const toolResult = isRecord(metadata.toolResult) ? metadata.toolResult : null;
   const dispatchError = asTrimmedString(toolInvocation.dispatchError)
-    ?? (!toolResult ? asTrimmedString(stepRun.lastDispatchErrorSummary) : undefined);
+    ?? asTrimmedString(stepRun.lastDispatchErrorSummary);
   const permanentDispatchFault = dispatchError
-    ? /(executor is not configured|tools are unavailable|unsupported adapter|no command configured)/i.test(dispatchError)
+    ? /(executor is not configured|tools are unavailable|unsupported adapter|no command configured|is not installed|tool registry plugin|artifact_contract_required|workproduct_selector_[a-z0-9_]+|claim orphaned)/i.test(dispatchError)
     : false;
   if (dispatchError && !permanentDispatchFault) {
     return {
@@ -269,7 +276,7 @@ export function decideToolStepRetryEligibility(
   const hardNonRetryable = classification.className === "tool_grant_missing" || classification.className === "unsupported_step";
   const configuredRetryAllowed = !hardNonRetryable;
   const configuredPolicy = normalizeWorkflowRetryPolicy(step ?? {});
-  const retryCeiling = automaticRetry ? TOOL_STEP_FAILURE_AUTO_RETRY_MAX
+  const retryCeiling = automaticRetry ? toolStepFailureAutoRetryMaxRetries(step)
     : configuredRetryAllowed && configuredPolicy.enabled ? configuredPolicy.maxRetries : 0;
   const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
   const exhaustion = isRecord(metadata.workflowRetryExhaustion) ? metadata.workflowRetryExhaustion : null;

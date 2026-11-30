@@ -19,7 +19,7 @@ import {
   decideToolStepRetryEligibility,
   getWorkflowStepToolNames,
   isIssueLessToolWorkflowStep,
-  TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
+  toolStepFailureAutoRetryMaxRetries,
 } from "../missions/tool-step-failure.js";
 import { scheduleWorkflowStepRetry } from "./step-retry-scheduler.js";
 import {
@@ -139,10 +139,11 @@ export async function applyWorkflowStepRetryPass(input: {
     const toolDecision = isIssueLessToolWorkflowStep(step, failedRun.issueId)
       ? decideToolStepRetryEligibility(step, failedRun)
       : null;
+    const autoRetryMaxRetries = toolDecision?.automaticRetry ? toolStepFailureAutoRetryMaxRetries(step) : 0;
     const policy = toolDecision?.automaticRetry
       ? {
-        enabled: true,
-        maxRetries: TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
+        enabled: autoRetryMaxRetries > 0,
+        maxRetries: autoRetryMaxRetries,
         delaySeconds: 0,
         backoff: "fixed" as const,
         jitter: false,
