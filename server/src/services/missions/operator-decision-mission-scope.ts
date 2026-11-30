@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
-import { conflict } from "../../errors.js";
+import { conflict, HttpError } from "../../errors.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";
 import { canonicalUuidText } from "./mission-identity.js";
 
@@ -69,4 +69,9 @@ export async function assertOperatorDecisionMissionsOpen(
   if (rows.some((row) => row.status === "completed" || row.status === "cancelled")) {
     throw conflict("mission_terminal_operator_decision_rejected");
   }
+}
+
+/** Producers that defer generic errors must rethrow this one so rejection stays visible. */
+export function isMissionTerminalOperatorDecisionRejection(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 409 && error.message === "mission_terminal_operator_decision_rejected";
 }
