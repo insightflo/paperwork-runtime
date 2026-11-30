@@ -130,4 +130,69 @@ describe("shutdownProcessTree ownership safety", () => {
     expect(result.errors.join("\n")).toContain("taskkill failed");
     expect(signals).toEqual([]);
   });
+
+  it("follows reparented descendants through the owned process group instead of parentage alone", async () => {
+    const clock = fakeClock();
+    const signals: SignalCall[] = [];
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 20, hardBoundMs: 120, rootStartedAtMs: 5_000, rootPgid: 100 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => [
+          entry(100, 1, 5_000, 100),
+          entry(101, 1, 6_000, 100),
+          entry(200, 1, 6_500, 200),
+        ],
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
+      },
+    );
+
+    expect(result.errors).toEqual([]);
+    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([101, 100]);
+    expect(signals.some((call) => call.pid === 200)).toBe(false);
+  });
+
+  it("does not SIGKILL when the pre-kill lookup finishes after the hard bound", async () => {
+    const clock = fakeClock();
+    const signals: SignalCall[] = [];
+    let lookups = 0;
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 40, hardBoundMs: 100, rootStartedAtMs: 5_000 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => {
+          lookups += 1;
+          if (lookups === 2) await new Promise((resolve) => setTimeout(resolve, 70));
+          return [entry(100, 1, 5_000), entry(101, 100, 6_000)];
+        },
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
+      },
+    );
+
+    expect(result.elapsedMs).toBeLessThanOrEqual(100);
+    expect(result.errors.join("\n")).toContain("hard bound");
+    expect(signals.filter((call) => call.signal === "SIGKILL")).toEqual([]);
+  });
+
+  it("stays bounded and surfaces an error when a verified child cannot be killed", async () => {
+    const clock = fakeClock();
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 20, hardBoundMs: 80, rootStartedAtMs: 5_000 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => [entry(100, 1, 5_000), entry(101, 100, 6_000)],
+        signal: () => { throw new Error("simulated unkillable child"); },
+      },
+    );
+
+    expect(result.elapsedMs).toBeLessThanOrEqual(80);
+    expect(result.errors.join("\n")).toContain("simulated unkillable child");
+  });
+
 });

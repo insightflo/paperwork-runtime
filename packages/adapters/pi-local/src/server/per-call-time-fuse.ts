@@ -70,6 +70,7 @@ export function terminatePiProcessTree(input: {
   pid: number;
   graceSec: number;
   rootStartedAtMs?: number | null;
+  rootPgid?: number | null;
 }): Promise<ProcessTreeShutdownResult> {
   const graceMs = Math.max(0, input.graceSec) * 1_000;
   return shutdownProcessTree({
@@ -77,6 +78,7 @@ export function terminatePiProcessTree(input: {
     graceMs,
     hardBoundMs: graceMs + 1_000,
     rootStartedAtMs: input.rootStartedAtMs ?? null,
+    rootPgid: input.rootPgid ?? null,
   });
 }
 

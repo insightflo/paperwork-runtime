@@ -92,6 +92,14 @@ async function defaultTaskkill(pid: number): Promise<Error | null> {
   }
 }
 
+
+function hardBoundTimeout(ms: number): Promise<never> {
+  return new Promise((_, reject) => {
+    const timer = setTimeout(() => reject(new Error("process table lookup exceeded the hard bound")), Math.max(1, ms));
+    timer.unref?.();
+  });
+}
+
 function depthOf(entry: ProcessTableEntry, byPid: Map<number, ProcessTableEntry>): number {
   let depth = 0;
   let current = entry;
@@ -122,6 +130,16 @@ function resolveVerifiedProcesses(
   const root = byPid.get(rootPid);
   if (root && sameIdentity(root, rootIdentity)) {
     verified.set(rootPid, { startTimeMs: root.startTimeMs, pgid: root.pgid });
+  }
+
+  const rootRow = byPid.get(rootPid);
+  const ownedPgid = rootIdentity.pgid ?? (rootRow && sameIdentity(rootRow, rootIdentity) ? rootRow.pgid : null);
+  if (ownedPgid !== null) {
+    for (const row of rows) {
+      if (!verified.has(row.pid) && row.pgid === ownedPgid) {
+        verified.set(row.pid, { startTimeMs: row.startTimeMs, pgid: row.pgid });
+      }
+    }
   }
 
   for (let pass = 0; pass < rows.length; pass += 1) {
@@ -167,7 +185,12 @@ export async function shutdownProcessTree(
     return { errors, terminatedPids, elapsedMs: Math.max(0, now() - startedAt) };
   }
 
-  const listProcesses = deps.listProcesses ?? (() => listUnixProcesses(deadline - now()));
+  const rawListProcesses = deps.listProcesses ?? (() => listUnixProcesses(deadline - now()));
+  const listProcesses = async () => {
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) throw new Error("process table lookup exceeded the hard bound");
+    return Promise.race([rawListProcesses(), hardBoundTimeout(remainingMs)]);
+  };
   const rootIdentity: ProcessIdentity = {
     startTimeMs: input.rootStartedAtMs ?? null,
     pgid: input.rootPgid ?? null,
@@ -187,6 +210,10 @@ export async function shutdownProcessTree(
 
   const initialTargets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);
   for (const target of initialTargets) {
+    if (now() >= deadline) {
+      errors.push("hard bound exhausted before SIGTERM; refusing further process-tree signals");
+      break;
+    }
     try {
       signal(target.pid, "SIGTERM");
       terminatedPids.push(target.pid);
@@ -201,12 +228,20 @@ export async function shutdownProcessTree(
   if (now() < deadline) {
     try {
       rows = await listProcesses();
-      const killTargets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);
-      for (const target of killTargets) {
-        try {
-          signal(target.pid, "SIGKILL");
-        } catch (err) {
-          errors.push(`SIGKILL pid ${target.pid} failed: ${errorMessage(err)}`);
+      if (now() >= deadline) {
+        errors.push("hard bound exhausted before SIGKILL; refusing further process-tree signals");
+      } else {
+        const killTargets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);
+        for (const target of killTargets) {
+          if (now() >= deadline) {
+            errors.push("hard bound exhausted during SIGKILL; refusing further process-tree signals");
+            break;
+          }
+          try {
+            signal(target.pid, "SIGKILL");
+          } catch (err) {
+            errors.push(`SIGKILL pid ${target.pid} failed: ${errorMessage(err)}`);
+          }
         }
       }
     } catch (err) {

@@ -19,6 +19,7 @@ export function createPiProcessTreeTerminator(input: {
       pid: child.pid,
       graceSec: input.graceSec,
       rootStartedAtMs: input.rootStartedAtMs(),
+      rootPgid: process.platform === "win32" ? null : child.pid,
     }).then((result) => {
       for (const error of result.errors) {
         void input.onLog("stderr", `[paperclip] process tree termination: ${error}\n`).catch(() => {});
