@@ -23,7 +23,7 @@ export function buildToolStepRecoveryDescription(input: {
     `Workflow run: ${input.workflowRunId}`,
     `Step: ${input.stepId} (${safe(input.displayStepName)})`,
     `Tool names: ${toolNamesLabel}`,
-    `Local signal hint: ${input.classification.className}`,
+    `Local signal hint: ${input.classification.className}${input.classification.className === "unsupported_step" ? " (unsupported/misconfigured step)" : ""}`,
     `Diagnosed cause: ${safe(input.classification.rationale)}`,
     `Required action: ${safe(input.classification.requiredAction)}`,
     ...(input.classification.missingToolName || input.classification.missingAgentName

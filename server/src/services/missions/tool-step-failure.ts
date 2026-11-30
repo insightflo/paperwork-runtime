@@ -13,6 +13,7 @@ export type ToolStepFailureClass =
   | "missing_file"
   | "permission_denied"
   | "tool_grant_missing"
+  | "unsupported_step"
   | "auth_missing"
   | "rate_limit"
   | "timeout"
@@ -118,11 +119,22 @@ export function classifyToolStepFailure(
     step && isRecord(step) ? asTrimmedString(step.id) : null,
     step && isRecord(step) ? asTrimmedString(step.name) : null,
     step && isRecord(step) ? asTrimmedString(step.description) : null,
-    ...getWorkflowStepToolNames(step),
+    ...toolNames,
   ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
+  const stepType = step && isRecord(step) ? asTrimmedString(step.type)?.toLowerCase() : undefined;
+  const supportedDeclaredType = stepType === undefined || stepType === "" || stepType === "agent" || stepType === "tool";
+  if (!step || !isRecord(step) || !supportedDeclaredType || (stepType === "tool" && toolNames.length === 0)) {
+    return {
+      className: "unsupported_step",
+      retryPolicy: "do_not_retry_until_config_fixed",
+      rationale: "The workflow step definition is missing or is not an executable agent/tool step configuration.",
+      requiredAction: "Fix the workflow step type and declare at least one executable tool before retrying or resuming the workflow.",
+      evidence,
+    };
+  }
 
   if (/((?:workflow tool|tool|agent)[^\n]*not granted|not granted[^\n]*(?:workflow tool|tool|agent)|not allowed for this agent run|missing from allowed tools|absent from allowed tools|not in (?:the )?allowed tools)/i.test(runtimeText)) {
     const quotedTool = evidenceText.match(/(?:workflow tool|tool)\s+"([^"]+)"/i)?.[1];
@@ -252,5 +264,34 @@ export function classifyToolStepFailure(
     rationale: "The failed tool step has no linked issue and no persisted error detail that proves a safe retry path.",
     requiredAction: "Inspect tool runtime logs; if the tool implementation failed, create/fix the tool bug before resuming the mission.",
     evidence,
+  };
+}
+
+export type ToolStepRetryEligibilityDecision = {
+  classification: ToolStepFailureClassification;
+  automaticRetry: boolean;
+  configuredRetryAllowed: boolean;
+  stepTypeSupported: boolean;
+  automaticRetryExhausted: boolean;
+  deferRecoveryCard: boolean;
+};
+
+export function decideToolStepRetryEligibility(
+  step: WorkflowStep | Record<string, unknown> | null | undefined,
+  stepRun: typeof workflowStepRuns.$inferSelect,
+): ToolStepRetryEligibilityDecision {
+  const classification = classifyToolStepFailure(step, stepRun);
+  const automaticRetry = isToolStepFailureAutoRetryable(classification);
+  const hardNonRetryable = classification.className === "tool_grant_missing" || classification.className === "unsupported_step";
+  const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
+  const automaticRetryExhausted = stepRun.retryCount >= TOOL_STEP_FAILURE_AUTO_RETRY_MAX
+    || isRecord(metadata.workflowRetryExhaustion);
+  return {
+    classification,
+    automaticRetry,
+    configuredRetryAllowed: !hardNonRetryable,
+    stepTypeSupported: classification.className !== "unsupported_step",
+    automaticRetryExhausted,
+    deferRecoveryCard: automaticRetry && !automaticRetryExhausted,
   };
 }

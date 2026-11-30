@@ -4,12 +4,9 @@ import type { MissionRow, MissionServiceDeps } from "../missions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";
 import {
-  classifyToolStepFailure,
+  decideToolStepRetryEligibility,
   getWorkflowStepToolNames,
-  isToolStepFailureAutoRetryable,
-  TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
 } from "./tool-step-failure.js";
-import { isRecord } from "./utils.js";
 import { buildToolStepRecoveryDescription } from "./tool-step-recovery-description.js";
 import { conflict } from "../../errors.js";
 import { toolRecoveryOwnsStepFailure } from "./tool-step-recovery-authority.js";
@@ -136,7 +133,8 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
     }
     const open = anchors.filter((anchor) => !["done", "cancelled"].includes(anchor.status));
     if (open.length > 1) return fail();
-    const classification = classifyToolStepFailure(input.step, stepRun), toolNames = getWorkflowStepToolNames(input.step);
+    const retryDecision = decideToolStepRetryEligibility(input.step, stepRun);
+    const classification = retryDecision.classification, toolNames = getWorkflowStepToolNames(input.step);
     let current: Awaited<ReturnType<typeof readOwnerHumanCurrent>> = null;
     if (pointer?.success && lifetime?.success) {
       if (!heartbeat?.issueId || !anchors.some((anchor) => anchor.id === pointer.data.anchorIssueId)
@@ -184,10 +182,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
       if (nonhuman.length > 1 || (!current && human.length > 0 && !closedLegacyHuman)) return fail();
       if (nonhuman.length === 1) return { issue: nonhuman[0]!.issue, created: false, classification, toolNames };
     }
-    const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
-    const autoRetryExhausted = stepRun.retryCount >= TOOL_STEP_FAILURE_AUTO_RETRY_MAX
-      || isRecord(metadata.workflowRetryExhaustion);
-    if (isToolStepFailureAutoRetryable(classification) && !autoRetryExhausted) {
+    if (retryDecision.deferRecoveryCard) {
       return { issue: null, created: false, classification, toolNames, deferredAutoRetry: true };
     }
 

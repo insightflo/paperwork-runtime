@@ -16,9 +16,9 @@ import {
 } from "./retry-policy.js";
 import { hasActiveWorkflowRetryRecoveryExecution } from "./retry-execution-state.js";
 import {
-  classifyToolStepFailure,
+  decideToolStepRetryEligibility,
+  getWorkflowStepToolNames,
   isIssueLessToolWorkflowStep,
-  isToolStepFailureAutoRetryable,
   TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
 } from "../missions/tool-step-failure.js";
 import { scheduleWorkflowStepRetry } from "./step-retry-scheduler.js";
@@ -47,8 +47,7 @@ function record(value: unknown): Record<string, unknown> {
 
 function supportedStepType(step: WorkflowStep): boolean {
   const stepType = typeof step.type === "string" ? step.type.trim().toLowerCase() : "";
-  const hasToolNames = Array.isArray(step.toolNames)
-    && step.toolNames.some((tool) => typeof tool === "string" && tool.trim().length > 0);
+  const hasToolNames = getWorkflowStepToolNames(step).length > 0;
   if (stepType === "if" || stepType === "complete") return false;
   // [descope D2] workflow-type S 는 retry 스케줄링에서 명시 제외다 — 자식 실패는 부모 스텝의
   //   종말 정산이고, 재실행은 새 최상위 run 의 몫이다(세대 교체/재개 재시도 없음).
@@ -137,10 +136,10 @@ export async function applyWorkflowStepRetryPass(input: {
 
     const hasRetry = readWorkflowRetryMetadata(metadata.workflowRetry) !== null;
     const configuredPolicy = normalizeWorkflowRetryPolicy(step);
-    const toolFailure = isIssueLessToolWorkflowStep(step, failedRun.issueId)
-      ? classifyToolStepFailure(step, failedRun)
+    const toolDecision = isIssueLessToolWorkflowStep(step, failedRun.issueId)
+      ? decideToolStepRetryEligibility(step, failedRun)
       : null;
-    const policy = toolFailure && isToolStepFailureAutoRetryable(toolFailure)
+    const policy = toolDecision?.automaticRetry
       ? {
         enabled: true,
         maxRetries: TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
@@ -148,7 +147,9 @@ export async function applyWorkflowStepRetryPass(input: {
         backoff: "fixed" as const,
         jitter: false,
       }
-      : configuredPolicy;
+      : toolDecision && !toolDecision.configuredRetryAllowed
+        ? { ...configuredPolicy, enabled: false }
+        : configuredPolicy;
     if (!policy.enabled) {
       if (hasRetry) {
         await clearRetryMetadata({
@@ -181,7 +182,7 @@ export async function applyWorkflowStepRetryPass(input: {
       stepRunStatus: failedRun.status,
       retryCount: failedRun.retryCount,
       isControlNode: controlNode,
-      stepTypeSupported: !controlNode && supportedStepType(step),
+      stepTypeSupported: !controlNode && (toolDecision ? toolDecision.stepTypeSupported : supportedStepType(step)),
       isQaStep: isQaLikeStep(step),
       qaRequestChanges: qaVerdict?.verdict === "request_changes" || structuralGateExcluded,
       recoveryActive,
