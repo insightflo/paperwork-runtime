@@ -2,6 +2,7 @@ import { shutdownProcessTree, type ProcessTreeShutdownResult } from "./process-t
 
 export const PI_PER_CALL_TIME_FUSE_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;
+export const DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS = 5_000;
 
 export interface PiPerCallClock {
   now(): number;
@@ -13,6 +14,7 @@ export interface PiPerCallTimeFuseConfig {
   defaultBudgetMs: number;
   profileBudgetMs: number | null;
   toolBudgetsMs: Record<string, number>;
+  shutdownHardBoundMs: number;
 }
 
 export type PiPerCallTimeFuseOptions = PiPerCallTimeFuseConfig & {
@@ -59,7 +61,8 @@ export function resolvePiPerCallTimeFuseConfig(config: Record<string, unknown>):
     const budgetMs = profiles[readString(rawProfile).trim()];
     if (toolName && budgetMs !== undefined) toolBudgetsMs[toolName] = budgetMs;
   }
-  return { defaultBudgetMs, profileBudgetMs, toolBudgetsMs };
+  const shutdownHardBoundMs = positiveMs(fuse.shutdownHardBoundMs) ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS;
+  return { defaultBudgetMs, profileBudgetMs, toolBudgetsMs, shutdownHardBoundMs };
 }
 
 export function buildPiPerCallTimeFuseMessage(toolName: string, budgetMs: number): string {
@@ -71,15 +74,26 @@ export function terminatePiProcessTree(input: {
   graceSec: number;
   rootStartedAtMs?: number | null;
   rootPgid?: number | null;
+  hardBoundMs?: number;
 }): Promise<ProcessTreeShutdownResult> {
   const graceMs = Math.max(0, input.graceSec) * 1_000;
   return shutdownProcessTree({
     pid: input.pid,
     graceMs,
-    hardBoundMs: graceMs + 1_000,
+    hardBoundMs: input.hardBoundMs ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS,
     rootStartedAtMs: input.rootStartedAtMs ?? null,
     rootPgid: input.rootPgid ?? null,
   });
+}
+
+export function buildPiPerCallTimeFuseErrorMeta(result: ProcessTreeShutdownResult): Record<string, unknown> {
+  return {
+    shutdown: {
+      complete: result.complete,
+      bounded: result.bounded,
+      survivors: result.survivors,
+    },
+  };
 }
 
 const systemPiPerCallClock: PiPerCallClock = {

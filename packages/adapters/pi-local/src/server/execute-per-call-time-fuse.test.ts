@@ -51,7 +51,7 @@ process.stdin.on("data", (chunk) => {
   const grandchild = spawn(process.execPath, [
     "-e",
     "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)",
-  ], { stdio: "ignore" });
+  ], { stdio: "ignore", detached: true });
   fs.writeFileSync(process.env.PI_TEST_GRANDCHILD_PID_PATH, String(grandchild.pid));
   process.stdout.write(JSON.stringify({
     type: "tool_execution_start",
@@ -91,7 +91,6 @@ function buildContext(input: {
       command: input.command,
       cwd: input.cwd,
       model: "test/model",
-      graceSec: 1,
       env: {
         HOME: input.home,
         PI_TEST_CAPTURE_PATH: input.capturePath,
@@ -129,15 +128,6 @@ function pidIsAlive(pid: number): boolean {
   }
 }
 
-async function waitForPidExit(pid: number, timeoutMs: number): Promise<void> {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
-    if (!pidIsAlive(pid)) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`process ${pid} was still alive after ${timeoutMs}ms`);
-}
-
 function killIfAlive(pid: number | null): void {
   if (pid === null || !pidIsAlive(pid)) return;
   try { process.kill(pid, "SIGKILL"); } catch {}
@@ -154,7 +144,7 @@ describe("pi_local per-call time fuse integration", () => {
     resetPiSkillsInjectCacheForTests();
   });
 
-  it("aborts a silent hung call once and shuts down the child process tree in a bounded time", async () => {
+  it("aborts a silent hung call once and synchronously shuts down a setsid process tree in a bounded time", async () => {
     const fixture = await prepareFixture("hung");
     let grandchildPid: number | null = null;
     const startedAt = performance.now();
@@ -176,8 +166,13 @@ describe("pi_local per-call time fuse integration", () => {
       expect(result.signal).toBe("SIGTERM");
       grandchildPid = Number(await fs.readFile(fixture.grandchildPidPath, "utf8"));
       expect(Number.isInteger(grandchildPid)).toBe(true);
-      await waitForPidExit(grandchildPid, 2_500);
-      expect(performance.now() - startedAt).toBeLessThan(3_500);
+      expect(result.errorMeta?.shutdown).toMatchObject({
+        complete: true,
+        bounded: true,
+        survivors: 0,
+      });
+      expect(pidIsAlive(grandchildPid)).toBe(false);
+      expect(performance.now() - startedAt).toBeLessThan(5_500);
     } finally {
       killIfAlive(grandchildPid);
       await fs.rm(fixture.root, { recursive: true, force: true });

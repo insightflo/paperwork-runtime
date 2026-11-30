@@ -16,6 +16,7 @@ describe("resolvePiPerCallTimeFuseConfig timer-safe values", () => {
       defaultBudgetMs: 1,
       profileBudgetMs: 1,
       toolBudgetsMs: { build: 1 },
+      shutdownHardBoundMs: 5_000,
     });
   });
 });

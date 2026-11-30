@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { listUnixProcesses, type ProcessTableEntry } from "./process-tree-table.js";
+import {
+  resolveVerifiedProcesses,
+  type OwnedProcessState,
+  type ProcessIdentity,
+} from "./process-tree-ownership.js";
 
-export interface ProcessTableEntry {
-  pid: number;
-  ppid: number;
-  pgid: number | null;
-  startTimeMs: number | null;
-}
+export type { ProcessTableEntry } from "./process-tree-table.js";
 
 export interface ProcessTreeShutdownInput {
   pid: number;
@@ -20,6 +21,9 @@ export interface ProcessTreeShutdownResult {
   errors: string[];
   terminatedPids: number[];
   elapsedMs: number;
+  complete: boolean;
+  bounded: boolean;
+  survivors: number;
 }
 
 export interface ProcessTreeShutdownDeps {
@@ -32,9 +36,8 @@ export interface ProcessTreeShutdownDeps {
 }
 
 const execFileAsync = promisify(execFile);
-const START_TIME_TOLERANCE_MS = 2_000;
-
-type ProcessIdentity = { startTimeMs: number | null; pgid: number | null };
+const DEFAULT_HARD_BOUND_MS = 5_000;
+const POLL_MS = 50;
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,45 +45,6 @@ function wait(ms: number): Promise<void> {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-function sameStart(observed: number | null, expected: number | null): boolean {
-  if (expected === null) return false;
-  return observed !== null && Math.abs(observed - expected) <= START_TIME_TOLERANCE_MS;
-}
-
-function sameIdentity(entry: ProcessTableEntry, identity: ProcessIdentity): boolean {
-  let hasProof = false;
-  if (identity.startTimeMs !== null) {
-    if (!sameStart(entry.startTimeMs, identity.startTimeMs)) return false;
-    hasProof = true;
-  }
-  if (identity.pgid !== null) {
-    if (entry.pgid !== identity.pgid) return false;
-    hasProof = true;
-  }
-  return hasProof;
-}
-
-async function listUnixProcesses(timeoutMs: number): Promise<ProcessTableEntry[]> {
-  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid=,pgid=,lstart="], {
-    encoding: "utf8",
-    timeout: Math.max(1, Math.min(250, timeoutMs)),
-    env: { ...process.env, LC_ALL: "C" },
-  });
-  const entries: ProcessTableEntry[] = [];
-  for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    const startTimeMs = Date.parse(match[4]);
-    entries.push({
-      pid: Number(match[1]),
-      ppid: Number(match[2]),
-      pgid: Number(match[3]),
-      startTimeMs: Number.isFinite(startTimeMs) ? startTimeMs : null,
-    });
-  }
-  return entries;
 }
 
 async function defaultTaskkill(pid: number): Promise<Error | null> {
@@ -92,7 +56,6 @@ async function defaultTaskkill(pid: number): Promise<Error | null> {
   }
 }
 
-
 function hardBoundTimeout(ms: number): Promise<never> {
   return new Promise((_, reject) => {
     const timer = setTimeout(() => reject(new Error("process table lookup exceeded the hard bound")), Math.max(1, ms));
@@ -100,68 +63,26 @@ function hardBoundTimeout(ms: number): Promise<never> {
   });
 }
 
-function depthOf(entry: ProcessTableEntry, byPid: Map<number, ProcessTableEntry>): number {
-  let depth = 0;
-  let current = entry;
-  const seen = new Set<number>([current.pid]);
-  while (depth < 10_000) {
-    const parent = byPid.get(current.ppid);
-    if (!parent || seen.has(parent.pid)) return depth;
-    seen.add(parent.pid);
-    current = parent;
-    depth += 1;
-  }
-  return depth;
+function reportingSlackMs(hardBoundMs: number): number {
+  return Math.min(250, Math.max(25, Math.ceil(hardBoundMs * 0.1)));
 }
 
-function resolveVerifiedProcesses(
-  rows: ProcessTableEntry[],
-  rootPid: number,
-  rootIdentity: ProcessIdentity,
-  verified: Map<number, ProcessIdentity>,
-): ProcessTableEntry[] {
-  const byPid = new Map(rows.map((row) => [row.pid, row]));
-
-  for (const [pid, identity] of [...verified.entries()]) {
-    const row = byPid.get(pid);
-    if (row && !sameIdentity(row, identity)) verified.delete(pid);
-  }
-
-  const root = byPid.get(rootPid);
-  if (root && sameIdentity(root, rootIdentity)) {
-    verified.set(rootPid, { startTimeMs: root.startTimeMs, pgid: root.pgid });
-  }
-
-  const rootRow = byPid.get(rootPid);
-  const ownedPgid = rootIdentity.pgid ?? (rootRow && sameIdentity(rootRow, rootIdentity) ? rootRow.pgid : null);
-  if (ownedPgid !== null) {
-    for (const row of rows) {
-      if (!verified.has(row.pid) && row.pgid === ownedPgid) {
-        verified.set(row.pid, { startTimeMs: row.startTimeMs, pgid: row.pgid });
-      }
-    }
-  }
-
-  for (let pass = 0; pass < rows.length; pass += 1) {
-    let changed = false;
-    for (const row of rows) {
-      if (verified.has(row.pid) || !verified.has(row.ppid)) continue;
-      verified.set(row.pid, { startTimeMs: row.startTimeMs, pgid: row.pgid });
-      changed = true;
-    }
-    if (!changed) break;
-  }
-
-  const selected = new Map<number, ProcessTableEntry>();
-  for (const [pid, identity] of verified.entries()) {
-    const row = byPid.get(pid);
-    if (row && sameIdentity(row, identity)) selected.set(pid, row);
-  }
-
-  return [...selected.values()].sort((left, right) => {
-    const depth = depthOf(right, byPid) - depthOf(left, byPid);
-    return depth !== 0 ? depth : right.pid - left.pid;
-  });
+function outcome(
+  errors: string[],
+  terminatedPids: number[],
+  elapsedMs: number,
+  hardBoundMs: number,
+  complete: boolean,
+  survivors: number,
+): ProcessTreeShutdownResult {
+  return {
+    errors,
+    terminatedPids,
+    elapsedMs,
+    complete,
+    bounded: elapsedMs <= hardBoundMs + reportingSlackMs(hardBoundMs),
+    survivors: complete ? 0 : survivors,
+  };
 }
 
 export async function shutdownProcessTree(
@@ -172,17 +93,30 @@ export async function shutdownProcessTree(
   const sleep = deps.sleep ?? wait;
   const signal = deps.signal ?? ((pid: number, sig: "SIGTERM" | "SIGKILL") => process.kill(pid, sig));
   const startedAt = now();
-  const hardBoundMs = Math.max(1, input.hardBoundMs ?? Math.max(750, input.graceMs + 750));
+  const hardBoundMs = Math.max(1, input.hardBoundMs ?? DEFAULT_HARD_BOUND_MS);
   const deadline = startedAt + hardBoundMs;
   const errors: string[] = [];
   const terminatedPids: number[] = [];
+  const elapsed = () => Math.max(0, now() - startedAt);
 
-  if (!Number.isInteger(input.pid) || input.pid <= 0) return { errors, terminatedPids, elapsedMs: 0 };
+  if (!Number.isInteger(input.pid) || input.pid <= 0) {
+    return outcome(errors, terminatedPids, 0, hardBoundMs, false, 0);
+  }
 
   if ((deps.platform ?? process.platform) === "win32") {
     const err = await (deps.taskkill ?? defaultTaskkill)(input.pid);
     if (err) errors.push(`taskkill pid ${input.pid} failed: ${errorMessage(err)}`);
-    return { errors, terminatedPids, elapsedMs: Math.max(0, now() - startedAt) };
+    const complete = err === null;
+    return outcome(errors, terminatedPids, elapsed(), hardBoundMs, complete, complete ? 0 : 1);
+  }
+
+  const rootIdentity: ProcessIdentity = {
+    startTimeMs: input.rootStartedAtMs ?? null,
+    pgid: input.rootPgid ?? null,
+  };
+  if (rootIdentity.startTimeMs === null && rootIdentity.pgid === null) {
+    errors.push(`ownership metadata unavailable for pid ${input.pid}; refusing process-tree signals`);
+    return outcome(errors, terminatedPids, elapsed(), hardBoundMs, false, 1);
   }
 
   const rawListProcesses = deps.listProcesses ?? (() => listUnixProcesses(deadline - now()));
@@ -191,63 +125,98 @@ export async function shutdownProcessTree(
     if (remainingMs <= 0) throw new Error("process table lookup exceeded the hard bound");
     return Promise.race([rawListProcesses(), hardBoundTimeout(remainingMs)]);
   };
-  const rootIdentity: ProcessIdentity = {
-    startTimeMs: input.rootStartedAtMs ?? null,
-    pgid: input.rootPgid ?? null,
-  };
-  if (rootIdentity.startTimeMs === null && rootIdentity.pgid === null) {
-    errors.push(`ownership metadata unavailable for pid ${input.pid}; refusing process-tree signals`);
-    return { errors, terminatedPids, elapsedMs: Math.max(0, now() - startedAt) };
-  }
-  const verified = new Map<number, ProcessIdentity>();
+
   let rows: ProcessTableEntry[];
   try {
     rows = await listProcesses();
   } catch (err) {
     errors.push(`process table lookup failed: ${errorMessage(err)}`);
-    return { errors, terminatedPids, elapsedMs: Math.max(0, now() - startedAt) };
+    return outcome(errors, terminatedPids, elapsed(), hardBoundMs, false, 1);
   }
 
-  const initialTargets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);
-  for (const target of initialTargets) {
+  const owned = new Map<number, OwnedProcessState>();
+  const burned = new Set<number>();
+  const killReserveMs = Math.min(1_000, Math.max(1, Math.floor(hardBoundMs * 0.2)));
+  const termDeadline = startedAt + Math.min(Math.max(0, input.graceMs), Math.max(0, hardBoundMs - killReserveMs));
+  let complete = false;
+  let scanFailed = false;
+  let survivors = 1;
+  let deadlineReported = false;
+  const reportDeadline = () => {
+    if (deadlineReported) return;
+    deadlineReported = true;
+    errors.push("hard bound exhausted before shutdown completion; refusing further process-tree signals");
+  };
+
+  for (;;) {
+    const targets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, owned, burned);
+    survivors = targets.length;
+    if (targets.length === 0) {
+      complete = true;
+      break;
+    }
     if (now() >= deadline) {
-      errors.push("hard bound exhausted before SIGTERM; refusing further process-tree signals");
+      reportDeadline();
+      break;
+    }
+
+    const killAllowed = now() >= termDeadline;
+    for (const target of targets) {
+      if (now() >= deadline) {
+        reportDeadline();
+        break;
+      }
+      const state = owned.get(target.pid);
+      if (!state) continue;
+      if (!state.termSignaled) {
+        state.termSignaled = true;
+        try {
+          signal(target.pid, "SIGTERM");
+          terminatedPids.push(target.pid);
+        } catch (err) {
+          errors.push(`SIGTERM pid ${target.pid} failed: ${errorMessage(err)}`);
+        }
+        continue;
+      }
+      if (killAllowed && !state.killSignaled) {
+        state.killSignaled = true;
+        try {
+          signal(target.pid, "SIGKILL");
+        } catch (err) {
+          errors.push(`SIGKILL pid ${target.pid} failed: ${errorMessage(err)}`);
+        }
+      }
+    }
+
+    const beforeSleep = now();
+    if (beforeSleep >= deadline) {
+      reportDeadline();
+      break;
+    }
+    await sleep(Math.max(1, Math.min(POLL_MS, deadline - beforeSleep)));
+    if (now() >= deadline) {
+      reportDeadline();
       break;
     }
     try {
-      signal(target.pid, "SIGTERM");
-      terminatedPids.push(target.pid);
+      rows = await listProcesses();
     } catch (err) {
-      errors.push(`SIGTERM pid ${target.pid} failed: ${errorMessage(err)}`);
+      scanFailed = true;
+      errors.push(`process table lookup failed during shutdown: ${errorMessage(err)}`);
+      break;
     }
   }
 
-  const waitMs = Math.min(Math.max(0, input.graceMs), Math.max(0, deadline - now()));
-  if (waitMs > 0) await sleep(waitMs);
-
-  if (now() < deadline) {
+  if (!complete && !scanFailed && now() < deadline) {
     try {
       rows = await listProcesses();
-      if (now() >= deadline) {
-        errors.push("hard bound exhausted before SIGKILL; refusing further process-tree signals");
-      } else {
-        const killTargets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);
-        for (const target of killTargets) {
-          if (now() >= deadline) {
-            errors.push("hard bound exhausted during SIGKILL; refusing further process-tree signals");
-            break;
-          }
-          try {
-            signal(target.pid, "SIGKILL");
-          } catch (err) {
-            errors.push(`SIGKILL pid ${target.pid} failed: ${errorMessage(err)}`);
-          }
-        }
-      }
+      const targets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, owned, burned);
+      survivors = targets.length;
+      complete = targets.length === 0;
     } catch (err) {
-      errors.push(`process table lookup failed before SIGKILL: ${errorMessage(err)}`);
+      errors.push(`process table lookup failed during final verification: ${errorMessage(err)}`);
     }
   }
 
-  return { errors, terminatedPids, elapsedMs: Math.max(0, now() - startedAt) };
+  return outcome(errors, terminatedPids, elapsed(), hardBoundMs, complete, survivors);
 }

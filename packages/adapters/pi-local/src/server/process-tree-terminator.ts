@@ -1,32 +1,56 @@
-import { runningProcesses } from "@paperclipai/adapter-utils/server-utils";
 import { terminatePiProcessTree } from "./per-call-time-fuse.js";
+import type { ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
 
 type OnLog = (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
 
+export type PiProcessTreeShutdown = ProcessTreeShutdownResult;
+
+function unexpectedFailure(message: string): ProcessTreeShutdownResult {
+  return {
+    errors: [message],
+    terminatedPids: [],
+    elapsedMs: 0,
+    complete: false,
+    bounded: false,
+    survivors: 1,
+  };
+}
+
 export function createPiProcessTreeTerminator(input: {
-  runId: string;
+  pid: () => number | null;
   graceSec: number;
+  shutdownHardBoundMs: number;
   onLog: OnLog;
   rootStartedAtMs: () => number | null;
-}): () => void {
-  let started = false;
-  return () => {
-    if (started) return;
-    started = true;
-    const child = runningProcesses.get(input.runId)?.child;
-    if (!child || typeof child.pid !== "number") return;
-    void terminatePiProcessTree({
-      pid: child.pid,
-      graceSec: input.graceSec,
-      rootStartedAtMs: input.rootStartedAtMs(),
-      rootPgid: process.platform === "win32" ? null : child.pid,
-    }).then((result) => {
-      for (const error of result.errors) {
-        void input.onLog("stderr", `[paperclip] process tree termination: ${error}\n`).catch(() => {});
+}): { start: () => void; settle: () => Promise<PiProcessTreeShutdown | null> } {
+  let promise: Promise<ProcessTreeShutdownResult> | null = null;
+  let logged = false;
+  return {
+    start: () => {
+      if (promise) return;
+      const pid = input.pid();
+      if (typeof pid !== "number" || pid <= 0) {
+        promise = Promise.resolve(unexpectedFailure("owned child pid unavailable; refusing process-tree signals"));
+        return;
       }
-    }).catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      void input.onLog("stderr", `[paperclip] process tree termination failed: ${message}\n`).catch(() => {});
-    });
+      promise = terminatePiProcessTree({
+        pid,
+        graceSec: input.graceSec,
+        rootStartedAtMs: input.rootStartedAtMs(),
+        rootPgid: process.platform === "win32" ? null : pid,
+        hardBoundMs: input.shutdownHardBoundMs,
+      }).catch((err) => unexpectedFailure(err instanceof Error ? err.message : String(err)));
+    },
+    settle: async () => {
+      if (!promise) return null;
+      const result = await promise;
+      if (!logged) {
+        logged = true;
+        for (const error of result.errors) {
+          await input.onLog("stderr", `[paperclip] process tree termination: ${error}\n`).catch(() => {});
+        }
+      }
+      return result;
+    },
   };
 }

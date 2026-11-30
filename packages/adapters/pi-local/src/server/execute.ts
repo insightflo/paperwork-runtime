@@ -26,8 +26,8 @@ import {
   runChildProcess,
   sanitizeInheritedPaperclipEnv,
 } from "@paperclipai/adapter-utils/server-utils";
-import { resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
-import { createPiProcessTreeTerminator } from "./process-tree-terminator.js";
+import { buildPiPerCallTimeFuseErrorMeta, PI_PER_CALL_TIME_FUSE_ERROR_CODE, resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
+import { createPiProcessTreeTerminator, type PiProcessTreeShutdown } from "./process-tree-terminator.js";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { buildPiUserPrompt } from "./prompt-sections.js";
 import { piFlavor } from "./pi-flavor.js";
@@ -379,10 +379,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     return JSON.stringify(promptCommand) + "\n";
   };
 
-  const turnLoopGuard = new PiTurnLoopGuard({
-    maxTurns,
-    timeFuse: resolvePiPerCallTimeFuseConfig(config),
-  });
+  const perCallTimeFuseConfig = resolvePiPerCallTimeFuseConfig(config);
+  const turnLoopGuard = new PiTurnLoopGuard({ maxTurns, timeFuse: perCallTimeFuseConfig });
   let attemptSequence = 0;
   const runAttempt = async (sessionFile: string) => {
     const promptId = randomUUID();
@@ -526,18 +524,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     // run's issue and inject them into the live child stdin as extra RPC
     // prompt commands. Polling is cleaned up when the attempt settles.
     let writeStdinChunk: ((chunk: string) => boolean) | null = null;
-    let childStartedAtMs: number | null = null;
+    let childPid: number | null = null, childStartedAtMs: number | null = null;
     const terminateAttemptProcessTree = createPiProcessTreeTerminator({
-      runId,
+      pid: () => childPid,
       graceSec,
+      shutdownHardBoundMs: perCallTimeFuseConfig.shutdownHardBoundMs,
       onLog,
       rootStartedAtMs: () => childStartedAtMs,
     });
+    let processTreeShutdown: PiProcessTreeShutdown | null = null;
     attemptSequence += 1;
     turnLoopGuard.beginAttempt(`${runId}:attempt-${attemptSequence}`, (abort) => {
       if (!turnLoopAbort) turnLoopAbort = abort;
       writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
-      terminateAttemptProcessTree();
+      terminateAttemptProcessTree.start();
     });
     const interruptPoller = startOperatorInterruptPolling({
       agentHome,
@@ -559,6 +559,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         graceSec,
         fatalOnLogError: true,
         onSpawn: async (meta) => {
+          childPid = meta.pid;
           childStartedAtMs = Date.parse(meta.startedAt);
           timing.spawnMs = hrElapsedMs(spawnStart);
           if (onSpawn) await onSpawn(meta);
@@ -576,6 +577,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       turnLoopGuard.endAttempt();
       releaseStdin();
       releaseStdin = () => {};
+      processTreeShutdown = await terminateAttemptProcessTree.settle();
     }
     timing.exitMs = hrElapsedMs(spawnStart);
     
@@ -588,9 +590,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const parsed = parsePiJsonl(proc.stdout);
     if (promptRejection) parsed.errors.push(promptRejection);
     const observedTurnLoopAbort = turnLoopAbort as PiTurnLoopGuardAbort | null;
-    if (observedTurnLoopAbort) {
-      parsed.errors.push(observedTurnLoopAbort.message);
-    }
+    if (observedTurnLoopAbort) parsed.errors.push(observedTurnLoopAbort.message);
     timing.parseMs = hrElapsedMs(parseStart);
     
     return {
@@ -598,6 +598,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       rawStderr: proc.stderr,
       parsed,
       turnLoopAbort,
+      processTreeShutdown,
     };
   };
 
@@ -607,6 +608,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       rawStderr: string;
       parsed: ReturnType<typeof parsePiJsonl>;
       turnLoopAbort: PiTurnLoopGuardAbort | null;
+      processTreeShutdown: PiProcessTreeShutdown | null;
     },
     resolvedSessionPath: string,
     clearSessionOnMissingSession = false,
@@ -640,13 +642,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       rawExitCode === 0 &&
       !attempt.proc.signal &&
       noAssistantOutput;
-    const noopErrorMessage =
-      "Pi exited 0 without any assistant output (possible stdin EOF regression)";
+    const noopErrorMessage = "Pi exited 0 without any assistant output (possible stdin EOF regression)";
     const forceFailure = Boolean(structuredErrorMessage) || noopExitSuccess;
-    const effectiveExitCode =
-      forceFailure && (rawExitCode === 0 || (rawExitCode == null && !attempt.proc.signal))
-        ? 1
-        : rawExitCode;
+    const effectiveExitCode = forceFailure && (rawExitCode === 0 || (rawExitCode == null && !attempt.proc.signal)) ? 1 : rawExitCode;
     const fallbackErrorMessage = stderrLine || `Pi exited with code ${effectiveExitCode ?? -1}`;
 
     return {
@@ -665,6 +663,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         : noopExitSuccess
           ? { errorCode: "pi_noop_stdin_eof" }
           : {}),
+      ...(attempt.turnLoopAbort?.errorCode === PI_PER_CALL_TIME_FUSE_ERROR_CODE && attempt.processTreeShutdown ? { errorMeta: buildPiPerCallTimeFuseErrorMeta(attempt.processTreeShutdown) } : {}),
       usage: {
         inputTokens: attempt.parsed.usage.inputTokens,
         outputTokens: attempt.parsed.usage.outputTokens,

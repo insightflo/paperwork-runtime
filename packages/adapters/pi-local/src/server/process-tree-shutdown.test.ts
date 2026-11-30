@@ -19,25 +19,34 @@ describe("shutdownProcessTree ownership safety", () => {
   it("re-resolves descendants before SIGKILL and never kills a recycled root PID", async () => {
     const clock = fakeClock();
     const signals: SignalCall[] = [];
-    let snapshot = 0;
-    const tableSnapshots: ProcessTableEntry[][] = [
-      [entry(100, 1, 5_000), entry(101, 100, 6_000)],
-      [entry(100, 1, 99_000), entry(101, 100, 6_000), entry(102, 101, 7_000)],
-    ];
+    const killed = new Set<number>();
+    let lookups = 0;
+    const rows = () => {
+      lookups += 1;
+      if (lookups === 1) return [entry(100, 1, 5_000), entry(101, 100, 6_000)];
+      return [
+        entry(100, 1, 99_000),
+        ...(killed.has(101) ? [] : [entry(101, 100, 6_000)]),
+        ...(killed.has(102) ? [] : [entry(102, 101, 7_000)]),
+      ];
+    };
     const result = await shutdownProcessTree(
       { pid: 100, graceMs: 40, hardBoundMs: 200, rootStartedAtMs: 5_000 },
       {
         platform: "linux",
         now: clock.now,
         sleep: clock.sleep,
-        listProcesses: async () => tableSnapshots[Math.min(snapshot++, tableSnapshots.length - 1)],
-        signal: (pid, signal) => { signals.push({ pid, signal }); },
+        listProcesses: async () => rows(),
+        signal: (pid, signal) => {
+          signals.push({ pid, signal });
+          if (signal === "SIGKILL") killed.add(pid);
+        },
       },
     );
 
     expect(result.errors).toEqual([]);
-    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([102, 101, 100].slice(1));
-    expect(signals.filter((call) => call.signal === "SIGKILL").map((call) => call.pid)).toEqual([102, 101]);
+    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([101, 100, 102]);
+    expect(signals.filter((call) => call.signal === "SIGKILL").map((call) => call.pid)).toEqual([101, 102]);
     expect(signals.some((call) => call.signal === "SIGKILL" && call.pid === 100)).toBe(false);
   });
 
@@ -134,18 +143,23 @@ describe("shutdownProcessTree ownership safety", () => {
   it("follows reparented descendants through the owned process group instead of parentage alone", async () => {
     const clock = fakeClock();
     const signals: SignalCall[] = [];
+    const terminated = new Set<number>();
+    const rows = () => [
+      ...(terminated.has(100) ? [] : [entry(100, 1, 5_000, 100)]),
+      ...(terminated.has(101) ? [] : [entry(101, 1, 6_000, 100)]),
+      entry(200, 1, 6_500, 200),
+    ];
     const result = await shutdownProcessTree(
       { pid: 100, graceMs: 20, hardBoundMs: 120, rootStartedAtMs: 5_000, rootPgid: 100 },
       {
         platform: "linux",
         now: clock.now,
         sleep: clock.sleep,
-        listProcesses: async () => [
-          entry(100, 1, 5_000, 100),
-          entry(101, 1, 6_000, 100),
-          entry(200, 1, 6_500, 200),
-        ],
-        signal: (pid, signal) => { signals.push({ pid, signal }); },
+        listProcesses: async () => rows(),
+        signal: (pid, signal) => {
+          signals.push({ pid, signal });
+          if (signal === "SIGTERM") terminated.add(pid);
+        },
       },
     );
 
