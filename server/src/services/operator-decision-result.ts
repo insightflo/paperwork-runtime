@@ -5,6 +5,8 @@ import type {
   OperatorDecisionDefinition,
   OperatorDecisionResult,
 } from "@paperclipai/shared/types/operator-decision";
+import { unprocessable } from "../errors.js";
+import { canonicalUuidText } from "./missions/mission-identity.js";
 
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -18,11 +20,36 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
+
+function canonicalLinkUuid(value: unknown, field: string): unknown {
+  if (value == null) return value;
+  const canonical = canonicalUuidText(value);
+  if (!canonical) throw unprocessable(`${field} must be a UUID`, { code: "operator_decision_uuid_invalid", field });
+  return canonical;
+}
+
+function canonicalizeCreateMissionLinks(input: CreateOperatorDecisionInput): CreateOperatorDecisionInput {
+  const source = { ...input.sourceContext } as Record<string, unknown>;
+  for (const field of ["missionId", "workflowRunId", "workflowStepRunId"]) {
+    if (field in source) source[field] = canonicalLinkUuid(source[field], `sourceContext.${field}`);
+  }
+  const snapshot = source.targetSnapshot;
+  if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)) {
+    const target = { ...(snapshot as Record<string, unknown>) };
+    for (const field of ["issueId", "workflowRunId", "stepRunId"]) {
+      if (field in target) target[field] = canonicalLinkUuid(target[field], `sourceContext.targetSnapshot.${field}`);
+    }
+    source.targetSnapshot = target;
+  }
+  return { ...input, issueId: canonicalLinkUuid(input.issueId, "issueId") as typeof input.issueId,
+    sourceContext: source as unknown as CreateOperatorDecisionInput["sourceContext"] };
+}
+
 export function validateAndHashOperatorDecisionCreate(input: unknown): {
   input: CreateOperatorDecisionInput;
   requestHash: string;
 } {
-  const validated = createOperatorDecisionSchema.parse(input) as CreateOperatorDecisionInput;
+  const validated = canonicalizeCreateMissionLinks(createOperatorDecisionSchema.parse(input) as CreateOperatorDecisionInput);
   const canonicalJson = JSON.stringify(canonicalize(validated));
   return {
     input: validated,

@@ -18,8 +18,8 @@ export function missionFenceIdentity(missionId: string) {
 }
 
 function uuidTextSql(expression: SQL) {
-  const trimmed = sql`trim(${expression})`;
-  return sql`(case when ${trimmed} ~* ${UUID_TEXT_PATTERN} then (${trimmed})::uuid end)`;
+  const compact = sql`regexp_replace(trim(${expression}), ${"-"}, ${""}, ${"g"})`;
+  return sql`(case when ${compact} ~* ${"^[0-9a-f]{32}$"} then (${compact})::uuid end)`;
 }
 
 function workflowRunLinkPredicate(companyId: string, missionId: string, expression: SQL) {

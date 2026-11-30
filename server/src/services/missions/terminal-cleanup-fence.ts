@@ -48,7 +48,8 @@ export interface MissionTerminalCleanupResult {
 /** Mission-scoped closeout fence shared by terminal settlement and mission work producers. */
 export async function lockMissionTerminalFence(executor: MissionTerminalCleanupDb, companyId: string, missionId: string) {
   const canonicalMissionId = missionFenceIdentity(missionId);
-  await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mission-terminal-fence:${companyId}:${canonicalMissionId}`}, 0))`);
+  const canonicalCompanyId = missionFenceIdentity(companyId);
+  await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mission-terminal-fence:${canonicalCompanyId}:${canonicalMissionId}`}, 0))`);
 }
 
 async function executeMissionTerminalCleanup(
