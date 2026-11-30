@@ -5,6 +5,7 @@ import {
   PI_PER_CALL_TIME_FUSE_ERROR_CODE,
   type PiPerCallTimeFuseOptions,
 } from "./per-call-time-fuse.js";
+import { isPiSafeObservationTool } from "./safe-observation-tools.js";
 
 export {
   DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS,
@@ -108,6 +109,8 @@ export class PiTurnLoopGuard {
   private readonly pendingToolCalls = new Map<string, { toolName: string; argsHash: string }>();
   private lastFailingToolSignature: string | null = null;
   private consecutiveIdenticalFailingToolCount = 0;
+  private lastObservationSignature: string | null = null;
+  private consecutiveIdenticalObservationCount = 0;
   private currentTurnToolSignatures: string[] = [];
   private currentTurnErrorToolNames: string[] = [];
   private lastErrorTurnFingerprint: string | null = null;
@@ -208,9 +211,24 @@ export class PiTurnLoopGuard {
     if (!isError) {
       this.lastFailingToolSignature = null;
       this.consecutiveIdenticalFailingToolCount = 0;
-      return null;
+      if (!isPiSafeObservationTool(toolName) || event.result === undefined) {
+        this.lastObservationSignature = null;
+        this.consecutiveIdenticalObservationCount = 0;
+        return null;
+      }
+      const observationSignature = [toolName.trim().toLowerCase(), argsHash, hashValue(event.result)].join("\n");
+      if (observationSignature === this.lastObservationSignature) {
+        this.consecutiveIdenticalObservationCount += 1;
+      } else {
+        this.lastObservationSignature = observationSignature;
+        this.consecutiveIdenticalObservationCount = 1;
+      }
+      if (this.consecutiveIdenticalObservationCount < this.repeatLimit) return null;
+      return this.abortNoProgressLoop(toolName);
     }
 
+    this.lastObservationSignature = null;
+    this.consecutiveIdenticalObservationCount = 0;
     this.currentTurnErrorToolNames.push(toolName);
     if (signature === this.lastFailingToolSignature) {
       this.consecutiveIdenticalFailingToolCount += 1;
