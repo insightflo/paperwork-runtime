@@ -10,6 +10,15 @@ import { checkMissionRevisionSteps } from "../missions/mission-revision-guard.js
 
 export const WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "inputContract";
 
+function freezeWorkflowRunInputContract(runInputs: unknown): unknown[] {
+  if (!Array.isArray(runInputs)) return [];
+  return runInputs.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    const { placeholder: _placeholder, ...frozen } = entry as Record<string, unknown>;
+    return frozen;
+  });
+}
+
 /**
  * [파일 목적] Task5a1 원자적 workflow run 생성. run INSERT 와 실행정의 스냅샷 캡처를
  *   하나의 트랜잭션으로 묶는다. 캡처 실패 시 두 row 모두 롤백된다 — snapshot 없는 새 run 은
@@ -46,7 +55,7 @@ export async function createWorkflowRunWithDefinition(
       scheduledSlotId: input.scheduledSlotId ?? null,
       metadata: {
         ...(input.metadata ?? {}),
-        [WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY]: Array.isArray(definition?.runInputs) ? definition.runInputs : [],
+        [WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY]: freezeWorkflowRunInputContract(definition?.runInputs),
         executionDefinitionVersion: EXECUTION_DEFINITION_CREATION_MARKER_VERSION,
       },
       createdAt: now,

@@ -128,7 +128,7 @@ describeEmbeddedPostgres("workflow execution definition boundaries", () => {
 
   it("B: marker run with deleted snapshot fails closed in both modes with zero writes/recovery", async () => {
     const run = await createRunFor({ metadata: { executionDefinitionVersion: 999, other: "kept" } });
-    expect(run.metadata).toEqual({ executionDefinitionVersion: 1, other: "kept" });
+    expect(run.metadata).toEqual({ executionDefinitionVersion: 1, inputContract: [], other: "kept" });
 
     const runRowBefore = await db.select().from(workflowRuns).where(eq(workflowRuns.id, run.id));
     const stepRowsBefore = await db.select().from(workflowStepRuns)

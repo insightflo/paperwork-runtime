@@ -21,7 +21,7 @@ export async function validReplacementStart(db: Pick<Db, "select">, run: typeof 
   if (!mission || await replacementBudgetBlocked(db as Db, run.companyId, mission.ownerAgentId)
     || await replacementExecutionInFlight(db, run.companyId, authority.workflowRunId, steps)) return false;
   const [source] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, authority.workflowRunId));
-  const { replacementAuthorityId: _, executionDefinitionVersion: __, replacementStart: ___, ...metadata } = run.metadata ?? {};
+  const { replacementAuthorityId: _, executionDefinitionVersion: __, replacementStart: ___, inputContract: ____, ...metadata } = run.metadata ?? {};
   return !!approval && approval.status === "approved" && approval.decidedByUserId === authority.replacementContract?.approver
     && hashStructuredValue(approval.payload) === hashStructuredValue(p) && p.targetRunId === run.id && p.companyId === run.companyId
     && p.missionId === run.missionId && p.workflowId === run.workflowId && hashStructuredValue(metadata) === p.inputHash
