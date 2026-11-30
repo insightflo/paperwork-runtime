@@ -243,7 +243,7 @@ describeDb("C08 actual owner human submission", () => {
 
   it("uses a verified tool-card run/step while preserving optional human targets and nonhuman tool restrictions", async () => {
     const w = await world(), workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
     await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
       missionId: w.missionId, status: "failed", triggeredBy: "test" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2 });
@@ -259,7 +259,7 @@ describeDb("C08 actual owner human submission", () => {
 
   it("preserves oversight scope/target prohibition and nonhuman return/schema/reassignment contracts", async () => {
     const w = await world(true), workflowId = randomUUID(), workflowRunId = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "oversight", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "oversight", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
     await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId, missionId: w.missionId, status: "failed", triggeredBy: "test" });
     await submit(w, { ...keyed("oversight"), sourceIssueRef: "not authority", evidence: await terminalEvidence(w, workflowRunId) });
     expect((await lifetimes(w))[0]!.scope.target).toEqual({ kind: "oversight" });
@@ -276,7 +276,7 @@ describeDb("C08 actual owner human submission", () => {
   // 문서화된 CAS 교체 루프(expectedCurrentLifetimeId 확보 → replaced) 자체가 막힌다.
   it("oversight current read survives a newer failed run and unblocks the CAS replacement loop", async () => {
     const w = await world(true), workflowId = randomUUID(), r1 = randomUUID(), r2 = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "oversight", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "oversight", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
     await db.insert(workflowRuns).values({ id: r1, workflowId, companyId: w.companyId, missionId: w.missionId,
       status: "failed", triggeredBy: "test", createdAt: new Date(Date.now() - 60_000) });
     const first = await submit(w, { ...keyed("oversight-r1"), evidence: await terminalEvidence(w, r1) });
@@ -308,7 +308,7 @@ describeDb("C08 actual owner human submission", () => {
   // source_issue 스코프는 run 참조가 곧 카드 사실이므로 run 이동 시 여전히 fail-closed(409) 여야 한다.
   it("source scope current read still fails closed when the source run reference moves", async () => {
     const w = await world(), workflowId = randomUUID(), r1 = randomUUID(), r2 = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "source", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "source", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
     await db.insert(workflowRuns).values({ id: r1, workflowId, companyId: w.companyId, missionId: w.missionId,
       status: "failed", triggeredBy: "test" });
     await db.update(issues).set({ originRunId: r1 }).where(eq(issues.id, w.sourceId));
@@ -328,7 +328,7 @@ describeDb("C08 actual owner human submission", () => {
   it("resolves a multi-hop renewed tool-step card on its terminal anchor after the step generation moved", async () => {
     const w = await world(), workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
     const a2 = randomUUID(), a3 = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
     await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
       missionId: w.missionId, status: "failed", triggeredBy: "test" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2 });
@@ -379,7 +379,7 @@ describeDb("C08 actual owner human submission", () => {
       agentId: w.agentId, issueId: oversightId, status: "cancelled",
       errorCode: "issue_status_blocked", settledAt: new Date() });
     await db.update(issues).set({ originId: oversightId }).where(eq(issues.id, w.issueId));
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
     await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
       missionId: w.missionId, status: "failed", triggeredBy: "test" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2 });

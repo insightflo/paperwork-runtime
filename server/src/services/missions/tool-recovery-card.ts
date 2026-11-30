@@ -182,7 +182,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
       if (nonhuman.length > 1 || (!current && human.length > 0 && !closedLegacyHuman)) return fail();
       if (nonhuman.length === 1) return { issue: nonhuman[0]!.issue, created: false, classification, toolNames };
     }
-    if (retryDecision.deferRecoveryCard) {
+    if (retryDecision.deferRecoveryCard && anchors.length === 0) {
       return { issue: null, created: false, classification, toolNames, deferredAutoRetry: true };
     }
 

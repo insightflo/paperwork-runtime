@@ -56,7 +56,9 @@ export function errorHandler(
   }
 
   if (err instanceof HttpError) {
-    if (err.status >= 500) {
+    const ownerHumanCard422 = err.status === 422 && req.method === "POST"
+      && /^(?:\/api)?\/issues\/[^/]+\/owner-recovery\/decision\/?$/i.test(req.path);
+    if (err.status >= 500 || ownerHumanCard422) {
       attachErrorContext(
         req,
         res,
