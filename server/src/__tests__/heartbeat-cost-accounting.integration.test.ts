@@ -259,9 +259,28 @@ describeEmbeddedPostgres("heartbeat cost accounting", () => {
       cachedInputTokens: 1,
       costPricingStatus: "unknown",
     });
-    expect(stored?.usageJson && "costUsd" in stored.usageJson).toBe(false);
+    expect(stored?.usageJson).toMatchObject({ costUsd: null });
     const events = await db.select().from(costEvents).where(eq(costEvents.heartbeatRunId, run.id));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ inputTokens: 8, outputTokens: 2, cachedInputTokens: 1, costCents: 0 });
   }, 20_000);
+
+  it("persists explicit zero and partial pricing without collapsing either to unknown", async () => {
+    for (const [costUsd, costPricingStatus] of [[0, "zero"], [0.01, "partial"]] as const) {
+      const fixture = await seedCostFixture(db);
+      adapterExecuteSpy.mockImplementationOnce(async () => ({
+        ...successfulAdapterResult(),
+        usage: { inputTokens: 5, outputTokens: 2, cachedInputTokens: 1 },
+        provider: "pi-test", model: "priced-model", billingType: "metered_api", costUsd, costPricingStatus,
+      }));
+      const heartbeat = heartbeatService(db);
+      const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
+        issueId: fixture.issueId, missionId: fixture.missionId, taskKey: `mission:${fixture.missionId}`,
+      }, "manual", { actorId: "test", actorType: "system" });
+      if (!run) throw new Error("expected run");
+      await waitForRunTerminal(heartbeat, run.id);
+      expect((await heartbeat.getRun(run.id))?.usageJson).toMatchObject({ costUsd, costPricingStatus });
+    }
+  }, 20_000);
+
 });

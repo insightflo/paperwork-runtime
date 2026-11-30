@@ -3494,7 +3494,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             provider: readNonEmptyString(result.provider) ?? "unknown",
             biller: resolveLedgerBiller(result),
             model: readNonEmptyString(result.model) ?? "unknown",
-            ...(result.costUsd != null ? { costUsd: result.costUsd } : {}), ...(result.costPricingStatus != null ? { costPricingStatus: result.costPricingStatus } : {}),
+            ...(result.costUsd !== undefined || result.costPricingStatus != null ? { costUsd: result.costUsd ?? null } : {}), ...(result.costPricingStatus != null ? { costPricingStatus: result.costPricingStatus } : {}),
             billingType: normalizeLedgerBillingType(result.billingType),
           } as Record<string, unknown>)
         : null;
