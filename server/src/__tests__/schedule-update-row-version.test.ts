@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, missions, schedules } from "@paperclipai/db";
+import { missions, schedules } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { scheduleStore } from "../services/scheduler/schedule-store.js";
-import { hasAdvisoryContention, seedCloseoutMission, waitForAdvisoryRows } from "./mission-superseded-plan-closeout.fixture.js";
+import {
+  isFenceBlockingPair, isFenceHeldBy, missionFenceKey, seedCloseoutMission, sessionDb, waitForFenceLock,
+} from "./mission-superseded-plan-closeout.fixture.js";
+
+const CONTROL_SESSION = "p020-schedule-fence-control";
+const ENABLE_SESSION = "p020-schedule-enable";
+const MOVE_SESSION = "p020-schedule-move";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -23,25 +29,30 @@ describeDb("schedule update row version", () => {
       companyId: seed.companyId, agentId: seed.ownerAgentId, cronExpression: "0 * * * *",
       timezone: "UTC", missionId: seed.missionId, enabled: false,
     });
-    const controlDb = createDb(tempDb!.connectionString);
-    const raceDb = createDb(tempDb!.connectionString);
-    const moverDb = createDb(tempDb!.connectionString);
-    const key = `mission-terminal-fence:${seed.companyId}:${seed.missionId}`;
+    const controlDb = sessionDb(tempDb!.connectionString, CONTROL_SESSION);
+    const raceDb = sessionDb(tempDb!.connectionString, ENABLE_SESSION);
+    const moverDb = sessionDb(tempDb!.connectionString, MOVE_SESSION);
+    const key = missionFenceKey(seed.companyId, seed.missionId);
+    const control = await controlDb.$client.reserve();
     try {
-      await controlDb.execute(sql`select pg_advisory_lock(hashtextextended(${key}, 0))`);
+      await control.unsafe(`select pg_advisory_lock(hashtextextended($1, 0))`, [key]);
+      await waitForFenceLock(seed.db, key, isFenceHeldBy(CONTROL_SESSION), "control session holds mission A fence");
       const enable = scheduleStore.updateSchedule(raceDb, schedule.id, { enabled: true })
         .then(() => "enabled", (error) => error);
-      await waitForAdvisoryRows(seed.db, hasAdvisoryContention, "enablement waits for mission A fence");
+      const contention = await waitForFenceLock(seed.db, key, isFenceBlockingPair(CONTROL_SESSION, ENABLE_SESSION),
+        "enablement waits for mission A fence");
+      expect(contention.filter((row) => !row.granted)[0]?.query).toContain("pg_advisory_xact_lock");
       const moved = await scheduleStore.updateSchedule(moverDb, schedule.id, { missionId: missionB });
       expect(moved?.missionId).toBe(missionB);
       expect(moved?.enabled).toBe(false);
-      await controlDb.execute(sql`select pg_advisory_unlock(hashtextextended(${key}, 0))`);
+      await control.unsafe(`select pg_advisory_unlock(hashtextextended($1, 0))`, [key]);
       expect(await enable).toMatchObject({ status: 409, details: { code: "schedule_update_conflict" } });
       const [row] = await seed.db.select().from(schedules).where(eq(schedules.id, schedule.id));
       expect(row.missionId).toBe(missionB);
       expect(row.enabled).toBe(false);
     } finally {
-      await controlDb.execute(sql`select pg_advisory_unlock(hashtextextended(${key}, 0))`).catch(() => undefined);
+      await control.unsafe(`select pg_advisory_unlock(hashtextextended($1, 0))`, [key]).catch(() => undefined);
+      control.release();
       await Promise.all([controlDb, raceDb, moverDb].map((db) => db.$client.end({ timeout: 5 })));
     }
   });

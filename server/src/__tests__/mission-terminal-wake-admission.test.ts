@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, createDb, missions } from "@paperclipai/db";
+import { agentWakeupRequests, missions } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";
 import {
-  agentWakeupValues, hasAdvisoryContention, holdsAdvisoryLock, installSleepTrigger, reconcile,
-  seedCloseoutMission, waitForAdvisoryRows,
+  agentWakeupValues, installSleepTrigger, isFenceBlockingPair, isFenceHeldBy, missionFenceKey, reconcile,
+  seedCloseoutMission, sessionDb, waitForFenceLock,
 } from "./mission-superseded-plan-closeout.fixture.js";
+
+const CLOSEOUT_SESSION = "p020-wake-closeout-settlement";
+const WRITER_SESSION = "p020-wake-writer";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -38,20 +41,23 @@ describeDb("mission terminal executable wake admission", () => {
   });
 
   it("blocks a delayed workflow-run-only admission behind closeout, then rejects it", async () => {
-    const seed = await seedCloseoutMission(tempDb!.connectionString);
-    const raceDb = createDb(tempDb!.connectionString);
-    const remove = await installSleepTrigger(seed.db, "issues", seed.candidateIssueId, 0.5);
+    const closeoutDb = sessionDb(tempDb!.connectionString, CLOSEOUT_SESSION);
+    const raceDb = sessionDb(tempDb!.connectionString, WRITER_SESSION);
+    const seed = await seedCloseoutMission(tempDb!.connectionString, false, closeoutDb);
+    const fenceKey = missionFenceKey(seed.companyId, seed.missionId);
+    const remove = await installSleepTrigger(closeoutDb, "issues", seed.candidateIssueId, 0.5);
     try {
       const closing = reconcile(seed);
-      await waitForAdvisoryRows(seed.db, holdsAdvisoryLock, "closeout holds the mission fence");
+      await waitForFenceLock(seed.db, fenceKey, isFenceHeldBy(CLOSEOUT_SESSION), "closeout holds the mission fence");
       const raceKey = `wake-race-${randomUUID()}`;
       const write = insertWorkflowWakeRequest(raceDb, wakeValues(seed, { idempotencyKey: raceKey }))
         .then(() => "inserted", (error) => error);
-      const contention = await waitForAdvisoryRows(seed.db, hasAdvisoryContention, "wake writer waits behind closeout");
-      expect(new Set(contention.map((row) => row.pid)).size).toBeGreaterThan(1);
+      const contention = await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair(CLOSEOUT_SESSION, WRITER_SESSION),
+        "wake writer waits behind closeout");
+      expect(contention.filter((row) => !row.granted)[0]?.query).toContain("pg_advisory_xact_lock");
       expect((await closing).status).toBe("completed");
       expect(await write).toMatchObject({ status: 409, message: "mission_terminal_wakeup_rejected" });
       expect(await seed.db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, raceKey))).toHaveLength(0);
-    } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); }
+    } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); await closeoutDb.$client.end({ timeout: 5 }); }
   });
 });

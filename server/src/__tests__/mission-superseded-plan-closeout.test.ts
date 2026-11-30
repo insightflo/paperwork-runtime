@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  activityLog, agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issueComments, issues,
+  activityLog, agentWakeupRequests, agents, companies, heartbeatRuns, issueComments, issues,
   missionPlanArtifacts, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions,
   operatorDecisions, schedules, workflowDefinitions, workflowRuns, workflowStepRuns,
 } from "@paperclipai/db";
@@ -12,9 +12,12 @@ import { settleMissionWithSupersededExecutorPlans } from "../services/missions/s
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import {
   OLD, OLDER, agentWakeupValues, definition, expectNoCloseout, expectOnlyAuditCommentAndMissionActive,
-  hasAdvisoryContention, holdsAdvisoryLock, installSleepTrigger, reconcile, seedCloseoutMission,
-  state, waitForAdvisoryRows, writeCard,
+  installSleepTrigger, isFenceBlockingPair, isFenceHeldBy, missionFenceKey, reconcile, seedCloseoutMission,
+  sessionDb, state, waitForFenceLock, fenceLockRows, writeCard,
 } from "./mission-superseded-plan-closeout.fixture.js";
+
+const CLOSEOUT_SESSION = "p020-closeout-settlement";
+const PRODUCER_SESSION = "p020-closeout-producer";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -192,14 +195,17 @@ describeDb("mission superseded executor-plan closeout", () => {
   });
 
   it("producer-first fence order keeps the competing card pending and blocks closeout", async () => {
-    const seed = await seedCloseoutMission(tempDb!.connectionString); const key = `producer-${randomUUID()}`; const raceDb = createDb(tempDb!.connectionString);
-    const remove = await installSleepTrigger(seed.db, "operator_decisions", key, 0.5);
+    const producerDb = sessionDb(tempDb!.connectionString, PRODUCER_SESSION);
+    const closeoutDb = sessionDb(tempDb!.connectionString, CLOSEOUT_SESSION);
+    const seed = await seedCloseoutMission(tempDb!.connectionString, false, closeoutDb);
+    const key = `producer-${randomUUID()}`; const fenceKey = missionFenceKey(seed.companyId, seed.missionId);
+    const remove = await installSleepTrigger(closeoutDb, "operator_decisions", key, 0.5);
     try {
-      const write = writeCard(raceDb, seed.companyId, seed.missionId, seed.ownerAgentId, key).then(() => "created", (error) => error);
-      await waitForAdvisoryRows(seed.db, holdsAdvisoryLock, "producer holds the mission fence");
+      const write = writeCard(producerDb, seed.companyId, seed.missionId, seed.ownerAgentId, key).then(() => "created", (error) => error);
+      await waitForFenceLock(seed.db, fenceKey, isFenceHeldBy(PRODUCER_SESSION), "producer holds the mission fence");
       const closing = reconcile(seed);
-      const contention = await waitForAdvisoryRows(seed.db, hasAdvisoryContention, "closeout waits behind producer");
-      expect(new Set(contention.map((row) => row.pid)).size).toBeGreaterThan(1);
+      const contention = await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair(PRODUCER_SESSION, CLOSEOUT_SESSION), "closeout waits behind producer");
+      expect(contention.filter((row) => !row.granted)[0]).toMatchObject({ waitEventType: "Lock", waitEvent: "advisory" });
       expect(await write).toBe("created");
       await closing;
       const rows = await seed.db.select().from(operatorDecisions).where(eq(operatorDecisions.requestKey, key));
@@ -207,17 +213,20 @@ describeDb("mission superseded executor-plan closeout", () => {
       const after = await state(seed); expect(after.mission.status).toBe("active");
       expect(after.issueRows.find((row) => row.id === seed.oversightIssueId)?.status).toBe("todo");
       expect(after.activity).toHaveLength(0);
-    } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); }
+    } finally { await remove(); await producerDb.$client.end({ timeout: 5 }); await closeoutDb.$client.end({ timeout: 5 }); }
   });
   it("settlement-first fence order closes and rejects the competing card", async () => {
-    const seed = await seedCloseoutMission(tempDb!.connectionString); const key = `settlement-${randomUUID()}`; const raceDb = createDb(tempDb!.connectionString);
-    const remove = await installSleepTrigger(seed.db, "issues", seed.candidateIssueId, 0.5);
+    const producerDb = sessionDb(tempDb!.connectionString, PRODUCER_SESSION);
+    const closeoutDb = sessionDb(tempDb!.connectionString, CLOSEOUT_SESSION);
+    const seed = await seedCloseoutMission(tempDb!.connectionString, false, closeoutDb);
+    const key = `settlement-${randomUUID()}`; const fenceKey = missionFenceKey(seed.companyId, seed.missionId);
+    const remove = await installSleepTrigger(closeoutDb, "issues", seed.candidateIssueId, 0.5);
     try {
       const closing = reconcile(seed);
-      await waitForAdvisoryRows(seed.db, holdsAdvisoryLock, "settlement holds the mission fence");
-      const write = writeCard(raceDb, seed.companyId, seed.missionId, seed.ownerAgentId, key).then(() => "created", (error) => error);
-      const contention = await waitForAdvisoryRows(seed.db, hasAdvisoryContention, "producer waits behind settlement");
-      expect(new Set(contention.map((row) => row.pid)).size).toBeGreaterThan(1);
+      await waitForFenceLock(seed.db, fenceKey, isFenceHeldBy(CLOSEOUT_SESSION), "settlement holds the mission fence");
+      const write = writeCard(producerDb, seed.companyId, seed.missionId, seed.ownerAgentId, key).then(() => "created", (error) => error);
+      const contention = await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair(CLOSEOUT_SESSION, PRODUCER_SESSION), "producer waits behind settlement");
+      expect(contention.filter((row) => !row.granted)[0]).toMatchObject({ waitEventType: "Lock", waitEvent: "advisory" });
       expect((await closing).status).toBe("completed");
       const outcome = await write;
       expect(outcome).toMatchObject({ status: 409, message: "mission_terminal_operator_decision_rejected" });
@@ -226,23 +235,34 @@ describeDb("mission superseded executor-plan closeout", () => {
       const after = await state(seed); expect(after.mission.status).toBe("completed");
       expect(after.issueRows.find((row) => row.id === seed.oversightIssueId)?.status).toBe("done");
       expect(after.activity).toHaveLength(1);
-    } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); }
+    } finally { await remove(); await producerDb.$client.end({ timeout: 5 }); await closeoutDb.$client.end({ timeout: 5 }); }
   });
   it("does not block another company's producer while the mission fence is held", async () => {
-    const seed = await seedCloseoutMission(tempDb!.connectionString); const raceDb = createDb(tempDb!.connectionString);
+    const OTHER_PRODUCER_SESSION = "p020-closeout-other-producer";
+    const otherProducerDb = sessionDb(tempDb!.connectionString, OTHER_PRODUCER_SESSION);
+    const closeoutDb = sessionDb(tempDb!.connectionString, CLOSEOUT_SESSION);
+    const seed = await seedCloseoutMission(tempDb!.connectionString, false, closeoutDb);
+    const fenceKey = missionFenceKey(seed.companyId, seed.missionId);
     const otherCompanyId = randomUUID(); const otherMissionId = randomUUID(); const otherAgentId = randomUUID();
-    await raceDb.insert(companies).values({ id: otherCompanyId, name: "Other", issuePrefix: `X${otherCompanyId.slice(0, 5)}` });
-    await raceDb.insert(agents).values({ id: otherAgentId, companyId: otherCompanyId, name: "Other agent" });
-    await raceDb.insert(missions).values({ id: otherMissionId, companyId: otherCompanyId, ownerAgentId: otherAgentId, title: "Other", status: "active" });
-    const remove = await installSleepTrigger(seed.db, "issues", seed.candidateIssueId, 1.1);
+    await otherProducerDb.insert(companies).values({ id: otherCompanyId, name: "Other", issuePrefix: `X${otherCompanyId.slice(0, 5)}` });
+    await otherProducerDb.insert(agents).values({ id: otherAgentId, companyId: otherCompanyId, name: "Other agent" });
+    await otherProducerDb.insert(missions).values({ id: otherMissionId, companyId: otherCompanyId, ownerAgentId: otherAgentId, title: "Other", status: "active" });
+    const otherFenceKey = missionFenceKey(otherCompanyId, otherMissionId);
+    const otherKey = `other-${randomUUID()}`;
+    const removePlan = await installSleepTrigger(closeoutDb, "issues", seed.candidateIssueId, 1.1);
+    const removeCard = await installSleepTrigger(closeoutDb, "operator_decisions", otherKey, 0.5);
     try {
       const closing = reconcile(seed);
-      await waitForAdvisoryRows(seed.db, holdsAdvisoryLock, "settlement holds the mission fence");
-      const write = writeCard(raceDb, otherCompanyId, otherMissionId, otherAgentId).then(() => "created", (error) => error);
-      const early = await Promise.race([write, new Promise((resolve) => setTimeout(() => resolve("timeout"), 700))]);
-      expect(early).toBe("created");
-      expect((await closing).status).toBe("completed");
+      await waitForFenceLock(seed.db, fenceKey, isFenceHeldBy(CLOSEOUT_SESSION), "settlement holds the mission fence");
+      const write = writeCard(otherProducerDb, otherCompanyId, otherMissionId, otherAgentId, otherKey).then(() => "created", (error) => error);
+      // The other company's producer holds its own fence while this mission's fence is still held.
+      await waitForFenceLock(seed.db, otherFenceKey, isFenceHeldBy(OTHER_PRODUCER_SESSION), "other company producer holds its own fence");
+      expect(otherFenceKey).not.toBe(fenceKey);
+      const missionRows = await fenceLockRows(seed.db, fenceKey);
+      expect(missionRows.filter((row) => row.granted).map((row) => row.applicationName)).toEqual([CLOSEOUT_SESSION]);
+      expect(missionRows.filter((row) => row.applicationName === OTHER_PRODUCER_SESSION)).toHaveLength(0);
       expect(await write).toBe("created");
-    } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); }
+      expect((await closing).status).toBe("completed");
+    } finally { await removeCard(); await removePlan(); await otherProducerDb.$client.end({ timeout: 5 }); await closeoutDb.$client.end({ timeout: 5 }); }
   });
 });

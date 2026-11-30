@@ -9,8 +9,11 @@ import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.j
 import { insertMissingEvidenceOperatorCard } from "../services/missions/missing-evidence-card.js";
 import { lockMissionTerminalFence } from "../services/missions/terminal-cleanup-fence.js";
 import {
-  hasAdvisoryContention, holdsAdvisoryLock, waitForAdvisoryRows,
+  isFenceBlockingPair, isFenceHeldBy, missionFenceKey, sessionDb, waitForFenceLock,
 } from "./mission-superseded-plan-closeout.fixture.js";
+
+const COMMIT_SESSION = "p020-missev-terminal-commit";
+const WRITER_SESSION = "p020-missev-writer";
 
 let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
 let db: ReturnType<typeof createDb>;
@@ -60,17 +63,18 @@ describe("mission terminal missing-evidence card fence", () => {
 
   it("blocks at the mission fence behind a terminal commit, then rejects", async () => {
     const f = await seedIssue();
-    const harnessDb = createDb(temp.connectionString);
-    const writerDb = createDb(temp.connectionString);
+    const harnessDb = sessionDb(temp.connectionString, COMMIT_SESSION);
+    const writerDb = sessionDb(temp.connectionString, WRITER_SESSION);
+    const fenceKey = missionFenceKey(f.companyId, f.missionId);
     try {
       const harness = await holdMissionTerminalCommit(harnessDb, f.companyId, f.missionId);
       await harness.isHeld;
-      await waitForAdvisoryRows(db, holdsAdvisoryLock, "terminal commit holds the mission fence");
+      await waitForFenceLock(db, fenceKey, isFenceHeldBy(COMMIT_SESSION), "terminal commit holds the mission fence");
       const write = insertMissingEvidenceOperatorCard(writerDb as never, f.entry)
         .then(() => "inserted", (error) => error);
-      const contention = await waitForAdvisoryRows(db, hasAdvisoryContention,
+      const contention = await waitForFenceLock(db, fenceKey, isFenceBlockingPair(COMMIT_SESSION, WRITER_SESSION),
         "missing-evidence writer waits for the mission fence");
-      expect(new Set(contention.map((row) => row.pid)).size).toBeGreaterThan(1);
+      expect(contention.filter((row) => !row.granted)[0]?.query).toContain("pg_advisory_xact_lock");
       harness.release();
       await harness.done;
       expect(await write).toMatchObject({ status: 409, message: "mission_terminal_operator_decision_rejected" });

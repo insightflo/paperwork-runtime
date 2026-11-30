@@ -7,6 +7,7 @@ import {
   operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns,
 } from "@paperclipai/db";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
+import { missionFenceIdentity } from "../services/missions/mission-identity.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 
 export const OLD = new Date("2026-01-01T00:00:00.000Z");
@@ -14,8 +15,14 @@ export const OLDER = new Date("2025-12-31T23:00:00.000Z");
 export type CloseoutDb = ReturnType<typeof createDb>;
 export type Seed = Awaited<ReturnType<typeof seedCloseoutMission>>;
 
-export async function seedCloseoutMission(connectionString: string, workflowCreated = false) {
-  const db = createDb(connectionString);
+/** `db` seeds and reconciles through a caller-chosen pool, so a race test can attribute the closeout
+ * backend by `application_name` (see sessionDb); `connectionString` only builds the default handle.
+ */
+export async function seedCloseoutMission(
+  connectionString: string,
+  workflowCreated = false,
+  db: CloseoutDb = createDb(connectionString),
+) {
   const companyId = randomUUID(); const missionId = randomUUID(); const ownerAgentId = randomUUID();
   const workflowId = randomUUID(); const runId = randomUUID(); const stepRunId = randomUUID();
   const candidateIssueId = randomUUID(); const replacementIssueId = randomUUID(); const oversightIssueId = randomUUID();
@@ -110,21 +117,75 @@ export async function installSleepTrigger(db: CloseoutDb, table: "issues" | "ope
   return async () => db.$client.unsafe(`drop trigger if exists ${fn} on ${table}; drop function if exists ${fn}()`);
 }
 
-export type AdvisoryLockRow = { pid: number; granted: boolean };
-export async function advisoryLockRows(db: CloseoutDb): Promise<AdvisoryLockRow[]> {
-  return db.$client.unsafe("select pid, granted from pg_locks where locktype = 'advisory'") as Promise<AdvisoryLockRow[]>;
+/** Mission fence key the product locks: `mission-terminal-fence:<company>:<mission>` (terminal-cleanup-fence.ts:49-53),
+ * with both UUID components canonicalized by the same helper the product uses (mission-identity.ts:21-23).
+ */
+export function missionFenceKey(companyId: string, missionId: string) {
+  return `mission-terminal-fence:${missionFenceIdentity(companyId)}:${missionFenceIdentity(missionId)}`;
 }
-export async function waitForAdvisoryRows(db: CloseoutDb, predicate: (rows: AdvisoryLockRow[]) => boolean, label: string) {
+
+/** A separate pool whose backends are identifiable in pg_stat_activity by `applicationName`. */
+export function sessionDb(connectionString: string, applicationName: string) {
+  const separator = connectionString.includes("?") ? "&" : "?";
+  return createDb(`${connectionString}${separator}application_name=${encodeURIComponent(applicationName)}`);
+}
+
+export type FenceLockRow = {
+  pid: number; granted: boolean; applicationName: string; state: string;
+  waitEventType: string | null; waitEvent: string | null; query: string;
+};
+
+/** Holder/waiter identity: a session's `application_name`, or one exact backend PID. */
+export type FenceSession = string | number;
+
+function matchesFenceSession(row: FenceLockRow, session: FenceSession) {
+  return typeof session === "number" ? row.pid === session : row.applicationName === session;
+}
+
+/** pg_locks x pg_stat_activity for one exact advisory key: the 64-bit key's two halves with objsubid = 1
+ * are evaluated by PostgreSQL itself, so the key text is hashed exactly as the product hashes it.
+ */
+export async function fenceLockRows(db: CloseoutDb, key: string): Promise<FenceLockRow[]> {
+  const rows = await db.$client.unsafe(`with target as (select hashtextextended($1, 0) as key)
+    select l.pid, l.granted, a.application_name, a.state, a.wait_event_type, a.wait_event, a.query
+    from pg_locks l join pg_stat_activity a on a.pid = l.pid, target t
+    where l.locktype = 'advisory' and l.objsubid = 1
+      and l.classid::text = ((t.key >> 32) & 4294967295)::text
+      and l.objid::text = (t.key & 4294967295)::text`, [key]) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    pid: Number(row.pid), granted: row.granted === true, applicationName: String(row.application_name),
+    state: String(row.state),
+    waitEventType: row.wait_event_type == null ? null : String(row.wait_event_type),
+    waitEvent: row.wait_event == null ? null : String(row.wait_event), query: String(row.query),
+  }));
+}
+
+export async function waitForFenceLock(
+  db: CloseoutDb, key: string, predicate: (rows: FenceLockRow[]) => boolean, label: string,
+): Promise<FenceLockRow[]> {
   const deadline = Date.now() + 5_000;
   for (;;) {
-    const rows = await advisoryLockRows(db);
+    const rows = await fenceLockRows(db, key);
     if (predicate(rows)) return rows;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for advisory lock state: ${label}; rows=${JSON.stringify(rows)}`);
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for advisory fence state: ${label}; key=${key}; rows=${JSON.stringify(rows)}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-export const holdsAdvisoryLock = (rows: AdvisoryLockRow[]) => rows.some((row) => row.granted);
-export const hasAdvisoryContention = (rows: AdvisoryLockRow[]) => {
-  const holders = new Set(rows.filter((row) => row.granted).map((row) => row.pid));
-  return rows.some((row) => !row.granted && !holders.has(row.pid)) && holders.size > 0;
+
+/** The exact advisory key held by `session`, identified by application name or backend PID. */
+export const isFenceHeldBy = (session: FenceSession) => (rows: FenceLockRow[]) => {
+  const holders = rows.filter((row) => row.granted);
+  return holders.length === 1 && matchesFenceSession(holders[0], session);
+};
+
+/** Exactly one holder and exactly one waiter, and the waiter is currently blocked on the advisory lock. */
+export const isFenceBlockingPair = (holder: FenceSession, waiter: FenceSession) => (rows: FenceLockRow[]) => {
+  const holders = rows.filter((row) => row.granted);
+  const waiters = rows.filter((row) => !row.granted);
+  return holders.length === 1 && matchesFenceSession(holders[0], holder)
+    && waiters.length === 1 && matchesFenceSession(waiters[0], waiter)
+    && waiters[0].waitEventType === "Lock" && waiters[0].waitEvent === "advisory"
+    && waiters[0].pid !== holders[0].pid;
 };
