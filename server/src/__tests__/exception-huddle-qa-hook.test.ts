@@ -153,15 +153,16 @@ describe("maybeConveneQaFailureHuddle", () => {
     });
   });
 
-  it("falls back without convening when one agent would occupy multiple huddle roles", async () => {
+  it.each([
+    ["all three roles", (id: string) => ({ ownerAgentId: id, producerAgentId: id, validatorAgentId: id })],
+    ["owner and producer", (id: string) => ({ ownerAgentId: id, producerAgentId: id })],
+    ["owner and validator", (id: string) => ({ ownerAgentId: id, validatorAgentId: id })],
+    ["producer and validator", (id: string) => ({ producerAgentId: id, validatorAgentId: id })],
+  ] as const)("falls back without convening when one agent occupies multiple huddle roles: %s", async (_name, overlap) => {
     const sameAgentId = randomUUID();
     const convene = forbiddenConvene();
 
-    const result = await maybeConveneQaFailureHuddle(hookInput({
-      ownerAgentId: sameAgentId,
-      producerAgentId: sameAgentId,
-      validatorAgentId: sameAgentId,
-    }), { db, convene });
+    const result = await maybeConveneQaFailureHuddle(hookInput(overlap(sameAgentId)), { db, convene });
 
     expect(convene).not.toHaveBeenCalled();
     expect(result).toMatchObject({

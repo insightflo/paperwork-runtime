@@ -61,7 +61,7 @@ type ParticipantCompleteInput = QaFailureHuddleInput & {
 function hasRequiredParticipants(input: QaFailureHuddleInput): input is ParticipantCompleteInput {
   const participants = [input.ownerAgentId, input.producerAgentId, input.validatorAgentId];
   return participants.every((agentId) => typeof agentId === "string" && agentId.trim().length > 0)
-    && new Set(participants).size > 1;
+    && new Set(participants).size === participants.length;
 }
 
 function toConveneInput(input: ParticipantCompleteInput): ConveneExceptionHuddleInput {
