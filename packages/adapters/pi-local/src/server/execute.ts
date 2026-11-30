@@ -685,6 +685,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         inputTokens: attempt.parsed.usage.inputTokens,
         outputTokens: attempt.parsed.usage.outputTokens,
         cachedInputTokens: attempt.parsed.usage.cachedInputTokens,
+        ...(attempt.parsed.usage.peakTurnContextTokens !== undefined
+          ? { peakTurnContextTokens: attempt.parsed.usage.peakTurnContextTokens }
+          : {}),
+        ...(attempt.parsed.usage.lastTurnContextTokens !== undefined
+          ? { lastTurnContextTokens: attempt.parsed.usage.lastTurnContextTokens }
+          : {}),
       },
       sessionId: resolvedSessionId,
       sessionParams: resolvedSessionParams,

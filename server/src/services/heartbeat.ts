@@ -92,7 +92,7 @@ import { resolveWorkflowStepKnowledgeContext } from "./heartbeat-workflow-knowle
 import { applyWorkflowAndAgentKbContext } from "./knowledge/kb-auto-compile.js";
 import { resolveMaintenanceGuidanceContext } from "./heartbeat-maintenance-guidance.js";
 import { classifyHeartbeatRunFailure, heartbeatRunFailureText, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
-import { normalizeUsageTotals, readRawUsageTotals, resolveSessionUsageDelta, usageAdapterReportsSessionCumulativeTotals, formatCount, type UsageTotals } from "./heartbeat-usage-totals.js";
+import { normalizeUsageTotals, readRawUsageTotals, resolveSessionUsageDelta, resolveSessionRotationTokenTrigger, usageAdapterReportsSessionCumulativeTotals, formatCount, type UsageTotals } from "./heartbeat-usage-totals.js";
 import { MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS, runText, buildMissionChildRunOutputComment, buildSuccessfulIssueRunAutoCompletedComment, buildNoProgressAutoBlockedComment, buildMissionWorkerNoProgressOversightComment, buildFailedIssueRunAutoBlockedComment, buildMissionWorkerFailureOversightComment, buildMissionOversightRunFailureComment, buildMissionOversightRunSucceededReleaseComment } from "./heartbeat-run-presentation.js";
 import { buildRequestChangesValidationGateComment, buildMissingWorkflowValidationVerdictGateComment, buildInsufficientEvidenceWorkflowVerdictGateComment, type RequestChangesVerdict } from "./heartbeat-validation-presentation.js";
 export { classifyHeartbeatRunFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
@@ -1033,6 +1033,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         .find((usage): usage is UsageTotals => usage !== null)
         ?? await getLatestRawUsageForSession(agent.companyId, agent.id, sessionId)
       : null;
+    const tokenRotationTrigger = resolveSessionRotationTokenTrigger(latestRawUsage, policy.maxRawInputTokens);
     const sessionAgeHours =
       latestRun && oldestRun
         ? Math.max(
@@ -1054,22 +1055,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     }
     if (!reason && policy.maxSessionRuns > 0 && runs.length > policy.maxSessionRuns) {
       reason = `session exceeded ${policy.maxSessionRuns} runs`;
-    } else if (
-      policy.maxRawInputTokens > 0 &&
-      latestRawUsage &&
-      latestRawUsage.inputTokens >= policy.maxRawInputTokens
-    ) {
-      reason =
-        `session raw input reached ${formatCount(latestRawUsage.inputTokens)} tokens ` +
-        `(threshold ${formatCount(policy.maxRawInputTokens)})`;
-    } else if (
-      policy.maxRawInputTokens > 0 &&
-      latestRawUsage &&
-      latestRawUsage.cachedInputTokens >= policy.maxRawInputTokens
-    ) {
-      reason =
-        `session cached input reached ${formatCount(latestRawUsage.cachedInputTokens)} tokens ` +
-        `(threshold ${formatCount(policy.maxRawInputTokens)})`;
+    } else if (tokenRotationTrigger) {
+      reason = tokenRotationTrigger.source === "turn_context"
+        ? `session turn context reached ${formatCount(tokenRotationTrigger.tokens)} tokens ` +
+          `(threshold ${formatCount(policy.maxRawInputTokens)})`
+        : tokenRotationTrigger.source === "raw_input"
+          ? `session raw input reached ${formatCount(tokenRotationTrigger.tokens)} tokens ` +
+            `(threshold ${formatCount(policy.maxRawInputTokens)})`
+          : `session cached input reached ${formatCount(tokenRotationTrigger.tokens)} tokens ` +
+            `(threshold ${formatCount(policy.maxRawInputTokens)})`;
     } else if (policy.maxSessionAgeHours > 0 && sessionAgeHours >= policy.maxSessionAgeHours) {
       reason = `session age reached ${Math.floor(sessionAgeHours)} hours`;
     }
