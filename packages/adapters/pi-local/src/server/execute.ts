@@ -685,8 +685,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const parseStart = process.hrtime.bigint();
     const parsed = parsePiJsonl(proc.stdout);
     if (promptRejection) parsed.errors.push(promptRejection);
-    if (turnLoopAbort) {
-      parsed.errors.push(turnLoopAbort.message);
+    const observedTurnLoopAbort = turnLoopAbort as PiTurnLoopGuardAbort | null;
+    if (observedTurnLoopAbort) {
+      parsed.errors.push(observedTurnLoopAbort.message);
     }
     timing.parseMs = hrElapsedMs(parseStart);
     
@@ -757,8 +758,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           : (effectiveExitCode ?? 0) === 0 && !attempt.proc.signal
             ? null
             : fallbackErrorMessage,
-      ...(turnLoopAbort
-        ? { errorCode: turnLoopAbort.errorCode }
+      ...(attempt.turnLoopAbort
+        ? { errorCode: attempt.turnLoopAbort.errorCode }
         : noopExitSuccess
           ? { errorCode: "pi_noop_stdin_eof" }
           : {}),
