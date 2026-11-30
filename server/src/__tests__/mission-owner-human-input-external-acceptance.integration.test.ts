@@ -11,7 +11,8 @@ import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+  operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns,
+  workflowTerminalDecisions } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionRoutes } from "../routes/operator-decisions.js";
@@ -43,6 +44,17 @@ it("waits for a formal decision after a real loopback failure and resumes one lo
   // The original owner heartbeat is a fixture; the later continuation executes a real local process.
   await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
   await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
+  // [P0-14 admission hardening] oversight-targeted human asks have no legacy prose escape —
+  //   structured schemaVersion-1 evidence must cite an unconsumed terminal diagnosis for the
+  //   mission's latest failed run. Seed that recovery authority and reference it below.
+  const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Acceptance flow" }).returning();
+  const workflowRunId = randomUUID();
+  await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId, missionId,
+    triggeredBy: "test", status: "failed" });
+  const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId,
+    decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+    discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+  const terminalDecisionId = terminal!.id;
   function app(actor: "owner" | "board") {
     const server = express(); server.use(express.json());
     server.use((req, _res, next) => {
@@ -62,8 +74,13 @@ it("waits for a formal decision after a real loopback failure and resumes one lo
     await Promise.all([once(ownerServer, "listening"), once(upstream, "listening")]);
     const upstreamAddress = upstream.address(), ownerAddress = ownerServer.address();
     if (!upstreamAddress || typeof upstreamAddress === "string" || !ownerAddress || typeof ownerAddress === "string") throw new Error("loopback listener unavailable");
+    // 구조화 증거 — prose/URL 은 표시용일 뿐 admission 권위가 아니다(P0-14). 미션의 최신 실패 run 에
+    //   대한 미소비 terminal 진단 참조로 mission_recovery_record 를 입증한다.
     const body = { decision: "request_input", reason: "Local dependency returned HTTP 503",
-      nextAction: "Continue after a formal decision", evidence: "http://127.0.0.1/dependency" };
+      nextAction: "Continue after a formal decision",
+      evidence: JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+        attemptCount: 0, lastFailureCause: "terminal diagnosis records exhausted bounded recovery",
+        evidenceRef: { kind: "terminal_decision", id: terminalDecisionId } }) };
     const worker = `const failed = await fetch(${JSON.stringify(`http://127.0.0.1:${upstreamAddress.port}/`)});
 if (failed.status !== 503) throw Error('expected 503');
 const submitted = await fetch(${JSON.stringify(`http://127.0.0.1:${ownerAddress.port}/api/issues/${issueId}/owner-recovery/decision`)},
