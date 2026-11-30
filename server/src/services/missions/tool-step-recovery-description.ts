@@ -24,6 +24,11 @@ export function buildToolStepRecoveryDescription(input: {
     `Step: ${input.stepId} (${safe(input.displayStepName)})`,
     `Tool names: ${toolNamesLabel}`,
     `Local signal hint: ${input.classification.className}`,
+    `Diagnosed cause: ${safe(input.classification.rationale)}`,
+    `Required action: ${safe(input.classification.requiredAction)}`,
+    ...(input.classification.missingToolName || input.classification.missingAgentName
+      ? [`Missing tool grant: tool=${safe(input.classification.missingToolName ?? "(not identified)")}, agent=${safe(input.classification.missingAgentName ?? "(not identified)")}`]
+      : []),
     prose("Classification is a text-based guess only, not a retry recommendation or execution authority.",
       "분류는 텍스트 추측(text-based guess)일 뿐이며 재시도 권고나 실행 권한이 아닙니다."),
     "",

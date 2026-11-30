@@ -15,6 +15,12 @@ import {
   type WorkflowRetryPolicy,
 } from "./retry-policy.js";
 import { hasActiveWorkflowRetryRecoveryExecution } from "./retry-execution-state.js";
+import {
+  classifyToolStepFailure,
+  isIssueLessToolWorkflowStep,
+  isToolStepFailureAutoRetryable,
+  TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
+} from "../missions/tool-step-failure.js";
 import { scheduleWorkflowStepRetry } from "./step-retry-scheduler.js";
 import {
   classifyRetryBatchWithNodeFallback,
@@ -130,7 +136,19 @@ export async function applyWorkflowStepRetryPass(input: {
     }
 
     const hasRetry = readWorkflowRetryMetadata(metadata.workflowRetry) !== null;
-    const policy = normalizeWorkflowRetryPolicy(step);
+    const configuredPolicy = normalizeWorkflowRetryPolicy(step);
+    const toolFailure = isIssueLessToolWorkflowStep(step, failedRun.issueId)
+      ? classifyToolStepFailure(step, failedRun)
+      : null;
+    const policy = toolFailure && isToolStepFailureAutoRetryable(toolFailure)
+      ? {
+        enabled: true,
+        maxRetries: TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
+        delaySeconds: 0,
+        backoff: "fixed" as const,
+        jitter: false,
+      }
+      : configuredPolicy;
     if (!policy.enabled) {
       if (hasRetry) {
         await clearRetryMetadata({

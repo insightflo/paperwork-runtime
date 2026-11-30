@@ -3,7 +3,13 @@ import { heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions
 import type { MissionRow, MissionServiceDeps } from "../missions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";
-import { classifyToolStepFailure, getWorkflowStepToolNames } from "./tool-step-failure.js";
+import {
+  classifyToolStepFailure,
+  getWorkflowStepToolNames,
+  isToolStepFailureAutoRetryable,
+  TOOL_STEP_FAILURE_AUTO_RETRY_MAX,
+} from "./tool-step-failure.js";
+import { isRecord } from "./utils.js";
 import { buildToolStepRecoveryDescription } from "./tool-step-recovery-description.js";
 import { conflict } from "../../errors.js";
 import { toolRecoveryOwnsStepFailure } from "./tool-step-recovery-authority.js";
@@ -178,6 +184,13 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
       if (nonhuman.length > 1 || (!current && human.length > 0 && !closedLegacyHuman)) return fail();
       if (nonhuman.length === 1) return { issue: nonhuman[0]!.issue, created: false, classification, toolNames };
     }
+    const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
+    const autoRetryExhausted = stepRun.retryCount >= TOOL_STEP_FAILURE_AUTO_RETRY_MAX
+      || isRecord(metadata.workflowRetryExhaustion);
+    if (isToolStepFailureAutoRetryable(classification) && !autoRetryExhausted) {
+      return { issue: null, created: false, classification, toolNames, deferredAutoRetry: true };
+    }
+
     // Runaway cap: fail closed without minting once a step run already has this many
     // recovery anchors. Open and matching decided anchors are still reused above.
     if (anchors.length >= MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN) {
