@@ -275,6 +275,7 @@ export async function completeWorkflowIssue(input: {
   readonly issue: WorkflowApiIssue;
   readonly actor: WorkflowApiActor;
   readonly data: WorkflowIssueComplete;
+  readonly deferWorkflowSync?: boolean;
 }) {
   // [T6 quality gate] Quality 소유 author/verifier 단계는 전용 구조 근거(저장 후보/판정 영수증) 없이는
   //   generic 완료로 끝낼 수 없다. Quality 소유가 아닌 이슈는 그대로 통과한다.
@@ -295,13 +296,16 @@ export async function completeWorkflowIssue(input: {
   //   re-stamping completedAt/updatedAt. A duplicate completion (queued-wakeup
   //   revival → second workflow/complete) used to move completedAt forward and
   //   permanently invalidate downstream structural-gate producer tokens. The
-  //   run-state sync still runs so a crash between the first update and its sync
-  //   heals; it cannot restamp because the issue row is untouched. Rework
-  //   reopen-then-complete passes status !== done and keeps the normal path.
+  //   owning completion route performs one post-finalization run-state sync so a
+  //   crash between the first update and that sync heals; it cannot restamp
+  //   because the issue row is untouched. Rework reopen-then-complete passes
+  //   status !== done and keeps the normal path.
   if (input.issue.status === "done") {
     const [current] = await input.db.select().from(issues).where(eq(issues.id, input.issue.id)).limit(1);
     if (!current) throw notFound("Issue not found");
-    await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
+    if (!input.deferWorkflowSync) {
+      await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
+    }
     return current;
   }
   const updated = await svc.update(input.issue.id, {
@@ -309,6 +313,8 @@ export async function completeWorkflowIssue(input: {
     workflowSyncSource: "workflow_agent_api",
   });
   if (!updated) throw notFound("Issue not found");
-  await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
+  if (!input.deferWorkflowSync) {
+    await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
+  }
   return updated;
 }

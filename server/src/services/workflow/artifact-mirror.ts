@@ -98,6 +98,18 @@ export async function mirrorRegisteredWorkflowArtifactToCompanyStorage(
   return uploadLocalArtifactToCompanyStorage(config, input, deps);
 }
 
+async function readLocalArtifactFile(artifactPath: string) {
+  try {
+    return await readFile(artifactPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw unprocessable("Workflow artifact path must point to an existing local file");
+    }
+    throw error;
+  }
+}
+
 async function uploadLocalArtifactToCompanyStorage(
   config: Extract<CompanyWorkProductStorageConfig, { provider: "s3" }>,
   input: {
@@ -111,7 +123,7 @@ async function uploadLocalArtifactToCompanyStorage(
   const [accessKeyId, secretAccessKey, body] = await Promise.all([
     deps.resolveSecretValue(input.companyId, config.accessKeySecretId, "latest"),
     deps.resolveSecretValue(input.companyId, config.secretAccessKeySecretId, "latest"),
-    readFile(input.artifactPath),
+    readLocalArtifactFile(input.artifactPath),
   ]);
   const createS3Client = deps.createS3Client ?? defaultS3Client;
   const client = await createS3Client({

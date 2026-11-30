@@ -82,9 +82,16 @@ function readErrorMessage(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 240);
 }
 
+function cursorAgeMs(position: TerminalContinuationCursorPosition | null, nowMs: number): number | null {
+  if (!position) return null;
+  const parsed = Date.parse(position.createdAt.replace(" ", "T"));
+  return Number.isNaN(parsed) ? null : Math.max(0, nowMs - parsed);
+}
+
 /** Scan durable terminal-release continuations while rate-limiting repeated identical hold warnings. */
 export async function scanTerminalReleaseContinuations(deps: TerminalContinuationScanDeps): Promise<void> {
-  evictStaleTerminalContinuationWarningStates(warningStates, Date.now());
+  const sweepStartedAtMs = Date.now();
+  evictStaleTerminalContinuationWarningStates(warningStates, sweepStartedAtMs);
   const storedCursor = deps.getTerminalContinuationScanCursor();
   const initialScan = storedCursor === null;
   let highWater = storedCursor?.highWater ?? null;
@@ -133,15 +140,19 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
     }
   };
 
+  let highWaterScanExhausted = false;
   if (!initialScan && highWater) {
     const newRows = await scanRows(highWater, "asc", 50);
+    highWaterScanExhausted = newRows.length === 50;
     if (newRows.length > 0) highWater = positionOf(newRows[newRows.length - 1]!);
     appendRows(newRows);
   }
 
   const remainingScanSlots = 50 - continuationRows.length;
+  let backlogScanExhausted = false;
   if (remainingScanSlots > 0) {
     const backlogRows = await scanRows(backlogCursor, "desc", remainingScanSlots);
+    backlogScanExhausted = backlogRows.length === remainingScanSlots;
     if (backlogRows.length === 0 && backlogCursor !== null) {
       backlogCursor = null;
     }
@@ -160,6 +171,7 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
 
   const executions: Promise<void>[] = [];
   const sweepWarnings: TerminalContinuationSweepWarning[] = [];
+  const distinctEventIdsByReason = new Map<string, Set<string>>();
   let suppressedWarningCount = 0;
   let completedCount = 0;
   let inflightCount = 0;
@@ -169,6 +181,9 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
     kind: TerminalContinuationSweepWarning["kind"],
     error?: unknown,
   ) => {
+    const eventIds = distinctEventIdsByReason.get(reason) ?? new Set<string>();
+    eventIds.add(eventId);
+    distinctEventIdsByReason.set(reason, eventIds);
     const notice = noteHeld(eventId, reason);
     if (notice.shouldWarn) {
       sweepWarnings.push({
@@ -231,6 +246,15 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
       inflightCount,
       suppressedWarningCount,
       reasonCounts,
+      distinctEventCountsByReason: Object.fromEntries(
+        Array.from(distinctEventIdsByReason, ([reason, eventIds]) => [reason, eventIds.size]),
+      ),
+      cursorLag: {
+        highWaterAgeMs: cursorAgeMs(highWater, sweepStartedAtMs),
+        backlogCursorAgeMs: cursorAgeMs(backlogCursor, sweepStartedAtMs),
+        highWaterScanExhausted,
+        backlogScanExhausted,
+      },
       totalHolds,
       sampleContinuationEventIds: sweepWarnings.slice(0, 5).map(warning => warning.eventId),
       firstErrorMessage: sweepWarnings.find(warning => warning.errorMessage)?.errorMessage ?? null,

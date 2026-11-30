@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { registerExactArtifact } from "./exact-artifact-registration.js";
 import type { ExactProducer } from "./exact-artifact-validation.js";
@@ -37,10 +38,13 @@ export async function registerWorkflowArtifactWithStorage(input: {
   if (!path.isAbsolute(artifactPath)) {
     throw unprocessable("Workflow artifact path must be an absolute local path");
   }
-
   const storage = await createCompanyWorkProductStorageService(input.db).get(input.issue.companyId);
   if (storage.provider === "local_disk") return registerWorkflowArtifact(input);
 
+  const artifactStat = await stat(artifactPath).catch(() => null);
+  if (!artifactStat?.isFile()) {
+    throw unprocessable("Workflow artifact path must point to an existing local file");
+  }
   await assertWorkflowArtifactPath({
     db: input.db,
     issue: input.issue,
