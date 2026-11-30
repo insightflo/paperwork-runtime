@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, issues, operatorDecisions } from "@paperclipai/db";
+import { activityLog, agents, issues, missions, operatorDecisions, workflowRuns } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, forbidden, unprocessable } from "../errors.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -11,6 +11,7 @@ import type { operatorDecisionReadService } from "./operator-decisions-read.js";
 import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanRequestCard } from "./missions/owner-human-request-card.js";
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
 import { withdrawPendingMissionHumanCard } from "./missions/mission-owner-human-input-card.js";
+import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -81,8 +82,28 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     let committed: { id: string; replayed: boolean };
     try {
       committed = await db.transaction(async (tx) => {
+        const fenceMissionIds = new Set<string>();
+        if (validated.input.sourceContext.missionId) fenceMissionIds.add(validated.input.sourceContext.missionId);
+        if (validated.input.issueId) {
+          const linked = await tx.select({ missionId: issues.missionId }).from(issues)
+            .where(and(eq(issues.companyId, companyId), eq(issues.id, validated.input.issueId))).limit(1);
+          if (linked[0]?.missionId) fenceMissionIds.add(linked[0].missionId);
+        }
+        const linkedRunId = validated.input.sourceContext.workflowRunId ?? targetSnapshot?.workflowRunId ?? null;
+        if (linkedRunId) {
+          const linkedRun = await tx.select({ missionId: workflowRuns.missionId }).from(workflowRuns)
+            .where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.id, linkedRunId))).limit(1);
+          if (linkedRun[0]?.missionId) fenceMissionIds.add(linkedRun[0].missionId);
+        }
+        const orderedFenceMissionIds = [...fenceMissionIds].sort();
+        for (const missionId of orderedFenceMissionIds) await lockMissionTerminalFence(tx, companyId, missionId);
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
+        for (const missionId of orderedFenceMissionIds) {
+          const mission = await tx.select({ status: missions.status }).from(missions)
+            .where(and(eq(missions.companyId, companyId), eq(missions.id, missionId))).limit(1);
+          if (mission[0] && ["completed", "cancelled"].includes(mission[0].status)) throw conflict("mission_terminal_operator_decision_rejected");
+        }
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
         // [C1 2026-11-08] 현재 수명(moi2)의 새 카드를 발행하기 전에 미션에 남은 다른 pending
         // 사람 카드(교체된 이전 수명의 카드·SELECT→INSERT 레이스 잔존)를 같은 트랜잭션에서
