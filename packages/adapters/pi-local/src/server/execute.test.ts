@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
 import { withChildProcessStartBoundary, type ChildProcessStartScope } from "@paperclipai/adapter-utils/server-utils";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execute } from "./execute.js";
 import { resetPiModelsCacheForTests } from "./models.js";
 import { resetPiSkillsInjectCacheForTests } from "./execute.js";
@@ -489,6 +489,9 @@ describe("pi_local 429-1302 rate-limit backoff", () => {
 
   beforeEach(() => {
     resetPiRateLimitGateForTests();
+    const nowMs = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(nowMs);
+    vi.spyOn(Math, "random").mockReturnValue(0);
     savedRateLimitEnv = {};
     for (const key of RATE_LIMIT_ENV_KEYS) {
       savedRateLimitEnv[key] = process.env[key];
@@ -500,6 +503,7 @@ describe("pi_local 429-1302 rate-limit backoff", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     resetPiRateLimitGateForTests();
     for (const key of RATE_LIMIT_ENV_KEYS) {
       if (savedRateLimitEnv[key] === undefined) delete process.env[key];
@@ -623,9 +627,7 @@ describe("pi_local 429-1302 rate-limit backoff", () => {
     try {
       const failed = await execute(
         buildContext({
-          command,
-          cwd,
-          home,
+          command, cwd, home,
           capturePath: capture,
           attemptPath: attempts,
           rateLimitAfterToolCall: true,
@@ -716,9 +718,7 @@ describe("pi_local 429-1302 rate-limit backoff", () => {
       // immediately without an adapter-level retry sleep.
       const failed = await execute(
         buildContext({
-          command,
-          cwd,
-          home,
+          command, cwd, home,
           capturePath: capture,
           attemptPath: attempts,
           rateLimitAfterToolCall: true,
