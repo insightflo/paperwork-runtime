@@ -12,6 +12,7 @@ import type {
 } from "@paperclipai/shared/types/operator-decision";
 import type { WorkflowHumanWaitDecisionTemplate } from "@paperclipai/shared/validators/workflow";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
+import { assertOperatorDecisionMissionsOpen, lockOperatorDecisionMissionFences } from "../missions/operator-decision-mission-scope.js";
 
 export const HUMAN_WAIT_SOURCE_TYPE = "workflow_human_wait";
 
@@ -149,29 +150,38 @@ export async function ensureHumanWaitDecisionCard(
 ): Promise<HumanWaitDecisionCardResult> {
   const { companyId, ...create } = input;
   const { requestHash } = validateAndHashOperatorDecisionCreate(create);
-  const [inserted] = await db.insert(operatorDecisions).values({
-    companyId,
-    requestKey: create.requestKey,
-    requestHash,
-    schemaVersion: 1,
-    priority: create.priority,
-    interactionType: create.interactionType,
-    title: create.title,
-    description: create.description,
-    sourceType: create.sourceType,
-    sourceId: create.sourceId,
-    sourceContext: create.sourceContext,
-    definition: create.definition,
-    issueId: create.issueId,
-    continuationMode: create.continuationMode,
-  }).onConflictDoNothing({
-    target: [operatorDecisions.companyId, operatorDecisions.requestKey],
-  }).returning();
-  if (inserted) return { card: inserted, created: true };
-  const [existing] = await db.select().from(operatorDecisions).where(and(
-    eq(operatorDecisions.companyId, companyId),
-    eq(operatorDecisions.requestKey, create.requestKey),
-  ));
-  if (!existing) throw new Error(`human wait decision card missing after conflict: ${create.requestKey}`);
-  return { card: existing, created: false };
+  return db.transaction(async (tx) => {
+    const fenceMissionIds = await lockOperatorDecisionMissionFences(tx, companyId, create);
+    const existingBefore = await tx.select().from(operatorDecisions).where(and(
+      eq(operatorDecisions.companyId, companyId),
+      eq(operatorDecisions.requestKey, create.requestKey),
+    ));
+    if (existingBefore[0]) return { card: existingBefore[0], created: false };
+    await assertOperatorDecisionMissionsOpen(tx, companyId, fenceMissionIds);
+    const [inserted] = await tx.insert(operatorDecisions).values({
+      companyId,
+      requestKey: create.requestKey,
+      requestHash,
+      schemaVersion: 1,
+      priority: create.priority,
+      interactionType: create.interactionType,
+      title: create.title,
+      description: create.description,
+      sourceType: create.sourceType,
+      sourceId: create.sourceId,
+      sourceContext: create.sourceContext,
+      definition: create.definition,
+      issueId: create.issueId,
+      continuationMode: create.continuationMode,
+    }).onConflictDoNothing({
+      target: [operatorDecisions.companyId, operatorDecisions.requestKey],
+    }).returning();
+    if (inserted) return { card: inserted, created: true };
+    const [existing] = await tx.select().from(operatorDecisions).where(and(
+      eq(operatorDecisions.companyId, companyId),
+      eq(operatorDecisions.requestKey, create.requestKey),
+    ));
+    if (!existing) throw new Error(`human wait decision card missing after conflict: ${create.requestKey}`);
+    return { card: existing, created: false };
+  });
 }

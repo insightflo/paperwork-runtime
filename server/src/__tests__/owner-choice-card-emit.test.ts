@@ -199,6 +199,15 @@ describeDb("emitMissionOwnerChoiceCard (embedded pg)", () => {
     expect(replay.body).toMatchObject({ replayed: true, data: { id: first.body.data.id } });
   });
 
+  it("replays an already-applied request key after the mission becomes terminal", async () => {
+    const requestKey = `moc-replay-${randomUUID()}`;
+    const first = await emit(topicPayload(), { requestKey });
+    await db.update(missions).set({ status: "completed" }).where(eq(missions.id, missionId));
+    const replay = await emit(topicPayload(), { requestKey });
+    expect(replay.replayed).toBe(true);
+    expect(replay.decision.id).toBe(first.decision.id);
+  });
+
   it("returns 409 when the same route key carries a different payload", async () => {
     expect((await postCard(routeBody("route-key-conflict"))).status).toBe(201);
     const changed = routeBody("route-key-conflict", { ...topicPayload(), prompt: "다른 선택을 요청합니다." });
