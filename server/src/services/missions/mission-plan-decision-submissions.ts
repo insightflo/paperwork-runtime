@@ -6,6 +6,8 @@
 // [외부 연결] mission-owner-plan-decisions.ts recordLatestAuthorizedMissionOwnerPlanDecision.
 // [수정시 주의] hashOwnerPlanDecision 은 record 내부에서 계산 → 결과 decisionHash 로 submission 저장.
 import type { Db } from "@paperclipai/db";
+import { validateMissionPlanAutoSplitContract } from "@paperclipai/shared/validators/workflow-agent-api";
+import { unprocessable } from "../../errors.js";
 import { recordLatestAuthorizedMissionOwnerPlanDecision, type PlanQaWakeupHandler } from "../mission-owner-plan-decisions.js";
 import { upsertMissionPlanDecisionSubmission } from "./mission-plan-decision-ledger.js";
 
@@ -24,6 +26,11 @@ export async function recordMissionOwnerPlanDecisionSubmission(input: {
   sourceRunId?: string | null;
   enqueuePlanQaWakeup?: PlanQaWakeupHandler;
 }) {
+  const autoSplitDiagnostics = validateMissionPlanAutoSplitContract(input.decision);
+  if (autoSplitDiagnostics.length > 0) {
+    throw unprocessable("invalid mission plan auto-split contract", { diagnostics: autoSplitDiagnostics });
+  }
+
   // [1] preParsedDecision 경로로 record 호출 — 동일 validation + materialization chain.
   //   comment-parse 를 건너뛰고 decision 객체로 직행. hash 는 내부 계산.
   const result = await recordLatestAuthorizedMissionOwnerPlanDecision({

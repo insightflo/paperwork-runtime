@@ -5,6 +5,10 @@ import {
   COMPLEXITY_AUTO_SPLIT_MAX_PARALLELISM,
 } from "../services/missions/complexity-auto-split.js";
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";
+import { missionOwnerPlanDecisionSubmitSchema } from "@paperclipai/shared/validators/workflow-agent-api";
+import { buildMissionOwnerPlanRevisionDraft } from "../services/mission-owner-plan-decisions.js";
+import { buildPaqoWorkflowSteps } from "../services/missions/paqo-workflow-steps.js";
+import { recordMissionOwnerPlanDecisionSubmission } from "../services/missions/mission-plan-decision-submissions.js";
 
 function parentStep(overrides: Partial<WorkflowStep> = {}): WorkflowStep {
   return {
@@ -170,5 +174,116 @@ describe("applyComplexityAutoSplitExpansion", () => {
       env: { PAPERWORK_COMPLEXITY_AUTO_SPLIT: "false" } as NodeJS.ProcessEnv,
     });
     expect(falseResult.steps).toHaveLength(1);
+  });
+});
+
+type PlanDecisionUnit = Record<string, unknown>;
+
+function submissionDecision(unit: PlanDecisionUnit): Record<string, unknown> {
+  return {
+    missionId: "mission-1",
+    missionGoal: "Deliver the launch package",
+    selectedExecutionUnits: [unit],
+    requiredInputs: [],
+    successCriteria: [],
+    steps: [],
+  };
+}
+
+function materializeSubmission(decision: Record<string, unknown>): WorkflowStep[] {
+  const draftResult = buildMissionOwnerPlanRevisionDraft({
+    decision,
+    expectedMissionId: "mission-1",
+    planningIssueId: "planning-1",
+    commentId: null,
+  });
+  if (!draftResult.ok) throw new Error(draftResult.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+  return buildPaqoWorkflowSteps(draftResult.draft, {
+    id: "mission-1",
+    title: "Launch package",
+    ownerAgentId: "agent-owner",
+  });
+}
+
+function complexUnit(splitCandidates: PlanDecisionUnit[]): PlanDecisionUnit {
+  return {
+    id: "unit-large",
+    type: "action",
+    title: "Author launch package",
+    assigneeAgentId: "agent-1",
+    graphWorkProductRequired: true,
+    autoSplitEligible: true,
+    estimatedFileCount: 12,
+    splitCandidates,
+  };
+}
+
+describe("mission plan structured splitCandidates producer wiring", () => {
+  const threeCandidates = [
+    { key: "positioning", title: "Positioning", deliverable: "positioning.md", estimatedFileCount: 3 },
+    { key: "deck", title: "Deck", deliverable: "deck.md", estimatedFileCount: 5 },
+    { key: "docs", title: "Docs", deliverable: "docs.md", estimatedFileCount: 4 },
+  ];
+
+  it("validates and materializes a complex submission into three bounded slices plus the synthesis barrier", () => {
+    const decision = submissionDecision(complexUnit(threeCandidates));
+    const parsed = missionOwnerPlanDecisionSubmitSchema.safeParse({ decision });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.decision).toEqual(decision);
+
+    const steps = materializeSubmission(decision);
+    const slices = steps.filter((step) => (step as unknown as Record<string, unknown>).autoSplitNode
+      && Reflect.get(step, "autoSplitNode") && (Reflect.get(step, "autoSplitNode") as Record<string, unknown>).role === "slice");
+    const synthesis = steps.filter((step) => {
+      const node = Reflect.get(step, "autoSplitNode") as Record<string, unknown> | undefined;
+      return node?.role === "synthesis";
+    });
+
+    expect(slices).toHaveLength(3);
+    expect(synthesis).toHaveLength(1);
+    expect(synthesis[0]?.dependencies).toEqual(slices.map((step) => step.id));
+    expect((synthesis[0] as unknown as Record<string, unknown>).autoSplitNode).toMatchObject({ maxParallelism: 3, depth: 0 });
+    for (const slice of slices) {
+      expect((slice as unknown as Record<string, unknown>).autoSplitNode).toMatchObject({ role: "slice", depth: 1 });
+      expect(slice.dependencies).toEqual([]);
+      expect(slice.description).toContain('"role":"slice"');
+    }
+  });
+
+  it("keeps a legacy simple submission valid and materializes it without auto-split steps", () => {
+    const decision = submissionDecision({
+      id: "unit-simple",
+      type: "action",
+      title: "Write one README",
+      assigneeAgentId: "agent-1",
+      graphWorkProductRequired: true,
+    });
+    expect(missionOwnerPlanDecisionSubmitSchema.safeParse({ decision }).success).toBe(true);
+
+    const steps = materializeSubmission(decision);
+    const actionSteps = steps.filter((step) => step.type === "action");
+    expect(actionSteps).toHaveLength(1);
+    expect(steps.some((step) => Reflect.get(step, "autoSplitNode") !== undefined)).toBe(false);
+    expect(Reflect.get(actionSteps[0]!, "splitCandidates")).toBeUndefined();
+    expect(Reflect.get(actionSteps[0]!, "autoSplitEligible")).toBeUndefined();
+  });
+
+  it("rejects oversized structured candidates instead of truncating scope", async () => {
+    const oversized = Array.from({ length: 7 }, (_, index) => ({ key: `slice-${index + 1}`, title: `Slice ${index + 1}` }));
+    const decision = submissionDecision(complexUnit(oversized));
+    const parsed = missionOwnerPlanDecisionSubmitSchema.safeParse({ decision });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues.some((issue) => issue.path.join(".").includes("splitCandidates"))).toBe(true);
+    }
+
+    await expect(recordMissionOwnerPlanDecisionSubmission({
+      db: {} as never,
+      companyId: "company-1",
+      missionId: "mission-1",
+      planningIssueId: "planning-1",
+      decision,
+      requestedBy: { actorType: "agent", actorId: "agent-owner" },
+    })).rejects.toMatchObject({ status: 422, message: "invalid mission plan auto-split contract" });
   });
 });
