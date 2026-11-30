@@ -3,7 +3,7 @@
 // [파일 목적] mission owner action 클로저들을 factory로 캡슐화 (P2).
 //   db/deps 명시 주입 → 클로저 공유 대체. missions.ts(missionService)가 호출.
 // [수정시 주의] 부작용 있음(이슈 생성/갱신/wakeup). 순수 아님.
-import { activityLog, issueComments, issues, missionPlanArtifacts, missions, pluginEntities, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, issues, missionPlanArtifacts, missions, pluginEntities, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import type { Db } from "@paperclipai/db";
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { HttpError, notFound } from "../../errors.js";
@@ -31,6 +31,8 @@ import { isTerminalMissionStatus } from "./shared-types.js";
 import type { MissionServiceDeps } from "../missions.js";
 import type { MissionOwnerDecisionWakeupDispatchStatus } from "./supervision-types.js";
 import { createOwnerUnblockAnchor } from "./owner-unblock-anchor.js";
+import { linkIssuesToMissionWithFence } from "./mission-issue-link-write.js";
+import { reopenMissionOversightIssueWithFence } from "./oversight-reopen-write.js";
 import { loadCompanySystemLanguage } from "./system-language.js";
 import { appendOrRefreshMissionOwnerHumanInputInstructions, buildMainExecutorOversightDescription } from "./oversight-human-input-instructions.js";
 export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceDeps }) {
@@ -213,10 +215,7 @@ export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceD
     const issueIdsWithAncestors = await collectIssueIdsWithAncestors(mission.companyId, workflowIssueIds);
     if (issueIdsWithAncestors.length === 0) return;
 
-    await db
-      .update(issues)
-      .set({ missionId: mission.id, updatedAt: new Date() })
-      .where(and(eq(issues.companyId, mission.companyId), inArray(issues.id, issueIdsWithAncestors)));
+    await linkIssuesToMissionWithFence(db, { companyId: mission.companyId, missionId: mission.id, issueIds: issueIdsWithAncestors });
   }
 
   async function findMainExecutorIssue(mission: MissionRow, originKind: string) {
@@ -376,32 +375,7 @@ export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceD
     if (existing) {
       const nextTitle = `[OVERSIGHT] ${workflowName}`;
       if (!isTerminalMissionStatus(mission.status) && isTerminalIssueStatus(existing.status)) {
-        const now = new Date();
-        await db
-          .update(issues)
-          .set({
-            status: "todo",
-            assigneeAgentId: mission.ownerAgentId,
-            checkoutRunId: null,
-            executionRunId: null,
-            executionAgentNameKey: null,
-            executionLockedAt: null,
-            completedAt: null,
-            cancelledAt: null,
-            updatedAt: now,
-          })
-          .where(eq(issues.id, existing.id));
-        await db.insert(issueComments).values({
-          companyId: mission.companyId,
-          issueId: existing.id,
-          authorAgentId: mission.ownerAgentId,
-          body: [
-            "## Mission oversight restored",
-            `- mission status: \`${mission.status}\``,
-            "- policy: mission oversight remains open until the mission is completed or cancelled.",
-            `- previous issue status: \`${existing.status}\``,
-          ].join("\n"),
-        });
+        const now = await reopenMissionOversightIssueWithFence(db, { mission, existing });
         await logActivity(db, {
           companyId: mission.companyId,
           actorType: "system",

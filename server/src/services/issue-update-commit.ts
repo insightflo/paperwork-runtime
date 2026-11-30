@@ -9,6 +9,7 @@ import { logger } from "../middleware/logger.js";
 import { resyncIssueExecutionCardAfterIssueUpdate } from "./issue-execution-cards/resync.js";
 import { persistTerminalIssueHandoff } from "./missions/issue-terminal-handoff.js";
 import { closeLockedOwnerHumanSettlements, lockSourceOwnerHumanSettlement } from "./missions/mission-work-settlement.js";
+import { lockMissionIssueWriteFence } from "./missions/mission-issue-write-fence.js";
 import { completeWorkflowIssueStepRunsAfterDone } from "./workflow/work-product-completion-gate.js";
 import type { WorkflowSyncSource } from "./workflow/workflow-sync-source.js";
 import { readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
@@ -159,6 +160,7 @@ export async function commitIssueUpdate<T extends IssueRow>({
   withIssueLabels,
 }: IssueUpdateCommitInput<T>): Promise<T | null> {
   const updatedIssue = await db.transaction(async (tx) => {
+    await lockMissionIssueWriteFence(tx, existing.companyId, [existing.missionId, issueData.missionId]);
     const defaultCompanyGoal = await getDefaultCompanyGoal(tx, existing.companyId);
     const [currentProjectGoalId, nextProjectGoalId] = await Promise.all([
       getProjectDefaultGoalId(tx, existing.companyId, existing.projectId),
