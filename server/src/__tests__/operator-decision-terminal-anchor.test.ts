@@ -146,7 +146,10 @@ describeEmbeddedPostgres("terminal-anchor dead card handling", () => {
       const anchorId = await seedAnchor({ status: terminalStatus });
       const cardId = await insertCard({ issueId: anchorId });
       const now = new Date();
-      await expect(sweepTerminalAnchorDeadCards(db, now)).resolves.toEqual({ checked: 1, cancelled: 0 });
+      // [P0-12 prefilter] TTL이 지나지 않은 신선한 카드는 회수 후보가 아니라 스윕이 검사하지도
+      //   않는다(checked 0) — 종결 앵커만으로는 어떤 수명 규칙도 발화하지 않으며, 생존 불변은 아래
+      //   pending·무활동 단언이 보장한다.
+      await expect(sweepTerminalAnchorDeadCards(db, now)).resolves.toEqual({ checked: 0, cancelled: 0 });
       expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
       expect(await cardActivities(cardId)).toHaveLength(0);
     });
