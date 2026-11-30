@@ -24,8 +24,10 @@ import {
   readPaperclipRuntimeSkillEntries,
   resolvePaperclipDesiredSkillNames,
   runChildProcess,
+  runningProcesses,
   sanitizeInheritedPaperclipEnv,
 } from "@paperclipai/adapter-utils/server-utils";
+import { resolvePiPerCallTimeFuseConfig, terminatePiProcessTree } from "./per-call-time-fuse.js";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { buildPiUserPrompt } from "./prompt-sections.js";
 import { piFlavor } from "./pi-flavor.js";
@@ -67,12 +69,7 @@ export function buildPiRuntimeResourceArgs(extensionPath?: string): string[] {
 }
 
 function firstNonEmptyLine(text: string): string {
-  return (
-    text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean) ?? ""
-  );
+  return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 }
 
 function parseModelProvider(model: string | null): string | null {
@@ -104,10 +101,7 @@ function resolvePiBiller(env: Record<string, string>, provider: string | null): 
   return inferOpenAiCompatibleBiller(env, null) ?? provider ?? "unknown";
 }
 
-const sleepForMs = (ms: number): Promise<void> =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
+const sleepForMs = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 async function ensureSessionsDir(sessionsDir: string): Promise<string> {
   await fs.mkdir(sessionsDir, { recursive: true });
@@ -119,19 +113,9 @@ async function ensureSessionsDir(sessionsDir: string): Promise<string> {
 // never parsed by control code). Fields the structure cannot measure are
 // omitted rather than approximated as 0.
 type PiLocalTiming = {
-  skillsInjectMs?: number;
-  modelCheckMs?: number;
-  modelCacheHit?: boolean;
-  sessionResolveMs?: number;
-  promptAssembleMs?: number;
-  spawnMs?: number;
-  firstEventMs?: number;
-  settledMs?: number;
-  exitMs?: number;
-  parseMs?: number;
-  totalMs?: number;
-  rateLimitRetries?: number;
-  rateLimitWaitMs?: number;
+  skillsInjectMs?: number; modelCheckMs?: number; modelCacheHit?: boolean; sessionResolveMs?: number;
+  promptAssembleMs?: number; spawnMs?: number; firstEventMs?: number; settledMs?: number;
+  exitMs?: number; parseMs?: number; totalMs?: number; rateLimitRetries?: number; rateLimitWaitMs?: number;
 };
 
 function hrElapsedMs(start: bigint): number {
@@ -363,13 +347,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
   const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
+    agentId: agent.id, companyId: agent.companyId, runId,
+    company: { id: agent.companyId }, agent,
+    run: { id: runId, source: "on_demand" }, context,
   };
   const renderedSystemPromptExtension = renderTemplate(systemPromptExtension, templateData);
   const renderedHeartbeatPrompt = renderTemplate(promptTemplate, templateData);
@@ -412,7 +392,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     return JSON.stringify(promptCommand) + "\n";
   };
 
-  const turnLoopGuard = new PiTurnLoopGuard({ maxTurns });
+  const turnLoopGuard = new PiTurnLoopGuard({
+    maxTurns,
+    timeFuse: resolvePiPerCallTimeFuseConfig(config),
+  });
+  let attemptSequence = 0;
   const runAttempt = async (sessionFile: string) => {
     const promptId = randomUUID();
     const args = piFlavor.buildArgs({
@@ -555,6 +539,21 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     // run's issue and inject them into the live child stdin as extra RPC
     // prompt commands. Polling is cleaned up when the attempt settles.
     let writeStdinChunk: ((chunk: string) => boolean) | null = null;
+    let processTreeTerminationStarted = false;
+    const terminateAttemptProcessTree = (): void => {
+      if (processTreeTerminationStarted) return;
+      processTreeTerminationStarted = true;
+      const child = runningProcesses.get(runId)?.child;
+      if (child && typeof child.pid === "number") {
+        terminatePiProcessTree({ pid: child.pid, graceSec, child });
+      }
+    };
+    attemptSequence += 1;
+    turnLoopGuard.beginAttempt(`${runId}:attempt-${attemptSequence}`, (abort) => {
+      if (!turnLoopAbort) turnLoopAbort = abort;
+      writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
+      terminateAttemptProcessTree();
+    });
     const interruptPoller = startOperatorInterruptPolling({
       agentHome,
       issueIds: operatorInterruptIssueIds,
@@ -588,6 +587,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     } finally {
       writeStdinChunk = null;
       interruptPoller.stop();
+      turnLoopGuard.endAttempt();
       releaseStdin();
       releaseStdin = () => {};
     }
@@ -874,8 +874,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     !initial.proc.timedOut && ((initial.proc.exitCode ?? 0) !== 0 || initial.parsed.errors.length > 0);
   
   if (
-    canResumeSession &&
-    initialFailed &&
+    canResumeSession && initialFailed && !initial.turnLoopAbort &&
     isPiUnknownSessionError(initial.proc.stdout, initial.rawStderr)
   ) {
     if (instructionInjectionRequiresSameSession(context)) {
