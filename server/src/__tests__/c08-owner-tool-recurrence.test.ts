@@ -35,7 +35,7 @@ describe("C08 closed tool request recurrence", () => {
   }
 
   it("reads one v2 recurrence anchor and accepts only a fresh request", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
@@ -127,7 +127,7 @@ describe("C08 closed tool request recurrence", () => {
   });
 
   it("creates a fresh owner card after a cancelled legacy human handoff", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
@@ -170,7 +170,7 @@ describe("C08 closed tool request recurrence", () => {
   });
 
   it("creates a new v2 card per failure generation while stale nonhuman decisions stay inert", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     let [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
@@ -240,7 +240,7 @@ describe("C08 closed tool request recurrence", () => {
   }, 30_000);
 
   it("reuses the decided card across the post-apply retry window on generations 0 and 1", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     let [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
