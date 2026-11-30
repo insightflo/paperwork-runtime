@@ -1726,7 +1726,7 @@ export function issueService(db: Db) {
         .update(issues)
         .set({
           status: "todo",
-          assigneeAgentId: existing.originKind === "mission_main_executor_oversight" ? existing.assigneeAgentId : null,
+          assigneeAgentId: ["mission_main_executor_oversight", "mission_main_executor_unblock"].includes(existing.originKind ?? "") ? existing.assigneeAgentId : null,
           checkoutRunId: null,
           executionRunId: null,
           executionLockedAt: null,
