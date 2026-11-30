@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { loadLatestMissionOwnerDecision, loadMissionOwnerDecisions } from "../services/missions/mission-owner-recovery-ledger.js";
 
@@ -71,7 +72,7 @@ describe("owner recovery submission identity before checkout writes", () => {
     const s = await seed();
     const workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: s.companyId, name: "target", stepsJson: [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: s.companyId, missionId: s.missionId, status: "failed", triggeredBy: "test" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId, companyId: s.companyId, missionId: s.missionId, status: "failed" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "selected", status: "failed" });
     const target = { kind: "tool_step" as const, workflowRunId, stepRunId,
       expectedAuthorityVersion: 0, expectedExecutionGeneration: 0, failedDispatchRequestId: null };
@@ -94,8 +95,8 @@ describe("owner recovery submission identity before checkout writes", () => {
     const workflowRunId = randomUUID(), stepRunId = randomUUID();
     const [definition] = await db.insert(workflowDefinitions).values({ companyId: s.companyId,
       name: "tool card", stepsJson: [{ id: "selected", type: "tool", toolNames: ["fixture"] }] }).returning();
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition.id,
-      companyId: s.companyId, missionId: s.missionId, status: "failed", triggeredBy: "test" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition.id,
+      companyId: s.companyId, missionId: s.missionId, status: "failed" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "selected", status: "failed" });
     await db.insert(workflowTransitionEvents).values({ companyId: s.companyId, missionId: s.missionId,
       issueId: s.issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
@@ -159,8 +160,8 @@ describe("owner recovery submission identity before checkout writes", () => {
     // failed run carrying the unconsumed terminal diagnosis the structured evidence cites.
     const [definition] = await db.insert(workflowDefinitions).values({ companyId: s.companyId, name: "oversight evidence" }).returning();
     const workflowRunId = randomUUID();
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id,
-      companyId: s.companyId, missionId: s.missionId, status: "failed", triggeredBy: "test" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id,
+      companyId: s.companyId, missionId: s.missionId, status: "failed" });
     const evidence = await seedTerminalEvidence(s.companyId, workflowRunId);
     const before = await db.select().from(issues).where(eq(issues.id, s.issueId));
     await expect(postDecision(s, { decision, recoveryTarget: { kind: "issue", issueId: s.sourceId } })).rejects.toMatchObject({ status: 409 });
