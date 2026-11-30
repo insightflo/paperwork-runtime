@@ -41,5 +41,5 @@ export function toolRecoveryOwnsStepFailure(step: WorkflowStep | null, stepRun: 
   if (!isIssueLessToolWorkflowStep(step, stepRun.issueId)) return false;
   if (stepRun.status !== "failed") return false;
   if (!hasToolStepFailureExecutionEvidence(stepRun)) return false;
-  return record(stepRun.metadata).workflowRetryExhaustion === undefined;
+  return true;
 }

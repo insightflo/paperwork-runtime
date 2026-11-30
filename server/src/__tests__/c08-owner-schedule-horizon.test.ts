@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+  operatorDecisions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
@@ -19,7 +19,7 @@ import { publishLiveEvent } from "../services/live-events.js";
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-type World = { companyId: string; missionId: string; agentId: string; issueId: string; runId: string; workflowId: string };
+type World = { companyId: string; missionId: string; agentId: string; issueId: string; runId: string; workflowId: string; workflowRunId: string; terminalDecisionId: string };
 const keyed = (requestKey = "A", expectedCurrentLifetimeId: string | null = null,
   reason = "blocked"): MissionOwnerDecisionSubmit => ({ decision: "request_input", reason,
   nextAction: "사람 확인", evidence: "원천 근거",
@@ -42,7 +42,7 @@ describeDb("C08 schedule-horizon gate on owner human submissions", () => {
     const { workflowSchedule = "0 6 * * *", priorFailedRuns = 0,
       currentRunTriggerSource = "schedule", currentRunStatus = "failed" } = opts;
     const w: World = { companyId: randomUUID(), missionId: randomUUID(), agentId: randomUUID(),
-      issueId: randomUUID(), runId: randomUUID(), workflowId: randomUUID() };
+      issueId: randomUUID(), runId: randomUUID(), workflowId: randomUUID(), workflowRunId: randomUUID(), terminalDecisionId: randomUUID() };
     const now = Date.now();
     await db.insert(companies).values({ id: w.companyId, name: "Horizon",
       issuePrefix: randomUUID(), timezone: "Asia/Seoul" });
@@ -61,10 +61,13 @@ describeDb("C08 schedule-horizon gate on owner human submissions", () => {
       status: id === w.runId ? "running" : "succeeded" })));
     await db.update(issues).set({ checkoutRunId: oldRunId }).where(eq(issues.id, w.issueId));
     // 현재 사이클 런 — 이 미션에 붙는 최신 실행.
-    await db.insert(workflowRuns).values({ id: randomUUID(), workflowId: w.workflowId,
+    await db.insert(workflowRuns).values({ id: w.workflowRunId, workflowId: w.workflowId,
       companyId: w.companyId, missionId: w.missionId, triggeredBy: "scheduler",
       triggerSource: currentRunTriggerSource, runDate: "2026-11-21",
       status: currentRunStatus, createdAt: new Date(now) });
+    await db.insert(workflowTerminalDecisions).values({ id: w.terminalDecisionId, companyId: w.companyId,
+      workflowRunId: w.workflowRunId, decidedAuthorityVersion: 0, decision: "failed",
+      policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     // 이전 사이클들 — 같은 워크플로 시리즈의 과거 스케줄 런(사이클마다 별개 미션).
     for (let i = 0; i < priorFailedRuns; i += 1) {
       const priorMissionId = randomUUID();
@@ -86,7 +89,12 @@ describeDb("C08 schedule-horizon gate on owner human submissions", () => {
     server.use("/api", workflowAgentApiRoutes(db)); server.use(errorHandler); return server;
   }
   const url = (w: World) => `/api/issues/${w.issueId}/owner-recovery/decision`;
-  const post = (w: World, data: MissionOwnerDecisionSubmit) => request(app(w)).post(url(w)).send(data);
+  const post = (w: World, data: MissionOwnerDecisionSubmit) => request(app(w)).post(url(w)).send({
+    ...data,
+    evidence: JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record", attemptCount: 0,
+      lastFailureCause: "terminal diagnosis records exhausted bounded recovery",
+      evidenceRef: { kind: "terminal_decision", id: w.terminalDecisionId } }),
+  });
   const get = (w: World) => request(app(w)).get(`${url(w)}/current`);
   async function answerPendingCard(w: World) {
     const [pending] = (await db.select().from(operatorDecisions)
