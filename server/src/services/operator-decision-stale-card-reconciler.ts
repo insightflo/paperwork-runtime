@@ -4,6 +4,7 @@ import { issues, missions, operatorDecisions, workflowRuns, workflowTransitionEv
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
 import { compareDurableOrderTuple, durableTimestampUsSql } from "./workflow/workflow-run-order.js";
 import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";
+import { hasMalformedHumanCardExpiry, retireEligibilitySql } from "./operator-decision-stale-card-eligibility.js";
 export const STALE_HUMAN_CARD_RECONCILER_ACTOR_ID = "system:operator-decision-stale-card-reconciler";
 export const DEFAULT_HUMAN_CARD_TTL_MS = 24 * 60 * 60 * 1000;
 export const CHOICE_CARD_TTL_MS = 2 * 60 * 60 * 1000;
@@ -223,33 +224,20 @@ async function evaluateMissionHumanCardLifetime(db: Db, card: PendingMissionHuma
     : null;
   const anchor = card.issueId ? await db.select({ status: issues.status }).from(issues)
     .where(and(eq(issues.id, card.issueId), eq(issues.companyId, card.companyId))).then((rows) => rows[0] ?? null) : null;
-  return decideMissionHumanCardLifetime({
+  const decision = decideMissionHumanCardLifetime({
     missionStatus: mission.status,
     replacement,
-    ttlExpired: now.getTime() >= humanCardExpiryAtMs({ createdAt: card.createdAt, sourceContext: card.sourceContext }),
+    ttlExpired: now.getTime() >= humanCardExpiryAtMs({ createdAt: card.createdAt, sourceContext: card.sourceContext, decisionKind: kind }),
     anchorDoneOrMissing: !card.issueId || !anchor || anchor.status === "done",
     missionId,
     workflowRunId: runId,
   });
-}
-
-function retireEligibilitySql(now: Date) {
-  // drizzle 는 postgres.js 의 timestamptz serializer 를 identity 로 바꾸므로 raw sql 에
-  // Date 를 직접 바인드하면 bind 직렬화가 깨진다 — ISO 문자열로 넘겨 비교 문맥이 타입을 추론하게 한다.
-  const nowIso = now.toISOString();
-  const missionId = sql`${operatorDecisions.sourceContext}->>'missionId'`;
-  const terminalMission = sql`exists (select 1 from missions terminal_mission where terminal_mission.company_id = ${operatorDecisions.companyId} and (terminal_mission.id)::text = ${missionId} and terminal_mission.status in ('completed', 'cancelled'))`;
-  const explicitExpiry = sql`(${operatorDecisions.sourceContext}->>'expiresAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' and (${operatorDecisions.sourceContext}->>'expiresAt')::timestamptz <= ${nowIso}`;
-  const ttlSeconds = sql`case when (${operatorDecisions.sourceContext}->>'ttlMs') ~ '^[0-9]+(\.[0-9]+)?$' then (${operatorDecisions.sourceContext}->>'ttlMs')::numeric / 1000.0 when ${operatorDecisions.sourceContext}->>'decisionKind' = 'choice' then 7200 else 86400 end`;
-  const ttlExpired = sql`((${explicitExpiry}) or (${operatorDecisions.createdAt} + make_interval(secs => (${ttlSeconds})::float8)) <= ${nowIso})`;
-  const anchorDoneOrMissing = sql`${operatorDecisions.issueId} is null or not exists (select 1 from issues anchor where anchor.company_id = ${operatorDecisions.companyId} and anchor.id = ${operatorDecisions.issueId}) or exists (select 1 from issues anchor where anchor.company_id = ${operatorDecisions.companyId} and anchor.id = ${operatorDecisions.issueId} and anchor.status = 'done')`;
-  const sameKind = sql`nullif(${operatorDecisions.sourceContext}->>'decisionKind', '') is not null and exists (select 1 from operator_decisions newer where newer.company_id = ${operatorDecisions.companyId} and newer.id <> ${operatorDecisions.id} and newer.status in ('pending', 'resolved') and newer.source_type = ${MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE} and newer.source_context->>'missionId' = ${missionId} and newer.source_context->>'decisionKind' = ${operatorDecisions.sourceContext}->>'decisionKind')`;
-  return sql`(${terminalMission} or ((${ttlExpired}) and (${anchorDoneOrMissing})) or (${sameKind}))`;
+  return decision ? { decision, kind } : null;
 }
 
 export async function reconcileStaleMissionHumanCards(db: Db, input: {
   companyId?: string; missionId?: string; now?: Date; batchLimit?: number; actorId?: string;
-} = {}): Promise<{ checked: number; cancelled: number; cancelledIds: string[]; cancellations: { id: string; reason: string }[] }> {
+} = {}): Promise<{ checked: number; cancelled: number; cancelledIds: string[]; cancellations: { id: string; reason: string }[]; errors: number }> {
   const now = input.now ?? new Date();
   const actorId = input.actorId ?? STALE_HUMAN_CARD_RECONCILER_ACTOR_ID;
   const pageSize = Math.max(1, input.batchLimit ?? SWEEP_PAGE_SIZE);
@@ -266,6 +254,7 @@ export async function reconcileStaleMissionHumanCards(db: Db, input: {
   let cursor: { createdAtKey: string; id: string } | null = null;
   let checked = 0;
   const cancellations: { id: string; reason: string }[] = [];
+  let errors = 0;
   while (remaining > 0) {
     const keyset = cardKeysetAfter(cursor);
     const cards = await db.select({ id: operatorDecisions.id, companyId: operatorDecisions.companyId,
@@ -279,19 +268,27 @@ export async function reconcileStaleMissionHumanCards(db: Db, input: {
     cursor = cards[cards.length - 1]!;
     for (const card of cards) {
       checked += 1;
-      const decision = await evaluateMissionHumanCardLifetime(db, card, now);
-      if (!decision) continue;
-      const applied = await db.transaction(async (tx) => cancelMissionHumanCard(tx, card, now, decision.reason, decision.details, actorId,
-        async (lockedTx) => {
-          if (decision.reason !== "ttl_expired") return true;
-          const anchor = card.issueId ? await lockedTx.select({ status: issues.status }).from(issues)
-            .where(and(eq(issues.id, card.issueId), eq(issues.companyId, card.companyId))).for("update").then((rows) => rows[0] ?? null) : null;
-          return now.getTime() >= humanCardExpiryAtMs({ createdAt: card.createdAt, sourceContext: card.sourceContext })
-            && (!card.issueId || !anchor || anchor.status === "done");
-        }));
-      if (applied) cancellations.push({ id: card.id, reason: decision.reason });
+      let rowError = hasMalformedHumanCardExpiry(card.sourceContext);
+      try {
+        const evaluated = await evaluateMissionHumanCardLifetime(db, card, now);
+        if (evaluated) {
+          const { decision, kind } = evaluated;
+          const applied = await db.transaction(async (tx) => cancelMissionHumanCard(tx, card, now, decision.reason, decision.details, actorId,
+            async (lockedTx) => {
+              if (decision.reason !== "ttl_expired") return true;
+              const anchor = card.issueId ? await lockedTx.select({ status: issues.status }).from(issues)
+                .where(and(eq(issues.id, card.issueId), eq(issues.companyId, card.companyId))).for("update").then((rows) => rows[0] ?? null) : null;
+              return now.getTime() >= humanCardExpiryAtMs({ createdAt: card.createdAt, sourceContext: card.sourceContext, decisionKind: kind })
+                && (!card.issueId || !anchor || anchor.status === "done");
+            }));
+          if (applied) cancellations.push({ id: card.id, reason: decision.reason });
+        }
+      } catch {
+        rowError = true;
+      }
+      if (rowError) errors += 1;
     }
   }
   return { checked, cancelled: cancellations.length,
-    cancelledIds: cancellations.map((row) => row.id), cancellations };
+    cancelledIds: cancellations.map((row) => row.id), cancellations, errors };
 }
