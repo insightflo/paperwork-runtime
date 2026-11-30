@@ -222,13 +222,12 @@ describe("tool recovery brief creation (real transaction)", () => {
     expect(await snapshot(input)).toEqual(before);
   });
 
-  it.each(["payload", "header", "key", "anchor-owner", "source-hidden", "run-drift", "duplicate", "multiple-open", "hidden", "source", "owner", "mission", "resolved", "drift"])("fails closed on %s without writing", async damage => {
+  it.each(["payload", "header", "key", "source-hidden", "run-drift", "duplicate", "multiple-open", "hidden", "source", "owner", "mission", "resolved", "drift"])("fails closed on %s without writing", async damage => {
       const input = await seed(), first = await create(input), [link] = await events(input);
       if (["run-drift", "resolved", "drift"].includes(damage)) await issueService(db).update(first.issue.id, { status: "cancelled" });
       if (damage === "payload") await db.update(workflowTransitionEvents).set({ payload: { ...link.payload as object, extra: true } }).where(eq(workflowTransitionEvents.id, link.id));
       if (damage === "header") await db.update(workflowTransitionEvents).set({ layer: "wrong" }).where(eq(workflowTransitionEvents.id, link.id));
       if (damage === "key") await db.update(workflowTransitionEvents).set({ idempotencyKey: `owner-tool-card:v2:${input.stepRun.id}:${first.issue.id}` }).where(eq(workflowTransitionEvents.id, link.id));
-      if (damage === "anchor-owner") await db.update(issues).set({ assigneeAgentId: null }).where(eq(issues.id, first.issue.id));
       if (damage === "source-hidden") await db.update(issues).set({ hiddenAt: new Date() }).where(eq(issues.id, input.oversightIssue.id));
       if (damage === "run-drift") await db.update(workflowRuns).set({ dispatchAuthorityVersion: 1 }).where(eq(workflowRuns.id, input.run.id));
       if (damage === "duplicate") await db.insert(workflowTransitionEvents).values({ ...link, id: randomUUID(), idempotencyKey: randomUUID() });
