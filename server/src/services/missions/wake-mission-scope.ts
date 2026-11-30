@@ -131,13 +131,20 @@ export function wakeMissionCloseoutScopePredicates(input: WakeMissionCloseoutSco
  * hint only; insertion revalidates it after the fence. A missing issue may remain a diagnostic skip,
  * so this preparatory lock does not turn that legacy branch into a scope conflict.
  */
+export async function lockExecutableWakeMission(
+  tx: Db,
+  values: WakeScopeInsert,
+): Promise<void> {
+  const hints = await readWakeMissionLinks(tx, values, { allowMissingIssue: true });
+  for (const missionId of hints.missionIds) await lockMissionTerminalFence(tx, values.companyId, missionId);
+}
+
 export async function lockExecutableWakeMissionThenIssue(
   tx: Db,
   values: WakeScopeInsert,
   issueId: string,
 ): Promise<void> {
-  const hints = await readWakeMissionLinks(tx, values, { allowMissingIssue: true });
-  for (const missionId of hints.missionIds) await lockMissionTerminalFence(tx, values.companyId, missionId);
+  await lockExecutableWakeMission(tx, values);
   await tx.execute(sql`select id from issues where id = ${issueId} and company_id = ${values.companyId} for update`);
 }
 

@@ -7,6 +7,7 @@ import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.j
 import { listMissionScopedWakesAndHeartbeats } from "../services/missions/governance-wakeup-requests.js";
 import { lockMissionTerminalFence } from "../services/missions/terminal-cleanup-fence.js";
 import { lockExecutableWakeMissionThenIssue } from "../services/missions/wake-mission-scope.js";
+import { assertHeartbeatRecoveryAdmission } from "../services/heartbeat-recovery-guard.js";
 import {
   agentWakeupValues, installSleepTrigger, isFenceBlockingPair, isFenceHeldBy, missionFenceKey, reconcile,
   seedCloseoutMission, sessionDb, waitForFenceLock,
@@ -132,6 +133,9 @@ describeDb("mission terminal executable wake admission", () => {
       workflowRunId: null,
       workflowStepRunId: null,
     });
+    const recoveryAdmission = () => ({ companyId: seed.companyId, agentId: seed.ownerAgentId,
+      issueId: seed.candidateIssueId, missionId: seed.missionId,
+      contextSnapshot: { issueId: seed.candidateIssueId, missionId: seed.missionId }, operatorDecisionInitialAdmission: true });
 
     const closeoutHeld = deferred<null>();
     const closeoutMayFinish = deferred<null>();
@@ -144,6 +148,7 @@ describeDb("mission terminal executable wake admission", () => {
     await closeoutHeld.promise;
     const blockedWriterDone = writerForCloseout.transaction(async (tx) => {
       await lockExecutableWakeMissionThenIssue(tx as never, values() as never, seed.candidateIssueId);
+      await assertHeartbeatRecoveryAdmission(tx as never, recoveryAdmission());
     }).then(() => "writer-proceeded");
     await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair("p020-lock-closeout-first", "p020-lock-writer-after-closeout"),
       "writer waits for the mission fence before touching the issue row");
@@ -155,6 +160,7 @@ describeDb("mission terminal executable wake admission", () => {
     const writerMayFinish = deferred<null>();
     const writerFirstDone = writerFirstSession.transaction(async (tx) => {
       await lockExecutableWakeMissionThenIssue(tx as never, values() as never, seed.candidateIssueId);
+      await assertHeartbeatRecoveryAdmission(tx as never, recoveryAdmission());
       writerLocked.resolve(null);
       await writerMayFinish.promise;
     }).then(() => "writer-finished");

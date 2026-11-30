@@ -20,7 +20,7 @@ import { deriveTaskKey, isSameTaskScope, normalizeAgentNameKey, readNonEmptyStri
 import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
-import { lockExecutableWakeMissionThenIssue } from "./missions/wake-mission-scope.js";
+import { lockExecutableWakeMission, lockExecutableWakeMissionThenIssue } from "./missions/wake-mission-scope.js";
 import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { preserveWorkflowAttemptProof, withoutWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
@@ -322,9 +322,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
 
   if (issueId && !bypassIssueExecutionLock) {
     const agentNameKey = normalizeAgentNameKey(agent.name);
-    const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey, {
-      missionId: missionIdFromContext,
-    });
+    const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey, { missionId: missionIdFromContext });
     const isWorkflowStepResume = isWorkflowStepResumeWake({
       requestKind: typedQueueColumns.requestKind,
       reason,
@@ -333,8 +331,8 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     });
 
     const outcome = await withTxTimeout(db, async (tx) => {
-      await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
       await lockExecutableWakeMissionThenIssue(tx as unknown as Db, wakeDefaults, issueId);
+      await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
 
       const issue = await tx
         .select({
@@ -819,8 +817,8 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     ? await withTxTimeout(
         db,
         async (tx) => {
-          await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
           await lockExecutableWakeMissionThenIssue(tx as unknown as Db, wakeDefaults, issueId);
+          await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
           return admitUnlockedRun(tx as unknown as Db);
         },
         { label: "enqueueWakeup:mention-admission" },
@@ -828,6 +826,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     : await withTxTimeout(
         db,
         async (tx) => {
+          await lockExecutableWakeMission(tx as unknown as Db, wakeDefaults);
           await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
           return admitUnlockedRun(tx as unknown as Db);
         },
