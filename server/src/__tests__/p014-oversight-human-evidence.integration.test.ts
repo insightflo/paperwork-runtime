@@ -4,10 +4,11 @@ import { and, eq } from "drizzle-orm";
 import {
   activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
   operatorDecisions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
-  workflowTerminalDecisions, workflowTransitionEvents,
+  workflowRunDefinitions, workflowTerminalDecisions, workflowTransitionEvents,
 } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
+import { createWorkflowRunWithDefinition } from "../services/workflow/workflow-run-create.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 type TestDb = ReturnType<typeof createDb>;
@@ -57,7 +58,7 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
   afterEach(async () => {
     await db.delete(operatorDecisions); await db.delete(activityLog); await db.delete(agentWakeupRequests);
     await db.delete(workflowTransitionEvents); await db.delete(workflowTerminalDecisions);
-    await db.delete(workflowStepRuns); await db.delete(workflowRuns); await db.delete(workflowDefinitions);
+    await db.delete(workflowStepRuns); await db.delete(workflowRunDefinitions); await db.delete(workflowRuns); await db.delete(workflowDefinitions);
     await db.delete(toolDefinitions); await db.delete(heartbeatRuns); await db.delete(issues);
     await db.delete(missions); await db.delete(agents); await db.delete(companies);
   });
@@ -65,7 +66,7 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
 
   async function seed(options: {
     ownerAction?: boolean; runStatus?: string; stepStatus?: string | null; retryCount?: number;
-    toolNames?: string[]; runInputs?: unknown[]; runMetadata?: Record<string, unknown>;
+    toolNames?: string[]; runInputs?: unknown[]; runMetadata?: Record<string, unknown>; maxRetries?: number; stepMetadata?: Record<string, unknown>;
   } = {}) {
     const companyId = randomUUID(), ownerId = randomUUID(), missionId = randomUUID();
     const issueId = randomUUID(), heartbeatRunId = randomUUID();
@@ -79,13 +80,14 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
     await db.insert(heartbeatRuns).values({ id: heartbeatRunId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: heartbeatRunId }).where(eq(issues.id, issueId));
     const toolNames = options.toolNames ?? ["collect"];
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "EvidenceWF", stepsJson: [{ id: "collect", type: "tool", toolNames, dependencies: [] }], runInputs: options.runInputs ?? [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, status: options.runStatus ?? "failed", triggeredBy: "test", metadata: options.runMetadata ?? {} });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "EvidenceWF", stepsJson: [{ id: "collect", type: "tool", toolNames, dependencies: [], onFailure: "retry", maxRetries: options.maxRetries ?? 2 }], runInputs: options.runInputs ?? [] });
+    await createWorkflowRunWithDefinition(db, { workflowId, companyId, missionId, triggeredBy: "test", metadata: options.runMetadata ?? {} }, workflowRunId);
+    await db.update(workflowRuns).set({ status: options.runStatus ?? "failed" }).where(eq(workflowRuns.id, workflowRunId));
     let stepRunId: string | null = null;
     if (options.stepStatus !== null) {
       const [step] = await db.insert(workflowStepRuns).values({
         workflowRunId, stepId: "collect", status: options.stepStatus ?? "failed", retryCount: options.retryCount ?? 0,
-        executionGeneration: 3, metadata: {},
+        executionGeneration: 3, metadata: options.stepMetadata ?? {},
       }).returning({ id: workflowStepRuns.id });
       stepRunId = step!.id;
     }
@@ -112,7 +114,7 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
     const s = await seed({ ownerAction: true, retryCount: 2 });
     await expect(submit(s, { decision: "request_input", reason: "The mission is blocked.", nextAction: "Operator decides." })).rejects.toMatchObject({
       status: 422,
-      details: expect.objectContaining({ admissionCauseCode: "R_REWORK_CAPABLE_RUN", guidance: expect.stringContaining("rework/retry first") }),
+      details: expect.objectContaining({ admissionCauseCode: "EVIDENCE_REQUIRED", guidance: expect.stringContaining("structured schemaVersion 1 evidence is required") }),
     });
     await expectNoHumanSideEffects(s.companyId, s.issueId);
     const result = await submit(s, {
@@ -127,7 +129,7 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
     const s = await seed({ stepStatus: null });
     await expect(submit(s, { decision: "escalate", reason: "Blocked.", nextAction: "Decide." })).rejects.toMatchObject({
       status: 422,
-      details: expect.objectContaining({ admissionCauseCode: "R_REWORK_CAPABLE_RUN", guidance: expect.stringContaining("rework/retry first") }),
+      details: expect.objectContaining({ admissionCauseCode: "EVIDENCE_REQUIRED", guidance: expect.stringContaining("structured schemaVersion 1 evidence is required") }),
     });
     await expectNoHumanSideEffects(s.companyId, s.issueId);
   });
@@ -205,9 +207,53 @@ describe("P0-14 owner human-card admission contract (isolated Postgres)", () => 
     const s = await seed();
     await expect(submit(s, { decision: "request_input", reason: "Input missing.", evidence: inputEvidence(s.workflowRunId) })).rejects.toMatchObject({
       status: 422,
-      details: expect.objectContaining({ guidance: expect.stringContaining("no authoritative workflow runInputs declaration") }),
+      details: expect.objectContaining({ guidance: expect.stringContaining("frozen launch contract has no workflow runInputs declaration") }),
     });
     await expectNoHumanSideEffects(s.companyId, s.issueId);
+  });
+
+  it("uses the frozen launch input contract after the live definition is edited", async () => {
+    const frozen = await seed({ runInputs: [{ key: "customer_csv", label: "Customer CSV", required: true }] });
+    await db.update(workflowDefinitions).set({ runInputs: [] }).where(eq(workflowDefinitions.id, frozen.workflowId));
+    const accepted = await submit(frozen, { decision: "request_input", reason: "The customer CSV is unavailable.",
+      nextAction: "Upload the customer CSV.", evidence: inputEvidence(frozen.workflowRunId) });
+    expect(accepted.operatorDecisionId).toBeTruthy();
+
+    const narrowed = await seed({ runInputs: [{ key: "customer_csv", label: "Customer CSV", required: true }] });
+    await db.update(workflowDefinitions).set({ runInputs: [
+      { key: "customer_csv", label: "Customer CSV", required: true },
+      { key: "late_input", label: "Late input", required: true },
+    ] }).where(eq(workflowDefinitions.id, narrowed.workflowId));
+    await expect(submit(narrowed, { decision: "request_input", reason: "The late input is unavailable.",
+      evidence: inputEvidence(narrowed.workflowRunId, "late_input") })).rejects.toMatchObject({
+      status: 422, details: expect.objectContaining({ guidance: expect.stringContaining('frozen launch contract has no workflow runInputs declaration for "late_input"') }),
+    });
+  });
+
+  it("rejects explicit targets contradicting the current run for O and X evidence", async () => {
+    const inputSeed = await seed({ runInputs: [{ key: "customer_csv", label: "Customer CSV", required: true }] });
+    const wrongRunInput = { ...inputEvidence(inputSeed.workflowRunId), target: { workflowRunId: randomUUID() } };
+    await expect(submit(inputSeed, { decision: "request_input", reason: "Input missing.", evidence: wrongRunInput })).rejects.toMatchObject({
+      status: 422, details: expect.objectContaining({ admissionCauseCode: "EVIDENCE_MISMATCH" }),
+    });
+    const diagnosisSeed = await seed({ retryCount: 2 });
+    const diagnosisId = await terminalDecision(diagnosisSeed);
+    const wrongRunDiagnosis = { ...diagnosisEvidence(diagnosisId), target: { workflowRunId: randomUUID() } };
+    await expect(submit(diagnosisSeed, { decision: "request_input", reason: "Diagnosis requires input.", evidence: wrongRunDiagnosis })).rejects.toMatchObject({
+      status: 422, details: expect.objectContaining({ admissionCauseCode: "EVIDENCE_MISMATCH" }),
+    });
+  });
+
+  it("applies the input-contract configured ceiling while transient tool failures stay capped at two", async () => {
+    const configured = await seed({ toolNames: ["input-validation"], maxRetries: 5, retryCount: 2 });
+    await expect(submit(configured, { decision: "request_input", reason: "Retries exhausted.", evidence: retryEvidence(targetOf(configured)) })).rejects.toMatchObject({
+      status: 422, details: expect.objectContaining({ guidance: expect.stringContaining("has not reached its retry ceiling of 5") }),
+    });
+    const transient = await seed({ toolNames: ["fetch"], maxRetries: 5, retryCount: 2,
+      stepMetadata: { toolResult: { error: "provider request timed out" } } });
+    const accepted = await submit(transient, { decision: "request_input", reason: "Retries exhausted.", nextAction: "Choose recovery.",
+      evidence: retryEvidence(targetOf(transient)) });
+    expect(accepted.operatorDecisionId).toBeTruthy();
   });
 
   it("exact replay returns the same committed decision and card", async () => {

@@ -1,12 +1,11 @@
 import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
-import {
-  agents, agentToolGrants, toolDefinitions, workflowDefinitions, workflowRuns,
-  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+import { agents, agentToolGrants, issues, toolDefinitions, workflowRecoveryAuthorities, workflowRuns,
+  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
+import { WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY } from "../workflow/workflow-run-create.js";
 import { decideToolStepRetryEligibility, getWorkflowStepToolNames } from "./tool-step-failure.js";
 
 type SelectDb = Pick<Db, "select">;
@@ -20,44 +19,36 @@ const resolutionAttemptSchema = z.object({
   outcome: z.enum(["failed", "exhausted", "unavailable"]), cause: z.string().trim().min(1).max(300),
 }).strict();
 const admissionCauseSchema = z.enum(["retry_exhausted", "missing_tool_grant", "missing_external_input", "mission_recovery_record"]);
-const targetSchema = z.object({
-  workflowRunId: uuid, stepRunId: uuid.optional(), stepId: z.string().trim().min(1).max(200).optional(),
-  executionGeneration: z.number().int().nonnegative().optional(),
-}).strict();
+const targetSchema = z.object({ workflowRunId: uuid, stepRunId: uuid.optional(), stepId: z.string().trim().min(1).max(200).optional(),
+  executionGeneration: z.number().int().nonnegative().optional() }).strict();
 const evidenceRefSchema = z.object({ kind: z.enum(["tool_recovery_card", "failed_run", "terminal_decision"]), id: uuid }).strict();
 const humanRequiredCauseSchema = z.object({
   kind: z.enum(["missing_tool_grant", "missing_external_input"]), toolName: z.string().trim().min(1).max(200).optional(),
   agentName: z.string().trim().min(1).max(200).optional(), inputName: z.string().trim().min(1).max(200).optional(),
   details: z.string().trim().min(1).max(300).optional(),
 }).strict().superRefine((value, ctx) => {
-  if (value.kind === "missing_tool_grant" && (!value.toolName || !value.agentName)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["toolName"], message: "missing_tool_grant requires toolName and agentName" });
-  }
-  if (value.kind === "missing_external_input" && !value.inputName) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["inputName"], message: "missing_external_input requires inputName" });
-  }
+  if (value.kind === "missing_tool_grant" && (!value.toolName || !value.agentName)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["toolName"], message: "missing_tool_grant requires toolName and agentName" });
+  if (value.kind === "missing_external_input" && !value.inputName) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["inputName"], message: "missing_external_input requires inputName" });
 });
+const toolRecoveryPayloadSchema = z.union([
+  z.object({ schemaVersion: z.literal(1), kind: z.literal("tool_step"), workflowRunId: uuid, stepRunId: uuid }).strict(),
+  z.object({ schemaVersion: z.literal(2), kind: z.literal("tool_step"), companyId: uuid, missionId: uuid, anchorIssueId: uuid,
+    sourceIssueId: uuid, workflowRunId: uuid, stepRunId: uuid }).strict(),
+]);
 
 /** Versioned machine-checkable evidence; prose remains display text, never admission authority. */
 export const ownerHumanResolutionEvidenceSchema = z.object({
   schemaVersion: z.literal(1), exhausted: z.literal(true), cause: admissionCauseSchema,
-  attemptCount: z.number().int().min(0).max(20),
-  lastFailureCause: z.string().trim().min(1).max(500),
+  attemptCount: z.number().int().min(0).max(20), lastFailureCause: z.string().trim().min(1).max(500),
   attempts: z.array(resolutionAttemptSchema).min(1).max(5).optional(), target: targetSchema.optional(),
   evidenceRef: evidenceRefSchema.optional(), humanRequiredCause: humanRequiredCauseSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
   if (value.attemptCount > 0 && !value.attempts) issue("attempts", "attempts are required when attemptCount is positive");
   if (value.attempts && value.attemptCount !== value.attempts.length) issue("attemptCount", "attemptCount must equal the number of structured attempts");
-  if (value.cause === "retry_exhausted" && (!value.target?.stepRunId || value.target.executionGeneration === undefined)) {
-    issue("target", "retry_exhausted requires target workflowRunId, stepRunId and executionGeneration");
-  }
-  if (value.cause === "missing_tool_grant" && (!value.target || (!value.target.stepRunId && !value.target.stepId))) {
-    issue("target", "missing_tool_grant must name the affected step");
-  }
-  if ((value.cause === "missing_external_input" || value.cause === "mission_recovery_record") && !value.evidenceRef) {
-    issue("evidenceRef", "this cause requires a loadable independent evidence reference");
-  }
+  if (value.cause === "retry_exhausted" && (!value.target?.stepRunId || value.target.executionGeneration === undefined)) issue("target", "retry_exhausted requires target workflowRunId, stepRunId and executionGeneration");
+  if (value.cause === "missing_tool_grant" && (!value.target || (!value.target.stepRunId && !value.target.stepId))) issue("target", "missing_tool_grant must name the affected step");
+  if ((value.cause === "missing_external_input" || value.cause === "mission_recovery_record") && !value.evidenceRef) issue("evidenceRef", "this cause requires a loadable independent evidence reference");
   if (value.cause === "missing_tool_grant" && value.humanRequiredCause?.kind !== "missing_tool_grant") issue("humanRequiredCause", "missing_tool_grant cause details are required");
   if (value.cause === "missing_external_input" && value.humanRequiredCause?.kind !== "missing_external_input") issue("humanRequiredCause", "missing_external_input cause details are required");
 });
@@ -83,33 +74,29 @@ export type OwnerHumanAdmissionCauseCode = "R_REWORK_CAPABLE_RUN" | "G_MISSING_T
   | "T_RETRY_EXHAUSTED" | "O_MISSION_RECOVERY_RECORD" | "EVIDENCE_REQUIRED" | "EVIDENCE_MISMATCH" | "IN_FLIGHT_RECOVERY";
 export type OwnerHumanAdmissionResult = { accepted: false; causeCode: OwnerHumanAdmissionCauseCode; guidance: string }
   | { accepted: true; causeCode: Exclude<OwnerHumanAdmissionCauseCode, "R_REWORK_CAPABLE_RUN" | "EVIDENCE_REQUIRED" | "EVIDENCE_MISMATCH" | "IN_FLIGHT_RECOVERY">; guidance: string };
-
-type AuthorityInput = {
-  targetKind: "oversight" | "source_issue" | "tool_step"; sourceIssueId?: string | null;
-  workflowRunId?: string | null; stepRunId?: string | null; agentId: string;
-};
-type Resolution = {
-  run: typeof workflowRuns.$inferSelect | null; steps: Array<typeof workflowStepRuns.$inferSelect>;
-  definitionSteps: unknown[]; definitionRunInputs: unknown[];
-};
+type AuthorityInput = { targetKind: "oversight" | "source_issue" | "tool_step"; sourceIssueId?: string | null;
+  workflowRunId?: string | null; stepRunId?: string | null; agentId: string };
+type Resolution = { run: typeof workflowRuns.$inferSelect | null; steps: Array<typeof workflowStepRuns.$inferSelect>;
+  definitionSteps: unknown[]; definitionRunInputs: unknown[]; hasInputContract: boolean; definitionError: string | null };
 const rejected = (causeCode: OwnerHumanAdmissionCauseCode, guidance: string): OwnerHumanAdmissionResult => ({ accepted: false, causeCode, guidance });
 const accepted = (causeCode: Extract<OwnerHumanAdmissionCauseCode, "G_MISSING_TOOL_GRANT" | "X_MISSING_EXTERNAL_INPUT" | "T_RETRY_EXHAUSTED" | "O_MISSION_RECOVERY_RECORD">, guidance: string): OwnerHumanAdmissionResult => ({ accepted: true, causeCode, guidance });
 
 async function resolveAdmissionTarget(db: SelectDb, companyId: string, missionId: string): Promise<Resolution> {
-  const [run] = await db.select().from(workflowRuns).where(and(
-    eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId),
-  )).orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(1);
-  if (!run) return { run: null, steps: [], definitionSteps: [], definitionRunInputs: [] };
-  const [steps, [definition]] = await Promise.all([
-    db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id)),
-    db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, run.workflowId)).limit(1),
-  ]);
-  let definitionSteps: unknown[] = [];
-  try { definitionSteps = (await loadExecutionDefinition(db, run.id, { requireHistorical: false })).steps; }
-  catch { definitionSteps = Array.isArray(definition?.stepsJson) ? definition.stepsJson : []; }
-  return { run, steps, definitionSteps, definitionRunInputs: Array.isArray(definition?.runInputs) ? definition.runInputs : [] };
+  const [run] = await db.select().from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)))
+    .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(1);
+  if (!run) return { run: null, steps: [], definitionSteps: [], definitionRunInputs: [], hasInputContract: false, definitionError: null };
+  const steps = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id));
+  const metadata = isRecord(run.metadata) ? run.metadata : {};
+  const contract = metadata[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+  try {
+    const definition = await loadExecutionDefinition(db, run.id, { requireHistorical: false });
+    return { run, steps, definitionSteps: definition.steps, definitionRunInputs: Array.isArray(contract) ? contract : [],
+      hasInputContract: Array.isArray(contract), definitionError: null };
+  } catch (error) {
+    return { run, steps, definitionSteps: [], definitionRunInputs: Array.isArray(contract) ? contract : [],
+      hasInputContract: Array.isArray(contract), definitionError: error instanceof Error ? error.message : String(error) };
+  }
 }
-
 function evidenceStep(resolution: Resolution, target: z.infer<typeof targetSchema>) {
   const matches = resolution.steps.filter((step) => target.stepRunId ? step.id === target.stepRunId : step.stepId === target.stepId);
   return matches.length === 1 && resolution.run?.id === target.workflowRunId ? matches[0]! : null;
@@ -118,21 +105,25 @@ function definitionStep(resolution: Resolution, stepId: string): Record<string, 
   const matches = resolution.definitionSteps.filter((step): step is Record<string, unknown> => isRecord(step) && step.id === stepId);
   return matches.length === 1 ? matches[0]! : null;
 }
-function missingValue(value: unknown) {
-  return value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
+function explicitTargetError(resolution: Resolution, target?: z.infer<typeof targetSchema>): string | null {
+  if (!target) return null;
+  if (!resolution.run || target.workflowRunId !== resolution.run.id) return "explicit target names a run other than the mission's current latest run";
+  if (!target.stepRunId && !target.stepId) return null;
+  const step = evidenceStep(resolution, target);
+  if (!step) return "explicit target names a step outside the mission's current latest run or contradicts stepRunId/stepId";
+  if (target.executionGeneration !== undefined && target.executionGeneration !== step.executionGeneration) return "explicit target generation contradicts durable step state";
+  return null;
 }
+const missingValue = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
 
 async function validateMissingGrant(db: SelectDb, input: { companyId: string; authorityAgentId: string; evidence: OwnerHumanResolutionEvidence; resolution: Resolution }): Promise<string | null> {
   const cause = input.evidence.humanRequiredCause, target = input.evidence.target;
   if (!cause || cause.kind !== "missing_tool_grant" || !target) return "missing grant evidence must name the tool, agent and step";
   const stepRun = evidenceStep(input.resolution, target);
   if (!stepRun) return "the cited step is not part of the mission's current latest run or is ambiguous/stale";
-  if (target.executionGeneration !== undefined && target.executionGeneration !== stepRun.executionGeneration) return "the cited step generation is stale";
   const step = definitionStep(input.resolution, stepRun.stepId);
-  if (!step || !getWorkflowStepToolNames(step).includes(cause.toolName!)) return `tool "${cause.toolName}" is not declared in the cited workflow step toolNames`;
-  const matchedAgents = await db.select().from(agents).where(and(
-    eq(agents.companyId, input.companyId), eq(agents.name, cause.agentName!),
-  )).limit(2);
+  if (!step || !getWorkflowStepToolNames(step).includes(cause.toolName!)) return `tool "${cause.toolName}" is not declared in the cited frozen workflow step toolNames`;
+  const matchedAgents = await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.name, cause.agentName!))).limit(2);
   const agent = matchedAgents.length === 1 ? matchedAgents[0]! : null;
   if (!agent) return `agent "${cause.agentName}" is not a unique current company agent`;
   const declaredAgent = [step.agentName, step.agentId, step.assigneeAgentId].find((value) => typeof value === "string" && value.trim());
@@ -144,17 +135,16 @@ async function validateMissingGrant(db: SelectDb, input: { companyId: string; au
     )).limit(1);
   return grants.length ? `tool "${cause.toolName}" is currently granted to agent "${cause.agentName}"` : null;
 }
-
 async function validateMissingExternalInput(input: { evidence: OwnerHumanResolutionEvidence; resolution: Resolution }): Promise<string | null> {
   const cause = input.evidence.humanRequiredCause, ref = input.evidence.evidenceRef, run = input.resolution.run;
   if (!cause || cause.kind !== "missing_external_input" || !ref || !run) return "missing external input requires a failed_run evidence reference on the current latest run";
   if (ref.kind !== "failed_run" || ref.id !== run.id) return "the external-input evidence reference must name the mission's current latest run";
+  if (!input.resolution.hasInputContract) return "the run has no frozen input contract; do not use the live workflow definition — create a replacement run with a captured contract";
   const declarations = input.resolution.definitionRunInputs.filter((item): item is Record<string, unknown> => isRecord(item) && item.key === cause.inputName);
-  if (declarations.length !== 1) return `no authoritative workflow runInputs declaration exists for "${cause.inputName}"; declare it as a required run input before asking a human`;
-  if (declarations[0]!.required === false) return `workflow run input "${cause.inputName}" is not declared required`;
+  if (declarations.length !== 1) return `the frozen launch contract has no workflow runInputs declaration for "${cause.inputName}"; declare it as required before asking a human`;
+  if (declarations[0]!.required === false) return `frozen workflow run input "${cause.inputName}" is not declared required`;
   return missingValue(isRecord(run.metadata) ? run.metadata[cause.inputName!] : undefined) ? null : `workflow run input "${cause.inputName}" is currently present`;
 }
-
 async function validateRetryExhausted(input: { evidence: OwnerHumanResolutionEvidence; resolution: Resolution }): Promise<string | null> {
   const target = input.evidence.target;
   if (!target) return "retry exhaustion evidence must name the exact current run, step and generation";
@@ -162,86 +152,74 @@ async function validateRetryExhausted(input: { evidence: OwnerHumanResolutionEvi
   if (!stepRun) return "the cited retry target is stale, sibling-run evidence, or absent from the mission's current latest run";
   if (target.executionGeneration !== stepRun.executionGeneration) return "the cited retry generation contradicts durable step state";
   if (stepRun.status !== "failed") return "the cited step is not durably failed";
-  const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
-  const exhausted = isRecord(metadata.workflowRetryExhaustion);
-  if (!(stepRun.retryCount >= 2 || exhausted)) return "durable retry facts do not show the bounded retry cap reached";
-  const recordedAttempts = Array.isArray(metadata.workflowRetryAttempts) ? metadata.workflowRetryAttempts.length : null;
-  if (input.evidence.attemptCount !== stepRun.retryCount && input.evidence.attemptCount !== recordedAttempts) return "submitted attemptCount contradicts durable retry facts";
+  const recordedAttempts = Array.isArray(isRecord(stepRun.metadata) ? stepRun.metadata.workflowRetryAttempts : null) ? (stepRun.metadata as Record<string, unknown>).workflowRetryAttempts as unknown[] : null;
+  if (input.evidence.attemptCount !== stepRun.retryCount && input.evidence.attemptCount !== recordedAttempts?.length) return "submitted attemptCount contradicts durable retry facts";
   const step = definitionStep(input.resolution, stepRun.stepId);
-  if (step && decideToolStepRetryEligibility(step, stepRun).deferRecoveryCard) {
-    return "a bounded deterministic retry remains available; use rework/retry before asking a human";
-  }
+  if (!step) return "the frozen execution definition does not contain exactly one cited step; do not use the live workflow definition";
+  const decision = decideToolStepRetryEligibility(step, stepRun);
+  if (!decision.retryExhausted) return `the ${decision.classification.className} failure class has not reached its retry ceiling of ${decision.retryCeiling}; use the configured deterministic retry path before asking a human`;
   return null;
 }
-
 async function validateMissionRecord(db: SelectDb, input: { companyId: string; missionId: string; evidence: OwnerHumanResolutionEvidence; resolution: Resolution }): Promise<string | null> {
   const ref = input.evidence.evidenceRef, run = input.resolution.run;
-  if (!ref || !run) return "mission-only human asks require a loadable diagnosis or recovery record for the current mission run";
-  if (ref.kind === "failed_run") {
-    const [row] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
-      eq(workflowRuns.id, ref.id), eq(workflowRuns.companyId, input.companyId), eq(workflowRuns.missionId, input.missionId),
-    )).limit(1);
-    if (!row || ref.id !== run.id) return "the failed-run reference is not the mission's current latest run";
-    const [terminal] = await db.select({ id: workflowTerminalDecisions.id }).from(workflowTerminalDecisions).where(and(
-      eq(workflowTerminalDecisions.companyId, input.companyId), eq(workflowTerminalDecisions.workflowRunId, run.id),
-    )).limit(1);
-    const exhaustedStep = input.resolution.steps.some((step) => step.status === "failed" && (step.retryCount >= 2
-      || (isRecord(step.metadata) && isRecord(step.metadata.workflowRetryExhaustion))));
-    return terminal || exhaustedStep ? null : "the failed-run reference has no durable exhaustion or terminal-diagnosis facts";
-  }
+  if (!ref || !run) return "mission-only human asks require a loadable unresolved diagnosis or recovery record for the current mission run";
+  if (run.status !== "failed" && !input.resolution.steps.some((step) => step.status === "failed")) return "the current mission run has no unresolved failure for the cited recovery record";
+  if (ref.kind === "failed_run") return "a failed run id is not an independent diagnosis or recovery record; cite a terminal decision or open tool-recovery card";
   if (ref.kind === "terminal_decision") {
-    const [row] = await db.select().from(workflowTerminalDecisions).where(and(
-      eq(workflowTerminalDecisions.id, ref.id), eq(workflowTerminalDecisions.companyId, input.companyId),
-    )).limit(1);
-    return row?.workflowRunId === run.id ? null : "the terminal diagnosis reference is not loadable for the mission's current latest run";
+    const [row] = await db.select().from(workflowTerminalDecisions).where(and(eq(workflowTerminalDecisions.id, ref.id), eq(workflowTerminalDecisions.companyId, input.companyId))).limit(1);
+    if (!row || row.workflowRunId !== run.id) return "the terminal diagnosis reference is not loadable for the mission's current latest run";
+    if (row.decision !== "failed" || !row.policyCause.trim() || !row.discoveryPath.trim() || !row.origin.trim() || !isRecord(row.recoveryGate) || !isRecord(row.capturedStopTargets)) return "the terminal diagnosis record is corrupt or is not a valid unresolved failure diagnosis";
+    const [consumed] = await db.select({ id: workflowRecoveryAuthorities.id }).from(workflowRecoveryAuthorities).where(eq(workflowRecoveryAuthorities.targetDecisionId, row.id)).limit(1);
+    return consumed ? "the terminal diagnosis has already been consumed or superseded; diagnose the current unresolved failure again" : null;
   }
-  const rows = await db.select({ issueId: workflowTransitionEvents.issueId, runId: workflowTransitionEvents.workflowRunId })
-    .from(workflowTransitionEvents).where(and(
-      eq(workflowTransitionEvents.companyId, input.companyId), eq(workflowTransitionEvents.missionId, input.missionId),
-      eq(workflowTransitionEvents.issueId, ref.id), eq(workflowTransitionEvents.eventType, "owner_tool_recovery_target_v1"),
-    )).limit(1);
-  return rows[0]?.runId === run.id ? null : "the tool-recovery card reference is not loadable for the mission's current latest run";
+  const [link] = await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, input.companyId),
+    eq(workflowTransitionEvents.missionId, input.missionId), eq(workflowTransitionEvents.issueId, ref.id), eq(workflowTransitionEvents.eventType, "owner_tool_recovery_target_v1"))).limit(1);
+  if (!link) return "the tool-recovery card reference is not loadable for the mission's current latest run";
+  const payload = toolRecoveryPayloadSchema.safeParse(link.payload);
+  if (!payload.success || payload.data.workflowRunId !== run.id || payload.data.workflowRunId !== link.workflowRunId || payload.data.stepRunId !== link.workflowStepRunId) return "the tool-recovery card linkage is corrupt or contradicts the current run";
+  const [issue] = await db.select().from(issues).where(and(eq(issues.id, ref.id), eq(issues.companyId, input.companyId), eq(issues.missionId, input.missionId))).limit(1);
+  if (!issue || issue.hiddenAt || ["done", "cancelled"].includes(issue.status)) return "the cited recovery issue is closed, superseded, or outside the current mission";
+  return input.resolution.steps.some((step) => step.id === payload.data.stepRunId && step.workflowRunId === run.id && step.status === "failed")
+    ? null : "the cited recovery issue is not bound to the current unresolved failed step";
 }
 
 /** Evaluates every agent-initiated human ask against durable mission/run/step authority. */
 export async function evaluateOwnerHumanCardAdmission(db: SelectDb, input: {
-  companyId: string; missionId: string; decision: string; evidence?: string | null;
-  authority: AuthorityInput;
+  companyId: string; missionId: string; decision: string; evidence?: string | null; authority: AuthorityInput;
 }): Promise<OwnerHumanAdmissionResult> {
   const resolution = await resolveAdmissionTarget(db, input.companyId, input.missionId);
-  const activeStep = resolution.run && ["running", "queued"].includes(resolution.run.status)
-    ? resolution.steps.find((step) => step.status === "running") : undefined;
+  const activeStep = resolution.run && ["running", "queued"].includes(resolution.run.status) ? resolution.steps.find((step) => step.status === "running") : undefined;
   const inFlight = () => rejected("IN_FLIGHT_RECOVERY", "recovery is already in flight for the mission's current latest run; wait for the active retry/rework step instead of opening another human card");
-  const authorityToolRecord = input.authority.targetKind === "tool_step" && resolution.run?.id === input.authority.workflowRunId
-    && resolution.steps.some((step) => step.id === input.authority.stepRunId && step.status === "failed");
-  const authorityRecordAccepted = () => accepted("O_MISSION_RECOVERY_RECORD", "the authority-locked owner recovery/oversight record is the independent mission reference; submitted prose remains display-only");
+  if (activeStep) return inFlight();
+  if (resolution.definitionError) {
+    logger.warn({ code: "owner_human_card_definition_integrity_rejected", workflowRunId: resolution.run?.id }, "owner human card rejected: frozen execution definition is not verifiable");
+    return rejected("EVIDENCE_REQUIRED", `the run's frozen workflow definition cannot be verified (${resolution.definitionError}); do not use the live workflow definition — repair or replace the run contract before asking a human`);
+  }
   const parsed = evaluateOwnerHumanResolutionEvidence(input.evidence);
   if (!parsed.ok) {
-    if (activeStep) return inFlight();
-    if (parsed.reason === "invalid_shape") return rejected("EVIDENCE_REQUIRED",
-      `structured schemaVersion 1 evidence is invalid (${parsed.detail ?? "schema mismatch"}); use a loadable independent recovery/diagnosis reference, not self-authored prose`);
-    if (authorityToolRecord) return authorityRecordAccepted();
-    if (resolution.run?.status === "failed" || resolution.steps.some((step) => step.status === "failed")) {
-      return rejected("R_REWORK_CAPABLE_RUN", "rework/retry first: the mission's current latest run is failed or has a rework-capable failed step; submit validated missing-grant/missing-input evidence only when a human-only cause is independently true");
-    }
-    return authorityRecordAccepted();
+    if (input.authority.targetKind === "source_issue" && !resolution.run) return accepted("O_MISSION_RECOVERY_RECORD", "legacy source-issue human request outside workflow-run recovery authority; submitted prose remains display-only");
+    return rejected("EVIDENCE_REQUIRED", parsed.reason === "invalid_shape"
+      ? `structured schemaVersion 1 evidence is invalid (${parsed.detail ?? "schema mismatch"}); use a loadable independent recovery/diagnosis reference, not self-authored prose`
+      : "structured schemaVersion 1 evidence is required; missing or corrupt diagnosis JSON cannot justify a human card — cite a valid unresolved independent diagnosis or recovery record");
   }
   const evidence = parsed.evidence;
+  const targetError = explicitTargetError(resolution, evidence.target);
+  if (targetError) return rejected("EVIDENCE_MISMATCH", `explicit evidence target contradicts the current run/step authority: ${targetError}`);
   const authorityMismatch = input.authority.targetKind === "tool_step" && ["retry_exhausted", "missing_tool_grant"].includes(evidence.cause)
     && (!evidence.target || evidence.target.workflowRunId !== input.authority.workflowRunId || evidence.target.stepRunId !== input.authority.stepRunId)
     ? "submitted evidence does not match the authority-locked tool-step target" : null;
-  const mismatch = authorityMismatch ?? (evidence.cause === "missing_tool_grant" ? await validateMissingGrant(db, { companyId: input.companyId, authorityAgentId: input.authority.agentId, evidence, resolution })
+  if (authorityMismatch) return rejected("EVIDENCE_MISMATCH", authorityMismatch);
+  const mismatch = evidence.cause === "missing_tool_grant" ? await validateMissingGrant(db, { companyId: input.companyId, authorityAgentId: input.authority.agentId, evidence, resolution })
     : evidence.cause === "missing_external_input" ? await validateMissingExternalInput({ evidence, resolution })
     : evidence.cause === "retry_exhausted" ? await validateRetryExhausted({ evidence, resolution })
-    : await validateMissionRecord(db, { companyId: input.companyId, missionId: input.missionId, evidence, resolution }));
+    : await validateMissionRecord(db, { companyId: input.companyId, missionId: input.missionId, evidence, resolution });
   if (!mismatch) {
     if (evidence.cause === "missing_tool_grant") return accepted("G_MISSING_TOOL_GRANT", "validated current missing tool grant; no automatic retry or grant is permitted");
-    if (evidence.cause === "missing_external_input") return accepted("X_MISSING_EXTERNAL_INPUT", "validated declared required run input is absent in the current run");
-    if (activeStep) return inFlight();
-    if (evidence.cause === "retry_exhausted") return accepted("T_RETRY_EXHAUSTED", "durable retry facts corroborate bounded retry exhaustion");
-    return accepted("O_MISSION_RECOVERY_RECORD", "loadable independent diagnosis/recovery record corroborates the mission-only ask");
+    if (evidence.cause === "missing_external_input") return accepted("X_MISSING_EXTERNAL_INPUT", "validated declared required run input is absent in the frozen launch contract");
+    if (evidence.cause === "retry_exhausted") return accepted("T_RETRY_EXHAUSTED", "durable retry facts corroborate that the failure class reached its own bounded retry ceiling");
+    return accepted("O_MISSION_RECOVERY_RECORD", "loadable unresolved independent diagnosis/recovery record corroborates the mission-only ask");
   }
-  if (activeStep) return inFlight();
+  if (evidence.cause === "mission_recovery_record") return rejected("EVIDENCE_REQUIRED", `the independent diagnosis/recovery evidence was rejected: ${mismatch}`);
   if (resolution.run?.status === "failed" || resolution.steps.some((step) => step.status === "failed")) {
     return rejected("R_REWORK_CAPABLE_RUN", `rework/retry first: the mission's current latest run is failed or has a rework-capable failed step; the submitted ${evidence.cause} evidence was not validated (${mismatch})`);
   }
@@ -257,20 +235,15 @@ export async function assertOwnerHumanSubmissionAdmission(db: SelectDb, input: {
   throw unprocessable(admission.guidance, {
     code: admission.causeCode === "EVIDENCE_REQUIRED" ? "owner_human_resolution_evidence_required"
       : admission.causeCode === "IN_FLIGHT_RECOVERY" ? "mission_rework_in_progress" : "owner_human_card_admission_rejected",
-    admissionCauseCode: admission.causeCode, missionId: input.missionId,
-    decision: input.decision, guidance: admission.guidance,
+    admissionCauseCode: admission.causeCode, missionId: input.missionId, decision: input.decision, guidance: admission.guidance,
   });
 }
-
 export function hasConcreteHumanCardContent(input: { reason?: string | null; nextAction?: string | null }): boolean {
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   const nextAction = typeof input.nextAction === "string" ? input.nextAction.trim() : "";
   return reason.length >= MIN_HUMAN_CARD_TEXT_LENGTH || nextAction.length >= MIN_HUMAN_CARD_TEXT_LENGTH;
 }
-
-export async function findActiveMissionReworkStep(
-  db: SelectDb, companyId: string, missionId: string,
-): Promise<{ workflowRunId: string; stepRunId: string; stepId: string; reworkState?: "failed_rework_capable" } | null> {
+export async function findActiveMissionReworkStep(db: SelectDb, companyId: string, missionId: string): Promise<{ workflowRunId: string; stepRunId: string; stepId: string; reworkState?: "failed_rework_capable" } | null> {
   const baseSelect = () => db.select({ workflowRunId: workflowStepRuns.workflowRunId, stepRunId: workflowStepRuns.id, stepId: workflowStepRuns.stepId })
     .from(workflowStepRuns).innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id));
   const rows = await baseSelect().where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId),
@@ -281,10 +254,7 @@ export async function findActiveMissionReworkStep(
   const failed = failedRows[0];
   return failed ? { ...failed, reworkState: "failed_rework_capable" as const } : null;
 }
-
-export async function findNewerActiveWorkflowRun(
-  db: SelectDb, companyId: string, missionId: string, workflowRunId: string,
-): Promise<{ newerWorkflowRunId: string; status: string } | null> {
+export async function findNewerActiveWorkflowRun(db: SelectDb, companyId: string, missionId: string, workflowRunId: string): Promise<{ newerWorkflowRunId: string; status: string } | null> {
   const targetRows = await db.select({ id: workflowRuns.id, createdAt: workflowRuns.createdAt }).from(workflowRuns).where(and(
     eq(workflowRuns.id, workflowRunId), eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId),
   )).limit(1);

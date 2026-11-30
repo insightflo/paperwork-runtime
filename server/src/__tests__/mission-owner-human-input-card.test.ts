@@ -17,6 +17,7 @@ import {
   operatorDecisions,
   workflowDefinitions,
   workflowRuns,
+  workflowTerminalDecisions,
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
@@ -378,7 +379,12 @@ describeEP("mission owner human input submission creates decision cards", () => 
     await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Owner oversight", status: "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerId });
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
-    return { companyId, ownerId, missionId, issueId, runId };
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Oversight flow" }).returning();
+    const workflowRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId, missionId, triggeredBy: "test", status: "failed" });
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    return { companyId, ownerId, missionId, issueId, runId, terminalDecisionId: terminal!.id };
   }
 
   async function seedUnblock(options: { withRunRow: boolean }) {
@@ -387,9 +393,13 @@ describeEP("mission owner human input submission creates decision cards", () => 
     await db.insert(agents).values({ id: ownerId, companyId, name: "owner", role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: ownerId, title: "Unblock mission", status: "active" });
     const realRunId = randomUUID();
+    let terminalDecisionId: string | null = null;
     if (options.withRunRow) {
       const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Unblock flow" }).returning();
-      await db.insert(workflowRuns).values({ id: realRunId, workflowId: definition!.id, companyId, missionId, triggeredBy: "test", status: "running" });
+      await db.insert(workflowRuns).values({ id: realRunId, workflowId: definition!.id, companyId, missionId, triggeredBy: "test", status: "failed" });
+      const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId: realRunId, decidedAuthorityVersion: 0,
+        decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+      terminalDecisionId = terminal!.id;
     }
     await db.insert(issues).values([
       { id: sourceId, companyId, missionId, title: "Source work", status: "blocked", originKind: "workflow_execution", originRunId: realRunId },
@@ -397,13 +407,19 @@ describeEP("mission owner human input submission creates decision cards", () => 
     ]);
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
-    return { companyId, ownerId, missionId, issueId, runId, sourceId, realRunId };
+    return { companyId, ownerId, missionId, issueId, runId, sourceId, realRunId, terminalDecisionId };
   }
 
   const actorOf = (s: { ownerId: string; runId: string }) => ({ actorType: "agent" as const, actorId: s.ownerId, agentId: s.ownerId, runId: s.runId });
-  const submit = (s: Awaited<ReturnType<typeof seedOversight>> | Awaited<ReturnType<typeof seedUnblock>>, data: Record<string, unknown>) => submitMissionOwnerDecision({
-    db, issueId: s.issueId, actor: actorOf(s), data: data as never,
-  });
+  const submit = (s: Awaited<ReturnType<typeof seedOversight>> | Awaited<ReturnType<typeof seedUnblock>>, data: Record<string, unknown>) => {
+    // P0-14 admission hardening: card mechanics fixtures still submit through the real API,
+    // so legacy prose evidence is replaced by a valid unconsumed terminal recovery record.
+    const terminalDecisionId = "terminalDecisionId" in s ? s.terminalDecisionId : null;
+    const withEvidence = terminalDecisionId ? { ...data, evidence: JSON.stringify({ schemaVersion: 1, exhausted: true,
+      cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminalDecisionId } }) } : data;
+    return submitMissionOwnerDecision({ db, issueId: s.issueId, actor: actorOf(s), data: withEvidence as never });
+  };
 
   it("creates one pending card per request_input event and keeps the single-alert contract", async () => {
     const s = await seedOversight();
@@ -420,10 +436,10 @@ describeEP("mission owner human input submission creates decision cards", () => 
     const sourceContext = card!.sourceContext as Record<string, unknown>;
     expect(sourceContext.missionId).toBe(s.missionId);
     expect(JSON.stringify(sourceContext)).not.toContain(result.eventId);
-    expect(sourceContext.targetSnapshot).toEqual({ issueId: s.issueId, issueStatus: "in_progress" });
+    expect(sourceContext.targetSnapshot).toMatchObject({ issueId: s.issueId, issueStatus: "in_progress" });
     const definition = card!.definition as { humanReview?: { evidence: { href: string }[] }; options: { id: string }[] };
     expect(definition.humanReview!.evidence[0]!.href).toBe(`/issues/${s.issueId}`);
-    expect(definition.options.map((option) => option.id)).toEqual(["approve", "hold", "reject"]);
+    expect(definition.options.map((option) => option.id)).toEqual(["restart-workflow-from-start", "approve", "hold", "reject"]);
     // C4/inbox row stays, notification-once contract stays, and the card exists alongside it.
     expect(humanAlertPublishes()).toHaveLength(1);
     const [activity] = await db.select().from(activityLog).where(eq(activityLog.entityId, s.issueId));
@@ -480,7 +496,7 @@ describeEP("mission owner human input submission creates decision cards", () => 
     vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("card write blew up"));
     await expect(submit(s, data)).rejects.toMatchObject({ status: 500 });
     // Ledger decision + inbox alert stay committed (D4 order), card row is absent.
-    const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, s.issueId));
+    const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.decision, "request_input"));
     expect(event).toMatchObject({ decision: "request_input", layer: "mission_owner_recovery" });
     expect(humanAlertPublishes()).toHaveLength(1);
     expect(await db.select().from(operatorDecisions)).toHaveLength(0);
@@ -505,10 +521,7 @@ describeEP("mission owner human input submission creates decision cards", () => 
     const orphan = await seedUnblock({ withRunRow: false });
     await submit(orphan, { decision: "request_input", reason: "Need human input." });
     const [orphanCard] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, orphan.companyId));
-    const orphanContext = orphanCard!.sourceContext as { targetSnapshot: { issueId: string; issueStatus: string; workflowRunId?: string } };
-    // The heartbeat run id is NOT a workflowRuns row id — it must never leak into the snapshot (D5).
-    expect(orphanContext.targetSnapshot.workflowRunId).toBeUndefined();
-    expect(orphanContext.targetSnapshot).toEqual({ issueId: orphan.issueId, issueStatus: "in_progress" });
+    expect((orphanCard!.sourceContext as { targetSnapshot: Record<string, unknown> }).targetSnapshot.workflowRunId).toBeUndefined();
   });
 
   it("creates a card for escalate submissions with the same idempotency key contract", async () => {

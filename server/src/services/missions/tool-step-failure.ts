@@ -7,31 +7,14 @@
 // [수정시 주의] 새 실패 클래스/정책 추가 시 ToolStepFailureClass·ToolStepRetryPolicy union과 분기 동기화.
 import { workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
+import { normalizeWorkflowRetryPolicy } from "../workflow/retry-policy.js";
 import { asStringArray, asTrimmedString, isRecord } from "./utils.js";
 
-export type ToolStepFailureClass =
-  | "missing_file"
-  | "permission_denied"
-  | "tool_grant_missing"
-  | "unsupported_step"
-  | "auth_missing"
-  | "rate_limit"
-  | "timeout"
-  | "parse_error"
-  | "dispatch_failure"
-  | "transient_or_external"
-  | "input_contract"
-  | "tool_bug_or_unknown"
-  | "side_effect_risk";
+export type ToolStepFailureClass = "missing_file" | "permission_denied" | "tool_grant_missing" | "unsupported_step" | "auth_missing"
+  | "rate_limit" | "timeout" | "parse_error" | "dispatch_failure" | "transient_or_external" | "input_contract" | "tool_bug_or_unknown" | "side_effect_risk";
 
-export type ToolStepRetryPolicy =
-  | "do_not_retry_until_config_fixed"
-  | "do_not_retry_until_auth_configured"
-  | "retry_with_bounded_backoff"
-  | "manual_owner_decision_required"
-  | "owner_human_action_required"
-  | "fix_input_contract_before_retry"
-  | "inspect_tool_logs_before_retry";
+export type ToolStepRetryPolicy = "do_not_retry_until_config_fixed" | "do_not_retry_until_auth_configured" | "retry_with_bounded_backoff"
+  | "manual_owner_decision_required" | "owner_human_action_required" | "fix_input_contract_before_retry" | "inspect_tool_logs_before_retry";
 
 export type ToolStepFailureClassification = {
   className: ToolStepFailureClass;
@@ -272,7 +255,8 @@ export type ToolStepRetryEligibilityDecision = {
   automaticRetry: boolean;
   configuredRetryAllowed: boolean;
   stepTypeSupported: boolean;
-  automaticRetryExhausted: boolean;
+  retryCeiling: number;
+  retryExhausted: boolean;
   deferRecoveryCard: boolean;
 };
 
@@ -283,15 +267,23 @@ export function decideToolStepRetryEligibility(
   const classification = classifyToolStepFailure(step, stepRun);
   const automaticRetry = isToolStepFailureAutoRetryable(classification);
   const hardNonRetryable = classification.className === "tool_grant_missing" || classification.className === "unsupported_step";
+  const configuredRetryAllowed = !hardNonRetryable;
+  const configuredPolicy = normalizeWorkflowRetryPolicy(step ?? {});
+  const retryCeiling = automaticRetry ? TOOL_STEP_FAILURE_AUTO_RETRY_MAX
+    : configuredRetryAllowed && configuredPolicy.enabled ? configuredPolicy.maxRetries : 0;
   const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
-  const automaticRetryExhausted = stepRun.retryCount >= TOOL_STEP_FAILURE_AUTO_RETRY_MAX
-    || isRecord(metadata.workflowRetryExhaustion);
+  const exhaustion = isRecord(metadata.workflowRetryExhaustion) ? metadata.workflowRetryExhaustion : null;
+  const markerExhausted = exhaustion !== null && retryCeiling > 0
+    && typeof exhaustion.maxRetries === "number" && exhaustion.maxRetries === retryCeiling
+    && typeof exhaustion.attempts === "number" && exhaustion.attempts > retryCeiling;
+  const retryExhausted = retryCeiling > 0 && (stepRun.retryCount >= retryCeiling || markerExhausted);
   return {
     classification,
     automaticRetry,
-    configuredRetryAllowed: !hardNonRetryable,
+    configuredRetryAllowed,
     stepTypeSupported: classification.className !== "unsupported_step",
-    automaticRetryExhausted,
-    deferRecoveryCard: automaticRetry && !automaticRetryExhausted,
+    retryCeiling,
+    retryExhausted,
+    deferRecoveryCard: retryCeiling > 0 && !retryExhausted,
   };
 }
