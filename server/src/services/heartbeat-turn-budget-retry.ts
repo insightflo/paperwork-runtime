@@ -11,6 +11,7 @@ import {
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
 } from "./heartbeat-retry-context.js";
 import { enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
+import { readTurnBudgetContinuationDisposition } from "./heartbeat-turn-budget-replay.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
 
 type RunRow = typeof heartbeatRuns.$inferSelect;
@@ -78,6 +79,18 @@ export async function handleTurnBudgetFailureRetry(input: {
   }
 
   if (policy.action === "continue_once") {
+    const freshParent = await input.deps.db
+      .select({ contextSnapshot: heartbeatRuns.contextSnapshot })
+      .from(heartbeatRuns)
+      .where(eq(heartbeatRuns.id, input.run.id))
+      .then((rows) => rows[0] ?? null);
+    const priorDisposition = readTurnBudgetContinuationDisposition(parseObject(freshParent?.contextSnapshot));
+    if (priorDisposition?.outcome === "admitted") {
+      return { continuationQueued: true, suppressFallback };
+    }
+    if (priorDisposition?.outcome === "blocked") {
+      return { continuationQueued: false, suppressFallback };
+    }
     const issueId = input.run.issueId ?? readNonEmptyString(contextSnapshot.issueId);
     const { missionId } = await retryContext(input.deps.db, input.run.companyId, issueId, contextSnapshot);
     const checkpointSnapshot = input.checkpoint ?? null;
@@ -121,7 +134,7 @@ export async function handleTurnBudgetFailureRetry(input: {
           reason: blockedCause,
           admission,
         },
-      });
+      }).catch(() => undefined);
       return { continuationQueued: false, suppressFallback };
     }
 
@@ -130,14 +143,6 @@ export async function handleTurnBudgetFailureRetry(input: {
       checkpoint: checkpointSnapshot,
     }).catch(() => null);
     if (retryRun) {
-      await recordContinuationAdmission({
-        deps: input.deps,
-        run: input.run,
-        outcome: "admitted",
-        cause: "turn_budget_resume",
-        checkpoint,
-        checkpointSnapshot,
-      });
       await input.appendRunEvent({
         eventType: "lifecycle",
         stream: "system",
