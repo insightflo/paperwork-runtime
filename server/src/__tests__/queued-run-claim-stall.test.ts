@@ -38,6 +38,65 @@ describe("queued run claim stall regression", () => {
     })).toBe(false);
   });
 
+  it.each(["process_lost_retry", "adapter_failed_retry", "adapter_fallback"])(
+    "does not treat a %s context-only workflowRunId inherited from closeout as workflow execution scope",
+    (reason) => {
+      expect(hasWorkflowExecutionHint({
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+        contextStepRunId: null,
+        contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        contextGeneration: null,
+        contextSource: "mission_supervision_closeout",
+        wake: {
+          reason,
+          requestKind: reason,
+          workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+          workflowStepRunId: null,
+          workflowExecutionGeneration: null,
+        },
+        wakeRef: null,
+      })).toBe(false);
+    },
+  );
+
+  it("keeps an inherited closeout retry fail-closed when workflow identity exists", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: "step-1",
+      workflowExecutionGeneration: 1,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: "step-1",
+        workflowExecutionGeneration: 1,
+      },
+      wakeRef: null,
+    })).toBe(true);
+  });
+
+  it("keeps a technical retry workflowRunId fail-closed without closeout provenance", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(true);
+  });
+
   it("keeps an ordinary workflowRunId hint fail-closed when it is not the closeout context shape", () => {
     expect(hasWorkflowExecutionHint({
       workflowStepRunId: null,

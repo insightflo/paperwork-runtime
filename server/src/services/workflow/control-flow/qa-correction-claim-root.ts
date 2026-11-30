@@ -197,7 +197,7 @@ async function discoverExecutionScope(db: Db, run: Run,
 
 
   const hasWorkflowHint = hasWorkflowExecutionHint({ workflowStepRunId: expected.workflowStepRunId, workflowExecutionGeneration: expected.workflowExecutionGeneration,
-    contextStepRunId, contextRunId, contextGeneration, wake, wakeRef });
+    contextStepRunId, contextRunId, contextGeneration, contextSource: context.source, wake, wakeRef });
   if (!proof) {
     if (wake?.status === "pending" && wake.runId !== expected.heartbeatRunId)
       throw new QaRemediationAdmissionHold("execution_wake_identity_unproven", []);
