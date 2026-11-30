@@ -90,7 +90,7 @@ describeDb("one pending mission-owner human card per mission (race-safe)", () =>
   const pendingCards = async (companyId: string) =>
     db.select().from(operatorDecisions).where(PENDING_MOI_FILTER(companyId));
 
-  it("two concurrent card issuances on different anchors leave exactly one pending card and fold the repeat into it", async () => {
+  it("two concurrent card issuances on different anchors leave both logical targets pending", async () => {
     const w = await twoAnchorWorld();
     // R2 게이트의 SELECT→INSERT 레이스: 게이트가 pending 부재를 본 뒤(커밋 후) 카드 생성이
     // 일어나는 창구에 서로 다른 앵커의 발행이 동시에 도달하면 두 insert 모두 통과했다.
@@ -101,11 +101,8 @@ describeDb("one pending mission-owner human card per mission (race-safe)", () =>
       submit(w, w.anchorB, w.runB),
     ]);
     const pending = await pendingCards(w.companyId);
-    expect(pending).toHaveLength(1);
-    expect(pending[0]!.sourceContext).toMatchObject({
-      missionId: w.missionId,
-      missionOwnerHumanInput: { repeatCount: 1 },
-    });
+    expect(pending).toHaveLength(2);
+    expect(new Set(pending.map((card) => card.issueId))).toEqual(new Set([w.anchorA, w.anchorB]));
   }, 30_000);
 
   it("the partial unique index rejects a second pending mission-owner human card row for the same mission", async () => {

@@ -12,6 +12,7 @@ import { emitMissionOwnerChoiceCard } from "../services/missions/owner-choice-ca
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { reconcileStaleMissionHumanCards } from "../services/operator-decision-stale-card-reconciler.js";
 import { sweepTerminalAnchorDeadCards } from "../services/operator-decision-dead-card-sweep.js";
+import { createWorkflowRunWithDefinition } from "../services/workflow/workflow-run-create.js";
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -43,8 +44,9 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     await db.insert(agents).values({ id: w.agentId, companyId: w.companyId, name: "Owner", status: "active" });
     await db.insert(missions).values({ id: w.missionId, companyId: w.companyId, ownerAgentId: w.agentId, title: "Mission", status: "active" });
     await db.insert(workflowDefinitions).values({ id: w.definitionId, companyId: w.companyId, name: "wf" });
-    await db.insert(workflowRuns).values({ id: w.runId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
-      status: runStatus, triggeredBy: "test", createdAt: new Date("2026-11-19T00:00:00.000Z") });
+    await createWorkflowRunWithDefinition(db, { workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
+      triggeredBy: "test", metadata: {} }, w.runId);
+    await db.update(workflowRuns).set({ status: runStatus, createdAt: new Date("2026-11-19T00:00:00.000Z") }).where(eq(workflowRuns.id, w.runId));
     await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: w.runId, decidedAuthorityVersion: 0,
       decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.insert(issues).values([
@@ -58,6 +60,10 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     return w;
   }
   type World = Awaited<ReturnType<typeof world>>;
+  async function addFailedRun(w: World, runId: string) {
+    await createWorkflowRunWithDefinition(db, { workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId, triggeredBy: "test", metadata: {} }, runId);
+    await db.update(workflowRuns).set({ status: "failed", createdAt: new Date("2026-11-19T01:00:00.000Z") }).where(eq(workflowRuns.id, runId));
+  }
   async function admissionSubmission(w: World, key: string, expectedLifetime: string | null = null) {
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.missionId, w.missionId))
       .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(1);
@@ -125,8 +131,7 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     const w = await world("failed"); const older = await submitCard(w, "older");
     await answer(older.card.id);
     const newerRunId = randomUUID();
-    await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await addFailedRun(w, newerRunId);
     await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
       decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));
@@ -172,8 +177,7 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
   it("f. replacement rejected at admission while the admitted card is pending -> old card stays", async () => {
     const w = await world("failed"); const older = await submitCard(w, "old-live");
     const newerRunId = randomUUID();
-    await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await addFailedRun(w, newerRunId);
     await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
       decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     // 접수된 카드가 아직 pending 이면 지연된 교체 요청은 materialization 이전의 상입 거부로
@@ -229,8 +233,7 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
   it("i. newer same-kind card answered then newer run fails -> delayed older-run request is rejected", async () => {
     const w = await world("failed");
     const newerRunId = randomUUID();
-    await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await addFailedRun(w, newerRunId);
     await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
       decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));
@@ -256,8 +259,7 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
       await answerChoice(noise.id);
     }
     const newerRunId = randomUUID();
-    await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await addFailedRun(w, newerRunId);
     await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
       decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));

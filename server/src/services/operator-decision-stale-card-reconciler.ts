@@ -5,6 +5,7 @@ import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-curre
 import { compareDurableOrderTuple, durableTimestampUsSql } from "./workflow/workflow-run-order.js";
 import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";
 import { hasMalformedHumanCardExpiry, retireEligibilitySql } from "./operator-decision-stale-card-eligibility.js";
+import { missionHumanCardTargetKey } from "./operator-decision-human-card-target.js";
 export const STALE_HUMAN_CARD_RECONCILER_ACTOR_ID = "system:operator-decision-stale-card-reconciler";
 export const DEFAULT_HUMAN_CARD_TTL_MS = 24 * 60 * 60 * 1000;
 export const CHOICE_CARD_TTL_MS = 2 * 60 * 60 * 1000;
@@ -159,7 +160,7 @@ async function readCardOrder(db: Db, card: PendingMissionHumanCard, missionId: s
 }
 
 async function findNewerAdmittedSameKindCardByOrder(db: Db, input: {
-  companyId: string; missionId: string; kind: string; order: MissionHumanRequestOrder; excludeCardId?: string;
+  companyId: string; missionId: string; kind: string; order: MissionHumanRequestOrder; targetKey?: string | null; excludeCardId?: string;
 }): Promise<Replacement | null> {
   const base = [
     eq(operatorDecisions.companyId, input.companyId),
@@ -186,6 +187,7 @@ async function findNewerAdmittedSameKindCardByOrder(db: Db, input: {
     cursor = rows[rows.length - 1]!;
     for (const row of rows) {
       if (await missionHumanCardKind(db, row.companyId, input.missionId, row.sourceId, row.sourceContext) !== input.kind) continue;
+      if (input.targetKey && missionHumanCardTargetKey(row.sourceContext) !== input.targetKey) continue;
       const order = await readCardOrder(db, row, input.missionId);
       if (!order || compareMissionHumanRequestOrder(order, input.order) !== 1) continue;
       const runReplaced = Boolean(order.runId && input.order.runId && order.runId !== input.order.runId
@@ -202,7 +204,7 @@ async function findNewerAdmittedSameKindCardByOrder(db: Db, input: {
 /** 접수된 pending/resolved 같은-kind 카드가 현재 요청보다 내구 순서상 새 것인지 조회한다. */
 export async function findNewerAdmittedSameKindMissionHumanCard(db: Db, input: {
   companyId: string; missionId: string; kind: string; runId: string | null; requestEventId: string | null;
-  excludeCardId?: string;
+  targetKey?: string | null; excludeCardId?: string;
 }): Promise<Replacement | null> {
   const order = await readMissionHumanRequestOrder(db, input);
   if (!order) return null;
@@ -220,7 +222,8 @@ async function evaluateMissionHumanCardLifetime(db: Db, card: PendingMissionHuma
   const order = kind ? await readCardOrder(db, card, missionId) : null;
   const replacement = kind && order
     ? await findNewerAdmittedSameKindCardByOrder(db, {
-      companyId: card.companyId, missionId, kind, order, excludeCardId: card.id })
+      companyId: card.companyId, missionId, kind, order,
+      targetKey: missionHumanCardTargetKey(card.sourceContext), excludeCardId: card.id })
     : null;
   const anchor = card.issueId ? await db.select({ status: issues.status }).from(issues)
     .where(and(eq(issues.id, card.issueId), eq(issues.companyId, card.companyId))).then((rows) => rows[0] ?? null) : null;

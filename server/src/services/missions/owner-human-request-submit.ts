@@ -26,6 +26,7 @@ import {
   findNewerAdmittedSameKindMissionHumanCard,
   missionHumanDecisionKind,
 } from "../operator-decision-stale-card-reconciler.js";
+import { missionHumanCardTargetKey } from "../operator-decision-human-card-target.js";
 
 export type OwnerHumanSubmissionInput = MissionOwnerDecisionSubmission & {
   readonly humanRequest?: NonNullable<MissionOwnerDecisionSubmit["humanRequest"]>;
@@ -153,6 +154,7 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
     kind: admissionKind,
     runId: auth.run?.id ?? null,
     requestEventId: recorded.eventId,
+    targetKey: missionHumanCardTargetKey({ targetSnapshot: { issueId: auth.anchor.id } }),
   }) : null;
   if (newerAdmitted) {
     throw unprocessable(

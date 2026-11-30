@@ -21,6 +21,7 @@ import { renewOwnerHumanRequestWithCard } from "../services/missions/owner-human
 import { ownerHumanLifetimeSchema } from "../services/missions/owner-human-request-contract.js";
 import { publishLiveEvent } from "../services/live-events.js";
 import { createMissionOwnerHumanInputDecisionCard } from "../services/missions/mission-owner-human-input-card.js";
+import { createWorkflowRunWithDefinition } from "../services/workflow/workflow-run-create.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 // [루트 트랜잭션 카드 실패 주입] 카드 생성은 이제 제출 루트 트랜잭션 안에서 일어난다 — 실패 주입은
@@ -31,10 +32,9 @@ vi.mock("../services/missions/mission-owner-human-input-card.js", async (importO
 });
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-type World = { companyId: string; missionId: string; agentId: string; issueId: string; sourceId: string; runId: string; oldRunId: string };
+type World = { companyId: string; missionId: string; agentId: string; issueId: string; sourceId: string; runId: string; oldRunId: string; workflowRunId: string; evidence: string };
 const keyed = (requestKey: string, expectedCurrentLifetimeId: string | null = null, reason = "A"): MissionOwnerDecisionSubmit => ({
-  decision: "request_input", reason, nextAction: "사람 확인", evidence: "원천 근거",
-  humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId } });
+  decision: "request_input", reason, nextAction: "사람 확인", evidence: "원천 근거", humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId } });
 
 describeDb("C08 actual owner human submission", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: Db, other: Db;
@@ -45,36 +45,43 @@ describeDb("C08 actual owner human submission", () => {
   afterAll(async () => {
     await other?.$client.end({ timeout: 5 }); await db?.$client.end({ timeout: 5 }); await database?.cleanup(); });
   async function world(oversight = false): Promise<World> {
-    const w = { companyId: randomUUID(), missionId: randomUUID(), agentId: randomUUID(), issueId: randomUUID(),
-      sourceId: randomUUID(), runId: randomUUID(), oldRunId: randomUUID() };
+    const w = { companyId: randomUUID(), missionId: randomUUID(), agentId: randomUUID(), issueId: randomUUID(), sourceId: randomUUID(), runId: randomUUID(),
+      oldRunId: randomUUID(), workflowRunId: randomUUID(), evidence: "" };
     await db.insert(companies).values({ id: w.companyId, name: "C08 request", issuePrefix: randomUUID() });
     await db.insert(agents).values({ id: w.agentId, companyId: w.companyId, name: "Owner", status: "active" });
     await db.insert(missions).values({ id: w.missionId, companyId: w.companyId, ownerAgentId: w.agentId, title: "C08 request", status: "active" });
     await db.insert(issues).values([
       { id: w.sourceId, companyId: w.companyId, missionId: w.missionId, title: "Source", status: "blocked" },
-      { id: w.issueId, companyId: w.companyId, missionId: w.missionId, title: "Owner action",
-        status: "in_progress", assigneeAgentId: w.agentId,
-        originKind: oversight ? "mission_main_executor_oversight" : "mission_main_executor_unblock",
-        originId: oversight ? null : w.sourceId },
+      { id: w.issueId, companyId: w.companyId, missionId: w.missionId, title: "Owner action", status: "in_progress", assigneeAgentId: w.agentId,
+        originKind: oversight ? "mission_main_executor_oversight" : "mission_main_executor_unblock", originId: oversight ? null : w.sourceId },
     ]);
     await db.insert(heartbeatRuns).values([w.oldRunId, w.runId].map((id) => ({ id, companyId: w.companyId,
       agentId: w.agentId, issueId: w.issueId, status: id === w.runId ? "running" : "succeeded" })));
     await db.update(issues).set({ checkoutRunId: w.oldRunId }).where(eq(issues.id, w.issueId));
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId: w.companyId, name: "admission evidence" }).returning();
+    await createWorkflowRunWithDefinition(db, { workflowId: definition!.id, companyId: w.companyId, missionId: w.missionId, triggeredBy: "test", metadata: {} }, w.workflowRunId);
+    await db.update(workflowRuns).set({ status: "failed", createdAt: new Date(Date.now() - 600_000) }).where(eq(workflowRuns.id, w.workflowRunId));
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: w.workflowRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    w.evidence = JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal diagnosis records exhausted bounded recovery",
+      evidenceRef: { kind: "terminal_decision", id: terminal!.id } });
     return w;
   }
-  const actor = (w: World) => ({ actorType: "agent" as const, actorId: w.agentId, agentId: w.agentId, runId: w.runId });
-  const submit = (w: World, data = keyed("A"), connection = db) =>
-    submitMissionOwnerDecision({ db: connection, issueId: w.issueId, actor: actor(w), data });
+  const actor = (w: World) => ({ actorType: "agent" as const, actorId: w.agentId, agentId: w.agentId, runId: w.runId }); const submit = (w: World, data = keyed("A"), connection = db) => {
+    const evidence = typeof data.evidence === "string" && data.evidence !== "원천 근거" ? data.evidence : w.evidence;
+    return submitMissionOwnerDecision({ db: connection, issueId: w.issueId, actor: actor(w), data: { ...data, evidence } }); };
+  const seedFailedRun = async (w: World, workflowId: string, workflowRunId: string) => {
+    await createWorkflowRunWithDefinition(db, { workflowId, companyId: w.companyId, missionId: w.missionId, triggeredBy: "test", metadata: {} }, workflowRunId);
+    await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, workflowRunId)); };
   const terminalEvidence = async (w: World, workflowRunId: string) => {
     const [row] = await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId, decidedAuthorityVersion: 0,
       decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
     return JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal diagnosis records exhausted bounded recovery",
       evidenceRef: { kind: "terminal_decision", id: row!.id } });
   };
-  const retryEvidence = (workflowRunId: string, stepRunId: string) => JSON.stringify({ schemaVersion: 1, exhausted: true,
-    cause: "retry_exhausted", attemptCount: 2, lastFailureCause: "bounded retries remained blocked",
-    attempts: [{ action: "retry", outcome: "failed", cause: "bounded retry remained blocked" }, { action: "retry", outcome: "failed", cause: "bounded retry remained blocked" }],
-    target: { workflowRunId, stepRunId, executionGeneration: 0 } });
+  const retryEvidence = (workflowRunId: string, stepRunId: string) => JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "retry_exhausted",
+    attemptCount: 2, lastFailureCause: "bounded retries remained blocked", attempts: [{ action: "retry", outcome: "failed", cause: "bounded retry remained blocked" },
+      { action: "retry", outcome: "failed", cause: "bounded retry remained blocked" }], target: { workflowRunId, stepRunId, executionGeneration: 0 } });
   function app(w: World) {
     const server = express(); server.use(express.json());
     server.use((req, _res, next) => {
@@ -104,7 +111,8 @@ describeDb("C08 actual owner human submission", () => {
   }
 
   it("actual HTTP preserves a public-valid 12000-byte key and replays one event/lifetime/moi2 card", async () => {
-    const w = await world(), key = randomBytes(9000).toString("base64"), body = keyed(key);
+    const w = await world(), key = randomBytes(9000).toString("base64"), body = { ...keyed(key), evidence: "" };
+    body.evidence = w.evidence;
     const first = await request(app(w)).post(`/api/issues/${w.issueId}/owner-recovery/decision`).send(body);
     const again = await request(app(w)).post(`/api/issues/${w.issueId}/owner-recovery/decision`).send(body);
     expect(first.status, JSON.stringify(first.body)).toBe(201); expect(again.status).toBe(201);
@@ -270,9 +278,8 @@ describeDb("C08 actual owner human submission", () => {
   it("uses a verified tool-card run/step while preserving optional human targets and nonhuman tool restrictions", async () => {
     const w = await world(), workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
-      missionId: w.missionId, status: "failed", triggeredBy: "test" });
-    await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2 });
+    await seedFailedRun(w, workflowId, workflowRunId);
+    await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2, metadata: { toolResult: { success: false, failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } } } });
     await db.insert(workflowTransitionEvents).values({ companyId: w.companyId, missionId: w.missionId,
       issueId: w.issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
       eventType: "owner_tool_recovery_target_v1", idempotencyKey: `owner-tool-card:${stepRunId}`,
@@ -286,7 +293,7 @@ describeDb("C08 actual owner human submission", () => {
   it("preserves oversight scope/target prohibition and nonhuman return/schema/reassignment contracts", async () => {
     const w = await world(true), workflowId = randomUUID(), workflowRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "oversight", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId, missionId: w.missionId, status: "failed", triggeredBy: "test" });
+    await seedFailedRun(w, workflowId, workflowRunId);
     await submit(w, { ...keyed("oversight"), sourceIssueRef: "not authority", evidence: await terminalEvidence(w, workflowRunId) });
     expect((await lifetimes(w))[0]!.scope.target).toEqual({ kind: "oversight" });
     expect((await lifetimes(w))[0]!.sourceIssueId).toBeNull();
@@ -303,16 +310,14 @@ describeDb("C08 actual owner human submission", () => {
   it("oversight current read survives a newer failed run and unblocks the CAS replacement loop", async () => {
     const w = await world(true), workflowId = randomUUID(), r1 = randomUUID(), r2 = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "oversight", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
-    await db.insert(workflowRuns).values({ id: r1, workflowId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test", createdAt: new Date(Date.now() - 60_000) });
+    await seedFailedRun(w, workflowId, r1); await db.update(workflowRuns).set({ createdAt: new Date(Date.now() - 60_000) }).where(eq(workflowRuns.id, r1));
     const first = await submit(w, { ...keyed("oversight-r1"), evidence: await terminalEvidence(w, r1) });
     expect((await lifetimes(w))[0]!.cardInput.workflowRunId).toBe(r1);
     await answerPendingCard(w);
     const settled = await request(app(w)).get(`/api/issues/${w.issueId}/owner-recovery/decision/current`);
     expect(settled.status).toBe(200); expect(settled.body.closure).toBeNull();
     expect(settled.body.card.status).toBe("resolved");
-    await db.insert(workflowRuns).values({ id: r2, workflowId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test", parentRunId: null });
+    await seedFailedRun(w, workflowId, r2);
     const current = await request(app(w)).get(`/api/issues/${w.issueId}/owner-recovery/decision/current`);
     expect(current.status, JSON.stringify(current.body)).toBe(200);
     expect(current.body.lifetimeId).toBe(first.lifetimeId);
@@ -335,14 +340,12 @@ describeDb("C08 actual owner human submission", () => {
   it("source scope current read still fails closed when the source run reference moves", async () => {
     const w = await world(), workflowId = randomUUID(), r1 = randomUUID(), r2 = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "source", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
-    await db.insert(workflowRuns).values({ id: r1, workflowId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test" });
+    await seedFailedRun(w, workflowId, r1);
     await db.update(issues).set({ originRunId: r1 }).where(eq(issues.id, w.sourceId));
     await submit(w, { ...keyed("source-r1"), evidence: await terminalEvidence(w, r1) });
     expect((await lifetimes(w))[0]!.cardInput.workflowRunId).toBe(r1);
     await answerPendingCard(w);
-    await db.insert(workflowRuns).values({ id: r2, workflowId, companyId: w.companyId, missionId: w.missionId,
-      status: "failed", triggeredBy: "test" });
+    await seedFailedRun(w, workflowId, r2);
     await db.update(issues).set({ originRunId: r2 }).where(eq(issues.id, w.sourceId));
     const current = await request(app(w)).get(`/api/issues/${w.issueId}/owner-recovery/decision/current`);
     expect(current.status).toBe(409);
@@ -355,9 +358,8 @@ describeDb("C08 actual owner human submission", () => {
     const w = await world(), workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
     const a2 = randomUUID(), a3 = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
-      missionId: w.missionId, status: "failed", triggeredBy: "test" });
-    await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2 });
+    await seedFailedRun(w, workflowId, workflowRunId);
+    await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2, metadata: { toolResult: { success: false, failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } } } });
     const toolLink = (issueId: string, version: 1 | 2) => ({ companyId: w.companyId, missionId: w.missionId,
       issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
       eventType: "owner_tool_recovery_target_v1",
@@ -406,9 +408,8 @@ describeDb("C08 actual owner human submission", () => {
       errorCode: "issue_status_blocked", settledAt: new Date() });
     await db.update(issues).set({ originId: oversightId }).where(eq(issues.id, w.issueId));
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [{ id: "tool", type: "tool", toolNames: ["tool"], onFailure: "retry", maxRetries: 2 }] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
-      missionId: w.missionId, status: "failed", triggeredBy: "test" });
-    await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2 });
+    await seedFailedRun(w, workflowId, workflowRunId);
+    await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed", retryCount: 2, metadata: { toolResult: { success: false, failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } } } });
     await db.insert(workflowTransitionEvents).values({ companyId: w.companyId, missionId: w.missionId,
       issueId: w.issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
       eventType: "owner_tool_recovery_target_v1", idempotencyKey: `owner-tool-card:${stepRunId}`,

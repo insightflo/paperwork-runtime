@@ -10,8 +10,7 @@ import { activePlanDecisionHash } from "./operator-decision-server-context.js";
 import type { operatorDecisionReadService } from "./operator-decisions-read.js";
 import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanRequestCard } from "./missions/owner-human-request-card.js";
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
-import { withdrawPendingMissionHumanCard } from "./missions/mission-owner-human-input-card.js";
-import { findNewerAdmittedSameKindMissionHumanCard, missionHumanCardKind, missionHumanCardWorkflowRunId } from "./operator-decision-stale-card-reconciler.js";
+import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-fence.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -86,41 +85,18 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
         const missionId = validated.input.sourceContext.missionId;
-        let admissionDecisionKind: string | null = null;
+        let storedSourceContext: typeof operatorDecisions.$inferInsert.sourceContext = validated.input.sourceContext;
         if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE && missionId) {
           await tx.select({ id: missions.id }).from(missions).where(and(
             eq(missions.id, missionId), eq(missions.companyId, companyId),
           )).for("update");
-          const kind = await missionHumanCardKind(tx as unknown as Db, companyId, missionId,
-            validated.input.sourceId, validated.input.sourceContext);
-          const newerAdmitted = kind ? await findNewerAdmittedSameKindMissionHumanCard(tx as unknown as Db, {
-            companyId, missionId, kind,
-            runId: missionHumanCardWorkflowRunId(validated.input.sourceContext),
-            requestEventId: validated.input.sourceId,
-          }) : null;
-          if (newerAdmitted) throw unprocessable(
-            "같은 종류의 사람 결정 카드가 더 최신 실행/요청으로 이미 접수되었습니다 — 지연된 과거 실행의 요청은 새 카드를 만들지 않습니다.",
-            { code: "superseded_workflow_run", missionId,
-              workflowRunId: missionHumanCardWorkflowRunId(validated.input.sourceContext),
-              newerWorkflowRunId: newerAdmitted.runId, newerOperatorDecisionId: newerAdmitted.id },
-          );
-          admissionDecisionKind = kind?.startsWith("decision:") ? kind.slice("decision:".length) : null;
-        }
-        // [C1 2026-11-08] 현재 수명(moi2)의 새 카드를 발행하기 전에 미션에 남은 다른 pending
-        // 사람 카드(교체된 이전 수명의 카드·SELECT→INSERT 레이스 잔존)를 같은 트랜잭션에서
-        // 회수한다 — 미션당 pending 1장 부분 고유 인덱스 계약. 현재 수명 카드가 표면을
-        // 이어받으므로 남은 카드는 resolve 불가(stale) 교착이 되지 않는다.
-        if (ownerCard && validated.input.sourceContext.missionId) {
-          await withdrawPendingMissionHumanCard(tx, companyId, validated.input.sourceContext.missionId, {
-            actorId: "system:owner-human-card-dedupe", reason: "superseded_by_current_lifetime",
+          const fence = await fenceMissionHumanCardAdmission(tx as unknown as Db, {
+            companyId, missionId, sourceId: validated.input.sourceId,
+            sourceContext: validated.input.sourceContext, actorId: actor.id,
           });
-        }
-        let storedSourceContext: typeof operatorDecisions.$inferInsert.sourceContext = validated.input.sourceContext;
-        if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE
-          && validated.input.sourceContext.missionId) {
-          storedSourceContext = { ...storedSourceContext,
-            ...(admissionDecisionKind ? { decisionKind: admissionDecisionKind } : {}),
-            planDecisionHash: await activePlanDecisionHash(tx, companyId, validated.input.sourceContext.missionId) };
+          if (fence.existingCardId) return { id: fence.existingCardId, replayed: true };
+          storedSourceContext = { ...fence.storedSourceContext,
+            planDecisionHash: await activePlanDecisionHash(tx, companyId, missionId) } as typeof storedSourceContext;
         }
         const [created] = await tx.insert(operatorDecisions).values({
           companyId,
