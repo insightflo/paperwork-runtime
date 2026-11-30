@@ -46,6 +46,7 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
     blockedIssue: IssueRow,
     options: { renewAfterNoActionWaiting?: boolean; governanceEvidence?: string[]; notifyOwner?: boolean } = {},
   ): Promise<IssueRow> {
+    let suppressOwnerWake = false;
     const result = await db.transaction(async (tx): Promise<EnsureOwnerUnblockResult> => {
       const [mission] = await tx.select().from(missions).where(and(
         eq(missions.id, observedMission.id), eq(missions.companyId, observedMission.companyId))).for("update");
@@ -200,6 +201,8 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
         logger.warn({ err: error, missionId: mission.id, blockedIssueId: source.id }, "Failed to find related knowledge patterns for owner unblock issue");
       }
       const language = await loadCompanySystemLanguage(tx as unknown as Db, mission.companyId);
+      const admission = await admitHumanCardForSource(tx, mission.companyId, source.id);
+      suppressOwnerWake = admission.cause === "auto_recoverable_error_code";
       const issue = await createMissionOwnerActionIssue(tx as unknown as Db, mission.companyId, {
         assigneeAgentId: mission.ownerAgentId,
         description: buildMissionOwnerUnblockDescription(mission, source, {
@@ -218,7 +221,6 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
       // a human decision card — retry/settlement recovery owns them. The anchor itself stays
       // as the owner's bounded work surface (MAX_SOURCE_ANCHORS caps repeats).
       if (current?.pointer.recoveryNeeded) {
-        const admission = await admitHumanCardForSource(tx, mission.companyId, source.id);
         if (!admission.admit) {
           logger.warn({ missionId: mission.id, sourceIssueId: source.id, cause: admission.cause,
             runId: admission.runId, errorCode: admission.errorCode },
@@ -236,7 +238,7 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
         mission: result.mission, source: result.source, escalation: result.capEscalation,
       });
     }
-    if (result.created && options.notifyOwner !== false && deps.onOwnerActionCreated) {
+    if (result.created && options.notifyOwner !== false && deps.onOwnerActionCreated && !suppressOwnerWake) {
       void Promise.resolve(deps.onOwnerActionCreated({
         mission: result.mission, issue: result.issue, sourceIssue: result.source,
         reason: "mission_unblock_action_created",

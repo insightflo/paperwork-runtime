@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 type ToolContentBlock = Record<string, unknown> & {
   type?: unknown;
   text?: unknown;
@@ -11,8 +13,8 @@ export type PiToolOutputBudgets = {
   imageBytes: number;
 };
 
-export const DEFAULT_PI_TOOL_OUTPUT_TEXT_BYTES = 12_000;
-export const DEFAULT_PI_TOOL_STRUCTURED_TEXT_BYTES = 12_000;
+export const DEFAULT_PI_TOOL_OUTPUT_TEXT_BYTES = 6_000;
+export const DEFAULT_PI_TOOL_STRUCTURED_TEXT_BYTES = 6_000;
 export const DEFAULT_PI_TOOL_IMAGE_BYTES = 12_000;
 
 function utf8Bytes(value: string): number {
@@ -180,6 +182,77 @@ function capStructuredValue(value: unknown, budgets: PiToolOutputBudgets, depth 
   return changed ? next : value;
 }
 
+const PI_TOOL_OUTPUT_DEDUP_MIN_BYTES = 256;
+
+type PiToolResultEvent = { toolName?: unknown; content?: unknown; structuredContent?: unknown; isError?: unknown };
+type PiToolResultPatch = { content?: unknown; structuredContent?: unknown };
+type PiToolResultHandler = (event: PiToolResultEvent) => Promise<PiToolResultPatch | undefined>;
+
+export function resolvePiToolOutputDedupEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.PAPERCLIP_PI_TOOL_OUTPUT_DEDUP?.trim().toLowerCase();
+  return raw !== "0" && raw !== "false";
+}
+
+function jsonForHash(value: unknown): string {
+  return JSON.stringify(value) ?? "undefined";
+}
+
+function contentBytesForDedup(content: unknown): number {
+  if (Array.isArray(content)) {
+    return content.reduce((total, block) => {
+      const record = typeof block === "object" && block !== null && !Array.isArray(block)
+        ? block as ToolContentBlock
+        : null;
+      const text = record?.type === "text" && typeof record.text === "string" ? record.text : jsonForHash(block);
+      return total + utf8Bytes(text);
+    }, 0);
+  }
+  if (typeof content === "string") return utf8Bytes(content);
+  return content === undefined ? 0 : utf8Bytes(jsonForHash(content));
+}
+
+function duplicateFingerprint(
+  toolName: string,
+  content: unknown,
+  structuredContent: unknown,
+  hasStructuredContent: boolean,
+): { key: string; bytes: number } | null {
+  try {
+    const contentFingerprint = jsonForHash(content);
+    const structuredFingerprint = hasStructuredContent ? jsonForHash(structuredContent) : "<absent>";
+    const bytes = contentBytesForDedup(content) + (hasStructuredContent ? utf8Bytes(structuredFingerprint) : 0);
+    const key = createHash("sha256").update(jsonForHash([toolName, contentFingerprint, structuredFingerprint])).digest("hex");
+    return { key, bytes };
+  } catch {
+    return null;
+  }
+}
+
+function duplicateNote(toolName: string, omittedBytes: number): string {
+  const tool = sliceUtf8Head(toolName.trim() || "unknown", 32);
+  return `[Paperclip output budget: duplicate of earlier ${tool} result above; ${omittedBytes} identical bytes omitted]`;
+}
+
+function createPiToolOutputBudgetHandler(budgets: PiToolOutputBudgets, dedupEnabled: boolean): PiToolResultHandler {
+  const seen = new Set<string>();
+  return async (event) => {
+    const budgetPatch = budgetToolResultPayload(event, budgets);
+    if (!dedupEnabled || event.isError === true) return budgetPatch ?? undefined;
+    const content = budgetPatch?.content ?? event.content;
+    const structuredContent = budgetPatch && Object.prototype.hasOwnProperty.call(budgetPatch, "structuredContent")
+      ? budgetPatch.structuredContent
+      : event.structuredContent;
+    const toolName = typeof event.toolName === "string" && event.toolName.trim().length > 0 ? event.toolName : "unknown";
+    const fingerprint = duplicateFingerprint(toolName, content, structuredContent, structuredContent !== undefined);
+    if (!fingerprint || fingerprint.bytes < PI_TOOL_OUTPUT_DEDUP_MIN_BYTES) return budgetPatch ?? undefined;
+    if (seen.has(fingerprint.key)) {
+      return { content: [{ type: "text", text: duplicateNote(toolName, fingerprint.bytes) }] };
+    }
+    seen.add(fingerprint.key);
+    return budgetPatch ?? undefined;
+  };
+}
+
 export function budgetToolResultPayload(
   result: { content?: unknown; structuredContent?: unknown },
   budgets: PiToolOutputBudgets = resolvePiToolOutputBudgets(),
@@ -210,19 +283,10 @@ export function budgetToolResultPayload(
   return patch;
 }
 
-type PiToolResultEvent = {
-  content?: unknown;
-  structuredContent?: unknown;
-};
-
 type PiExtensionApi = {
-  on(
-    eventName: "tool_result",
-    handler: (event: PiToolResultEvent) => Promise<{ content?: unknown; structuredContent?: unknown } | undefined>,
-  ): void;
+  on(eventName: "tool_result", handler: PiToolResultHandler): void;
 };
 
 export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
-  const budgets = resolvePiToolOutputBudgets();
-  pi.on("tool_result", async (event) => budgetToolResultPayload(event, budgets) ?? undefined);
+  pi.on("tool_result", createPiToolOutputBudgetHandler(resolvePiToolOutputBudgets(), resolvePiToolOutputDedupEnabled()));
 }

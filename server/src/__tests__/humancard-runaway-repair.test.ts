@@ -84,7 +84,8 @@ describeDb("human card runaway repair (R1–R4)", () => {
     const beforeCards = (await cards(w)).length;
     const beforeAnchors = (await db.select({ id: issues.id }).from(issues).where(and(
       eq(issues.companyId, w.companyId), eq(issues.originKind, "mission_main_executor_unblock")))).length;
-    const anchor = await produce(w);
+    const onOwnerActionCreated = vi.fn();
+    const anchor = await produce(w, { onOwnerActionCreated });
     // 앵커(오너 작업 표면)는 여전히 만들 수 있지만 —
     expect((await db.select({ id: issues.id }).from(issues).where(and(
       eq(issues.companyId, w.companyId), eq(issues.originKind, "mission_main_executor_unblock")))).length)
@@ -92,23 +93,28 @@ describeDb("human card runaway repair (R1–R4)", () => {
     expect(anchor.id).not.toBe(w.oldId);
     // 사람 결정 카드는 새로 발행되지 않는다(수정 전: 갱신마다 +1 — 남발의 직접 경로).
     expect((await cards(w))).toHaveLength(beforeCards);
+    expect(onOwnerActionCreated).not.toHaveBeenCalled();
   });
 
-  it("R1a: suppresses the renewal human card while settlement is still pending (errorCode null, settledAt null)", async () => {
+  it("R1a: suppresses the renewal human card while settlement is still pending but preserves the owner wake", async () => {
     const w = await answeredWorld();
     await seedSourceRun(w, { errorCode: null, settled: false, status: "cancelled" });
     const beforeCards = (await cards(w)).length;
-    await produce(w);
+    const onOwnerActionCreated = vi.fn();
+    await produce(w, { onOwnerActionCreated });
     expect((await cards(w))).toHaveLength(beforeCards);
+    expect(onOwnerActionCreated).toHaveBeenCalledTimes(1);
   });
 
   it("R1a control: still renews the human card for a non-auto-recoverable settled failure", async () => {
     const w = await answeredWorld();
     await seedSourceRun(w, { errorCode: "commandcode_permission_denied", settled: true });
     const beforeCards = (await cards(w)).length;
-    await produce(w);
+    const onOwnerActionCreated = vi.fn();
+    await produce(w, { onOwnerActionCreated });
     // 사람이 판단해야 하는 원인은 기존대로 카드를 발행한다(위축 금지).
     expect((await cards(w))).toHaveLength(beforeCards + 1);
+    expect(onOwnerActionCreated).toHaveBeenCalledTimes(1);
   });
 
   it("R1b: rejects an agent escalate/request_input submission for an auto-recoverable source failure with 422", async () => {

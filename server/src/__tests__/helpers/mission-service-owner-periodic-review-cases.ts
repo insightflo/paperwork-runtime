@@ -55,7 +55,7 @@ export function registerMissionOwnerPeriodicReviewCases(getDb: () => ReturnType<
     expect(onMissionOwnerPeriodicReviewWakeRequested).not.toHaveBeenCalled();
   });
 
-  it("wakes a stalled mission on mission-relative buckets (bucket-idempotent)", async () => {
+  it("wakes a stalled mission once, then suppresses unchanged no-progress buckets", async () => {
     const db = getDb();
     const f = await seedPeriodicReviewMission(db, {
       missionCreatedAt: new Date("2026-08-18T09:00:00.000Z"),
@@ -79,10 +79,11 @@ export function registerMissionOwnerPeriodicReviewCases(getDb: () => ReturnType<
     expect(second.findings.join("\n")).not.toContain("mission_owner_periodic_review_wake_requested");
     expect(onMissionOwnerPeriodicReviewWakeRequested).toHaveBeenCalledTimes(1);
 
-    // 미션 생성 시각 기준 다음 30분 버킷(경과 98분 → 버킷 3) → 다시 1회.
+    // 미션 생성 시각 기준 다음 30분 버킷(경과 98분 → 버킷 3)이라도 구조화 상태가
+    // 그대로면 no-progress 게이트가 중복 깨움을 억제한다.
     const third = await svc.runMainExecutorSupervision({ missionId: f.missionId, staleAfterMinutes: 1, now: new Date("2026-08-18T10:38:00.000Z"), applySafeActions: false, applyOwnerDecisionActions: true, dispatchOwnerDecisionWakeups: true });
-    expect(third.findings.join("\n")).toContain("mission_owner_periodic_review_wake_requested");
-    expect(onMissionOwnerPeriodicReviewWakeRequested).toHaveBeenCalledTimes(2);
+    expect(third.findings.join("\n")).not.toContain("mission_owner_periodic_review_wake_requested");
+    expect(onMissionOwnerPeriodicReviewWakeRequested).toHaveBeenCalledTimes(1);
   });
 
   it("skips a healthy in-flight mission, then wakes once the heartbeat dies", async () => {

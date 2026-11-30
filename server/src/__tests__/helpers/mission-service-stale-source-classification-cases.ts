@@ -122,7 +122,7 @@ export function registerMissionStaleSourceClassificationCases(getDb: () => Retur
     expect(findings).toContain("stale_todo_no_active_execution");
   });
 
-  it("active supervision escalates a stale todo source after timed_out execution", async () => {
+  it("active supervision creates an anchor without an owner wake after timed_out execution", async () => {
     const db = getDb();
     const companyId = randomUUID();
     const ownerAgentId = randomUUID();
@@ -161,12 +161,7 @@ export function registerMissionStaleSourceClassificationCases(getDb: () => Retur
     expect(ownerActions[0]?.description).toContain("timed_out");
     expect(ownerActions[0]?.description).toContain(timedOutRunId);
     expect(ownerActions[0]?.description).toContain("retry_source_issue");
-    expect(onOwnerActionCreated).toHaveBeenCalledTimes(1);
-    expect(onOwnerActionCreated).toHaveBeenCalledWith(expect.objectContaining({
-      mission: expect.objectContaining({ id: missionId }),
-      issue: expect.objectContaining({ originKind: "mission_main_executor_unblock", originId: sourceIssue.id }),
-      sourceIssue: expect.objectContaining({ id: sourceIssue.id, status: "todo" }),
-    }));
+    expect(onOwnerActionCreated).not.toHaveBeenCalled();
   });
 
   it("treats a todo source with a pending queued execution-request as waiting, not stale (Phase 1.5)", async () => {

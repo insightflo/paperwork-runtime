@@ -35,7 +35,7 @@
 
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { issueComments, issues, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { issueComments, workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowVerdictFinding } from "@paperclipai/shared";
 import {
   classifyStepActivation,
@@ -59,12 +59,8 @@ import { applyCapAcceptancePass } from "./qa-cap-acceptance.js";
 import { loadWorkflowApiFeedback, loadWorkflowApiFindings, loadPriorRejectedFindings } from "../validation-verdict-ledger.js";
 import { tryQaRemediationPass } from "./qa-remediation.js";
 import { readCapBoostAmount, type StepIterationAttempt } from "./types.js";
-import {
-  buildQaSourceDefectCardRequestKey,
-  ensureQaSourceDefectOwnerCard,
-  type QaSourceDefectCardQaRef,
-} from "../qa-source-defect-owner-card.js";
 import { activateStepsWithNodeFallback } from "../workflow-core-client-s5.js";
+import { escalateQaSourceDefectToOwner } from "./qa-failure-huddle-handoff.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 
@@ -179,91 +175,6 @@ interface RejectedQaWithFindings {
   readonly effectiveFindings: readonly WorkflowVerdictFinding[] | null;
   /** 재발 승격된 finding id(선언 artifact → 유효 source_data 로 승격된 항목만). */
   readonly promotedFindingIds: readonly string[];
-}
-
-/**
- * [qa defect layer — 즉시 오너 에스컬레이션] findings 전부 source_data 인 generation 은 생산자 리셋/한도
- *   소모 없이 오너 카드로 즉시 넘긴다. 카드는 operator_decisions(기존 시스템)에 행만 추가하며, 해결 체인
- *   (continuation worker → owner wake → mission_owner_decision API)은 기존 것을 재사용한다(규칙 7).
- *   mission/oversight 이슈가 없거나 카드 확보에 실패하면(conflict/failed) false 를 반환 —
- *   caller 는 기존 재작업 경로로 fail-closed 한다.
- */
-async function escalateQaSourceDefectToOwner(input: {
-  readonly db: Db;
-  readonly run: LoopRun;
-  readonly producerStepId: string;
-  readonly iteration: number;
-  readonly maxIterations: number;
-  readonly rejectedQas: readonly RejectedQaWithFindings[];
-  /** 라우팅 결과 — source_only: 리셋 대체 즉시 에스컬레이션, mixed: 기존 재작업과 병행 카드. */
-  readonly route: "source_only" | "mixed";
-}): Promise<boolean> {
-  const { db, run } = input;
-  if (!run.missionId) return false;
-  // continuation wake 대상: mission owner agent 가 assignee 인 oversight 이슈(기존 감독이 유지하는 상시 이슈).
-  const [oversight] = await db
-    .select({ id: issues.id })
-    .from(issues)
-    .where(and(
-      eq(issues.companyId, run.companyId),
-      eq(issues.missionId, run.missionId),
-      eq(issues.originKind, "mission_main_executor_oversight"),
-    ))
-    .limit(1);
-  if (!oversight) return false;
-
-  const qaRefs: QaSourceDefectCardQaRef[] = input.rejectedQas.map((qa) => ({
-    qaStepId: qa.qaStepId,
-    qaIssueId: qa.qaIssueId,
-  }));
-  const findings = input.rejectedQas.flatMap((qa) => qa.findings ?? []);
-  const requestKey = buildQaSourceDefectCardRequestKey({
-    workflowRunId: run.id,
-    producerStepId: input.producerStepId,
-    iteration: input.iteration,
-  });
-
-  // 1) durable routing evidence — 왜 이 generation 에 오너 카드가 떴는지의 DB 기록(규칙 8).
-  await db.insert(workflowTransitionEvents).values({
-    companyId: run.companyId,
-    missionId: run.missionId,
-    workflowRunId: run.id,
-    eventType: "qa_source_defect_routed",
-    layer: "workflow_validation",
-    decision: input.route === "source_only" ? "owner_escalation" : "rework_with_card",
-    reason: "qa_defect_layer_routing",
-    reasonCode: "qa_defect_layer_routing",
-    idempotencyKey: `qa-source-defect-routed:${run.companyId}:${run.id}:${input.producerStepId}:${input.iteration}`,
-    payload: {
-      kind: "qa_source_defect_routed",
-      route: input.route,
-      producerStepId: input.producerStepId,
-      iteration: input.iteration,
-      maxIterations: input.maxIterations,
-      findings,
-      // [qa layer feedback loop] 재발 승격 근거(감사/표시 전용) — findings 는 선언 계층 원본 그대로.
-      promotedFindingIds: input.rejectedQas.flatMap((qa) => qa.promotedFindingIds),
-      qaRefs,
-      cardRequestKey: requestKey,
-    },
-  }).onConflictDoNothing();
-
-  // 2) interactive owner card — requestKey 멱등(회사+키 unique). 카드 확보 실패(conflict/failed)면
-  //   에스컬레이션 성공이 아니다: false 를 반환해 caller 가 기존 재작업 경로로 fail-closed 한다.
-  //   라우팅 사실(1)은 어느 경우든 남는다(감사). created/replayed 만 카드 존재를 보증한다.
-  const card = await ensureQaSourceDefectOwnerCard({
-    db,
-    companyId: run.companyId,
-    missionId: run.missionId,
-    workflowRunId: run.id,
-    producerStepId: input.producerStepId,
-    iteration: input.iteration,
-    maxIterations: input.maxIterations,
-    findings,
-    qaRefs,
-    linkIssueId: oversight.id,
-  });
-  return card.outcome === "created" || card.outcome === "replayed";
 }
 
 /**
@@ -412,6 +323,7 @@ export async function applyBackEdgeReworkPass(
         db,
         run,
         producerStepId: step.id,
+        producerIssueId: stepRun.issueId ?? null,
         iteration: currentIteration,
         maxIterations,
         rejectedQas: rejectedWithFindings,

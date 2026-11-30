@@ -28,6 +28,7 @@ import {
   fillStructuralValidatorToolArgs,
 } from "./structural-materialization.js";
 import { applyPaqoArtifactContracts } from "./paqo-artifact-contracts.js";
+import { applyComplexityAutoSplitExpansion } from "./complexity-auto-split.js";
 import { hasPlanArtifactRole, type PlanningArtifactTool } from "./mission-plan-publication-contract.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import type { PlanRevisionDraft } from "../mission-owner-plan-decisions.js";
@@ -151,8 +152,15 @@ export function buildPaqoWorkflowSteps(
   });
   const plannedSteps = applyCanonicalDependencies(executableUnits, selectedSteps, copiedUnitIds);
   if (plannedSteps.length === 0) return [];
-  // [machine-check gates] machineChecks 가 있는 생산자 뒤에 structural gate 물리化 — 재배선은 B 만(A 불변).
-  const gatedSteps = insertStepMachineCheckGates(plannedSteps, copiedUnitIds);
+  // [complexity auto-split] structured split candidates only; depth-1 slice waves are
+  //   materialized before gates so the original parent step remains the downstream barrier.
+  const splitExpanded = applyComplexityAutoSplitExpansion({
+    units: executableUnits,
+    steps: plannedSteps,
+    copiedStepIds: copiedUnitIds,
+  });
+  // [machine-check gates] machineChecks 가 있는 생산자 뒤에 structural gate 물理化 — 재배선은 B 만(A 불변).
+  const gatedSteps = insertStepMachineCheckGates(splitExpanded.steps, copiedUnitIds);
   // [Hybrid QA] Structural materialization passes (extracted):
   //   - toolArgs reference rewriting
   //   - scoped prompt injection for all QA downstream of structural gates

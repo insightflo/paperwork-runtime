@@ -31,6 +31,7 @@ import { buildMaterializePlanDecisionAction } from "./mission-plan-consumer-diag
 import { buildRevisionMissionPlanningDescription } from "./mission-revision-planning.js";
 import { missionPlanTemplateService } from "./mission-plan-templates.js";
 import { buildOwnerActionExplanations } from "./mission-owner-recovery-explanations.js";
+import { requestMissionTerminalCloseoutWake } from "./mission-wake-guards.js";
 import { isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
 import type { OwnerToolRecoveryOutcome } from "./owner-tool-recovery.js";
 import {
@@ -45,7 +46,6 @@ import {
 } from "./supervision-helpers.js";
 import type { runMissionPreLoopPhases } from "./supervision-pre-loop-phases.js";
 import {
-  claimSupervisionMarkerOnce,
   formatAppliedAction,
   hasOpenOrMissingIssueLessToolRecoveryCard,
   recordRecoveryAction,
@@ -453,26 +453,25 @@ export async function runMissionPostLoopPhases({
           && TERMINAL_CLOSEOUT_RUN_STATUSES.has(runtimeStatus)
           && deps.onMissionTerminalRunCloseoutWakeRequested
         ) {
-          const closeoutKey = `mission-terminal-closeout:${mission.id}:${runtimeUnit.sourceRef.id}:${runtimeStatus}`;
-          const claimed = await claimSupervisionMarkerOnce({
-            db, companyId: mission.companyId, missionId: mission.id,
-            issueId: oversightIssue?.id ?? null,
-            idempotencyKey: closeoutKey, eventType: "mission_terminal_closeout_wake",
-            payload: { planUnitKey: key, runStatus: runtimeStatus, sourceRefId: runtimeUnit.sourceRef.id },
+          const closeoutOutcome = await requestMissionTerminalCloseoutWake(db, {
+            companyId: mission.companyId,
+            missionId: mission.id,
+            planId: activePlan.id,
+            planUnitKey: key,
+            terminalRunId: runtimeUnit.sourceRef.id,
+            terminalRunStatus: runtimeStatus,
+            executionUnits: executionSnapshot.units,
+            oversightIssueId: oversightIssue?.id ?? null,
+            requestWake: (idempotencyKey) => deps.onMissionTerminalRunCloseoutWakeRequested?.({
+              mission,
+              run: { id: runtimeUnit.sourceRef.id, status: runtimeStatus },
+              planUnitKey: key,
+              oversightIssueId: oversightIssue?.id ?? null,
+              idempotencyKey,
+            }),
           });
-          if (claimed) {
-            try {
-              await deps.onMissionTerminalRunCloseoutWakeRequested({
-                mission,
-                run: { id: runtimeUnit.sourceRef.id, status: runtimeStatus },
-                planUnitKey: key,
-                oversightIssueId: oversightIssue?.id ?? null,
-                idempotencyKey: closeoutKey,
-              });
-              findings.push(`workflow_run_terminal_closeout_wake_requested: run=${runtimeUnit.sourceRef.id} status=${runtimeStatus} — mission still active after terminal run; owner asked to reconcile and close out`);
-            } catch (err) {
-              logger.warn({ err, missionId: mission.id }, "mission terminal closeout wake callback failed");
-            }
+          if (closeoutOutcome === "requested") {
+            findings.push(`workflow_run_terminal_closeout_wake_requested: run=${runtimeUnit.sourceRef.id} status=${runtimeStatus} — mission still active after terminal run; owner asked to reconcile and close out`);
           }
         }
       }

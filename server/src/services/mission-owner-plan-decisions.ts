@@ -71,6 +71,7 @@ import {
   isMissionExecutionLiaisonAgent,
 } from "./missions/agent-role-boundaries.js";
 import { buildPaqoWorkflowSteps as buildPaqoWorkflowStepsImpl, type PaqoRevisionReuseOptions } from "./missions/paqo-workflow-steps.js";
+import { attachComplexityAutoSplitFailureHistory } from "./missions/complexity-auto-split-failure-history.js";
 import {
   assertRevisionReuseUnchanged,
   loadRevisionReuseSteps,
@@ -1263,7 +1264,9 @@ export async function recordLatestAuthorizedMissionOwnerPlanDecision({
     ...initialCanonicalDraft,
     refs: {
       ...initialCanonicalDraft.refs,
-      selectedExecutionUnits: recoveredDependencyGraph.graph.units,
+      selectedExecutionUnits: await attachComplexityAutoSplitFailureHistory(db, {
+        companyId, sourceWorkflowRunId: ownershipRow?.sourceWorkflowRunId ?? null, units: recoveredDependencyGraph.graph.units,
+      }),
     },
     steps: recoveredDependencyGraph.graph.draftSteps,
   };

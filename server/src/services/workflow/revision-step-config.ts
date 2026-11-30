@@ -29,7 +29,9 @@ export function revisionStepHash(step: RevisionStep, steps: RevisionStep[] = [],
     "knowledgeBaseIds", "triggerOn", "dynamicChildren", "ownerPlanBootstrapOnly", "bootstrapOnly", "executionMode", "workflowMode",
     "executionControls", "conditionGroup", "graphWorkProductRequired", "autoApproveTools", "graphRetryDelaySeconds",
     "graphRetryBackoff", "graphRetryJitter", "workProductSelectors", "toolArtifactContract",
-    "qaConfig", "deliveryVerification", "capAcceptance", "deliveryRole"]);
+    // Structured auto-split boundaries are execution configuration: slice/synthesis nodes
+    // deliberately narrow the parent unit and must not compare equal to the failed unsplit source.
+    "autoSplitNode", "qaConfig", "deliveryVerification", "capAcceptance", "deliveryRole"]);
   const execution = purpose === "failure" ? Object.fromEntries(Object.entries(config).filter(([k]) => failureKeys.has(k))) : config;
   // The native normalizer accepts aliases, but their raw spelling is not a configuration change.
   if (purpose === "failure") {
@@ -44,6 +46,13 @@ export function revisionStepHash(step: RevisionStep, steps: RevisionStep[] = [],
   // mission title is presentation-only at generation and everything else stays exact bytes. The
   // description is attached after machine-reference normalization so instruction bytes never rewrite.
   const normalizedExecution = normalize(execution) as Record<string, unknown>;
+  // autoSplitNode 는 경계 메타데이터만 실행 구성이다. run-local identity(parentStepId/sliceStepIds)와
+  // trigger provenance(reason)는 제외하고 slice key/count/depth/parallelism 만 비교한다.
+  const autoSplitNode = normalizedExecution.autoSplitNode;
+  if (autoSplitNode && typeof autoSplitNode === "object" && !Array.isArray(autoSplitNode)) {
+    const { parentStepId: _parentStepId, sliceStepIds: _sliceStepIds, reason: _reason, ...boundary } = autoSplitNode as Record<string, unknown>;
+    normalizedExecution.autoSplitNode = boundary;
+  }
   if (purpose === "seed") {
     const boundExecutionSha = readGeneratedExecutionDescriptionSha(step);
     if (boundExecutionSha !== null) {

@@ -64,19 +64,21 @@ function serializeHuddleMetadata(state: ExceptionHuddleState, failureSummary: st
   const { roundTurns, ...metadataInput } = state;
   const metadata = exceptionHuddleMetadataSchema.parse(metadataInput);
   const turns = roundTurnsSchema.parse(roundTurns);
-  return { ...metadata, roundTurns: turns, failureSummary };
+  return { ...metadata, exceptionHuddle: metadata, roundTurns: turns, failureSummary };
 }
 
 function parseHuddleMetadata(value: unknown): ExceptionHuddleView | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  if (record.schemaVersion !== "workflow.exception-huddle.v1") return null;
-  const { roundTurns, failureSummary, ...metadataInput } = record;
+  const nested = record.exceptionHuddle;
+  const nestedRecord = nested && typeof nested === "object" && !Array.isArray(nested) ? nested as Record<string, unknown> : null;
+  const metadataSource = nestedRecord ?? record;
+  if (metadataSource.schemaVersion !== "workflow.exception-huddle.v1") return null;
+  const { roundTurns, failureSummary } = record;
+  const { roundTurns: _nestedTurns, failureSummary: _nestedSummary, ...metadataInput } = metadataSource;
   const metadata = exceptionHuddleMetadataSchema.safeParse(metadataInput);
   const turns = roundTurnsSchema.safeParse(roundTurns);
-  if (!metadata.success || !turns.success || typeof failureSummary !== "string" || failureSummary.trim() === "") {
-    invalidHuddleState();
-  }
+  if (!metadata.success || !turns.success || typeof failureSummary !== "string" || failureSummary.trim() === "") invalidHuddleState();
   return {
     ...metadata.data,
     roundTurns: turns.data as unknown as ExceptionHuddleState["roundTurns"],

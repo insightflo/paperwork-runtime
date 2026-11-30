@@ -115,6 +115,7 @@ export function buildMissionPlanningDescription(input: MissionPlanningDescriptio
     ...renderMissionRevisionContext(input.sourceRevisionContext),
     "## Planning method",
     "- Treat the original request as the source of truth. Infer the mission's work type, target user, use case, constraints, risk, and intended final use before selecting steps.",
+    "- Keep planning exploration bounded: use evidence already in this prompt and inspect only the smallest set of files or records needed for concrete unknowns; do not broadly browse the repository. Stop exploring once the decision can be submitted.",
     "- Define an outcome contract: the usable final result, mission-level success criteria, unacceptable outcomes, and the proof surface that can demonstrate completion.",
     "- Decompose the outcome into execution units. Each unit must declare expectedOutput, acceptanceCriteria, and evidenceRequired that are specific to that action.",
     "- Match each unit to the actual agents, tools, skills, knowledge bases, permissions, and work systems available in the runtime planning dossier.",

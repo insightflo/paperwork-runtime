@@ -1,0 +1,76 @@
+import { agents, heartbeatRuns } from "@paperclipai/db";
+import { parseObject } from "../adapters/utils.js";
+import { evaluateHeartbeatFailureAutoRetryPolicy } from "./heartbeat-retry-context.js";
+import { enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
+
+type RunRow = typeof heartbeatRuns.$inferSelect;
+type AgentRow = typeof agents.$inferSelect;
+
+type RetryEvent = {
+  eventType: string;
+  stream?: "system" | "stdout" | "stderr";
+  level?: "info" | "warn" | "error";
+  message?: string;
+  payload?: Record<string, unknown>;
+};
+
+export interface TurnBudgetFailureRetryHandling {
+  continuationQueued: boolean;
+  suppressFallback: boolean;
+}
+
+export async function handleTurnBudgetFailureRetry(input: {
+  deps: HeartbeatRetryEnqueueDeps;
+  run: RunRow;
+  agent: AgentRow;
+  errorCode: string | null;
+  errorMessage: string | null;
+  exitCode: number | null;
+  overload: boolean;
+  appendRunEvent: (event: RetryEvent) => Promise<unknown>;
+}): Promise<TurnBudgetFailureRetryHandling> {
+  const policy = evaluateHeartbeatFailureAutoRetryPolicy({
+    errorCode: input.errorCode,
+    sessionIdAfter: input.run.sessionIdAfter,
+    contextSnapshot: parseObject(input.run.contextSnapshot),
+  });
+  const suppressFallback = policy.action !== "not_applicable";
+  if (input.overload || policy.action === "not_applicable") {
+    return { continuationQueued: false, suppressFallback };
+  }
+
+  if (policy.action === "continue_once") {
+    const retryRun = await enqueueProcessLossRetry(input.deps, input.run, input.agent, new Date(), {
+      kind: "turn_budget_continuation",
+    }).catch(() => null);
+    if (retryRun) {
+      await input.appendRunEvent({
+        eventType: "lifecycle",
+        stream: "system",
+        level: "warn",
+        message: `Run failed (turn budget exhausted) — queued session-resume continuation ${retryRun.id}`,
+        payload: {
+          exitCode: input.exitCode,
+          errorMessage: input.errorMessage,
+          retryRunId: retryRun.id,
+          continuation: "resume_session",
+        },
+      }).catch(() => undefined);
+    }
+    return { continuationQueued: Boolean(retryRun), suppressFallback };
+  }
+
+  await input.appendRunEvent({
+    eventType: "lifecycle",
+    stream: "system",
+    level: "warn",
+    message: "Run failed - blind automatic retry blocked",
+    payload: {
+      exitCode: input.exitCode,
+      errorMessage: input.errorMessage,
+      errorCode: input.errorCode,
+      reason: policy.reason,
+    },
+  }).catch(() => undefined);
+  return { continuationQueued: false, suppressFallback };
+}
