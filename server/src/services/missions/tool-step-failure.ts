@@ -181,6 +181,16 @@ export function classifyToolStepFailure(
     };
   }
 
+  const dispatchError = asTrimmedString(toolInvocation.dispatchError) ?? asTrimmedString(stepRun.lastDispatchErrorSummary);
+  const permanentDispatchFault = dispatchError
+    ? /(executor is not configured|tools are unavailable|unsupported adapter|no command configured|is not installed|tool registry plugin|artifact_contract_required|workproduct_selector_[a-z0-9_]+|claim orphaned)/i.test(dispatchError) : false;
+  if (dispatchError && permanentDispatchFault) {
+    return {
+      className: "dispatch_failure", retryPolicy: "inspect_tool_logs_before_retry", evidence,
+      rationale: "The dispatch path hit a permanent configuration, contract, or orphaned-claim fault rather than a transient execution timeout.",
+      requiredAction: "Inspect and repair the dispatch/runtime configuration or use the official rerun path; do not auto-retry the same fault.",
+    };
+  }
   if (/(rate limit|too many requests|http 429|\b429\b|quota exceeded)/i.test(runtimeText)) {
     return {
       className: "rate_limit",
@@ -211,13 +221,7 @@ export function classifyToolStepFailure(
     };
   }
 
-  const toolResult = isRecord(metadata.toolResult) ? metadata.toolResult : null;
-  const dispatchError = asTrimmedString(toolInvocation.dispatchError)
-    ?? asTrimmedString(stepRun.lastDispatchErrorSummary);
-  const permanentDispatchFault = dispatchError
-    ? /(executor is not configured|tools are unavailable|unsupported adapter|no command configured|is not installed|tool registry plugin|artifact_contract_required|workproduct_selector_[a-z0-9_]+|claim orphaned)/i.test(dispatchError)
-    : false;
-  if (dispatchError && !permanentDispatchFault) {
+  if (dispatchError) {
     return {
       className: "dispatch_failure",
       retryPolicy: "retry_with_bounded_backoff",

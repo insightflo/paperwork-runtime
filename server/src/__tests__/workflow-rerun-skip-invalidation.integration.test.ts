@@ -73,7 +73,8 @@ it("rerunning a failed upstream tool revives the selected IF branch instead of f
     companyId,
     name: "Rerun skip invalidation",
     steps: [
-      { id: "collect", name: "Collect", type: "tool", toolNames: ["collect-tool"], dependencies: [] },
+      // P0-13: explicit zero cap disables automatic dispatch retry so this test still exercises the manual rerun path.
+      { id: "collect", name: "Collect", type: "tool", toolNames: ["collect-tool"], dependencies: [], onFailure: "retry", maxRetries: 0 },
       {
         id: "gate",
         name: "Gate",

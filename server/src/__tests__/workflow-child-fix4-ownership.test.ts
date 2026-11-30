@@ -222,9 +222,10 @@ describeEmbeddedPostgres("workflow child fix round 4 — ownership", () => {
     const results = await reconcileWorkflowChildStepWaits(db);
     expect(results[0]?.action).toBe("recovered");
     await processQueuedWorkflowToolStepRuns(db);
-    // 자식은 종말(native 실패 경로)이며 재시작 후보가 아니다.
+    // P0-13: executor failure keeps the same child running for bounded in-child retry;
+    // running here is retry continuation, never authorization to materialize/restart another child.
     const [child] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, x.childRunId));
-    expect(child?.status).not.toBe("running");
+    expect(child?.status).toBe("running");
     expect(await reconcileWorkflowChildStepWaits(db)).toHaveLength(0);
   });
 });

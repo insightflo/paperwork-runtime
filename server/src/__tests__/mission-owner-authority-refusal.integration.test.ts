@@ -104,7 +104,9 @@ it("[crash] a crash after delivery but before result submission does not double-
   setWorkflowToolStepExecutor(async () => { throw new Error("crash after delivery, before result submission"); });
   try { await processQueuedWorkflowToolStepRuns(db); } finally { installAuthorityToolExecutor(db); }
   const crashed = await collectorRow(w);
-  expect(crashed.status).toBe("failed"); // 결과 제출 전 중단 — 전달≠실행≠해결
+  // P0-13: delivery-path dispatch crashes are bounded-retried instead of terminally failed immediately.
+  expect(crashed.status).toBe("running"); // 결과 제출 전 중단 — 전달≠실행≠해결, 자동 재시도 대기/진행
+  expect(crashed.retryCount).toBe(1);
   expect((await w.getResult(actionId)).state).not.toBe("resolved");
   const before = (await authoritiesOf(w)).length;
   const replay = await w.call(action, requestId); // 같은 요청 재송 — 현재 attempt 에만 연결

@@ -250,8 +250,10 @@ export function registerWorkflowDagAllToolWorkflowCases(
     });
     expect(failedResult?.status).toBe("running");
     expect(failedResult?.error).toBeUndefined();
+    // P0-13: a failed tool attempt is bounded-retried before terminal failure routing;
+    // the prior failure remains as structured retry evidence rather than a terminal toolResult.
     expect(failedResult?.stepRuns).toEqual(expect.arrayContaining([
-      expect.objectContaining({ stepId: "collect", status: "failed" }),
+      expect.objectContaining({ stepId: "collect", status: "running" }),
       expect.objectContaining({ stepId: "publish", status: "pending" }),
     ]));
 
@@ -260,16 +262,18 @@ export function registerWorkflowDagAllToolWorkflowCases(
       .from(workflowStepRuns)
       .where(eq(workflowStepRuns.id, collectStep.id))
       .then((rows) => rows[0]);
-    expect(failedCollectStep?.lastDispatchErrorSummary).toBe("Tool failed");
+    expect(failedCollectStep?.lastDispatchErrorSummary).toBeNull();
     expect(failedCollectStep?.metadata).toEqual(expect.objectContaining({
-      toolResult: expect.objectContaining({
-        requestId: collectRequest.requestId,
-        toolName: "collect-data",
-        success: false,
-        stderr: "tool exploded",
-        exitCode: 1,
-        error: "Tool failed",
+      workflowRetry: expect.objectContaining({
+        retryNumber: 1,
+        maxRetries: 2,
+        sourceRequestId: collectRequest.requestId,
+        lastErrorSummary: "Tool failed",
       }),
+      workflowRetryAttempts: expect.arrayContaining([
+        expect.objectContaining({ retryNumber: 0, errorSummary: "Tool failed" }),
+      ]),
     }));
+    expect(failedCollectStep?.metadata).not.toHaveProperty("toolResult");
   });
 }
