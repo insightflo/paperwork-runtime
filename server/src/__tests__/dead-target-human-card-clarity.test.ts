@@ -15,6 +15,7 @@ import {
   workflowTerminalDecisions,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { ensureDeadTargetHumanEscalation } from "../services/missions/mission-owner-dead-target-loop.js";
 import {
   createMissionOwnerHumanInputDecisionCard,
@@ -49,7 +50,7 @@ describeDb("dead-target human card failure clarity and fallback replacement", ()
     await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", status: "active" });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: "Clarity mission", status: "active" });
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Onboarding", stepsJson: [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId, missionId, status: "failed", triggeredBy: "test", completedAt: new Date() });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId, companyId, missionId, status: "failed", completedAt: new Date() });
     await db.insert(issues).values({
       id: oversightIssueId, companyId, missionId, title: "[OVERSIGHT] service-onboarding",
       status: opts.oversightStatus ?? "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerAgentId,
