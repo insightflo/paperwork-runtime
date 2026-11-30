@@ -1,7 +1,56 @@
+import type { Db } from "@paperclipai/db";
 import { describe, expect, it } from "vitest";
-import { hasWorkflowExecutionHint } from "../services/workflow/control-flow/qa-workflow-hint.js";
+import { classifyWorkflowExecutionHint, hasWorkflowExecutionHint } from "../services/workflow/control-flow/qa-workflow-hint.js";
 
 describe("queued run claim stall regression", () => {
+  const companyId = "company-1";
+  const agentId = "agent-1";
+  const issueId = "issue-1";
+  const parentRunId = "parent-run-1";
+  const workflowRunId = "workflow-run-1";
+
+  function closeoutLineageDb(parentIssueId: string | null): Db {
+    const parent = {
+      agentId,
+      issueId: parentIssueId,
+      contextSnapshot: {
+        source: "mission_supervision_closeout",
+        wakeReason: "mission_terminal_run_closeout",
+        workflowRunId,
+      },
+    };
+    return { select: () => ({ from: () => ({ where: () => ({ limit: async () => [parent] }) }) }) } as unknown as Db;
+  }
+
+  async function classifyIssueLineage(childIssueId: string | null, parentIssueId: string | null): Promise<boolean> {
+    return classifyWorkflowExecutionHint(closeoutLineageDb(parentIssueId), {
+      companyId, agentId, issueId: childIssueId, retryOfRunId: parentRunId,
+    }, {
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: workflowRunId,
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId,
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    });
+  }
+
+  it("keeps null/null issue lineage fail-closed for inherited process-loss retries", async () => {
+    await expect(classifyIssueLineage(null, null)).resolves.toBe(true);
+  });
+
+  it("keeps a null child issue fail-closed when the parent issue is present", async () => {
+    await expect(classifyIssueLineage(null, issueId)).resolves.toBe(true);
+  });
+
   it("does not treat a mission terminal closeout's context-only workflowRunId as workflow execution scope", () => {
     expect(hasWorkflowExecutionHint({
       workflowStepRunId: null,
