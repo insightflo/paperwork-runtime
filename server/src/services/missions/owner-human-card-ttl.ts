@@ -17,6 +17,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../operator-decision-currentness.js";
+import { reconcileStaleMissionHumanCards } from "../operator-decision-stale-card-reconciler.js";
 
 /** 사람 카드 기본 TTL — 24시간. */
 export const DEFAULT_HUMAN_CARD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -136,6 +137,12 @@ export async function sweepExpiredPendingHumanCards(
   input: { companyId: string; missionId?: string; now?: Date; batchLimit?: number },
 ): Promise<SweepExpiredPendingHumanCardsResult> {
   const now = input.now ?? new Date();
+  await reconcileStaleMissionHumanCards(db, {
+    companyId: input.companyId,
+    missionId: input.missionId,
+    now,
+    batchLimit: input.batchLimit ?? SWEEP_BATCH_LIMIT,
+  });
   const candidates = await db.select({
     id: operatorDecisions.id,
     requestKey: operatorDecisions.requestKey,
