@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentWakeupRequests, missions } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";
+import { listMissionScopedWakesAndHeartbeats } from "../services/missions/governance-wakeup-requests.js";
 import {
   agentWakeupValues, installSleepTrigger, isFenceBlockingPair, isFenceHeldBy, missionFenceKey, reconcile,
   seedCloseoutMission, sessionDb, waitForFenceLock,
@@ -38,6 +39,76 @@ describeDb("mission terminal executable wake admission", () => {
     const rows = await insertWorkflowWakeRequest(seed.db, wakeValues(seed, { status: "skipped", finishedAt: new Date() }));
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe("skipped");
+  });
+
+
+  it("rejects a wake whose typed/context mission and payload mission disagree", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const otherMissionId = randomUUID();
+    await seed.db.insert(missions).values({ id: otherMissionId, companyId: seed.companyId, ownerAgentId: seed.ownerAgentId,
+      title: "Other mission", status: "active" });
+    const key = `wake-scope-conflict-${randomUUID()}`;
+    await expect(insertWorkflowWakeRequest(seed.db, wakeValues(seed, {
+      missionId: seed.missionId,
+      payload: { missionId: otherMissionId },
+      idempotencyKey: key,
+    }))).rejects.toMatchObject({ status: 409, message: "mission_scope_wakeup_conflict" });
+    expect(await seed.db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, key))).toHaveLength(0);
+  });
+
+  it("applies terminal admission to a mission referenced only by payload", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    await seed.db.update(missions).set({ status: "completed" }).where(eq(missions.id, seed.missionId));
+    const key = `wake-payload-terminal-${randomUUID()}`;
+    await expect(insertWorkflowWakeRequest(seed.db, wakeValues(seed, {
+      workflowRunId: null,
+      payload: { missionId: seed.missionId },
+      idempotencyKey: key,
+    }))).rejects.toMatchObject({ status: 409, message: "mission_terminal_wakeup_rejected" });
+    expect(await seed.db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, key))).toHaveLength(0);
+  });
+
+  it("rejects when an issue link resolves to a different mission than the direct mission", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const otherMissionId = randomUUID();
+    await seed.db.insert(missions).values({ id: otherMissionId, companyId: seed.companyId, ownerAgentId: seed.ownerAgentId,
+      title: "Other mission", status: "active" });
+    const key = `wake-issue-conflict-${randomUUID()}`;
+    await expect(insertWorkflowWakeRequest(seed.db, wakeValues(seed, {
+      missionId: otherMissionId,
+      issueId: seed.candidateIssueId,
+      workflowRunId: null,
+      workflowStepRunId: null,
+      idempotencyKey: key,
+    }))).rejects.toMatchObject({ status: 409, message: "mission_scope_wakeup_conflict" });
+    expect(await seed.db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.idempotencyKey, key))).toHaveLength(0);
+  });
+
+
+  it("closeout scopes the same payload mission and run-only links that admission resolves", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const payloadOnlyKey = `wake-payload-closeout-${randomUUID()}`;
+    const runOnlyKey = `wake-run-closeout-${randomUUID()}`;
+    const [payloadOnly] = await insertWorkflowWakeRequest(seed.db, wakeValues(seed, {
+      workflowRunId: null,
+      payload: { missionId: seed.missionId },
+      idempotencyKey: payloadOnlyKey,
+    }));
+    const [runOnly] = await insertWorkflowWakeRequest(seed.db, wakeValues(seed, {
+      missionId: null,
+      workflowRunId: seed.runId,
+      workflowStepRunId: null,
+      idempotencyKey: runOnlyKey,
+    }));
+    const scoped = await listMissionScopedWakesAndHeartbeats(seed.db, {
+      companyId: seed.companyId,
+      missionId: seed.missionId,
+      issueIds: [],
+      stepIds: [],
+      workflowRunIds: [seed.runId],
+    });
+    const ids = new Set(scoped.wakes.map((wake) => wake.id));
+    expect(ids).toEqual(new Set([payloadOnly.id, runOnly.id]));
   });
 
   it("blocks a delayed workflow-run-only admission behind closeout, then rejects it", async () => {

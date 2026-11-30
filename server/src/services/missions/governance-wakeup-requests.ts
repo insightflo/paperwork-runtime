@@ -2,6 +2,7 @@ import type { Db } from "@paperclipai/db";
 import { agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
+import { wakeMissionCloseoutScopePredicates } from "./wake-mission-scope.js";
 
 export type MissionWakeupScopeInput = {
   companyId: string;
@@ -36,26 +37,7 @@ const missionWakeupRequestProjection = {
 } as const;
 
 function missionWakeupScopePredicates(input: MissionWakeupScopeInput): SQL[] {
-  const predicates: SQL[] = [];
-  if (input.wakeupIds.length > 0) predicates.push(inArray(agentWakeupRequests.id, input.wakeupIds));
-  if (input.runIds.length > 0) predicates.push(inArray(agentWakeupRequests.runId, input.runIds));
-  if (input.missionId.trim().length > 0) {
-    predicates.push(eq(agentWakeupRequests.missionId, input.missionId));
-    predicates.push(sql`${agentWakeupRequests.payload}->>'missionId' = ${input.missionId}`);
-  }
-  if (input.issueIds.length > 0) {
-    predicates.push(inArray(agentWakeupRequests.issueId, input.issueIds));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'issueId'`, input.issueIds));
-  }
-  if ((input.workflowRunIds?.length ?? 0) > 0) {
-    predicates.push(inArray(agentWakeupRequests.workflowRunId, input.workflowRunIds!));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowRunId'`, input.workflowRunIds!));
-  }
-  if ((input.stepRunIds?.length ?? 0) > 0) {
-    predicates.push(inArray(agentWakeupRequests.workflowStepRunId, input.stepRunIds!));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowStepRunId'`, input.stepRunIds!));
-  }
-  return predicates;
+  return wakeMissionCloseoutScopePredicates(input);
 }
 
 function missionWakeupRequestBranch(db: Db, input: MissionWakeupScopeInput, scopePredicate: SQL) {
