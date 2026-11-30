@@ -2,7 +2,7 @@
 // human-card materialization commit together under the mission lock.
 import type { Db } from "@paperclipai/db";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { badRequest, conflict, unprocessable } from "../../errors.js";
+import { badRequest, conflict, HttpError, unprocessable } from "../../errors.js";
 import { ownerDecisionRequestsHuman } from "./owner-tool-recovery-eligibility.js";
 import { authorizeOwnerRecoveryApi as authorizeOwnerRecoveryApiWithDependencies } from "./owner-recovery-api-auth.js";
 import {
@@ -264,12 +264,21 @@ export async function submitMissionOwnerDecision(input: {
     });
     let operatorDecisionId: string | undefined;
     if (human) {
-      const card = await createMissionOwnerHumanInputDecisionCard(
-        tx as unknown as Db,
-        supersedeFallbackPending
-          ? { ...human.humanInputCardSpec, allowSupersedeFallback: true }
-          : human.humanInputCardSpec,
-      );
+      let card;
+      try {
+        card = await createMissionOwnerHumanInputDecisionCard(
+          tx as unknown as Db,
+          supersedeFallbackPending
+            ? { ...human.humanInputCardSpec, allowSupersedeFallback: true }
+            : human.humanInputCardSpec,
+        );
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(500, "mission_owner_human_input_card_failed", {
+          code: "mission_owner_human_input_card_failed",
+          decisionEventId: recorded.eventId,
+        });
+      }
       operatorDecisionId = card.decision.id;
     }
     return { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId };

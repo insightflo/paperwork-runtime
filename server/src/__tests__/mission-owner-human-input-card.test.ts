@@ -490,22 +490,22 @@ describeEP("mission owner human input submission creates decision cards", () => 
     expect(context.missionOwnerHumanInput?.repeatCount).toBe(1);
   });
 
-  it("fails closed 5xx when post-commit card creation fails, keeps the ledger, and recreates via requestKey on resubmission", async () => {
+  it("fails closed with a shaped 500 when card creation fails and rolls back the submission atomically", async () => {
     const s = await seedOversight();
     const data = { decision: "request_input", reason: "Need approval." };
     vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("card write blew up"));
     await expect(submit(s, data)).rejects.toMatchObject({ status: 500 });
-    // Ledger decision + inbox alert stay committed (D4 order), card row is absent.
-    const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.decision, "request_input"));
-    expect(event).toMatchObject({ decision: "request_input", layer: "mission_owner_recovery" });
-    expect(humanAlertPublishes()).toHaveLength(1);
+    // P0-14 root-transaction semantics: card failure rolls back ledger + inbox materialization with it.
+    expect(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.decision, "request_input"))).toHaveLength(0);
+    expect(humanAlertPublishes()).toHaveLength(0);
     expect(await db.select().from(operatorDecisions)).toHaveLength(0);
-    // Agent resubmits → ledger dedup returns the same eventId → requestKey idempotency creates the card.
+    // Resubmission is a fresh admission after the rollback and creates exactly one event/card/alert.
     const replay = await submit(s, data);
-    expect(replay.eventId).toBe(event!.id);
+    const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.decision, "request_input"));
+    expect(event).toMatchObject({ id: replay.eventId, decision: "request_input", layer: "mission_owner_recovery" });
     const cards = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, s.companyId));
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.sourceId).toBe(event!.id);
+    expect(cards[0]!.sourceId).toBe(replay.eventId);
     expect(humanAlertPublishes()).toHaveLength(1);
   });
 
