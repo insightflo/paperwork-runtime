@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { agents, agentToolGrants, issues, toolDefinitions, workflowRecoveryAuthorities, workflowRuns,
   workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
@@ -6,6 +6,7 @@ import { unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY } from "../workflow/workflow-run-create.js";
+import { latestWorkflowRunOrder } from "../workflow/workflow-run-order.js";
 import { decideToolStepRetryEligibility, getWorkflowStepToolNames } from "./tool-step-failure.js";
 
 type SelectDb = Pick<Db, "select">;
@@ -83,7 +84,7 @@ const accepted = (causeCode: Extract<OwnerHumanAdmissionCauseCode, "G_MISSING_TO
 
 async function resolveAdmissionTarget(db: SelectDb, companyId: string, missionId: string): Promise<Resolution> {
   const [run] = await db.select().from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)))
-    .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(1);
+    .orderBy(...latestWorkflowRunOrder()).limit(1);
   if (!run) return { run: null, steps: [], definitionSteps: [], definitionRunInputs: [], hasInputContract: false, definitionError: null };
   const steps = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id));
   const metadata = isRecord(run.metadata) ? run.metadata : {};

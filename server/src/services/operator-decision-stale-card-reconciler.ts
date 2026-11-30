@@ -2,27 +2,20 @@ import { and, asc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
+import { compareDurableOrderTuple, durableTimestampUsSql } from "./workflow/workflow-run-order.js";
 export const STALE_HUMAN_CARD_RECONCILER_ACTOR_ID = "system:operator-decision-stale-card-reconciler";
 export const DEFAULT_HUMAN_CARD_TTL_MS = 24 * 60 * 60 * 1000;
 export const CHOICE_CARD_TTL_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_MISSION_STATUSES = new Set(["completed", "cancelled"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const OWNER_HUMAN_LIFETIME_EVENT_TYPE = "owner_human_lifetime_v1";
 const MISSION_OWNER_DECISION_EVENT_TYPE = "mission_owner_decision";
 const SWEEP_PAGE_SIZE = 50;
-type PendingMissionHumanCard = Pick<typeof operatorDecisions.$inferSelect,
-  "id" | "companyId" | "requestKey" | "issueId" | "sourceId" | "sourceContext" | "createdAt">;
+type PendingMissionHumanCard = Pick<typeof operatorDecisions.$inferSelect, "id" | "companyId" | "requestKey" | "issueId" | "sourceId" | "sourceContext" | "createdAt">;
 type Replacement = { id: string; runId: string | null; runReplaced: boolean };
 type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-function readString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
+function readString(value: unknown): string | null { return typeof value === "string" && value.trim().length > 0 ? value.trim() : null; }
 /** expiresAt 명시가 최우선 — 없거나 파싱 불가면 ttlMs → choice(2h) → 기본(24h) 순으로 계산한다. */
-export function humanCardExpiryAtMs(input: {
-  createdAt: Date;
-  sourceContext?: unknown;
-  decisionKind?: string | null;
-}): number {
+export function humanCardExpiryAtMs(input: { createdAt: Date; sourceContext?: unknown; decisionKind?: string | null }): number {
   const ctx = input.sourceContext && typeof input.sourceContext === "object"
     ? input.sourceContext as Record<string, unknown>
     : {};
@@ -35,17 +28,10 @@ export function humanCardExpiryAtMs(input: {
   const kind = (readString(input.decisionKind) ?? readString(ctx.decisionKind))?.toLowerCase();
   return input.createdAt.getTime() + (ttlOverride ?? (kind === "choice" ? CHOICE_CARD_TTL_MS : DEFAULT_HUMAN_CARD_TTL_MS));
 }
-export type MissionHumanCardLifetimeFacts = {
-  missionStatus: string;
-  replacement: Replacement | null;
-  ttlExpired: boolean;
-  anchorDoneOrMissing: boolean;
-  missionId: string;
-  workflowRunId: string | null;
-};
+export type MissionHumanCardLifetimeFacts = { missionStatus: string; replacement: Replacement | null; ttlExpired: boolean;
+  anchorDoneOrMissing: boolean; missionId: string; workflowRunId: string | null };
 /** 사람 카드 수명의 단일 분류점: 미션 종결 → 진짜 접수된 대체 → TTL+앵커 완료. 실패 런은 종결이 아니다. */
-export function decideMissionHumanCardLifetime(facts: MissionHumanCardLifetimeFacts):
-  { reason: string; details: Record<string, unknown> } | null {
+export function decideMissionHumanCardLifetime(facts: MissionHumanCardLifetimeFacts): { reason: string; details: Record<string, unknown> } | null {
   if (TERMINAL_MISSION_STATUSES.has(facts.missionStatus)) {
     return { reason: "mission_terminal", details: { missionId: facts.missionId, missionStatus: facts.missionStatus } };
   }
@@ -62,7 +48,7 @@ export function decideMissionHumanCardLifetime(facts: MissionHumanCardLifetimeFa
   }
   return null;
 }
-function cardWorkflowRunId(sourceContext: unknown): string | null {
+export function missionHumanCardWorkflowRunId(sourceContext: unknown): string | null {
   const ctx = sourceContext && typeof sourceContext === "object" ? sourceContext as Record<string, unknown> : {};
   const direct = typeof ctx.workflowRunId === "string" ? ctx.workflowRunId : null;
   if (direct && UUID_RE.test(direct)) return direct;
@@ -79,7 +65,7 @@ export function missionHumanDecisionKind(decision: unknown): string | null {
   const token = normalizedKindToken(decision);
   return token ? `decision:${token}` : null;
 }
-async function missionHumanCardKind(db: Db, companyId: string, missionId: string,
+export async function missionHumanCardKind(db: Db, companyId: string, missionId: string,
   sourceId: string, sourceContext: unknown): Promise<string | null> {
   const ctx = sourceContext && typeof sourceContext === "object" ? sourceContext as Record<string, unknown> : {};
   const explicit = missionHumanDecisionKind(ctx.decisionKind);
@@ -103,58 +89,58 @@ async function missionHumanCardKind(db: Db, companyId: string, missionId: string
 /** 카드의 내구 요청 순서 — 런 생성 순서를 먼저 보고, 같은 런이면 lifetime/decision 이벤트 순서를 본다. */
 export type MissionHumanRequestOrder = {
   runId: string | null;
-  runCreatedAt: Date | null;
+  runCreatedAtUs: string | null;
   requestEventId: string | null;
-  requestEventCreatedAt: Date | null;
+  requestEventCreatedAtUs: string | null;
 };
-function cardRequestEventId(requestKey: string, sourceId: string): string | null {
-  const lifetime = /^moi2:([0-9a-f-]{36})$/i.exec(requestKey)?.[1];
-  if (lifetime) return lifetime;
+function cardRequestEventId(_requestKey: string, sourceId: string): string | null {
   return UUID_RE.test(sourceId) ? sourceId : null;
 }
 
 export async function readMissionHumanRequestOrder(db: Db, input: {
   companyId: string; missionId: string; runId: string | null; requestEventId: string | null;
 }): Promise<MissionHumanRequestOrder | null> {
-  let runCreatedAt: Date | null = null;
+  let runCreatedAtUs: string | null = null;
   if (input.runId) {
-    const run = await db.select({ missionId: workflowRuns.missionId, createdAt: workflowRuns.createdAt })
+    const run = await db.select({ missionId: workflowRuns.missionId,
+      createdAtUs: durableTimestampUsSql(workflowRuns.createdAt) })
       .from(workflowRuns).where(and(eq(workflowRuns.companyId, input.companyId), eq(workflowRuns.id, input.runId)))
       .then((rows) => rows[0] ?? null);
     if (!run || run.missionId !== input.missionId) return null;
-    runCreatedAt = run.createdAt;
+    runCreatedAtUs = run.createdAtUs;
   }
-  let requestEventCreatedAt: Date | null = null;
+  let requestEventCreatedAtUs: string | null = null;
   if (input.requestEventId) {
     if (!UUID_RE.test(input.requestEventId)) return null;
     const event = await db.select({
       missionId: workflowTransitionEvents.missionId,
       eventType: workflowTransitionEvents.eventType,
-      createdAt: workflowTransitionEvents.createdAt,
+      createdAtUs: durableTimestampUsSql(workflowTransitionEvents.createdAt),
     }).from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.companyId, input.companyId), eq(workflowTransitionEvents.id, input.requestEventId)))
       .then((rows) => rows[0] ?? null);
-    if (!event || event.missionId !== input.missionId
-      || ![OWNER_HUMAN_LIFETIME_EVENT_TYPE, MISSION_OWNER_DECISION_EVENT_TYPE].includes(event.eventType)) return null;
-    requestEventCreatedAt = event.createdAt;
+    if (!event || event.missionId !== input.missionId) return null;
+    requestEventCreatedAtUs = event.createdAtUs;
   }
-  if (!runCreatedAt && !requestEventCreatedAt) return null;
-  return { runId: input.runId, runCreatedAt, requestEventId: input.requestEventId, requestEventCreatedAt };
+  if (!runCreatedAtUs && !requestEventCreatedAtUs) return null;
+  return { runId: input.runId, runCreatedAtUs, requestEventId: input.requestEventId, requestEventCreatedAtUs };
 }
 
 /** 공유 순서 규칙: 1이면 left 가 더 새 요청, -1이면 더 오래된 요청, null 이면 내구 순서를 증명할 수 없다. */
 export function compareMissionHumanRequestOrder(
   left: MissionHumanRequestOrder, right: MissionHumanRequestOrder,
 ): -1 | 0 | 1 | null {
-  const leftRun = left.runCreatedAt?.getTime() ?? null;
-  const rightRun = right.runCreatedAt?.getTime() ?? null;
-  if (leftRun !== null && rightRun !== null && leftRun !== rightRun) return leftRun > rightRun ? 1 : -1;
-  const leftEvent = left.requestEventCreatedAt?.getTime() ?? null;
-  const rightEvent = right.requestEventCreatedAt?.getTime() ?? null;
-  if (leftEvent !== null && rightEvent !== null && leftEvent !== rightEvent) return leftEvent > rightEvent ? 1 : -1;
-  if (leftEvent !== null && rightEvent !== null && leftEvent === rightEvent
-    && left.requestEventId === right.requestEventId && left.runId === right.runId) return 0;
-  return null;
+  const run = compareDurableOrderTuple(
+    { createdAtUs: left.runCreatedAtUs, id: left.runId },
+    { createdAtUs: right.runCreatedAtUs, id: right.runId },
+  );
+  if (run === 1 || run === -1) return run;
+  const event = compareDurableOrderTuple(
+    { createdAtUs: left.requestEventCreatedAtUs, id: left.requestEventId },
+    { createdAtUs: right.requestEventCreatedAtUs, id: right.requestEventId },
+  );
+  if (event !== null) return event;
+  return run;
 }
 
 function cardKeysetAfter(cursor: { createdAtKey: string; id: string } | null) {
@@ -166,7 +152,7 @@ function cardKeysetAfter(cursor: { createdAtKey: string; id: string } | null) {
 async function readCardOrder(db: Db, card: PendingMissionHumanCard, missionId: string) {
   return readMissionHumanRequestOrder(db, {
     companyId: card.companyId, missionId,
-    runId: cardWorkflowRunId(card.sourceContext),
+    runId: missionHumanCardWorkflowRunId(card.sourceContext),
     requestEventId: cardRequestEventId(card.requestKey, card.sourceId),
   });
 }
@@ -202,7 +188,10 @@ async function findNewerAdmittedSameKindCardByOrder(db: Db, input: {
       const order = await readCardOrder(db, row, input.missionId);
       if (!order || compareMissionHumanRequestOrder(order, input.order) !== 1) continue;
       const runReplaced = Boolean(order.runId && input.order.runId && order.runId !== input.order.runId
-        && order.runCreatedAt && input.order.runCreatedAt && order.runCreatedAt > input.order.runCreatedAt);
+        && compareDurableOrderTuple(
+          { createdAtUs: order.runCreatedAtUs, id: order.runId },
+          { createdAtUs: input.order.runCreatedAtUs, id: input.order.runId },
+        ) === 1);
       return { id: row.id, runId: order.runId, runReplaced };
     }
   }
@@ -238,7 +227,7 @@ async function evaluateMissionHumanCardLifetime(db: Db, card: PendingMissionHuma
   const mission = await db.select({ status: missions.status }).from(missions)
     .where(and(eq(missions.id, missionId), eq(missions.companyId, card.companyId))).then((rows) => rows[0] ?? null);
   if (!mission) return null;
-  const runId = cardWorkflowRunId(card.sourceContext);
+  const runId = missionHumanCardWorkflowRunId(card.sourceContext);
   const kind = await missionHumanCardKind(db, card.companyId, missionId, card.sourceId, card.sourceContext);
   const order = kind ? await readCardOrder(db, card, missionId) : null;
   const replacement = kind && order
