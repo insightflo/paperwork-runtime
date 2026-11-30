@@ -32,11 +32,15 @@ export interface MissionTerminalCleanupInput {
   /** @deprecated Source compatibility only; ignored. Generic cancellation may dispatch replacement work. */
   cancelHeartbeatRun?: (runId: string) => Promise<unknown>;
   completeOpenMissionOversightIfSettled?: (mission: MissionRow, completedAt: Date, executor: MissionTerminalCleanupDb) => Promise<void>;
+  /** Optional terminal gate revalidated inside the locked transaction before any terminal write. */
+  beforeTerminalCleanup?: (executor: MissionTerminalCleanupDb) => Promise<boolean>;
+  /** Use PostgreSQL serializable conflict detection for closeout predicates that span producer tables. */
+  serializable?: boolean;
 }
 
 export interface MissionTerminalCleanupResult {
   aborted: boolean;
-  reason: "resume_reactivated" | null;
+  reason: "resume_reactivated" | "guard_not_satisfied" | null;
   stoppedRuntimeIds: string[];
 }
 
@@ -152,9 +156,16 @@ export async function runMissionTerminalCleanup(
     input.pendingMissionUpdates ? input.missionSnapshot : undefined,
   );
   const settled = await db.transaction(async (tx) => {
+    if (input.serializable) {
+      await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
+      await tx.execute(sql`LOCK TABLE agent_wakeup_requests, heartbeat_runs, issue_comments, issues, mission_plan_artifacts, mission_plan_decision_submissions, operator_decisions, schedules, workflow_runs, workflow_step_runs IN SHARE ROW EXCLUSIVE MODE`);
+    }
     const matches = await lockAndCheckMissionTerminalAuthority(tx, input.companyId, input.missionId, captured);
     if (!matches || (!input.pendingMissionUpdates && captured.missionStatus !== input.status)) {
       return { aborted: true, reason: "resume_reactivated" as const, stoppedRuntimeIds: [], processStops: [] };
+    }
+    if (input.beforeTerminalCleanup && !(await input.beforeTerminalCleanup(tx))) {
+      return { aborted: true, reason: "guard_not_satisfied" as const, stoppedRuntimeIds: [], processStops: [] };
     }
     const ownerHuman = await lockMissionOwnerHumanSettlements(tx, input.companyId, input.missionId);
     if (input.pendingMissionUpdates) {
