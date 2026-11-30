@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { missions, schedules } from "@paperclipai/db";
+import { agents, companies, missions, schedules } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { scheduleStore } from "../services/scheduler/schedule-store.js";
 import {
@@ -20,6 +20,35 @@ beforeAll(async () => { tempDb = await startEmbeddedPostgresTestDatabase("schedu
 afterAll(async () => { await tempDb?.cleanup(); });
 
 describeDb("schedule update row version", () => {
+
+  it("rejects disabled create and disabled move onto another company's mission", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const foreignCompanyId = randomUUID();
+    const foreignAgentId = randomUUID();
+    const foreignMissionId = randomUUID();
+    await seed.db.insert(companies).values({ id: foreignCompanyId, name: "Foreign Co",
+      issuePrefix: `F${foreignCompanyId.slice(0, 5)}`, requireBoardApprovalForNewAgents: false });
+    await seed.db.insert(agents).values({ id: foreignAgentId, companyId: foreignCompanyId, name: "Foreign owner",
+      role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
+    await seed.db.insert(missions).values({ id: foreignMissionId, companyId: foreignCompanyId, ownerAgentId: foreignAgentId,
+      title: "Foreign mission", status: "active" });
+
+    await expect(scheduleStore.createSchedule(seed.db, {
+      companyId: seed.companyId, agentId: seed.ownerAgentId, cronExpression: "0 * * * *",
+      timezone: "UTC", missionId: foreignMissionId, enabled: false,
+    })).rejects.toMatchObject({ status: 422, details: { code: "schedule_mission_not_found" } });
+
+    const schedule = await scheduleStore.createSchedule(seed.db, {
+      companyId: seed.companyId, agentId: seed.ownerAgentId, cronExpression: "0 * * * *",
+      timezone: "UTC", missionId: null, enabled: false,
+    });
+    await expect(scheduleStore.updateSchedule(seed.db, schedule.id, { missionId: foreignMissionId }))
+      .rejects.toMatchObject({ status: 422, details: { code: "schedule_mission_not_found" } });
+    const [row] = await seed.db.select().from(schedules).where(eq(schedules.id, schedule.id));
+    expect(row.missionId).toBeNull();
+    expect(row.enabled).toBe(false);
+  });
+
   it("rejects enablement when a concurrent disabled move changed the mission", async () => {
     const seed = await seedCloseoutMission(tempDb!.connectionString);
     const missionB = randomUUID();

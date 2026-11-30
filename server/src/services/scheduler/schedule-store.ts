@@ -33,7 +33,7 @@ async function revalidateScheduleMissionAdmission(
   const mission = await tx.select({ status: missions.status }).from(missions)
     .where(and(eq(missions.companyId, companyId), eq(missions.id, canonicalMissionId)))
     .limit(1).then((rows) => rows[0] ?? null);
-  if (!mission && enabled) {
+  if (!mission) {
     throw unprocessable("Schedule mission was not found in this company", { code: "schedule_mission_not_found" });
   }
   if (!enabled) return;
