@@ -62,10 +62,10 @@ function sameIdentity(entry: ProcessTableEntry, identity: ProcessIdentity): bool
   return hasProof;
 }
 
-async function listUnixProcesses(): Promise<ProcessTableEntry[]> {
+async function listUnixProcesses(timeoutMs: number): Promise<ProcessTableEntry[]> {
   const { stdout } = await execFileAsync("ps", ["-eo", "pid=,ppid=,pgid=,lstart="], {
     encoding: "utf8",
-    timeout: 500,
+    timeout: Math.max(1, Math.min(250, timeoutMs)),
     env: { ...process.env, LC_ALL: "C" },
   });
   const entries: ProcessTableEntry[] = [];
@@ -167,7 +167,7 @@ export async function shutdownProcessTree(
     return { errors, terminatedPids, elapsedMs: Math.max(0, now() - startedAt) };
   }
 
-  const listProcesses = deps.listProcesses ?? listUnixProcesses;
+  const listProcesses = deps.listProcesses ?? (() => listUnixProcesses(deadline - now()));
   const rootIdentity: ProcessIdentity = {
     startTimeMs: input.rootStartedAtMs ?? null,
     pgid: input.rootPgid ?? null,
@@ -195,23 +195,10 @@ export async function shutdownProcessTree(
     }
   }
 
-  let lookupFailed = false;
-  const graceUntil = Math.min(startedAt + Math.max(0, input.graceMs), deadline);
-  while (!lookupFailed && now() < graceUntil) {
-    const remaining = Math.min(20, graceUntil - now(), deadline - now());
-    if (remaining <= 0) break;
-    await sleep(remaining);
-    if (now() >= deadline) break;
-    try {
-      rows = await listProcesses();
-      resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);
-    } catch (err) {
-      lookupFailed = true;
-      errors.push(`process table lookup failed: ${errorMessage(err)}`);
-    }
-  }
+  const waitMs = Math.min(Math.max(0, input.graceMs), Math.max(0, deadline - now()));
+  if (waitMs > 0) await sleep(waitMs);
 
-  if (!lookupFailed && now() < deadline) {
+  if (now() < deadline) {
     try {
       rows = await listProcesses();
       const killTargets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, verified);

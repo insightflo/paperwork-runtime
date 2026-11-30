@@ -95,21 +95,25 @@ describe("shutdownProcessTree ownership safety", () => {
     expect(result.errors.join("\n")).toContain("EPERM");
   });
 
-  it("finishes inside the configured hard bound even when descendants keep appearing", async () => {
+  it("finishes inside the configured hard bound even when process-table lookups are slow", async () => {
     const clock = fakeClock();
-    let nextPid = 101;
+    const signals: SignalCall[] = [];
     const result = await shutdownProcessTree(
       { pid: 100, graceMs: 80, hardBoundMs: 120, rootStartedAtMs: 5_000 },
       {
         platform: "linux",
         now: clock.now,
         sleep: clock.sleep,
-        listProcesses: async () => [entry(100, 1, 5_000), entry(nextPid++, 100, 6_000)],
-        signal: () => {},
+        listProcesses: async () => {
+          await clock.sleep(100);
+          return [entry(100, 1, 5_000), entry(101, 100, 6_000)];
+        },
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
       },
     );
 
     expect(result.elapsedMs).toBeLessThanOrEqual(120);
+    expect(signals.filter((call) => call.signal === "SIGKILL")).toEqual([]);
   });
 
   it("surfaces taskkill errors on Windows without falling back to unverified numeric kills", async () => {
