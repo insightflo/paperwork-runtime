@@ -1,4 +1,5 @@
-import { workflowRuns, type Db } from "@paperclipai/db";
+import { eq } from "drizzle-orm";
+import { workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
 import {
   captureExecutionDefinition,
   EXECUTION_DEFINITION_CREATION_MARKER_VERSION,
@@ -6,6 +7,8 @@ import {
 import type { CreateWorkflowRunInput } from "./types.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { checkMissionRevisionSteps } from "../missions/mission-revision-guard.js";
+
+export const WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "inputContract";
 
 /**
  * [파일 목적] Task5a1 원자적 workflow run 생성. run INSERT 와 실행정의 스냅샷 캡처를
@@ -23,6 +26,8 @@ export async function createWorkflowRunWithDefinition(
   const id = reservedId ?? crypto.randomUUID();
   const now = new Date();
   return await db.transaction(async (tx) => {
+    const [definition] = await tx.select({ runInputs: workflowDefinitions.runInputs }).from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, input.workflowId)).limit(1);
     const [row] = await tx.insert(workflowRuns).values({
       id,
       workflowId: input.workflowId,
@@ -41,6 +46,7 @@ export async function createWorkflowRunWithDefinition(
       scheduledSlotId: input.scheduledSlotId ?? null,
       metadata: {
         ...(input.metadata ?? {}),
+        [WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY]: Array.isArray(definition?.runInputs) ? definition.runInputs : [],
         executionDefinitionVersion: EXECUTION_DEFINITION_CREATION_MARKER_VERSION,
       },
       createdAt: now,
