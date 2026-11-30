@@ -91,17 +91,51 @@ describeDb("engine decision.create mission terminal fence", () => {
     } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); await closeoutDb.$client.end({ timeout: 5 }); }
   });
 
-  it("preserves replay of an already-applied key on a terminal mission", async () => {
+  it("inserts an active mission-scoped create in the TS transaction without invoking the engine", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const requestKey = `engine-ts-write-${randomUUID()}`;
+    const requestHash = `hash-${requestKey}`;
+    const stub = engineStub(decisionRow(seed.companyId, requestKey, requestHash));
+    const result = await createDecision(stub.client, createParams(seed, requestKey), { admissionDb: seed.db } as never);
+    expect(stub.calls).toHaveLength(0);
+    expect(result.created).toBe(true);
+    if (!result.created) throw new Error("expected created decision");
+    expect(result.decision.request_key).toBe(requestKey);
+    expect(result.decision.request_hash).toBe(requestHash);
+    expect(result.decision.status).toBe("pending");
+    const rows = await seed.db.select().from(operatorDecisions).where(eq(operatorDecisions.requestKey, requestKey));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(result.decision.id);
+    expect(rows[0].sourceContext).toMatchObject({ missionId: seed.missionId });
+  });
+
+  it("preserves replay of an already-applied key on a terminal mission without invoking the engine", async () => {
     const seed = await seedCloseoutMission(tempDb!.connectionString);
     const requestKey = `engine-replay-${randomUUID()}`;
     const requestHash = `hash-${requestKey}`;
-    await seed.db.insert(operatorDecisions).values({ companyId: seed.companyId, requestKey, requestHash,
+    const [stored] = await seed.db.insert(operatorDecisions).values({ companyId: seed.companyId, requestKey, requestHash,
       status: "cancelled", interactionType: "action", title: "old", sourceType: "test", sourceId: "s",
-      sourceContext: { missionId: seed.missionId }, definition, cancelledAt: new Date() });
+      sourceContext: { missionId: seed.missionId }, definition, cancelledAt: new Date() }).returning();
     await seed.db.update(missions).set({ status: "completed" }).where(eq(missions.id, seed.missionId));
-    const row = decisionRow(seed.companyId, requestKey, requestHash);
-    const client = { call: async () => ({ created: false, replayed: true, decision: row }) } as unknown as PaperworkEngineClient;
-    await expect(createDecision(client, createParams(seed, requestKey), { admissionDb: seed.db } as never))
-      .resolves.toEqual({ created: false, replayed: true, decision: row });
+    const stub = engineStub(decisionRow(seed.companyId, requestKey, requestHash));
+    const result = await createDecision(stub.client, createParams(seed, requestKey), { admissionDb: seed.db } as never);
+    expect(stub.calls).toHaveLength(0);
+    expect(result).toMatchObject({ created: false, replayed: true });
+    if (result.created || !("replayed" in result)) throw new Error("expected replayed decision");
+    expect(result.decision.id).toBe(stored.id);
+    expect(result.decision.status).toBe("cancelled");
+  });
+
+  it("preserves request-key hash conflict as a typed union without invoking the engine", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const requestKey = `engine-conflict-${randomUUID()}`;
+    await seed.db.insert(operatorDecisions).values({ companyId: seed.companyId, requestKey, requestHash: "other-hash",
+      interactionType: "action", title: "old", sourceType: "test", sourceId: "s",
+      sourceContext: { missionId: seed.missionId }, definition });
+    const requestHash = `hash-${requestKey}`;
+    const stub = engineStub(decisionRow(seed.companyId, requestKey, requestHash));
+    await expect(createDecision(stub.client, createParams(seed, requestKey), { admissionDb: seed.db } as never))
+      .resolves.toEqual({ created: false, conflict: "request_key" });
+    expect(stub.calls).toHaveLength(0);
   });
 });

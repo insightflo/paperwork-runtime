@@ -25,6 +25,7 @@ function listTsFiles(dir: string): string[] {
 // which the second test pins instead.
 const FENCED_INSERT_FILES: Record<string, RegExp> = {
   "operator-decision-create.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
+  "paperwork-engine-decision-admission.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
   "missions/owner-choice-card-emit.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
   "workflow/human-wait-card.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
   "workflow/qa-rebind-card.ts": /lockMissionTerminalFence/,

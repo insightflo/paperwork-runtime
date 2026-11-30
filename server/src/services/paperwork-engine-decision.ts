@@ -7,7 +7,7 @@
 import type { Db } from "@paperclipai/db";
 import { PaperworkEngineError, type PaperworkEngineClient } from "./paperwork-engine-client.js";
 import {
-  decisionCreateCarriesMissionScope, withDecisionCreateMissionAdmission,
+  createMissionScopedDecisionInTs, decisionCreateCarriesMissionScope,
 } from "./paperwork-engine-decision-admission.js";
 import {
   classifyHeartbeatRpcError, type HeartbeatRpcErrorClassification,
@@ -205,13 +205,13 @@ export async function createDecision(
     throw new RangeError("quality_action_id requires continuation_mode = 'none'");
   }
   const { admissionDb, ...engineCallOpts } = callOpts ?? {};
-  const invoke = () => client.call<unknown>("decision.create", wire, engineCallOpts);
-  if (decisionCreateCarriesMissionScope(params) && !admissionDb) {
+  const missionScoped = decisionCreateCarriesMissionScope(params);
+  if (missionScoped && !admissionDb) {
     throw new Error("mission-scoped decision.create requires admissionDb");
   }
-  const result = admissionDb && decisionCreateCarriesMissionScope(params)
-    ? await withDecisionCreateMissionAdmission(admissionDb, params, invoke)
-    : await invoke();
+  const result = missionScoped
+    ? await createMissionScopedDecisionInTs(admissionDb!, params)
+    : await client.call<unknown>("decision.create", wire, engineCallOpts);
   if (!isRec(result) || typeof result.created !== "boolean") throw proto("bad decision.create result shape");
   if (result.created === true) {
     exact(result, ["created", "decision"], "decision.create");
