@@ -9,21 +9,20 @@ export function buildWorkflowApiCloseoutLines(input: {
 }): string[] {
   const lines = [
     "Workflow API closeout:",
-    "- Use the installed `paperclip` skill for request examples and Paperclip API environment variables.",
+    "- Use `paperclip` skill for API examples/env vars.",
   ];
   if (input.requiresWorkProduct) {
-    lines.push("- If this step creates or reuses a file artifact, register it with `POST /api/issues/{issueId}/workflow/artifacts` before completion.");
-    lines.push("- If this step publishes a public URL, register it with `POST /api/issues/{issueId}/workflow/artifacts` using `type: \"preview_url\"` and `url` before completion.");
+    lines.push("- Register artifacts via the WorkProduct registration contract below.");
   }
   if (input.requiresVerdict) {
-    lines.push("- Submit the official `PASS`, `REQUEST_CHANGES`, or `INSUFFICIENT_EVIDENCE` verdict with `POST /api/issues/{issueId}/workflow/verdict` before completion.");
-    lines.push("- `REQUEST_CHANGES` requires `findings`: one entry per blocking defect with `id`, `summary`, `layer` (`artifact` = the produced deliverable, `source_data` = upstream source data). Example: `{\"verdict\":\"request_changes\",\"findings\":[{\"id\":\"F1\",\"summary\":\"...\",\"layer\":\"artifact\"}]}`. Keep `reason` concise.");
-    lines.push("- On re-review, reuse the same finding id when the same defect persists — recurring findings are automatically promoted to source_data routing (producer rework budget is not consumed for them).");
-    lines.push("- `REQUEST_CHANGES` may attach `remediations` only when every defect is a purely mechanical string replacement in a registered work-product file: items `{op:\"string_replace\", file, find, replace}` (max 20; `find` must occur exactly once in the file). The control plane patches and re-runs this validation — no producer rework. Non-mechanical defects: no `remediations`.");
-    lines.push("- Use `INSUFFICIENT_EVIDENCE` only when the evidence needed to judge is genuinely missing; list what is missing in `reason` (required). It records an abstention — it does not satisfy this gate and does not trigger producer rework.");
+    lines.push("- `POST /api/issues/{issueId}/workflow/verdict` before completion; `verdict`: `pass`/`request_changes`/`insufficient_evidence` (`PASS`/`REQUEST_CHANGES`/`INSUFFICIENT_EVIDENCE`).");
+    lines.push("- `REQUEST_CHANGES` requires `findings`: one entry per blocking defect with `id`, `summary`, `layer` (`artifact`=deliverable, `source_data`=upstream data). Keep `reason` concise.");
+    lines.push("- Re-review: same finding id for persistent defects; recurrence promotes to source_data routing with no producer rework budget cost.");
+    lines.push("- `REQUEST_CHANGES` may attach `remediations` only when every defect is a purely mechanical string replacement in registered work-product files: `items` `{op:\"string_replace\", file, find, replace}` (max 20; `find` must occur exactly once in the file). Control plane patches/revalidates; no producer rework; non-mechanical defects: omit `remediations`.");
+    lines.push("- `INSUFFICIENT_EVIDENCE` only for missing required evidence; `reason` must list it. Abstention: no gate satisfaction or producer rework.");
   }
-  lines.push("- Complete this workflow issue with `POST /api/issues/{issueId}/workflow/complete` after required artifact or verdict records exist.");
-  lines.push("- Use normal issue status/comment updates only if the Workflow API is unavailable or the issue is blocked.");
+  lines.push("- `POST /api/issues/{issueId}/workflow/complete` after required records exist.");
+  lines.push("- Normal status/comment updates only if Workflow API unavailable or issue blocked.");
   return lines;
 }
 
