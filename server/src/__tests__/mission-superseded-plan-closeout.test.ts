@@ -82,6 +82,12 @@ async function expectNoCloseout(seed: Seed) {
   expect(after.comments).toHaveLength(0);
   expect(after.activity).toHaveLength(0);
 }
+async function expectOnlyAuditCommentAndMissionActive(seed: Seed, expectedComments = 1) {
+  await reconcile(seed); const after = await state(seed);
+  expect(after.mission.status).toBe("active");
+  expect(after.issueRows.find((row) => row.id === seed.candidateIssueId)?.status).toBe("todo");
+  expect(after.comments).toHaveLength(expectedComments); expect(after.activity).toHaveLength(0);
+}
 
 const definition = {
   options: [], selection: null,
@@ -205,6 +211,31 @@ describeDb("mission superseded executor-plan closeout", () => {
     await expectNoCloseout(seed);
   });
 
+  it("does not close while a mission workflow run is still pending", async () => {
+    const seed = await seedCloseoutMission();
+    await seed.db.update(workflowRuns).set({ status: "pending" }).where(eq(workflowRuns.id, seed.runId));
+    await expectNoCloseout(seed);
+  });
+  it("does not close when newest run ordering is tied", async () => {
+    const seed = await seedCloseoutMission();
+    await seed.db.insert(workflowRuns).values({ id: randomUUID(), workflowId: seed.workflowId, companyId: seed.companyId, missionId: seed.missionId,
+      status: "completed", triggeredBy: "test", createdAt: OLDER, startedAt: OLDER, completedAt: OLD });
+    await expectNoCloseout(seed);
+  });
+  it("does not close with a blocked active revision", async () => {
+    const seed = await seedCloseoutMission();
+    const [artifact] = await seed.db.select().from(missionPlanArtifacts).where(eq(missionPlanArtifacts.id, seed.activeArtifactId));
+    await seed.db.update(missionPlanArtifacts).set({ refs: { ...artifact.refs, revisionBlockedUnits: [{ stepId: "blocked" }] } })
+      .where(eq(missionPlanArtifacts.id, seed.activeArtifactId));
+    await expectNoCloseout(seed);
+  });
+  it.each(["checkout", "comment"] as const)("does not close for fresh %s activity", async (kind) => {
+    const seed = await seedCloseoutMission(); const now = new Date();
+    if (kind === "checkout") { await seed.db.update(issues).set({ executionLockedAt: now }).where(eq(issues.id, seed.oversightIssueId)); await expectNoCloseout(seed); return; }
+    await seed.db.insert(issueComments).values({ companyId: seed.companyId, issueId: seed.replacementIssueId, body: "fresh", createdAt: now, updatedAt: now });
+    await expectOnlyAuditCommentAndMissionActive(seed);
+  });
+
   it.each([3_599_000, 3_600_000])("uses the exact sixty-minute boundary at %sms", async (ageMs) => {
     const seed = await seedCloseoutMission(); const now = new Date(Math.floor(Date.now() / 1000) * 1000);
     await seed.db.update(issues).set({ updatedAt: new Date(now.getTime() - ageMs) }).where(eq(issues.id, seed.replacementIssueId));
@@ -225,6 +256,8 @@ describeDb("mission superseded executor-plan closeout", () => {
       const rows = await seed.db.select().from(operatorDecisions).where(eq(operatorDecisions.requestKey, key));
       expect(rows[0]?.status).toBe("pending");
       const after = await state(seed); expect(after.mission.status).toBe("active");
+      expect(after.issueRows.find((row) => row.id === seed.oversightIssueId)?.status).toBe("todo");
+      expect(after.activity).toHaveLength(0);
     } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); }
   });
   it("settlement-first fence order closes and rejects the competing card", async () => {
@@ -240,6 +273,8 @@ describeDb("mission superseded executor-plan closeout", () => {
       const rows = await seed.db.select().from(operatorDecisions).where(eq(operatorDecisions.requestKey, key));
       expect(rows).toHaveLength(0);
       const after = await state(seed); expect(after.mission.status).toBe("completed");
+      expect(after.issueRows.find((row) => row.id === seed.oversightIssueId)?.status).toBe("done");
+      expect(after.activity).toHaveLength(1);
     } finally { await remove(); await raceDb.$client.end({ timeout: 5 }); }
   });
   it("does not block another company's producer while the mission fence is held", async () => {
