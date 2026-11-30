@@ -11,6 +11,7 @@ import { activityLog, agents, agentWakeupRequests, companies, createDb, heartbea
   issueComments, issues, missions, operatorDecisions, operatorDecisionContinuations,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
@@ -95,8 +96,8 @@ describeDb("C08 actual current-request HTTP routes", () => {
     if (!workflowRunId) {
       const [definition] = await db.insert(workflowDefinitions).values({ companyId: w.companyId, name: "evidence flow" }).returning();
       workflowRunId = randomUUID();
-      await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId: w.companyId,
-        missionId: w.missionId, status: "failed", triggeredBy: "test" });
+      await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id, companyId: w.companyId,
+        missionId: w.missionId, status: "failed" });
     }
     const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId,
       decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
@@ -106,8 +107,10 @@ describeDb("C08 actual current-request HTTP routes", () => {
   const evidenceOf = (w: World) => JSON.stringify({ schemaVersion: 1, exhausted: true,
     cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
     evidenceRef: { kind: "terminal_decision", id: w.terminalDecisionId } });
-  const post = (w: World, data = keyed()) => request(app(w)).post(url(w))
-    .send(w.terminalDecisionId ? { ...data, evidence: evidenceOf(w) } : data);
+  const post = async (w: World, data = keyed()) => {
+    if (!w.terminalDecisionId) await admitTerminalFailure(w);
+    return request(app(w)).post(url(w)).send({ ...data, evidence: evidenceOf(w) });
+  };
   // [R2 2026-11-08] 미션당 열린 사람 카드 1장 계약 — 교체(replacement)는 현재 카드에 사람이
   // 답한 뒤에만 가능하다. 테스트는 카드를 답하는 것으로 다음 라운드를 연다.
   async function answerPendingCard(w: World) {
@@ -184,7 +187,9 @@ describeDb("C08 actual current-request HTTP routes", () => {
   });
 
   it("POST preserves 201/original fields/audit and exposes the exact current replay envelope", async () => {
-    const w = await world(), body = keyed("original-key");
+    const w = await world();
+    await admitTerminalFailure(w);
+    const body = { ...keyed("original-key"), evidence: evidenceOf(w) };
     const first = await post(w, body); expect(first.status, JSON.stringify(first.body)).toBe(201);
     expect(first.body).toMatchObject({ decision: "request_input", humanRequest: {
       schemaVersion: 1, requestKey: "original-key", expectedCurrentLifetimeId: first.body.lifetimeId } });
@@ -268,8 +273,8 @@ describeDb("C08 actual current-request HTTP routes", () => {
     expect((await get(oversight)).scope.target).toEqual({ kind: "oversight" });
     const w = await world(), workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
-      missionId: w.missionId, status: "failed", triggeredBy: "test" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId, companyId: w.companyId,
+      missionId: w.missionId, status: "failed" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed" });
     await db.insert(workflowTransitionEvents).values({ companyId: w.companyId, missionId: w.missionId,
       issueId: w.issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
@@ -326,8 +331,9 @@ describeDb("C08 actual current-request HTTP routes", () => {
   // Recovery is the exact resubmission of the same keyed body, which commits request+card together.
   it("card-write failure fails closed atomically; exact POST resubmission recovers", async () => {
     const w = await world();
+    await admitTerminalFailure(w);
     vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("injected card write failure"));
-    await expect(submitMissionOwnerDecision({ db, issueId: w.issueId, data: keyed(),
+    await expect(submitMissionOwnerDecision({ db, issueId: w.issueId, data: { ...keyed(), evidence: evidenceOf(w) },
       actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.runId } }))
       .rejects.toMatchObject({ status: 500, details: { code: "mission_owner_human_input_card_failed" } });
     // Atomic rollback — no partial durable state: no decision events, no card rows at all.
