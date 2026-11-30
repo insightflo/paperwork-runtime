@@ -68,7 +68,7 @@ describe("mission oversight failure lane (isolated PostgreSQL)", () => {
       issueId: f.oversightIssue.id,
       verdict: { state: "FAILURE_OR_RECOVERY_NEEDED", reasonCode: "failure_event_present" },
       failureEntities: [{ kind: "step", id: f.step.id, status: "failed", version: f.step.statusTransitionVersion }],
-      idempotencyKey: expect.stringMatching(new RegExp(`^mission-oversight-failure:${f.mission.id}:[a-f0-9]{16}$`)) });
+      idempotencyKey: expect.stringMatching(new RegExp(`^mission-oversight-failure:${f.mission.id}:[0-9a-f-]{36}$`)) });
     expect(await markers(f)).toMatchObject([{ layer: "mission_owner_recovery", payload: {
       schemaVersion: 1, kind: "mission_oversight_failure_wake", issueId: f.oversightIssue.id,
       state: "FAILURE_OR_RECOVERY_NEEDED",

@@ -44,3 +44,21 @@ it("normalizes native tool/dependency aliases so spelling alone cannot bypass a 
   const [alias] = normalizeWorkflowStepsForExecution([{ ...source[0], type: "agent", tools: ["run"], dependsOn: ["parent"], dependencies: ["parent"] }]);
   expect(revisionStepHash(alias, [], "failure")).toBe(revisionStepHash(original, [], "failure"));
 });
+
+it.each(["seed", "failure"] as const)("normalizes auto-split run-local ids without erasing execution boundaries (%s)", purpose => {
+  const sliceNode = { version: 1, role: "slice", parentStepId: "parent-a", sliceKey: "outline", sliceIndex: 1, sliceCount: 2,
+    depth: 1, reason: "prior_turn_or_progress_failure" };
+  const step = { ...source[0], autoSplitNode: sliceNode };
+  expect(revisionStepHash({ ...step, autoSplitNode: { ...sliceNode, parentStepId: "parent-b", reason: "explicit_auto_split_eligible" } }, [], purpose))
+    .toBe(revisionStepHash(step, [], purpose));
+  expect(revisionStepHash({ ...step, autoSplitNode: { ...sliceNode, sliceKey: "draft" } }, [], purpose))
+    .not.toBe(revisionStepHash(step, [], purpose));
+
+  const synthesisNode = { version: 1, role: "synthesis", parentStepId: "parent-a", sliceKeys: ["outline", "draft"],
+    sliceStepIds: ["slice-a", "slice-b"], maxParallelism: 2, depth: 0, reason: "prior_turn_or_progress_failure" };
+  const synthesis = { ...source[0], autoSplitNode: synthesisNode };
+  expect(revisionStepHash({ ...synthesis, autoSplitNode: { ...synthesisNode, parentStepId: "parent-b", sliceStepIds: ["slice-c", "slice-d"] } }, [], purpose))
+    .toBe(revisionStepHash(synthesis, [], purpose));
+  expect(revisionStepHash({ ...synthesis, autoSplitNode: { ...synthesisNode, sliceKeys: ["outline", "evidence"] } }, [], purpose))
+    .not.toBe(revisionStepHash(synthesis, [], purpose));
+});

@@ -70,11 +70,17 @@ describe("createMissionOwnerSupervisionMonitor", () => {
 
     await monitor.run();
 
-    expect(missionServiceMock).toHaveBeenCalledWith(db, {
-      onOwnerActionCreated,
+    const serviceDeps = missionServiceMock.mock.calls[0]?.[1] as Record<string, (input: { mission: { status: string } }) => unknown>;
+    expect(missionServiceMock).toHaveBeenCalledWith(db, expect.objectContaining({
+      onOwnerActionCreated: expect.any(Function),
       onOwnerDecisionRetrySourceIssueApplied,
-      onStaleSourceIssueWakeupRequested,
-    });
+      onStaleSourceIssueWakeupRequested: expect.any(Function),
+    }));
+    const activeInput = { mission: { status: "active" } };
+    serviceDeps.onOwnerActionCreated!(activeInput);
+    serviceDeps.onStaleSourceIssueWakeupRequested!(activeInput);
+    expect(onOwnerActionCreated).toHaveBeenCalledWith(activeInput);
+    expect(onStaleSourceIssueWakeupRequested).toHaveBeenCalledWith(activeInput);
     expect(runActiveMissionOwnerSupervision).toHaveBeenCalledWith({
       staleAfterMinutes: 30,
       applySafeActions: true,

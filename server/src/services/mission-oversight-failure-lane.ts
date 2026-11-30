@@ -4,6 +4,7 @@ import { issues, missions, workflowTransitionEvents, type Db } from "@paperclipa
 import { logger } from "../middleware/logger.js";
 import type { CadenceVerdict } from "./mission-oversight-cadence.js";
 import { evaluateMissionOversightForMission } from "./mission-oversight-shadow.js";
+import { decideOversightNoProgressGuard, readLatestOversightWakeClaim } from "./mission-oversight-noop-guard.js";
 
 export type MissionOversightFailureWakeRequestedHandler = (input: {
   mission: { id: string; companyId: string; ownerAgentId: string };
@@ -15,12 +16,15 @@ export type MissionOversightFailureWakeRequestedHandler = (input: {
 
 interface FailureLaneOptions {
   failureLaneIntervalMs?: number;
+  maxConsecutiveNoProgressWakes?: number;
   onMissionOversightFailureWakeRequested: MissionOversightFailureWakeRequestedHandler;
 }
 const DEFAULT_INTERVAL_MS = 30_000;
 const LOOKBACK_MS = 10 * 60_000;
 const PAGE_SIZE = 500;
 const WAKE_EVENT = "mission_oversight_failure_wake";
+// This lane is event-driven: after one identical claimed failure state, every repeat is redundant.
+const DEFAULT_FAILURE_MAX_CONSECUTIVE_NO_PROGRESS_WAKES = 1;
 
 /** Events only request a fresh read: recovery/retry authority stays in the existing
  * evaluator. This lane writes a once-only audit claim, never execution state.
@@ -29,6 +33,8 @@ const WAKE_EVENT = "mission_oversight_failure_wake";
  */
 export function createMissionOversightFailureLane(db: Db, options: FailureLaneOptions) {
   const intervalMs = Math.max(1, options.failureLaneIntervalMs ?? DEFAULT_INTERVAL_MS);
+  const maxConsecutiveNoProgressWakes = Math.max(1,
+    options.maxConsecutiveNoProgressWakes ?? DEFAULT_FAILURE_MAX_CONSECUTIVE_NO_PROGRESS_WAKES);
   let timer: ReturnType<typeof setInterval> | null = null;
   let running = false;
   let lifecycle = 0;
@@ -88,14 +94,31 @@ export function createMissionOversightFailureLane(db: Db, options: FailureLaneOp
           if (verdict?.state !== "FAILURE_OR_RECOVERY_NEEDED" || !verdict.failureEntities?.length) continue;
           const failureEntities = verdict.failureEntities.map(({ kind, id, status, version }) => ({ kind, id, status, version }))
             .sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
-          const hash = createHash("sha256").update(JSON.stringify(failureEntities)).digest("hex").slice(0, 16);
-          const idempotencyKey = `mission-oversight-failure:${mission.id}:${hash}`;
+          const failureFingerprint = createHash("sha256").update(JSON.stringify({ schemaVersion: 1,
+            state: verdict.state, reasonCode: verdict.reasonCode, failureEntities })).digest("hex").slice(0, 16);
+          const idempotencyKey = `mission-oversight-failure:${mission.id}:${event.id}`;
+          // The trigger event id is the once-only delivery key; state identity lives in the no-progress chain.
+          // Mirror the liveness lane: chain only this lane's own durable claims,
+          // never local state, and fail open when no valid prior claim exists.
+          const latest = await readLatestOversightWakeClaim(db, { companyId: mission.companyId, missionId: mission.id,
+            eventType: WAKE_EVENT, layer: "mission_owner_recovery" });
+          if (epoch !== lifecycle) return;
+          const prior = latest && latest.idempotencyKey !== idempotencyKey ? latest : null;
+          const decision = decideOversightNoProgressGuard({ prior, ghostFingerprint: failureFingerprint,
+            maxConsecutiveNoProgressWakes });
+          if (decision.shortCircuit) {
+            logger.warn({ companyId: mission.companyId, missionId: mission.id, failureFingerprint,
+              consecutiveNoProgress: decision.consecutiveNoProgress, maxConsecutiveNoProgressWakes },
+            "Mission oversight failure wake short-circuited: no progress across consecutive oversight wakes");
+            continue;
+          }
           // Same append-only claim contract as missions/supervision.ts. The partial
           // unique index on (company_id, idempotency_key) arbitrates other processes.
           const claimed = await db.insert(workflowTransitionEvents).values({ companyId: mission.companyId, missionId: mission.id,
             issueId: oversightIssue.id, eventType: WAKE_EVENT, layer: "mission_owner_recovery", idempotencyKey,
             payload: { schemaVersion: 1, kind: WAKE_EVENT, issueId: oversightIssue.id,
-              state: verdict.state, reasonCode: verdict.reasonCode, failureEntities },
+              state: verdict.state, reasonCode: verdict.reasonCode, failureEntities,
+              ghostFingerprint: failureFingerprint, consecutiveNoProgress: decision.consecutiveNoProgress },
           }).onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
           if (epoch !== lifecycle) return;
           if (claimed.length) await options.onMissionOversightFailureWakeRequested({ mission, issueId: oversightIssue.id,

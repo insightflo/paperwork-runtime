@@ -38,6 +38,11 @@ import {
 } from "./operator-interrupt.js";
 import { runPiRetryAttempt } from "./retry-start-result.js";
 import {
+  PiTurnLoopGuard,
+  resolvePiMaxTurns,
+  type PiTurnLoopGuardAbort,
+} from "./turn-loop-guard.js";
+import {
   buildRateLimitGateKey,
   computeRateLimitBackoffMs,
   detectPiRateLimit1302,
@@ -184,16 +189,6 @@ const sleepForMs = (ms: number): Promise<void> =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
-
-export const DEFAULT_PI_MAX_TURNS = 60;
-
-export function resolvePiMaxTurns(config: Record<string, unknown>): number {
-  const raw = config.maxTurns ?? config.maxTurnsPerRun;
-  if (raw === undefined || raw === null) return DEFAULT_PI_MAX_TURNS;
-  const parsed = asNumber(raw, Number.NaN);
-  if (!Number.isFinite(parsed)) return DEFAULT_PI_MAX_TURNS;
-  return Math.max(0, Math.floor(parsed));
-}
 
 async function ensureSessionsDir(sessionsDir: string): Promise<string> {
   await fs.mkdir(sessionsDir, { recursive: true });
@@ -501,6 +496,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     return JSON.stringify(promptCommand) + "\n";
   };
 
+  const turnLoopGuard = new PiTurnLoopGuard({ maxTurns });
   const runAttempt = async (sessionFile: string) => {
     const promptId = randomUUID();
     const args = piFlavor.buildArgs({
@@ -535,8 +531,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     // Buffer stdout by lines to handle partial JSON chunks
     let stdoutBuffer = "";
-    let turnStartCount = 0;
-    let turnBudgetExceeded = false;
+    let turnLoopAbort: PiTurnLoopGuardAbort | null = null;
     // pi --mode rpc exits on stdin EOF: if stdin closes right after the prompt
     // is written, pi accepts the prompt, records the user message, and exits 0
     // before any model call (4s no-op "succeeded" runs). Hold stdin open until
@@ -595,18 +590,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           break;
       }
     };
-    const enforceTurnBudget = (line: string): void => {
-      if (maxTurns <= 0 || turnBudgetExceeded || !line.includes('"turn_start"')) return;
-      let event: { type?: unknown };
-      try {
-        event = JSON.parse(line) as typeof event;
-      } catch {
+    const observeTurnLoopGuard = (line: string): void => {
+      if (turnLoopAbort) return;
+      const action = turnLoopGuard.observeLine(line);
+      if (!action) return;
+      if (action.type === "steer") {
+        writeStdinChunk?.(`${JSON.stringify({ type: "prompt", message: action.message })}\n`);
         return;
       }
-      if (event.type !== "turn_start") return;
-      turnStartCount += 1;
-      if (turnStartCount <= maxTurns) return;
-      turnBudgetExceeded = true;
+      turnLoopAbort = action.abort;
       writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
     };
     const bufferedOnLog = async (stream: "stdout" | "stderr", chunk: string) => {
@@ -635,7 +627,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           }
           releaseOnPromptRejection(line);
           releaseStdinOnSettledEvent(line);
-          enforceTurnBudget(line);
+          observeTurnLoopGuard(line);
           await onLog(stream, line + "\n");
         }
       }
@@ -693,8 +685,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const parseStart = process.hrtime.bigint();
     const parsed = parsePiJsonl(proc.stdout);
     if (promptRejection) parsed.errors.push(promptRejection);
-    if (turnBudgetExceeded) {
-      parsed.errors.push(`Pi reached the Paperclip turn budget of ${maxTurns} turns and was aborted`);
+    const observedTurnLoopAbort = turnLoopAbort as PiTurnLoopGuardAbort | null;
+    if (observedTurnLoopAbort) {
+      parsed.errors.push(observedTurnLoopAbort.message);
     }
     timing.parseMs = hrElapsedMs(parseStart);
     
@@ -702,6 +695,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       proc,
       rawStderr: proc.stderr,
       parsed,
+      turnLoopAbort,
     };
   };
 
@@ -710,6 +704,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string };
       rawStderr: string;
       parsed: ReturnType<typeof parsePiJsonl>;
+      turnLoopAbort: PiTurnLoopGuardAbort | null;
     },
     resolvedSessionPath: string,
     clearSessionOnMissingSession = false,
@@ -763,7 +758,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           : (effectiveExitCode ?? 0) === 0 && !attempt.proc.signal
             ? null
             : fallbackErrorMessage,
-      ...(noopExitSuccess ? { errorCode: "pi_noop_stdin_eof" } : {}),
+      ...(attempt.turnLoopAbort
+        ? { errorCode: attempt.turnLoopAbort.errorCode }
+        : noopExitSuccess
+          ? { errorCode: "pi_noop_stdin_eof" }
+          : {}),
       usage: {
         inputTokens: attempt.parsed.usage.inputTokens,
         outputTokens: attempt.parsed.usage.outputTokens,
