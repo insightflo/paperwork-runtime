@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import {
+  activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
+  workflowDefinitions, workflowRuns, workflowTerminalDecisions, workflowTransitionEvents,
+} from "@paperclipai/db";
 import { and, eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
@@ -16,13 +19,14 @@ function humanAlertPublishes() {
   return vi.mocked(publishLiveEvent).mock.calls.filter((call) => (call[0] as { type?: string })?.type === "mission.human_input_requested");
 }
 
-function exhaustedEvidence() {
+function exhaustedEvidence(terminalDecisionId: string) {
   return JSON.stringify({
     schemaVersion: 1,
     exhausted: true,
-    attemptCount: 1,
-    lastFailureCause: "bounded retry remained blocked",
-    attempts: [{ action: "retry", outcome: "failed", cause: "bounded retry remained blocked" }],
+    cause: "mission_recovery_record",
+    attemptCount: 0,
+    lastFailureCause: "terminal diagnosis records that bounded recovery is exhausted",
+    evidenceRef: { kind: "terminal_decision", id: terminalDecisionId },
   });
 }
 
@@ -40,6 +44,9 @@ describeEP("oversight structured human-input submissions", () => {
     vi.clearAllMocks();
     await db.delete(activityLog);
     await db.delete(workflowTransitionEvents);
+    await db.delete(workflowTerminalDecisions);
+    await db.delete(workflowRuns);
+    await db.delete(workflowDefinitions);
     await db.delete(heartbeatRuns);
     await db.delete(issues);
     await db.delete(missions);
@@ -56,7 +63,14 @@ describeEP("oversight structured human-input submissions", () => {
     await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Owner oversight", status: "in_progress", originKind, originId: source ? randomUUID() : null, assigneeAgentId: ownerId });
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
-    return { companyId, ownerId, otherId, missionId, issueId, runId };
+    const workflowId = randomUUID(), workflowRunId = randomUUID();
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "OversightWF", stepsJson: [] });
+    await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, status: "failed", triggeredBy: "test" });
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({
+      companyId, workflowRunId, decidedAuthorityVersion: 0, decision: "failed",
+      policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test",
+    }).returning({ id: workflowTerminalDecisions.id });
+    return { companyId, ownerId, otherId, missionId, issueId, runId, terminalDecisionId: terminal!.id };
   }
 
   const actor = (s: Awaited<ReturnType<typeof seed>>, runId = s.runId, agentId = s.ownerId) => ({ actorType: "agent" as const, actorId: agentId, agentId, runId });
@@ -84,7 +98,7 @@ describeEP("oversight structured human-input submissions", () => {
   // is rejected by the existing Unblock-only origin guard.
   it.each(["request_input", "escalate"] as const)("records and alerts source-less oversight %s", async (decision) => {
     const s = await seed();
-    const result = await submit(s, { decision, reason: "retry is not authority; done is only text", nextAction: "Ask the operator.", sourceIssueRef: "not-a-source", evidence: exhaustedEvidence() });
+    const result = await submit(s, { decision, reason: "retry is not authority; done is only text", nextAction: "Ask the operator.", sourceIssueRef: "not-a-source", evidence: exhaustedEvidence(s.terminalDecisionId) });
     expect(result.submission.decision).toBe(decision);
     const [row] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.id, result.eventId));
     expect(row).toMatchObject({ eventType: "mission_owner_decision", layer: "mission_owner_recovery", issueId: s.issueId, missionId: s.missionId, heartbeatRunId: s.runId });
@@ -100,7 +114,7 @@ describeEP("oversight structured human-input submissions", () => {
   });
 
   it("deduplicates repeated and concurrent identical submissions and alerts once", async () => {
-    const s = await seed(), data = { decision: "request_input", reason: "Need approval.", evidence: exhaustedEvidence() };
+    const s = await seed(), data = { decision: "request_input", reason: "Need approval.", evidence: exhaustedEvidence(s.terminalDecisionId) };
     const results = await Promise.all([submit(s, data), submit(s, data), submit(s, data)]);
     expect(new Set(results.map((result) => result.eventId)).size).toBe(1);
     expect(await snapshot(s.issueId).then((state) => state.activityIds)).toHaveLength(1);
@@ -150,7 +164,7 @@ describeEP("oversight structured human-input submissions", () => {
       const value = Reflect.get(target, property, target); return typeof value === "function" ? value.bind(target) : value;
     } }) as typeof db;
     const before = await snapshot(s.issueId);
-    await expect(submitMissionOwnerDecision({ db: injectedDb, issueId: s.issueId, actor: actor(s), data: { decision: "request_input", reason: "Need operator input", evidence: exhaustedEvidence() } })).rejects.toThrow("injected activity insert failure");
+    await expect(submitMissionOwnerDecision({ db: injectedDb, issueId: s.issueId, actor: actor(s), data: { decision: "request_input", reason: "Need operator input", evidence: exhaustedEvidence(s.terminalDecisionId) } })).rejects.toThrow("injected activity insert failure");
     expect(await snapshot(s.issueId)).toEqual(before);
     expect((await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, s.issueId)))).toHaveLength(0);
     expect(publishLiveEvent).not.toHaveBeenCalled();

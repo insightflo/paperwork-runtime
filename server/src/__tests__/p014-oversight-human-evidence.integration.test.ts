@@ -2,182 +2,221 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
-  activityLog,
-  agents,
-  companies,
-  createDb,
-  heartbeatRuns,
-  issues,
-  missions,
-  operatorDecisions,
-  workflowDefinitions,
-  workflowRuns,
-  workflowStepRuns,
-  workflowTransitionEvents,
+  activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
+  operatorDecisions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
+  workflowTerminalDecisions, workflowTransitionEvents,
 } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
-
 type TestDb = ReturnType<typeof createDb>;
 
-function exhaustedEvidence() {
-  return ({
-    schemaVersion: 1,
-    exhausted: true,
-    attemptCount: 2,
-    lastFailureCause: "provider timeout remained after two bounded retries",
+function retryEvidence(target: { workflowRunId: string; stepRunId: string; executionGeneration: number }, attemptCount = 2) {
+  return {
+    schemaVersion: 1, exhausted: true, cause: "retry_exhausted", attemptCount,
+    lastFailureCause: "provider timeout remained after bounded retries",
     attempts: [
       { action: "retry", outcome: "failed", cause: "provider timeout" },
-      { action: "rework", outcome: "failed", cause: "provider timeout" },
-    ],
-  });
+      { action: "retry", outcome: "failed", cause: "provider timeout" },
+    ].slice(0, attemptCount),
+    target,
+  };
 }
-
-function grantEvidence() {
-  return ({
-    schemaVersion: 1,
-    exhausted: true,
-    attemptCount: 0,
+function grantEvidence(target: { workflowRunId: string; stepRunId: string; executionGeneration: number }) {
+  return {
+    schemaVersion: 1, exhausted: true, cause: "missing_tool_grant", attemptCount: 0,
     lastFailureCause: 'Workflow tool "generate-image" is not granted to agent "Main Executor".',
-    humanRequiredCause: {
-      kind: "missing_tool_grant",
-      toolName: "generate-image",
-      agentName: "Main Executor",
-    },
-  });
+    humanRequiredCause: { kind: "missing_tool_grant", toolName: "generate-image", agentName: "Main Executor" },
+    target,
+  };
 }
-
-function externalInputEvidence() {
-  return ({
-    schemaVersion: 1,
-    exhausted: true,
-    attemptCount: 0,
+function inputEvidence(runId: string, inputName = "customer_csv") {
+  return {
+    schemaVersion: 1, exhausted: true, cause: "missing_external_input", attemptCount: 0,
     lastFailureCause: "customer CSV export is unavailable inside the runtime",
-    humanRequiredCause: {
-      kind: "missing_external_input",
-      inputName: "customer CSV export",
-    },
-  });
+    humanRequiredCause: { kind: "missing_external_input", inputName },
+    evidenceRef: { kind: "failed_run", id: runId },
+  };
+}
+function diagnosisEvidence(id: string) {
+  return {
+    schemaVersion: 1, exhausted: true, cause: "mission_recovery_record", attemptCount: 0,
+    lastFailureCause: "the run terminal diagnosis records exhaustion of bounded recovery",
+    evidenceRef: { kind: "terminal_decision", id },
+  };
 }
 
-describe("P0-14 oversight human-card evidence gate (isolated Postgres)", () => {
+describe("P0-14 owner human-card admission contract (isolated Postgres)", () => {
   let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
   let db: TestDb;
-
   beforeAll(async () => {
     temp = await startEmbeddedPostgresTestDatabase("p014-human-evidence-");
     db = createDb(temp.connectionString);
   }, 60_000);
-
   afterEach(async () => {
-    await db.delete(operatorDecisions);
-    await db.delete(activityLog);
-    await db.delete(workflowTransitionEvents);
-    await db.delete(workflowStepRuns);
-    await db.delete(workflowRuns);
-    await db.delete(workflowDefinitions);
-    await db.delete(heartbeatRuns);
-    await db.delete(issues);
-    await db.delete(missions);
-    await db.delete(agents);
-    await db.delete(companies);
+    await db.delete(operatorDecisions); await db.delete(activityLog); await db.delete(agentWakeupRequests);
+    await db.delete(workflowTransitionEvents); await db.delete(workflowTerminalDecisions);
+    await db.delete(workflowStepRuns); await db.delete(workflowRuns); await db.delete(workflowDefinitions);
+    await db.delete(toolDefinitions); await db.delete(heartbeatRuns); await db.delete(issues);
+    await db.delete(missions); await db.delete(agents); await db.delete(companies);
   });
   afterAll(async () => { await db.$client.end({ timeout: 5 }); await temp.cleanup(); });
 
-  async function seed(failedRun: boolean) {
-    const companyId = randomUUID();
-    const ownerId = randomUUID();
-    const missionId = randomUUID();
-    const issueId = randomUUID();
-    const heartbeatRunId = randomUUID();
-    const workflowId = randomUUID();
-    const workflowRunId = randomUUID();
+  async function seed(options: {
+    ownerAction?: boolean; runStatus?: string; stepStatus?: string | null; retryCount?: number;
+    toolNames?: string[]; runInputs?: unknown[]; runMetadata?: Record<string, unknown>;
+  } = {}) {
+    const companyId = randomUUID(), ownerId = randomUUID(), missionId = randomUUID();
+    const issueId = randomUUID(), heartbeatRunId = randomUUID();
+    const workflowId = randomUUID(), workflowRunId = randomUUID();
+    const ownerAction = options.ownerAction === true, oversightId = ownerAction ? randomUUID() : issueId;
     await db.insert(companies).values({ id: companyId, name: "EvidenceCo", issuePrefix: `EV${companyId.slice(0, 6)}`, requireBoardApprovalForNewAgents: false });
     await db.insert(agents).values({ id: ownerId, companyId, name: "Main Executor", role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: ownerId, title: "Evidence mission", status: "active" });
-    await db.insert(issues).values({ id: issueId, companyId, missionId, title: "[OVERSIGHT] Evidence mission", status: "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerId });
+    if (ownerAction) await db.insert(issues).values({ id: oversightId, companyId, missionId, title: "[OVERSIGHT] Evidence mission", status: "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerId });
+    await db.insert(issues).values({ id: issueId, companyId, missionId, title: ownerAction ? "[Owner Action] Evidence mission" : "[OVERSIGHT] Evidence mission", status: "in_progress", originKind: ownerAction ? "mission_main_executor_unblock" : "mission_main_executor_oversight", originId: ownerAction ? oversightId : null, assigneeAgentId: ownerId });
     await db.insert(heartbeatRuns).values({ id: heartbeatRunId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: heartbeatRunId }).where(eq(issues.id, issueId));
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "EvidenceWF", stepsJson: [{ id: "collect", type: "tool", toolNames: ["collect"], dependencies: [] }] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, status: failedRun ? "failed" : "running", triggeredBy: "test" });
-    await db.insert(workflowStepRuns).values({ workflowRunId, stepId: "collect", status: failedRun ? "failed" : "running", metadata: {} });
-    return { companyId, ownerId, missionId, issueId, heartbeatRunId, workflowRunId };
+    const toolNames = options.toolNames ?? ["collect"];
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "EvidenceWF", stepsJson: [{ id: "collect", type: "tool", toolNames, dependencies: [] }], runInputs: options.runInputs ?? [] });
+    await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, status: options.runStatus ?? "failed", triggeredBy: "test", metadata: options.runMetadata ?? {} });
+    let stepRunId: string | null = null;
+    if (options.stepStatus !== null) {
+      const [step] = await db.insert(workflowStepRuns).values({
+        workflowRunId, stepId: "collect", status: options.stepStatus ?? "failed", retryCount: options.retryCount ?? 0,
+        executionGeneration: 3, metadata: {},
+      }).returning({ id: workflowStepRuns.id });
+      stepRunId = step!.id;
+    }
+    return { companyId, ownerId, missionId, oversightId, issueId, heartbeatRunId, workflowId, workflowRunId, stepRunId };
+  }
+  const submit = (s: { issueId: string; ownerId: string; heartbeatRunId: string }, data: Record<string, unknown>) => submitMissionOwnerDecision({
+    db, issueId: s.issueId, actor: { actorType: "agent", actorId: s.ownerId, agentId: s.ownerId, runId: s.heartbeatRunId }, data: data as never,
+  });
+  const targetOf = (s: { workflowRunId: string; stepRunId: string | null }) => ({ workflowRunId: s.workflowRunId, stepRunId: s.stepRunId!, executionGeneration: 3 });
+  async function expectNoHumanSideEffects(companyId: string, issueId: string) {
+    expect(await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.issueId, issueId), eq(workflowTransitionEvents.eventType, "mission_owner_decision")))).toEqual([]);
+    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, companyId))).toEqual([]);
+    expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, companyId))).toEqual([]);
+  }
+  async function terminalDecision(s: { companyId: string; workflowRunId: string }) {
+    const [row] = await db.insert(workflowTerminalDecisions).values({
+      companyId: s.companyId, workflowRunId: s.workflowRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test",
+    }).returning({ id: workflowTerminalDecisions.id });
+    return row!.id;
   }
 
-  const submit = (s: Awaited<ReturnType<typeof seed>>, data: Record<string, unknown>) => submitMissionOwnerDecision({
-    db,
-    issueId: s.issueId,
-    actor: { actorType: "agent", actorId: s.ownerId, agentId: s.ownerId, runId: s.heartbeatRunId },
-    data: data as never,
-  });
-
-  it("rejects request_input on a failed rework-capable run when exhaustion evidence is absent", async () => {
-    const s = await seed(true);
-    await expect(submit(s, {
-      decision: "request_input",
-      reason: "The mission is blocked.",
-      nextAction: "Operator decides.",
-    })).rejects.toMatchObject({
+  it("owner-action request_input: failed run without evidence gets rework guidance; validated exhaustion evidence is accepted", async () => {
+    const s = await seed({ ownerAction: true, retryCount: 2 });
+    await expect(submit(s, { decision: "request_input", reason: "The mission is blocked.", nextAction: "Operator decides." })).rejects.toMatchObject({
       status: 422,
-      details: expect.objectContaining({ code: "owner_human_resolution_evidence_required" }),
+      details: expect.objectContaining({ admissionCauseCode: "R_REWORK_CAPABLE_RUN", guidance: expect.stringContaining("rework/retry first") }),
     });
-    expect(await db.select().from(workflowTransitionEvents).where(and(
-      eq(workflowTransitionEvents.issueId, s.issueId),
-      eq(workflowTransitionEvents.eventType, "mission_owner_decision"),
-    ))).toEqual([]);
-    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, s.companyId))).toEqual([]);
-  });
-
-  it("accepts request_input on a failed run when structured exhausted-attempt evidence is present", async () => {
-    const s = await seed(true);
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
     const result = await submit(s, {
-      decision: "request_input",
-      reason: "The provider failure persisted after bounded recovery.",
-      nextAction: "Choose whether to replace the provider or cancel the mission.",
-      evidence: exhaustedEvidence(),
+      decision: "request_input", reason: "The provider failure persisted after bounded recovery.",
+      nextAction: "Choose whether to replace the provider or cancel the mission.", evidence: retryEvidence(targetOf(s)),
     });
-    expect(result.submission.decision).toBe("request_input");
     expect(result.operatorDecisionId).toBeTruthy();
-    const cards = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, s.companyId));
-    expect(cards).toHaveLength(1);
+    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, s.companyId))).toHaveLength(1);
   });
 
-  it("accepts a diagnosed missing-tool-grant ask without retry attempts and never treats it as auto-remediable", async () => {
-    const s = await seed(true);
-    const result = await submit(s, {
-      decision: "escalate",
-      reason: 'Workflow tool "generate-image" is not granted to agent "Main Executor".',
-      nextAction: 'Grant "generate-image" to "Main Executor" or cancel the image-producing mission.',
-      evidence: grantEvidence(),
-    });
-    expect(result.submission.decision).toBe("escalate");
-    expect(result.operatorDecisionId).toBeTruthy();
-  });
-
-  it("accepts a diagnosed missing external input request without fabrication-prone retry attempts", async () => {
-    const s = await seed(true);
-    const result = await submit(s, {
-      decision: "request_input",
-      reason: "The runtime cannot obtain the customer CSV export.",
-      nextAction: "Upload the customer CSV export or provide its approved location.",
-      evidence: externalInputEvidence(),
-    });
-    expect(result.submission.decision).toBe("request_input");
-    expect(result.operatorDecisionId).toBeTruthy();
-  });
-
-  it("still rejects an actively running rework step even when evidence claims exhaustion", async () => {
-    const s = await seed(false);
-    await expect(submit(s, {
-      decision: "request_input",
-      reason: "The mission is blocked.",
-      nextAction: "Operator decides.",
-      evidence: exhaustedEvidence(),
-    })).rejects.toMatchObject({
+  it("failed run with no failed step run is still rework-capable", async () => {
+    const s = await seed({ stepStatus: null });
+    await expect(submit(s, { decision: "escalate", reason: "Blocked.", nextAction: "Decide." })).rejects.toMatchObject({
       status: 422,
-      details: expect.objectContaining({ code: "mission_rework_in_progress" }),
+      details: expect.objectContaining({ admissionCauseCode: "R_REWORK_CAPABLE_RUN", guidance: expect.stringContaining("rework/retry first") }),
     });
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
+  });
+
+  it("defers a bare ask while recovery is in flight on the current latest run", async () => {
+    const s = await seed({ runStatus: "running", stepStatus: "running" });
+    await expect(submit(s, { decision: "request_input", reason: "Need human input." })).rejects.toMatchObject({
+      status: 422,
+      details: expect.objectContaining({ code: "mission_rework_in_progress", admissionCauseCode: "IN_FLIGHT_RECOVERY" }),
+    });
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
+  });
+
+  it("oversight mission-only self-authored attempts are rejected; a loadable terminal diagnosis reference is accepted", async () => {
+    const s = await seed({ retryCount: 2 });
+    const selfAuthored = { schemaVersion: 1, exhausted: true, cause: "mission_recovery_record", attemptCount: 2, lastFailureCause: "I tried twice" };
+    await expect(submit(s, { decision: "request_input", reason: "Need human input.", evidence: selfAuthored })).rejects.toMatchObject({ status: 422 });
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
+    const diagnosisId = await terminalDecision(s);
+    const result = await submit(s, { decision: "request_input", reason: "Terminal diagnosis requires a human choice.", nextAction: "Choose recovery or cancellation.", evidence: diagnosisEvidence(diagnosisId) });
+    expect(result.operatorDecisionId).toBeTruthy();
+  });
+
+  it("forged attemptCount contradicting durable retry facts is rejected without side effects", async () => {
+    const s = await seed({ retryCount: 0 });
+    await expect(submit(s, { decision: "request_input", reason: "Retries are exhausted.", evidence: retryEvidence(targetOf(s)) })).rejects.toMatchObject({
+      status: 422,
+      details: expect.objectContaining({ guidance: expect.stringContaining("durable retry facts") }),
+    });
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
+  });
+
+  it("older failed-run evidence is stale after a newer completed run and does not block a validated current missing grant", async () => {
+    const s = await seed({ runStatus: "completed", stepStatus: "completed", toolNames: ["generate-image"] });
+    const olderRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: olderRunId, companyId: s.companyId, missionId: s.missionId, workflowId: s.workflowId, status: "failed", triggeredBy: "test", createdAt: new Date(Date.now() - 60_000) });
+    const stale = retryEvidence({ workflowRunId: olderRunId, stepRunId: randomUUID(), executionGeneration: 0 });
+    await expect(submit(s, { decision: "request_input", reason: "Old run failed.", evidence: stale })).rejects.toMatchObject({
+      status: 422,
+      details: expect.objectContaining({ admissionCauseCode: "EVIDENCE_MISMATCH" }),
+    });
+    await db.insert(toolDefinitions).values({ companyId: s.companyId, name: "generate-image", adapterType: "http", inputSchema: {}, adapterConfig: {} });
+    const accepted = await submit(s, { decision: "escalate", reason: "The current step requires a missing grant.", nextAction: "Grant the tool.", evidence: grantEvidence(targetOf(s)) });
+    expect(accepted.operatorDecisionId).toBeTruthy();
+  });
+
+  it("evidence from a sibling run is rejected even when its rows are real", async () => {
+    const s = await seed({ retryCount: 2 });
+    const siblingRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: siblingRunId, companyId: s.companyId, missionId: s.missionId, workflowId: s.workflowId, status: "failed", triggeredBy: "test", createdAt: new Date(Date.now() - 60_000) });
+    const [siblingStep] = await db.insert(workflowStepRuns).values({ workflowRunId: siblingRunId, stepId: "collect", status: "failed", retryCount: 2, executionGeneration: 3, metadata: {} }).returning({ id: workflowStepRuns.id });
+    const sibling = retryEvidence({ workflowRunId: siblingRunId, stepRunId: siblingStep!.id, executionGeneration: 3 });
+    await expect(submit(s, { decision: "request_input", reason: "A sibling failed.", evidence: sibling })).rejects.toMatchObject({ status: 422 });
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
+  });
+
+  it("validated missing grant and authoritatively absent external input are accepted without retries", async () => {
+    const grantSeed = await seed({ toolNames: ["generate-image"] });
+    await db.insert(toolDefinitions).values({ companyId: grantSeed.companyId, name: "generate-image", adapterType: "http", inputSchema: {}, adapterConfig: {} });
+    const grant = await submit(grantSeed, {
+      decision: "escalate", reason: 'Workflow tool "generate-image" is not granted to agent "Main Executor".',
+      nextAction: 'Grant "generate-image" to "Main Executor" or cancel the mission.', evidence: grantEvidence(targetOf(grantSeed)),
+    });
+    expect(grant.operatorDecisionId).toBeTruthy();
+
+    const inputSeed = await seed({ runInputs: [{ key: "customer_csv", label: "Customer CSV", required: true }] });
+    const input = await submit(inputSeed, {
+      decision: "request_input", reason: "The runtime cannot obtain the customer CSV export.",
+      nextAction: "Upload the customer CSV export or provide its approved location.", evidence: inputEvidence(inputSeed.workflowRunId),
+    });
+    expect(input.operatorDecisionId).toBeTruthy();
+  });
+
+  it("missing external input without an authoritative declaration is rejected with the contract-gap guidance", async () => {
+    const s = await seed();
+    await expect(submit(s, { decision: "request_input", reason: "Input missing.", evidence: inputEvidence(s.workflowRunId) })).rejects.toMatchObject({
+      status: 422,
+      details: expect.objectContaining({ guidance: expect.stringContaining("no authoritative workflow runInputs declaration") }),
+    });
+    await expectNoHumanSideEffects(s.companyId, s.issueId);
+  });
+
+  it("exact replay returns the same committed decision and card", async () => {
+    const s = await seed({ retryCount: 2 });
+    const payload = { decision: "request_input", reason: "Retries exhausted.", nextAction: "Operator chooses.", evidence: retryEvidence(targetOf(s)) };
+    const first = await submit(s, payload);
+    const replay = await submit(s, payload);
+    expect(replay.eventId).toBe(first.eventId);
+    expect(replay.operatorDecisionId).toBe(first.operatorDecisionId);
+    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, s.companyId))).toHaveLength(1);
   });
 });

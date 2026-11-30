@@ -22,7 +22,6 @@ import {
 } from "./mission-owner-human-input-card.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
 import {
-  findNewerActiveWorkflowRun,
   hasConcreteHumanCardContent,
   assertOwnerHumanSubmissionAdmission,
 } from "./owner-human-card-admission-guards.js";
@@ -130,32 +129,9 @@ export async function submitMissionOwnerDecision(input: {
         missionId: humanAuthority.scope.missionId,
         decision: effectiveSubmission.decision,
         evidence: effectiveSubmission.evidence,
-        oversight: isOversight,
-        systemEvidenceSatisfied: humanAuthority.scope.target.kind === "tool_step",
+        authority: { targetKind: humanAuthority.scope.target.kind, sourceIssueId: humanAuthority.source?.id ?? null,
+          workflowRunId: humanAuthority.run?.id ?? null, stepRunId: humanAuthority.step?.id ?? null, agentId: humanAuthority.agentId },
       });
-      const candidateWorkflowRunId = humanAuthority.scope.target.kind === "tool_step"
-        ? humanAuthority.scope.target.workflowRunId
-        : (auth.sourceIssueOriginRunId ?? null);
-      if (candidateWorkflowRunId) {
-        const newerRun = await findNewerActiveWorkflowRun(
-          tx,
-          issue.companyId,
-          humanAuthority.scope.missionId,
-          candidateWorkflowRunId,
-        );
-        if (newerRun) {
-          throw unprocessable(
-            "이미 최신 활성 워크플로 런이 실행 중이므로 대체된 구 런에서는 새 사람 결정 카드를 생성하지 않습니다.",
-            {
-              code: "superseded_workflow_run",
-              missionId: humanAuthority.scope.missionId,
-              workflowRunId: candidateWorkflowRunId,
-              newerWorkflowRunId: newerRun.newerWorkflowRunId,
-              decision: effectiveSubmission.decision,
-            },
-          );
-        }
-      }
     }
     // [R1 2026-11-08] Auto-recoverable causes never justify a human decision card. If the
     // source's latest terminal run failed with a retryable/settlement-owned error code
