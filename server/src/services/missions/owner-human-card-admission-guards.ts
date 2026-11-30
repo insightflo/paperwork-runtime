@@ -7,6 +7,7 @@ import { logger } from "../../middleware/logger.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { workflowRunInputContractMetadataProvenance } from "../workflow/workflow-run-create.js";
 import { latestWorkflowRunOrder } from "../workflow/workflow-run-order.js";
+import { hasPendingWorkflowRetryAuthority } from "../workflow/workflow-retry-in-flight.js";
 import { decideToolStepRetryEligibility, getWorkflowStepToolNames } from "./tool-step-failure.js";
 
 type SelectDb = Pick<Db, "select">;
@@ -194,8 +195,9 @@ export async function evaluateOwnerHumanCardAdmission(db: SelectDb, input: {
 }): Promise<OwnerHumanAdmissionResult> {
   const resolution = await resolveAdmissionTarget(db, input.companyId, input.missionId);
   const activeStep = resolution.run && ["running", "queued"].includes(resolution.run.status) ? resolution.steps.find((step) => step.status === "running") : undefined;
+  const pendingRetryStep = resolution.steps.find((step) => hasPendingWorkflowRetryAuthority(step));
   const inFlight = () => rejected("IN_FLIGHT_RECOVERY", "recovery is already in flight for the mission's current latest run; wait for the active retry/rework step instead of opening another human card");
-  if (activeStep) return inFlight();
+  if (activeStep || pendingRetryStep) return inFlight();
   if (resolution.definitionError) {
     logger.warn({ code: "owner_human_card_definition_integrity_rejected", workflowRunId: resolution.run?.id }, "owner human card rejected: frozen execution definition is not verifiable");
     return rejected("EVIDENCE_REQUIRED", `the run's frozen workflow definition cannot be verified (${resolution.definitionError}); do not use the live workflow definition — repair or replace the run contract before asking a human`);
