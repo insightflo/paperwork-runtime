@@ -86,6 +86,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
         const missionId = validated.input.sourceContext.missionId;
+        let admissionDecisionKind: string | null = null;
         if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE && missionId) {
           await tx.select({ id: missions.id }).from(missions).where(and(
             eq(missions.id, missionId), eq(missions.companyId, companyId),
@@ -103,6 +104,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
               workflowRunId: missionHumanCardWorkflowRunId(validated.input.sourceContext),
               newerWorkflowRunId: newerAdmitted.runId, newerOperatorDecisionId: newerAdmitted.id },
           );
+          admissionDecisionKind = kind?.startsWith("decision:") ? kind.slice("decision:".length) : null;
         }
         // [C1 2026-11-08] 현재 수명(moi2)의 새 카드를 발행하기 전에 미션에 남은 다른 pending
         // 사람 카드(교체된 이전 수명의 카드·SELECT→INSERT 레이스 잔존)를 같은 트랜잭션에서
@@ -117,6 +119,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE
           && validated.input.sourceContext.missionId) {
           storedSourceContext = { ...storedSourceContext,
+            ...(admissionDecisionKind ? { decisionKind: admissionDecisionKind } : {}),
             planDecisionHash: await activePlanDecisionHash(tx, companyId, validated.input.sourceContext.missionId) };
         }
         const [created] = await tx.insert(operatorDecisions).values({
