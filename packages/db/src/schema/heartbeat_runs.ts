@@ -111,5 +111,8 @@ export const heartbeatRuns = pgTable(
       table.createdAt,
       table.id,
     ),
+    agentSessionCreatedIdx: index("heartbeat_runs_agent_session_created_idx")
+      .on(table.agentId, table.sessionIdAfter, table.createdAt.desc(), table.id)
+      .where(sql`${table.sessionIdAfter} is not null`),
   }),
 );
