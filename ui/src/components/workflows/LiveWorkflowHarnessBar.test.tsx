@@ -58,9 +58,12 @@ describe("LiveWorkflowHarnessBar", () => {
     expect(html).toContain("실시간 서버");
     expect(html).not.toContain("로컬 추정");
     expect(html).not.toContain(FALLBACK_MARK);
-    for (const text of ["지연", "10m 12s", "escalate", "G2 이의 검토", "66.7%", "2/3 완료", "실패 1", "지연 1"]) {
+    for (const text of ["지연", "10m 12s", "ESCALATE", "G2", "66.7%", "2/3 완료", "실패 1", "지연 1"]) {
       expect(html).toContain(text);
     }
+    expect(html).toContain('data-route="escalate"');
+    expect(html).toContain('data-advisor-gate="g2_challenge"');
+    expect(html).toContain("워크플로우 상태: 지연, 대기 10m 12s");
     expect(html).not.toContain("서버 조회 실패");
   });
 

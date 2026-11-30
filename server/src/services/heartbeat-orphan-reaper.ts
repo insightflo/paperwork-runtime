@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { type agents, heartbeatRuns, issues } from "@paperclipai/db";
 import type { agentWakeupRequests } from "@paperclipai/db";
+import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
 import { logger } from "../middleware/logger.js";
 import { runningProcesses } from "../adapters/index.js";
 import type { HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
@@ -152,12 +153,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
         const [issueRow] = await deps.db.select({ status: issues.status }).from(issues)
           .where(eq(issues.id, run.issueId)).limit(1);
         if (issueRow && (issueRow.status === "done" || issueRow.status === "cancelled")) {
-          trackedProcess.child.kill("SIGTERM");
-          setTimeout(() => {
-            if (!trackedProcess.child.killed) {
-              trackedProcess.child.kill("SIGKILL");
-            }
-          }, Math.max(1, trackedProcess.graceSec) * 1000);
+          terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
           runningProcesses.delete(run.id);
           await deps.setRunStatus(run.id, issueRow.status === "done" ? "succeeded" : "cancelled", {
             error: `Issue ${issueRow.status} but adapter child did not exit; terminated`,
@@ -203,12 +199,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
       }
 
       if (trackedProcess) {
-        trackedProcess.child.kill("SIGTERM");
-        setTimeout(() => {
-          if (!trackedProcess.child.killed) {
-            trackedProcess.child.kill("SIGKILL");
-          }
-        }, Math.max(1, trackedProcess.graceSec) * 1000);
+        terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
         runningProcesses.delete(run.id);
       }
 
@@ -302,10 +293,11 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
         now.getTime() - detachedChildStartedMs > DETACHED_REAP_AFTER_MS
       ) {
         terminateRecordedProcess(run.processPid, "SIGTERM");
-        setTimeout(
+        const killEscalation = setTimeout(
           () => terminateRecordedProcess(run.processPid, "SIGKILL"),
           Math.max(1, DETACHED_GRACE_SEC) * 1000,
         );
+        killEscalation.unref();
         // fall through to process_lost/retry below (의도적 continue 생략).
       } else {
         // [A2] run 은 longevity cap 까지 detached 로 유예하지만, 그동안 agent 가 phantom running

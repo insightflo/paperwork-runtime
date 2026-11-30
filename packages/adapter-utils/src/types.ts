@@ -28,6 +28,8 @@ export interface UsageSummary {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
+  peakTurnContextTokens?: number;
+  lastTurnContextTokens?: number;
 }
 
 export type AdapterBillingType =

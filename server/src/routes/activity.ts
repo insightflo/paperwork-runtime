@@ -8,6 +8,7 @@ import { assertBoard, assertCompanyAccess } from "./authz.js";
 import { issueService } from "../services/index.js";
 import { sanitizeRecord } from "../redaction.js";
 import { operatorDecisionRoutes } from "./operator-decisions.js";
+import { ownerChoiceCardRoutes } from "./owner-choice-card-routes.js";
 import { startOperatorDecisionRuntime } from "../services/operator-decision-runtime.js";
 
 const createActivitySchema = z.object({
@@ -42,6 +43,7 @@ export function activityRoutes(db: Db) {
   const svc = activityService(db);
   const issueSvc = issueService(db);
   router.use(operatorDecisionRoutes(db));
+  router.use(ownerChoiceCardRoutes(db));
   if (process.env.NODE_ENV !== "test") startOperatorDecisionRuntime(db);
 
   async function resolveIssueByRef(rawId: string) {

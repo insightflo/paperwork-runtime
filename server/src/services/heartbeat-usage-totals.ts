@@ -5,6 +5,13 @@ export type UsageTotals = {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  peakTurnContextTokens?: number;
+  lastTurnContextTokens?: number;
+};
+
+export type SessionRotationTokenTrigger = {
+  source: "turn_context" | "raw_input" | "cached_input";
+  tokens: number;
 };
 
 const PER_PROCESS_USAGE_ADAPTER_TYPES = new Set(["pi_local"]);
@@ -36,12 +43,21 @@ export function resolveSessionUsageDelta(
   };
 }
 
+function optionalTokenCount(value: unknown): number | undefined {
+  const parsed = asNumber(value, Number.NaN);
+  return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : undefined;
+}
+
 export function normalizeUsageTotals(usage: UsageSummary | null | undefined): UsageTotals | null {
   if (!usage) return null;
+  const peakTurnContextTokens = optionalTokenCount(usage.peakTurnContextTokens);
+  const lastTurnContextTokens = optionalTokenCount(usage.lastTurnContextTokens);
   return {
     inputTokens: Math.max(0, Math.floor(asNumber(usage.inputTokens, 0))),
     cachedInputTokens: Math.max(0, Math.floor(asNumber(usage.cachedInputTokens, 0))),
     outputTokens: Math.max(0, Math.floor(asNumber(usage.outputTokens, 0))),
+    ...(peakTurnContextTokens !== undefined ? { peakTurnContextTokens } : {}),
+    ...(lastTurnContextTokens !== undefined ? { lastTurnContextTokens } : {}),
   };
 }
 
@@ -61,8 +77,16 @@ export function readRawUsageTotals(usageJson: unknown): UsageTotals | null {
     0,
     Math.floor(asNumber(parsed.rawOutputTokens, asNumber(parsed.outputTokens, 0))),
   );
+  const peakTurnContextTokens = optionalTokenCount(parsed.peakTurnContextTokens);
+  const lastTurnContextTokens = optionalTokenCount(parsed.lastTurnContextTokens);
 
-  if (inputTokens <= 0 && cachedInputTokens <= 0 && outputTokens <= 0) {
+  if (
+    inputTokens <= 0 &&
+    cachedInputTokens <= 0 &&
+    outputTokens <= 0 &&
+    peakTurnContextTokens === undefined &&
+    lastTurnContextTokens === undefined
+  ) {
     return null;
   }
 
@@ -70,6 +94,8 @@ export function readRawUsageTotals(usageJson: unknown): UsageTotals | null {
     inputTokens,
     cachedInputTokens,
     outputTokens,
+    ...(peakTurnContextTokens !== undefined ? { peakTurnContextTokens } : {}),
+    ...(lastTurnContextTokens !== undefined ? { lastTurnContextTokens } : {}),
   };
 }
 
@@ -91,7 +117,31 @@ export function deriveNormalizedUsageDelta(current: UsageTotals | null, previous
     inputTokens: Math.max(0, inputTokens),
     cachedInputTokens: Math.max(0, cachedInputTokens),
     outputTokens: Math.max(0, outputTokens),
+    ...(current.peakTurnContextTokens !== undefined ? { peakTurnContextTokens: current.peakTurnContextTokens } : {}),
+    ...(current.lastTurnContextTokens !== undefined ? { lastTurnContextTokens: current.lastTurnContextTokens } : {}),
   };
+}
+
+export function resolveSessionRotationTokenTrigger(
+  usage: UsageTotals | null,
+  maxRawInputTokens: number,
+): SessionRotationTokenTrigger | null {
+  if (!usage || maxRawInputTokens <= 0) return null;
+
+  const turnContextTokens = usage.lastTurnContextTokens ?? usage.peakTurnContextTokens;
+  if (turnContextTokens !== undefined) {
+    return turnContextTokens >= maxRawInputTokens
+      ? { source: "turn_context", tokens: turnContextTokens }
+      : null;
+  }
+
+  if (usage.inputTokens >= maxRawInputTokens) {
+    return { source: "raw_input", tokens: usage.inputTokens };
+  }
+  if (usage.cachedInputTokens >= maxRawInputTokens) {
+    return { source: "cached_input", tokens: usage.cachedInputTokens };
+  }
+  return null;
 }
 
 export function formatCount(value: number | null | undefined) {

@@ -8,6 +8,8 @@ interface ParsedPiOutput {
     inputTokens: number;
     outputTokens: number;
     cachedInputTokens: number;
+    peakTurnContextTokens?: number;
+    lastTurnContextTokens?: number;
     costUsd: number;
   };
   finalMessage: string | null;
@@ -53,6 +55,13 @@ function extractTextContent(content: unknown): string {
     .filter((part) => asRecord(part)?.type === "text" && typeof asRecord(part)?.text === "string")
     .map((part) => (asRecord(part)!.text as string))
     .join("");
+}
+
+function updateTurnContextUsage(usage: ParsedPiOutput["usage"], inputTokens: number, cacheReadTokens: number): void {
+  const turnContextTokens = inputTokens + cacheReadTokens;
+  if (!Number.isFinite(turnContextTokens) || turnContextTokens <= 0) return;
+  usage.peakTurnContextTokens = Math.max(usage.peakTurnContextTokens ?? 0, turnContextTokens);
+  usage.lastTurnContextTokens = turnContextTokens;
 }
 
 export function parsePiJsonl(stdout: string): ParsedPiOutput {
@@ -157,9 +166,12 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
         // Extract usage and cost from assistant message
         const usage = asRecord(message.usage);
         if (usage) {
-          result.usage.inputTokens += asNumber(usage.input, 0);
+          const inputTokens = asNumber(usage.input, 0);
+          const cacheReadTokens = asNumber(usage.cacheRead, 0);
+          result.usage.inputTokens += inputTokens;
           result.usage.outputTokens += asNumber(usage.output, 0);
-          result.usage.cachedInputTokens += asNumber(usage.cacheRead, 0);
+          result.usage.cachedInputTokens += cacheReadTokens;
+          updateTurnContextUsage(result.usage, inputTokens, cacheReadTokens);
           
           // Pi stores cost in usage.cost.total (and broken down in usage.cost.input, etc.)
           const cost = asRecord(usage.cost);
@@ -245,9 +257,12 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
       const usage = asRecord(event.usage);
       if (usage) {
         // Support both Pi format (input/output/cacheRead) and generic format (inputTokens/outputTokens/cachedInputTokens)
-        result.usage.inputTokens += asNumber(usage.inputTokens ?? usage.input, 0);
+        const inputTokens = asNumber(usage.inputTokens ?? usage.input, 0);
+        const cacheReadTokens = asNumber(usage.cachedInputTokens ?? usage.cacheRead, 0);
+        result.usage.inputTokens += inputTokens;
         result.usage.outputTokens += asNumber(usage.outputTokens ?? usage.output, 0);
-        result.usage.cachedInputTokens += asNumber(usage.cachedInputTokens ?? usage.cacheRead, 0);
+        result.usage.cachedInputTokens += cacheReadTokens;
+        updateTurnContextUsage(result.usage, inputTokens, cacheReadTokens);
         
         // Cost may be in usage.costUsd (direct) or usage.cost.total (Pi format)
         const cost = asRecord(usage.cost);

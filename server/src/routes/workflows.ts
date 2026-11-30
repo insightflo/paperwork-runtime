@@ -27,10 +27,7 @@ import {
   type ConfigHygieneWarning,
 } from "../services/config-hygiene-warnings.js";
 import { issueService } from "../services/issues.js";
-import {
-  NOT_WAITING_ON_OPERATOR_APPROVAL,
-  safeMarkerForWorkflowRun,
-} from "../services/operator-approval-wait.js";
+import { safeMarkerForWorkflowRun } from "../services/operator-approval-wait.js";
 import { workProductService } from "../services/work-products.js";
 import { retryIssueLessToolWorkflowStep } from "../services/workflow/dag-engine.js";
 import { type WorkflowDefinitionStepWarning } from "../services/workflow/definition-step-validation.js";
@@ -583,9 +580,11 @@ export function workflowRoutes(db: Db) {
     if (!run || !canAccessRecord(req, run.companyId)) {
       throw notFound("Workflow run not found");
     }
-    const stepRuns = await workflowService.listStepRuns(db, runId);
     // [approval-waiting marker] 파생 필드 — 관찰 용도라 판정 실패 시 본체 조회를 깨뜨리지 않는다.
-    const approvalWait = await safeMarkerForWorkflowRun(db, run.companyId, run.id);
+    const [stepRuns, approvalWait] = await Promise.all([
+      workflowService.listStepRuns(db, runId),
+      safeMarkerForWorkflowRun(db, run.companyId, run.id),
+    ]);
     res.json({ run: { ...serializeRun(run), waitingOnOperatorApproval: approvalWait }, stepRuns: stepRuns.map(serializeStepRun) });
   });
 
@@ -602,32 +601,32 @@ export function workflowRoutes(db: Db) {
       listAgentNameById(db, run.companyId),
     ]);
     const issueIds = Array.from(new Set(stepRuns.map((stepRun) => stepRun.issueId).filter((id): id is string => Boolean(id))));
-    const issueRows = issueIds.length > 0
-      ? await db
-        .select({ id: issues.id, identifier: issues.identifier })
-        .from(issues)
-        .where(and(eq(issues.companyId, run.companyId), inArray(issues.id, issueIds)))
-      : [];
+    const workProductsSvc = workProductService(db);
+    // [stage26 s26-w4] human_wait 결정 오버레이 — 읽기 전용 배치 1쿼리(0 N+1), step-run 행 비변경 복사본에
+    //   optional humanWaitDecision 을 덧입힌다. 표시/요약 전용이며 실행 권한 판정 근거로 읽히지 않는다.
+    const [issueRows, productsByIssue, approvalWait, overlaidStepRuns] = await Promise.all([
+      issueIds.length > 0
+        ? db
+          .select({ id: issues.id, identifier: issues.identifier })
+          .from(issues)
+          .where(and(eq(issues.companyId, run.companyId), inArray(issues.id, issueIds)))
+        : Promise.resolve([]),
+      issueIds.length > 0
+        ? Promise.all(issueIds.map(async (issueId) => [issueId, await workProductsSvc.listForIssue(issueId)] as const))
+        : Promise.resolve([]),
+      safeMarkerForWorkflowRun(db, run.companyId, run.id),
+      attachStepRunHumanWaitDecisions(db, run.companyId, stepRuns),
+    ]);
     const issueIdentifierById = new Map(
       issueRows
         .filter((issue) => typeof issue.identifier === "string" && issue.identifier.trim())
         .map((issue) => [issue.id, issue.identifier as string]),
     );
     const workProductsByIssueId = new Map<string, unknown[]>();
-    if (issueIds.length > 0) {
-      const workProductsSvc = workProductService(db);
-      const productsByIssue = await Promise.all(
-        issueIds.map(async (issueId) => [issueId, await workProductsSvc.listForIssue(issueId)] as const),
-      );
-      for (const [issueId, products] of productsByIssue) {
-        workProductsByIssueId.set(issueId, products);
-      }
+    for (const [issueId, products] of productsByIssue) {
+      workProductsByIssueId.set(issueId, products);
     }
     const stepDefinitionById = new Map((definition?.steps ?? []).map((step) => [step.id, workflowStepForUi(step, agentNameById)]));
-    const approvalWait = await safeMarkerForWorkflowRun(db, run.companyId, run.id);
-    // [stage26 s26-w4] human_wait 결정 오버레이 — 읽기 전용 배치 1쿼리(0 N+1), step-run 행 비변경 복사본에
-    //   optional humanWaitDecision 을 덧입힌다. 표시/요약 전용이며 실행 권한 판정 근거로 읽히지 않는다.
-    const overlaidStepRuns = await attachStepRunHumanWaitDecisions(db, run.companyId, stepRuns);
     const serializedStepRuns = overlaidStepRuns.map((stepRun) => {
       const stepDefinition = stepDefinitionById.get(stepRun.stepId);
       const workProducts = stepRun.issueId ? workProductsByIssueId.get(stepRun.issueId) ?? [] : [];

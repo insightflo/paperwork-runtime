@@ -2,7 +2,6 @@ import type { Db } from "@paperclipai/db";
 import type { SQL } from "drizzle-orm";
 import {
   activityLog,
-  agentWakeupRequests,
   approvalComments,
   approvals,
   heartbeatRuns,
@@ -19,6 +18,7 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import type { MissionExecutionUnit, MissionExecutionStatus, MissionRuntimeLivenessEntry } from "./mission-execution-sources.js";
 import { listMissionExecutionSourceSnapshots, normalizeMissionExecutionStatus } from "./mission-execution-sources.js";
 import { missionOwnerHumanReportEvents } from "./mission-owner-human-report-events.js";
+import { listMissionScopedWakeupRequests } from "./governance-wakeup-requests.js";
 import { loadMissionOwnerDecisions } from "./mission-owner-recovery-ledger.js";
 import { missionPlanDiagnosticActivitySummary } from "./mission-plan-consumer-diagnostics.js";
 
@@ -700,7 +700,7 @@ export async function listMissionGovernanceThread(
   const heartbeatRunIds = new Set(missionHeartbeatRuns.map((run) => run.id));
 
   const wakeupIds = new Set(missionHeartbeatRuns.map((run) => run.wakeupRequestId).filter((id): id is string => Boolean(id)));
-  const wakeups = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, input.companyId));
+  const wakeups = await listMissionScopedWakeupRequests(db, { companyId: input.companyId, missionId: input.missionId, issueIds: issueIdList, wakeupIds: Array.from(wakeupIds), runIds: Array.from(heartbeatRunIds) });
   for (const request of wakeups) {
     const linkedByRun = Boolean(request.runId && heartbeatRunIds.has(request.runId));
     const linkedByHeartbeat = wakeupIds.has(request.id);

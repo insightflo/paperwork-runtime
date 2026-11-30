@@ -12,6 +12,7 @@ import {
   PLUGIN_LAUNCHER_RENDER_ENVIRONMENTS,
   PLUGIN_STATE_SCOPE_KINDS,
 } from "../constants.js";
+import { duplicateValues } from "./duplicate-values.js";
 
 // ---------------------------------------------------------------------------
 // JSON Schema placeholder – a permissive validator for JSON Schema objects
@@ -480,12 +481,11 @@ export const pluginManifestV1Schema = z.object({
 
   // job keys must be unique within the plugin (used as identifiers in the DB)
   if (manifest.jobs) {
-    const jobKeys = manifest.jobs.map((j) => j.jobKey);
-    const duplicates = jobKeys.filter((key, i) => jobKeys.indexOf(key) !== i);
+    const duplicates = duplicateValues(manifest.jobs.map((j) => j.jobKey));
     if (duplicates.length > 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `Duplicate job keys: ${[...new Set(duplicates)].join(", ")}`,
+        message: `Duplicate job keys: ${duplicates.join(", ")}`,
         path: ["jobs"],
       });
     }
@@ -493,12 +493,11 @@ export const pluginManifestV1Schema = z.object({
 
   // webhook endpoint keys must be unique within the plugin (used in routes)
   if (manifest.webhooks) {
-    const endpointKeys = manifest.webhooks.map((w) => w.endpointKey);
-    const duplicates = endpointKeys.filter((key, i) => endpointKeys.indexOf(key) !== i);
+    const duplicates = duplicateValues(manifest.webhooks.map((w) => w.endpointKey));
     if (duplicates.length > 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `Duplicate webhook endpoint keys: ${[...new Set(duplicates)].join(", ")}`,
+        message: `Duplicate webhook endpoint keys: ${duplicates.join(", ")}`,
         path: ["webhooks"],
       });
     }
@@ -506,12 +505,11 @@ export const pluginManifestV1Schema = z.object({
 
   // tool names must be unique within the plugin (namespaced at runtime)
   if (manifest.tools) {
-    const toolNames = manifest.tools.map((t) => t.name);
-    const duplicates = toolNames.filter((name, i) => toolNames.indexOf(name) !== i);
+    const duplicates = duplicateValues(manifest.tools.map((t) => t.name));
     if (duplicates.length > 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `Duplicate tool names: ${[...new Set(duplicates)].join(", ")}`,
+        message: `Duplicate tool names: ${duplicates.join(", ")}`,
         path: ["tools"],
       });
     }
@@ -520,12 +518,11 @@ export const pluginManifestV1Schema = z.object({
   // UI slot ids must be unique within the plugin (namespaced at runtime)
   if (manifest.ui) {
     if (manifest.ui.slots) {
-      const slotIds = manifest.ui.slots.map((s) => s.id);
-      const duplicates = slotIds.filter((id, i) => slotIds.indexOf(id) !== i);
+      const duplicates = duplicateValues(manifest.ui.slots.map((s) => s.id));
       if (duplicates.length > 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `Duplicate UI slot ids: ${[...new Set(duplicates)].join(", ")}`,
+          message: `Duplicate UI slot ids: ${duplicates.join(", ")}`,
           path: ["ui", "slots"],
         });
       }
@@ -538,12 +535,11 @@ export const pluginManifestV1Schema = z.object({
     ...(manifest.ui?.launchers ?? []),
   ];
   if (allLaunchers.length > 0) {
-    const launcherIds = allLaunchers.map((launcher) => launcher.id);
-    const duplicates = launcherIds.filter((id, i) => launcherIds.indexOf(id) !== i);
+    const duplicates = duplicateValues(allLaunchers.map((launcher) => launcher.id));
     if (duplicates.length > 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: `Duplicate launcher ids: ${[...new Set(duplicates)].join(", ")}`,
+        message: `Duplicate launcher ids: ${duplicates.join(", ")}`,
         path: manifest.ui?.launchers ? ["ui", "launchers"] : ["launchers"],
       });
     }

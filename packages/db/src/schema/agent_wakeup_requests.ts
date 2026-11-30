@@ -69,5 +69,14 @@ export const agentWakeupRequests = pgTable(
       table.workflowStepRunId,
       table.workflowExecutionGeneration,
     ),
+    runIdIdx: index("agent_wakeup_requests_run_id_idx")
+      .on(table.runId)
+      .where(sql`${table.runId} is not null`),
+    payloadMissionExprIdx: index("agent_wakeup_requests_payload_mission_expr_idx")
+      .on(table.companyId, sql`(${table.payload} ->> 'missionId')`)
+      .where(sql`${table.payload} ? 'missionId'`),
+    payloadIssueExprIdx: index("agent_wakeup_requests_payload_issue_expr_idx")
+      .on(table.companyId, sql`(${table.payload} ->> 'issueId')`)
+      .where(sql`${table.payload} ? 'issueId'`),
   }),
 );

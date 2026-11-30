@@ -23,7 +23,7 @@ import { IssueDocumentsSection } from "../components/IssueDocumentsSection";
 import { DataGraphContextPanel } from "../components/DataGraphContextPanel";
 import { openWorkProductInBrowser } from "../lib/workProductOpen";
 import { IssueProperties } from "../components/IssueProperties";
-import { LiveRunWidget } from "../components/LiveRunWidget";
+import { LiveRunWidget, anyRunActive, isRunActive, issueHasActiveRun } from "../components/LiveRunWidget";
 import type { MentionOption } from "../components/MarkdownEditor";
 import { ScrollToBottom } from "../components/ScrollToBottom";
 import { StatusIcon } from "../components/StatusIcon";
@@ -253,11 +253,27 @@ export function IssueDetail() {
     enabled: !!issueId,
   });
 
+  const { data: liveRuns } = useQuery({
+    queryKey: queryKeys.issues.liveRuns(issueId!),
+    queryFn: () => heartbeatsApi.liveRunsForIssue(issueId!),
+    enabled: !!issueId,
+    refetchInterval: (query) => anyRunActive(query.state.data) ? 3_000 : false,
+  });
+
+  const { data: activeRun } = useQuery({
+    queryKey: queryKeys.issues.activeRun(issueId!),
+    queryFn: () => heartbeatsApi.activeRunForIssue(issueId!),
+    enabled: !!issueId,
+    refetchInterval: (query) => query.state.data && isRunActive(query.state.data.status) ? 3_000 : false,
+  });
+
+  const hasLiveRuns = issueHasActiveRun(liveRuns, activeRun);
+
   const { data: linkedRuns } = useQuery({
     queryKey: queryKeys.issues.runs(issueId!),
     queryFn: () => activityApi.runsForIssue(issueId!),
     enabled: !!issueId,
-    refetchInterval: 5000,
+    refetchInterval: (query) => hasLiveRuns || anyRunActive(query.state.data) ? 5_000 : false,
   });
 
   const { data: linkedApprovals } = useQuery({
@@ -277,22 +293,6 @@ export function IssueDetail() {
     queryFn: () => issuesApi.listAttachments(issueId!),
     enabled: !!issueId,
   });
-
-  const { data: liveRuns } = useQuery({
-    queryKey: queryKeys.issues.liveRuns(issueId!),
-    queryFn: () => heartbeatsApi.liveRunsForIssue(issueId!),
-    enabled: !!issueId,
-    refetchInterval: 3000,
-  });
-
-  const { data: activeRun } = useQuery({
-    queryKey: queryKeys.issues.activeRun(issueId!),
-    queryFn: () => heartbeatsApi.activeRunForIssue(issueId!),
-    enabled: !!issueId,
-    refetchInterval: 3000,
-  });
-
-  const hasLiveRuns = (liveRuns ?? []).length > 0 || !!activeRun;
   const sourceBreadcrumb = useMemo(
     () => readIssueDetailBreadcrumb(location.state) ?? { label: "Work", href: "/issues" },
     [location.state],
@@ -974,7 +974,7 @@ export function IssueDetail() {
             onAttachImage={async (file) => {
               await uploadAttachment.mutateAsync(file);
             }}
-            liveRunSlot={<LiveRunWidget issueId={issueId!} companyId={issue.companyId} />}
+            liveRunSlot={<LiveRunWidget issueId={issueId!} companyId={issue.companyId} liveRuns={liveRuns} activeRun={activeRun} />}
           />
         </TabsContent>
 

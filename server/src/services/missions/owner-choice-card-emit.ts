@@ -14,7 +14,7 @@
 // [수정시 주의] safe 제안의 re한정(비가역 선택지 금지)은 계약이 이미 강제한다 —
 //   여기서 완화하면 TTL 엔진이 사람 대신 비가역 선택을 자동 제출할 수 있다.
 import { and, eq } from "drizzle-orm";
-import { activityLog, agents, issues, operatorDecisions, type Db, type OperatorDecisionSourceContextJson } from "@paperclipai/db";
+import { activityLog, agents, issues, missions, operatorDecisions, type Db, type OperatorDecisionSourceContextJson } from "@paperclipai/db";
 import type {
   CreateOperatorDecisionInput,
   OperatorDecisionSourceContext,
@@ -123,20 +123,35 @@ export async function emitMissionOwnerChoiceCard(db: Db, input: EmitMissionOwner
   }
   const payload = parsed.data;
   assertDefinitionCompatible(payload);
+  const mission = await db.select({ status: missions.status, ownerAgentId: missions.ownerAgentId })
+    .from(missions).where(and(eq(missions.id, input.missionId), eq(missions.companyId, input.companyId)))
+    .then((rows) => rows[0] ?? null);
+  if (!mission) {
+    throw unprocessable("Mission must belong to the company", { code: "owner_choice_mission_invalid" });
+  }
+  if (mission.status === "completed" || mission.status === "cancelled") {
+    throw unprocessable("Cannot emit an owner choice card for a terminal mission", { code: "owner_choice_mission_terminal" });
+  }
   if (input.actor.type === "agent") {
     const requester = await db.select({ companyId: agents.companyId }).from(agents)
       .where(eq(agents.id, input.actor.id)).then((rows) => rows[0] ?? null);
     if (!requester || requester.companyId !== input.companyId) {
       throw forbidden("Agent key cannot access another company");
     }
+    if (mission.ownerAgentId !== input.actor.id) {
+      throw forbidden("Only the mission owner agent may emit owner choice cards", { code: "owner_choice_not_owner" });
+    }
   }
   const issueId = input.issueId ?? null;
   let targetSnapshot: OperatorDecisionTargetSnapshot | null = null;
   if (issueId) {
-    const issue = await db.select({ companyId: issues.companyId, status: issues.status })
+    const issue = await db.select({ companyId: issues.companyId, status: issues.status, missionId: issues.missionId })
       .from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0] ?? null);
     if (!issue || issue.companyId !== input.companyId) {
       throw unprocessable("Linked issue must belong to the company");
+    }
+    if (issue.missionId !== input.missionId) {
+      throw unprocessable("Linked issue must belong to the mission", { code: "owner_choice_issue_mission_mismatch" });
     }
     targetSnapshot = { issueId, issueStatus: issue.status,
       ...(input.workflowRunId ? { workflowRunId: input.workflowRunId } : {}) };
