@@ -39,7 +39,8 @@ function readString(value: unknown, fallback = ""): string {
 }
 
 function positiveMs(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return Math.min(2_147_483_647, Math.max(1, Math.floor(value)));
 }
 
 export function resolvePiPerCallTimeFuseConfig(config: Record<string, unknown>): PiPerCallTimeFuseConfig {
