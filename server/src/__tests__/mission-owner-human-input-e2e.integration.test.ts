@@ -41,6 +41,7 @@ import {
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionRoutes } from "../routes/operator-decisions.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
@@ -107,7 +108,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "E2E flow" }).returning();
     const workflowRunId = randomUUID();
     seededWorkflowRunId = workflowRunId;
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId, missionId, triggeredBy: "test", status: "failed" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id, companyId, missionId, status: "failed" });
     const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId,
       decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
       discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
