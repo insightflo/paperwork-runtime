@@ -205,7 +205,7 @@ describe("read hot routes wave 3 query concurrency", () => {
     mockWorkflowService.listStepRuns.mockReturnValue(stepRunsRead.promise);
     mockSafeMarkerForWorkflowRun.mockReturnValue(approvalWaitRead.promise);
 
-    const pending = request(createApp()).get(`/api/workflow-runs/${RUN_ID}`);
+    const pending = request(createApp()).get(`/api/workflow-runs/${RUN_ID}`).then((res) => res);
     await flushAsync();
 
     expect(mockWorkflowService.listStepRuns).toHaveBeenCalledTimes(1);
@@ -235,7 +235,7 @@ describe("read hot routes wave 3 query concurrency", () => {
     mockSafeMarkerForWorkflowRun.mockReturnValue(approvalWaitRead.promise);
     mockAttachStepRunHumanWaitDecisions.mockReturnValue(overlayRead.promise);
 
-    const pending = request(createApp(db)).get(`/api/workflow-runs/${RUN_ID}/detail`);
+    const pending = request(createApp(db)).get(`/api/workflow-runs/${RUN_ID}/detail`).then((res) => res);
     await flushAsync();
     expect(select).toHaveBeenCalledTimes(1);
 
