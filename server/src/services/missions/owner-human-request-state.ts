@@ -106,6 +106,28 @@ async function appendEnd(auth: OwnerHumanAuthority, lifetime: OwnerHumanLifetime
   if (!row) return fail("owner_human_request_write_failed");
   return row.id;
 }
+async function withdrawLifetimeCard(auth: OwnerHumanAuthority, lifetime: OwnerHumanLifetime,
+  reason: string, actorId: string, extraDetails: Record<string, unknown> = {}) {
+  const now = new Date();
+  const requestKey = lifetime.identityMode === "legacy_exact"
+    ? `moi1:${lifetime.decisionEventId}`
+    : `moi2:${lifetime.lifetimeId}`;
+  const withdrawn = await auth.tx.update(operatorDecisions).set({
+    status: "cancelled", cancelledAt: now, updatedAt: now,
+  }).where(and(
+    eq(operatorDecisions.companyId, auth.scope.companyId),
+    eq(operatorDecisions.requestKey, requestKey),
+    eq(operatorDecisions.status, "pending"),
+  )).returning({ id: operatorDecisions.id });
+  if (withdrawn.length === 0) return;
+  await auth.tx.insert(activityLog).values(withdrawn.map((row) => ({
+    companyId: auth.scope.companyId, actorType: "system" as const, actorId,
+    action: "operator_decision.cancelled", entityType: "operator_decision", entityId: row.id,
+    details: { schemaVersion: 1, operatorDecisionId: row.id, requestKey,
+      missionId: auth.scope.missionId, lifetimeId: lifetime.lifetimeId, reason, ...extraDetails },
+  })));
+}
+
 async function writePointer(auth: OwnerHumanAuthority, previous: OwnerHumanCurrentRecord | null,
   pointer: OwnerHumanCurrent, lifetime: OwnerHumanLifetime) {
   const values = { companyId: auth.scope.companyId, missionId: auth.scope.missionId,
@@ -175,7 +197,11 @@ export async function saveOwnerHumanRequest(auth: OwnerHumanAuthority, input: {
     reasonCode: OWNER_HUMAN_SOURCE, idempotencyKey: ownerHumanLifetimeKey(input.requestKey), payload: lifetime,
   }).onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
   if (inserted.length !== 1) return fail("owner_human_request_key_conflict");
-  if (previous?.pointer.recoveryNeeded) await appendEnd(auth, previous.lifetime, "replaced", lifetime.lifetimeId);
+  if (previous?.pointer.recoveryNeeded) {
+    await appendEnd(auth, previous.lifetime, "replaced", lifetime.lifetimeId);
+    await withdrawLifetimeCard(auth, previous.lifetime, "superseded_by_current_lifetime",
+      "system:owner-human-request-replace", { nextLifetimeId: lifetime.lifetimeId });
+  }
   return writePointer(auth, previous, {
     schemaVersion: 1, kind: "owner_human_current_v1", scope: auth.scope,
     lifetimeId: lifetime.lifetimeId, requestKey: lifetime.requestKey, anchorIssueId: lifetime.anchorIssueId,
@@ -223,6 +249,8 @@ export async function renewOwnerHumanRequest(auth: OwnerHumanAuthority, input: {
   }).onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
   if (rows.length !== 1) return fail("owner_human_request_key_conflict");
   await appendEnd(auth, old, "replaced", lifetime.lifetimeId);
+  await withdrawLifetimeCard(auth, old, "superseded_by_current_lifetime",
+    "system:owner-human-request-replace", { nextLifetimeId: lifetime.lifetimeId });
   await assertOwnerHumanOriginalDecision(auth.tx, lifetime);
   return writePointer(auth, previous, {
     schemaVersion: 1, kind: "owner_human_current_v1", scope: auth.scope,
@@ -261,27 +289,8 @@ export async function closeOwnerHumanRequest(auth: OwnerHumanAuthority, expected
   // [R2/R3 2026-11-08] 요청 종결 시 남아 있는 pending 카드를 같은 사유로 회수한다.
   // stale sweep 의 앵커-종결 회수 트리거를 폐지한 대신, 요청 상태가 닫히는 이 지점이
   // 카드의 정상 수명 종점이다(사람이 답하기 전에 카드가 사라지는 남발 경로와 무관).
-  const now = new Date();
-  const cardKey = current.lifetime.identityMode === "legacy_exact"
-    ? `moi1:${current.lifetime.decisionEventId}`
-    : `moi2:${current.lifetime.lifetimeId}`;
-  const withdrawn = await auth.tx.update(operatorDecisions).set({
-    status: "cancelled", cancelledAt: now, updatedAt: now,
-  }).where(and(
-    eq(operatorDecisions.companyId, auth.scope.companyId),
-    eq(operatorDecisions.requestKey, cardKey),
-    eq(operatorDecisions.status, "pending"),
-  )).returning({ id: operatorDecisions.id });
-  if (withdrawn.length > 0) {
-    await auth.tx.insert(activityLog).values(withdrawn.map((row) => ({
-      companyId: auth.scope.companyId, actorType: "system" as const,
-      actorId: "system:owner-human-request-close", action: "operator_decision.cancelled",
-      entityType: "operator_decision", entityId: row.id,
-      details: { schemaVersion: 1, operatorDecisionId: row.id, requestKey: cardKey,
-        missionId: auth.scope.missionId, lifetimeId: current.lifetime.lifetimeId,
-        reason: `owner_human_request_${reason}` },
-    })));
-  }
+  await withdrawLifetimeCard(auth, current.lifetime, `owner_human_request_${reason}`,
+    "system:owner-human-request-close");
   return writePointer(auth, current, { ...current.pointer, revision: current.pointer.revision + 1,
     recoveryNeeded: false, closure: { eventId, reason } }, current.lifetime);
 }
