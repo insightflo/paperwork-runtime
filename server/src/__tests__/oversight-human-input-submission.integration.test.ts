@@ -16,6 +16,16 @@ function humanAlertPublishes() {
   return vi.mocked(publishLiveEvent).mock.calls.filter((call) => (call[0] as { type?: string })?.type === "mission.human_input_requested");
 }
 
+function exhaustedEvidence() {
+  return JSON.stringify({
+    schemaVersion: 1,
+    exhausted: true,
+    attemptCount: 1,
+    lastFailureCause: "bounded retry remained blocked",
+    attempts: [{ action: "retry", outcome: "failed", cause: "bounded retry remained blocked" }],
+  });
+}
+
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
 let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
@@ -74,7 +84,7 @@ describeEP("oversight structured human-input submissions", () => {
   // is rejected by the existing Unblock-only origin guard.
   it.each(["request_input", "escalate"] as const)("records and alerts source-less oversight %s", async (decision) => {
     const s = await seed();
-    const result = await submit(s, { decision, reason: "retry is not authority; done is only text", nextAction: "Ask the operator.", sourceIssueRef: "not-a-source" });
+    const result = await submit(s, { decision, reason: "retry is not authority; done is only text", nextAction: "Ask the operator.", sourceIssueRef: "not-a-source", evidence: exhaustedEvidence() });
     expect(result.submission.decision).toBe(decision);
     const [row] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.id, result.eventId));
     expect(row).toMatchObject({ eventType: "mission_owner_decision", layer: "mission_owner_recovery", issueId: s.issueId, missionId: s.missionId, heartbeatRunId: s.runId });
@@ -90,7 +100,7 @@ describeEP("oversight structured human-input submissions", () => {
   });
 
   it("deduplicates repeated and concurrent identical submissions and alerts once", async () => {
-    const s = await seed(), data = { decision: "request_input", reason: "Need approval." };
+    const s = await seed(), data = { decision: "request_input", reason: "Need approval.", evidence: exhaustedEvidence() };
     const results = await Promise.all([submit(s, data), submit(s, data), submit(s, data)]);
     expect(new Set(results.map((result) => result.eventId)).size).toBe(1);
     expect(await snapshot(s.issueId).then((state) => state.activityIds)).toHaveLength(1);
@@ -140,7 +150,7 @@ describeEP("oversight structured human-input submissions", () => {
       const value = Reflect.get(target, property, target); return typeof value === "function" ? value.bind(target) : value;
     } }) as typeof db;
     const before = await snapshot(s.issueId);
-    await expect(submitMissionOwnerDecision({ db: injectedDb, issueId: s.issueId, actor: actor(s), data: { decision: "request_input", reason: "Need operator input" } })).rejects.toThrow("injected activity insert failure");
+    await expect(submitMissionOwnerDecision({ db: injectedDb, issueId: s.issueId, actor: actor(s), data: { decision: "request_input", reason: "Need operator input", evidence: exhaustedEvidence() } })).rejects.toThrow("injected activity insert failure");
     expect(await snapshot(s.issueId)).toEqual(before);
     expect((await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, s.issueId)))).toHaveLength(0);
     expect(publishLiveEvent).not.toHaveBeenCalled();
