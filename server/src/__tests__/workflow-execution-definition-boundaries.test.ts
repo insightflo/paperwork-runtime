@@ -17,6 +17,8 @@ import {
 import { hashExecutionDefinitionPayload } from "../services/workflow/execution-definition-codec.js";
 import { loadExecutionDefinition } from "../services/workflow/execution-definition.js";
 import { createWorkflowRun } from "../services/workflow/workflow-store.js";
+import { replacementStartInputMetadataForHash } from "../services/workflow/replacement-start-evidence.js";
+import { hashStructuredValue } from "../services/issue-execution-cards/hash.js";
 
 /**
  * [목적] Task5a1 capture/load 경계의 제품 경로 커버리지 보강 (실제 PostgreSQL, 격리 DB 에서만 row 조작).
@@ -128,7 +130,7 @@ describeEmbeddedPostgres("workflow execution definition boundaries", () => {
 
   it("B: marker run with deleted snapshot fails closed in both modes with zero writes/recovery", async () => {
     const run = await createRunFor({ metadata: { executionDefinitionVersion: 999, other: "kept" } });
-    expect(run.metadata).toEqual({ executionDefinitionVersion: 1, inputContract: [], other: "kept" });
+    expect(run.metadata).toEqual({ executionDefinitionVersion: 1, workflowRunInputContract: [], other: "kept" });
 
     const runRowBefore = await db.select().from(workflowRuns).where(eq(workflowRuns.id, run.id));
     const stepRowsBefore = await db.select().from(workflowStepRuns)
@@ -165,5 +167,20 @@ describeEmbeddedPostgres("workflow execution definition boundaries", () => {
     const mutated = await rewriteProvenance(run.id, { missionId: otherMissionId });
     await expectBothLoadersReject(run.id, "scope_mismatch");
     expect(await readSnapshotRow(sql, run.id)).toEqual(mutated);
+  });
+
+  it("E: preserves a caller input key named inputContract while hashing only user inputs", async () => {
+    const callerInputContract = { callerSupplied: true, nested: ["keep"] };
+    const run = await createRunFor({ metadata: { inputContract: callerInputContract, other: "kept" } });
+    expect(run.metadata).toEqual({
+      executionDefinitionVersion: 1,
+      workflowRunInputContract: [],
+      inputContract: callerInputContract,
+      other: "kept",
+    });
+    const inputMetadata = replacementStartInputMetadataForHash(run.metadata);
+    expect(inputMetadata).toEqual({ inputContract: callerInputContract, other: "kept" });
+    expect(hashStructuredValue(inputMetadata)).toBe(hashStructuredValue({ inputContract: callerInputContract, other: "kept" }));
+    expect(hashStructuredValue(inputMetadata)).not.toBe(hashStructuredValue({ other: "kept" }));
   });
 });

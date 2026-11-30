@@ -8,7 +8,22 @@ import type { CreateWorkflowRunInput } from "./types.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { checkMissionRevisionSteps } from "../missions/mission-revision-guard.js";
 
-export const WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "inputContract";
+export const WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "workflowRunInputContract";
+export const LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "inputContract";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** New runs use the server-owned key; legacy runs only had the colliding injected key. */
+export function workflowRunInputContractMetadata(metadata: unknown): unknown {
+  if (!isRecord(metadata)) return undefined;
+  if (Object.prototype.hasOwnProperty.call(metadata, WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY)) {
+    return metadata[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+  }
+  return metadata[LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+}
+
 
 function freezeWorkflowRunInputContract(runInputs: unknown): unknown[] {
   if (!Array.isArray(runInputs)) return [];

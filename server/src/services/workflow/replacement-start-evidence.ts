@@ -3,6 +3,21 @@ import { approvals, missions, workflowStepRuns, workflowRecoveryAuthorities, wor
 import { replacementApprovalPayloadSchema } from "@paperclipai/shared/validators/workflow-replacement";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
+import { WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY, LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY } from "./workflow-run-create.js";
+
+/** Metadata that participates in the approved replacement input hash: user inputs only, never server-injected run facts. */
+export function replacementStartInputMetadataForHash(metadata: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const copy = { ...(metadata ?? {}) };
+  delete copy.replacementAuthorityId;
+  delete copy.executionDefinitionVersion;
+  delete copy.replacementStart;
+  if (Object.prototype.hasOwnProperty.call(copy, WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY)) {
+    delete copy[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+  } else {
+    delete copy[LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+  }
+  return copy;
+}
 
 export async function validReplacementStart(db: Pick<Db, "select">, run: typeof workflowRuns.$inferSelect) {
   const marker = run.metadata?.replacementAuthorityId;
@@ -21,7 +36,7 @@ export async function validReplacementStart(db: Pick<Db, "select">, run: typeof 
   if (!mission || await replacementBudgetBlocked(db as Db, run.companyId, mission.ownerAgentId)
     || await replacementExecutionInFlight(db, run.companyId, authority.workflowRunId, steps)) return false;
   const [source] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, authority.workflowRunId));
-  const { replacementAuthorityId: _, executionDefinitionVersion: __, replacementStart: ___, inputContract: ____, ...metadata } = run.metadata ?? {};
+  const metadata = replacementStartInputMetadataForHash(run.metadata);
   return !!approval && approval.status === "approved" && approval.decidedByUserId === authority.replacementContract?.approver
     && hashStructuredValue(approval.payload) === hashStructuredValue(p) && p.targetRunId === run.id && p.companyId === run.companyId
     && p.missionId === run.missionId && p.workflowId === run.workflowId && hashStructuredValue(metadata) === p.inputHash

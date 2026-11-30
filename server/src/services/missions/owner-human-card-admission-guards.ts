@@ -5,7 +5,7 @@ import { agents, agentToolGrants, issues, toolDefinitions, workflowRecoveryAutho
 import { unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
-import { WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY } from "../workflow/workflow-run-create.js";
+import { workflowRunInputContractMetadata } from "../workflow/workflow-run-create.js";
 import { latestWorkflowRunOrder } from "../workflow/workflow-run-order.js";
 import { decideToolStepRetryEligibility, getWorkflowStepToolNames } from "./tool-step-failure.js";
 
@@ -88,7 +88,7 @@ async function resolveAdmissionTarget(db: SelectDb, companyId: string, missionId
   if (!run) return { run: null, steps: [], definitionSteps: [], definitionRunInputs: [], hasInputContract: false, definitionError: null };
   const steps = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id));
   const metadata = isRecord(run.metadata) ? run.metadata : {};
-  const contract = metadata[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY];
+  const contract = workflowRunInputContractMetadata(metadata);
   try {
     const definition = await loadExecutionDefinition(db, run.id, { requireHistorical: false });
     return { run, steps, definitionSteps: definition.steps, definitionRunInputs: Array.isArray(contract) ? contract : [],
