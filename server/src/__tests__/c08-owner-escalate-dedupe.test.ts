@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, type Db } from "@paperclipai/db";
+  operatorDecisions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
@@ -18,7 +18,7 @@ import { publishLiveEvent } from "../services/live-events.js";
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-type World = { companyId: string; missionId: string; agentId: string; issueId: string; runId: string };
+type World = { companyId: string; missionId: string; agentId: string; issueId: string; runId: string; terminalDecisionId: string };
 const keyed = (requestKey = "A", expectedCurrentLifetimeId: string | null = null,
   reason = "blocked"): MissionOwnerDecisionSubmit => ({ decision: "request_input", reason,
   nextAction: "사람 확인", evidence: "원천 근거",
@@ -51,7 +51,16 @@ describeDb("C08 same-issue unresolved human-submission dedupe gate", () => {
       companyId: w.companyId, agentId: w.agentId, issueId: w.issueId,
       status: id === w.runId ? "running" : "succeeded" })));
     await db.update(issues).set({ checkoutRunId: oldRunId }).where(eq(issues.id, w.issueId));
-    return w;
+    // P0-14 admission hardening: human-card submissions now require structured evidence backed by
+    // an unconsumed terminal diagnosis for the mission's latest failed run.
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId: w.companyId, name: "Dedupe flow" }).returning();
+    const workflowRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId: w.companyId,
+      missionId: w.missionId, triggeredBy: "test", status: "failed" });
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+      discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    return { ...w, terminalDecisionId: terminal!.id };
   }
   function app(w: World) {
     const server = express(); server.use(express.json());
@@ -62,7 +71,11 @@ describeDb("C08 same-issue unresolved human-submission dedupe gate", () => {
     server.use("/api", workflowAgentApiRoutes(db)); server.use(errorHandler); return server;
   }
   const url = (w: World) => `/api/issues/${w.issueId}/owner-recovery/decision`;
-  const post = (w: World, data: MissionOwnerDecisionSubmit) => request(app(w)).post(url(w)).send(data);
+  const evidenceOf = (w: World) => JSON.stringify({ schemaVersion: 1, exhausted: true,
+    cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+    evidenceRef: { kind: "terminal_decision", id: w.terminalDecisionId } });
+  const post = (w: World, data: MissionOwnerDecisionSubmit) => request(app(w)).post(url(w))
+    .send({ ...data, evidence: evidenceOf(w) });
   const get = (w: World) => request(app(w)).get(`${url(w)}/current`);
   async function answerPendingCard(w: World) {
     const [pending] = (await db.select().from(operatorDecisions)

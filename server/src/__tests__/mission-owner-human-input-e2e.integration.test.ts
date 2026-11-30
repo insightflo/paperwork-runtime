@@ -37,6 +37,7 @@ import {
   operatorDecisions,
   workflowDefinitions,
   workflowRuns,
+  workflowTerminalDecisions,
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -78,6 +79,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
   let missionId: string;
   let issueId: string;
   let runId: string;
+  let terminalDecisionId: string;
 
   beforeAll(async () => {
     tempDb = await startEmbeddedPostgresTestDatabase("mission-owner-human-input-e2e-");
@@ -99,6 +101,15 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Owner oversight", status: "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerId });
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
+    // P0-14 admission hardening: human-card submissions require structured evidence backed by
+    // an unconsumed terminal diagnosis for the mission's latest failed run.
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "E2E flow" }).returning();
+    const workflowRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId, missionId, triggeredBy: "test", status: "failed" });
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+      discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    terminalDecisionId = terminal!.id;
   });
 
   afterEach(async () => {
@@ -118,6 +129,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     await db.delete(issueComments);
     await db.delete(activityLog);
     await db.delete(operatorDecisions);
+    await db.delete(workflowTerminalDecisions);
     await db.delete(workflowRuns);
     await db.delete(workflowDefinitions);
     await db.delete(issues);
@@ -145,7 +157,9 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     decision: "request_input",
     reason: "권한 밖 결정이라 사람 승인이 필요합니다",
     nextAction: "운영자 승인 후 다음 단계를 진행해 주세요",
-    evidence: "실행 근거 https://example.com/run-log",
+    evidence: JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminalDecisionId } }),
     ...overrides,
   });
   const submitDecision = (body: Record<string, unknown> = decisionBody()) =>
@@ -210,7 +224,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     const detail = await request(app("board")).get(`/api/operator-decisions/${card.id}`);
     expect(detail.status).toBe(200);
     const definition = detail.body.data.definition;
-    expect(definition.options.map((option: { id: string }) => option.id)).toEqual(["approve", "hold", "reject"]);
+    expect(definition.options.map((option: { id: string }) => option.id)).toEqual(["restart-workflow-from-start", "approve", "hold", "reject"]);
     expect(definition.comment.mode).toBe("required");
     expect(definition.humanReview.evidence[0]).toMatchObject({ href: `/issues/${issueId}` });
 
@@ -346,7 +360,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
   }, 30_000);
 
   it("S5: escalate submissions satisfy the same card contract and deliver the resolve wake", async () => {
-    const submitted = await submitDecision({ decision: "escalate", reason: "외부 의존성 장애라 내 권한으로 돌파할 수 없습니다" });
+    const submitted = await submitDecision({ ...decisionBody(), decision: "escalate", reason: "외부 의존성 장애라 내 권한으로 돌파할 수 없습니다" });
     expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
     expect(submitted.body).toMatchObject({ decision: "escalate", eventId: expect.any(String) });
     const eventId: string = submitted.body.eventId;
