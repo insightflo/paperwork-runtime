@@ -226,6 +226,8 @@ describeEmbeddedPostgres("heartbeat cost accounting", () => {
       cachedInputTokens: 3,
       outputTokens: 6,
       costCents: 13,
+      occurredAt: new Date(),
+      pricingSourceClass: "measured",
     });
     expect(replayDisposition).toBe("duplicate");
     expect(await db.select().from(costEvents).where(eq(costEvents.heartbeatRunId, run.id))).toHaveLength(1);

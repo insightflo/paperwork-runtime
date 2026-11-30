@@ -469,14 +469,14 @@ export async function demoteAgentStuckDetachedAgentStatus(
   }
 }
 
-type AutomaticHeartbeatCostEventInput = typeof costEvents.$inferInsert & { runId: string };
+type AutomaticHeartbeatCostEventInput = typeof costEvents.$inferInsert & { runId: string; pricingSourceClass?: string | null };
 export async function recordAutomaticHeartbeatCostEvent(
   db: Db, input: AutomaticHeartbeatCostEventInput, costs: ReturnType<typeof costService> = costService(db),
 ): Promise<"recorded" | "duplicate"> {
-  const { runId, companyId, ...eventInput } = input;
-  const existing = await db.select({ id: costEvents.id }).from(costEvents).where(and(eq(costEvents.companyId, companyId), eq(costEvents.heartbeatRunId, runId))).limit(1);
-  if (existing.length > 0) return "duplicate";
-  await costs.createEvent(companyId, { ...eventInput, heartbeatRunId: runId }); return "recorded";
+  const { runId, companyId, pricingSourceClass, ...eventInput } = input;
+  const automaticDedupeKey = `heartbeat-auto:v1:${companyId}:${runId}:${pricingSourceClass?.trim() || "unclassified"}`;
+  const inserted = await costs.createEventIfAbsent(companyId, { ...eventInput, heartbeatRunId: runId, automaticDedupeKey });
+  return inserted ? "recorded" : "duplicate";
 }
 
 export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) {
@@ -2144,7 +2144,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       await recordAutomaticHeartbeatCostEvent(db, {
         runId: run.id, companyId: agent.companyId, agentId: agent.id, issueId: ledgerScope.issueId, projectId: ledgerScope.projectId,
         provider, biller, billingType, model: result.model ?? "unknown",
-        inputTokens, cachedInputTokens, outputTokens, costCents: additionalCostCents, occurredAt: new Date(),
+        inputTokens, cachedInputTokens, outputTokens, costCents: additionalCostCents, occurredAt: new Date(), pricingSourceClass: result.costPricingStatus,
       }, costService(db, budgetHooks));
     }
   }

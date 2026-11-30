@@ -1,8 +1,9 @@
-import { and, desc, eq, gte, isNotNull, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, agents, companies, costEvents, heartbeatRuns, issues, projects } from "@paperclipai/db";
 import { notFound, unprocessable } from "../errors.js";
-import { budgetService, type BudgetServiceHooks } from "./budgets.js";
+import type { BudgetServiceHooks } from "./budgets.js";
+import { applyCostEventLedgerEffects } from "./cost-event-ledger-effects.js";
 
 export interface CostDateRange {
   from?: Date;
@@ -12,88 +13,50 @@ export interface CostDateRange {
 const METERED_BILLING_TYPE = "metered_api";
 const SUBSCRIPTION_BILLING_TYPES = ["subscription_included", "subscription_overage"] as const;
 
-function currentUtcMonthWindow(now = new Date()) {
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth();
-  return {
-    start: new Date(Date.UTC(year, month, 1, 0, 0, 0, 0)),
-    end: new Date(Date.UTC(year, month + 1, 1, 0, 0, 0, 0)),
-  };
-}
-
-async function getMonthlySpendTotal(
-  db: Db,
-  scope: { companyId: string; agentId?: string | null },
-) {
-  const { start, end } = currentUtcMonthWindow();
-  const conditions = [
-    eq(costEvents.companyId, scope.companyId),
-    gte(costEvents.occurredAt, start),
-    lt(costEvents.occurredAt, end),
-  ];
-  if (scope.agentId) {
-    conditions.push(eq(costEvents.agentId, scope.agentId));
-  }
-  const [row] = await db
-    .select({
-      total: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::int`,
-    })
-    .from(costEvents)
-    .where(and(...conditions));
-  return Number(row?.total ?? 0);
-}
-
 export function costService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
-  const budgets = budgetService(db, budgetHooks);
+  const insertEvent = async (
+    companyId: string,
+    data: Omit<typeof costEvents.$inferInsert, "companyId">,
+    atomicDedupe: boolean,
+  ) => {
+    const agent = await db
+      .select()
+      .from(agents)
+      .where(eq(agents.id, data.agentId))
+      .then((rows) => rows[0] ?? null);
+
+    if (!agent) throw notFound("Agent not found");
+    if (agent.companyId !== companyId) throw unprocessable("Agent does not belong to company");
+
+    const values = {
+      ...data,
+      companyId,
+      biller: data.biller ?? data.provider,
+      billingType: data.billingType ?? "unknown",
+      cachedInputTokens: data.cachedInputTokens ?? 0,
+    };
+    const event = atomicDedupe
+      ? await db.insert(costEvents).values(values)
+        .onConflictDoNothing({ target: costEvents.automaticDedupeKey })
+        .returning()
+        .then((rows) => rows[0] ?? null)
+      : await db.insert(costEvents).values(values)
+        .returning()
+        .then((rows) => rows[0] ?? null);
+    if (!event) return null;
+    await applyCostEventLedgerEffects(db, budgetHooks, companyId, event);
+    return event;
+  };
+
   return {
     createEvent: async (companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId">) => {
-      const agent = await db
-        .select()
-        .from(agents)
-        .where(eq(agents.id, data.agentId))
-        .then((rows) => rows[0] ?? null);
-
-      if (!agent) throw notFound("Agent not found");
-      if (agent.companyId !== companyId) {
-        throw unprocessable("Agent does not belong to company");
-      }
-
-      const event = await db
-        .insert(costEvents)
-        .values({
-          ...data,
-          companyId,
-          biller: data.biller ?? data.provider,
-          billingType: data.billingType ?? "unknown",
-          cachedInputTokens: data.cachedInputTokens ?? 0,
-        })
-        .returning()
-        .then((rows) => rows[0]);
-
-      const [agentMonthSpend, companyMonthSpend] = await Promise.all([
-        getMonthlySpendTotal(db, { companyId, agentId: event.agentId }),
-        getMonthlySpendTotal(db, { companyId }),
-      ]);
-
-      await db
-        .update(agents)
-        .set({
-          spentMonthlyCents: agentMonthSpend,
-          updatedAt: new Date(),
-        })
-        .where(eq(agents.id, event.agentId));
-
-      await db
-        .update(companies)
-        .set({
-          spentMonthlyCents: companyMonthSpend,
-          updatedAt: new Date(),
-        })
-        .where(eq(companies.id, companyId));
-
-      await budgets.evaluateCostEvent(event);
-
+      const event = await insertEvent(companyId, data, false);
+      if (!event) throw new Error("Cost event insert returned no row");
       return event;
+    },
+
+    createEventIfAbsent: async (companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId">) => {
+      return await insertEvent(companyId, data, true);
     },
 
     summary: async (companyId: string, range?: CostDateRange) => {
