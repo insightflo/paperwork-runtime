@@ -8,11 +8,12 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
+  operatorDecisions, workflowDefinitions, workflowTerminalDecisions, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { publishLiveEvent } from "../services/live-events.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
@@ -55,8 +56,8 @@ describeDb("C08 same-issue unresolved human-submission dedupe gate", () => {
     // an unconsumed terminal diagnosis for the mission's latest failed run.
     const [definition] = await db.insert(workflowDefinitions).values({ companyId: w.companyId, name: "Dedupe flow" }).returning();
     const workflowRunId = randomUUID();
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId: w.companyId,
-      missionId: w.missionId, triggeredBy: "test", status: "failed" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id, companyId: w.companyId,
+      missionId: w.missionId, status: "failed" });
     const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId,
       decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
       discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });

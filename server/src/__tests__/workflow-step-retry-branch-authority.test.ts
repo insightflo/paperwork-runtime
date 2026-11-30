@@ -19,6 +19,7 @@ import { readWorkflowRetryMetadata } from "../services/workflow/retry-policy.js"
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
+const typedTransientDispatchFailure = { schemaVersion: 1, code: "dispatch_transient", retryability: "transient" } as const;
 if (!support.supported) console.warn(`Skip retry branch authority tests: ${support.reason ?? "unsupported"}`);
 
 describeEP("workflow step retry branch authority", () => {
@@ -59,7 +60,10 @@ describeEP("workflow step retry branch authority", () => {
       startedAt: new Date(),
       lastDispatchAttemptAt: new Date(),
       lastDispatchErrorSummary: "source failed",
-      metadata,
+      metadata: {
+        toolInvocation: { dispatchFailure: typedTransientDispatchFailure },
+        ...metadata,
+      },
     }).returning();
     return row!;
   }
@@ -145,6 +149,7 @@ describeEP("workflow step retry branch authority", () => {
       lastDispatchRequestId: "retry-1",
       lastDispatchErrorSummary: "source failed again",
       metadata: {
+        toolInvocation: { dispatchFailure: typedTransientDispatchFailure },
         workflowRetry: { state: "dispatching", retryNumber: 1, maxRetries: 1, nextEligibleAt: "2026-07-22T20:59:00.000Z", sourceRequestId: "retry-1", sourceCompletedAt: completedAt.toISOString(), lastErrorSummary: "source failed" },
         workflowRetryExhaustion: { attempts: 99, maxRetries: 98 },
       },

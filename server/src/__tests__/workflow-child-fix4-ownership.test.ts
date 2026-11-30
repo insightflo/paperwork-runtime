@@ -5,6 +5,7 @@
 //   토큰/만료 소유자 매트릭스는 자동 임대 하나로 축약됐다.
 //   /tmp/wfw-fix-design-round4.md §7 "ownership" 스위트 + 설계 §5/§6 S/O 처분.
 import { eq, sql } from "drizzle-orm";
+import { attachToolStepProducerFailure } from "../services/missions/tool-step-producer-failure.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
@@ -216,7 +217,8 @@ describeEmbeddedPostgres("workflow child fix round 4 — ownership", () => {
 
   it("post-materialization executor failure does not authorize a child restart", async () => {
     const x = await ownedToolChild("R4 PostMatFail");
-    const executor = vi.fn().mockRejectedValue(new Error("tool exploded"));
+    const executor = vi.fn().mockRejectedValue(attachToolStepProducerFailure(new Error("tool exploded"),
+      { schemaVersion: 1, code: "dispatch_transient", retryability: "transient" }));
     setWorkflowToolStepExecutor(executor);
     setWorkflowToolStepReadinessChecker(vi.fn().mockResolvedValue({ available: true }));
     const results = await reconcileWorkflowChildStepWaits(db);

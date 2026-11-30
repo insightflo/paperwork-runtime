@@ -11,9 +11,10 @@ import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns,
+  operatorDecisionContinuations, operatorDecisions, workflowDefinitions,
   workflowTerminalDecisions } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionRoutes } from "../routes/operator-decisions.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
@@ -49,8 +50,8 @@ it("waits for a formal decision after a real loopback failure and resumes one lo
   //   mission's latest failed run. Seed that recovery authority and reference it below.
   const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Acceptance flow" }).returning();
   const workflowRunId = randomUUID();
-  await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id, companyId, missionId,
-    triggeredBy: "test", status: "failed" });
+  await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id, companyId, missionId,
+    status: "failed" });
   const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId,
     decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
     discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });

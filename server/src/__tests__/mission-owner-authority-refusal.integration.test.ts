@@ -19,6 +19,7 @@ import { setRunRecoveryFlags } from "./helpers/run-reopen-guard-fixture.js";
 import { drainHeartbeatRuns } from "./helpers/cap-override-fixtures.js";
 import { authorityWorld, installAuthorityToolExecutor, pendingOf, runOwnerAuthorityScenario, type AuthorityWorld } from "./helpers/mission-owner-authority-integration-fixture.js";
 import { processQueuedWorkflowToolStepRuns, setWorkflowToolStepExecutor } from "../services/workflow/dag-engine.js";
+import { attachToolStepProducerFailure } from "../services/missions/tool-step-producer-failure.js";
 
 const FAILED_LOOP = { runStatus: "failed" as const, collectorStatus: "failed" as const, terminal: { policyCause: "recovery_deadline_hard" } };
 const retryAction = (w: AuthorityWorld) => ({ operation: "retry_step", target: w.collectorTarget });
@@ -101,7 +102,10 @@ it("[crash] a crash after delivery but before result submission does not double-
   const w = await loopWorld();
   const action = retryAction(w), requestId = randomUUID();
   const actionId = pendingOf(await w.call(action, requestId)).actionId;
-  setWorkflowToolStepExecutor(async () => { throw new Error("crash after delivery, before result submission"); });
+  setWorkflowToolStepExecutor(async () => {
+    throw attachToolStepProducerFailure(new Error("crash after delivery, before result submission"),
+      { schemaVersion: 1, code: "dispatch_transient", retryability: "transient" });
+  });
   try { await processQueuedWorkflowToolStepRuns(db); } finally { installAuthorityToolExecutor(db); }
   const crashed = await collectorRow(w);
   // P0-13: delivery-path dispatch crashes are bounded-retried instead of terminally failed immediately.
