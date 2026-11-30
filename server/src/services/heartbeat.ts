@@ -4478,8 +4478,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           //   폴백 체인 대신 쿨다운 백오프 재시도로 흡수한다. 예산 소진 시에도 인간 카드 없이
           //   defer 한다(사용자 원칙 — overload ≠ 계정 한도 소진).
           const overloadFailure = resolveOverloadFailureHandling({
-            errorText: finalizedRun.error ?? adapterResult.errorMessage
-              ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
+            errorText: finalizedRun.error ?? adapterResult.errorMessage ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
+            errorCode: failedErrorCode,
             processLossRetryCount: finalizedRun.processLossRetryCount,
           });
           if (overloadFailure.isOverload) {
@@ -4531,7 +4531,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             appendRunEvent: (event) => appendRunEvent(finalizedRun, seq++, event),
           });
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
-          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback;
+          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback || isNonRetryableTypedFailureErrorCode(failedErrorCode);
           const transientRetryQueued =
             !overloadFailure.isOverload &&
             !devinLocalRoutingRecovery &&
@@ -4779,6 +4779,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         //   폴백 체인 대신 쿨다운 백오프 재시도로 흡수한다. 예산 소진 시에도 인간 카드 없이 defer.
         const overloadFailure = resolveOverloadFailureHandling({
           errorText: failedRun.error ?? message,
+          errorCode,
           processLossRetryCount: failedRun.processLossRetryCount,
         });
         if (overloadFailure.isOverload && !c5Held) {
@@ -7401,6 +7402,7 @@ import {
   evaluateSessionCompaction,
   evaluateTurnBudgetContinuationRotation,
   getLatestRawUsageForSession,
+  isNonRetryableTypedFailureErrorCode,
   isTurnBudgetContinuationContext,
   TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,

@@ -18,6 +18,7 @@ export const TURN_BUDGET_EXCEEDED_ERROR_CODE = "turn_budget_exceeded" as const;
 export const TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE = "turn_budget_continuation_would_rotate" as const;
 export const TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE = "turn_budget_continuation_checkpoint_invalid" as const;
 export const NO_PROGRESS_LOOP_ERROR_CODE = "no_progress_loop" as const;
+export const PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const TURN_BUDGET_CONTINUATION_COUNT_KEY = "turnBudgetContinuationCount" as const;
 export const TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY = "turnBudgetContinuationOfRunId" as const;
 export const TURN_BUDGET_CONTINUATION_ADMISSION_KEY = "turnBudgetContinuationAdmission" as const;
@@ -39,6 +40,18 @@ function continuationCount(context: Record<string, unknown> | null | undefined):
   const raw = context?.[TURN_BUDGET_CONTINUATION_COUNT_KEY];
   const parsed = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
   return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : 0;
+}
+
+/**
+ * Typed adapter failure outcomes that must never start another paid run automatically.
+ * Classified by the typed error code only — never by message text — so fuse aborts and
+ * strict-continuation rejections cannot be re-executed through fallback, transient retry,
+ * or text-based overload recovery.
+ */
+export function isNonRetryableTypedFailureErrorCode(errorCode: string | null | undefined): boolean {
+  return errorCode === PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE
+    || errorCode === TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE
+    || errorCode === TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE;
 }
 
 export function turnBudgetContinuationCount(context: Record<string, unknown> | null | undefined): number {
