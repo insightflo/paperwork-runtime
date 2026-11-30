@@ -251,15 +251,15 @@ export function workflowAgentApiRoutes(db: Db) {
     const issue = await loadIssue(db, routeParam(req.params.id, "id"));
     const { actor, delegation } = await authorizeWorkflowApi(req, db, issue, { allowMissionOwnerUnblockDelegation: true });
     const data: WorkflowIssueComplete = req.body;
-    const updated = await completeWorkflowIssue({ db, issue, actor, data });
+    const updated = await completeWorkflowIssue({ db, issue, actor, data, deferWorkflowSync: true });
     await heartbeatService(db).finalizeLinkedRunsForIssueStatus({
       issueId: updated.id,
       companyId: updated.companyId,
       status: "done",
       linkedRunIds: delegation ? [issue.checkoutRunId, issue.executionRunId] : [issue.checkoutRunId, issue.executionRunId, actor.runId],
     });
-    // Completion sync may defer while the validation-recheck heartbeat is live.
-    // Recompute only after that heartbeat is terminal so the run can converge.
+    // This is the single authoritative completion sync. It runs only after linked
+    // heartbeat finalization so a validation-recheck heartbeat cannot defer convergence.
     await workflowService.syncRunStatusForIssue(db, updated.id, "workflow_agent_api");
     if (actor.runId) {
       await heartbeatService(db).reportRunActivity(actor.runId)
