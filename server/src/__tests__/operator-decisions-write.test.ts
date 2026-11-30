@@ -346,7 +346,7 @@ describeDb("operator decision write service", () => {
           ...base,
           sourceType: "mission_owner_human_input",
           sourceId: requestKey,
-          sourceContext: { ...base.sourceContext, missionId: "mission-moi", targetSnapshot },
+          sourceContext: { ...base.sourceContext, missionId: randomUUID(), targetSnapshot },
         };
       }
 
