@@ -222,6 +222,7 @@ readline.on("line", (line) => {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...body }) + "\\n");
 });
 `, { mode: 0o755 });
+    vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", undefined);
     vi.stubEnv("PAPERCLIP_PROVIDER_AUTH_BIN", undefined);
     vi.stubEnv("PAPERWORK_ENGINE_BIN", bin);
     expect(await probeAllProviders()).toEqual([{ ...status, auxiliaryPresent: [] }]);
