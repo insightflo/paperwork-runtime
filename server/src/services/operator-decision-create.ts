@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, issues, operatorDecisions } from "@paperclipai/db";
+import { activityLog, agents, issues, missions, operatorDecisions } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, forbidden, unprocessable } from "../errors.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -11,6 +11,7 @@ import type { operatorDecisionReadService } from "./operator-decisions-read.js";
 import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanRequestCard } from "./missions/owner-human-request-card.js";
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
 import { withdrawPendingMissionHumanCard } from "./missions/mission-owner-human-input-card.js";
+import { findNewerAdmittedSameKindMissionHumanCard, missionHumanCardKind, missionHumanCardWorkflowRunId } from "./operator-decision-stale-card-reconciler.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -84,6 +85,25 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
+        const missionId = validated.input.sourceContext.missionId;
+        if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE && missionId) {
+          await tx.select({ id: missions.id }).from(missions).where(and(
+            eq(missions.id, missionId), eq(missions.companyId, companyId),
+          )).for("update");
+          const kind = await missionHumanCardKind(tx as unknown as Db, companyId, missionId,
+            validated.input.sourceId, validated.input.sourceContext);
+          const newerAdmitted = kind ? await findNewerAdmittedSameKindMissionHumanCard(tx as unknown as Db, {
+            companyId, missionId, kind,
+            runId: missionHumanCardWorkflowRunId(validated.input.sourceContext),
+            requestEventId: validated.input.sourceId,
+          }) : null;
+          if (newerAdmitted) throw unprocessable(
+            "같은 종류의 사람 결정 카드가 더 최신 실행/요청으로 이미 접수되었습니다 — 지연된 과거 실행의 요청은 새 카드를 만들지 않습니다.",
+            { code: "superseded_workflow_run", missionId,
+              workflowRunId: missionHumanCardWorkflowRunId(validated.input.sourceContext),
+              newerWorkflowRunId: newerAdmitted.runId, newerOperatorDecisionId: newerAdmitted.id },
+          );
+        }
         // [C1 2026-11-08] 현재 수명(moi2)의 새 카드를 발행하기 전에 미션에 남은 다른 pending
         // 사람 카드(교체된 이전 수명의 카드·SELECT→INSERT 레이스 잔존)를 같은 트랜잭션에서
         // 회수한다 — 미션당 pending 1장 부분 고유 인덱스 계약. 현재 수명 카드가 표면을

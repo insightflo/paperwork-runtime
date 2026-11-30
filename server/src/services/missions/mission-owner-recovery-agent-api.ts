@@ -1,8 +1,8 @@
-// Structured owner-recovery submission. Authorization/checkout and all durable request facts
-// commit together. Card creation retains its existing post-commit recovery boundary.
+// Structured owner-recovery submission. Authorization/checkout, durable request facts and
+// human-card materialization commit together under the mission lock.
 import type { Db } from "@paperclipai/db";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { badRequest, conflict, HttpError, unprocessable } from "../../errors.js";
+import { badRequest, conflict, unprocessable } from "../../errors.js";
 import { ownerDecisionRequestsHuman } from "./owner-tool-recovery-eligibility.js";
 import { authorizeOwnerRecoveryApi as authorizeOwnerRecoveryApiWithDependencies } from "./owner-recovery-api-auth.js";
 import {
@@ -262,33 +262,21 @@ export async function submitMissionOwnerDecision(input: {
       sourceIssueId,
       heartbeatRunId: input.actor.runId,
     });
-    return { recorded, human, issue, sourceIssueOriginKind, submission, supersedeFallbackPending };
-  });
-  const { recorded, human, issue, sourceIssueOriginKind, submission, supersedeFallbackPending } = committed;
-  if (human?.humanInserted && human.humanPayload) {
-    publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
-  }
-  let operatorDecisionId: string | undefined;
-  if (human) {
-    try {
+    let operatorDecisionId: string | undefined;
+    if (human) {
       const card = await createMissionOwnerHumanInputDecisionCard(
-        input.db,
+        tx as unknown as Db,
         supersedeFallbackPending
           ? { ...human.humanInputCardSpec, allowSupersedeFallback: true }
           : human.humanInputCardSpec,
       );
       operatorDecisionId = card.decision.id;
-    } catch (error) {
-      throw new HttpError(500, "Operator decision card creation failed after the decision was committed. Resubmit the same decision — the ledger dedup returns the same event and the card is recreated by its idempotent request key.", {
-        code: "mission_owner_human_input_card_failed",
-        decisionEventId: recorded.eventId,
-        lifetimeId: human.lifetimeId,
-        requestKey: human.humanInputCardSpec.lifetimeId
-          ? `moi2:${human.lifetimeId}` : `moi1:${recorded.eventId}`,
-        resubmit: { ...recorded.submission, humanRequest: human.humanRequest },
-        cause: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-      });
     }
+    return { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId };
+  });
+  const { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId } = committed;
+  if (human?.humanInserted && human.humanPayload) {
+    publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
   }
   if (
     submission.decision === "recover_artifact"

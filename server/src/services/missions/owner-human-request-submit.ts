@@ -146,17 +146,13 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
     submission, sourceIssueId: auth.source?.id ?? null, heartbeatRunId: auth.heartbeatRunId,
     ...(request ? { humanRequest: request } : {}),
   });
-  const saved = await saveOwnerHumanRequest(auth, {
-    schemaVersion: 1, requestKey, expectedCurrentLifetimeId: expected, identityMode,
-    decisionEventId: recorded.eventId, submission,
-  });
   const admissionKind = missionHumanDecisionKind(submission.decision);
   const newerAdmitted = admissionKind ? await findNewerAdmittedSameKindMissionHumanCard(auth.tx as unknown as Db, {
     companyId: auth.scope.companyId,
     missionId: auth.scope.missionId,
     kind: admissionKind,
     runId: auth.run?.id ?? null,
-    requestEventId: saved.lifetime.lifetimeId,
+    requestEventId: recorded.eventId,
   }) : null;
   if (newerAdmitted) {
     throw unprocessable(
@@ -171,6 +167,10 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
       },
     );
   }
+  const saved = await saveOwnerHumanRequest(auth, {
+    schemaVersion: 1, requestKey, expectedCurrentLifetimeId: expected, identityMode,
+    decisionEventId: recorded.eventId, submission,
+  });
   const lifetime = saved.lifetime;
   const card = lifetime.cardInput;
   // A replay's notification and card input belong to the immutable original anchor/display,
