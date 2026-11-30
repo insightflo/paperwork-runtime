@@ -97,7 +97,7 @@ describe("Pi recovered provider errors", () => {
     const parsed = parsePiJsonl(recoveredStdout);
     expect(parsed.errors).toEqual([]);
     expect(parsed.finalMessage).toBe("recovered answer");
-    expect(parsed.usage).toEqual({ inputTokens: 38, outputTokens: 5, cachedInputTokens: 4, costUsd: 0.055 });
+    expect(parsed.usage).toEqual({ inputTokens: 38, outputTokens: 5, cachedInputTokens: 4, peakTurnContextTokens: 21, lastTurnContextTokens: 4, costUsd: 0.055 });
     expect(parsed.toolCalls).toEqual([{ toolCallId: "tool-1", toolName: "read", args: { path: "x" },
       result: "tool failure kept", isError: true }]);
   });
