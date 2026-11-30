@@ -1,16 +1,19 @@
 import { asNumber, asString, parseJson, parseObject } from "@paperclipai/adapter-utils/server-utils";
 
+export type PiCostPricingStatus = "measured" | "zero" | "partial" | "unknown";
+
 interface ParsedPiOutput {
   sessionId: string | null;
   messages: string[];
   errors: string[];
+  costPricingStatus: PiCostPricingStatus;
   usage: {
     inputTokens: number;
     outputTokens: number;
     cachedInputTokens: number;
     peakTurnContextTokens?: number;
     lastTurnContextTokens?: number;
-    costUsd: number;
+    costUsd: number | null;
   };
   finalMessage: string | null;
   toolCalls: Array<{ toolCallId: string; toolName: string; args: unknown; result: string | null; isError: boolean }>;
@@ -69,18 +72,30 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
     sessionId: null,
     messages: [],
     errors: [],
+    costPricingStatus: "unknown",
     usage: {
       inputTokens: 0,
       outputTokens: 0,
       cachedInputTokens: 0,
-      costUsd: 0,
+      costUsd: null,
     },
     finalMessage: null,
     toolCalls: [],
   };
 
   let currentToolCall: { toolCallId: string; toolName: string; args: unknown } | null = null;
+  let usageRecordCount = 0;
+  let pricedUsageRecordCount = 0;
   const structuredErrors: Array<{ message: string; recoverableTurn: boolean }> = [];
+  const addReportedCost = (usage: Record<string, unknown>): void => {
+    usageRecordCount += 1;
+    const cost = asRecord(usage.cost);
+    const rawCost = cost ? cost.total ?? usage.costUsd : usage.costUsd;
+    const costUsd = asNumber(rawCost, Number.NaN);
+    if (!Number.isFinite(costUsd)) return;
+    pricedUsageRecordCount += 1;
+    result.usage.costUsd = (result.usage.costUsd ?? 0) + costUsd;
+  };
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -174,10 +189,7 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
           updateTurnContextUsage(result.usage, inputTokens, cacheReadTokens);
           
           // Pi stores cost in usage.cost.total (and broken down in usage.cost.input, etc.)
-          const cost = asRecord(usage.cost);
-          if (cost) {
-            result.usage.costUsd += asNumber(cost.total, 0);
-          }
+          addReportedCost(usage);
         }
       }
       
@@ -265,16 +277,14 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
         updateTurnContextUsage(result.usage, inputTokens, cacheReadTokens);
         
         // Cost may be in usage.costUsd (direct) or usage.cost.total (Pi format)
-        const cost = asRecord(usage.cost);
-        if (cost) {
-          result.usage.costUsd += asNumber(cost.total ?? usage.costUsd, 0);
-        } else {
-          result.usage.costUsd += asNumber(usage.costUsd, 0);
-        }
+        addReportedCost(usage);
       }
     }
   }
 
+  if (pricedUsageRecordCount > 0) {
+    result.costPricingStatus = pricedUsageRecordCount < usageRecordCount ? "partial" : (result.usage.costUsd ?? 0) === 0 ? "zero" : "measured";
+  }
   result.errors = structuredErrors.map(({ message }) => message);
   return result;
 }

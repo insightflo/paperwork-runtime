@@ -63,6 +63,8 @@ export interface AdapterRuntimeServiceReport {
   healthStatus?: "unknown" | "healthy" | "unhealthy";
 }
 
+export type AdapterCostPricingStatus = "measured" | "zero" | "partial" | "unknown";
+
 export interface AdapterExecutionResult {
   exitCode: number | null;
   signal: string | null;
@@ -82,6 +84,7 @@ export interface AdapterExecutionResult {
   model?: string | null;
   billingType?: AdapterBillingType | null;
   costUsd?: number | null;
+  costPricingStatus?: AdapterCostPricingStatus | null;
   resultJson?: Record<string, unknown> | null;
   runtimeServices?: AdapterRuntimeServiceReport[];
   summary?: string | null;
@@ -162,13 +165,7 @@ export interface AdapterEnvironmentTestResult {
 
 export type AdapterSkillSyncMode = "unsupported" | "persistent" | "ephemeral";
 
-export type AdapterSkillState =
-  | "available"
-  | "configured"
-  | "installed"
-  | "missing"
-  | "stale"
-  | "external";
+export type AdapterSkillState = "available" | "configured" | "installed" | "missing" | "stale" | "external";
 
 export type AdapterSkillOrigin =
   | "company_managed"

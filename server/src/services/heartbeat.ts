@@ -23,6 +23,7 @@ import {
   agentWakeupRequests,
   activityLog,
   companies,
+  costEvents,
   heartbeatRunEvents,
   heartbeatRuns,
   workflowRuns,
@@ -458,6 +459,16 @@ export async function demoteAgentStuckDetachedAgentStatus(
       errorCode: "detached_agent_demoted",
     }, run.id);
   }
+}
+
+type AutomaticHeartbeatCostEventInput = typeof costEvents.$inferInsert & { runId: string };
+export async function recordAutomaticHeartbeatCostEvent(
+  db: Db, input: AutomaticHeartbeatCostEventInput, costs: ReturnType<typeof costService> = costService(db),
+): Promise<"recorded" | "duplicate"> {
+  const { runId, companyId, ...eventInput } = input;
+  const existing = await db.select({ id: costEvents.id }).from(costEvents).where(and(eq(costEvents.companyId, companyId), eq(costEvents.heartbeatRunId, runId))).limit(1);
+  if (existing.length > 0) return "duplicate";
+  await costs.createEvent(companyId, { ...eventInput, heartbeatRunId: runId }); return "recorded";
 }
 
 export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) {
@@ -2122,22 +2133,11 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       .where(eq(agentRuntimeState.agentId, agent.id));
 
     if (additionalCostCents > 0 || hasTokenUsage) {
-      const costs = costService(db, budgetHooks);
-      await costs.createEvent(agent.companyId, {
-        heartbeatRunId: run.id,
-        agentId: agent.id,
-        issueId: ledgerScope.issueId,
-        projectId: ledgerScope.projectId,
-        provider,
-        biller,
-        billingType,
-        model: result.model ?? "unknown",
-        inputTokens,
-        cachedInputTokens,
-        outputTokens,
-        costCents: additionalCostCents,
-        occurredAt: new Date(),
-      });
+      await recordAutomaticHeartbeatCostEvent(db, {
+        runId: run.id, companyId: agent.companyId, agentId: agent.id, issueId: ledgerScope.issueId, projectId: ledgerScope.projectId,
+        provider, biller, billingType, model: result.model ?? "unknown",
+        inputTokens, cachedInputTokens, outputTokens, costCents: additionalCostCents, occurredAt: new Date(),
+      }, costService(db, budgetHooks));
     }
   }
 
@@ -3486,7 +3486,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         adapterType: effectiveExecutionAdapterType,
       });
       const normalizedUsage = sessionUsageResolution.normalizedUsage;
-      const usageJson = normalizedUsage || result.costUsd != null
+      const usageJson = normalizedUsage || result.costUsd != null || result.costPricingStatus != null
         ? ({
             ...(normalizedUsage ?? {}),
             ...(rawUsage ? {
@@ -3506,7 +3506,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             provider: readNonEmptyString(result.provider) ?? "unknown",
             biller: resolveLedgerBiller(result),
             model: readNonEmptyString(result.model) ?? "unknown",
-            ...(result.costUsd != null ? { costUsd: result.costUsd } : {}),
+            ...(result.costUsd != null ? { costUsd: result.costUsd } : {}), ...(result.costPricingStatus != null ? { costPricingStatus: result.costPricingStatus } : {}),
             billingType: normalizeLedgerBillingType(result.billingType),
           } as Record<string, unknown>)
         : null;

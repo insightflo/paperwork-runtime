@@ -693,11 +693,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       sessionId: resolvedSessionId,
       sessionParams: resolvedSessionParams,
       sessionDisplayId: resolvedSessionId,
-      provider: provider,
-      biller: piBiller,
-      model: model,
+      provider, biller: piBiller, model,
       billingType: "unknown",
       costUsd: attempt.parsed.usage.costUsd,
+      costPricingStatus: attempt.parsed.costPricingStatus,
       resultJson: {
         stdout: attempt.proc.stdout,
         stderr: attempt.proc.stderr,
