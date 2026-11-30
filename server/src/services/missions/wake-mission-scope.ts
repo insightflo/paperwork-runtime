@@ -40,7 +40,11 @@ function oneReference(typed: unknown, payload: unknown, key: string): string | n
 }
 
 /** Hint-read and validate every schema-supported wake link in the owning company. No row lock is taken here. */
-async function readWakeMissionLinks(tx: Db, values: WakeScopeInsert): Promise<ResolvedLinks> {
+async function readWakeMissionLinks(
+  tx: Db,
+  values: WakeScopeInsert,
+  opts: { allowMissingIssue?: boolean } = {},
+): Promise<ResolvedLinks> {
   const directMissionId = oneReference(values.missionId, values.payload, "missionId");
   const issueId = oneReference(values.issueId, values.payload, "issueId");
   const workflowRunId = oneReference(values.workflowRunId, values.payload, "workflowRunId");
@@ -52,8 +56,8 @@ async function readWakeMissionLinks(tx: Db, values: WakeScopeInsert): Promise<Re
   if (issueId) {
     const [issue] = await tx.select({ missionId: issues.missionId }).from(issues)
       .where(and(eq(issues.companyId, values.companyId), eq(issues.id, issueId))).limit(1);
-    if (!issue) scopeConflict();
-    issueMissionId = canonicalUuidText(issue.missionId);
+    if (!issue && !opts.allowMissingIssue) scopeConflict();
+    issueMissionId = canonicalUuidText(issue?.missionId);
     if (issueMissionId) missionIds.add(issueMissionId);
   }
 
@@ -119,6 +123,22 @@ export function wakeMissionCloseoutScopePredicates(input: WakeMissionCloseoutSco
     predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'workflowStepRunId'`, input.stepRunIds!));
   }
   return predicates;
+}
+
+
+/**
+ * Global wake-admission lock order: mission fence first, issue row second. The mission read is a
+ * hint only; insertion revalidates it after the fence. A missing issue may remain a diagnostic skip,
+ * so this preparatory lock does not turn that legacy branch into a scope conflict.
+ */
+export async function lockExecutableWakeMissionThenIssue(
+  tx: Db,
+  values: WakeScopeInsert,
+  issueId: string,
+): Promise<void> {
+  const hints = await readWakeMissionLinks(tx, values, { allowMissingIssue: true });
+  for (const missionId of hints.missionIds) await lockMissionTerminalFence(tx, values.companyId, missionId);
+  await tx.execute(sql`select id from issues where id = ${issueId} and company_id = ${values.companyId} for update`);
 }
 
 /**

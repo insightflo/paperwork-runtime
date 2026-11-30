@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentWakeupRequests, missions } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";
 import { listMissionScopedWakesAndHeartbeats } from "../services/missions/governance-wakeup-requests.js";
+import { lockMissionTerminalFence } from "../services/missions/terminal-cleanup-fence.js";
+import { lockExecutableWakeMissionThenIssue } from "../services/missions/wake-mission-scope.js";
 import {
   agentWakeupValues, installSleepTrigger, isFenceBlockingPair, isFenceHeldBy, missionFenceKey, reconcile,
   seedCloseoutMission, sessionDb, waitForFenceLock,
@@ -110,6 +112,65 @@ describeDb("mission terminal executable wake admission", () => {
     const ids = new Set(scoped.wakes.map((wake) => wake.id));
     expect(ids).toEqual(new Set([payloadOnly.id, runOnly.id]));
   });
+
+
+  it("closeout-first and writer-first lock acquisition both avoid the mission/issue deadlock", async () => {
+    const seed = await seedCloseoutMission(tempDb!.connectionString);
+    const closeoutFirst = sessionDb(tempDb!.connectionString, "p020-lock-closeout-first");
+    const writerFirstSession = sessionDb(tempDb!.connectionString, "p020-lock-writer-first");
+    const writerForCloseout = sessionDb(tempDb!.connectionString, "p020-lock-writer-after-closeout");
+    const closeoutSecond = sessionDb(tempDb!.connectionString, "p020-lock-closeout-second");
+    const fenceKey = missionFenceKey(seed.companyId, seed.missionId);
+    const deferred = <T>() => {
+      let resolve!: (value: T | PromiseLike<T>) => void;
+      const promise = new Promise<T>((res) => { resolve = res; });
+      return { promise, resolve };
+    };
+    const values = () => wakeValues(seed, {
+      missionId: seed.missionId,
+      issueId: seed.candidateIssueId,
+      workflowRunId: null,
+      workflowStepRunId: null,
+    });
+
+    const closeoutHeld = deferred<null>();
+    const closeoutMayFinish = deferred<null>();
+    const closeoutFirstDone = closeoutFirst.transaction(async (tx) => {
+      await lockMissionTerminalFence(tx as never, seed.companyId, seed.missionId);
+      closeoutHeld.resolve(null);
+      await closeoutMayFinish.promise;
+      await tx.execute(sql`select id from issues where id = ${seed.candidateIssueId}::uuid for update`);
+    });
+    await closeoutHeld.promise;
+    const blockedWriterDone = writerForCloseout.transaction(async (tx) => {
+      await lockExecutableWakeMissionThenIssue(tx as never, values() as never, seed.candidateIssueId);
+    }).then(() => "writer-proceeded");
+    await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair("p020-lock-closeout-first", "p020-lock-writer-after-closeout"),
+      "writer waits for the mission fence before touching the issue row");
+    closeoutMayFinish.resolve(null);
+    await closeoutFirstDone;
+    await expect(blockedWriterDone).resolves.toBe("writer-proceeded");
+
+    const writerLocked = deferred<null>();
+    const writerMayFinish = deferred<null>();
+    const writerFirstDone = writerFirstSession.transaction(async (tx) => {
+      await lockExecutableWakeMissionThenIssue(tx as never, values() as never, seed.candidateIssueId);
+      writerLocked.resolve(null);
+      await writerMayFinish.promise;
+    }).then(() => "writer-finished");
+    await writerLocked.promise;
+    const reverseCloseoutDone = closeoutSecond.transaction(async (tx) => {
+      await lockMissionTerminalFence(tx as never, seed.companyId, seed.missionId);
+      await tx.execute(sql`select id from issues where id = ${seed.candidateIssueId}::uuid for update`);
+    }).then(() => "closeout-proceeded");
+    await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair("p020-lock-writer-first", "p020-lock-closeout-second"),
+      "closeout waits behind a writer that already ordered fence before issue");
+    writerMayFinish.resolve(null);
+    await expect(writerFirstDone).resolves.toBe("writer-finished");
+    await expect(reverseCloseoutDone).resolves.toBe("closeout-proceeded");
+    await Promise.all([closeoutFirst.$client.end({ timeout: 5 }), writerFirstSession.$client.end({ timeout: 5 }),
+      writerForCloseout.$client.end({ timeout: 5 }), closeoutSecond.$client.end({ timeout: 5 })]);
+  }, 15_000);
 
   it("blocks a delayed workflow-run-only admission behind closeout, then rejects it", async () => {
     const closeoutDb = sessionDb(tempDb!.connectionString, CLOSEOUT_SESSION);
