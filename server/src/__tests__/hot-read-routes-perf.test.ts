@@ -3,19 +3,25 @@ import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import type { Db } from "@paperclipai/db";
 import { dashboardService } from "../services/dashboard.js";
+import { issueService } from "../services/issues.js";
 import { loadMissionRuntimeSnapshot } from "../services/missions/mission-runtime-snapshot.js";
+import { resumableRunSignals } from "../services/missions/resume-signals.js";
+import { loadRevisionBoardWait } from "../services/missions/revision-board-wait.js";
 import { sidebarBadgeService } from "../services/sidebar-badges.js";
 import { sidebarBadgeRoutes } from "../routes/sidebar-badges.js";
 
 type DeferredQuery = {
   chain: Record<string, unknown>;
   resolve: (rows: unknown[]) => void;
+  reject: (error: unknown) => void;
 };
 
 function createDeferredQuery(): DeferredQuery {
   let resolvePromise!: (rows: unknown[]) => void;
-  const promise = new Promise<unknown[]>((resolve) => {
+  let rejectPromise!: (error: unknown) => void;
+  const promise = new Promise<unknown[]>((resolve, reject) => {
     resolvePromise = resolve;
+    rejectPromise = reject;
   });
   const chain: Record<string, unknown> = {
     from: () => chain,
@@ -28,7 +34,7 @@ function createDeferredQuery(): DeferredQuery {
     catch: promise.catch.bind(promise),
     finally: promise.finally.bind(promise),
   };
-  return { chain, resolve: resolvePromise };
+  return { chain, resolve: resolvePromise, reject: rejectPromise };
 }
 
 function createFakeDb() {
@@ -163,5 +169,68 @@ describe("hot read route query concurrency", () => {
       operatorGuidance: { resumableRuns: [], revisionBoardWaitReady: false },
       legacyFallbackDiagnostics: [],
     });
+  });
+
+  it("batches resumable-run frozen definitions and registry reads after the failed-run scan", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = resumableRunSignals(db, "company-1", "mission-1");
+
+    expect(select).toHaveBeenCalledTimes(1);
+    queries[0]?.resolve([{ id: "run-1" }, { id: "run-2" }]);
+    for (let attempt = 0; attempt < 50 && select.mock.calls.length < 3; attempt += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    expect(select).toHaveBeenCalledTimes(3);
+    queries[1]?.resolve([]);
+    queries[2]?.resolve([]);
+    await expect(pending).resolves.toEqual([]);
+  });
+
+  it("starts revision board mission and active-plan reads together", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = loadRevisionBoardWait(db, "company-1", "mission-1");
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.resolve([]);
+    queries[1]?.resolve([]);
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it("starts comment-list and redaction-setting reads together", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = issueService(db).listComments("issue-1", {});
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.resolve([{ id: "comment-1", issueId: "issue-1", body: "hello" }]);
+    queries[1]?.resolve([{ general: { censorUsernameInLogs: false } }]);
+    await expect(pending).resolves.toEqual([
+      expect.objectContaining({ id: "comment-1", issueId: "issue-1", body: "hello" }),
+    ]);
+  });
+
+  it("starts single-comment and redaction-setting reads together", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = issueService(db).getComment("comment-1");
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.resolve([{ general: { censorUsernameInLogs: false } }]);
+    queries[1]?.resolve([{ id: "comment-1", issueId: "issue-1", body: "hello" }]);
+    await expect(pending).resolves.toMatchObject({ id: "comment-1", issueId: "issue-1", body: "hello" });
+  });
+
+  it("keeps missing-issue not-found ahead of redaction-setting failures when adding comments", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = issueService(db).addComment("missing-issue", "hello", {});
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.reject(new Error("settings unavailable"));
+    queries[1]?.resolve([]);
+    await expect(pending).rejects.toMatchObject({ status: 404, message: "Issue not found" });
   });
 });

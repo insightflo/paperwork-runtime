@@ -1748,12 +1748,6 @@ export function issueRoutes(db: Db, storage: StorageService) {
 
   router.get("/issues/:id/comments", async (req, res) => {
     const id = req.params.id as string;
-    const issue = await svc.getById(id);
-    if (!issue) {
-      res.status(404).json({ error: "Issue not found" });
-      return;
-    }
-    assertCompanyAccess(req, issue.companyId);
     const afterCommentId =
       typeof req.query.after === "string" && req.query.after.trim().length > 0
         ? req.query.after.trim()
@@ -1772,24 +1766,29 @@ export function issueRoutes(db: Db, storage: StorageService) {
       limitRaw && Number.isFinite(limitRaw) && limitRaw > 0
         ? Math.min(Math.floor(limitRaw), MAX_ISSUE_COMMENT_LIMIT)
         : null;
-    const comments = await svc.listComments(id, {
-      afterCommentId,
-      order,
-      limit,
-    });
-    res.json(comments);
-  });
-
-  router.get("/issues/:id/comments/:commentId", async (req, res) => {
-    const id = req.params.id as string;
-    const commentId = req.params.commentId as string;
+    const commentsPromise = svc.listComments(id, { afterCommentId, order, limit });
+    void commentsPromise.catch(() => undefined);
     const issue = await svc.getById(id);
     if (!issue) {
       res.status(404).json({ error: "Issue not found" });
       return;
     }
     assertCompanyAccess(req, issue.companyId);
-    const comment = await svc.getComment(commentId);
+    res.json(await commentsPromise);
+  });
+
+  router.get("/issues/:id/comments/:commentId", async (req, res) => {
+    const id = req.params.id as string;
+    const commentId = req.params.commentId as string;
+    const commentPromise = svc.getComment(commentId);
+    void commentPromise.catch(() => undefined);
+    const issue = await svc.getById(id);
+    if (!issue) {
+      res.status(404).json({ error: "Issue not found" });
+      return;
+    }
+    assertCompanyAccess(req, issue.companyId);
+    const comment = await commentPromise;
     if (!comment || comment.issueId !== id) {
       res.status(404).json({ error: "Comment not found" });
       return;
@@ -1912,44 +1911,45 @@ export function issueRoutes(db: Db, storage: StorageService) {
     // (queued/running) run drops a file the pi_local adapter polls mid-run,
     // so the operator's message reaches the live session instead of waiting
     // for the next wake prompt. Best-effort — never blocks comment creation.
-    if (actor.actorType === "user") {
-      try {
-        await deliverOperatorInterruptForIssueComment({
-          db,
-          companyId: currentIssue.companyId,
-          issueId: currentIssue.id,
-          commentId: comment.id,
-          body: comment.body,
-          createdAt: comment.createdAt ?? null,
-        });
-      } catch (err) {
-        logger.warn({ err, issueId: currentIssue.id, commentId: comment.id }, "failed to deliver operator interrupt for issue comment");
-      }
-    }
-
-    if (actor.runId) {
-      await heartbeat.reportRunActivity(actor.runId).catch((err) =>
-        logger.warn({ err, runId: actor.runId }, "failed to clear detached run warning after issue comment"));
-    }
-
-    await logActivity(db, {
-      companyId: currentIssue.companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "issue.comment_added",
-      entityType: "issue",
-      entityId: currentIssue.id,
-      details: {
+    const interruptDelivery = actor.actorType === "user"
+      ? deliverOperatorInterruptForIssueComment({
+        db,
+        companyId: currentIssue.companyId,
+        issueId: currentIssue.id,
         commentId: comment.id,
-        bodySnippet: comment.body.slice(0, 120),
-        identifier: currentIssue.identifier,
-        issueTitle: currentIssue.title,
-        ...(reopened ? { reopened: true, reopenedFrom: reopenFromStatus, source: "comment" } : {}),
-        ...(interruptedRunId ? { interruptedRunId } : {}),
-      },
-    });
+        body: comment.body,
+        createdAt: comment.createdAt ?? null,
+      }).catch((err) =>
+        logger.warn({ err, issueId: currentIssue.id, commentId: comment.id }, "failed to deliver operator interrupt for issue comment"))
+      : Promise.resolve();
+    const runActivity = actor.runId
+      ? heartbeat.reportRunActivity(actor.runId).catch((err) =>
+        logger.warn({ err, runId: actor.runId }, "failed to clear detached run warning after issue comment"))
+      : Promise.resolve();
+    const activityResults = await Promise.allSettled([
+      interruptDelivery,
+      runActivity,
+      logActivity(db, {
+        companyId: currentIssue.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        action: "issue.comment_added",
+        entityType: "issue",
+        entityId: currentIssue.id,
+        details: {
+          commentId: comment.id,
+          bodySnippet: comment.body.slice(0, 120),
+          identifier: currentIssue.identifier,
+          issueTitle: currentIssue.title,
+          ...(reopened ? { reopened: true, reopenedFrom: reopenFromStatus, source: "comment" } : {}),
+          ...(interruptedRunId ? { interruptedRunId } : {}),
+        },
+      }),
+    ]);
+    const activityResult = activityResults[2];
+    if (activityResult.status === "rejected") throw activityResult.reason;
 
     // Merge all wakeups from this comment into one enqueue per agent to avoid duplicate runs.
     void (async () => {
