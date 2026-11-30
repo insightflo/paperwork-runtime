@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { agents, heartbeatRuns } from "@paperclipai/db";
 import { parseObject } from "../adapters/utils.js";
+import type { TurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-utils";
 import {
   evaluateHeartbeatFailureAutoRetryPolicy,
   evaluateTurnBudgetContinuationRotation,
@@ -10,7 +11,7 @@ import {
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
 } from "./heartbeat-retry-context.js";
 import { enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
-import { deriveTaskKey, readNonEmptyString } from "./heartbeat-run-context.js";
+import { readNonEmptyString } from "./heartbeat-run-context.js";
 
 type RunRow = typeof heartbeatRuns.$inferSelect;
 type AgentRow = typeof agents.$inferSelect;
@@ -34,6 +35,7 @@ async function recordContinuationAdmission(input: {
   outcome: "blocked" | "admitted";
   cause: string;
   checkpoint: string | null;
+  checkpointSnapshot?: TurnBudgetContinuationCheckpoint | null;
   rotationReason?: string | null;
 }) {
   const contextSnapshot = parseObject(input.run.contextSnapshot);
@@ -42,6 +44,7 @@ async function recordContinuationAdmission(input: {
     outcome: input.outcome,
     cause: input.cause,
     checkpoint: input.checkpoint,
+    checkpointSnapshot: input.checkpointSnapshot ?? null,
     rotationReason: input.rotationReason ?? null,
     evaluatedAt: new Date().toISOString(),
   };
@@ -60,6 +63,7 @@ export async function handleTurnBudgetFailureRetry(input: {
   errorMessage: string | null;
   exitCode: number | null;
   overload: boolean;
+  checkpoint?: TurnBudgetContinuationCheckpoint | null;
   appendRunEvent: (event: RetryEvent) => Promise<unknown>;
 }): Promise<TurnBudgetFailureRetryHandling> {
   const contextSnapshot = parseObject(input.run.contextSnapshot);
@@ -76,13 +80,11 @@ export async function handleTurnBudgetFailureRetry(input: {
   if (policy.action === "continue_once") {
     const issueId = input.run.issueId ?? readNonEmptyString(contextSnapshot.issueId);
     const { missionId } = await retryContext(input.deps.db, input.run.companyId, issueId, contextSnapshot);
-    const taskKey = deriveTaskKey(contextSnapshot, null);
-    const sessionBefore = await input.deps.resolveSessionBeforeForWakeup(input.agent, taskKey, { missionId });
-    const originalCheckpoint = readNonEmptyString(input.run.sessionIdAfter);
-    const checkpoint = readNonEmptyString(sessionBefore);
+    const checkpointSnapshot = input.checkpoint ?? null;
+    const checkpoint = readNonEmptyString(checkpointSnapshot?.sessionId);
     let blockedCause: string | null = null;
     let rotationReason: string | null = null;
-    if (!checkpoint || !originalCheckpoint || checkpoint !== originalCheckpoint) {
+    if (!checkpoint) {
       blockedCause = TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE;
     } else {
       const rotation = await evaluateTurnBudgetContinuationRotation(input.deps.db, {
@@ -104,6 +106,7 @@ export async function handleTurnBudgetFailureRetry(input: {
         outcome: "blocked",
         cause: blockedCause,
         checkpoint,
+        checkpointSnapshot,
         rotationReason,
       });
       await input.appendRunEvent({
@@ -124,6 +127,7 @@ export async function handleTurnBudgetFailureRetry(input: {
 
     const retryRun = await enqueueProcessLossRetry(input.deps, input.run, input.agent, new Date(), {
       kind: "turn_budget_continuation",
+      checkpoint: checkpointSnapshot,
     }).catch(() => null);
     if (retryRun) {
       await recordContinuationAdmission({
@@ -132,6 +136,7 @@ export async function handleTurnBudgetFailureRetry(input: {
         outcome: "admitted",
         cause: "turn_budget_resume",
         checkpoint,
+        checkpointSnapshot,
       });
       await input.appendRunEvent({
         eventType: "lifecycle",

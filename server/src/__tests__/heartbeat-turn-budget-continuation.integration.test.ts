@@ -176,4 +176,45 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     const secondGeneration = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, retries[0]!.id));
     expect(secondGeneration).toHaveLength(0);
   });
+  it("binds and resumes the full real checkpoint when the Pi session path exceeds the display cap", async () => {
+    const fixture = await seed(db, 2);
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-turn-budget-long-"));
+    tempDirs.push(root);
+    const nested = path.join(root, "very-long-pi-session-directory-segment-".repeat(4), "nested");
+    await fs.mkdir(nested, { recursive: true });
+    const file = path.join(nested, "session-with-a-deliberately-long-real-adapter-checkpoint-name.jsonl");
+    expect(file.length).toBeGreaterThan(128);
+    await fs.writeFile(file, [
+      JSON.stringify({ type: "session", id: "s1" }),
+      JSON.stringify({ type: "message", id: "m0", role: "user" }),
+      JSON.stringify({ type: "message", id: "m1", role: "user" }),
+    ].join("\n"), "utf8");
+    const sessionsSeen: Array<string | null> = [];
+    executeSpy.mockImplementation(async (input: { runtime: { sessionId: string | null } }) => {
+      sessionsSeen.push(input.runtime.sessionId);
+      if (sessionsSeen.length === 1) return turnBudgetFailure(file);
+      return { ...successfulAdapterResult(), sessionId: file, sessionParams: { sessionId: file, cwd: "/tmp" }, sessionDisplayId: file };
+    });
+    const heartbeat = heartbeatService(db);
+    const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
+      issueId: fixture.issueId,
+      missionId: fixture.missionId,
+      taskKey: `mission:${fixture.missionId}`,
+    }, "manual", { actorId: "test", actorType: "system" });
+    if (!run) throw new Error("expected run");
+    await waitForRunTerminal(heartbeat, run.id);
+    const deadline = Date.now() + 5_000;
+    let retries: typeof heartbeatRuns.$inferSelect[] = [];
+    while (Date.now() < deadline) {
+      retries = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, run.id));
+      if (retries.length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(retries).toHaveLength(1);
+    expect(retries[0]!.sessionIdBefore).toBe(file);
+    const retryTerminal = await waitForRunTerminal(heartbeat, retries[0]!.id);
+    expect(retryTerminal.status).toBe("succeeded");
+    expect(sessionsSeen).toEqual([null, file]);
+  });
+
 });

@@ -71,6 +71,11 @@ import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
 import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import {
+  makeTurnBudgetContinuationCheckpoint,
+  readTurnBudgetContinuationCheckpoint,
+} from "@paperclipai/adapter-utils";
+import { enforceTurnBudgetContinuationAdmissionAtDispatch } from "./heartbeat-turn-budget-dispatch.js";
 import { hasSatisfiedWorkProductRegistration } from "./heartbeat-artifact-registration.js";
 export { hasSatisfiedWorkProductRegistration, workProductReferencesClaimedArtifact } from "./heartbeat-artifact-registration.js";
 import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
@@ -3338,7 +3343,18 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     let runtimeSessionIdForAdapter =
       readNonEmptyString(runtimeSessionParams?.sessionId) ?? runtimeSessionFallback;
     let runtimeSessionParamsForAdapter = runtimeSessionParams;
-    const turnBudgetContinuationCheckpointBeforeRotation = previousSessionDisplayId ?? runtimeSessionIdForAdapter;
+    const admittedContinuationCheckpoint = readTurnBudgetContinuationCheckpoint(context);
+    if (isTurnBudgetContinuationContext(context) && admittedContinuationCheckpoint) {
+      runtimeSessionIdForAdapter = admittedContinuationCheckpoint.sessionId;
+      runtimeSessionParamsForAdapter = admittedContinuationCheckpoint.sessionParams ?? {
+        sessionId: admittedContinuationCheckpoint.sessionId,
+        ...(admittedContinuationCheckpoint.cwd ? { cwd: admittedContinuationCheckpoint.cwd } : {}),
+      };
+      previousSessionDisplayId = truncateDisplayId(
+        admittedContinuationCheckpoint.displayId ?? admittedContinuationCheckpoint.sessionId,
+      );
+    }
+    const turnBudgetContinuationCheckpointBeforeRotation = runtimeSessionIdForAdapter ?? previousSessionDisplayId;
 
     const issueScopedRawSessionResume = await evaluateIssueScopedRawSessionResume(db, {
       agentId: agent.id,
@@ -3351,7 +3367,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       ? null
       : await evaluateSessionCompaction(db, {
           agent,
-          sessionId: previousSessionDisplayId ?? runtimeSessionIdForAdapter,
+          sessionId: runtimeSessionIdForAdapter ?? previousSessionDisplayId,
           issueId,
           missionId,
         });
@@ -3384,47 +3400,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       delete context.paperclipPreviousSessionId;
     }
 
-    if (isTurnBudgetContinuationContext(context)) {
-      const expectedCheckpoint = readNonEmptyString(run.sessionIdBefore);
-      const actualCheckpoint = readNonEmptyString(turnBudgetContinuationCheckpointBeforeRotation);
-      let continuationFailureCode: string | null = null;
-      let continuationFailureDetail: string | null = null;
-      if (!expectedCheckpoint || !actualCheckpoint || expectedCheckpoint !== actualCheckpoint) {
-        continuationFailureCode = TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE;
-        continuationFailureDetail = "checkpoint_missing_or_changed";
-      } else if (issueScopedRawSessionResume.rotate || sessionCompaction?.rotate) {
-        continuationFailureCode = TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE;
-        continuationFailureDetail = issueScopedRawSessionResume.rotate
-          ? issueScopedRawSessionResume.reason
-          : sessionCompaction?.reason ?? "session_rotation";
-      } else if (agent.adapterType === "pi_local") {
-        await fs.access(expectedCheckpoint).then(
-          () => undefined,
-          () => {
-            continuationFailureCode = TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE;
-            continuationFailureDetail = "checkpoint_unavailable";
-          },
-        );
-      }
-      if (continuationFailureCode) {
-        context[TURN_BUDGET_CONTINUATION_ADMISSION_KEY] = {
-          version: 1,
-          outcome: "blocked",
-          cause: continuationFailureCode,
-          checkpoint: actualCheckpoint,
-          rotationReason: continuationFailureCode === TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE
-            ? continuationFailureDetail
-            : null,
-          detail: continuationFailureDetail,
-          evaluatedAt: new Date().toISOString(),
-        };
-        await db.update(heartbeatRuns).set({ contextSnapshot: context, updatedAt: new Date() })
-          .where(eq(heartbeatRuns.id, run.id));
-        const failure = new Error(`turn budget continuation rejected: ${continuationFailureDetail ?? continuationFailureCode}`);
-        (failure as Error & { code?: string }).code = continuationFailureCode;
-        throw failure;
-      }
-    }
+    await enforceTurnBudgetContinuationAdmissionAtDispatch({
+      db,
+      run,
+      context,
+      admittedCheckpointSessionId: admittedContinuationCheckpoint?.sessionId ?? null,
+      actualCheckpointBeforeRotation: turnBudgetContinuationCheckpointBeforeRotation,
+      issueScopedRotation: issueScopedRawSessionResume,
+      sessionCompaction,
+      effectiveExecutionAdapterType,
+    });
     let instructionInjectionPlan = null as Awaited<ReturnType<typeof prepareInstructionInjection>>;
     try {
       instructionInjectionPlan = await prepareInstructionInjection({
@@ -4530,6 +4515,13 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             errorMessage: adapterResult.errorMessage ?? null,
             exitCode: adapterResult.exitCode ?? null,
             overload: overloadFailure.isOverload,
+            checkpoint: makeTurnBudgetContinuationCheckpoint({
+              adapterType: effectiveExecutionAdapterType,
+              sessionId: nextSessionState.legacySessionId ?? readNonEmptyString(nextSessionState.params?.sessionId) ?? persistedSessionIdAfter,
+              sessionParams: nextSessionState.params,
+              displayId: nextSessionState.displayId,
+              cwd: readNonEmptyString(nextSessionState.params?.cwd) ?? executionWorkspace.cwd,
+            }),
             appendRunEvent: (event) => appendRunEvent(finalizedRun, seq++, event),
           });
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;

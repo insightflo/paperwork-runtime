@@ -16,6 +16,10 @@ import type { Db } from "@paperclipai/db";
 import { withTxTimeout } from "@paperclipai/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperclipai/db";
 import {
+  TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
+  type TurnBudgetContinuationCheckpoint,
+} from "@paperclipai/adapter-utils";
+import {
   TURN_BUDGET_CONTINUATION_COUNT_KEY,
   TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
   retryContext,
@@ -63,7 +67,10 @@ export async function enqueueProcessLossRetry(
   run: HeartbeatRunRow,
   agent: AgentRow,
   now: Date,
-  opts?: { kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation" },
+  opts?: {
+    kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation";
+    checkpoint?: TurnBudgetContinuationCheckpoint | null;
+  },
 ) {
   const kind = opts?.kind ?? "process_lost";
   const retryWakeReason = kind === "turn_budget_continuation" || kind === "adapter_failed_transient"
@@ -83,9 +90,11 @@ export async function enqueueProcessLossRetry(
   const { missionId: retryMissionId, workflowRunId: retryWorkflowRunId, stepId: retryStepId } =
     await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
   const taskKey = deriveTaskKey(contextSnapshot, null);
-  const sessionBefore = await deps.resolveSessionBeforeForWakeup(agent, taskKey, {
-    missionId: retryMissionId,
-  });
+  const sessionBefore = kind === "turn_budget_continuation"
+    ? opts?.checkpoint?.sessionId ?? null
+    : await deps.resolveSessionBeforeForWakeup(agent, taskKey, {
+        missionId: retryMissionId,
+      });
   if (kind === "turn_budget_continuation" && !readNonEmptyString(sessionBefore)) {
     throw new Error("turn_budget_continuation_missing_session_checkpoint");
   }
@@ -102,6 +111,7 @@ export async function enqueueProcessLossRetry(
       ? {
           [TURN_BUDGET_CONTINUATION_COUNT_KEY]: parentTurnBudgetContinuationCount + 1,
           [TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY]: run.id,
+          [TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY]: opts?.checkpoint ?? null,
         }
       : {}),
   };
