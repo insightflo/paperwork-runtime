@@ -13,7 +13,7 @@ import { WorkflowCreateForm } from "./workflows/workflow-create-form.js";
 export { WorkflowDashboardWidget, WorkflowSidebarLink } from "./workflows/workflow-sidebar-and-widget.js";
 import { WorkflowRunSections, type WorkflowRunHistoryScope } from "./workflows/workflow-run-sections.js";
 import type { StepWorkspaceGraphEditorProps } from "./workflows/step-workspace-editor.js";
-
+import { WorkflowsHarnessHeaderStrip } from "../components/workflows/WorkflowsHarnessHeaderStrip.js";
 // graph-editor UI 묶음은 무거우므로 라우트 청크에서 분리하고, 편집기를 처음 열 때 로드한다.
 const LazyWorkflowGraphEditor = lazy(async () => ({ default: (await import("./workflows/graph-editor/WorkflowGraphEditor.js")).renderWorkflowGraphEditor }));
 function renderLazyWorkflowGraphEditor(props: StepWorkspaceGraphEditorProps): JSX.Element {
@@ -300,7 +300,7 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
         showHelp={showHelp} onToggleHelp={() => setShowHelp(!showHelp)} showNewWorkflowForm={showNewWorkflowForm} onNewWorkflow={() => { if (!canWrite) return; setShowNewWorkflowForm(true); }}
         isRefreshing={isRefreshing} refreshButtonLabel={refreshButtonLabel} onRefresh={refreshOverview}
         canWrite={canWrite} currentRole={currentRole} />
-
+      <WorkflowsHarnessHeaderStrip companyId={companyId} className="mx-3.5 mt-2" />
       <section
         id="wf-definitions"
         key="definitions-section"

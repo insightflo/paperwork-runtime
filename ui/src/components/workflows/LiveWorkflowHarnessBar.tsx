@@ -11,6 +11,9 @@ import type { ReactNode } from "react";
 import type { WorkflowRunHarnessRoute, WorkflowRunHarnessSummary } from "../../api/workflowHarness";
 import { useWorkflowRunHarnessStatus } from "../../hooks/useWorkflowRunHarnessStatus";
 import { cn } from "../../lib/utils";
+import { WorkflowAdvisorGateBadge } from "./WorkflowAdvisorGateBadge";
+import { WorkflowDispatchRouteBadge } from "./WorkflowDispatchRouteBadge";
+import { WorkflowStallStatusBadge } from "./WorkflowStallStatusBadge";
 
 export type HarnessBarSource = "server" | "local";
 export type HarnessStallTone = "ok" | "warn" | "bad";
@@ -41,9 +44,6 @@ const STALL = {
   healthy: { label: "정상", tone: "ok" }, stalled: { label: "지연", tone: "warn" }, timed_out: { label: "시간 초과", tone: "bad" },
 } as const satisfies Record<WorkflowRunHarnessSummary["stallStatus"], { label: string; tone: HarnessStallTone }>;
 const GATE = { g1_pending: "G1 대기", g2_challenge: "G2 이의 검토", g3_pass: "G3 통과", none: "없음" } as const;
-const TONE_CLASS = {
-  ok: "text-emerald-700 dark:text-emerald-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-destructive",
-} as const satisfies Record<HarnessStallTone, string>;
 const SOURCE_LABEL = { server: "실시간 서버", local: "로컬 추정" } as const satisfies Record<HarnessBarSource, string>;
 
 const CHIP = "inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none";
@@ -87,10 +87,9 @@ function ServerSummary({ summary }: { summary: WorkflowRunHarnessSummary }) {
   const m = toHarnessBarModel(summary);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-harness-summary={summary.runId}>
-      <Fact label="단계 상태" value={m.stallLabel} className={cn("font-semibold", TONE_CLASS[m.stallTone])} />
-      <Fact label="유휴" value={m.idleLabel} />
-      <Fact label="경로" value={m.route} />
-      <Fact label="어드바이저" value={m.gateLabel} />
+      <WorkflowStallStatusBadge stallStatus={summary.stallStatus} idleMs={summary.idleMs} />
+      <WorkflowDispatchRouteBadge route={summary.route} compact />
+      <WorkflowAdvisorGateBadge advisorGate={summary.advisorGate} compact />
       <Fact label="성공률" value={m.successLabel} />
       <Fact label="단계" value={m.stepsLabel} />
       <Fact label="평가 시각" value={m.evaluatedAtLabel} />

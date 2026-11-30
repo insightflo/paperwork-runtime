@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildPaperclipRuntimeBrief, inferOpenAiCompatibleBiller, joinPromptSections, renderTemplate, type AdapterExecutionContext, type AdapterExecutionResult } from "@paperclipai/adapter-utils";
+import { inferOpenAiCompatibleBiller, renderTemplate, type AdapterExecutionContext, type AdapterExecutionResult } from "@paperclipai/adapter-utils";
 import {
   applyInstructionInjectionPolicy,
   clearInstructionInjectionDelivery,
@@ -27,6 +27,7 @@ import {
   sanitizeInheritedPaperclipEnv,
 } from "@paperclipai/adapter-utils/server-utils";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
+import { buildPiUserPrompt } from "./prompt-sections.js";
 import { piFlavor } from "./pi-flavor.js";
 import { ensurePiModelConfiguredAndAvailable } from "./models.js";
 import { ensurePiSkillsInjected } from "./isolated-skills.js";
@@ -376,12 +377,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     !canResumeSession && bootstrapPromptTemplate.trim().length > 0
       ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
       : "";
-  const runtimeBrief = buildPaperclipRuntimeBrief(context);
-  const userPrompt = joinPromptSections([
-    renderedBootstrapPrompt,
-    runtimeBrief,
-    renderedHeartbeatPrompt,
-  ]);
+  const { userPrompt, runtimeBrief } = buildPiUserPrompt({
+    canResumeSession, renderedBootstrapPrompt, renderedHeartbeatPrompt, context,
+  });
   const promptMetrics = {
     systemPromptChars: renderedSystemPromptExtension.length,
     promptChars: userPrompt.length,
@@ -685,6 +683,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         inputTokens: attempt.parsed.usage.inputTokens,
         outputTokens: attempt.parsed.usage.outputTokens,
         cachedInputTokens: attempt.parsed.usage.cachedInputTokens,
+        ...(attempt.parsed.usage.peakTurnContextTokens !== undefined
+          ? { peakTurnContextTokens: attempt.parsed.usage.peakTurnContextTokens }
+          : {}),
+        ...(attempt.parsed.usage.lastTurnContextTokens !== undefined
+          ? { lastTurnContextTokens: attempt.parsed.usage.lastTurnContextTokens }
+          : {}),
       },
       sessionId: resolvedSessionId,
       sessionParams: resolvedSessionParams,

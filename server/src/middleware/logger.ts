@@ -7,6 +7,8 @@ import { resolveDefaultLogsDir, resolveHomeAwarePath } from "../home-paths.js";
 import { httpLogIgnore } from "./http-log-fields.js";
 import {
   omitResponseAccessLogField,
+  redactSensitiveQueryValue,
+  redactSensitiveUrlQuery,
   resolveHttpAccessLogLevel,
   serializeAccessLogRequest,
   serializeAccessLogResponse,
@@ -26,6 +28,10 @@ const logDir = resolveServerLogDir();
 fs.mkdirSync(logDir, { recursive: true });
 
 const logFile = path.join(logDir, "server.log");
+
+function accessLogUrl(url: string | undefined): string | undefined {
+  return typeof url === "string" ? redactSensitiveUrlQuery(url) : url;
+}
 
 const sharedOpts = {
   translateTime: "HH:MM:ss",
@@ -74,12 +80,12 @@ export const httpLogger = pinoHttp({
     return omitResponseAccessLogField(value);
   },
   customSuccessMessage(req, res) {
-    return `${req.method} ${req.url} ${res.statusCode}`;
+    return `${req.method} ${accessLogUrl(req.url)} ${res.statusCode}`;
   },
   customErrorMessage(req, res, err) {
     const ctx = (res as any).__errorContext;
     const errMsg = ctx?.error?.message || err?.message || (res as any).err?.message || "unknown error";
-    return `${req.method} ${req.url} ${res.statusCode} — ${errMsg}`;
+    return `${req.method} ${accessLogUrl(req.url)} ${res.statusCode} — ${errMsg}`;
   },
   customProps(req, res) {
     if (res.statusCode >= 400) {
@@ -89,7 +95,7 @@ export const httpLogger = pinoHttp({
           errorContext: ctx.error,
           reqBody: ctx.reqBody,
           reqParams: ctx.reqParams,
-          reqQuery: ctx.reqQuery,
+          reqQuery: redactSensitiveQueryValue(ctx.reqQuery),
         };
       }
       const props: Record<string, unknown> = {};
@@ -101,7 +107,7 @@ export const httpLogger = pinoHttp({
         props.reqParams = params;
       }
       if (query && typeof query === "object" && Object.keys(query).length > 0) {
-        props.reqQuery = query;
+        props.reqQuery = redactSensitiveQueryValue(query);
       }
       if ((req as any).route?.path) {
         props.routePath = (req as any).route.path;

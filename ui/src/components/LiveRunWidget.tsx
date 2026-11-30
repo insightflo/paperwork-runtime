@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@/lib/router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { heartbeatsApi, type LiveRunForIssue } from "../api/heartbeats";
+import { useQueryClient } from "@tanstack/react-query";
+import { heartbeatsApi, type ActiveRunForIssue, type LiveRunForIssue } from "../api/heartbeats";
 import { queryKeys } from "../lib/queryKeys";
 import { cn, formatDateTime } from "../lib/utils";
 import { ExternalLink, Square } from "lucide-react";
@@ -14,6 +14,8 @@ import type { TranscriptEntry } from "../adapters/types";
 interface LiveRunWidgetProps {
   issueId: string;
   companyId?: string | null;
+  liveRuns: readonly LiveRunForIssue[] | undefined;
+  activeRun: ActiveRunForIssue | null | undefined;
 }
 
 const META_CHIP_CLASS =
@@ -24,8 +26,19 @@ function toIsoString(value: string | Date | null | undefined): string | null {
   return typeof value === "string" ? value : value.toISOString();
 }
 
-function isRunActive(status: string): boolean {
+export function isRunActive(status: string): boolean {
   return status === "queued" || status === "running";
+}
+
+export function anyRunActive(runs: readonly { status: string }[] | undefined): boolean {
+  return (runs ?? []).some((run) => isRunActive(run.status));
+}
+
+export function issueHasActiveRun(
+  liveRuns: readonly { status: string }[] | undefined,
+  activeRun: { status: string } | null | undefined,
+): boolean {
+  return anyRunActive(liveRuns) || (activeRun ? isRunActive(activeRun.status) : false);
 }
 
 function formatElapsed(startIso: string | null | undefined, endIso: string | null | undefined, nowMs: number): string | null {
@@ -53,24 +66,10 @@ function summarizeLiveSteps(entries: readonly TranscriptEntry[]) {
   return { tools, thinking, errors };
 }
 
-export function LiveRunWidget({ issueId, companyId }: LiveRunWidgetProps) {
+export function LiveRunWidget({ issueId, companyId, liveRuns, activeRun }: LiveRunWidgetProps) {
   const queryClient = useQueryClient();
   const [cancellingRunIds, setCancellingRunIds] = useState(new Set<string>());
   const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const { data: liveRuns } = useQuery({
-    queryKey: queryKeys.issues.liveRuns(issueId),
-    queryFn: () => heartbeatsApi.liveRunsForIssue(issueId),
-    enabled: !!issueId,
-    refetchInterval: 3000,
-  });
-
-  const { data: activeRun } = useQuery({
-    queryKey: queryKeys.issues.activeRun(issueId),
-    queryFn: () => heartbeatsApi.activeRunForIssue(issueId),
-    enabled: !!issueId,
-    refetchInterval: 3000,
-  });
 
   const runs = useMemo(() => {
     const deduped = new Map<string, LiveRunForIssue>();

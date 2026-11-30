@@ -235,6 +235,12 @@ export const operatorDecisionOutcomeInputSchema = z.object({
 export const cancelOperatorDecisionSchema = strictEmptyObject;
 export const retryOperatorDecisionContinuationSchema = strictEmptyObject;
 
+export const createMissionOwnerChoiceCardSchema = z.object({
+  requestKey: normalized(1, 160, stableIdPattern), payload: z.record(z.string(), z.unknown()),
+  issueId: z.string().uuid().optional(), workflowId: z.string().uuid().optional(), workflowRunId: z.string().uuid().optional(),
+  sourceId: normalized(1, 200).optional(), priority: z.enum(["critical", "high", "medium", "low"]).optional(),
+}).strict();
+export type CreateMissionOwnerChoiceCard = z.infer<typeof createMissionOwnerChoiceCardSchema>;
 export const operatorDecisionListQuerySchema = z.object({
   view: z.enum(["pending", "attention", "history"]).default("pending"),
   limit: z.coerce.number().int().min(1).max(100).default(50),

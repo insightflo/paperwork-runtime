@@ -30,6 +30,80 @@ const NOISY_STATIC_PREFIXES = [
   "/src/",
 ] as const;
 
+const SENSITIVE_QUERY_KEYS = new Set([
+  "token",
+  "access_token",
+  "refresh_token",
+  "api_key",
+  "apikey",
+  "key",
+  "auth",
+  "authorization",
+  "secret",
+  "password",
+  "jwt",
+  "session",
+  "sig",
+  "signature",
+]);
+
+function decodeQueryKey(key: string): string {
+  if (!key.includes("%")) return key.toLowerCase();
+  try {
+    return decodeURIComponent(key).toLowerCase();
+  } catch {
+    return key.toLowerCase();
+  }
+}
+
+function isSensitiveQueryKey(key: string): boolean {
+  return key.length > 0 && SENSITIVE_QUERY_KEYS.has(decodeQueryKey(key));
+}
+
+export function redactSensitiveUrlQuery(url: string): string {
+  const fragmentIndex = url.indexOf("#");
+  const queryIndex = url.indexOf("?");
+  if (queryIndex < 0 || (fragmentIndex >= 0 && queryIndex > fragmentIndex)) return url;
+
+  const queryEnd = fragmentIndex >= 0 ? fragmentIndex : url.length;
+  let segmentStart = queryIndex + 1;
+  let copyFrom = queryIndex + 1;
+  let redacted: string | null = null;
+
+  while (segmentStart <= queryEnd) {
+    const ampIndex = url.indexOf("&", segmentStart);
+    const segmentEnd = ampIndex >= 0 && ampIndex < queryEnd ? ampIndex : queryEnd;
+    const equalsIndex = url.indexOf("=", segmentStart);
+    const keyEnd = equalsIndex >= 0 && equalsIndex < segmentEnd ? equalsIndex : segmentEnd;
+    const key = url.slice(segmentStart, keyEnd);
+
+    if (isSensitiveQueryKey(key)) {
+      const prefix: string = redacted === null
+        ? url.slice(0, segmentStart)
+        : redacted + url.slice(copyFrom, segmentStart);
+      redacted = `${prefix}${key}=[REDACTED]`;
+      copyFrom = segmentEnd;
+    }
+
+    if (segmentEnd === queryEnd) break;
+    segmentStart = segmentEnd + 1;
+  }
+
+  if (redacted === null) return url;
+  return redacted + url.slice(copyFrom);
+}
+
+export function redactSensitiveQueryValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => redactSensitiveQueryValue(item));
+  if (!value || typeof value !== "object") return value;
+
+  const result: Record<string, unknown> = {};
+  for (const [key, nestedValue] of Object.entries(value)) {
+    result[key] = isSensitiveQueryKey(key) ? "[REDACTED]" : redactSensitiveQueryValue(nestedValue);
+  }
+  return result;
+}
+
 function pathWithoutQuery(url: string | undefined): string {
   if (!url) return "";
   const queryIndex = url.indexOf("?");
@@ -68,10 +142,11 @@ export function serializeAccessLogRequest(req: {
   url?: unknown;
   originalUrl?: unknown;
 }): Record<string, unknown> {
+  const url = typeof req.originalUrl === "string" ? req.originalUrl : req.url;
   return {
     id: req.id,
     method: req.method,
-    url: typeof req.originalUrl === "string" ? req.originalUrl : req.url,
+    url: typeof url === "string" ? redactSensitiveUrlQuery(url) : url,
   };
 }
 

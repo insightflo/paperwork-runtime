@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -57,5 +58,10 @@ export const workflowStepRuns = pgTable(
     dispatchOwnerHeartbeatRunIdIdx: index("workflow_step_runs_dispatch_owner_heartbeat_run_id_idx").on(
       table.dispatchOwnerHeartbeatRunId,
     ),
+    terminalToolQueueSweepIdx: index("workflow_step_runs_terminal_toolqueue_sweep_idx")
+      .on(table.completedAt, table.id)
+      .where(
+        sql`${table.status} in ('failed', 'completed', 'cancelled') and (${table.metadata} -> 'toolQueue' ->> 'status') in ('claimed', 'queued')`,
+      ),
   }),
 );

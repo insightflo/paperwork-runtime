@@ -10,6 +10,7 @@ vi.mock("@paperclipai/db", () => ({
   workflowTransitionEvents: {},
   pluginToolExecutionReceipts: {},
   issues: {},
+  agentWakeupRequests: {},
   heartbeatRuns: {
     id: {},
     companyId: {},

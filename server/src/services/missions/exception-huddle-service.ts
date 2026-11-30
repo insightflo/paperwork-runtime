@@ -289,11 +289,13 @@ export async function decideExceptionHuddle(
 }
 
 export async function getExceptionHuddle(db: Db, companyId: string, threadId: string) {
-  const record = await loadHuddleRecord(db, companyId, threadId, false);
-  if (!record) return null;
-  const messages = await db.select().from(collabMessages).where(and(
-    eq(collabMessages.companyId, companyId),
-    eq(collabMessages.threadId, threadId),
-  )).orderBy(asc(collabMessages.createdAt));
-  return { thread: record.thread, huddle: record.view, messages };
+  const threadQuery = db.select().from(collabThreads).where(and(eq(collabThreads.companyId, companyId), eq(collabThreads.id, threadId))).limit(1);
+  const messageQuery = db.select().from(collabMessages).where(and(eq(collabMessages.companyId, companyId), eq(collabMessages.threadId, threadId))).orderBy(asc(collabMessages.createdAt));
+  const [[thread], messages] = await Promise.all([threadQuery, messageQuery]);
+  if (!thread) return null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const view = parseHuddleMetadata(messages[index]?.metadata);
+    if (view) return { thread, huddle: view, messages };
+  }
+  return null;
 }
