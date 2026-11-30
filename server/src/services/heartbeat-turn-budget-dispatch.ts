@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { heartbeatRuns, type Db } from "@paperclipai/db";
+import path from "node:path";
+import { readTurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-utils";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
 import {
   isTurnBudgetContinuationContext,
@@ -63,4 +65,32 @@ export async function enforceTurnBudgetContinuationAdmissionAtDispatch(input: {
   const failure = new Error(`turn budget continuation rejected: ${failureDetail ?? failureCode}`);
   (failure as Error & { code?: string }).code = failureCode;
   throw failure;
+}
+
+export function turnBudgetContinuationRuntimeViolation(input: {
+  context: Record<string, unknown>;
+  runtime: {
+    sessionId: string | null;
+    sessionParams: Record<string, unknown> | null;
+  };
+  cwd: string;
+  effectiveExecutionAdapterType: string;
+}): string | null {
+  const checkpoint = readTurnBudgetContinuationCheckpoint(input.context);
+  if (!checkpoint) return null;
+  if (checkpoint.adapterType !== input.effectiveExecutionAdapterType) return "adapter_type_changed";
+  const runtimeSessionId = readNonEmptyString(input.runtime.sessionParams?.sessionId) ?? readNonEmptyString(input.runtime.sessionId);
+  if (!runtimeSessionId || runtimeSessionId !== checkpoint.sessionId) return "checkpoint_missing_or_changed";
+  const checkpointCwd = readNonEmptyString(checkpoint.sessionParams?.cwd) ?? checkpoint.cwd;
+  if (checkpointCwd && path.resolve(checkpointCwd) !== path.resolve(input.cwd)) return "checkpoint_cwd_mismatch";
+  return null;
+}
+
+export function assertTurnBudgetContinuationRuntimeResume(input: Parameters<typeof turnBudgetContinuationRuntimeViolation>[0]): void {
+  const violation = turnBudgetContinuationRuntimeViolation(input);
+  if (!violation) return;
+  throw Object.assign(
+    new Error(`turn budget continuation rejected: ${violation}`),
+    { code: TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE },
+  );
 }

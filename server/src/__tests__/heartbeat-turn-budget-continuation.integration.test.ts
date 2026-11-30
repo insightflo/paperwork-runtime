@@ -59,16 +59,24 @@ async function seed(db: Db, maxSessionMessages: number | null) {
   return { companyId, agentId, missionId, issueId };
 }
 
-function turnBudgetFailure(sessionFile: string) {
+function turnBudgetFailure(sessionFile: string, cwd = "/tmp") {
   return {
     ...successfulAdapterResult(),
     exitCode: 1,
     errorMessage: "turn budget exhausted",
     errorCode: "turn_budget_exceeded",
     sessionId: sessionFile,
-    sessionParams: { sessionId: sessionFile, cwd: "/tmp" },
+    sessionParams: { sessionId: sessionFile, cwd },
     sessionDisplayId: sessionFile,
   };
+}
+
+function adapterWorkspaceCwd(input: unknown) {
+  const context = (input as { context?: Record<string, unknown> }).context ?? {};
+  const workspace = typeof context.paperclipWorkspace === "object" && context.paperclipWorkspace !== null
+    ? context.paperclipWorkspace as Record<string, unknown>
+    : {};
+  return typeof workspace.cwd === "string" && workspace.cwd.length > 0 ? workspace.cwd : "/tmp";
 }
 
 describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
@@ -93,7 +101,7 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     const fixture = await seed(db, 2);
     const session = await writeSessionFile(3);
     tempDirs.push(session.dir);
-    executeSpy.mockImplementation(async () => turnBudgetFailure(session.file));
+    executeSpy.mockImplementation(async (input) => turnBudgetFailure(session.file, adapterWorkspaceCwd(input)));
     const heartbeat = heartbeatService(db);
     const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
       issueId: fixture.issueId,
@@ -121,8 +129,8 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     const sessionsSeen: Array<string | null> = [];
     executeSpy.mockImplementation(async (input: { runtime: { sessionId: string | null } }) => {
       sessionsSeen.push(input.runtime.sessionId);
-      if (sessionsSeen.length === 1) return turnBudgetFailure(session.file);
-      return { ...successfulAdapterResult(), sessionId: session.file, sessionParams: { sessionId: session.file, cwd: "/tmp" }, sessionDisplayId: session.file };
+      if (sessionsSeen.length === 1) return turnBudgetFailure(session.file, adapterWorkspaceCwd(input));
+      return { ...successfulAdapterResult(), sessionId: session.file, sessionParams: { sessionId: session.file, cwd: adapterWorkspaceCwd(input) }, sessionDisplayId: session.file };
     });
     const heartbeat = heartbeatService(db);
     const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
@@ -150,7 +158,7 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     const fixture = await seed(db, 40);
     const session = await writeSessionFile(2);
     tempDirs.push(session.dir);
-    executeSpy.mockImplementation(async () => turnBudgetFailure(session.file));
+    executeSpy.mockImplementation(async (input) => turnBudgetFailure(session.file, adapterWorkspaceCwd(input)));
     const heartbeat = heartbeatService(db);
     const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
       issueId: fixture.issueId,
@@ -192,8 +200,8 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     const sessionsSeen: Array<string | null> = [];
     executeSpy.mockImplementation(async (input: { runtime: { sessionId: string | null } }) => {
       sessionsSeen.push(input.runtime.sessionId);
-      if (sessionsSeen.length === 1) return turnBudgetFailure(file);
-      return { ...successfulAdapterResult(), sessionId: file, sessionParams: { sessionId: file, cwd: "/tmp" }, sessionDisplayId: file };
+      if (sessionsSeen.length === 1) return turnBudgetFailure(file, adapterWorkspaceCwd(input));
+      return { ...successfulAdapterResult(), sessionId: file, sessionParams: { sessionId: file, cwd: adapterWorkspaceCwd(input) }, sessionDisplayId: file };
     });
     const heartbeat = heartbeatService(db);
     const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
@@ -215,6 +223,44 @@ describeEmbeddedPostgres("heartbeat turn-budget continuation admission", () => {
     const retryTerminal = await waitForRunTerminal(heartbeat, retries[0]!.id);
     expect(retryTerminal.status).toBe("succeeded");
     expect(sessionsSeen).toEqual([null, file]);
+  });
+
+  it("rejects a continuation before adapter execution when the admitted checkpoint cwd no longer matches", async () => {
+    const fixture = await seed(db, 2);
+    const session = await writeSessionFile(2);
+    tempDirs.push(session.dir);
+    executeSpy.mockImplementation(async (input) => turnBudgetFailure(session.file, adapterWorkspaceCwd(input)));
+    const heartbeat = heartbeatService(db);
+    const run = await heartbeat.invoke(fixture.agentId, "on_demand", {
+      issueId: fixture.issueId,
+      missionId: fixture.missionId,
+      taskKey: `mission:${fixture.missionId}`,
+    }, "manual", { actorId: "test", actorType: "system" });
+    if (!run) throw new Error("expected run");
+    await waitForRunTerminal(heartbeat, run.id);
+    const deadline = Date.now() + 5_000;
+    let retries: typeof heartbeatRuns.$inferSelect[] = [];
+    while (Date.now() < deadline) {
+      retries = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, run.id));
+      if (retries.length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(retries).toHaveLength(1);
+    const child = retries[0]!;
+    const childContext = { ...(child.contextSnapshot ?? {}) } as Record<string, unknown>;
+    const checkpoint = childContext.turnBudgetContinuationCheckpoint as Record<string, unknown>;
+    const wrongCwd = path.join(session.dir, "different-workspace");
+    childContext.turnBudgetContinuationCheckpoint = {
+      ...checkpoint,
+      cwd: wrongCwd,
+      sessionParams: { ...(checkpoint.sessionParams as Record<string, unknown>), cwd: wrongCwd },
+    };
+    await db.update(heartbeatRuns).set({ contextSnapshot: childContext, updatedAt: new Date() }).where(eq(heartbeatRuns.id, child.id));
+    executeSpy.mockClear();
+    const retryTerminal = await waitForRunTerminal(heartbeat, child.id);
+    expect(retryTerminal.status).toBe("failed");
+    expect(retryTerminal.errorCode).toBe("turn_budget_continuation_checkpoint_invalid");
+    expect(executeSpy).not.toHaveBeenCalled();
   });
 
 });

@@ -45,6 +45,11 @@ import {
 } from "./operator-interrupt.js";
 import { runPiRetryAttempt } from "./retry-start-result.js";
 import {
+  hasTurnBudgetContinuationCheckpoint,
+  resolvePiSessionForExecution,
+  turnBudgetContinuationUnknownSessionResult,
+} from "./turn-budget-continuation.js";
+import {
   PiTurnLoopGuard,
   resolvePiMaxTurns,
   type PiTurnLoopGuardAbort,
@@ -262,36 +267,18 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   })();
   const extraArgs = [...buildPiRuntimeResourceArgs(), ...configuredExtraArgs];
 
-  // Handle session
   const sessionResolveStart = process.hrtime.bigint();
-  const runtimeSessionParams = piFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? {};
-  const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
-  const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(cwd));
-  const sessionPath = canResumeSession
-    ? runtimeSessionId
-    : buildSessionPath(sessionsDir, agent.id, new Date().toISOString());
-  
-  if (runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[paperclip] Pi session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${cwd}".\n`,
-    );
-  }
-
-  // Ensure session file exists (Pi requires this on first run)
-  if (!canResumeSession) {
-    try {
-      await fs.writeFile(sessionPath, "", { flag: "wx" });
-    } catch (err) {
-      // File may already exist, that's ok
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw err;
-      }
-    }
-  }
+  const sessionResolution = await resolvePiSessionForExecution({
+    context,
+    runtime,
+    cwd,
+    sessionsDir,
+    agentId: agent.id,
+    onLog,
+    buildSessionPath,
+  });
+  if (sessionResolution.failure) return sessionResolution.failure;
+  const { runtimeSessionId, canResumeSession, sessionPath } = sessionResolution;
   timing.sessionResolveMs = hrElapsedMs(sessionResolveStart);
 
   // Handle instructions file and build system prompt extension
@@ -876,8 +863,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     canResumeSession && initialFailed && !initial.turnLoopAbort &&
     isPiUnknownSessionError(initial.proc.stdout, initial.rawStderr)
   ) {
-    if (instructionInjectionRequiresSameSession(context)) {
-      const result = toResult(initial, sessionPath, true);
+    if (instructionInjectionRequiresSameSession(context) || hasTurnBudgetContinuationCheckpoint(context)) {
+      const base = toResult(initial, sessionPath, true);
+      const result = hasTurnBudgetContinuationCheckpoint(context)
+        ? turnBudgetContinuationUnknownSessionResult(base, { sessionId: sessionPath, cwd })
+        : base;
       await emitTimingLog();
       return result;
     }

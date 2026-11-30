@@ -75,7 +75,10 @@ import {
   makeTurnBudgetContinuationCheckpoint,
   readTurnBudgetContinuationCheckpoint,
 } from "@paperclipai/adapter-utils";
-import { enforceTurnBudgetContinuationAdmissionAtDispatch } from "./heartbeat-turn-budget-dispatch.js";
+import {
+  enforceTurnBudgetContinuationAdmissionAtDispatch,
+  assertTurnBudgetContinuationRuntimeResume,
+} from "./heartbeat-turn-budget-dispatch.js";
 import { hasSatisfiedWorkProductRegistration } from "./heartbeat-artifact-registration.js";
 export { hasSatisfiedWorkProductRegistration, workProductReferencesClaimedArtifact } from "./heartbeat-artifact-registration.js";
 import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
@@ -3940,6 +3943,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         executionFrame.identityObserved = true;
         executionFrame.actualDrainIdentity = actualDrainIdentity;
       }
+      assertTurnBudgetContinuationRuntimeResume({
+        context, runtime: runtimeForAdapter, cwd: executionWorkspace.cwd, effectiveExecutionAdapterType,
+      });
       const fencedAdapterExecution = await executeFencedEffect(db, {
         companyId: agent.companyId,
         effectKind: HEARTBEAT_ADAPTER_EXECUTE_EFFECT_KIND,
