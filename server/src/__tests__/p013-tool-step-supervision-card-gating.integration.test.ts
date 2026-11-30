@@ -57,7 +57,8 @@ async function selectedRecoveryCard(db: TestDb, scenario: Scenario) {
 async function setDispatchFailure(db: TestDb, scenario: Scenario) {
   await db.update(workflowStepRuns).set({
     lastDispatchErrorSummary: "socket hang up",
-    metadata: { toolInvocation: { toolName: "collect-us-stockflow", args: {}, dispatchError: "socket hang up" } },
+    metadata: { toolInvocation: { toolName: "collect-us-stockflow", args: {}, dispatchError: "socket hang up",
+      dispatchFailure: { schemaVersion: 1, code: "dispatch_transient", retryability: "transient" } } },
   }).where(eq(workflowStepRuns.id, scenario.stepRunId));
 }
 
@@ -68,6 +69,7 @@ async function failCurrentAttempt(db: TestDb, scenario: Scenario, requestId: str
     requestId,
     success: false,
     error: "socket hang up",
+    failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
   });
 }
 
@@ -137,7 +139,8 @@ describe("P0-13 supervision-path tool-step card gating (isolated Postgres)", () 
     await db.update(workflowStepRuns).set({
       retryCount: 0,
       lastDispatchErrorSummary: grantError,
-      metadata: { toolResult: { toolName: "collect-us-stockflow", success: false, error: grantError } },
+      metadata: { toolResult: { toolName: "collect-us-stockflow", success: false, error: grantError,
+      failure: { schemaVersion: 1, code: "tool_grant_missing", retryability: "permanent" } } },
     }).where(eq(workflowStepRuns.id, missingGrant.stepRunId));
 
     const grantSupervision = await missionService(db).runMainExecutorSupervision({

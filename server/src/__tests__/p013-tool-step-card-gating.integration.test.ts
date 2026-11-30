@@ -63,7 +63,8 @@ async function countStepEvents(db: TestDb, scenario: Scenario, eventType: string
 async function setDispatchFailure(db: TestDb, scenario: Scenario, error: string, toolName = "collect-us-stockflow") {
   await db.update(workflowStepRuns).set({
     lastDispatchErrorSummary: error,
-    metadata: { toolInvocation: { toolName, args: {}, dispatchError: error } },
+    metadata: { toolInvocation: { toolName, args: {}, dispatchError: error,
+      dispatchFailure: { schemaVersion: 1, code: "dispatch_transient", retryability: "transient" } } },
   }).where(eq(workflowStepRuns.id, scenario.stepRunId));
 }
 
@@ -74,6 +75,7 @@ async function failCurrentAttempt(db: TestDb, scenario: Scenario, requestId: str
     requestId,
     success: false,
     error: "socket hang up",
+    failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
   });
 }
 
@@ -163,7 +165,8 @@ describe("P0-13 tool-step failure card gating (isolated Postgres)", () => {
     const grantError = 'Workflow tool "collect-us-stockflow" is not granted to agent "Main Executor".';
     await db.update(workflowStepRuns).set({
       lastDispatchErrorSummary: grantError,
-      metadata: { toolResult: { toolName: "collect-us-stockflow", success: false, error: grantError } },
+      metadata: { toolResult: { toolName: "collect-us-stockflow", success: false, error: grantError,
+      failure: { schemaVersion: 1, code: "tool_grant_missing", retryability: "permanent" } } },
     }).where(eq(workflowStepRuns.id, scenario.stepRunId));
     setWorkflowToolStepExecutor(() => Promise.resolve({ accepted: true }));
 

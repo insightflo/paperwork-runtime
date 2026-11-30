@@ -903,6 +903,7 @@ export async function completeWorkflowToolStepFromResult(
     stderr?: string;
     exitCode?: number | null;
     error?: string;
+    failure?: unknown;
     allowTerminalRecovery?: boolean;
   },
 ): Promise<WorkflowExecutionResult | null> {
