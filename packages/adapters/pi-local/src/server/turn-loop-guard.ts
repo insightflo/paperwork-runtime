@@ -6,6 +6,7 @@ import {
   type PiPerCallTimeFuseOptions,
 } from "./per-call-time-fuse.js";
 import { isPiSafeObservationTool } from "./safe-observation-tools.js";
+import { AnonymousToolCallKeys } from "./anonymous-tool-calls.js";
 
 export {
   DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS,
@@ -94,10 +95,6 @@ function textSnippet(value: unknown, maxLength = 240): string {
   return raw.replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-function toolCallKey(event: JsonObject): string {
-  return readString(event.toolCallId).trim() || `tool:${readString(event.toolName, "unknown")}`;
-}
-
 export class PiTurnLoopGuard {
   private readonly maxTurns: number;
   private readonly repeatLimit: number;
@@ -107,6 +104,7 @@ export class PiTurnLoopGuard {
   private aborted = false;
   private onTimeFuseAbort: ((abort: PiTurnLoopGuardAbort) => void) | null = null;
   private readonly pendingToolCalls = new Map<string, { toolName: string; argsHash: string }>();
+  private readonly anonymousToolCalls = new AnonymousToolCallKeys();
   private lastFailingToolSignature: string | null = null;
   private consecutiveIdenticalFailingToolCount = 0;
   private lastObservationSignature: string | null = null;
@@ -137,6 +135,7 @@ export class PiTurnLoopGuard {
   endAttempt(): void {
     this.timeFuse?.endAttempt();
     this.pendingToolCalls.clear();
+    this.anonymousToolCalls.clear();
     this.onTimeFuseAbort = null;
   }
 
@@ -186,7 +185,8 @@ export class PiTurnLoopGuard {
 
   private observeToolExecutionStart(event: JsonObject): void {
     const toolName = readString(event.toolName, "unknown").trim() || "unknown";
-    const key = toolCallKey(event);
+    const explicitCallId = readString(event.toolCallId).trim();
+    const key = explicitCallId || this.anonymousToolCalls.start(toolName);
     this.pendingToolCalls.set(key, {
       toolName,
       argsHash: hashValue(event.args ?? null),
@@ -195,7 +195,10 @@ export class PiTurnLoopGuard {
   }
 
   private observeToolExecutionEnd(event: JsonObject): PiTurnLoopGuardAction | null {
-    const key = toolCallKey(event);
+    const endToolName = readString(event.toolName).trim() || "unknown";
+    const key = readString(event.toolCallId).trim()
+      || this.anonymousToolCalls.end(endToolName)
+      || `tool:${endToolName}`;
     this.timeFuse?.end(key);
     const pending = this.pendingToolCalls.get(key) ?? null;
     this.pendingToolCalls.delete(key);
