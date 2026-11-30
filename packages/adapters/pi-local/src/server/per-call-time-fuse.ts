@@ -1,5 +1,4 @@
-import { execFile, execFileSync, type ChildProcess } from "node:child_process";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { shutdownProcessTree, type ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
 
 export const PI_PER_CALL_TIME_FUSE_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;
@@ -67,55 +66,18 @@ export function buildPiPerCallTimeFuseMessage(toolName: string, budgetMs: number
   return `Pi aborted because tool "${toolName}" exceeded the per-call time fuse of ${budgetMs}ms`;
 }
 
-function signalProcess(pid: number, signal: NodeJS.Signals): void {
-  try { process.kill(pid, signal); } catch {}
-}
-
-function listDescendantPids(rootPid: number): number[] {
-  let output: string;
-  try {
-    output = execFileSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8", timeout: 1_000 });
-  } catch {
-    return [];
-  }
-  const children = new Map<number, number[]>();
-  for (const line of output.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
-    if (!match) continue;
-    const pid = Number(match[1]);
-    const ppid = Number(match[2]);
-    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-  }
-  const descendants: number[] = [];
-  const queue = [...(children.get(rootPid) ?? [])];
-  const seen = new Set(queue);
-  while (queue.length > 0) {
-    const pid = queue.shift()!;
-    descendants.push(pid);
-    for (const childPid of children.get(pid) ?? []) {
-      if (seen.has(childPid)) continue;
-      seen.add(childPid);
-      queue.push(childPid);
-    }
-  }
-  return descendants.reverse();
-}
-
-export function terminatePiProcessTree(input: { pid: number; graceSec: number; child?: ChildProcess }): void {
-  if (!Number.isInteger(input.pid) || input.pid <= 0) return;
-  if (process.platform === "win32") {
-    execFile("taskkill", ["/pid", String(input.pid), "/T", "/F"], () => {});
-    return;
-  }
-  const descendants = listDescendantPids(input.pid);
-  for (const pid of descendants) signalProcess(pid, "SIGTERM");
-  if (input.child) terminateChildProcessWithEscalation(input.child, input.graceSec);
-  else signalProcess(input.pid, "SIGTERM");
-  const killTimer = setTimeout(() => {
-    for (const pid of descendants) signalProcess(pid, "SIGKILL");
-    signalProcess(input.pid, "SIGKILL");
-  }, Math.max(0, input.graceSec) * 1_000);
-  killTimer.unref();
+export function terminatePiProcessTree(input: {
+  pid: number;
+  graceSec: number;
+  rootStartedAtMs?: number | null;
+}): Promise<ProcessTreeShutdownResult> {
+  const graceMs = Math.max(0, input.graceSec) * 1_000;
+  return shutdownProcessTree({
+    pid: input.pid,
+    graceMs,
+    hardBoundMs: graceMs + 1_000,
+    rootStartedAtMs: input.rootStartedAtMs ?? null,
+  });
 }
 
 const systemPiPerCallClock: PiPerCallClock = {

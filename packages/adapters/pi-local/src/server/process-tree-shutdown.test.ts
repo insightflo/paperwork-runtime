@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import { shutdownProcessTree, type ProcessTableEntry } from "./process-tree-shutdown.js";
+
+type SignalCall = { pid: number; signal: string };
+
+function entry(pid: number, ppid: number, startTimeMs: number, pgid = 100): ProcessTableEntry {
+  return { pid, ppid, startTimeMs, pgid };
+}
+
+function fakeClock(start = 10_000) {
+  let now = start;
+  return {
+    now: () => now,
+    sleep: async (ms: number) => { now += ms; },
+  };
+}
+
+describe("shutdownProcessTree ownership safety", () => {
+  it("re-resolves descendants before SIGKILL and never kills a recycled root PID", async () => {
+    const clock = fakeClock();
+    const signals: SignalCall[] = [];
+    let snapshot = 0;
+    const tableSnapshots: ProcessTableEntry[][] = [
+      [entry(100, 1, 5_000), entry(101, 100, 6_000)],
+      [entry(100, 1, 99_000), entry(101, 100, 6_000), entry(102, 101, 7_000)],
+    ];
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 40, hardBoundMs: 200, rootStartedAtMs: 5_000 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => tableSnapshots[Math.min(snapshot++, tableSnapshots.length - 1)],
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
+      },
+    );
+
+    expect(result.errors).toEqual([]);
+    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([102, 101, 100].slice(1));
+    expect(signals.filter((call) => call.signal === "SIGKILL").map((call) => call.pid)).toEqual([102, 101]);
+    expect(signals.some((call) => call.signal === "SIGKILL" && call.pid === 100)).toBe(false);
+  });
+
+  it("refuses numeric process-tree signals when ownership metadata is unavailable", async () => {
+    const signals: SignalCall[] = [];
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 10, hardBoundMs: 80 },
+      {
+        platform: "linux",
+        listProcesses: async () => [entry(100, 1, 5_000)],
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
+      },
+    );
+
+    expect(result.errors.join("\n")).toContain("ownership metadata unavailable");
+    expect(signals).toEqual([]);
+  });
+
+  it("surfaces process-table lookup errors and refuses unverified SIGKILLs", async () => {
+    const clock = fakeClock();
+    const signals: SignalCall[] = [];
+    let lookups = 0;
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 20, hardBoundMs: 100, rootStartedAtMs: 5_000 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => {
+          lookups += 1;
+          if (lookups === 1) return [entry(100, 1, 5_000), entry(101, 100, 6_000)];
+          throw new Error("ps failed");
+        },
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
+      },
+    );
+
+    expect(result.errors.join("\n")).toContain("ps failed");
+    expect(signals.filter((call) => call.signal === "SIGKILL")).toEqual([]);
+  });
+
+  it("surfaces signal errors without hiding them", async () => {
+    const clock = fakeClock();
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 10, hardBoundMs: 80, rootStartedAtMs: 5_000 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => [entry(100, 1, 5_000)],
+        signal: () => { throw new Error("EPERM"); },
+      },
+    );
+
+    expect(result.errors.join("\n")).toContain("EPERM");
+  });
+
+  it("finishes inside the configured hard bound even when descendants keep appearing", async () => {
+    const clock = fakeClock();
+    let nextPid = 101;
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 80, hardBoundMs: 120, rootStartedAtMs: 5_000 },
+      {
+        platform: "linux",
+        now: clock.now,
+        sleep: clock.sleep,
+        listProcesses: async () => [entry(100, 1, 5_000), entry(nextPid++, 100, 6_000)],
+        signal: () => {},
+      },
+    );
+
+    expect(result.elapsedMs).toBeLessThanOrEqual(120);
+  });
+
+  it("surfaces taskkill errors on Windows without falling back to unverified numeric kills", async () => {
+    const signals: SignalCall[] = [];
+    const result = await shutdownProcessTree(
+      { pid: 100, graceMs: 10, hardBoundMs: 80, rootStartedAtMs: 5_000 },
+      {
+        platform: "win32",
+        taskkill: async () => new Error("taskkill failed"),
+        signal: (pid, signal) => { signals.push({ pid, signal }); },
+      },
+    );
+
+    expect(result.errors.join("\n")).toContain("taskkill failed");
+    expect(signals).toEqual([]);
+  });
+});

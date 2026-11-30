@@ -24,10 +24,10 @@ import {
   readPaperclipRuntimeSkillEntries,
   resolvePaperclipDesiredSkillNames,
   runChildProcess,
-  runningProcesses,
   sanitizeInheritedPaperclipEnv,
 } from "@paperclipai/adapter-utils/server-utils";
-import { resolvePiPerCallTimeFuseConfig, terminatePiProcessTree } from "./per-call-time-fuse.js";
+import { resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
+import { createPiProcessTreeTerminator } from "./process-tree-terminator.js";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { buildPiUserPrompt } from "./prompt-sections.js";
 import { piFlavor } from "./pi-flavor.js";
@@ -526,15 +526,13 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     // run's issue and inject them into the live child stdin as extra RPC
     // prompt commands. Polling is cleaned up when the attempt settles.
     let writeStdinChunk: ((chunk: string) => boolean) | null = null;
-    let processTreeTerminationStarted = false;
-    const terminateAttemptProcessTree = (): void => {
-      if (processTreeTerminationStarted) return;
-      processTreeTerminationStarted = true;
-      const child = runningProcesses.get(runId)?.child;
-      if (child && typeof child.pid === "number") {
-        terminatePiProcessTree({ pid: child.pid, graceSec, child });
-      }
-    };
+    let childStartedAtMs: number | null = null;
+    const terminateAttemptProcessTree = createPiProcessTreeTerminator({
+      runId,
+      graceSec,
+      onLog,
+      rootStartedAtMs: () => childStartedAtMs,
+    });
     attemptSequence += 1;
     turnLoopGuard.beginAttempt(`${runId}:attempt-${attemptSequence}`, (abort) => {
       if (!turnLoopAbort) turnLoopAbort = abort;
@@ -561,6 +559,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         graceSec,
         fatalOnLogError: true,
         onSpawn: async (meta) => {
+          childStartedAtMs = Date.parse(meta.startedAt);
           timing.spawnMs = hrElapsedMs(spawnStart);
           if (onSpawn) await onSpawn(meta);
         },
