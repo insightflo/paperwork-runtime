@@ -11,6 +11,7 @@ import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-acti
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";
 import { deriveTaskKey, normalizeAgentNameKey } from "./heartbeat-run-context.js";
 import { readWorkflowRetryMetadata } from "./workflow/retry-policy.js";
+import { assertExecutableWakeMissionAdmission } from "./heartbeat-workflow-wake.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Wake = typeof agentWakeupRequests.$inferSelect;
@@ -195,6 +196,8 @@ export async function deliverPauseResume(db: Db, receiptId: string): Promise<Run
         ...(f ? { workflowStepId: f.stepId, stepId: f.stepId } : {}),
         retryOfRunId: parent.id, wakeReason: "agent_pause_resume", wakeSource: "automation",
         wakeTriggerDetail: "system", dispatchGeneration };
+      await assertExecutableWakeMissionAdmission(t as unknown as Db, { companyId: i.companyId, issueId: i.issueId,
+        missionId: i.missionId, workflowRunId: f?.runId ?? null, workflowStepRunId: f?.stepRunId ?? null });
       await t.insert(agentWakeupRequests).values({ id: wakeId, companyId: i.companyId, agentId: i.agentId,
         issueId: i.issueId, missionId: i.missionId, workflowRunId: f?.runId ?? null,
         workflowStepRunId: f?.stepRunId ?? null, workflowExecutionGeneration: f?.executionGeneration ?? null,

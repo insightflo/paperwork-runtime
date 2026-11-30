@@ -1,9 +1,52 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { conflict } from "../errors.js";
 import { producerAttempt } from "./work-products/producer-attempt.js";
 import { WORKFLOW_ATTEMPT_PROOF_KEY, withoutWorkflowAttemptProof, workflowAttemptProofSchema } from "./heartbeat-finalization/workflow-attempt-proof.js";
+import { canonicalUuidText } from "./missions/mission-identity.js";
+import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
+
+
+/** Resolve every durable mission link on an executable wake, then close the closeout fence.
+ * The lock and terminal revalidation are intentionally inside the insertion transaction. */
+export async function assertExecutableWakeMissionAdmission(
+  tx: Db,
+  values: Pick<typeof agentWakeupRequests.$inferInsert,
+    "companyId" | "missionId" | "issueId" | "workflowRunId" | "workflowStepRunId">,
+): Promise<void> {
+  const missionIds = new Set<string>();
+  const directMission = canonicalUuidText(values.missionId);
+  if (directMission) missionIds.add(directMission);
+  const issueId = canonicalUuidText(values.issueId);
+  if (issueId) {
+    const rows = await tx.select({ missionId: issues.missionId }).from(issues)
+      .where(eq(issues.id, issueId));
+    for (const row of rows) if (row.missionId) missionIds.add(row.missionId);
+  }
+  const runId = canonicalUuidText(values.workflowRunId);
+  if (runId) {
+    const rows = await tx.select({ missionId: workflowRuns.missionId }).from(workflowRuns)
+      .where(eq(workflowRuns.id, runId));
+    for (const row of rows) if (row.missionId) missionIds.add(row.missionId);
+  }
+  const stepRunId = canonicalUuidText(values.workflowStepRunId);
+  if (stepRunId) {
+    const rows = await tx.select({ missionId: workflowRuns.missionId }).from(workflowStepRuns)
+      .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
+      .where(eq(workflowStepRuns.id, stepRunId));
+    for (const row of rows) if (row.missionId) missionIds.add(row.missionId);
+  }
+  const ordered = [...missionIds].sort();
+  for (const missionId of ordered) await lockMissionTerminalFence(tx, values.companyId, missionId);
+  for (const missionId of ordered) {
+    const [mission] = await tx.select({ status: missions.status }).from(missions)
+      .where(eq(missions.id, missionId));
+    if (mission && ["completed", "cancelled"].includes(mission.status)) {
+      throw conflict("mission_terminal_wakeup_rejected");
+    }
+  }
+}
 
 /** Original insertion only. Nested callers use a savepoint; row locks last until outer admission commits. */
 export async function insertWorkflowWakeRequest(db: Db, values: typeof agentWakeupRequests.$inferInsert,
@@ -25,6 +68,7 @@ export async function insertWorkflowWakeRequest(db: Db, values: typeof agentWake
     if (auditOnly) {
       return tx.insert(agentWakeupRequests).values({ ...values, id, payload }).returning();
     }
+    await assertExecutableWakeMissionAdmission(tx as unknown as Db, values);
     if (values.workflowExecutionGeneration == null) {
       await lockInvokableAgent();
       return tx.insert(agentWakeupRequests).values({ ...values, id, payload }).returning();
