@@ -22,6 +22,16 @@ type WorkflowExecutionHintInput = {
   wakeRef?: unknown;
 };
 
+/**
+ * Wake reasons that re-execute the same closeout run authority (process loss, transient adapter
+ * failure, turn-budget continuation all enqueue with these kinds). The reason string alone never
+ * grants the context-only exception — classifyWorkflowExecutionHint still requires the parent-run
+ * verification in verifyInheritedCloseoutRetryWorkflowRunId.
+ */
+export function isCloseoutRetryWakeReason(reason: unknown): boolean {
+  return reason === "process_lost_retry" || reason === "adapter_failed_retry";
+}
+
 export async function verifyInheritedCloseoutRetryWorkflowRunId(db: Db, input: {
   companyId: string;
   agentId: string;
@@ -53,7 +63,7 @@ export async function classifyWorkflowExecutionHint(db: Db, identity: {
 }, input: WorkflowExecutionHintInput): Promise<boolean> {
   const wake = input.wake ?? null;
   const inheritedCloseoutRetryVerified = input.contextSource === "mission_supervision_closeout"
-    && wake !== null && wake.reason === "process_lost_retry" && wake.requestKind === wake.reason
+    && wake !== null && isCloseoutRetryWakeReason(wake.reason) && wake.requestKind === wake.reason
     && typeof input.contextRunId === "string" && wake.workflowRunId === input.contextRunId
     ? await verifyInheritedCloseoutRetryWorkflowRunId(db, { ...identity, workflowRunId: input.contextRunId })
     : false;
@@ -64,7 +74,7 @@ export function hasWorkflowExecutionHint(input: WorkflowExecutionHintInput): boo
   const wake = input.wake ?? null;
   const inheritedCloseoutRetry = input.inheritedCloseoutRetryVerified === true
     && input.contextSource === "mission_supervision_closeout"
-    && wake?.reason === "process_lost_retry";
+    && isCloseoutRetryWakeReason(wake?.reason);
   const contextOnlyWake = wake !== null && wake.reason === wake.requestKind
     && (wake.reason === "mission_terminal_run_closeout" || wake.reason === "provider_403_retry" || inheritedCloseoutRetry);
   const contextOnly = contextOnlyWake

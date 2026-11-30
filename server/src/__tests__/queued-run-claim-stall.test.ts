@@ -43,6 +43,28 @@ describe("queued run claim stall regression", () => {
     });
   }
 
+  it("verifies adapter_failed_retry closeout ancestry through the parent run authority", async () => {
+    const verified = await classifyWorkflowExecutionHint(closeoutLineageDb(issueId), {
+      companyId, agentId, issueId, retryOfRunId: parentRunId,
+    }, {
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: workflowRunId,
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      wake: {
+        reason: "adapter_failed_retry",
+        requestKind: "adapter_failed_retry",
+        workflowRunId,
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    });
+    expect(verified).toBe(false);
+  });
+
   it("keeps null/null issue lineage fail-closed for inherited process-loss retries", async () => {
     await expect(classifyIssueLineage(null, null)).resolves.toBe(true);
   });
@@ -107,6 +129,45 @@ describe("queued run claim stall regression", () => {
     })).toBe(false);
   });
 
+  it("does not treat a verified adapter_failed_retry context-only workflowRunId inherited from closeout as workflow execution scope", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      inheritedCloseoutRetryVerified: true,
+      wake: {
+        reason: "adapter_failed_retry",
+        requestKind: "adapter_failed_retry",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(false);
+  });
+
+  it("keeps an unverified adapter_failed_retry closeout workflowRunId fail-closed", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      wake: {
+        reason: "adapter_failed_retry",
+        requestKind: "adapter_failed_retry",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(true);
+  });
+
   it("keeps an unverified process_lost_retry closeout workflowRunId fail-closed", () => {
     expect(hasWorkflowExecutionHint({
       workflowStepRunId: null,
@@ -126,7 +187,7 @@ describe("queued run claim stall regression", () => {
     })).toBe(true);
   });
 
-  it.each(["adapter_failed_retry", "adapter_fallback"])(
+  it.each(["adapter_fallback"])(
     "keeps a %s closeout workflowRunId fail-closed",
     (reason) => {
       expect(hasWorkflowExecutionHint({
