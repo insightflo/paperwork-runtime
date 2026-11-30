@@ -49,6 +49,10 @@ function pendingTuple(item: OperatorDecisionView): [number, string, string] {
 function historyTuple(item: OperatorDecisionView): [string, string] {
   return [item.resolvedAt ?? item.cancelledAt ?? item.updatedAt, item.id];
 }
+function isOwnerChoiceCardForMission(item: OperatorDecisionView, missionId: string): boolean {
+  const sourceContext = item.sourceContext as OperatorDecisionView["sourceContext"] & { decisionKind?: unknown };
+  return sourceContext.missionId === missionId && sourceContext.decisionKind === "choice";
+}
 function compareAscending(left: readonly (number | string)[], right: readonly (number | string)[]) {
   for (let index = 0; index < left.length; index += 1) {
     if (left[index]! < right[index]!) return -1;
@@ -119,5 +123,19 @@ export function operatorDecisionReadService(db: Db) {
     };
   }
 
-  return { getById, getRequired, list };
+  async function listPendingOwnerChoiceCards(companyId: string, missionId: string) {
+    const rows = await db.select().from(operatorDecisions).where(and(
+      eq(operatorDecisions.companyId, companyId),
+      eq(operatorDecisions.status, "pending"),
+      eq(operatorDecisions.sourceType, "mission_owner_human_input"),
+    ));
+    const projections = await loadOperatorDecisionProjections(db, rows);
+    const items = projections
+      .map((item) => item.view)
+      .filter((item) => isOwnerChoiceCardForMission(item, missionId));
+    items.sort((left, right) => compareAscending(pendingTuple(left), pendingTuple(right)));
+    return items;
+  }
+
+  return { getById, getRequired, list, listPendingOwnerChoiceCards };
 }
