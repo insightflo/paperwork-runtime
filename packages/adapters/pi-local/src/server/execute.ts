@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -20,18 +20,22 @@ import {
   redactEnvForLogs,
   ensureAbsoluteDirectory,
   ensureCommandResolvable,
-  ensurePaperclipSkillSymlink,
   ensurePathInEnv,
   readPaperclipRuntimeSkillEntries,
   resolvePaperclipDesiredSkillNames,
-  removeMaintainerOnlySkillSymlinks,
   runChildProcess,
   sanitizeInheritedPaperclipEnv,
 } from "@paperclipai/adapter-utils/server-utils";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { piFlavor } from "./pi-flavor.js";
 import { ensurePiModelConfiguredAndAvailable } from "./models.js";
-import { resolvePiSessionsDir, resolvePiSkillsDir } from "./runtime-paths.js";
+import { ensurePiSkillsInjected } from "./isolated-skills.js";
+import {
+  resolvePiIsolatedSkillsDir,
+  resolvePiSessionsDir,
+  resolvePiSkillsDir,
+  usePiIsolatedSkillsDir,
+} from "./runtime-paths.js";
 import {
   DEFAULT_OPERATOR_INTERRUPT_POLL_MS,
   startOperatorInterruptPolling,
@@ -51,6 +55,8 @@ import {
   reserveProviderRateLimitSlot,
   resolvePiRateLimitBackoffConfig,
 } from "./rate-limit-backoff.js";
+
+export { ensurePiSkillsInjected, resetPiSkillsInjectCacheForTests } from "./isolated-skills.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
 export function buildPiRuntimeResourceArgs(extensionPath?: string): string[] {
@@ -82,14 +88,6 @@ function parseModelId(model: string | null): string | null {
   return trimmed.slice(trimmed.indexOf("/") + 1).trim() || null;
 }
 
-// Skill injection memoization: the mkdir + skills-home scan + per-entry symlink
-// checks are identical for a given (skillsHome, selected entries, desired
-// names) combination, so skip them for TTL ms after a fully successful pass.
-// Any injection failure (including warned-but-continued ones) is NOT cached so
-// the next run retries. Override with PAPERCLIP_PI_SKILLS_INJECT_TTL_MS.
-const DEFAULT_SKILLS_INJECT_TTL_MS = 600_000;
-const piSkillsInjectOkUntil = new Map<string, number>();
-
 // Operator interrupt inbox poll interval. Production default 5s; tests and
 // local debugging may lower it. Values below 20ms are treated as unset so a
 // stray env var cannot spin the loop.
@@ -99,86 +97,6 @@ function resolveOperatorInterruptPollMs(): number {
   const parsed = Number(raw.trim());
   if (!Number.isFinite(parsed) || parsed < 20) return DEFAULT_OPERATOR_INTERRUPT_POLL_MS;
   return parsed;
-}
-
-export function resetPiSkillsInjectCacheForTests(): void {
-  piSkillsInjectOkUntil.clear();
-}
-
-function resolveSkillsInjectTtlMs(): number {
-  const raw = process.env.PAPERCLIP_PI_SKILLS_INJECT_TTL_MS;
-  if (typeof raw !== "string" || raw.trim().length === 0) return DEFAULT_SKILLS_INJECT_TTL_MS;
-  const parsed = Number(raw.trim());
-  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_SKILLS_INJECT_TTL_MS;
-  return parsed;
-}
-
-function buildPiSkillsInjectCacheKey(
-  skillsHome: string,
-  selectedEntries: Array<{ key: string; runtimeName: string; source: string }>,
-  desiredSkillNames: string[] | undefined,
-): string {
-  const entriesPart = selectedEntries
-    .map((entry) => `${entry.key}\n${entry.runtimeName}\n${entry.source}`)
-    .sort()
-    .join("\n---\n");
-  const desiredPart = [...(desiredSkillNames ?? [])].sort().join("\n");
-  const signature = createHash("sha256")
-    .update(`${entriesPart}\n===\n${desiredPart}`)
-    .digest("hex");
-  return `${skillsHome}|${signature}`;
-}
-
-export async function ensurePiSkillsInjected(
-  onLog: AdapterExecutionContext["onLog"],
-  skillsHome: string,
-  skillsEntries: Array<{ key: string; runtimeName: string; source: string }>,
-  desiredSkillNames?: string[],
-) {
-  const desiredSet = new Set(desiredSkillNames ?? skillsEntries.map((entry) => entry.key));
-  const selectedEntries = skillsEntries.filter((entry) => desiredSet.has(entry.key));
-  if (selectedEntries.length === 0) return;
-
-  const cacheKey = buildPiSkillsInjectCacheKey(skillsHome, selectedEntries, desiredSkillNames);
-  const now = Date.now();
-  const okUntil = piSkillsInjectOkUntil.get(cacheKey);
-  if (okUntil !== undefined && okUntil > now) return;
-
-  await fs.mkdir(skillsHome, { recursive: true });
-  const removedSkills = await removeMaintainerOnlySkillSymlinks(
-    skillsHome,
-    selectedEntries.map((entry) => entry.runtimeName),
-  );
-  for (const skillName of removedSkills) {
-    await onLog(
-      "stderr",
-      `[paperclip] Removed maintainer-only Pi skill "${skillName}" from ${skillsHome}\n`,
-    );
-  }
-
-  let allInjected = true;
-  for (const entry of selectedEntries) {
-    const target = path.join(skillsHome, entry.runtimeName);
-
-    try {
-      const result = await ensurePaperclipSkillSymlink(entry.source, target);
-      if (result === "skipped") continue;
-      await onLog(
-        "stderr",
-        `[paperclip] ${result === "repaired" ? "Repaired" : "Injected"} Pi skill "${entry.runtimeName}" into ${skillsHome}\n`,
-      );
-    } catch (err) {
-      allInjected = false;
-      await onLog(
-        "stderr",
-        `[paperclip] Failed to inject Pi skill "${entry.runtimeName}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-    }
-  }
-
-  if (allInjected) {
-    piSkillsInjectOkUntil.set(cacheKey, Date.now() + resolveSkillsInjectTtlMs());
-  }
 }
 
 function resolvePiBiller(env: Record<string, string>, provider: string | null): string {
@@ -261,14 +179,27 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
 
   const sessionsDir = resolvePiSessionsDir(config);
-  const skillsDir = resolvePiSkillsDir(config);
+  const legacySkillsDir = resolvePiSkillsDir(config);
+  const isolatedSkillsEnabled = usePiIsolatedSkillsDir(config);
+  const skillsDir = isolatedSkillsEnabled
+    ? resolvePiIsolatedSkillsDir(config, agent.id)
+    : legacySkillsDir;
   await ensureSessionsDir(sessionsDir);
 
   // Inject skills
   const piSkillEntries = await readPaperclipRuntimeSkillEntries(config, __moduleDir);
   const desiredPiSkillNames = resolvePaperclipDesiredSkillNames(config, piSkillEntries);
   const skillsInjectStart = process.hrtime.bigint();
-  await ensurePiSkillsInjected(onLog, skillsDir, piSkillEntries, desiredPiSkillNames);
+  if (isolatedSkillsEnabled) {
+    await ensurePiSkillsInjected(onLog, skillsDir, piSkillEntries, desiredPiSkillNames, {
+      legacySkillsHome: legacySkillsDir,
+    });
+  } else {
+    await onLog(
+      "stderr",
+      `[paperclip] PAPERWORK_PI_ISOLATED_SKILLS is disabled; using legacy Pi skills dir ${legacySkillsDir} without managed injection\n`,
+    );
+  }
   timing.skillsInjectMs = hrElapsedMs(skillsInjectStart);
 
   // Build environment
@@ -335,19 +266,6 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
   );
   await ensureCommandResolvable(command, cwd, runtimeEnv);
-
-  // Validate model is available before execution
-  const modelCheckStart = process.hrtime.bigint();
-  await ensurePiModelConfiguredAndAvailable({
-    model,
-    command,
-    cwd,
-    env: runtimeEnv,
-    onCacheHit: (cacheHit) => {
-      timing.modelCacheHit = cacheHit;
-    },
-  });
-  timing.modelCheckMs = hrElapsedMs(modelCheckStart);
 
   const timeoutSec = asNumber(config.timeoutSec, 0);
   const graceSec = asNumber(config.graceSec, 20);
@@ -849,6 +767,21 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     rateLimitWaitMsTotal += entrySlot.waitMs;
     timing.rateLimitWaitMs = rateLimitWaitMsTotal;
   }
+
+  // Validate the model only after the shared provider cooldown gate. Model
+  // discovery itself may spawn the CLI, so doing it before the gate can burn
+  // the cooldown window before the reservation is even checked.
+  const modelCheckStart = process.hrtime.bigint();
+  await ensurePiModelConfiguredAndAvailable({
+    model,
+    command,
+    cwd,
+    env: runtimeEnv,
+    onCacheHit: (cacheHit) => {
+      timing.modelCacheHit = cacheHit;
+    },
+  });
+  timing.modelCheckMs = hrElapsedMs(modelCheckStart);
 
   // Snapshot the session file's bytes right before the first attempt. A
   // 429-1302 retry restores this state (rolling back only the broken error

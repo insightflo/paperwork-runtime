@@ -1,10 +1,14 @@
-import { and, asc, eq, gt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { workflowTransitionEvents } from "@paperclipai/db";
 import { logger } from "../middleware/logger.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 
-export type TerminalContinuationCursor = { createdAt: string; id: string };
+export type TerminalContinuationCursorPosition = { createdAt: string; id: string };
+export type TerminalContinuationCursor = {
+  readonly highWater: TerminalContinuationCursorPosition | null;
+  readonly backlog: TerminalContinuationCursorPosition | null;
+};
 export type TerminalContinuationScanDeps = {
   readonly db: Db;
   readonly terminalContinuationInflight: ReadonlySet<string>;
@@ -81,26 +85,78 @@ function readErrorMessage(error: unknown): string {
 /** Scan durable terminal-release continuations while rate-limiting repeated identical hold warnings. */
 export async function scanTerminalReleaseContinuations(deps: TerminalContinuationScanDeps): Promise<void> {
   evictStaleTerminalContinuationWarningStates(warningStates, Date.now());
-  const continuationCursor = deps.getTerminalContinuationScanCursor();
-  const continuationPredicate = continuationCursor
-    ? and(eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE), or(
-        gt(workflowTransitionEvents.createdAt, sql`${continuationCursor.createdAt}::timestamptz`),
-        and(eq(workflowTransitionEvents.createdAt, sql`${continuationCursor.createdAt}::timestamptz`),
-          gt(workflowTransitionEvents.id, continuationCursor.id)),
-      ))
-    : eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE);
-  const continuationRows = await deps.db.select({
-    id: workflowTransitionEvents.id,
-    createdAt: sql<string>`${workflowTransitionEvents.createdAt}::text`,
-  })
-    .from(workflowTransitionEvents).where(continuationPredicate)
-    .orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id)).limit(50);
+  const storedCursor = deps.getTerminalContinuationScanCursor();
+  const initialScan = storedCursor === null;
+  let highWater = storedCursor?.highWater ?? null;
+  let backlogCursor = storedCursor?.backlog ?? null;
+  const positionOf = (row: { id: string; createdAt: string }): TerminalContinuationCursorPosition => ({
+    createdAt: row.createdAt,
+    id: row.id,
+  });
+  const scanRows = async (
+    position: TerminalContinuationCursorPosition | null,
+    direction: "asc" | "desc",
+    limit: number,
+  ) => {
+    const newer = direction === "asc";
+    const positionPredicate = position === null ? null : or(
+      newer
+        ? gt(workflowTransitionEvents.createdAt, sql`${position.createdAt}::timestamptz`)
+        : lt(workflowTransitionEvents.createdAt, sql`${position.createdAt}::timestamptz`),
+      and(eq(workflowTransitionEvents.createdAt, sql`${position.createdAt}::timestamptz`),
+        newer
+          ? gt(workflowTransitionEvents.id, position.id)
+          : lt(workflowTransitionEvents.id, position.id)),
+    );
+    const predicate = positionPredicate
+      ? and(eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE), positionPredicate)
+      : eq(workflowTransitionEvents.eventType, deps.TERMINAL_RELEASE_EVENT_TYPE);
+    const selection = {
+      id: workflowTransitionEvents.id,
+      createdAt: sql<string>`${workflowTransitionEvents.createdAt}::text`,
+    };
+    if (direction === "asc") {
+      return deps.db.select(selection).from(workflowTransitionEvents).where(predicate)
+        .orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id)).limit(limit);
+    }
+    return deps.db.select(selection).from(workflowTransitionEvents).where(predicate)
+      .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id)).limit(limit);
+  };
+
+  const continuationRows: Array<{ id: string; createdAt: string }> = [];
+  const queuedRowIds = new Set<string>();
+  const appendRows = (rows: Array<{ id: string; createdAt: string }>) => {
+    for (const row of rows) {
+      if (queuedRowIds.has(row.id)) continue;
+      queuedRowIds.add(row.id);
+      continuationRows.push(row);
+    }
+  };
+
+  if (!initialScan && highWater) {
+    const newRows = await scanRows(highWater, "asc", 50);
+    if (newRows.length > 0) highWater = positionOf(newRows[newRows.length - 1]!);
+    appendRows(newRows);
+  }
+
+  const remainingScanSlots = 50 - continuationRows.length;
+  if (remainingScanSlots > 0) {
+    const backlogRows = await scanRows(backlogCursor, "desc", remainingScanSlots);
+    if (backlogRows.length === 0 && backlogCursor !== null) {
+      backlogCursor = null;
+    }
+    if (backlogRows.length > 0) {
+      if (initialScan && highWater === null) highWater = positionOf(backlogRows[0]!);
+      backlogCursor = positionOf(backlogRows[backlogRows.length - 1]!);
+    }
+    appendRows(backlogRows);
+  }
+
   if (continuationRows.length === 0) {
     deps.setTerminalContinuationScanCursor(null);
     return;
   }
-  const last = continuationRows[continuationRows.length - 1]!;
-  deps.setTerminalContinuationScanCursor({ createdAt: last.createdAt, id: last.id });
+  deps.setTerminalContinuationScanCursor({ highWater, backlog: backlogCursor });
 
   const executions: Promise<void>[] = [];
   const sweepWarnings: TerminalContinuationSweepWarning[] = [];

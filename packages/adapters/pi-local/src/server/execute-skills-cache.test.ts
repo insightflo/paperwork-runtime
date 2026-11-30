@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  removeMaintainerOnlySkillSymlinks: vi.fn(),
   ensurePaperclipSkillSymlink: vi.fn(),
 }));
 
@@ -13,9 +12,6 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
     await importOriginal<typeof import("@paperclipai/adapter-utils/server-utils")>();
   return {
     ...actual,
-    removeMaintainerOnlySkillSymlinks: (
-      ...args: Parameters<typeof actual.removeMaintainerOnlySkillSymlinks>
-    ) => mocks.removeMaintainerOnlySkillSymlinks(...args, actual.removeMaintainerOnlySkillSymlinks),
     ensurePaperclipSkillSymlink: (
       ...args: Parameters<typeof actual.ensurePaperclipSkillSymlink>
     ) => mocks.ensurePaperclipSkillSymlink(...args, actual.ensurePaperclipSkillSymlink),
@@ -44,13 +40,6 @@ async function makeSourceSkill(root: string, name: string): Promise<string> {
 }
 
 function useRealImplementations(): void {
-  mocks.removeMaintainerOnlySkillSymlinks.mockImplementation(
-    (
-      skillsHome: string,
-      allowed: Iterable<string>,
-      impl: (home: string, allowedNames: Iterable<string>) => Promise<string[]>,
-    ) => impl(skillsHome, allowed),
-  );
   mocks.ensurePaperclipSkillSymlink.mockImplementation(
     (
       source: string,
@@ -65,7 +54,6 @@ const noopLog = async () => {};
 describe("ensurePiSkillsInjected memoization", () => {
   beforeEach(() => {
     resetPiSkillsInjectCacheForTests();
-    mocks.removeMaintainerOnlySkillSymlinks.mockReset();
     mocks.ensurePaperclipSkillSymlink.mockReset();
     useRealImplementations();
   });
@@ -82,16 +70,13 @@ describe("ensurePiSkillsInjected memoization", () => {
       const entries = [{ key: "papercompany/skill-a", runtimeName: "skill-a", source }];
 
       await ensurePiSkillsInjected(noopLog, skillsHome, entries);
-      expect(mocks.removeMaintainerOnlySkillSymlinks).toHaveBeenCalledTimes(1);
       expect(mocks.ensurePaperclipSkillSymlink).toHaveBeenCalledTimes(1);
       await expect(fs.readlink(path.join(skillsHome, "skill-a"))).resolves.toBe(source);
 
-      const removeCalls = mocks.removeMaintainerOnlySkillSymlinks.mock.calls.length;
       const ensureCalls = mocks.ensurePaperclipSkillSymlink.mock.calls.length;
 
       await ensurePiSkillsInjected(noopLog, skillsHome, entries);
 
-      expect(mocks.removeMaintainerOnlySkillSymlinks.mock.calls.length).toBe(removeCalls);
       expect(mocks.ensurePaperclipSkillSymlink.mock.calls.length).toBe(ensureCalls);
       await expect(fs.readlink(path.join(skillsHome, "skill-a"))).resolves.toBe(source);
     });
@@ -122,7 +107,6 @@ describe("ensurePiSkillsInjected memoization", () => {
         entries,
         ["papercompany/skill-a", "papercompany/skill-b"],
       );
-      expect(mocks.removeMaintainerOnlySkillSymlinks).toHaveBeenCalledTimes(2);
       expect(mocks.ensurePaperclipSkillSymlink).toHaveBeenCalledTimes(3);
     });
   });
@@ -169,17 +153,15 @@ describe("ensurePiSkillsInjected memoization", () => {
       process.env.PAPERCLIP_PI_SKILLS_INJECT_TTL_MS = "0";
       await ensurePiSkillsInjected(noopLog, skillsHome, entries);
       await ensurePiSkillsInjected(noopLog, skillsHome, entries);
-      expect(mocks.removeMaintainerOnlySkillSymlinks).toHaveBeenCalledTimes(2);
+      expect(mocks.ensurePaperclipSkillSymlink).toHaveBeenCalledTimes(2);
 
       // Invalid values fall back to the default TTL → cached.
       for (const invalid of ["not-a-number", "-1", ""]) {
         resetPiSkillsInjectCacheForTests();
-        mocks.removeMaintainerOnlySkillSymlinks.mockClear();
         mocks.ensurePaperclipSkillSymlink.mockClear();
         process.env.PAPERCLIP_PI_SKILLS_INJECT_TTL_MS = invalid;
         await ensurePiSkillsInjected(noopLog, skillsHome, entries);
         await ensurePiSkillsInjected(noopLog, skillsHome, entries);
-        expect(mocks.removeMaintainerOnlySkillSymlinks).toHaveBeenCalledTimes(1);
         expect(mocks.ensurePaperclipSkillSymlink).toHaveBeenCalledTimes(1);
       }
     });

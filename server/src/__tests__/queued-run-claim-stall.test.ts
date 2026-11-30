@@ -20,6 +20,24 @@ describe("queued run claim stall regression", () => {
     })).toBe(false);
   });
 
+  it("does not treat a provider 403 retry's context-only workflowRunId as workflow execution scope", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "4d09d799-099d-4e66-be63-6604a65b8c87",
+      contextGeneration: null,
+      wake: {
+        reason: "provider_403_retry",
+        requestKind: "provider_403_retry",
+        workflowRunId: "4d09d799-099d-4e66-be63-6604a65b8c87",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(false);
+  });
+
   it("keeps an ordinary workflowRunId hint fail-closed when it is not the closeout context shape", () => {
     expect(hasWorkflowExecutionHint({
       workflowStepRunId: null,

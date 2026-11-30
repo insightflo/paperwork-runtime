@@ -138,6 +138,8 @@ export function buildMissionPlanningDescription(input: MissionPlanningDescriptio
     "- For multi-domain research, split independent domains or declare explicit multi-query coverage rather than one vague search task.",
     "- Add toolNames only to the unit that calls the tool and only when its assignee has the grant. Apply the same rule to knowledgeBaseIds and skillRefs.",
     "- Set `graphWorkProductRequired: true` for ACTION units that produce official deliverables; use `graphWorkProductRequired: false` only for pure condition/input-check/QA units, and keep the upstream producer unit true when a downstream unit validates, synthesizes, publishes, or approves that deliverable.",
+    "- For a large multi-deliverable or multi-file ACTION unit, keep one plan unit but add structured `autoSplitEligible: true`, `estimatedFileCount`, and 2-6 `splitCandidates` objects (`key`, `title`, optional `description`, `deliverable`, `estimatedFileCount`) when bounded parallel slices are safe.",
+    "- `splitCandidates` is structured JSON authority, not prose instructions; omit these fields for ordinary small units. Invalid or more than 6 candidates reject the decision rather than truncating scope.",
     "- Every non-root unit must use dependsOn values that exactly match an upstream unit id or sourceRef.id. The steps array is human-readable context, not execution ordering.",
     "- Identify blockers and approval needs early. Do not perform ACTION or QA work from this PLAN issue.",
     "",

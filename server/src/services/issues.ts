@@ -1832,8 +1832,10 @@ export function issueService(db: Db) {
           order === "asc" ? asc(issueComments.id) : desc(issueComments.id),
         );
 
+      const settingsPromise = instanceSettings.getGeneral();
+      void settingsPromise.catch(() => undefined);
       const comments = limit ? await query.limit(limit) : await query;
-      const { censorUsernameInLogs } = await instanceSettings.getGeneral();
+      const { censorUsernameInLogs } = await settingsPromise;
       return comments.map((comment) => redactIssueComment(comment, censorUsernameInLogs));
     },
 
@@ -1865,27 +1867,25 @@ export function issueService(db: Db) {
       };
     },
 
-    getComment: (commentId: string) =>
-      instanceSettings.getGeneral().then(({ censorUsernameInLogs }) =>
-        db
-        .select()
-        .from(issueComments)
-        .where(eq(issueComments.id, commentId))
-        .then((rows) => {
-          const comment = rows[0] ?? null;
-          return comment ? redactIssueComment(comment, censorUsernameInLogs) : null;
-        })),
+    getComment: async (commentId: string) => {
+      const settingsPromise = instanceSettings.getGeneral();
+      const rowsPromise = Promise.resolve(db.select().from(issueComments).where(eq(issueComments.id, commentId)));
+      void settingsPromise.catch(() => undefined);
+      void rowsPromise.catch(() => undefined);
+      const { censorUsernameInLogs } = await settingsPromise;
+      const rows = await rowsPromise;
+      const comment = rows[0] ?? null;
+      return comment ? redactIssueComment(comment, censorUsernameInLogs) : null;
+    },
 
     addComment: async (issueId: string, body: string, actor: { agentId?: string; userId?: string; enqueuePlanQaWakeup?: PlanQaWakeupHandler }) => {
+      const generalPromise = instanceSettings.getGeneral();
+      void generalPromise.catch(() => undefined);
       const issue = await db
         .select({
-          id: issues.id,
-          companyId: issues.companyId,
-          missionId: issues.missionId,
-          originKind: issues.originKind,
-          originId: issues.originId,
-          title: issues.title,
-          identifier: issues.identifier,
+          id: issues.id, companyId: issues.companyId, missionId: issues.missionId,
+          originKind: issues.originKind, originId: issues.originId,
+          title: issues.title, identifier: issues.identifier,
         })
         .from(issues)
         .where(eq(issues.id, issueId))
@@ -1893,9 +1893,8 @@ export function issueService(db: Db) {
 
       if (!issue) throw notFound("Issue not found");
 
-      const currentUserRedactionOptions = {
-        enabled: (await instanceSettings.getGeneral()).censorUsernameInLogs,
-      };
+      const general = await generalPromise;
+      const currentUserRedactionOptions = { enabled: general.censorUsernameInLogs };
       const redactedBody = redactCurrentUserText(body, currentUserRedactionOptions);
       const [comment] = await db
         .insert(issueComments)

@@ -47,6 +47,11 @@ export const workflowTransitionEvents = pgTable(
       .on(table.heartbeatRunId, table.eventType),
     correlationIdx: index("workflow_transition_events_correlation_idx")
       .on(table.companyId, table.correlationId, table.createdAt),
+    eventCreatedIdIdx: index("workflow_transition_events_event_created_id_idx").on(
+      table.eventType,
+      table.createdAt,
+      table.id,
+    ),
     workflowStepGenerationIdx: index("workflow_transition_events_step_generation_idx").on(
       table.workflowStepRunId,
       table.executionGeneration,

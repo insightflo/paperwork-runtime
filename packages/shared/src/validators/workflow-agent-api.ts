@@ -150,8 +150,78 @@ export const missionPlanQaVerdictSubmitSchema = z.object({
   verdict: z.enum(["pass", "request_changes"]),
   diagnostics: z.array(z.record(z.unknown())).optional().default([]),
 });
+
+const missionPlanEstimatedFileCountSchema = z.number().int().min(1);
+const missionPlanSplitCandidateSchema = z.object({
+  key: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  description: z.string().trim().min(1).optional(),
+  deliverable: z.string().trim().min(1).optional(),
+  estimatedFileCount: missionPlanEstimatedFileCountSchema.optional(),
+});
+const missionPlanAutoSplitEligibleSchema = z.union([
+  z.boolean(),
+  z.object({
+    enabled: z.boolean().optional(),
+    eligible: z.boolean().optional(),
+    maxParallelism: z.number().int().min(1).max(3).optional(),
+  }).strict(),
+]);
+
+export type MissionPlanAutoSplitContractDiagnostic = { path: Array<string | number>; message: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Validate optional structured auto-split fields; omitted fields keep legacy plans unchanged. */
+export function validateMissionPlanAutoSplitContract(decision: Record<string, unknown>): MissionPlanAutoSplitContractDiagnostic[] {
+  const diagnostics: MissionPlanAutoSplitContractDiagnostic[] = [];
+  if (!Array.isArray(decision.selectedExecutionUnits)) return diagnostics;
+  for (const [unitIndex, rawUnit] of decision.selectedExecutionUnits.entries()) {
+    if (!isRecord(rawUnit)) continue;
+    const prefix = ["selectedExecutionUnits", unitIndex];
+    const push = (path: Array<string | number>, message: string) => diagnostics.push({ path, message });
+    if (rawUnit.estimatedFileCount !== undefined && !missionPlanEstimatedFileCountSchema.safeParse(rawUnit.estimatedFileCount).success) {
+      push([...prefix, "estimatedFileCount"], "estimatedFileCount must be a positive integer when present");
+    }
+    if (rawUnit.autoSplitEligible !== undefined && !missionPlanAutoSplitEligibleSchema.safeParse(rawUnit.autoSplitEligible).success) {
+      push([...prefix, "autoSplitEligible"], "autoSplitEligible must be a boolean or an object with optional enabled/eligible and maxParallelism 1..3");
+    }
+    if (rawUnit.splitCandidates === undefined) continue;
+    if (!Array.isArray(rawUnit.splitCandidates)) {
+      push([...prefix, "splitCandidates"], "splitCandidates must be an array of 2 to 6 structured objects");
+      continue;
+    }
+    if (rawUnit.splitCandidates.length < 2 || rawUnit.splitCandidates.length > 6) {
+      push([...prefix, "splitCandidates"], "splitCandidates must contain 2 to 6 entries; scope must not be truncated");
+    }
+    const seenKeys = new Set<string>();
+    for (const [candidateIndex, rawCandidate] of rawUnit.splitCandidates.entries()) {
+      const parsed = missionPlanSplitCandidateSchema.safeParse(rawCandidate);
+      const candidatePath = [...prefix, "splitCandidates", candidateIndex];
+      if (!parsed.success) {
+        push(candidatePath, "split candidate requires non-empty string key/title and optional string description/deliverable plus positive integer estimatedFileCount");
+        continue;
+      }
+      const dedupeKey = parsed.data.key.trim().toLowerCase();
+      if (seenKeys.has(dedupeKey)) push([...candidatePath, "key"], "split candidate keys must be unique case-insensitively");
+      seenKeys.add(dedupeKey);
+    }
+  }
+  return diagnostics;
+}
+
 export const missionOwnerPlanDecisionSubmitSchema = z.object({
   decision: z.record(z.unknown()),
+}).superRefine((value, ctx) => {
+  for (const diagnostic of validateMissionPlanAutoSplitContract(value.decision)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["decision", ...diagnostic.path],
+      message: diagnostic.message,
+    });
+  }
 });
 
 export const workflowIssueCompleteSchema = z.object({

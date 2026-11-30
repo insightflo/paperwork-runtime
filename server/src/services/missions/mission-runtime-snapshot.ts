@@ -3,9 +3,18 @@
 // Unified mission runtime snapshot for Ops/Hermes/oversight readback.
 // Comments are display-only; structured runtime records remain the control source.
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { operatorGuidanceSignals } from "./resume-signals.js";
+import {
+  MISSION_RUNTIME_SNAPSHOT_LIMITS,
+  missionRuntimeSnapshotHeartbeatRunColumns,
+  missionRuntimeSnapshotTransitionEventColumns,
+  missionRuntimeSnapshotWorkflowRunColumns,
+  missionRuntimeSnapshotWorkflowStepRunColumns,
+  type MissionRuntimeSnapshotHeartbeatRunRow,
+  type MissionRuntimeSnapshotWorkflowStepRunRow,
+} from "./mission-runtime-snapshot-projection.js";
 import {
   agentWakeupRequests,
   heartbeatRuns,
@@ -73,14 +82,15 @@ export async function loadMissionRuntimeSnapshot(
 
   // DAG: workflow_runs + workflow_step_runs for this mission
   const workflowRunRowsPromise = db
-    .select()
+    .select(missionRuntimeSnapshotWorkflowRunColumns)
     .from(workflowRuns)
     .where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)))
-    .orderBy(desc(workflowRuns.createdAt));
+    .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id))
+    .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.workflowRuns);
 
   // Loop: transition_events for this mission (DAG/step/loop layer)
   const transitionEventRowsPromise = db
-    .select()
+    .select(missionRuntimeSnapshotTransitionEventColumns)
     .from(workflowTransitionEvents)
     .where(
       and(
@@ -88,7 +98,8 @@ export async function loadMissionRuntimeSnapshot(
         eq(workflowTransitionEvents.missionId, missionId),
       ),
     )
-    .orderBy(desc(workflowTransitionEvents.createdAt));
+    .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))
+    .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.transitionEvents);
 
   // Queue: agent_wakeup_requests for this mission (typed mission_id column from p1 Task 1C)
   const wakeupRequestRowsPromise = db
@@ -100,7 +111,8 @@ export async function loadMissionRuntimeSnapshot(
         eq(agentWakeupRequests.missionId, missionId),
       ),
     )
-    .orderBy(desc(agentWakeupRequests.requestedAt));
+    .orderBy(desc(agentWakeupRequests.requestedAt), desc(agentWakeupRequests.id))
+    .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.wakeupRequests);
 
   // Runs: heartbeat_runs linked to this mission's issues
   const missionIssueRowsPromise = db
@@ -118,7 +130,8 @@ export async function loadMissionRuntimeSnapshot(
         eq(missionPlanDecisionSubmissions.missionId, missionId),
       ),
     )
-    .orderBy(desc(missionPlanDecisionSubmissions.createdAt));
+    .orderBy(desc(missionPlanDecisionSubmissions.createdAt), desc(missionPlanDecisionSubmissions.id))
+    .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.planSubmissions);
 
   const planQaVerdictRowsPromise = db
     .select()
@@ -129,7 +142,8 @@ export async function loadMissionRuntimeSnapshot(
         eq(missionPlanQaVerdicts.missionId, missionId),
       ),
     )
-    .orderBy(desc(missionPlanQaVerdicts.createdAt));
+    .orderBy(desc(missionPlanQaVerdicts.createdAt), desc(missionPlanQaVerdicts.id))
+    .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.planQaVerdicts);
 
   const planArtifactRowsPromise = db
     .select()
@@ -141,7 +155,8 @@ export async function loadMissionRuntimeSnapshot(
         eq(missionPlanArtifacts.status, "active"),
       ),
     )
-    .orderBy(desc(missionPlanArtifacts.revision));
+    .orderBy(desc(missionPlanArtifacts.revision), desc(missionPlanArtifacts.id))
+    .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.planArtifacts);
 
   const operatorGuidancePromise = operatorGuidanceSignals(db, companyId, missionId);
 
@@ -167,7 +182,7 @@ export async function loadMissionRuntimeSnapshot(
 
   const stepRunRowsPromise = workflowRunRows.length > 0
     ? db
-      .select()
+      .select(missionRuntimeSnapshotWorkflowStepRunColumns)
       .from(workflowStepRuns)
       .where(
         inArray(
@@ -175,11 +190,13 @@ export async function loadMissionRuntimeSnapshot(
           workflowRunRows.map((row) => row.id),
         ),
       )
-    : Promise.resolve([] as Array<typeof workflowStepRuns.$inferSelect>);
+      .orderBy(asc(workflowStepRuns.workflowRunId), asc(workflowStepRuns.stepId))
+      .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.workflowStepRuns)
+    : Promise.resolve([] as MissionRuntimeSnapshotWorkflowStepRunRow[]);
 
   const heartbeatRunRowsPromise = missionIssueRows.length > 0
     ? db
-      .select()
+      .select(missionRuntimeSnapshotHeartbeatRunColumns)
       .from(heartbeatRuns)
       .where(
         and(
@@ -190,8 +207,9 @@ export async function loadMissionRuntimeSnapshot(
           ),
         ),
       )
-      .orderBy(desc(heartbeatRuns.createdAt))
-    : Promise.resolve([] as Array<typeof heartbeatRuns.$inferSelect>);
+      .orderBy(desc(heartbeatRuns.createdAt), desc(heartbeatRuns.id))
+      .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.heartbeatRuns)
+    : Promise.resolve([] as MissionRuntimeSnapshotHeartbeatRunRow[]);
 
   // Comments: recent issue comments for this mission (display-only)
   const commentRowsPromise = missionIssueRows.length > 0
@@ -207,8 +225,8 @@ export async function loadMissionRuntimeSnapshot(
           ),
         ),
       )
-      .orderBy(desc(issueComments.createdAt))
-      .limit(50)
+      .orderBy(desc(issueComments.createdAt), desc(issueComments.id))
+      .limit(MISSION_RUNTIME_SNAPSHOT_LIMITS.recentComments)
     : Promise.resolve([] as Array<typeof issueComments.$inferSelect>);
 
   const [stepRunRows, heartbeatRunRows, commentRows] = await Promise.all([

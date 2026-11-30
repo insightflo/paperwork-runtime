@@ -9,22 +9,32 @@ function record(value: unknown): Record<string, unknown> {
 }
 /** Derived from scoped durable definition + current structured QA authority; display marker is ignored. */
 export async function loadRevisionBoardWait(db: Db, companyId: string, missionId: string) {
-  const [mission] = await db.select().from(missions).where(and(eq(missions.id, missionId), eq(missions.companyId, companyId)));
-  if (!mission?.sourceMissionId) return null;
-  const [plan] = await db.select().from(missionPlanArtifacts).where(and(eq(missionPlanArtifacts.companyId, companyId),
+  const missionPromise = Promise.resolve(db.select().from(missions)
+    .where(and(eq(missions.id, missionId), eq(missions.companyId, companyId))));
+  const planPromise = Promise.resolve(db.select().from(missionPlanArtifacts).where(and(eq(missionPlanArtifacts.companyId, companyId),
     eq(missionPlanArtifacts.missionId, missionId), eq(missionPlanArtifacts.status, "active")))
-    .orderBy(desc(missionPlanArtifacts.revision)).limit(1);
+    .orderBy(desc(missionPlanArtifacts.revision)).limit(1));
+  void planPromise.catch(() => undefined);
+  const [mission] = await missionPromise;
+  if (!mission?.sourceMissionId) return null;
+  const [plan] = await planPromise;
   const refs = record(plan?.refs), paqo = record(refs.paqoWorkflow), qa = record(refs.planQa);
   const hash = record(refs.ownerPlanDecision).decisionHash;
   if (!plan || typeof paqo.workflowDefinitionId !== "string" || typeof hash !== "string"
     || paqo.decisionHash !== hash || qa.decisionHash !== hash || typeof qa.issueId !== "string") return null;
-  const [definition] = await db.select().from(workflowDefinitions).where(and(eq(workflowDefinitions.id, paqo.workflowDefinitionId),
-    eq(workflowDefinitions.companyId, companyId), eq(workflowDefinitions.missionId, missionId), eq(workflowDefinitions.sourceKind, "paqo")));
+  const definitionPromise = Promise.resolve(db.select().from(workflowDefinitions).where(and(eq(workflowDefinitions.id, paqo.workflowDefinitionId),
+    eq(workflowDefinitions.companyId, companyId), eq(workflowDefinitions.missionId, missionId), eq(workflowDefinitions.sourceKind, "paqo"))));
+  const runPromise = Promise.resolve(db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId),
+    eq(workflowRuns.missionId, missionId), eq(workflowRuns.workflowId, paqo.workflowDefinitionId))).limit(1));
+  const verdictPromise = readPlanQaVerdict({ db, companyId, missionId, missionPlanArtifactId: plan.id,
+    planQaIssueId: qa.issueId, decisionHash: hash });
+  void runPromise.catch(() => undefined);
+  void verdictPromise.catch(() => undefined);
+  const [definition] = await definitionPromise;
   if (!definition?.definitionHash) return null;
-  const [run] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId),
-    eq(workflowRuns.missionId, missionId), eq(workflowRuns.workflowId, definition.id))).limit(1);
-  if (run || (await readPlanQaVerdict({ db, companyId, missionId, missionPlanArtifactId: plan.id,
-    planQaIssueId: qa.issueId, decisionHash: hash }))?.verdict !== "pass") return null;
+  const [run] = await runPromise;
+  if (run) return null;
+  if ((await verdictPromise)?.verdict !== "pass") return null;
   return { workflowDefinitionId: definition.id, sourceMissionId: mission.sourceMissionId,
     sourceWorkflowRunId: mission.sourceWorkflowRunId, planArtifactId: plan.id, decisionHash: hash };
 }
