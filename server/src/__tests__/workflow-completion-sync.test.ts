@@ -16,6 +16,7 @@ import {
   type Db,
 } from "@paperclipai/db";
 import { errorHandler } from "../middleware/index.js";
+import { HttpError } from "../errors.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { createIssueRecord } from "../services/issue-create-records.js";
 import { workflowService } from "../services/workflow/engine.js";
@@ -24,6 +25,30 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+
+const { completionFinalizationFailure } = vi.hoisted(() => ({
+  completionFinalizationFailure: { current: null as Error | null },
+}));
+
+vi.mock("../services/heartbeat.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/heartbeat.js")>();
+  return {
+    ...actual,
+    heartbeatService: (...args: Parameters<typeof actual.heartbeatService>) => {
+      const service = actual.heartbeatService(...args);
+      const finalize = service.finalizeLinkedRunsForIssueStatus;
+      return {
+        ...service,
+        finalizeLinkedRunsForIssueStatus: async (
+          input: Parameters<typeof finalize>[0],
+        ) => {
+          if (completionFinalizationFailure.current) throw completionFinalizationFailure.current;
+          return finalize(input);
+        },
+      };
+    },
+  };
+});
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -63,6 +88,7 @@ describeDb("workflow completion synchronization", () => {
   }, 60_000);
 
   afterEach(async () => {
+    completionFinalizationFailure.current = null;
     vi.restoreAllMocks();
     await clearWorkflowAgentApiTestDb(db);
   });
@@ -237,5 +263,18 @@ describeDb("workflow completion synchronization", () => {
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, seed.workflowRunId));
     expect(step?.status).toBe("completed");
     expect(run?.status).toBe("completed");
+  });
+
+  it("runs completion sync and rethrows the original error when finalization fails", async () => {
+    const seed = await seedAssignedWorkflowIssue();
+    const syncSpy = vi.spyOn(workflowService, "syncRunStatusForIssue");
+    completionFinalizationFailure.current = new HttpError(422, "finalization failure proof");
+
+    const response = await postCompletion(seed);
+
+    expect(response.status, JSON.stringify(response.body)).toBe(422);
+    expect(response.body).toMatchObject({ error: "finalization failure proof" });
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).toHaveBeenCalledWith(db, seed.issue.id, "workflow_agent_api");
   });
 });

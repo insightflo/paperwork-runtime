@@ -38,6 +38,7 @@ import {
   type WorkflowApiDelegation,
 } from "../services/workflow/agent-api.js";
 import { registerWorkflowArtifactWithStorage } from "../services/workflow/registered-artifact-storage.js";
+import { syncWorkflowCompletionAfterFinalization } from "../services/workflow/completion-finalization-sync.js";
 import { workflowService } from "../services/workflow/engine.js";
 import { registerOwnerRecoveryAgentRoutes } from "./owner-recovery-agent-routes.js";
 
@@ -252,15 +253,18 @@ export function workflowAgentApiRoutes(db: Db) {
     const { actor, delegation } = await authorizeWorkflowApi(req, db, issue, { allowMissionOwnerUnblockDelegation: true });
     const data: WorkflowIssueComplete = req.body;
     const updated = await completeWorkflowIssue({ db, issue, actor, data, deferWorkflowSync: true });
-    await heartbeatService(db).finalizeLinkedRunsForIssueStatus({
-      issueId: updated.id,
-      companyId: updated.companyId,
-      status: "done",
-      linkedRunIds: delegation ? [issue.checkoutRunId, issue.executionRunId] : [issue.checkoutRunId, issue.executionRunId, actor.runId],
-    });
     // This is the single authoritative completion sync. It runs only after linked
     // heartbeat finalization so a validation-recheck heartbeat cannot defer convergence.
-    await workflowService.syncRunStatusForIssue(db, updated.id, "workflow_agent_api");
+    await syncWorkflowCompletionAfterFinalization({
+      issueId: updated.id,
+      finalizeLinkedRuns: () => heartbeatService(db).finalizeLinkedRunsForIssueStatus({
+        issueId: updated.id,
+        companyId: updated.companyId,
+        status: "done",
+        linkedRunIds: delegation ? [issue.checkoutRunId, issue.executionRunId] : [issue.checkoutRunId, issue.executionRunId, actor.runId],
+      }),
+      syncWorkflowRun: () => workflowService.syncRunStatusForIssue(db, updated.id, "workflow_agent_api"),
+    });
     if (actor.runId) {
       await heartbeatService(db).reportRunActivity(actor.runId)
         .catch((err) => logger.warn({ err, runId: actor.runId }, "failed to clear detached run warning after workflow API completion"));
