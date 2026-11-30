@@ -65,11 +65,12 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 }, 60_000);
 
-async function seedQueue(finalization = false) {
+async function seedQueue(options: { closeoutDiagnostic?: boolean } = {}) {
+  const closeoutDiagnostic = options.closeoutDiagnostic !== false;
   const companyId = randomUUID();
   const agentId = randomUUID();
   const missionId = randomUUID();
-  await db.insert(companies).values({ id: companyId, name: "P0-19 queue drain", status: "active" });
+  await db.insert(companies).values({ id: companyId, name: "P0-19 queue drain", issuePrefix: randomUUID(), status: "active" });
   await db.insert(agents).values({
     id: agentId,
     companyId,
@@ -98,11 +99,6 @@ async function seedQueue(finalization = false) {
     status: "failed", triggeredBy: "test", startedAt: new Date(Date.now() - 7_300_000),
     completedAt: new Date(Date.now() - 6_900_000),
   });
-  if (finalization) {
-    const { instanceSettings } = await import("@paperclipai/db");
-    await db.insert(instanceSettings).values({ singletonKey: "default", experimental: { enableHeartbeatFinalizationV1: true } })
-      .onConflictDoNothing();
-  }
 
   const makeIssue = async (title: string) => (await db.insert(issues).values({
     companyId,
@@ -126,8 +122,12 @@ async function seedQueue(finalization = false) {
   const parentWakeId = randomUUID();
   await db.insert(agentWakeupRequests).values({
     id: parentWakeId, companyId, agentId, source: "automation", triggerDetail: "system",
-    reason: "mission_oversight_failure", payload: { issueId: issue1.id, missionId, failureEntities: [], hint: "failure", mutation: "mission_supervision_closeout" },
-    status: "failed", runId: parentRunId, requestKind: "mission_oversight_failure", issueId: issue1.id, missionId,
+    reason: "mission_terminal_run_closeout",
+    payload: {
+      issueId: issue1.id, missionId, mutation: "mission_terminal_run_closeout", runStatus: "failed",
+      ...(closeoutDiagnostic ? { workflowRunId } : {}),
+    },
+    status: "failed", runId: parentRunId, requestKind: "mission_terminal_run_closeout", issueId: issue1.id, missionId,
     requestedByActorType: "system", requestedAt: new Date(Date.now() - 7_250_000),
   });
   await db.insert(heartbeatRuns).values({
@@ -144,7 +144,12 @@ async function seedQueue(finalization = false) {
     wakeupRequestId: parentWakeId,
     startedAt: new Date(Date.now() - 7_200_000),
     finishedAt: new Date(Date.now() - 7_000_000),
-    contextSnapshot: { issueId: issue1.id, missionId, workflowRunId, wakeReason: "mission_terminal_run_closeout", source: "mission_supervision_closeout" },
+    contextSnapshot: {
+      issueId: issue1.id, missionId,
+      ...(closeoutDiagnostic ? { workflowRunId } : {}),
+      wakeReason: "mission_terminal_run_closeout",
+      source: "mission_supervision_closeout",
+    },
   });
 
   const wake1Id = randomUUID();
@@ -226,31 +231,69 @@ async function wakeRow(id: string) {
   return (await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, id)))[0] ?? null;
 }
 
-it("real drain claims a bound process-loss retry before promoting older unbound wakes", async () => {
+function invocationRunIds() {
+  return adapter.mock.calls.map(([ctx]) => (ctx as AdapterExecutionContext).runId);
+}
+
+it("automatic untargeted drain orders the bound retry before older unbound wakes", async () => {
   const world = await seedQueue();
-  await heartbeatService(db).resumeQueuedRuns(world.agentId);
+  let releaseW1!: () => void;
+  const w1Gate = new Promise<typeof completed>((resolve) => {
+    releaseW1 = () => resolve(completed);
+  });
+  adapter.mockImplementation((ctx: AdapterExecutionContext) =>
+    ctx.runId === world.retryRunId ? w1Gate : Promise.resolve(completed));
+
+  await heartbeatService(db).resumeQueuedRuns();
+  await vi.waitFor(() => {
+    expect(invocationRunIds().filter((id) => id === world.retryRunId)).toHaveLength(1);
+  }, { timeout: 10_000, interval: 50 });
+  const runningW1 = await runRow(world.retryRunId);
+  if (!runningW1 || runningW1.status !== "running") throw new Error("W1 did not reach running before the adapter hold");
+
+  await heartbeatService(db).resumeQueuedRuns();
+  const heldW2 = await wakeRow(world.wake2Id);
+  const heldW3 = await wakeRow(world.wake3Id);
+  if (!heldW2 || !heldW3) throw new Error("competing drain lost an unbound wake row");
+  expect(heldW2.runId).toBeNull();
+  expect(heldW3.runId).toBeNull();
+
+  releaseW1();
   await vi.waitFor(async () => {
-    expect((await runRow(world.retryRunId))?.status).not.toBe("queued");
+    const wake2 = await wakeRow(world.wake2Id);
+    if (!wake2) throw new Error("W2 wake row missing");
+    if (!wake2.runId) throw new Error("W2 is still unbound");
+    const bindings = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.wakeupRequestId, world.wake2Id));
+    if (bindings.length !== 1) throw new Error(`W2 binding count is ${bindings.length}`);
+    if (!bindings[0]!.startedAt) throw new Error("W2 is bound but not started");
+    if (invocationRunIds().filter((id) => id === wake2.runId).length !== 1) {
+      throw new Error("W2 adapter invocation count is not one");
+    }
   }, { timeout: 10_000, interval: 50 });
   await waitForHeartbeatExecutionsToDrain(db, 20_000);
 
-  const retry = await runRow(world.retryRunId);
   const retryBindings = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.wakeupRequestId, world.wake1Id));
   const retryDescendants = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.retryOfRunId, world.parentRunId));
-  const invocations = adapter.mock.calls.map(([ctx]) => (ctx as AdapterExecutionContext).runId);
   expect(retryBindings.map((row) => row.id)).toEqual([world.retryRunId]);
   expect(retryDescendants.map((row) => row.id)).toEqual([world.retryRunId]);
   expect(retryBindings.filter((row) => row.startedAt !== null)).toHaveLength(1);
-  expect(invocations.filter((id) => id === world.retryRunId)).toHaveLength(1);
-  expect(retry?.startedAt).not.toBeNull();
-  expect(retry?.status).not.toBe("queued");
+  expect(invocationRunIds().filter((id) => id === world.retryRunId)).toHaveLength(1);
 
   const wake2 = await wakeRow(world.wake2Id);
-  expect(wake2?.runId).not.toBeNull();
-  if (wake2?.runId) {
-    const promotedBindings = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.wakeupRequestId, world.wake2Id));
-    expect(promotedBindings.map((row) => row.id)).toEqual([wake2.runId]);
-    const promoted = await runRow(wake2.runId);
-    expect(promoted?.id).not.toBe(world.retryRunId);
-  }
+  if (!wake2) throw new Error("W2 wake row missing after drain");
+  if (!wake2.runId) throw new Error("W2 missing after drain");
+  const promotedBindings = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.wakeupRequestId, world.wake2Id));
+  expect(promotedBindings.map((row) => row.id)).toEqual([wake2.runId]);
+  expect(promotedBindings.map((row) => row.startedAt !== null)).toEqual([true]);
+  expect(invocationRunIds().filter((id) => id === wake2.runId)).toHaveLength(1);
+}, 20_000);
+
+it("keeps an issue-derived workflowRunId fail-closed without closeout diagnostic lineage", async () => {
+  const world = await seedQueue({ closeoutDiagnostic: false });
+  await heartbeatService(db).resumeQueuedRuns();
+  const retry = await runRow(world.retryRunId);
+  expect(retry?.status).toBe("queued");
+  expect(invocationRunIds()).not.toContain(world.retryRunId);
+  const wake2 = await wakeRow(world.wake2Id);
+  expect(wake2?.runId).toBeNull();
 }, 20_000);

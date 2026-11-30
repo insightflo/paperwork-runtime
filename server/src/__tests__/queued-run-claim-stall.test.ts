@@ -38,8 +38,47 @@ describe("queued run claim stall regression", () => {
     })).toBe(false);
   });
 
-  it.each(["process_lost_retry", "adapter_failed_retry", "adapter_fallback"])(
-    "does not treat a %s context-only workflowRunId inherited from closeout as workflow execution scope",
+  it("does not treat a verified process_lost_retry context-only workflowRunId inherited from closeout as workflow execution scope", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      inheritedCloseoutRetryVerified: true,
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(false);
+  });
+
+  it("keeps an unverified process_lost_retry closeout workflowRunId fail-closed", () => {
+    expect(hasWorkflowExecutionHint({
+      workflowStepRunId: null,
+      workflowExecutionGeneration: null,
+      contextStepRunId: null,
+      contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+      contextGeneration: null,
+      contextSource: "mission_supervision_closeout",
+      wake: {
+        reason: "process_lost_retry",
+        requestKind: "process_lost_retry",
+        workflowRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
+        workflowStepRunId: null,
+        workflowExecutionGeneration: null,
+      },
+      wakeRef: null,
+    })).toBe(true);
+  });
+
+  it.each(["adapter_failed_retry", "adapter_fallback"])(
+    "keeps a %s closeout workflowRunId fail-closed",
     (reason) => {
       expect(hasWorkflowExecutionHint({
         workflowStepRunId: null,
@@ -48,6 +87,7 @@ describe("queued run claim stall regression", () => {
         contextRunId: "bd4a7cc0-6a90-476c-ba24-75ae6f506d6a",
         contextGeneration: null,
         contextSource: "mission_supervision_closeout",
+        inheritedCloseoutRetryVerified: true,
         wake: {
           reason,
           requestKind: reason,
@@ -56,7 +96,7 @@ describe("queued run claim stall regression", () => {
           workflowExecutionGeneration: null,
         },
         wakeRef: null,
-      })).toBe(false);
+      })).toBe(true);
     },
   );
 

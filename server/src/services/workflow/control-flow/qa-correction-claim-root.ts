@@ -24,7 +24,7 @@ import { createQaCorrectionHistorySession } from "./qa-correction-history-sessio
 import { observeQaCorrectionFollowup, readCurrentQaCorrectionFollowup,
   readQaCorrectionFollowupDb } from "./qa-correction-followup.js";
 import type { DeliveryHistory, DeliveryTx, DeliveryWake } from "./qa-correction-delivery-receipt.js";
-import { hasWorkflowExecutionHint } from "./qa-workflow-hint.js";
+import { hasWorkflowExecutionHint, verifyInheritedCloseoutRetryWorkflowRunId } from "./qa-workflow-hint.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Connection = Pick<Db, "select">;
@@ -196,8 +196,14 @@ async function discoverExecutionScope(db: Db, run: Run,
       eq(issues.originKind, "workflow_execution"))) : [];
 
 
+  const inheritedCloseoutRetryVerified = context.source === "mission_supervision_closeout"
+    && wake?.reason === "process_lost_retry" && wake.requestKind === wake.reason
+    && contextRunId !== null && wake.workflowRunId === contextRunId
+    ? await verifyInheritedCloseoutRetryWorkflowRunId(db, { companyId: expected.companyId, agentId: expected.agentId,
+      issueId: expected.issueId, retryOfRunId: expected.retryOfRunId, workflowRunId: contextRunId })
+    : false;
   const hasWorkflowHint = hasWorkflowExecutionHint({ workflowStepRunId: expected.workflowStepRunId, workflowExecutionGeneration: expected.workflowExecutionGeneration,
-    contextStepRunId, contextRunId, contextGeneration, contextSource: context.source, wake, wakeRef });
+    contextStepRunId, contextRunId, contextGeneration, contextSource: context.source, inheritedCloseoutRetryVerified, wake, wakeRef });
   if (!proof) {
     if (wake?.status === "pending" && wake.runId !== expected.heartbeatRunId)
       throw new QaRemediationAdmissionHold("execution_wake_identity_unproven", []);
