@@ -234,11 +234,14 @@ async function evaluateMissionHumanCardLifetime(db: Db, card: PendingMissionHuma
 }
 
 function retireEligibilitySql(now: Date) {
+  // drizzle 는 postgres.js 의 timestamptz serializer 를 identity 로 바꾸므로 raw sql 에
+  // Date 를 직접 바인드하면 bind 직렬화가 깨진다 — ISO 문자열로 넘겨 비교 문맥이 타입을 추론하게 한다.
+  const nowIso = now.toISOString();
   const missionId = sql`${operatorDecisions.sourceContext}->>'missionId'`;
   const terminalMission = sql`exists (select 1 from missions terminal_mission where terminal_mission.company_id = ${operatorDecisions.companyId} and (terminal_mission.id)::text = ${missionId} and terminal_mission.status in ('completed', 'cancelled'))`;
-  const explicitExpiry = sql`(${operatorDecisions.sourceContext}->>'expiresAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' and (${operatorDecisions.sourceContext}->>'expiresAt')::timestamptz <= ${now}`;
+  const explicitExpiry = sql`(${operatorDecisions.sourceContext}->>'expiresAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' and (${operatorDecisions.sourceContext}->>'expiresAt')::timestamptz <= ${nowIso}`;
   const ttlSeconds = sql`case when (${operatorDecisions.sourceContext}->>'ttlMs') ~ '^[0-9]+(\.[0-9]+)?$' then (${operatorDecisions.sourceContext}->>'ttlMs')::numeric / 1000.0 when ${operatorDecisions.sourceContext}->>'decisionKind' = 'choice' then 7200 else 86400 end`;
-  const ttlExpired = sql`((${explicitExpiry}) or (${operatorDecisions.createdAt} + make_interval(secs => (${ttlSeconds})::float8)) <= ${now})`;
+  const ttlExpired = sql`((${explicitExpiry}) or (${operatorDecisions.createdAt} + make_interval(secs => (${ttlSeconds})::float8)) <= ${nowIso})`;
   const anchorDoneOrMissing = sql`${operatorDecisions.issueId} is null or not exists (select 1 from issues anchor where anchor.company_id = ${operatorDecisions.companyId} and anchor.id = ${operatorDecisions.issueId}) or exists (select 1 from issues anchor where anchor.company_id = ${operatorDecisions.companyId} and anchor.id = ${operatorDecisions.issueId} and anchor.status = 'done')`;
   const sameKind = sql`nullif(${operatorDecisions.sourceContext}->>'decisionKind', '') is not null and exists (select 1 from operator_decisions newer where newer.company_id = ${operatorDecisions.companyId} and newer.id <> ${operatorDecisions.id} and newer.status in ('pending', 'resolved') and newer.source_type = ${MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE} and newer.source_context->>'missionId' = ${missionId} and newer.source_context->>'decisionKind' = ${operatorDecisions.sourceContext}->>'decisionKind')`;
   return sql`(${terminalMission} or ((${ttlExpired}) and (${anchorDoneOrMissing})) or (${sameKind}))`;
