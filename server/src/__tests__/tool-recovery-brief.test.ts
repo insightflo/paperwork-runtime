@@ -24,7 +24,7 @@ describe("tool recovery brief creation (real transaction)", () => {
   beforeAll(async () => { temp = await startEmbeddedPostgresTestDatabase("tool-brief-"); db = createDb(temp.connectionString); other = createDb(temp.connectionString); }, 60_000);
   afterAll(async () => { await other?.$client.end(); await db?.$client.end(); await temp?.cleanup(); roots.forEach(root => rmSync(root, { recursive: true, force: true })); });
   async function seed(language = "en") {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     await db.update(companies).set({ defaultLanguage: language }).where(eq(companies.id, s.companyId));
     const [card] = await db.select().from(issues).where(eq(issues.id, s.recoveryIssueId));
     const [mission] = await db.select().from(missions).where(eq(missions.id, card.missionId!));
