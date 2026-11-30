@@ -181,9 +181,9 @@ export function classifyToolStepFailure(
     };
   }
 
-  const dispatchError = asTrimmedString(toolInvocation.dispatchError) ?? asTrimmedString(stepRun.lastDispatchErrorSummary);
-  const permanentDispatchFault = dispatchError
-    ? /(executor is not configured|tools are unavailable|unsupported adapter|no command configured|is not installed|tool registry plugin|artifact_contract_required|workproduct_selector_[a-z0-9_]+|claim orphaned)/i.test(dispatchError) : false;
+  const toolResult = isRecord(metadata.toolResult) ? metadata.toolResult : null;
+  const dispatchError = asTrimmedString(toolInvocation.dispatchError) ?? (!toolResult ? asTrimmedString(stepRun.lastDispatchErrorSummary) : undefined);
+  const permanentDispatchFault = dispatchError ? /(executor is not configured|tools are unavailable|unsupported adapter|no command configured|is not installed|tool registry plugin|artifact_contract_required|workproduct_selector_[a-z0-9_]+|claim orphaned)/i.test(dispatchError) : false;
   if (dispatchError && permanentDispatchFault) {
     return {
       className: "dispatch_failure", retryPolicy: "inspect_tool_logs_before_retry", evidence,
