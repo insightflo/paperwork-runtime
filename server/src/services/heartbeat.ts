@@ -495,7 +495,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
   );
   const activeRunExecutions = new Set<string>();
   const terminalContinuationInflight = new Set<string>();
-  let terminalContinuationScanCursor: { createdAt: string; id: string } | null = null;
+  let terminalContinuationScanCursor: import("./heartbeat-terminal-continuation-scan.js").TerminalContinuationCursor | null = null;
   const budgetHooks = {
     cancelWorkForScope: cancelBudgetScopeWork,
   };

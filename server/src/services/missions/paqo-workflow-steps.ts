@@ -136,6 +136,10 @@ export function buildPaqoWorkflowSteps(
       ...(stepContractWithChecks ? { contract: stepContractWithChecks } : {}),
       ...(isStructural ? { type: "tool", qaType: "structural", assigneeAgentId } : { type: group }),
       ...(!isStructural && group === "qa" && typeof unit.qaType === "string" ? { qaType: unit.qaType } : {}),
+      ...(unit.splitCandidates !== undefined ? { splitCandidates: unit.splitCandidates } : {}),
+      ...(unit.deliverables !== undefined ? { deliverables: unit.deliverables } : {}),
+      ...(unit.estimatedFileCount !== undefined ? { estimatedFileCount: unit.estimatedFileCount } : {}),
+      ...(unit.autoSplitEligible !== undefined ? { autoSplitEligible: unit.autoSplitEligible } : {}),
       // [생성 설명 계약] 표시용 미션 제목은 실행 지시와 분리된 typed 입력으로만 주입한다(문자열 필터링 아님).
       ...buildPaqoStepDescription(mission.title, [
         `Mission-level PAQO ${groupLabel} issue materialized from an authorized PLAN decision.`,

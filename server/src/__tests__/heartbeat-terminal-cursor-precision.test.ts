@@ -76,7 +76,7 @@ it("preserves microseconds and UUID ties, reaches empty reset, and revisits pend
       await db.update(workflowTransitionEvents).set({ createdAt: sql`${timestamp}::timestamptz` })
         .where(eq(workflowTransitionEvents.id, seed.id));
     }
-    const orderedIds = [seeded[0]!.id, seeded[2]!.id, seeded[1]!.id];
+    const orderedIds = [seeded[1]!.id, seeded[2]!.id, seeded[0]!.id];
     const timestamps = await db.select({ id: workflowTransitionEvents.id,
       microseconds: sql<string>`to_char(${workflowTransitionEvents.createdAt}, 'US')` })
       .from(workflowTransitionEvents).where(inArray(workflowTransitionEvents.id, seeded.map(seed => seed.id)));

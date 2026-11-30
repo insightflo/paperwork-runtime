@@ -111,11 +111,11 @@ function buildWorkflowToolContractBrief(context: unknown) {
     asString(contract.stepName) ? `Step: ${asString(contract.stepName)}` : asString(contract.stepId) ? `Step: ${asString(contract.stepId)}` : null,
     toolNames.length > 0 ? `Allowed workflow tools: ${toolNames.join(", ")}` : null,
     ...toolLines,
-    toolNames.includes("step-closeout") ? "Atomic closeout: use the step-closeout tool once with {issueId, status, comment, artifactPaths} instead of separate curl calls for artifacts, comments, and issue completion." : null,
+    toolNames.includes("step-closeout") ? "Atomic closeout: call the step-closeout tool once with {issueId, status, comment, artifactPaths}; do not use separate artifact/comment/completion curl calls." : null,
     `Workflow step args: ${workflowStepArgsJson}`,
     `Effective HTTP parameters: ${effectiveParametersJson}`,
-    "Use the Effective HTTP parameters above as the HTTP `parameters` JSON unless the assigned issue explicitly overrides them.",
-    `Agent HTTP invocation: POST $PAPERCLIP_API_BASE_URL/plugins/tools/execute with Authorization: Bearer $PAPERCLIP_API_KEY and JSON {"tool":"${primaryToolName}","parameters":${effectiveParametersJson},"runContext":{"agentId":"$PAPERCLIP_AGENT_ID","runId":"$PAPERCLIP_RUN_ID","companyId":"$PAPERCLIP_COMPANY_ID"}}.`,
+    "Use these as HTTP `parameters` unless the assigned issue explicitly overrides them.",
+    `Agent HTTP invocation: POST $PAPERCLIP_API_BASE_URL/plugins/tools/execute; Authorization: Bearer $PAPERCLIP_API_KEY; JSON {"tool":"${primaryToolName}","parameters":${effectiveParametersJson},"runContext":{"agentId":"$PAPERCLIP_AGENT_ID","runId":"$PAPERCLIP_RUN_ID","companyId":"$PAPERCLIP_COMPANY_ID"}}.`,
   ], "\n");
 }
 

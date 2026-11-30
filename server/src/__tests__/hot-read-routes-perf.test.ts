@@ -1,72 +1,12 @@
-import express from "express";
 import request from "supertest";
-import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import { describe, expect, it } from "vitest";
 import { dashboardService } from "../services/dashboard.js";
+import { issueService } from "../services/issues.js";
 import { loadMissionRuntimeSnapshot } from "../services/missions/mission-runtime-snapshot.js";
+import { resumableRunSignals } from "../services/missions/resume-signals.js";
+import { loadRevisionBoardWait } from "../services/missions/revision-board-wait.js";
 import { sidebarBadgeService } from "../services/sidebar-badges.js";
-import { sidebarBadgeRoutes } from "../routes/sidebar-badges.js";
-
-type DeferredQuery = {
-  chain: Record<string, unknown>;
-  resolve: (rows: unknown[]) => void;
-};
-
-function createDeferredQuery(): DeferredQuery {
-  let resolvePromise!: (rows: unknown[]) => void;
-  const promise = new Promise<unknown[]>((resolve) => {
-    resolvePromise = resolve;
-  });
-  const chain: Record<string, unknown> = {
-    from: () => chain,
-    innerJoin: () => chain,
-    where: () => chain,
-    orderBy: () => chain,
-    groupBy: () => chain,
-    limit: () => chain,
-    then: promise.then.bind(promise),
-    catch: promise.catch.bind(promise),
-    finally: promise.finally.bind(promise),
-  };
-  return { chain, resolve: resolvePromise };
-}
-
-function createFakeDb() {
-  const queries: DeferredQuery[] = [];
-  const makeQuery = () => {
-    const query = createDeferredQuery();
-    queries.push(query);
-    return query.chain;
-  };
-  const select = vi.fn(makeQuery);
-  const selectDistinctOn = vi.fn(makeQuery);
-  return {
-    db: { select, selectDistinctOn } as unknown as Db,
-    queries,
-    select,
-    selectDistinctOn,
-  };
-}
-
-function resolveAll(queries: DeferredQuery[], rows: unknown[] = []) {
-  for (const query of queries.splice(0)) query.resolve(rows);
-}
-
-
-function createSidebarApp(db: Db) {
-  const app = express();
-  app.use(express.json());
-  app.use((req, _res, next) => {
-    req.actor = {
-      type: "board",
-      source: "local_implicit",
-      userId: "local-operator",
-    } as typeof req.actor;
-    next();
-  });
-  app.use("/api", sidebarBadgeRoutes(db));
-  return app;
-}
+import { createFakeDb, createSidebarApp, resolveAll } from "./hot-read-routes-perf-helpers.js";
 
 describe("hot read route query concurrency", () => {
   it("starts sidebar approval and latest-run reads together without changing badge counts", async () => {
@@ -164,4 +104,68 @@ describe("hot read route query concurrency", () => {
       legacyFallbackDiagnostics: [],
     });
   });
+
+  it("batches resumable-run frozen definitions and registry reads after the failed-run scan", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = resumableRunSignals(db, "company-1", "mission-1");
+
+    expect(select).toHaveBeenCalledTimes(1);
+    queries[0]?.resolve([{ id: "run-1" }, { id: "run-2" }]);
+    for (let attempt = 0; attempt < 50 && select.mock.calls.length < 3; attempt += 1) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    expect(select).toHaveBeenCalledTimes(3);
+    queries[1]?.resolve([]);
+    queries[2]?.resolve([]);
+    await expect(pending).resolves.toEqual([]);
+  });
+
+  it("starts revision board mission and active-plan reads together", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = loadRevisionBoardWait(db, "company-1", "mission-1");
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.resolve([]);
+    queries[1]?.resolve([]);
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it("starts comment-list and redaction-setting reads together", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = issueService(db).listComments("issue-1", {});
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.resolve([{ id: "comment-1", issueId: "issue-1", body: "hello" }]);
+    queries[1]?.resolve([{ general: { censorUsernameInLogs: false } }]);
+    await expect(pending).resolves.toEqual([
+      expect.objectContaining({ id: "comment-1", issueId: "issue-1", body: "hello" }),
+    ]);
+  });
+
+  it("starts single-comment and redaction-setting reads together", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = issueService(db).getComment("comment-1");
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.resolve([{ general: { censorUsernameInLogs: false } }]);
+    queries[1]?.resolve([{ id: "comment-1", issueId: "issue-1", body: "hello" }]);
+    await expect(pending).resolves.toMatchObject({ id: "comment-1", issueId: "issue-1", body: "hello" });
+  });
+
+  it("keeps missing-issue not-found ahead of redaction-setting failures when adding comments", async () => {
+    const { db, queries, select } = createFakeDb();
+
+    const pending = issueService(db).addComment("missing-issue", "hello", {});
+
+    expect(select).toHaveBeenCalledTimes(2);
+    queries[0]?.reject(new Error("settings unavailable"));
+    queries[1]?.resolve([]);
+    await expect(pending).rejects.toMatchObject({ status: 404, message: "Issue not found" });
+  });
+
 });

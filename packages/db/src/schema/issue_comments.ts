@@ -29,5 +29,10 @@ export const issueComments = pgTable(
       table.issueId,
       table.createdAt,
     ),
+    issueCreatedIdIdx: index("issue_comments_issue_created_id_idx").on(
+      table.issueId,
+      table.createdAt,
+      table.id,
+    ),
   }),
 );

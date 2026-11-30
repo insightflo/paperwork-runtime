@@ -23,15 +23,15 @@ export function buildWorkProductRegistrationContractLines(input: {
 } = {}): string[] {
   return [
     "WorkProduct registration contract:",
-    "- Creating the deliverable file and registering the workProduct are separate steps. A file that only exists on disk, in a comment, or in run output is not registered.",
-    "- Register the deliverable with the Workflow API: `POST /api/issues/{issueId}/workflow/artifacts` after creating or reusing the file and before completing the issue. This is the only registration authority.",
-    "- Register with a single direct curl call using a literal inline JSON payload and an explicit content type, e.g. `curl -sS -H \"Content-Type: application/json\" --data-raw '{\"path\":\"/abs/path/to/topic-decision.json\",\"type\":\"document\"}' \"$PAPERCLIP_API_URL/api/issues/{issueId}/workflow/artifacts\" -H \"Authorization: Bearer $PAPERCLIP_API_KEY\" -H \"X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID\"`. The server sets a local-file title to the path basename; omit the `title` field.",
-    "- For local files, `type` must be exactly `artifact` or `document`; `image` and `file` are invalid. Use `artifact` for image/binary assets (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.bmp`, `.avif`, `.heic`) and `document` for text/data documents.",
-    "- If registration returns 400 or 422, do not repeat the same payload or cycle `image`/`document`. Correct the `type` once using this rule; if it still fails, stop and report the exact error instead of retrying.",
-    "- Do NOT build the JSON payload with Python (urllib/json.dumps), Node, a shell heredoc (`<<'EOF'`), or a temp file. Those payload builders trigger an interactive command approval that auto-denies after ~60s in unattended hermes_local runs; a direct `curl` call with a literal `--data-raw` payload and explicit content type is the approved structured registration path (curl >= 7.55; compatible with the production 7.76.1 runtime) and runs without that approval.",
+    "- Creating the deliverable file and registering the workProduct are separate steps. Unregistered: disk/comments/run output.",
+    "- `POST /api/issues/{issueId}/workflow/artifacts` after create/reuse, pre-completion. This is the only registration authority.",
+    "- Curl once: `curl -sS -H \"Content-Type: application/json\" --data-raw '{\"path\":\"/abs/file.md\",\"type\":\"document\"}' \"$PAPERCLIP_API_URL/api/issues/{issueId}/workflow/artifacts\" -H \"Authorization: Bearer $PAPERCLIP_API_KEY\" -H \"X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID\"`. Title=server basename; omit the `title` field.",
+    "- Local file `type` must be exactly `artifact` or `document`; `image` and `file` are invalid. Use `artifact` for image/binary assets (`.png`, .jpg, .jpeg, .gif, .webp, .svg, .bmp, .avif, .heic) and `document` for text/data. Public URLs use `type: \"preview_url\"` and `url`.",
+    "- 400/422: do not repeat the same payload or cycle `image`/`document`; fix `type` once; if it still fails, stop and report the exact error instead of retrying.",
+    "- Do NOT build the JSON payload with Python (urllib/json.dumps), Node, a shell heredoc (`<<'EOF'`), or a temp file: approval auto-denies after ~60s. Use direct curl: literal `--data-raw` + content type.",
     input.artifactPath
       ? `- The deliverable file already exists at \`${input.artifactPath}\`; do not regenerate it. Reuse that file and register that exact path via the Workflow API.`
-      : "- If the deliverable file does not exist yet, create it in the assigned output directory. If it already exists, do not regenerate it; register the existing file via the Workflow API.",
+      : "- If the deliverable file does not exist yet, create it in the assigned output directory. If it already exists, do not regenerate it; register it via the Workflow API.",
     "- Do not use the generic workProduct route, comment text, stdout, or an `[ARTIFACT]` marker to register. Comments, stdout, and artifact markers are no longer registration authority; only the Workflow API registers a work product.",
   ];
 }
