@@ -37,6 +37,22 @@ describe("evaluateHeartbeatFailureAutoRetryPolicy", () => {
     })).toEqual({ action: "block", reason: "no_progress_loop" });
   });
 
+  it("blocks continuation dispatch when the same session would rotate", () => {
+    expect(evaluateHeartbeatFailureAutoRetryPolicy({
+      errorCode: "turn_budget_continuation_would_rotate",
+      sessionIdAfter: "/tmp/pi-session.jsonl",
+      contextSnapshot: {},
+    })).toEqual({ action: "block", reason: "turn_budget_continuation_would_rotate" });
+  });
+
+  it("blocks continuation dispatch when the original checkpoint is missing or changed", () => {
+    expect(evaluateHeartbeatFailureAutoRetryPolicy({
+      errorCode: "turn_budget_continuation_checkpoint_invalid",
+      sessionIdAfter: "/tmp/pi-session.jsonl",
+      contextSnapshot: {},
+    })).toEqual({ action: "block", reason: "turn_budget_continuation_checkpoint_invalid" });
+  });
+
   it("does not intercept ordinary adapter failure retry policy", () => {
     expect(evaluateHeartbeatFailureAutoRetryPolicy({
       errorCode: "adapter_failed",

@@ -1,7 +1,16 @@
+import { eq } from "drizzle-orm";
 import { agents, heartbeatRuns } from "@paperclipai/db";
 import { parseObject } from "../adapters/utils.js";
-import { evaluateHeartbeatFailureAutoRetryPolicy } from "./heartbeat-retry-context.js";
+import {
+  evaluateHeartbeatFailureAutoRetryPolicy,
+  evaluateTurnBudgetContinuationRotation,
+  retryContext,
+  TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
+  TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE,
+  TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
+} from "./heartbeat-retry-context.js";
 import { enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
+import { deriveTaskKey, readNonEmptyString } from "./heartbeat-run-context.js";
 
 type RunRow = typeof heartbeatRuns.$inferSelect;
 type AgentRow = typeof agents.$inferSelect;
@@ -19,6 +28,30 @@ export interface TurnBudgetFailureRetryHandling {
   suppressFallback: boolean;
 }
 
+async function recordContinuationAdmission(input: {
+  deps: HeartbeatRetryEnqueueDeps;
+  run: RunRow;
+  outcome: "blocked" | "admitted";
+  cause: string;
+  checkpoint: string | null;
+  rotationReason?: string | null;
+}) {
+  const contextSnapshot = parseObject(input.run.contextSnapshot);
+  const admission = {
+    version: 1,
+    outcome: input.outcome,
+    cause: input.cause,
+    checkpoint: input.checkpoint,
+    rotationReason: input.rotationReason ?? null,
+    evaluatedAt: new Date().toISOString(),
+  };
+  await input.deps.db.update(heartbeatRuns).set({
+    contextSnapshot: { ...contextSnapshot, [TURN_BUDGET_CONTINUATION_ADMISSION_KEY]: admission },
+    updatedAt: new Date(),
+  }).where(eq(heartbeatRuns.id, input.run.id));
+  return admission;
+}
+
 export async function handleTurnBudgetFailureRetry(input: {
   deps: HeartbeatRetryEnqueueDeps;
   run: RunRow;
@@ -29,10 +62,11 @@ export async function handleTurnBudgetFailureRetry(input: {
   overload: boolean;
   appendRunEvent: (event: RetryEvent) => Promise<unknown>;
 }): Promise<TurnBudgetFailureRetryHandling> {
+  const contextSnapshot = parseObject(input.run.contextSnapshot);
   const policy = evaluateHeartbeatFailureAutoRetryPolicy({
     errorCode: input.errorCode,
     sessionIdAfter: input.run.sessionIdAfter,
-    contextSnapshot: parseObject(input.run.contextSnapshot),
+    contextSnapshot,
   });
   const suppressFallback = policy.action !== "not_applicable";
   if (input.overload || policy.action === "not_applicable") {
@@ -40,10 +74,65 @@ export async function handleTurnBudgetFailureRetry(input: {
   }
 
   if (policy.action === "continue_once") {
+    const issueId = input.run.issueId ?? readNonEmptyString(contextSnapshot.issueId);
+    const { missionId } = await retryContext(input.deps.db, input.run.companyId, issueId, contextSnapshot);
+    const taskKey = deriveTaskKey(contextSnapshot, null);
+    const sessionBefore = await input.deps.resolveSessionBeforeForWakeup(input.agent, taskKey, { missionId });
+    const originalCheckpoint = readNonEmptyString(input.run.sessionIdAfter);
+    const checkpoint = readNonEmptyString(sessionBefore);
+    let blockedCause: string | null = null;
+    let rotationReason: string | null = null;
+    if (!checkpoint || !originalCheckpoint || checkpoint !== originalCheckpoint) {
+      blockedCause = TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE;
+    } else {
+      const rotation = await evaluateTurnBudgetContinuationRotation(input.deps.db, {
+        agent: input.agent,
+        issueId,
+        missionId,
+        sessionId: checkpoint,
+      });
+      if (rotation.rotate) {
+        blockedCause = TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE;
+        rotationReason = rotation.reason;
+      }
+    }
+
+    if (blockedCause) {
+      const admission = await recordContinuationAdmission({
+        deps: input.deps,
+        run: input.run,
+        outcome: "blocked",
+        cause: blockedCause,
+        checkpoint,
+        rotationReason,
+      });
+      await input.appendRunEvent({
+        eventType: "lifecycle",
+        stream: "system",
+        level: "warn",
+        message: "Run failed - turn budget continuation admission blocked",
+        payload: {
+          exitCode: input.exitCode,
+          errorMessage: input.errorMessage,
+          errorCode: input.errorCode,
+          reason: blockedCause,
+          admission,
+        },
+      });
+      return { continuationQueued: false, suppressFallback };
+    }
+
     const retryRun = await enqueueProcessLossRetry(input.deps, input.run, input.agent, new Date(), {
       kind: "turn_budget_continuation",
     }).catch(() => null);
     if (retryRun) {
+      await recordContinuationAdmission({
+        deps: input.deps,
+        run: input.run,
+        outcome: "admitted",
+        cause: "turn_budget_resume",
+        checkpoint,
+      });
       await input.appendRunEvent({
         eventType: "lifecycle",
         stream: "system",
