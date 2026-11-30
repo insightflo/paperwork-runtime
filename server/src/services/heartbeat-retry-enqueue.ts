@@ -27,7 +27,8 @@ import {
 } from "./heartbeat-retry-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
 import {
-  lockParentContinuationDisposition,
+  lockContinuationAdmissionScope,
+  readTurnBudgetContinuationDisposition,
   writeAdmittedContinuationDisposition,
 } from "./heartbeat-turn-budget-replay.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
@@ -102,6 +103,7 @@ export async function enqueueProcessLossRetry(
   if (kind === "turn_budget_continuation" && !readNonEmptyString(sessionBefore)) {
     throw new Error("turn_budget_continuation_missing_session_checkpoint");
   }
+  const retryIdentity = await retryWorkflowIdentity(deps.db, run);
   const retryContextSnapshot = {
     ...contextSnapshot,
     ...(issueId ? { issueId } : {}),
@@ -121,16 +123,16 @@ export async function enqueueProcessLossRetry(
   };
 
   const txOutcome = await withTxTimeout(deps.db, async (tx) => {
-    let parentContinuationLock: Awaited<ReturnType<typeof lockParentContinuationDisposition>> | null = null;
+    const continuationState: {
+      parentLock: { locked: HeartbeatRunRow | null; lockedContext: Record<string, unknown> } | null;
+      replay: { outcome: "blocked" } | { outcome: "admitted"; childRunId: string } | null;
+    } = { parentLock: null, replay: null };
     if (kind === "turn_budget_continuation") {
-      parentContinuationLock = await lockParentContinuationDisposition(tx as unknown as Db, run.id);
-      const disposition = parentContinuationLock.disposition;
-      if (disposition?.outcome === "blocked") return { row: null, fresh: false };
-      if (disposition?.outcome === "admitted" && disposition.childRunId) {
-        const existingChild = await tx.select().from(heartbeatRuns)
-          .where(eq(heartbeatRuns.id, disposition.childRunId)).then((rows) => rows[0] ?? null);
-        if (existingChild) return { row: existingChild, fresh: false };
-      }
+      await lockContinuationAdmissionScope(tx as unknown as Db, {
+        companyId: run.companyId,
+        missionId: retryMissionId,
+        issueId,
+      });
     }
     const wakeupRequest = await insertWorkflowWakeRequest(tx as unknown as Db, {
         companyId: run.companyId,
@@ -149,9 +151,35 @@ export async function enqueueProcessLossRetry(
         issueId: issueId ?? null,
         missionId: retryMissionId ?? null,
         workflowRunId: retryWorkflowRunId ?? null,
-        ...await retryWorkflowIdentity(tx as unknown as Db, run),
+        ...retryIdentity,
         updatedAt: now,
-      }, run.id).then((rows) => rows[0]);
+      }, run.id, kind === "turn_budget_continuation" ? {
+        parentLockMode: "update",
+        beforeInsert: async (_tx, parent) => {
+          const lockedContext = parseObject(parent?.contextSnapshot);
+          continuationState.parentLock = { locked: parent, lockedContext };
+          const disposition = readTurnBudgetContinuationDisposition(lockedContext);
+          if (disposition?.outcome === "blocked") {
+            continuationState.replay = { outcome: "blocked" };
+            return false;
+          }
+          if (disposition?.outcome === "admitted" && disposition.childRunId) {
+            continuationState.replay = { outcome: "admitted", childRunId: disposition.childRunId };
+            return false;
+          }
+          return true;
+        },
+      } : undefined).then((rows) => rows[0]);
+
+      if (!wakeupRequest) {
+        if (continuationState.replay?.outcome === "blocked") return { row: null, fresh: false };
+        if (continuationState.replay?.outcome === "admitted") {
+          const existingChild = await tx.select().from(heartbeatRuns)
+            .where(eq(heartbeatRuns.id, continuationState.replay.childRunId)).then((rows) => rows[0] ?? null);
+          if (existingChild) return { row: existingChild, fresh: false };
+        }
+        throw new Error("retry_wakeup_insert_missing");
+      }
 
       const retryRun = await tx
         .insert(heartbeatRuns)
@@ -206,10 +234,10 @@ export async function enqueueProcessLossRetry(
         .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId), eq(issues.executionRunId, run.id)));
     }
 
-    if (kind === "turn_budget_continuation" && parentContinuationLock?.locked) {
+    if (kind === "turn_budget_continuation" && continuationState.parentLock?.locked) {
       await writeAdmittedContinuationDisposition(tx as unknown as Db, {
         parentRunId: run.id,
-        parentContext: parentContinuationLock.lockedContext,
+        parentContext: continuationState.parentLock.lockedContext,
         cause: "turn_budget_resume",
         checkpoint: sessionBefore,
         checkpointSnapshot: opts?.checkpoint ?? null,
