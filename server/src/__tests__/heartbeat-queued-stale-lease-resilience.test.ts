@@ -174,6 +174,17 @@ describe("heartbeat queued-stale lease resilience", () => {
     expect(latestQueueActivityMs(null, null)).toBeNull();
   });
 
+  it("preserves a fresh queued reservation below the stale threshold", async () => {
+    const { companyId, agentId } = await seedAgent(1);
+    const freshAt = new Date(Date.now() - 1_000);
+    const queuedRunId = await insertQueuedRun(companyId, agentId, freshAt);
+
+    const result = await makeRecovery().recover(THRESHOLD_MS);
+
+    expect(result.reapedRunIds).toEqual([]);
+    expect(await runRow(queuedRunId)).toMatchObject({ status: "queued", errorCode: null, finishedAt: null });
+  });
+
   it("preserves a stale queued run untouched while live capacity is full", async () => {
     const { companyId, agentId } = await seedAgent(1);
     const oldAt = staleAt();

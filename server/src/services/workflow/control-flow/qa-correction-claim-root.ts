@@ -24,7 +24,7 @@ import { createQaCorrectionHistorySession } from "./qa-correction-history-sessio
 import { observeQaCorrectionFollowup, readCurrentQaCorrectionFollowup,
   readQaCorrectionFollowupDb } from "./qa-correction-followup.js";
 import type { DeliveryHistory, DeliveryTx, DeliveryWake } from "./qa-correction-delivery-receipt.js";
-import { hasWorkflowExecutionHint } from "./qa-workflow-hint.js";
+import { classifyWorkflowExecutionHint } from "./qa-workflow-hint.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Connection = Pick<Db, "select">;
@@ -196,8 +196,8 @@ async function discoverExecutionScope(db: Db, run: Run,
       eq(issues.originKind, "workflow_execution"))) : [];
 
 
-  const hasWorkflowHint = hasWorkflowExecutionHint({ workflowStepRunId: expected.workflowStepRunId, workflowExecutionGeneration: expected.workflowExecutionGeneration,
-    contextStepRunId, contextRunId, contextGeneration, wake, wakeRef });
+  const hasWorkflowHint = await classifyWorkflowExecutionHint(db, expected, { workflowStepRunId: expected.workflowStepRunId, workflowExecutionGeneration: expected.workflowExecutionGeneration,
+    contextStepRunId, contextRunId, contextGeneration, contextSource: context.source, wake, wakeRef });
   if (!proof) {
     if (wake?.status === "pending" && wake.runId !== expected.heartbeatRunId)
       throw new QaRemediationAdmissionHold("execution_wake_identity_unproven", []);
