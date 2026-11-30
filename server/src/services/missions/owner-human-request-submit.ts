@@ -173,6 +173,7 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
   });
   const lifetime = saved.lifetime;
   const card = lifetime.cardInput;
+  const recurrentLegacyRepeat = lifetime.identityMode === "legacy_exact" && lifetime.decisionEventId !== recorded.eventId;
   // A replay's notification and card input belong to the immutable original anchor/display,
   // not the current heartbeat, today's issue title, or caller-supplied source reference.
   const materialized = await materializeHumanOperatorRequestEvent(auth.tx as unknown as Db, {
@@ -181,13 +182,17 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
       originKind: lifetime.scope.target.kind === "oversight"
         ? "mission_main_executor_oversight" : "mission_main_executor_unblock",
       originId: lifetime.sourceIssueId, title: card.issueTitle, identifier: card.issueIdentifier },
-    record: { eventId: lifetime.decisionEventId, authorAgentId: lifetime.authorAgentId },
-    decision: lifetime.submission,
+    record: recurrentLegacyRepeat
+      ? { eventId: recorded.eventId, authorAgentId: lifetime.authorAgentId }
+      : { eventId: lifetime.decisionEventId, authorAgentId: lifetime.authorAgentId },
+    decision: recurrentLegacyRepeat ? submission : lifetime.submission,
   });
   // Preserve the adopted legacy moi1 contract. New explicit-key lifetimes use the stage-9
   // moi2 writer, whose own create transaction checks currentness and persists the binding.
   const humanInputCardSpec: MissionOwnerHumanInputCardSpec = {
-    ...card, ...(lifetime.identityMode === "keyed" ? { lifetimeId: lifetime.lifetimeId } : {}),
+    ...card,
+    ...(recurrentLegacyRepeat ? { decisionEventId: recorded.eventId } : {}),
+    ...(lifetime.identityMode === "keyed" ? { lifetimeId: lifetime.lifetimeId } : {}),
   };
   return { recorded, lifetimeId: lifetime.lifetimeId, humanRequest: replayEnvelope(saved),
     humanPayload: materialized.payload, humanInserted: materialized.inserted, humanInputCardSpec };

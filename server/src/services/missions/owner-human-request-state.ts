@@ -175,6 +175,13 @@ export async function saveOwnerHumanRequest(auth: OwnerHumanAuthority, input: {
   if (input.expectedCurrentLifetimeId !== (previous?.pointer.lifetimeId ?? null)) {
     return fail("owner_human_request_current_changed");
   }
+  if (input.identityMode === "legacy_exact" && previous?.pointer.recoveryNeeded
+    && previous.lifetime.identityMode === "legacy_exact"
+    && previous.lifetime.heartbeatRunId === auth.heartbeatRunId
+    && previous.lifetime.anchorIssueId === auth.anchor.id
+    && previous.lifetime.submission.decision === submission.decision) {
+    return previous;
+  }
   const lifetime = decode(ownerHumanLifetimeSchema, {
     schemaVersion: 1, kind: "owner_human_lifetime_v1", lifetimeId: randomUUID(), scope: auth.scope,
     requestKey: input.requestKey, identityMode: input.identityMode, decisionEventId: input.decisionEventId,
