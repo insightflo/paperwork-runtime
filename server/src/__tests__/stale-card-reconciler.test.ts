@@ -1,11 +1,11 @@
 // P0-12 사람 카드 수명 계약 회귀 시험. 카드/누적 상태는 실제 제출·emit 경로로 만들고,
 // 시간·legacy 중복 상태만 최소한으로 조작한다. 모든 취소는 감사 reason 과 두 번째 스윕 멱등을 단정한다.
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { activityLog, agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { emitMissionOwnerChoiceCard } from "../services/missions/owner-choice-card-emit.js";
@@ -23,8 +23,8 @@ const choicePayload = (auto = false) => ({
   options: [{ id: "topic-alpha", label: "알파", summary: "알파 요약" }, { id: "topic-beta", label: "베타", summary: "베타 요약", recommended: true }],
   ...(auto ? { autoAdvanceProposal: { defaultOptionId: "topic-beta", safe: true, rationale: "되돌릴 수 있습니다." } } : {}),
 });
-const keyed = (requestKey: string, expectedCurrentLifetimeId: string | null = null): MissionOwnerDecisionSubmit => ({
-  decision: "request_input", reason: "사람 확인 필요", nextAction: "사람 확인", evidence: "원천 근거",
+const keyed = (requestKey: string, expectedCurrentLifetimeId: string | null = null, evidence = ""): MissionOwnerDecisionSubmit => ({
+  decision: "request_input", reason: "사람 확인 필요", nextAction: "사람 확인", evidence,
   humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId },
 });
 
@@ -45,6 +45,8 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     await db.insert(workflowDefinitions).values({ id: w.definitionId, companyId: w.companyId, name: "wf" });
     await db.insert(workflowRuns).values({ id: w.runId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
       status: runStatus, triggeredBy: "test", createdAt: new Date("2026-11-19T00:00:00.000Z") });
+    await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: w.runId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.insert(issues).values([
       { id: w.sourceId, companyId: w.companyId, missionId: w.missionId, title: "Source", status: "blocked", originRunId: w.runId },
       { id: w.anchorId, companyId: w.companyId, missionId: w.missionId, title: "Owner action", status: "in_progress",
@@ -56,9 +58,16 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     return w;
   }
   type World = Awaited<ReturnType<typeof world>>;
+  async function admissionSubmission(w: World, key: string, expectedLifetime: string | null = null) {
+    const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.missionId, w.missionId))
+      .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(1);
+    const [terminal] = await db.select().from(workflowTerminalDecisions).where(eq(workflowTerminalDecisions.workflowRunId, run!.id)).limit(1);
+    return keyed(key, expectedLifetime, JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted", evidenceRef: { kind: "terminal_decision", id: terminal!.id } }));
+  }
   async function submitCard(w: World, key: string, expectedLifetime: string | null = null) {
     const submitted = await submitMissionOwnerDecision({ db, issueId: w.anchorId,
-      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId }, data: keyed(key, expectedLifetime) });
+      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId }, data: await admissionSubmission(w, key, expectedLifetime) });
     const card = await db.select().from(operatorDecisions).where(eq(operatorDecisions.sourceId, submitted.eventId)).then((rows) => rows[0]!);
     expect(card.status).toBe("pending");
     return { submitted, card };
@@ -118,6 +127,8 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     const newerRunId = randomUUID();
     await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
       status: "running", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));
     const newer = await submitCard(w, "newer", older.submitted.lifetimeId!);
     expect(newer.card.sourceContext).toMatchObject({ workflowRunId: newerRunId });
@@ -164,7 +175,7 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
       status: "running", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
     await expect(submitMissionOwnerDecision({ db, issueId: w.anchorId,
       actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId },
-      data: keyed("rejected", older.submitted.lifetimeId!) })).rejects.toMatchObject({ status: 422,
+      data: await admissionSubmission(w, "rejected", older.submitted.lifetimeId!) })).rejects.toMatchObject({ status: 422,
       details: expect.objectContaining({ code: "superseded_workflow_run" }) });
     await expectRetained(older.card.id, { companyId: w.companyId, now: T0 });
   });
@@ -198,6 +209,8 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     const newerRunId = randomUUID();
     await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
       status: "running", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));
     const newer = await submitCard(w, "newer-answered");
     await answer(newer.card.id);
@@ -205,7 +218,7 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     await db.update(issues).set({ originRunId: w.runId }).where(eq(issues.id, w.sourceId));
     await expect(submitMissionOwnerDecision({ db, issueId: w.anchorId,
       actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId },
-      data: keyed("delayed-older", newer.submitted.lifetimeId!) })).rejects.toMatchObject({ status: 422,
+      data: await admissionSubmission(w, "delayed-older", newer.submitted.lifetimeId!) })).rejects.toMatchObject({ status: 422,
       details: expect.objectContaining({ code: "superseded_workflow_run" }) });
     expect((await card(newer.card.id)).status).toBe("resolved");
     expect(await cancelAudits(newer.card.id)).toHaveLength(0);
@@ -223,6 +236,8 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     const newerRunId = randomUUID();
     await db.insert(workflowRuns).values({ id: newerRunId, workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId,
       status: "failed", triggeredBy: "test", createdAt: new Date("2026-11-19T01:00:00.000Z") });
+    await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId: newerRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });
     await db.update(issues).set({ originRunId: newerRunId }).where(eq(issues.id, w.sourceId));
     const newer = await submitCard(w, "paginated-new", older.submitted.lifetimeId!);
     await answer(newer.card.id);
