@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
@@ -110,6 +110,18 @@ describe("owner recovery submission identity before checkout writes", () => {
     submitMissionOwnerDecision({ db, issueId: s.issueId,
       actor: { actorType: "agent", actorId: s.agentId, agentId: s.agentId, runId: s.runId }, data });
 
+  // P0-14 admission hardening: human-card submissions (request_input/escalate) require structured
+  // schemaVersion 1 evidence backed by an unconsumed terminal diagnosis for the mission's latest
+  // failed run. Seeds the terminal decision on an existing failed run and returns the evidence JSON.
+  async function seedTerminalEvidence(companyId: string, workflowRunId: string) {
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+      discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    return JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminal!.id } });
+  }
+
   it.each(["retry_source_issue", "recover_artifact"] as const)("requires a tool target for structured %s before any writes", async (decision) => {
     const s = await seed();
     await toolCard(s);
@@ -134,19 +146,27 @@ describe("owner recovery submission identity before checkout writes", () => {
 
   it.each(["request_input", "escalate", "no_action_waiting"] as const)("allows structured tool-card %s without a tool target", async (decision) => {
     const s = await seed();
-    await toolCard(s);
-    const result = await postDecision(s, { decision, reason: "Human decision needed" });
+    const target = await toolCard(s);
+    const evidence = await seedTerminalEvidence(s.companyId, target.workflowRunId);
+    const result = await postDecision(s, { decision, reason: "Human decision needed", evidence });
     expect((await loadLatestMissionOwnerDecision({ db, companyId: s.companyId, ownerActionIssueId: s.issueId }))?.eventId).toBe(result.eventId);
   });
 
   it.each(["request_input", "escalate"] as const)("preserves oversight %s target prohibition", async (decision) => {
     const s = await seed();
     await db.update(issues).set({ originKind: "mission_main_executor_oversight" }).where(eq(issues.id, s.issueId));
+    // Oversight human asks have no legacy evidence exemption, so the mission needs a latest
+    // failed run carrying the unconsumed terminal diagnosis the structured evidence cites.
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId: s.companyId, name: "oversight evidence" }).returning();
+    const workflowRunId = randomUUID();
+    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId: definition!.id,
+      companyId: s.companyId, missionId: s.missionId, status: "failed", triggeredBy: "test" });
+    const evidence = await seedTerminalEvidence(s.companyId, workflowRunId);
     const before = await db.select().from(issues).where(eq(issues.id, s.issueId));
     await expect(postDecision(s, { decision, recoveryTarget: { kind: "issue", issueId: s.sourceId } })).rejects.toMatchObject({ status: 409 });
     expect(await db.select().from(issues).where(eq(issues.id, s.issueId))).toEqual(before);
     expect(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, s.companyId))).toEqual([]);
-    expect((await postDecision(s, { decision, reason: "Human oversight decision needed" })).eventId).toBeTruthy();
+    expect((await postDecision(s, { decision, reason: "Human oversight decision needed", evidence })).eventId).toBeTruthy();
   });
 
   it("does not require targets from legacy description text or one failed tool step", async () => {
