@@ -1,11 +1,10 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, HttpError } from "../../errors.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";
 import { canonicalUuidText } from "./mission-identity.js";
 
-function canonicalIds(values: Array<string | null | undefined>) {
+function canonicalIds(values: unknown[]) {
   return [...new Set(values.map(canonicalUuidText).filter((value): value is string => Boolean(value)))];
 }
 
@@ -13,10 +12,23 @@ function canonicalIds(values: Array<string | null | undefined>) {
  * Resolve only schema-supported UUID links. Non-UUID normalized text remains valid input,
  * but it is never bound to a UUID column and cannot name a mission-scoped row.
  */
+export interface OperatorDecisionFenceScopeInput {
+  issueId?: string | null;
+  sourceContext: {
+    missionId?: unknown;
+    workflowRunId?: unknown;
+    targetSnapshot?: {
+      issueId?: unknown;
+      workflowRunId?: unknown;
+      stepRunId?: unknown;
+    } | null;
+  };
+}
+
 export async function resolveOperatorDecisionFenceMissionIds(
   tx: MissionTerminalCleanupDb,
   companyId: string,
-  input: CreateOperatorDecisionInput,
+  input: OperatorDecisionFenceScopeInput,
 ) {
   const missionsOut = new Set<string>();
   const directMission = canonicalUuidText(input.sourceContext.missionId);
@@ -51,7 +63,7 @@ export async function resolveOperatorDecisionFenceMissionIds(
 export async function lockOperatorDecisionMissionFences(
   tx: MissionTerminalCleanupDb,
   companyId: string,
-  input: CreateOperatorDecisionInput,
+  input: OperatorDecisionFenceScopeInput,
 ) {
   const missionIds = await resolveOperatorDecisionFenceMissionIds(tx, companyId, input);
   for (const missionId of missionIds) await lockMissionTerminalFence(tx, companyId, missionId);
