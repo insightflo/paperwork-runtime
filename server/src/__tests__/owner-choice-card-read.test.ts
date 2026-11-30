@@ -195,6 +195,26 @@ describeDb("owner choice card read route (embedded pg)", () => {
     expect(res.body.data[0].id).toBe(decision.id);
   });
 
+  // [mission 정체성 2026-11-24] PostgreSQL 은 하이픈 없는 uuid 표기도 같은 값으로 받는다.
+  //   요청/저장 표기의 하이픈 유무가 달라도 같은 미션 카드로 읽혀야 한다.
+  it("returns a hyphen-less stored mission card for a hyphenated request", async () => {
+    const { decision } = await emitCard(missionId.replace(/-/g, ""));
+
+    const res = await getCards(boardActor(), missionId);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].id).toBe(decision.id);
+  });
+
+  it("returns a hyphenated stored mission card for a hyphen-less request", async () => {
+    const { decision } = await emitCard();
+
+    const res = await getCards(boardActor(), missionId.replace(/-/g, ""));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].id).toBe(decision.id);
+  });
+
   it("excludes a non-choice mission decision stored for the same mission", async () => {
     const { decision } = await emitCard();
     // 같은 미션의 비-choice pending 사람 카드 — 대소문자가 달라 부분 유니크 인덱스를 통과한다.

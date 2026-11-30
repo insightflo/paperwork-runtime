@@ -37,7 +37,8 @@ export function ownerChoiceCardRoutes(db: Db) {
         .where(and(eq(missions.id, missionId), eq(missions.companyId, companyId)))
         .then((rows) => rows[0] ?? null);
       if (!mission) throw notFound("Mission not found");
-      res.json({ data: await read.listPendingOwnerChoiceCards(companyId, missionId) });
+      // 경로 표기(하이픈/대소문자 변형 가능)가 아니라 조회된 미션의 정규 UUID 를 넘긴다.
+      res.json({ data: await read.listPendingOwnerChoiceCards(companyId, mission.id) });
     },
   );
 
