@@ -5,7 +5,7 @@
 //   - admitted disposition 은 자식 런 생성과 같은 트랜잭션에서 부모 contextSnapshot 에 기록된다.
 //   - 재진입은 커밋된 disposition 을 재사용한다(admitted → 기존 자식, blocked → 신규 주조 금지).
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
 import type { TurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-utils";
 import { TURN_BUDGET_CONTINUATION_ADMISSION_KEY } from "./heartbeat-retry-context.js";
 import { parseObject } from "../adapters/utils.js";
@@ -62,6 +62,49 @@ export async function lockParentContinuationDisposition(tx: Db, parentRunId: str
     lockedContext,
     disposition: readTurnBudgetContinuationDisposition(lockedContext),
   };
+}
+
+
+/** Canonical continuation lock prelude: mission fence, then issue row. Parent/child run locks follow. */
+export async function lockContinuationAdmissionScope(
+  tx: Db,
+  input: { companyId: string; missionId?: string | null; issueId?: string | null },
+) {
+  if (input.missionId) {
+    await tx.select({ id: missions.id }).from(missions)
+      .where(eq(missions.id, input.missionId)).for("update");
+  }
+  if (input.issueId) {
+    await tx.select({ id: issues.id }).from(issues)
+      .where(eq(issues.id, input.issueId)).for("update");
+  }
+}
+
+/** Persist a blocked disposition under the same parent authority as an admitted enqueue. */
+export async function writeBlockedContinuationDisposition(
+  tx: Db,
+  input: {
+    parentRunId: string;
+    parentContext: Record<string, unknown>;
+    cause: string;
+    checkpoint: string | null;
+    checkpointSnapshot: TurnBudgetContinuationCheckpoint | null;
+    rotationReason?: string | null;
+    now: Date;
+  },
+) {
+  const admission = buildContinuationAdmissionRecord({
+    outcome: "blocked",
+    cause: input.cause,
+    checkpoint: input.checkpoint,
+    checkpointSnapshot: input.checkpointSnapshot,
+    rotationReason: input.rotationReason ?? null,
+  });
+  await tx.update(heartbeatRuns).set({
+    contextSnapshot: { ...input.parentContext, [TURN_BUDGET_CONTINUATION_ADMISSION_KEY]: admission },
+    updatedAt: input.now,
+  }).where(eq(heartbeatRuns.id, input.parentRunId));
+  return admission;
 }
 
 /** Persist the admitted disposition, bound to the committed child, in the same transaction. */

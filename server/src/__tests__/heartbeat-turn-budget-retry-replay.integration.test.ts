@@ -155,4 +155,37 @@ describeEmbeddedPostgres("turn-budget continuation disposition replay authority"
     ]);
     expect((await childRunsOf(db, seeded.runId)).length).toBe(1);
   });
+
+  it("propagates enqueue failure without an orphan admitted disposition or child run", async () => {
+    const { dir, file } = await writeSessionFile(2);
+    tempDirs.push(dir);
+    const seeded = await seedParentRun(db, file);
+    await db.update(agents).set({ status: "archived" }).where(eq(agents.id, seeded.agentId));
+    await expect(handleTurnBudgetFailureRetry(handlerInput(seeded, file))).rejects.toMatchObject({
+      code: "heartbeat_agent_not_invokable",
+    });
+    expect((await childRunsOf(db, seeded.runId)).length).toBe(0);
+    const parent = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, seeded.runId)).then((rows) => rows[0]!);
+    expect(admissionOf(parent).outcome).toBeUndefined();
+  });
+
+
+  it("serializes adversarial blocked and admitted arrivals without a second continuation", async () => {
+    const { dir, file } = await writeSessionFile(2);
+    tempDirs.push(dir);
+    const seeded = await seedParentRun(db, file);
+    const admittedInput = handlerInput(seeded, file);
+    const blockedInput = { ...handlerInput(seeded, file), checkpoint: null };
+    const results = await Promise.all([
+      handleTurnBudgetFailureRetry(admittedInput),
+      handleTurnBudgetFailureRetry(blockedInput),
+    ]);
+    const parent = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, seeded.runId)).then((rows) => rows[0]!);
+    const outcome = admissionOf(parent).outcome;
+    expect(["admitted", "blocked"]).toContain(outcome);
+    const children = await childRunsOf(db, seeded.runId);
+    expect(children.length).toBe(outcome === "admitted" ? 1 : 0);
+    expect(results.some((result) => result.continuationQueued)).toBe(outcome === "admitted");
+  });
+
 });
