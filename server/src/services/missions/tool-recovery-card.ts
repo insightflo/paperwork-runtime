@@ -3,6 +3,7 @@ import { heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions
 import type { MissionRow, MissionServiceDeps } from "../missions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 import { classifyToolStepFailure, getWorkflowStepToolNames } from "./tool-step-failure.js";
 import { buildToolStepRecoveryDescription } from "./tool-step-recovery-description.js";
 import { conflict } from "../../errors.js";
@@ -47,6 +48,9 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
 }, createIssue: (tx: Db, companyId: string, data: IssueCreateInput) => Promise<IssueRow>) {
   const fail = (): never => { throw conflict("Tool recovery card authority mismatch"); };
   const result = await db.transaction(async (tx) => {
+    // Shared closeout fence first: closeout order is fence -> mission row, and this
+    // transaction may renew operator-visible human cards deeper in the same tx.
+    await lockMissionTerminalFence(tx, input.mission.companyId, input.mission.id);
     const [mission] = await tx.select().from(missions).where(and(eq(missions.id, input.mission.id),
       eq(missions.companyId, input.mission.companyId))).for("update");
     if (!mission || !mission.ownerAgentId || mission.ownerAgentId !== input.mission.ownerAgentId
