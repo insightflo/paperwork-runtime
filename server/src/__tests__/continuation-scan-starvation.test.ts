@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { workflowTransitionEvents } from "@paperclipai/db";
+import { logger } from "../middleware/logger.js";
 import {
   resetTerminalContinuationScanStateForTests,
   scanTerminalReleaseContinuations,
@@ -125,4 +126,33 @@ describe("terminal continuation scan starvation ordering", () => {
     expect(drizzleMocks.lt.mock.calls.some(([left, right]) =>
       left === workflowTransitionEvents.id && right === cursorRow.id)).toBe(true);
   });
+  it("logs per-reason distinct event counts and cursor lag in the sweep summary", async () => {
+    const createdAt = new Date(Date.now() - 60_000).toISOString();
+    const first = row(201, createdAt);
+    const second = row(202, createdAt);
+    const harness = createHarness([[first]]);
+    harness.runTerminalReleaseContinuation.mockImplementation(async () => ({ kind: "held" as const, reason: "legacy_terminal_hold" }));
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await scanTerminalReleaseContinuations(harness.deps);
+    await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1), { timeout: 1000 });
+    harness.queueRows([first, second]);
+    await scanTerminalReleaseContinuations(harness.deps);
+    await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(2), { timeout: 1000 });
+
+    const payload = warnSpy.mock.calls[1]?.[0] as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      scannedCount: 2,
+      pendingCount: 1,
+      suppressedWarningCount: 1,
+      reasonCounts: { legacy_terminal_hold: 1 },
+      distinctEventCountsByReason: { legacy_terminal_hold: 2 },
+    });
+    expect(payload.cursorLag).toMatchObject({
+      highWaterScanExhausted: false,
+      backlogScanExhausted: false,
+    });
+    expect(typeof (payload.cursorLag as Record<string, unknown>).highWaterAgeMs).toBe("number");
+  });
+
 });
