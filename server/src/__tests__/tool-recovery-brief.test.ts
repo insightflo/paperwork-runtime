@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { createDb, activityLog, agents, companies, heartbeatRuns, issueComments, issues, missions, operatorDecisions, operatorDecisionContinuations, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { createDb, activityLog, agents, companies, heartbeatRuns, issueComments, issues, missions, operatorDecisions, operatorDecisionContinuations, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { toolRecoveryUrlDiagnostics } from "./helpers/tool-recovery-url-diagnostics.js";
@@ -153,9 +153,18 @@ describe("tool recovery brief creation (real transaction)", () => {
     await db.insert(heartbeatRuns).values({ id: runId, companyId: input.mission.companyId,
       agentId, issueId: first.issue.id, status: "running" });
     await issueService(db).checkout(first.issue.id, agentId, ["todo"], runId);
+    // P0-14 admission hardening: human-card submissions now require structured evidence backed by
+    // an unconsumed terminal diagnosis for the mission's current latest failed run.
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: input.mission.companyId,
+      workflowRunId: input.run.id, decidedAuthorityVersion: input.run.dispatchAuthorityVersion,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" })
+      .returning({ id: workflowTerminalDecisions.id });
+    const evidence = JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminal!.id } });
     const saved = await submitMissionOwnerDecision({ db, issueId: first.issue.id,
       actor: { actorType: "agent", actorId: agentId, agentId, runId }, data: {
-        decision, reason: "Original tool blocker", nextAction: "Ask human", evidence: "Original evidence",
+        decision, reason: "Original tool blocker", nextAction: "Ask human", evidence,
         recoveryTarget: target(input), ...(!legacy ? { humanRequest: { schemaVersion: 1 as const,
           requestKey: randomUUID(), expectedCurrentLifetimeId: null } } : {}),
       } });
