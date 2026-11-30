@@ -5,8 +5,7 @@
  * Replaces PluginContext with direct database access via Drizzle.
  */
 
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { type Db, heartbeatRuns, issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { eq, and, lt, sql } from "drizzle-orm";
 import { reconcileDeadlockedWorkflowRuns } from "./deadlock-reconciler.js";
 import { reconcileRunnableWorkflowStepWakeups } from "./runnable-step-wakeups-reconciler.js";
@@ -15,27 +14,23 @@ import { reconcileGraceWaitingControlNodes } from "./grace-waiting-control-node-
 import { reconcileWorkflowChildStepWaits } from "./workflow-child-execution.js";
 import { reconcileUnmaterializedChildStartTimeout } from "./workflow-child-start-recovery-timeout.js";
 import { hasActiveWorkflowReworkIteration } from "./rework-liveness.js";
-import {
-  lifecycleActiveClause,
-  lifecycleInFlightClause,
-} from "../heartbeat-finalization/lifecycle-active.js";
-import {
-  isChildStartContention,
-  isChildStartDatabaseTimeout,
-} from "./workflow-child-start-contention.js";
+import { lifecycleActiveClause, lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
+import { isChildStartContention, isChildStartDatabaseTimeout } from "./workflow-child-start-contention.js";
 // [run-terminal-boundary v1] stuck 강제 종결의 경계 우회 + 커밋 후 부작용 즉시 실행(플래그 게이팅은 호출자 책임).
 import { settleStuckFailureCascade } from "./failure-cascade-finalization.js";
 import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js";
 import { settleTerminalToolQueueClaims } from "./tool-queue-terminal-settlement.js";
 
+const DEFAULT_ORPHAN_STEP_RECONCILE_INTERVAL_MS = 3_600_000;
+let lastOrphanStepReconcileAtMs: number | null = null;
+
+function resolveOrphanStepMaintenanceIntervalMs(override?: number): number {
+  const value = override ?? Number(process.env.PAPERCLIP_ORPHAN_STEP_MAINTENANCE_INTERVAL_MS);
+  return Number.isFinite(value) && value >= 0 ? value : DEFAULT_ORPHAN_STEP_RECONCILE_INTERVAL_MS;
+}
+
 export { reconcileDeadlockedWorkflowRuns } from "./deadlock-reconciler.js";
-export {
-  createNativeWorkflowReconciler,
-  type CreateNativeWorkflowReconcilerOptions,
-  type NativeWorkflowReconciler,
-  type NativeWorkflowReconcilerLogger,
-  type NativeWorkflowReconcilerState,
-} from "./native-reconciler.js";
+export { createNativeWorkflowReconciler, type CreateNativeWorkflowReconcilerOptions, type NativeWorkflowReconciler, type NativeWorkflowReconcilerLogger, type NativeWorkflowReconcilerState } from "./native-reconciler.js";
 export { reconcileRunnableWorkflowStepWakeups } from "./runnable-step-wakeups-reconciler.js";
 export { reconcileGraceWaitingControlNodes } from "./grace-waiting-control-node-reconciler.js";
 export { reconcileWorkflowChildStepWaits } from "./workflow-child-execution.js";
@@ -262,7 +257,7 @@ export async function reconcileOrphanStepRuns(db: Db): Promise<number> {
  */
 export async function reconcileWorkflow(
   db: Db,
-  options: { timeoutMinutes?: number } = {},
+  options: { timeoutMinutes?: number; orphanStepMaintenanceIntervalMs?: number; orphanStepMaintenanceNow?: Date } = {},
 ): Promise<{
     retryReconciliationsReleased: number;
     runnableStepWakeupsQueued: number;
@@ -282,7 +277,14 @@ export async function reconcileWorkflow(
   //   방금 종말한 자식은 stuck force-fail 보다 먼저 completion 으로 치유된다.
   const workflowChildWaitResults = await reconcileWorkflowChildStepWaits(db);
   const stuckResults = await reconcileStuckWorkflowRuns(db, timeoutMinutes);
-  const orphanStepsCleaned = await reconcileOrphanStepRuns(db);
+  const nowMs = (options.orphanStepMaintenanceNow ?? new Date()).getTime();
+  const orphanStepMaintenanceDue = lastOrphanStepReconcileAtMs === null
+    || nowMs - lastOrphanStepReconcileAtMs >= resolveOrphanStepMaintenanceIntervalMs(options.orphanStepMaintenanceIntervalMs);
+  let orphanStepsCleaned = 0;
+  if (orphanStepMaintenanceDue) {
+    lastOrphanStepReconcileAtMs = nowMs;
+    orphanStepsCleaned = await reconcileOrphanStepRuns(db);
+  }
   const terminalToolQueueClaimsSettled = await settleTerminalToolQueueClaims(db);
   const graceWaitResults = await reconcileGraceWaitingControlNodes(db);
 
