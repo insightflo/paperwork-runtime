@@ -19,6 +19,7 @@ import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { renewOwnerHumanRequestWithCard } from "./owner-human-request-renew.js";
 import { logger } from "../../middleware/logger.js";
 import { loadToolRecoveryBriefFacts } from "./tool-recovery-brief-facts.js";
+import { repairOwnerHumanRecoveryTargetLifetimes } from "./owner-human-request-repair.js";
 
 /** Hard runaway cap on recovery issues minted for a single (run.id, stepRun.id). */
 export const MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN = 3;
@@ -71,6 +72,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
     if (links.some((link) => !link.issueId)) return fail();
     const scope = { companyId: mission.companyId, missionId: mission.id,
       target: { kind: "tool_step" as const, workflowRunId: run.id, stepRunId: input.stepRun.id } };
+    await repairOwnerHumanRecoveryTargetLifetimes(tx, { companyId: mission.companyId, missionId: mission.id });
     const pointers = await tx.select().from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.companyId, mission.companyId),
       or(eq(workflowTransitionEvents.idempotencyKey, ownerHumanCurrentKey(scope)), and(
