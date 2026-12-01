@@ -254,7 +254,7 @@ async function assertSubmittedOwnerHumanOriginalDecision(tx: OwnerHumanTx, lifet
   const [heartbeat] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, lifetime.heartbeatRunId));
   const [anchor] = await tx.select().from(issues).where(eq(issues.id, lifetime.anchorIssueId));
   const [heartbeatIssue] = heartbeat?.issueId && heartbeat.issueId !== lifetime.anchorIssueId
-    ? await tx.select({ companyId: issues.companyId, missionId: issues.missionId }).from(issues)
+    ? await tx.select({ companyId: issues.companyId, missionId: issues.missionId, originKind: issues.originKind }).from(issues)
       .where(eq(issues.id, heartbeat.issueId)).limit(1)
     : [];
   if (!heartbeat || !anchor || heartbeat.companyId !== lifetime.scope.companyId

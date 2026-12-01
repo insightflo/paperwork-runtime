@@ -43,7 +43,7 @@ export async function authorizeOwnerRecoveryWindow(db: Db, issueId: string, acto
   }
   const [heartbeat] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, actor.runId)).limit(1).for("share");
   const [heartbeatIssue] = heartbeat?.issueId && heartbeat.issueId !== issue.id
-    ? await db.select({ companyId: issues.companyId, missionId: issues.missionId }).from(issues)
+    ? await db.select({ companyId: issues.companyId, missionId: issues.missionId, originKind: issues.originKind }).from(issues)
       .where(eq(issues.id, heartbeat.issueId)).limit(1).for("share")
     : [];
   const [currentIssue] = await db.select().from(issues).where(eq(issues.id, issue.id)).limit(1).for("update");
