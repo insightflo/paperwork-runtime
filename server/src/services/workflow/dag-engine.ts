@@ -874,7 +874,7 @@ export async function processQueuedWorkflowToolStepRuns(
         requestId,
         toolName,
         args,
-        error: error instanceof Error ? error.message : String(error),
+        error,
         provenance: { run: row.run, source: "workflow_tool_queue" },
       });
       await syncWorkflowRunState(db, row.run.id, "workflow_tool_queue");
@@ -903,6 +903,7 @@ export async function completeWorkflowToolStepFromResult(
     stderr?: string;
     exitCode?: number | null;
     error?: string;
+    failure?: unknown;
     allowTerminalRecovery?: boolean;
   },
 ): Promise<WorkflowExecutionResult | null> {

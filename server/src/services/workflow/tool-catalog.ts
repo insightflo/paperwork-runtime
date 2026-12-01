@@ -6,6 +6,7 @@ import { notFound } from "../../errors.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import { STEP_MACHINE_CHECKS_TOOL } from "./step-machine-checks.js";
 import { listDefaultWorkflowPluginAgentTools } from "./plugin-agent-tools.js";
+import { attachToolStepProducerFailure } from "../missions/tool-step-producer-failure.js";
 
 const TOOL_REGISTRY_PLUGIN_KEY = "insightflo.tool-registry";
 const TOOL_CONFIG_ENTITY_TYPE = "tool-config";
@@ -657,5 +658,8 @@ export async function assertWorkflowToolReferencesSelectable(
     throw new Error(`Workflow tool "${first.toolName}" is unavailable.`);
   }
   const agentLabel = first.agentName || first.agentId || "unknown";
-  throw new Error(`Workflow tool "${first.toolName}" is not granted to agent "${agentLabel}".`);
+  throw attachToolStepProducerFailure(
+    new Error(`Workflow tool "${first.toolName}" is not granted to agent "${agentLabel}".`),
+    { schemaVersion: 1, code: "tool_grant_missing", retryability: "permanent" },
+  );
 }

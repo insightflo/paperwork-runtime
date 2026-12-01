@@ -16,12 +16,13 @@ import { lockOwnerHumanRequestAuthority } from "../services/missions/owner-human
 import { MAX_SOURCE_ANCHORS } from "../services/missions/unblock-source-eligibility.js";
 import { closeOwnerHumanRequest } from "../services/missions/owner-human-request-state.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-const submission = { decision: "request_input" as const, reason: "원작성 요청",
-  nextAction: "사람 확인", evidence: "원작성 근거" };
+const submissionBase = { decision: "request_input" as const, reason: "원작성 요청",
+  nextAction: "사람 확인" };
 
 describeDb("C08 source anchor producer", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: Db, other: Db;
@@ -47,12 +48,14 @@ describeDb("C08 source anchor producer", () => {
     await db.insert(heartbeatRuns).values({ id: heartbeatId, companyId, agentId, issueId: oldId, status: "running" });
     await issueService(db).checkout(oldId, agentId, ["todo"], heartbeatId);
     const actor = { actorType: "agent" as const, actorId: agentId, agentId, runId: heartbeatId };
+    const recovery = await insertFrozenMissionRecoveryEvidence(db, { companyId, missionId });
+    const submission = { ...submissionBase, evidence: recovery.evidence };
     if (human) await submitMissionOwnerDecision({ db, issueId: oldId, actor, data: {
       ...submission, ...(legacy ? {} : { humanRequest: { schemaVersion: 1 as const,
         requestKey: randomUUID(), expectedCurrentLifetimeId: null } }),
     } });
     if (terminal) await issueService(db).update(oldId, { status: "cancelled" });
-    return { companyId, missionId, agentId, sourceId, oldId, heartbeatId, mission: mission!, source: source!, actor };
+    return { companyId, missionId, agentId, sourceId, oldId, heartbeatId, mission: mission!, source: source!, actor, submission };
   }
   type World = Awaited<ReturnType<typeof world>>;
   const produce = (w: World, connection = db, deps: MissionServiceDeps = {}) =>
@@ -104,7 +107,7 @@ describeDb("C08 source anchor producer", () => {
     expect(now.lifetimeId).not.toBe(old.lifetimeId);
     expect(now.requestKey).not.toBe(old.requestKey);
     expect(now).toMatchObject({ anchorIssueId: next.id, heartbeatRunId: w.heartbeatId,
-      authorAgentId: w.agentId, submission, decisionEventId: old.decisionEventId,
+      authorAgentId: w.agentId, submission: w.submission, decisionEventId: old.decisionEventId,
       renewal: { schemaVersion: 1, previousLifetimeId: old.lifetimeId } });
     expect((await currentRow(w)).payload).toMatchObject({ recoveryNeeded: true, revision: 2,
       lifetimeId: now.lifetimeId, anchorIssueId: next.id });
@@ -180,10 +183,10 @@ describeDb("C08 source anchor producer", () => {
     const actor = { ...w.actor, runId };
     const projection = await readOwnerHumanRequest({ db, companyId: w.companyId, issueId: next.id, actor });
     expect(projection.anchorIssueId).toBe(next.id); expect(projection.card?.status).toBe("pending");
-    expect(projection.resubmit).toMatchObject(submission);
+    expect(projection.resubmit).toMatchObject(w.submission);
     const replay = await submitMissionOwnerDecision({ db, issueId: next.id, actor, data: projection.resubmit! });
     expect(replay).toMatchObject({ eventId: old.decisionEventId, lifetimeId: projection.lifetimeId,
-      operatorDecisionId: projection.card!.id, submission });
+      operatorDecisionId: projection.card!.id, submission: w.submission });
     expect(await cards(w)).toHaveLength(2);
     expect((await events(w)).filter((row) => row.eventType === "mission_owner_decision")).toHaveLength(1);
   });
@@ -271,7 +274,7 @@ describeDb("C08 source anchor producer", () => {
       readOwnerHumanRequest({ db, companyId: w.companyId, issueId: next.id, actor });
     const initial = await get();
     expect(initial).toMatchObject({ lifetimeId: old.lifetimeId, requestKey: null, anchorIssueId: next.id, recoveryNeeded: false, closure: closed.payload!.closure, card: null, delivery: null, resubmit: null });
-    const data = { ...submission, reason: "새 재발 요청", humanRequest: { schemaVersion: 1 as const, requestKey: randomUUID(), expectedCurrentLifetimeId: initial.lifetimeId } };
+    const data = { ...w.submission, reason: "새 재발 요청", humanRequest: { schemaVersion: 1 as const, requestKey: randomUUID(), expectedCurrentLifetimeId: initial.lifetimeId } };
     const send = (connection = db) => submitMissionOwnerDecision({ db: connection, issueId: next.id, actor, data });
     const unchanged = await snapshot(w), transaction = db.transaction.bind(db);
     const interrupted = vi.spyOn(db, "transaction").mockImplementationOnce((callback) => transaction(async (tx) => {
@@ -286,7 +289,7 @@ describeDb("C08 source anchor producer", () => {
     expect(replay).toEqual(fresh); expect(fresh.eventId).not.toBe(old.decisionEventId);
     const now = await currentLifetime(w), projection = await get();
     expect(now).toMatchObject({ anchorIssueId: next.id, heartbeatRunId: runId, authorAgentId: w.agentId,
-      requestKey: data.humanRequest.requestKey, submission: { ...submission, reason: data.reason } });
+      requestKey: data.humanRequest.requestKey, submission: { ...w.submission, reason: data.reason } });
     expect(now.lifetimeId).not.toBe(old.lifetimeId); expect(now.renewal).toBeUndefined();
     expect((await currentRow(w)).payload).toMatchObject({ revision: 3, lifetimeId: now.lifetimeId, anchorIssueId: next.id });
     expect(projection.card).toMatchObject({ id: fresh.operatorDecisionId, status: "pending",

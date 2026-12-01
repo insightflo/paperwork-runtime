@@ -108,7 +108,7 @@ export function registerMissionToolRecoveryCases(getDb: () => ReturnType<typeof 
     ]);
     expect(ownerActionIssues[0]?.description).toContain(`<!-- tool-step-recovery:${runId}:collect-signals -->`);
     expect(ownerActionIssues[0]?.description).toContain("Tool names: collect-signals-kr");
-    expect(ownerActionIssues[0]?.description).toContain("Local signal hint: transient_or_external");
+    expect(ownerActionIssues[0]?.description).toContain("Local signal hint: tool_bug_or_unknown");
     expect(ownerActionIssues[0]?.description).not.toContain("Local retry hint:");
     expect(ownerActionIssues[0]?.description).toContain("Main executor brief:");
     expect(ownerActionIssues[0]?.description).toContain("Mission: Tool step recovery mission");

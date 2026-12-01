@@ -9,6 +9,7 @@ import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowD
   workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario, type ToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
+import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 import { issueService } from "../services/issues.js";
@@ -21,12 +22,12 @@ const describeDb = support.supported ? describe : describe.skip;
 
 type World = {
   companyId: string; missionId: string; agentId: string; sourceId: string; issueId: string;
-  oversightId: string; childRunId: string; oversightRunId: string;
+  oversightId: string; childRunId: string; oversightRunId: string; evidence: string;
 };
 
-const keyed = (requestKey: string): MissionOwnerDecisionSubmit => ({
+const keyed = (requestKey: string, evidence: string): MissionOwnerDecisionSubmit => ({
   decision: "request_input", reason: "Need a human decision", nextAction: "Wait for the operator",
-  evidence: "authority regression", humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId: null },
+  evidence, humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId: null },
 });
 
 describeDb("C08 owner recovery authority", () => {
@@ -62,7 +63,8 @@ describeDb("C08 owner recovery authority", () => {
       { id: w.oversightRunId, companyId: w.companyId, agentId: w.agentId, issueId: w.oversightId, status: "running" },
     ]);
     await db.update(issues).set({ checkoutRunId: w.childRunId }).where(eq(issues.id, w.issueId));
-    return w;
+    const recovery = await insertFrozenMissionRecoveryEvidence(db, { companyId: w.companyId, missionId: w.missionId });
+    return { ...w, evidence: recovery.evidence };
   }
 
   function app(w: World, runId: string) {
@@ -78,7 +80,7 @@ describeDb("C08 owner recovery authority", () => {
     return server;
   }
   const url = (w: World) => `/api/issues/${w.issueId}/owner-recovery/decision`;
-  const post = (w: World, runId: string, data = keyed("authority-key")) => request(app(w, runId)).post(url(w)).send(data);
+  const post = (w: World, runId: string, data = keyed("authority-key", w.evidence)) => request(app(w, runId)).post(url(w)).send(data);
   const get = (w: World, runId: string) => request(app(w, runId)).get(`${url(w)}/current`);
 
   async function anotherMissionRun(w: World) {
@@ -152,7 +154,7 @@ describeDb("C08 owner recovery authority", () => {
 
   it("allows same-mission oversight reads but keeps writes and foreign reads closed", async () => {
     const w = await world();
-    const submitted = await post(w, w.childRunId, keyed("inspection-key"));
+    const submitted = await post(w, w.childRunId, keyed("inspection-key", w.evidence));
     expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
 
     const read = await get(w, w.oversightRunId);
@@ -161,7 +163,7 @@ describeDb("C08 owner recovery authority", () => {
 
     expect((await get(w, await anotherMissionRun(w))).status).toBe(409);
     expect((await get(w, await foreignRun())).status).toBe(409);
-    expect((await post(w, w.oversightRunId, keyed("oversight-write"))).status).toBe(409);
+    expect((await post(w, w.oversightRunId, keyed("oversight-write", w.evidence))).status).toBe(409);
     const exact = await get(w, w.childRunId);
     expect(exact.status).toBe(200);
     expect(exact.body.requestKey).toBe("inspection-key");

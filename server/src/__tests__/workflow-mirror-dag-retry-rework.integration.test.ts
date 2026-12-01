@@ -30,6 +30,7 @@ describeEmbeddedPostgres("mirror DAG retry and decision rework", () => {
     const failureResult = await processOneMechanicalQa(seed, requests, {
       success: false,
       error: "simulated qa failure",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
     expect(requests).toHaveLength(1);
     expect(failureResult.status).toBe("running");

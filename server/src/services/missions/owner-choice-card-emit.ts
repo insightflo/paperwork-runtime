@@ -33,6 +33,7 @@ import {
   type OwnerChoiceCardPayload,
 } from "./owner-choice-card-contract.js";
 import { isPendingMissionHumanCardUniqueViolation } from "./mission-owner-human-input-card.js";
+import { fenceMissionHumanCardAdmission } from "../operator-decision-human-card-fence.js";
 
 export const OWNER_CHOICE_CARD_REQUESTED_ACTION = "mission.owner.choice_card_requested";
 
@@ -197,6 +198,16 @@ export async function emitMissionOwnerChoiceCard(db: Db, input: EmitMissionOwner
         }
         return { id: existing.id, replayed: true as const };
       }
+      await tx.select({ id: missions.id }).from(missions).where(and(
+        eq(missions.id, input.missionId), eq(missions.companyId, input.companyId),
+      )).for("update");
+      const contextForStorage = { ...fullContext, ...(targetSnapshot ? { targetSnapshot } : {}) };
+      const fence = await fenceMissionHumanCardAdmission(tx as unknown as Db, {
+        companyId: input.companyId, missionId: input.missionId,
+        sourceId: validated.input.sourceId, sourceContext: contextForStorage,
+        actorId: input.actor.id, kindOverride: "decision:choice",
+      });
+      if (fence.existingCardId) return { id: fence.existingCardId, replayed: true as const };
       const [created] = await tx.insert(operatorDecisions).values({
         companyId: input.companyId,
         requestKey: validated.input.requestKey,
@@ -208,7 +219,7 @@ export async function emitMissionOwnerChoiceCard(db: Db, input: EmitMissionOwner
         description: validated.input.description,
         sourceType: validated.input.sourceType,
         sourceId: validated.input.sourceId,
-        sourceContext: { ...fullContext, ...(targetSnapshot ? { targetSnapshot } : {}) } as OperatorDecisionSourceContextJson,
+        sourceContext: fence.storedSourceContext as unknown as OperatorDecisionSourceContextJson,
         issueId,
         requestedByAgentId: input.actor.type === "agent" ? input.actor.id : null,
         requestedByUserId: input.actor.type === "user" ? input.actor.id : null,

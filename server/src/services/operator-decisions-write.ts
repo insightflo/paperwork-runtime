@@ -1,6 +1,6 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, missions, operatorDecisions } from "@paperclipai/db";
+import { activityLog, agents, operatorDecisions } from "@paperclipai/db";
 import { operatorDecisionOutcomeInputSchema } from "@paperclipai/shared/validators/operator-decision";
 import { conflict, forbidden, notFound } from "../errors.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
@@ -11,6 +11,7 @@ import {
   type OperatorDecisionActor,
 } from "./operator-decision-create.js";
 import { operatorDecisionResolutionWriteService } from "./operator-decision-resolution-write.js";
+import { reconcileStaleMissionHumanCards } from "./operator-decision-stale-card-reconciler.js";
 import {
   collectTargetSnapshotMismatch,
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
@@ -125,6 +126,7 @@ export function operatorDecisionWriteService(db: Db) {
   //   않는다(사람이 볼 새 없이 승인 버튼이 사라진 2026-10-17 라이브 사고 방지 유지).
   //   미션 completed 추가: 종료 미션에 남은 카드는 답할 수 없다(R3, 2026-11-02 미션에 5일 방치 사례).
   async function sweepStalePendingCards(now = new Date()) {
+    const reconciled = await reconcileStaleMissionHumanCards(db, { now, batchLimit: STALE_SWEEP_BATCH_LIMIT });
     const candidates = await db.select({
       id: operatorDecisions.id,
       companyId: operatorDecisions.companyId,
@@ -132,32 +134,19 @@ export function operatorDecisionWriteService(db: Db) {
       sourceContext: operatorDecisions.sourceContext,
     }).from(operatorDecisions).where(and(
       eq(operatorDecisions.status, "pending"),
+      ne(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
       isNull(operatorDecisions.qualityActionId),
       sql`coalesce(${operatorDecisions.sourceContext}, '{}'::jsonb) ? 'targetSnapshot'`,
     )).limit(STALE_SWEEP_BATCH_LIMIT);
 
-    let checked = 0;
-    let cancelled = 0;
+    let checked = reconciled.checked;
+    let cancelled = reconciled.cancelled;
     for (const candidate of candidates) {
       const snapshot = readTargetSnapshot(candidate.sourceContext);
       // 재검증 식별자(issueId/workflowRunId/stepRunId) 없는 스냅샷은 판정 불가 — 쓰지 않고 건너뛴다.
       if (!snapshot || (snapshot.issueId == null && snapshot.workflowRunId == null && snapshot.stepRunId == null)) continue;
       checked += 1;
-      const moi = candidate.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE;
-      // [moi 2026-11-08] mission_alive: 식별자 소멸만 취소 트리거 — 대상 상태 변화(앵커 종결 포함)는 취소하지 않는다.
-      const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot,
-        moi ? "mission_alive" : "exact");
-      if (moi) {
-        // [moi] 미션 종료 판정 — missionId 는 moi 카드 생성 시 항상 채워진다(빠면 판정 불가로 통과).
-        const sourceContext = candidate.sourceContext as unknown as Record<string, unknown> | null;
-        const missionId = typeof sourceContext?.missionId === "string" ? sourceContext.missionId : null;
-        if (missionId) {
-          const mission = await db.select({ companyId: missions.companyId, status: missions.status }).from(missions)
-            .where(eq(missions.id, missionId)).then((rows) => rows[0] ?? null);
-          if (mission?.companyId === candidate.companyId
-            && (mission.status === "cancelled" || mission.status === "completed")) mismatch.push("missionStatus");
-        }
-      }
+      const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot, "exact");
       if (mismatch.length === 0) continue; // 여전히 일치 — 아무 것도 쓰지 않는다.
       const cancelledNow = await db.transaction(async (tx) => {
         const updated = await tx.update(operatorDecisions).set({

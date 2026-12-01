@@ -7,27 +7,15 @@
 // [수정시 주의] 새 실패 클래스/정책 추가 시 ToolStepFailureClass·ToolStepRetryPolicy union과 분기 동기화.
 import { workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
+import { normalizeWorkflowRetryPolicy } from "../workflow/retry-policy.js";
 import { asStringArray, asTrimmedString, isRecord } from "./utils.js";
+import { readToolStepProducerFailure, type ToolStepProducerFailure } from "./tool-step-producer-failure.js";
 
-export type ToolStepFailureClass =
-  | "missing_file"
-  | "permission_denied"
-  | "auth_missing"
-  | "rate_limit"
-  | "timeout"
-  | "parse_error"
-  | "transient_or_external"
-  | "input_contract"
-  | "tool_bug_or_unknown"
-  | "side_effect_risk";
+export type ToolStepFailureClass = "missing_file" | "permission_denied" | "tool_grant_missing" | "unsupported_step" | "auth_missing"
+  | "rate_limit" | "timeout" | "parse_error" | "dispatch_failure" | "transient_or_external" | "input_contract" | "tool_bug_or_unknown" | "side_effect_risk";
 
-export type ToolStepRetryPolicy =
-  | "do_not_retry_until_config_fixed"
-  | "do_not_retry_until_auth_configured"
-  | "retry_with_bounded_backoff"
-  | "manual_owner_decision_required"
-  | "fix_input_contract_before_retry"
-  | "inspect_tool_logs_before_retry";
+export type ToolStepRetryPolicy = "do_not_retry_until_config_fixed" | "do_not_retry_until_auth_configured" | "retry_with_bounded_backoff"
+  | "manual_owner_decision_required" | "owner_human_action_required" | "fix_input_contract_before_retry" | "inspect_tool_logs_before_retry";
 
 export type ToolStepFailureClassification = {
   className: ToolStepFailureClass;
@@ -35,7 +23,28 @@ export type ToolStepFailureClassification = {
   rationale: string;
   requiredAction: string;
   evidence: string[];
+  missingToolName?: string;
+  missingAgentName?: string;
+  /** Structured result of the deterministic safety decision; prose rationale remains display-only. */
+  autoRetryEligible?: boolean;
+  /** Internal provenance marker: true only when a validated versioned producer failure decided the class. */
+  typedEvidence?: boolean;
 };
+
+export const TOOL_STEP_FAILURE_AUTO_RETRY_MAX = 2;
+
+export function toolStepFailureAutoRetryMaxRetries(step: WorkflowStep | Record<string, unknown> | null | undefined): number {
+  const raw = step && isRecord(step) && typeof step.maxRetries === "number" && Number.isFinite(step.maxRetries)
+    ? Math.floor(step.maxRetries)
+    : undefined;
+  return raw !== undefined && raw >= 0 ? Math.min(raw, TOOL_STEP_FAILURE_AUTO_RETRY_MAX) : TOOL_STEP_FAILURE_AUTO_RETRY_MAX;
+}
+
+export function isToolStepFailureAutoRetryable(classification: ToolStepFailureClassification): boolean {
+  return classification.autoRetryEligible === true
+    && classification.retryPolicy === "retry_with_bounded_backoff"
+    && ["dispatch_failure", "transient_or_external", "rate_limit", "timeout"].includes(classification.className);
+}
 
 export function getWorkflowStepToolNames(step: WorkflowStep | Record<string, unknown> | null | undefined): string[] {
   if (!step || !isRecord(step)) return [];
@@ -65,12 +74,16 @@ export function toolStepFailureEvidence(stepRun: typeof workflowStepRuns.$inferS
   // “생산자 문제”로 오진단. 인자 가시성이 원인 좁히기의 출발점.
   const invocationArgsRecorded = Object.prototype.hasOwnProperty.call(toolInvocation, "args");
   const values = [
+    ["retryCount", stepRun.retryCount > 0 ? stepRun.retryCount : undefined],
+    ["retryAttemptCount", Array.isArray(metadata.workflowRetryAttempts) ? metadata.workflowRetryAttempts.length : undefined],
+    ["workflowRetryExhaustion", isRecord(metadata.workflowRetryExhaustion) ? JSON.stringify(metadata.workflowRetryExhaustion) : undefined],
     ["exitCode", toolResult.exitCode],
     ["error", toolResult.error],
     ["stderr", toolResult.stderr],
     ["stdout", toolResult.stdout],
     ["toolName", toolResult.toolName],
     ["toolInvocationArgs", invocationArgsRecorded ? (JSON.stringify(toolInvocation.args) ?? undefined) : undefined],
+    ["dispatchError", toolInvocation.dispatchError],
     ["lastDispatchErrorSummary", stepRun.lastDispatchErrorSummary],
   ];
   return values
@@ -82,109 +95,151 @@ export function toolStepFailureEvidence(stepRun: typeof workflowStepRuns.$inferS
     .filter((value): value is string => Boolean(value));
 }
 
+
+const typedFailureDisplayCause: Partial<Record<ToolStepFailureClass, string>> = {
+  timeout: "execution or provider timeout",
+  rate_limit: "provider or upstream rate limit",
+  transient_or_external: "transient network or external dependency failure",
+  dispatch_failure: "dispatch or delivery failure",
+  missing_file: "missing file",
+  permission_denied: "permission denied",
+  tool_grant_missing: "required tool grant is absent",
+  auth_missing: "required credential or auth is missing",
+  parse_error: "machine output parse error",
+  input_contract: "input contract violation",
+  side_effect_risk: "side-effect safety risk",
+  unsupported_step: "unsupported or misconfigured step",
+};
+
+const typedFailureRequiredAction: Partial<Record<ToolStepFailureClass, string>> = {
+  tool_grant_missing: "Do not auto-grant. A human operator must grant the tool or reassign/repair the workflow before retrying.",
+  missing_file: "Restore or correct the required file path before retrying.",
+  permission_denied: "Repair filesystem or upstream permissions before retrying.",
+  auth_missing: "Configure the missing credential before retrying.",
+  parse_error: "Repair the producer output contract before retrying.",
+  input_contract: "Repair the input contract before retrying.",
+  unsupported_step: "Fix the workflow step definition before retrying.",
+  side_effect_risk: "Require a human owner decision because side effects are not proven idempotent.",
+};
+
+function typedFailureClassification(failure: ToolStepProducerFailure, evidence: string[]): ToolStepFailureClassification {
+  const transient = failure.retryability === "transient";
+  const className: ToolStepFailureClass = failure.code === "timeout" ? "timeout"
+    : failure.code === "rate_limit" ? "rate_limit"
+    : failure.code === "network_transient" || failure.code === "external_unavailable" ? "transient_or_external"
+    : failure.code === "dispatch_transient" || failure.code === "dispatch_permanent" ? "dispatch_failure"
+    : failure.code === "tool_bug" ? "tool_bug_or_unknown"
+    : failure.code;
+  const retryPolicy: ToolStepRetryPolicy = !transient
+    ? className === "auth_missing" ? "do_not_retry_until_auth_configured"
+      : className === "missing_file" || className === "permission_denied" || className === "unsupported_step" ? "do_not_retry_until_config_fixed"
+      : className === "tool_grant_missing" ? "owner_human_action_required"
+      : className === "side_effect_risk" ? "manual_owner_decision_required"
+      : className === "parse_error" || className === "input_contract" ? "fix_input_contract_before_retry"
+      : "inspect_tool_logs_before_retry"
+    : "retry_with_bounded_backoff";
+  return {
+    className,
+    retryPolicy,
+    rationale: `${typedFailureDisplayCause[className] ?? "producer-reported failure"}; proven by validated schemaVersion 1 producer failure code (${failure.code}) as ${failure.retryability}.`,
+    requiredAction: transient
+      ? "Use only the bounded deterministic retry path; inspect durable side-effect evidence before any manual retry."
+      : `${typedFailureRequiredAction[className] ?? "Repair the typed permanent cause before retrying."} stdout/stderr text cannot change this decision.`,
+    evidence,
+    autoRetryEligible: transient,
+    typedEvidence: true,
+  };
+}
+
 export function classifyToolStepFailure(
   step: WorkflowStep | Record<string, unknown> | null | undefined,
   stepRun: typeof workflowStepRuns.$inferSelect,
 ): ToolStepFailureClassification {
   const evidence = toolStepFailureEvidence(stepRun);
-  const runtimeText = evidence.join("\n").toLowerCase();
-  const stepText = [
-    step && isRecord(step) ? asTrimmedString(step.id) : null,
-    step && isRecord(step) ? asTrimmedString(step.name) : null,
-    step && isRecord(step) ? asTrimmedString(step.description) : null,
-    ...getWorkflowStepToolNames(step),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
+  const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
+  const toolInvocation = isRecord(metadata.toolInvocation) ? metadata.toolInvocation : {};
+  const toolResult = isRecord(metadata.toolResult) ? metadata.toolResult : null;
+  const toolNames = getWorkflowStepToolNames(step);
+  const stepType = step && isRecord(step) ? asTrimmedString(step.type)?.toLowerCase() : undefined;
+  const supportedDeclaredType = stepType === undefined || stepType === "" || stepType === "agent" || stepType === "tool";
+  if (!step || !isRecord(step) || !supportedDeclaredType || (stepType === "tool" && toolNames.length === 0)) {
+    return {
+      className: "unsupported_step",
+      retryPolicy: "do_not_retry_until_config_fixed",
+      rationale: "The workflow step definition is missing or is not an executable agent/tool step configuration.",
+      requiredAction: "Fix the workflow step type and declare at least one executable tool before retrying or resuming the workflow.",
+      evidence,
+      typedEvidence: true,
+    };
+  }
 
-  if (/(enoent|no such file or directory|can't open file|cannot find module|module not found)/i.test(runtimeText)) {
-    return {
-      className: "missing_file",
-      retryPolicy: "do_not_retry_until_config_fixed",
-      rationale: "The captured runtime output shows a missing file/module/path, so repeating the same command cannot recover it.",
-      requiredAction: "Fix the command, cwd, tool registration, dependency install, or source path first; then verify the tool directly before resuming the workflow.",
-      evidence,
-    };
+  const typedFailure = readToolStepProducerFailure(toolResult?.failure)
+    ?? readToolStepProducerFailure(toolInvocation.dispatchFailure);
+  if (typedFailure) {
+    const classification = typedFailureClassification(typedFailure, evidence);
+    if (classification.className === "tool_grant_missing") {
+      classification.missingToolName = asTrimmedString(toolInvocation.toolName) ?? asTrimmedString(toolResult?.toolName) ?? toolNames[0];
+      classification.missingAgentName = asTrimmedString(step.agentName) ?? asTrimmedString(step.agentId) ?? undefined;
+    }
+    return classification;
   }
-  if (/(permission denied|eacces|operation not permitted|not executable)/i.test(runtimeText)) {
+
+  const dispatchError = asTrimmedString(toolInvocation.dispatchError) ?? (!toolResult ? asTrimmedString(stepRun.lastDispatchErrorSummary) : undefined);
+  if (dispatchError) {
     return {
-      className: "permission_denied",
-      retryPolicy: "do_not_retry_until_config_fixed",
-      rationale: "The captured runtime output shows a local permission/executable problem.",
-      requiredAction: "Fix file permissions, executable bits, sandbox access, or credential file access before retrying.",
-      evidence,
-    };
-  }
-  if (/(unauthorized|forbidden|authentication|auth|api key|token|credential|401|403)/i.test(runtimeText)) {
-    return {
-      className: "auth_missing",
-      retryPolicy: "do_not_retry_until_auth_configured",
-      rationale: "The captured runtime output points at missing or rejected credentials.",
-      requiredAction: "Configure or refresh the required credentials/secrets, then run a narrow credential check before retrying.",
-      evidence,
-    };
-  }
-  if (/(rate limit|too many requests|http 429|\b429\b|quota exceeded)/i.test(runtimeText)) {
-    return {
-      className: "rate_limit",
-      retryPolicy: "retry_with_bounded_backoff",
-      rationale: "The captured runtime output shows provider throttling.",
-      requiredAction: "Retry only with bounded backoff after confirming provider limits and avoiding duplicate side effects.",
-      evidence,
-    };
-  }
-  if (/(timed out|timeout|etimedout|deadline exceeded|socket hang up)/i.test(runtimeText)) {
-    return {
-      className: "timeout",
-      retryPolicy: "retry_with_bounded_backoff",
-      rationale: "The captured runtime output shows an execution or provider timeout.",
-      requiredAction: "Check whether partial side effects occurred, then retry with bounded backoff only if the step is idempotent or safe.",
-      evidence,
-    };
-  }
-  if (/(syntaxerror|json\.parse|unexpected token|invalid json|parse error|bad control character)/i.test(runtimeText)) {
-    return {
-      className: "parse_error",
-      retryPolicy: "fix_input_contract_before_retry",
-      rationale: "The captured runtime output shows parsing or serialization failure.",
-      requiredAction: "Fix the malformed input/output contract or parser expectation before retrying.",
+      className: "dispatch_failure",
+      retryPolicy: "inspect_tool_logs_before_retry",
+      rationale: "The step failed before a durable tool result, but no validated transient producer failure code authorizes another execution.",
+      requiredAction: "Inspect dispatch/orphan diagnostics and repair the runtime or record a versioned producer failure code; do not auto-retry an unrecognized fault.",
       evidence,
     };
   }
 
-  if (/\b(send|telegram|slack|email|publish|upload|post|deploy|write|mutat|trade|order)\b/.test(stepText)) {
-    return {
-      className: "side_effect_risk",
-      retryPolicy: "manual_owner_decision_required",
-      rationale: "The tool name or description suggests an external side effect, so retry can duplicate delivery or mutation.",
-      requiredAction: "Inspect tool logs and side-effect evidence first; require an explicit owner decision before retrying.",
-      evidence,
-    };
-  }
-  if (/\b(schema|contract|input|argument|arg|payload|validation|required|missing)\b/.test(stepText)) {
-    return {
-      className: "input_contract",
-      retryPolicy: "fix_input_contract_before_retry",
-      rationale: "The step metadata points at a likely input or payload contract failure.",
-      requiredAction: "Repair the upstream input contract or workflow step arguments before resuming the failed step.",
-      evidence,
-    };
-  }
-  if (/\b(fetch|collect|crawl|scrape|scan|search|api|http|network|timeout|rate|external)\b/.test(stepText)) {
-    return {
-      className: "transient_or_external",
-      retryPolicy: "retry_with_bounded_backoff",
-      rationale: "The step appears to depend on external collection or network access.",
-      requiredAction: "Check provider availability/rate limits and retry only with bounded backoff when the external condition is clear.",
-      evidence,
-    };
-  }
   return {
     className: "tool_bug_or_unknown",
     retryPolicy: "inspect_tool_logs_before_retry",
-    rationale: "The failed tool step has no linked issue and no persisted error detail that proves a safe retry path.",
-    requiredAction: "Inspect tool runtime logs; if the tool implementation failed, create/fix the tool bug before resuming the mission.",
+    rationale: "The failed tool step has durable output diagnostics but no validated typed failure code that proves a safe retry path.",
+    requiredAction: "Inspect tool runtime logs; if the tool implementation failed, fix it or emit a versioned typed failure before resuming the mission.",
     evidence,
+  };
+}
+
+export type ToolStepRetryEligibilityDecision = {
+  classification: ToolStepFailureClassification;
+  automaticRetry: boolean;
+  configuredRetryAllowed: boolean;
+  stepTypeSupported: boolean;
+  retryCeiling: number;
+  retryExhausted: boolean;
+  deferRecoveryCard: boolean;
+};
+
+export function decideToolStepRetryEligibility(
+  step: WorkflowStep | Record<string, unknown> | null | undefined,
+  stepRun: typeof workflowStepRuns.$inferSelect,
+): ToolStepRetryEligibilityDecision {
+  const classification = classifyToolStepFailure(step, stepRun);
+  const automaticRetry = isToolStepFailureAutoRetryable(classification);
+  const hardNonRetryable = classification.className === "unsupported_step"
+    || (classification.className === "tool_grant_missing" && classification.typedEvidence === true);
+  // Configured retry is still an execution decision: only validated transient producer evidence may unlock it.
+  const configuredRetryAllowed = !hardNonRetryable && classification.autoRetryEligible === true;
+  const configuredPolicy = normalizeWorkflowRetryPolicy(step ?? {});
+  const retryCeiling = automaticRetry ? toolStepFailureAutoRetryMaxRetries(step)
+    : configuredRetryAllowed && configuredPolicy.enabled ? configuredPolicy.maxRetries : 0;
+  const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : {};
+  const exhaustion = isRecord(metadata.workflowRetryExhaustion) ? metadata.workflowRetryExhaustion : null;
+  const markerExhausted = exhaustion !== null && retryCeiling > 0
+    && typeof exhaustion.maxRetries === "number" && exhaustion.maxRetries === retryCeiling
+    && typeof exhaustion.attempts === "number" && exhaustion.attempts > retryCeiling;
+  const retryExhausted = retryCeiling > 0 && (stepRun.retryCount >= retryCeiling || markerExhausted);
+  return {
+    classification,
+    automaticRetry,
+    configuredRetryAllowed,
+    stepTypeSupported: classification.className !== "unsupported_step",
+    retryCeiling,
+    retryExhausted,
+    deferRecoveryCard: retryCeiling > 0 && !retryExhausted,
   };
 }

@@ -1,7 +1,7 @@
 // server/src/services/missions/mission-owner-human-input-card.ts
 // Bridges structured mission-owner requests into operator cards. moi1 binds an event and moi2 a saved lifetime.
 // Only callers that verified a workflowRuns row may set workflowRunId; unresolved anchors fail with 422.
-// Card writes remain post-commit and retain the caller's existing 5xx contract.
+// Keyed owner submissions materialize cards in the same locked root transaction as the request ledger.
 import type { Db } from "@paperclipai/db";
 import { activityLog, operatorDecisions } from "@paperclipai/db";
 import type {

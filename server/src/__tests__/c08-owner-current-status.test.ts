@@ -13,6 +13,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 import { readOwnerHumanRequest } from "../services/missions/owner-human-request-read.js";
+import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { publishLiveEvent } from "../services/live-events.js";
 
@@ -20,10 +21,10 @@ vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
 type World = { companyId: string; missionId: string; agentId: string; sourceId: string;
-  issueId: string; runId: string; oldRunId: string };
+  issueId: string; runId: string; oldRunId: string; evidence: string };
 const keyed = (requestKey = "A", expectedCurrentLifetimeId: string | null = null,
-  reason = "원문"): MissionOwnerDecisionSubmit => ({ decision: "request_input", reason,
-  nextAction: "사람 확인", evidence: "원천 근거",
+  reason = "원문", evidence = "원천 근거"): MissionOwnerDecisionSubmit => ({ decision: "request_input", reason,
+  nextAction: "사람 확인", evidence,
   humanRequest: { schemaVersion: 1, requestKey, expectedCurrentLifetimeId } });
 
 describeDb("P0-21 owner-recovery current read status", () => {
@@ -49,8 +50,9 @@ describeDb("P0-21 owner-recovery current read status", () => {
     await db.insert(heartbeatRuns).values([w.oldRunId, w.runId].map((id) => ({ id,
       companyId: w.companyId, agentId: w.agentId, issueId: w.issueId,
       status: id === w.runId ? "running" : "succeeded" })));
-    await db.update(issues).set({ checkoutRunId: w.oldRunId }).where(eq(issues.id, w.issueId));
-    return w;
+    await db.update(issues).set({ checkoutRunId: w.runId }).where(eq(issues.id, w.issueId));
+    const recovery = await insertFrozenMissionRecoveryEvidence(db, { companyId: w.companyId, missionId: w.missionId });
+    return { ...w, evidence: recovery.evidence };
   }
   function app(w: World) {
     const server = express(); server.use(express.json());
@@ -95,7 +97,7 @@ describeDb("P0-21 owner-recovery current read status", () => {
 
   it("keeps a present request and real conflicts unchanged on the same read path", async () => {
     const w = await world(), other = await world();
-    const first = await request(app(w)).post(url(w)).send(keyed());
+    const first = await request(app(w)).post(url(w)).send(keyed("A", null, "원문", w.evidence));
     expect(first.status, JSON.stringify(first.body)).toBe(201);
     expect(await getExpecting(w, 200)).toMatchObject({ lifetimeId: first.body.lifetimeId,
       requestKey: "A", anchorIssueId: w.issueId, recoveryNeeded: true,

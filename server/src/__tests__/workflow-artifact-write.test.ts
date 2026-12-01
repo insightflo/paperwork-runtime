@@ -2,12 +2,18 @@ import { mkdtemp, mkdir, readdir, readFile, readlink, rename, rm, symlink, realp
 import { execFileSync, spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { captureArtifactRoot } from "../services/workflow/artifact-files.js";
 import { createArtifactDirectory } from "../services/workflow/artifact-writer.js";
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+const artifactIoBin = process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+delete process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+afterAll(() => {
+  if (artifactIoBin === undefined) delete process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+  else process.env.PAPERCLIP_ARTIFACT_IO_BIN = artifactIoBin;
 });
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) { execFileSync("chmod", ["-R", "u+w", root]); await rm(root, { recursive: true, force: true }); } });

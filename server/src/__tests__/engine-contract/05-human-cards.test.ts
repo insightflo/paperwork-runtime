@@ -77,7 +77,10 @@ describeEP("engine-contract S10/S11/S12 — human decision cards (#678/#680)", (
     // DB 부분 고유 인덱스 자체도 같은 계약 — 직접 insert 는 23505 로 거부된다.
     let indexError: unknown = null;
     try {
-      await seedPendingHumanCard(w.db, { companyId: w.companyId, missionId: mission.id });
+      const firstContext = first.decision.sourceContext as Record<string, unknown>;
+      await seedPendingHumanCard(w.db, { companyId: w.companyId, missionId: mission.id,
+        decisionKind: String(firstContext.decisionKind ?? "legacy"),
+        humanCardTargetKey: String(firstContext.humanCardTargetKey ?? "") });
     } catch (error) {
       indexError = error;
     }

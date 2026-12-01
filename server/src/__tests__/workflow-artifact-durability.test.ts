@@ -4,13 +4,19 @@ import { execFileSync, spawn } from "node:child_process";
 import type { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { captureArtifactRoot } from "../services/workflow/artifact-files.js";
 import { createArtifactDirectory, writeArtifactFile } from "../services/workflow/artifact-writer.js";
 
 vi.mock("node:child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+const artifactIoBin = process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+delete process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+afterAll(() => {
+  if (artifactIoBin === undefined) delete process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+  else process.env.PAPERCLIP_ARTIFACT_IO_BIN = artifactIoBin;
 });
 const roots: string[] = [];
 const bytes = Buffer.from("C03_PROBE_PAYLOAD: complete validated machine receipt");
