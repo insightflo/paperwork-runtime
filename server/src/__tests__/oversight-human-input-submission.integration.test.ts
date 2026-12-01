@@ -6,6 +6,7 @@ import {
 } from "@paperclipai/db";
 import { and, eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { HUMAN_OPERATOR_REQUEST_ACTION } from "../services/missions/human-operator-alert-events.js";
 import { listCompanyHumanOperatorRequests } from "../services/missions/human-operator-requests.js";
@@ -65,7 +66,7 @@ describeEP("oversight structured human-input submissions", () => {
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
     const workflowId = randomUUID(), workflowRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "OversightWF", stepsJson: [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, status: "failed", triggeredBy: "test" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, companyId, missionId, workflowId, status: "failed" });
     const [terminal] = await db.insert(workflowTerminalDecisions).values({
       companyId, workflowRunId, decidedAuthorityVersion: 0, decision: "failed",
       policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test",

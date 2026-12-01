@@ -121,6 +121,7 @@ describeEP("workflow step retry exhaustion markers", () => {
       lastDispatchErrorSummary: "boom",
       lastDispatchAttemptAt: new Date("2026-07-22T15:00:00.000Z"),
       metadata: {
+        toolResult: { success: false, error: "boom", failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } },
         workflowRetry: {
           state: "dispatching",
           retryNumber: 25,

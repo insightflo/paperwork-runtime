@@ -216,11 +216,12 @@ describeDb("emitMissionOwnerChoiceCard (embedded pg)", () => {
     expect((await postCard(routeBody(), otherAgentId)).status).toBe(403);
   });
 
-  it("surfaces a second pending mission card as 409 through the route", async () => {
-    expect((await postCard(routeBody("pending-first"))).status).toBe(201);
+  it("folds a repeated pending same-kind mission card through the route", async () => {
+    const first = await postCard(routeBody("pending-first"));
+    expect(first.status).toBe(201);
     const res = await postCard(routeBody("pending-second"));
-    expect(res.status).toBe(409);
-    expect(res.body).toMatchObject({ error: "Mission already has a pending human decision card" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ replayed: true, data: { id: first.body.data.id } });
   });
 
 });

@@ -14,12 +14,13 @@ import { missionService, type MissionServiceDeps } from "../services/missions.js
 import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-const submission = { decision: "request_input" as const, reason: "원작성 요청",
-  nextAction: "사람 확인", evidence: "원작성 근거" };
+const submissionBase = { decision: "request_input" as const, reason: "원작성 요청",
+  nextAction: "사람 확인" };
 
 describeDb("human card runaway repair (R1–R4)", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: Db;
@@ -46,12 +47,14 @@ describeDb("human card runaway repair (R1–R4)", () => {
     await db.insert(heartbeatRuns).values({ id: heartbeatId, companyId, agentId, issueId: oldId, status: "running" });
     await issueService(db).checkout(oldId, agentId, ["todo"], heartbeatId);
     const actor = { actorType: "agent" as const, actorId: agentId, agentId, runId: heartbeatId };
+    const recovery = await insertFrozenMissionRecoveryEvidence(db, { companyId, missionId });
+    const submission = { ...submissionBase, evidence: recovery.evidence };
     if (human) await submitMissionOwnerDecision({ db, issueId: oldId, actor, data: {
       ...submission, ...(legacy ? {} : { humanRequest: { schemaVersion: 1 as const,
         requestKey, expectedCurrentLifetimeId: null } }),
     } });
     if (terminal) await issueService(db).update(oldId, { status: "cancelled" });
-    return { companyId, missionId, agentId, sourceId, oldId, heartbeatId, mission: mission!, source: source!, actor };
+    return { companyId, missionId, agentId, sourceId, oldId, heartbeatId, mission: mission!, source: source!, actor, submission, evidence: recovery.evidence };
   }
   type World = Awaited<ReturnType<typeof world>>;
   const produce = (w: World, deps: MissionServiceDeps = {}) =>
@@ -121,7 +124,7 @@ describeDb("human card runaway repair (R1–R4)", () => {
     const w = await world(false, false, false); // 열린 앵커, 제출 없음
     await seedSourceRun(w, { errorCode: "issue_status_blocked", settled: false });
     await expect(submitMissionOwnerDecision({ db, issueId: w.oldId, actor: w.actor, data: {
-      decision: "escalate", reason: "429 로 막혔다고 판단", evidence: "run error",
+      decision: "escalate", reason: "429 로 막혔다고 판단", evidence: w.evidence,
     } })).rejects.toMatchObject({ status: 422,
       details: expect.objectContaining({ code: "mission_owner_human_input_auto_recoverable" }) });
     expect((await cards(w)).filter((row) => row.status === "pending")).toHaveLength(0);
@@ -131,7 +134,7 @@ describeDb("human card runaway repair (R1–R4)", () => {
     const w = await world(false, false, false);
     await seedSourceRun(w, { errorCode: "commandcode_permission_denied", settled: true });
     await submitMissionOwnerDecision({ db, issueId: w.oldId, actor: w.actor, data: {
-      decision: "escalate", reason: "권한 거부로 진행 불가", evidence: "permission denied",
+      decision: "escalate", reason: "권한 거부로 진행 불가", evidence: w.evidence,
     } });
     expect((await cards(w)).filter((row) => row.status === "pending")).toHaveLength(1);
   });
@@ -143,7 +146,7 @@ describeDb("human card runaway repair (R1–R4)", () => {
     expect(existing).toBeTruthy();
     // 새 요청 키로 같은 미션에 재요청 — 수정 전에는 두 번째 lifetime+카드가 발행됐다.
     await expect(submitMissionOwnerDecision({ db, issueId: w.oldId, actor: w.actor, data: {
-      ...submission, reason: "같은 미션 반복 요청",
+      ...w.submission, reason: "같은 미션 반복 요청",
       humanRequest: { schemaVersion: 1 as const, requestKey: randomUUID(), expectedCurrentLifetimeId: null },
     } })).rejects.toMatchObject({ status: 422,
       details: expect.objectContaining({ code: "mission_owner_human_input_card_pending" }) });
@@ -156,11 +159,11 @@ describeDb("human card runaway repair (R1–R4)", () => {
     const requestKey = randomUUID();
     const w = await world(true, false, false, "blocked", requestKey);
     const first = await submitMissionOwnerDecision({ db, issueId: w.oldId, actor: w.actor, data: {
-      ...submission, humanRequest: { schemaVersion: 1 as const, requestKey, expectedCurrentLifetimeId: null },
+      ...w.submission, humanRequest: { schemaVersion: 1 as const, requestKey, expectedCurrentLifetimeId: null },
     } });
     expect((await cards(w)).filter((row) => row.status === "pending")).toHaveLength(1);
     const replay = await submitMissionOwnerDecision({ db, issueId: w.oldId, actor: w.actor, data: {
-      ...submission, humanRequest: { schemaVersion: 1 as const, requestKey,
+      ...w.submission, humanRequest: { schemaVersion: 1 as const, requestKey,
         expectedCurrentLifetimeId: first.lifetimeId ?? null },
     } });
     expect(replay.lifetimeId).toBe(first.lifetimeId); // 게이트가 재전송을 막지 않는다

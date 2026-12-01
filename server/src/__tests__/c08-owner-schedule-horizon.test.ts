@@ -14,6 +14,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { publishLiveEvent } from "../services/live-events.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
@@ -61,10 +62,10 @@ describeDb("C08 schedule-horizon gate on owner human submissions", () => {
       status: id === w.runId ? "running" : "succeeded" })));
     await db.update(issues).set({ checkoutRunId: oldRunId }).where(eq(issues.id, w.issueId));
     // 현재 사이클 런 — 이 미션에 붙는 최신 실행.
-    await db.insert(workflowRuns).values({ id: w.workflowRunId, workflowId: w.workflowId,
-      companyId: w.companyId, missionId: w.missionId, triggeredBy: "scheduler",
-      triggerSource: currentRunTriggerSource, runDate: "2026-11-21",
-      status: currentRunStatus, createdAt: new Date(now) });
+    await insertFrozenWorkflowRun(db, { id: w.workflowRunId, workflowId: w.workflowId,
+      companyId: w.companyId, missionId: w.missionId, triggeredBy: "scheduler", status: currentRunStatus });
+    await db.update(workflowRuns).set({ triggerSource: currentRunTriggerSource, runDate: "2026-11-21",
+      createdAt: new Date(now) }).where(eq(workflowRuns.id, w.workflowRunId));
     await db.insert(workflowTerminalDecisions).values({ id: w.terminalDecisionId, companyId: w.companyId,
       workflowRunId: w.workflowRunId, decidedAuthorityVersion: 0, decision: "failed",
       policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" });

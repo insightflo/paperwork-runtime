@@ -227,6 +227,7 @@ describeEP("Human Operator interlock with retries", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: stepRun.id, success: false,
       requestId: stepRun.lastDispatchRequestId!, error: "fail",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // Workflow run should still be running (delayed retry pending)
@@ -258,6 +259,7 @@ describeEP("Human Operator interlock with retries", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: sr.id, success: false,
       requestId: sr.lastDispatchRequestId!, error: "fail 1",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // Attempt 2 (retry): should be dispatched, fail again → exhausted
@@ -269,6 +271,7 @@ describeEP("Human Operator interlock with retries", () => {
       companyId, stepRunId: sr.id, success: false,
       requestId: sr.lastDispatchRequestId,
       error: "fail 2",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // Should be failed (exhausted)

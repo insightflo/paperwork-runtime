@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
 import { createWorkflowRunWithDefinition } from "../../services/workflow/workflow-run-create.js";
 
 type WorkflowRunRow = typeof workflowRuns.$inferSelect;
@@ -40,6 +40,63 @@ export async function insertFrozenWorkflowRun(db: Db, input: {
   const [row] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, id)).limit(1);
   if (!row) throw new Error(`frozen workflow run fixture insert failed: ${id}`);
   return row;
+}
+
+export async function insertFrozenTerminalDecision(db: Db, input: {
+  readonly id?: string;
+  readonly companyId: string;
+  readonly workflowRunId: string;
+}): Promise<typeof workflowTerminalDecisions.$inferSelect> {
+  const [row] = await db.insert(workflowTerminalDecisions).values({
+    ...(input.id ? { id: input.id } : {}),
+    companyId: input.companyId,
+    workflowRunId: input.workflowRunId,
+    decidedAuthorityVersion: 0,
+    decision: "failed",
+    policyCause: "recovery_deadline_hard",
+    discoveryPath: "test",
+    origin: "test",
+  }).returning();
+  if (!row) throw new Error(`frozen terminal decision fixture insert failed: ${input.workflowRunId}`);
+  return row;
+}
+
+export function frozenMissionRecoveryEvidence(terminalDecisionId: string): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    exhausted: true,
+    cause: "mission_recovery_record",
+    attemptCount: 0,
+    lastFailureCause: "terminal diagnosis records exhausted bounded recovery",
+    evidenceRef: { kind: "terminal_decision", id: terminalDecisionId },
+  });
+}
+
+export async function insertFrozenMissionRecoveryEvidence(db: Db, input: {
+  readonly companyId: string;
+  readonly missionId: string;
+  readonly definitionId?: string;
+  readonly runId?: string;
+  readonly name?: string;
+  readonly stepsJson?: unknown[];
+}): Promise<{
+  definition: typeof workflowDefinitions.$inferSelect;
+  run: WorkflowRunRow;
+  terminalDecisionId: string;
+  evidence: string;
+}> {
+  const { definition, run } = await insertFrozenWorkflowDefinitionAndRun(db, {
+    definitionId: input.definitionId,
+    runId: input.runId,
+    companyId: input.companyId,
+    missionId: input.missionId,
+    name: input.name,
+    stepsJson: input.stepsJson,
+    status: "failed",
+    completedAt: new Date(),
+  });
+  const terminal = await insertFrozenTerminalDecision(db, { companyId: input.companyId, workflowRunId: run.id });
+  return { definition, run, terminalDecisionId: terminal.id, evidence: frozenMissionRecoveryEvidence(terminal.id) };
 }
 
 export async function insertFrozenWorkflowDefinitionAndRun(db: Db, input: {
