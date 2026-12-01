@@ -21,6 +21,7 @@ import { executeOwnerReassign, preflightOwnerReassign, projectOwnerReassignResul
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { executeOwnerUnblockPromotion } from "./mission-owner-promote-unblock.js";
 import { executeOwnerAdoptProducerEdits } from "./mission-owner-adopt-producer-edits.js";
+import { executeOwnerSkippedDownstreamResume, projectOwnerSkippedDownstreamResult } from "./mission-owner-resume-skipped.js";
 
 export type OwnerExecutionContext = { db: Db; companyId: string; agentId: string; heartbeatRunId: string };
 export type { OwnerActionResult, OwnerExecutionAdmission } from "./mission-owner-execution-state.js";
@@ -122,7 +123,7 @@ export async function projectIssueActionResult(db: Db, companyId: string, missio
 export async function executeMissionOwnerAction(context: OwnerExecutionContext,
   request: MissionOwnerExecuteRequest): Promise<OwnerActionResult> {
   const action = request.action;
-  if (action.operation !== "retry_step" && action.operation !== "resume_run" && action.operation !== "revise_plan" && action.operation !== "recollect" && action.operation !== "delegate_fix" && action.operation !== "reassign" && action.operation !== "promote_unblock_product" && action.operation !== "adopt_producer_edits") throw new OwnerActionRefusalError(422, "operation_not_available");
+  if (action.operation !== "retry_step" && action.operation !== "resume_run" && action.operation !== "revise_plan" && action.operation !== "recollect" && action.operation !== "delegate_fix" && action.operation !== "reassign" && action.operation !== "promote_unblock_product" && action.operation !== "adopt_producer_edits" && action.operation !== "resume_skipped_downstream") throw new OwnerActionRefusalError(422, "operation_not_available");
   await authenticateOwnerExecution(context, request, refusal);
   // [Stage 5] revise_plan 은 target 이 없다: intent 기록 전에 planning issue 실재를 확인한다(부작용 0).
   // recollect·delegate_fix·reassign preflight is read-only; promotion revalidates atomically with strict retry.
@@ -150,7 +151,9 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
     if (!mission || mission.status !== "active" || mission.ownerAgentId !== context.agentId) return false;
     return await latestIntentEventId(tx, context.companyId, request.ownerActionIssueId) === resolvedActionId;
   };
-  const project = () => action.operation === "reassign"
+  const project = () => action.operation === "resume_skipped_downstream"
+    ? projectOwnerSkippedDownstreamResult(context.db, context.companyId, request.missionId, resolvedActionId)
+    : action.operation === "reassign"
     ? projectOwnerReassignResult(context.db, context.companyId, request.missionId, resolvedActionId)
     : action.operation === "recollect" || action.operation === "delegate_fix"
     ? (action.operation === "recollect" ? projectOwnerRecollectResult : projectOwnerDelegateFixResult)(context.db, context.companyId, request.missionId, resolvedActionId)
@@ -165,6 +168,7 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
     if (projected.reasonCode === "action_not_applied") {
       if (action.operation === "promote_unblock_product") return executeOwnerUnblockPromotion(context, request, resolvedActionId, validateIntent);
       if (action.operation === "adopt_producer_edits") return executeOwnerAdoptProducerEdits(context, request, resolvedActionId, validateIntent);
+      if (action.operation === "resume_skipped_downstream") return executeOwnerSkippedDownstreamResume(context, request, resolvedActionId, validateIntent);
       if (action.operation === "resume_run") return { ...projected, reasonCode: (await previewOwnerNativeRunResume(context, request)).reasonCode };
       if (action.operation === "revise_plan" || action.operation === "reassign" || (action.operation === "recollect" && action.mode === "changed_collection")) return projected; // 계획/재배정 투영은 intent+refs 기반이라 이 상태가 없다
       return { ...projected, reasonCode: await diagnoseRefusal(context, target!) };
@@ -174,6 +178,7 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
     return projected;
   } // Operations share native exact recovery; promotion + retry is one atomic application.
   if (action.operation === "resume_run") return executeOwnerRunResume(context, request, resolvedActionId);
+  if (action.operation === "resume_skipped_downstream") return executeOwnerSkippedDownstreamResume(context, request, resolvedActionId, validateIntent);
   if (action.operation === "revise_plan") return executeOwnerPlanAction(context, action.plan, resolvedActionId);
   if (action.operation === "recollect") return executeOwnerRecollect(context, request, resolvedActionId, validateIntent);
   if (action.operation === "delegate_fix") return executeOwnerDelegateFix(context, request, resolvedActionId, validateIntent);
@@ -243,7 +248,9 @@ export async function getMissionOwnerActionResult(context: OwnerExecutionContext
   const intentTarget = record(intentAction.operation === "recollect" ? intentAction.collectorTarget
     : intentAction.operation === "delegate_fix" ? intentAction.producerTarget : intentAction.target);
   const operation = (intentAction.operation ?? "retry_step") as MissionOwnerAction["operation"];
-  const projected = operation === "reassign"
+  const projected = operation === "resume_skipped_downstream"
+    ? await projectOwnerSkippedDownstreamResult(context.db, context.companyId, request.missionId, request.actionId)
+    : operation === "reassign"
     ? await projectOwnerReassignResult(context.db, context.companyId, request.missionId, request.actionId)
     : operation === "recollect"
     ? await projectOwnerRecollectResult(context.db, context.companyId, request.missionId, request.actionId)
