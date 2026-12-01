@@ -1,4 +1,4 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { issueComments, issues, toolDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { and, eq } from "drizzle-orm";
@@ -7,15 +7,21 @@ import { artifactContractSchema } from "@paperclipai/shared/validators/artifact-
 import { conflict, HttpError, unprocessable } from "../../errors.js";
 import { insertActivityRecord } from "../activity-log-records.js";
 import { resolveStepRunRequiresWorkProduct } from "../heartbeat-output-validation.js";
-import { isPathInsideOrEqual, resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
+import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { completeLinkedWorkflowStepRunsForIssue } from "./issue-step-closeout.js";
-import { canonicalWorkflowLocalArtifactPath, writeWorkflowLocalArtifact } from "./local-artifact-registration.js";
+import { writeWorkflowLocalArtifact } from "./local-artifact-registration.js";
+import {
+  CLOSEOUT_ARTIFACT_MAX_BYTES,
+  pinCloseoutArtifact,
+  type CloseoutArtifactPinningHooks,
+  type PinnedCloseoutArtifact,
+} from "./step-closeout-artifact-pin.js";
 import { ACTIVE_WORKFLOW_STEP_STATUS_CONDITION } from "./workflow-step-active-clause.js";
 
 const absolutePathError = "step_closeout_artifact_invalid";
-export const STEP_CLOSEOUT_ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
+export const STEP_CLOSEOUT_ARTIFACT_MAX_BYTES = CLOSEOUT_ARTIFACT_MAX_BYTES;
 export const stepCloseoutParamsSchema = z.object({
   issueId: z.string().trim().min(1).optional(),
   status: z.enum(["done", "in_review"]).default("done"),
@@ -35,43 +41,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function assertNoSymlinkedComponents(base: string, relative: string) {
-  let current = base;
-  for (const part of relative.split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    const component = await lstat(current).catch(() => null);
-    if (!component || component.isSymbolicLink()) invalidArtifact();
-  }
-}
-
-async function validateCloseoutArtifact(input: {
-  workspaceRoot: string;
-  stepOutputDir: string;
-  artifactPath: string;
-  contractFileNames: readonly string[];
-}) {
-  const workspaceRoot = canonicalWorkflowLocalArtifactPath(input.workspaceRoot);
-  const root = canonicalWorkflowLocalArtifactPath(input.stepOutputDir);
-  const candidate = canonicalWorkflowLocalArtifactPath(input.artifactPath);
-  if (!isPathInsideOrEqual(root, workspaceRoot) || root === workspaceRoot) invalidArtifact();
-  if (!isPathInsideOrEqual(candidate, root) || candidate === root) invalidArtifact();
-  const relative = path.relative(root, candidate);
-  if (input.contractFileNames.length > 0
-    && !input.contractFileNames.some((name) => name.normalize("NFC") === relative)) invalidArtifact();
-  const stats = await lstat(candidate).catch(() => null);
-  if (!stats?.isFile() || stats.isSymbolicLink() || stats.size <= 0 || stats.size > STEP_CLOSEOUT_ARTIFACT_MAX_BYTES) invalidArtifact();
-  const [realWorkspaceRoot, realRoot, realCandidate] = await Promise.all([
-    realpath(workspaceRoot).catch(() => null),
-    realpath(root).catch(() => null),
-    realpath(candidate).catch(() => null),
-  ]);
-  if (!realWorkspaceRoot || !realRoot || !realCandidate
-    || !isPathInsideOrEqual(realRoot, realWorkspaceRoot)
-    || !isPathInsideOrEqual(realCandidate, realRoot)) invalidArtifact();
-  await assertNoSymlinkedComponents(workspaceRoot, path.relative(workspaceRoot, root));
-  await assertNoSymlinkedComponents(root, relative);
-  return { path: candidate, sizeBytes: stats.size };
-}
 
 async function loadRequiredCloseoutStep(tx: CloseoutTx, companyId: string, issueId: string) {
   const rows = await tx.select({ step: workflowStepRuns, run: workflowRuns }).from(workflowStepRuns)
@@ -122,7 +91,8 @@ async function prepareRequiredArtifacts(input: {
   step: CloseoutStep;
   missionId: string | null;
   artifactPaths: readonly string[];
-}) {
+  artifactPinningHooks?: CloseoutArtifactPinningHooks;
+}): Promise<PinnedCloseoutArtifact[]> {
   const paths = await resolveMissionWorkProductPaths(input.tx, {
     companyId: input.companyId,
     projectId: input.issue.projectId,
@@ -137,14 +107,19 @@ async function prepareRequiredArtifacts(input: {
     candidates = [path.join(paths.stepOutputDir, contractFileNames[0])];
   }
   if (candidates.length === 0) invalidArtifact();
-  const verified = [];
-  for (const candidate of candidates) {
-    verified.push(await validateCloseoutArtifact({
-      workspaceRoot: paths.workProductRoot,
-      stepOutputDir: paths.stepOutputDir,
-      artifactPath: candidate,
-      contractFileNames,
-    }));
+  const verified: PinnedCloseoutArtifact[] = [];
+  try {
+    for (const candidate of candidates) {
+      verified.push(await pinCloseoutArtifact({
+        workspaceRoot: paths.workProductRoot,
+        stepOutputDir: paths.stepOutputDir,
+        artifactPath: candidate,
+        contractFileNames,
+      }, input.artifactPinningHooks));
+    }
+  } catch (error) {
+    await Promise.all(verified.map((artifact) => artifact.close().catch(() => undefined)));
+    throw error;
   }
   return verified;
 }
@@ -157,6 +132,7 @@ export async function executeStepCloseoutTool(input: {
   issueId?: string | null;
   toolName: string;
   parameters: unknown;
+  artifactPinningHooks?: CloseoutArtifactPinningHooks;
 }): Promise<CoreWorkflowToolExecutionResult> {
   const { db, companyId, toolName: tool } = input;
   const agentId = input.agentId?.trim();
@@ -198,33 +174,46 @@ export async function executeStepCloseoutTool(input: {
       let verifiedArtifacts = declaredArtifacts;
       const requiredStep = status === "done" ? await loadRequiredCloseoutStep(tx, companyId, issueId) : null;
       if (requiredStep) {
-        verifiedArtifacts = await prepareRequiredArtifacts({
+        const pinnedArtifacts = await prepareRequiredArtifacts({
           tx, companyId, issue, step: requiredStep.step, missionId: requiredStep.run.missionId, artifactPaths,
+          artifactPinningHooks: input.artifactPinningHooks,
         });
-        for (const artifact of verifiedArtifacts) {
-          const write = await writeWorkflowLocalArtifact({
-            db: tx as unknown as Db,
-            issue,
-            actor: { actorType: "agent", actorId: agentId, agentId, runId: heartbeatRunId },
-            data: { path: artifact.path, type: "artifact" },
-            registeredVia: "workflow_step_closeout",
-          });
-          await insertActivityRecord(tx as unknown as Db, {
-            companyId,
-            actorType: "agent",
-            actorId: agentId,
-            agentId,
-            runId: heartbeatRunId,
-            action: "issue.workflow_artifact_registered",
-            entityType: "issue",
-            entityId: issue.id,
-            details: {
-              identifier: issue.identifier,
-              workProductId: write.product.id,
-              type: write.product.type,
-              ...(write.product.metadata?.path ? { path: write.product.metadata.path } : {}),
-            },
-          });
+        verifiedArtifacts = pinnedArtifacts.map(({ path: artifactPath, sizeBytes }) => ({ path: artifactPath, sizeBytes }));
+        const openArtifacts = new Set(pinnedArtifacts);
+        try {
+          for (const artifact of pinnedArtifacts) {
+            try {
+              const write = await writeWorkflowLocalArtifact({
+                db: tx as unknown as Db,
+                issue,
+                actor: { actorType: "agent", actorId: agentId, agentId, runId: heartbeatRunId },
+                data: { path: artifact.path, type: "artifact" },
+                registeredVia: "workflow_step_closeout",
+                pinnedFile: artifact.sealFile,
+              });
+              await insertActivityRecord(tx as unknown as Db, {
+                companyId,
+                actorType: "agent",
+                actorId: agentId,
+                agentId,
+                runId: heartbeatRunId,
+                action: "issue.workflow_artifact_registered",
+                entityType: "issue",
+                entityId: issue.id,
+                details: {
+                  identifier: issue.identifier,
+                  workProductId: write.product.id,
+                  type: write.product.type,
+                  ...(write.product.metadata?.path ? { path: write.product.metadata.path } : {}),
+                },
+              });
+            } finally {
+              openArtifacts.delete(artifact);
+              await artifact.close();
+            }
+          }
+        } finally {
+          await Promise.all([...openArtifacts].map((artifact) => artifact.close().catch(() => undefined)));
         }
       }
 

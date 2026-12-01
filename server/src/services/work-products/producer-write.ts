@@ -7,7 +7,7 @@ import { isPgUniqueViolation } from "../pg-error.js";
 import { assertIssueResumeScopeIdentity } from "../workflow/resume-scope-fence.js";
 import { registeredProducer } from "./producer-provenance.js";
 import { matchWorkProductContractPromotion, recordContractPromotionAudit, type ContractPromotionMatch } from "./contract-promotion.js";
-import { metadataPath, sealProducerWrite } from "./producer-seal.js";
+import { metadataPath, sealProducerWrite, type PinnedProducerSealFile } from "./producer-seal.js";
 import { recordWorkProductProgress } from "./progress-evidence.js";
 
 type IssueWorkProductRow = typeof issueWorkProducts.$inferSelect;
@@ -33,7 +33,7 @@ async function hasValidLocalFilePath(data: Omit<typeof issueWorkProducts.$inferI
 /** Own producer validation, byte sealing and transactional writes; the public service maps returned rows. */
 export function workProductProducerWrite(db: Db) {
   return {
-    createForIssue: async (issueId: string, companyId: string, data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">, delegation?: Parameters<typeof registeredProducer>[4]) => {
+    createForIssue: async (issueId: string, companyId: string, data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">, delegation?: Parameters<typeof registeredProducer>[4], pinnedFile?: PinnedProducerSealFile) => {
       if (!(await hasValidLocalFilePath(data))) return null;
       // [Task6c-D] resume-linked issue 의 agent artifact 등록은 세대 정체 검증만 수행한다
       //   (새 approval 절차 추가 아님). issue 의 active step run 이 resume run 부모의 현재
@@ -44,7 +44,7 @@ export function workProductProducerWrite(db: Db) {
       }
       const row = await db.transaction(async (tx) => {
         const producer = await registeredProducer(tx, companyId, issueId, data.createdByRunId, delegation);
-        const sealed = await sealProducerWrite(data, producer);
+        const sealed = await sealProducerWrite(data, producer, pinnedFile);
         data = { ...data, sourceExecutionGeneration: producer?.executionGeneration ?? null,
           metadata: sealed.metadata };
         let isPrimary: boolean | undefined = data.isPrimary;
@@ -149,7 +149,7 @@ export function workProductProducerWrite(db: Db) {
     // [same-path rework restamp] Re-registering an existing artifact path from a heartbeat must prove the
     //   CURRENT attempt with the same fail-closed checks as createForIssue, then move producer provenance
     //   to that heartbeat. Other metadata is preserved; only the registration stamp keys are replaced.
-    restampProducer: async (id: string, runId: string, stamp: Record<string, unknown>, delegation?: Parameters<typeof registeredProducer>[4]) => {
+    restampProducer: async (id: string, runId: string, stamp: Record<string, unknown>, delegation?: Parameters<typeof registeredProducer>[4], pinnedFile?: PinnedProducerSealFile) => {
       const [current] = await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, id));
       if (!current) return null;
       if (!(await assertIssueResumeScopeIdentity(db, { companyId: current.companyId, issueId: current.issueId }))) {
@@ -160,7 +160,7 @@ export function workProductProducerWrite(db: Db) {
         const producer = await registeredProducer(tx, current.companyId, current.issueId, runId, delegation);
         const [existing] = await tx.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, id)).for("update");
         if (!existing || existing.issueId !== current.issueId || existing.companyId !== current.companyId) return null;
-        const sealed = await sealProducerWrite({ ...existing, metadata: { ...(existing.metadata ?? {}), ...stamp } }, producer);
+        const sealed = await sealProducerWrite({ ...existing, metadata: { ...(existing.metadata ?? {}), ...stamp } }, producer, pinnedFile);
         const updated = await tx.update(issueWorkProducts).set({ createdByRunId: runId,
           sourceExecutionGeneration: producer?.executionGeneration ?? null,
           metadata: sealed.metadata, updatedAt: new Date() })

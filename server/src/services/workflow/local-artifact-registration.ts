@@ -4,6 +4,7 @@ import { issues, issueWorkProducts } from "@paperclipai/db";
 import { and, eq, ne } from "drizzle-orm";
 import { conflict, unprocessable } from "../../errors.js";
 import { toIssueWorkProduct, workProductService } from "../work-products.js";
+import type { PinnedProducerSealFile } from "../work-products/producer-seal.js";
 import { canonicalLocalArtifactTitle, reconcileExistingLocalArtifactTitle } from "./local-artifact-title.js";
 
 type IssueRow = typeof issues.$inferSelect;
@@ -89,6 +90,7 @@ export async function writeWorkflowLocalArtifact(input: {
   readonly delegation?: WorkflowApiDelegation | null;
   readonly registeredVia?: WorkflowLocalArtifactRegistrationChannel;
   readonly metadata?: Record<string, unknown>;
+  readonly pinnedFile?: PinnedProducerSealFile;
 }) {
   const artifactPath = canonicalWorkflowLocalArtifactPath(input.data.path);
   if (!path.isAbsolute(artifactPath)) {
@@ -114,7 +116,7 @@ export async function writeWorkflowLocalArtifact(input: {
         delegatedFromIssueId: null,
         delegatedFromIssueIdentifier: null,
         ...workflowDelegationMetadata(input.delegation),
-      }, input.delegation)
+      }, input.delegation, input.pinnedFile)
       : existing;
     if (!restamped) throw conflict("workproduct_restamp_target_missing", { workProductId: existing.id });
     return { product: await reconcileExistingLocalArtifactTitle(input.db, restamped, artifactPath), existed: true };
@@ -144,7 +146,7 @@ export async function writeWorkflowLocalArtifact(input: {
     summary: input.data.summary ?? null,
     metadata: stamp,
     createdByRunId: input.actor.runId,
-  }, input.delegation);
+  }, input.delegation, input.pinnedFile);
   if (!product) {
     throw unprocessable("Workflow artifact path must point to an existing local file");
   }
