@@ -4,6 +4,18 @@ import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workf
 import { conflict } from "../errors.js";
 import { producerAttempt } from "./work-products/producer-attempt.js";
 import { WORKFLOW_ATTEMPT_PROOF_KEY, withoutWorkflowAttemptProof, workflowAttemptProofSchema } from "./heartbeat-finalization/workflow-attempt-proof.js";
+import { resolveExecutableWakeMissionScope } from "./missions/wake-mission-scope.js";
+
+
+/** Resolve every durable mission link on an executable wake, then close the closeout fence.
+ * The lock and terminal revalidation are intentionally inside the insertion transaction. */
+export async function assertExecutableWakeMissionAdmission(
+  tx: Db,
+  values: Pick<typeof agentWakeupRequests.$inferInsert,
+    "companyId" | "missionId" | "issueId" | "workflowRunId" | "workflowStepRunId" | "payload">,
+): Promise<void> {
+  await resolveExecutableWakeMissionScope(tx, values);
+}
 
 type ParentHeartbeatRun = typeof heartbeatRuns.$inferSelect;
 
@@ -42,6 +54,7 @@ export async function insertWorkflowWakeRequest(db: Db, values: typeof agentWake
     if (auditOnly) {
       return tx.insert(agentWakeupRequests).values({ ...values, id, payload }).returning();
     }
+    await assertExecutableWakeMissionAdmission(tx as unknown as Db, values);
     if (values.workflowExecutionGeneration == null) {
       await lockInvokableAgent();
       const parent = options.parentLockMode ? await lockParent() : null;

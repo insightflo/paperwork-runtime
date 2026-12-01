@@ -6,6 +6,7 @@ import type { MissionRow, MissionStatus } from "../missions.js";
 import { hasActivePlanBlockedRevisionUnits } from "./mission-revision-blocked-work.js";
 import type { createMissionWorkSettlement } from "./mission-work-settlement.js";
 import { runMissionTerminalCleanup, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";
+import { settleMissionWithSupersededExecutorPlans } from "./superseded-plan-closeout.js";
 
 type ReconciliationDependencies = {
   db: Db;
@@ -169,7 +170,9 @@ export function createMissionWorkflowReconciliation({
           if (mission.status === "completed" && canReconcileTerminalWorkflowMission) {
             return reopenCompletedWorkflowMissionForOpenWork(mission, openWork);
           }
-          if (mission.status === "active") return mission;
+          if (mission.status === "active") {
+            return await settleMissionWithSupersededExecutorPlans(db, mission, completeOpenMissionOversightIfSettled) ?? mission;
+          }
         }
       }
       if (mission.status === "completed" && !canReconcileTerminalWorkflowMission) {

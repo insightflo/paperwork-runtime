@@ -12,6 +12,8 @@ import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanR
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
 import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-fence.js";
 import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
+import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
+import { resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -82,8 +84,15 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     let committed: { id: string; replayed: boolean };
     try {
       committed = await db.transaction(async (tx) => {
+        const orderedFenceMissionIds = await resolveOperatorDecisionFenceMissionIds(tx, companyId, validated.input);
+        for (const missionId of orderedFenceMissionIds) await lockMissionTerminalFence(tx, companyId, missionId);
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
+        for (const missionId of orderedFenceMissionIds) {
+          const mission = await tx.select({ status: missions.status }).from(missions)
+            .where(and(eq(missions.companyId, companyId), eq(missions.id, missionId))).limit(1);
+          if (mission[0] && ["completed", "cancelled"].includes(mission[0].status)) throw conflict("mission_terminal_operator_decision_rejected");
+        }
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
         const missionId = validated.input.sourceContext.missionId;
         let storedSourceContext: typeof operatorDecisions.$inferInsert.sourceContext = validated.input.sourceContext;

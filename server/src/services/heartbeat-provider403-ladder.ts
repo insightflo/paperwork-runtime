@@ -23,6 +23,7 @@
 import { and, desc, eq, gt, gte, like } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { assertExecutableWakeMissionAdmission } from "./heartbeat-workflow-wake.js";
 import { classifyHeartbeatRunFailure } from "./heartbeat.js";
 import { DEFERRED_WAKE_CONTEXT_KEY } from "./heartbeat.js";
 import { logActivity } from "./activity-log.js";
@@ -235,6 +236,8 @@ export async function reconcileProvider403LadderWakeups(
     };
     const anchorCtx = snapshotOf(group.firstFailure);
     const inserted = await db.transaction(async (tx) => {
+      await assertExecutableWakeMissionAdmission(tx as unknown as Db, { companyId: group.companyId,
+        issueId: group.issueId, missionId, workflowRunId: group.workflowRunId });
       const rows = await tx
         .insert(agentWakeupRequests)
         .values({

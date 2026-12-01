@@ -16,6 +16,7 @@ import {
 } from "./execution-workspace-policy.js";
 import { resolveIssueGoalId } from "./issue-goal-fallback.js";
 import { getDefaultCompanyGoal } from "./goals.js";
+import { withMissionIssueWriteTransaction } from "./missions/mission-issue-write-fence.js";
 
 export type IssueWriteDb = Pick<Db, "select" | "insert" | "update" | "delete">;
 type ProjectGoalReader = Pick<Db, "select">;
@@ -110,7 +111,7 @@ export async function syncIssueLabels(
  * 이슈 DB 기록 생성. 부작용 없음(깨우기·이벤트 없음). counter/identifier 는 companies 행
  * UPDATE 로 원자적으로 발급한다. labels 는 명시된 경우에만 동기화한다(기본 라벨 없음).
  */
-export async function createIssueRecord(
+async function createIssueRecordInTransaction(
   dbOrTx: IssueWriteDb,
   companyId: string,
   data: Omit<typeof issues.$inferInsert, "companyId"> & { labelIds?: string[] },
@@ -201,4 +202,15 @@ export async function createIssueRecord(
     await syncIssueLabels(issue.id, companyId, inputLabelIds, dbOrTx);
   }
   return issue;
+}
+
+/** Public create entry: mission-scoped rows are fence-serialized in a real transaction. */
+export async function createIssueRecord(
+  dbOrTx: IssueWriteDb,
+  companyId: string,
+  data: Omit<typeof issues.$inferInsert, "companyId"> & { labelIds?: string[] },
+  isolatedWorkspacesEnabled: boolean,
+) {
+  return withMissionIssueWriteTransaction(dbOrTx as unknown as Db, companyId, [data.missionId], (tx) =>
+    createIssueRecordInTransaction(tx, companyId, data, isolatedWorkspacesEnabled));
 }

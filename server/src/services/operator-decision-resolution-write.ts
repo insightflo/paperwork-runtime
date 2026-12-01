@@ -1,10 +1,11 @@
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, companies, issueComments, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { activityLog, companies, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { normalizeSystemLanguage, type SystemLanguage } from "./missions/system-language.js";
+import { insertMissionFencedIssueComment } from "./issue-comment-write.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
 import { sameOperatorDecisionResult, validateOperatorDecisionResult } from "./operator-decision-result.js";
 import {
@@ -61,13 +62,11 @@ async function insertOperatorDecisionResolvedComment(
   input: {
     companyId: string;
     issueId: string;
-    operatorDecisionId: string; language: SystemLanguage;
-    selectedOptions: { id: string; label: string; description: string | null }[];
+    operatorDecisionId: string; issueMissionId: string | null; language: SystemLanguage;    selectedOptions: { id: string; label: string; description: string | null }[];
     anchorIssueStatus: string | null;
   },
 ): Promise<void> {
-  const selectionLines = input.selectedOptions.map((option) =>
-    `- 선택: ${option.label}${option.description ? ` — ${option.description}` : ""}`);
+  const selectionLines = input.selectedOptions.map((option) => `- 선택: ${option.label}${option.description ? ` — ${option.description}` : ""}`);
   // [B5 2026-11-15] 종결(done/cancelled) 이슈 컨텍스트에서는 "다음 실행자가 따른다"는 안내가
   //   거짓이 된다 — 후속이 없음과 복구 방법(이슈 재오픈·새 카드)을 명시해 200 승인이
   //   무동작으로 끝나지 않게 한다(2026-11-14 RES-11444 사례).
@@ -87,9 +86,8 @@ async function insertOperatorDecisionResolvedComment(
     nextActionLine,
   ].join("\n");
   try {
-    await db.insert(issueComments).values({
-      companyId: input.companyId,
-      issueId: input.issueId,
+    await insertMissionFencedIssueComment(db, {
+      issue: { id: input.issueId, companyId: input.companyId, missionId: input.issueMissionId },
       authorAgentId: null,
       authorUserId: null,
       body,
@@ -316,16 +314,18 @@ export function operatorDecisionResolutionWriteService(
     //   이슈가 삭제된 경우 decision.issueId 는 FK(set null) 로 비어 자연 스킵되고, 읽기 실패는
     //   null(종결 미확인)로 둬 승인 후속을 억제하지 않는다.
     let anchorIssueStatus: string | null = null;
+    let anchorIssueMissionId: string | null = null;
     if (applied && decision.issueId) {
-      anchorIssueStatus = await db.select({ status: issues.status }).from(issues)
+      const anchorIssue = await db.select({ status: issues.status, missionId: issues.missionId }).from(issues)
         .where(and(eq(issues.id, decision.issueId), eq(issues.companyId, decision.companyId)))
-        .then((rows) => rows[0]?.status ?? null)
-        .catch(() => null);
+        .then((rows) => rows[0] ?? null).catch(() => null);
+      anchorIssueStatus = anchorIssue?.status ?? null;
+      anchorIssueMissionId = anchorIssue?.missionId ?? null;
       // [delivery bridge] applied(첫 적용)에만 코멘트를 남긴다 — replay 는 이미 코멘트가 존재한다.
       await insertOperatorDecisionResolvedComment(db, {
         companyId: decision.companyId,
         issueId: decision.issueId,
-        operatorDecisionId: id, language: normalizeSystemLanguage(before.defaultLanguage),
+        operatorDecisionId: id, issueMissionId: anchorIssueMissionId, language: normalizeSystemLanguage(before.defaultLanguage),
         selectedOptions: resolveSelectedOptions(decision.definition, result.selectedOptionIds),
         anchorIssueStatus,
       });

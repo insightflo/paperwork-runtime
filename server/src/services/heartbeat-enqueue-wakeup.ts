@@ -20,6 +20,8 @@ import { deriveTaskKey, isSameTaskScope, normalizeAgentNameKey, readNonEmptyStri
 import { enrichWakeContextSnapshot, mergeCoalescedContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
+import { lockExecutableWakeMission, lockExecutableWakeMissionThenIssue } from "./missions/wake-mission-scope.js";
+import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { preserveWorkflowAttemptProof, withoutWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import { resolveWorkflowExecutionLink } from "./heartbeat-finalization/workflow-link.js";
@@ -320,9 +322,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
 
   if (issueId && !bypassIssueExecutionLock) {
     const agentNameKey = normalizeAgentNameKey(agent.name);
-    const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey, {
-      missionId: missionIdFromContext,
-    });
+    const sessionBefore = await resolveSessionBeforeForWakeup(agent, taskKey, { missionId: missionIdFromContext });
     const isWorkflowStepResume = isWorkflowStepResumeWake({
       requestKind: typedQueueColumns.requestKind,
       reason,
@@ -331,10 +331,8 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     });
 
     const outcome = await withTxTimeout(db, async (tx) => {
+      await lockExecutableWakeMissionThenIssue(tx as unknown as Db, wakeDefaults, issueId);
       await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
-      await tx.execute(
-        sql`select id from issues where id = ${issueId} and company_id = ${agent.companyId} for update`,
-      );
 
       const issue = await tx
         .select({
@@ -408,7 +406,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             and(
               eq(heartbeatRuns.companyId, issue.companyId),
               inArray(heartbeatRuns.status, ["queued", "running"]),
-              or(eq(heartbeatRuns.issueId, issue.id), sql`${heartbeatRuns.contextSnapshot} ->> 'issueId' = ${issue.id}`),
+              or(eq(heartbeatRuns.issueId, issue.id), uuidAwareTextEqualitySql(sql`${heartbeatRuns.contextSnapshot} ->> 'issueId'`, issue.id)),
             ),
           )
           .orderBy(
@@ -605,7 +603,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
             and(
               eq(heartbeatRuns.agentId, agentId),
               inFlightClause,
-              sql`heartbeat_runs.context_snapshot ->> 'missionId' = ${missionIdForDedup}`,
+              uuidAwareTextEqualitySql(sql`heartbeat_runs.context_snapshot ->> 'missionId'`, missionIdForDedup),
               // [oversight exemption] 정기 점검(리뷰) 실행은 같은 미션의 새 단계 실행 등록을 막지 않는다.
               missionDedupExemptOversightReviewClause,
             ),
@@ -819,10 +817,8 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     ? await withTxTimeout(
         db,
         async (tx) => {
+          await lockExecutableWakeMissionThenIssue(tx as unknown as Db, wakeDefaults, issueId);
           await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
-          await tx.execute(
-            sql`select id from issues where id = ${issueId} and company_id = ${agent.companyId} for update`,
-          );
           return admitUnlockedRun(tx as unknown as Db);
         },
         { label: "enqueueWakeup:mention-admission" },
@@ -830,6 +826,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
     : await withTxTimeout(
         db,
         async (tx) => {
+          await lockExecutableWakeMission(tx as unknown as Db, wakeDefaults);
           await assertHeartbeatRecoveryAdmission(tx as unknown as Db, recoveryAdmission);
           return admitUnlockedRun(tx as unknown as Db);
         },

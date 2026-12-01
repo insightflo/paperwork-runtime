@@ -4,7 +4,11 @@
 //   엔진의 SQL/Rust 계약이며 TS는 직렬화·응답 검증·에러 분류만 담당한다.
 // [외부 연결] paperwork-engine-client PaperworkEngineClient/PaperworkEngineError,
 //   paperwork-engine-heartbeat classifyHeartbeatRpcError 위임, Wave 5 decision 호출부.
+import type { Db } from "@paperclipai/db";
 import { PaperworkEngineError, type PaperworkEngineClient } from "./paperwork-engine-client.js";
+import {
+  createMissionScopedDecisionInTs, decisionCreateCarriesMissionScope,
+} from "./paperwork-engine-decision-admission.js";
 import {
   classifyHeartbeatRpcError, type HeartbeatRpcErrorClassification,
 } from "./paperwork-engine-heartbeat.js";
@@ -131,7 +135,7 @@ const toGetResult = (v: unknown, method: string): DecisionGetResult => {
 const toDecisionOrNull = (v: unknown): DecisionRow | null => (v === null ? null : toDecision(v));
 
 // --- typed methods (params mirror Rust #[serde(deny_unknown_fields)] structs) --
-type CallOpts = { timeoutMs?: number };
+type CallOpts = { timeoutMs?: number; admissionDb?: Db };
 
 export async function listDecisions(
   client: PaperworkEngineClient, params: DecisionListParams, callOpts?: CallOpts,
@@ -200,7 +204,14 @@ export async function createDecision(
   if (wire.quality_action_id !== undefined && wire.quality_action_id !== null && wire.continuation_mode !== "none") {
     throw new RangeError("quality_action_id requires continuation_mode = 'none'");
   }
-  const result = await client.call<unknown>("decision.create", wire, callOpts);
+  const { admissionDb, ...engineCallOpts } = callOpts ?? {};
+  const missionScoped = decisionCreateCarriesMissionScope(params);
+  if (missionScoped && !admissionDb) {
+    throw new Error("mission-scoped decision.create requires admissionDb");
+  }
+  const result = missionScoped
+    ? await createMissionScopedDecisionInTs(admissionDb!, params)
+    : await client.call<unknown>("decision.create", wire, engineCallOpts);
   if (!isRec(result) || typeof result.created !== "boolean") throw proto("bad decision.create result shape");
   if (result.created === true) {
     exact(result, ["created", "decision"], "decision.create");

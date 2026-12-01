@@ -16,6 +16,7 @@ import { HttpError, notFound } from "../../errors.js";
 import { classifyExceptionHuddleEligibility } from "./exception-huddle-classifier.js";
 import { createInitialExceptionHuddleState, evaluateHuddleDecision, evaluateHuddleTurn, type ExceptionHuddleState } from "./exception-huddle-state.js";
 import { recordExceptionHuddleExecutionPlan } from "./exception-huddle-decision-audit.js";
+import { assertExecutableWakeMissionAdmission } from "../heartbeat-workflow-wake.js";
 
 const roundTurnsSchema = z.object({
   "1": z.array(exceptionHuddleRoleSchema),
@@ -186,6 +187,8 @@ export async function conveneExceptionHuddle(db: Db, input: ConveneExceptionHudd
       expectsReply: true,
       metadata: serializeHuddleMetadata(state, failureSummary),
     }).returning();
+    await assertExecutableWakeMissionAdmission(tx as unknown as Db, { companyId: input.companyId,
+      missionId: input.missionId, issueId: input.sourceIssueId ?? null, workflowRunId: input.workflowRunId });
     for (const agentId of uniqueAgentIds([input.ownerAgentId, input.producerAgentId, input.validatorAgentId])) {
       await tx.insert(agentWakeupRequests).values({
         companyId: input.companyId,

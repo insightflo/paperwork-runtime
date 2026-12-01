@@ -8,6 +8,7 @@ import { HttpError } from "../../../errors.js";
 import { budgetService } from "../../budgets.js";
 import { lifecycleInFlightClause } from "../../heartbeat-finalization/lifecycle-active.js";
 import { missionDedupExemptOversightReviewClause } from "../../heartbeat-mission-dedup.js";
+import { uuidAwareTextEqualitySql } from "../../missions/mission-identity.js";
 import { insertWorkflowWakeRequest } from "../../heartbeat-workflow-wake.js";
 import { lockQualityAttemptBudget } from "../../quality/retry-budget.js";
 import { observeQaCorrectionFollowup, readCurrentQaCorrectionFollowup, readQaCorrectionFollowupDb } from "./qa-correction-followup.js";
@@ -122,7 +123,7 @@ async function waitingState(tx: DeliveryTx, i: CorrectionDeliveryInput,
     eq(heartbeatRuns.issueId, issue.id), inflight));
   const activeMission = await tx.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, i.companyId),
     eq(heartbeatRuns.agentId, i.agentId), inflight, missionDedupExemptOversightReviewClause,
-    sql`${heartbeatRuns.contextSnapshot}->>'missionId' = ${i.missionId}`));
+    uuidAwareTextEqualitySql(sql`${heartbeatRuns.contextSnapshot}->>'missionId'`, i.missionId)));
   // A stored owner is real even when its context lacks the issue hint; never infer permission from payload.
   const ownerIds = [issue.executionRunId, issue.checkoutRunId].filter((id): id is string => !!id);
   const liveOwner = ownerIds.length ? await tx.select().from(heartbeatRuns).where(and(
