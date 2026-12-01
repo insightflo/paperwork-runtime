@@ -12,8 +12,10 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
+  workflowTerminalDecisions,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { ensureDeadTargetHumanEscalation } from "../services/missions/mission-owner-dead-target-loop.js";
 import {
   createMissionOwnerHumanInputDecisionCard,
@@ -48,7 +50,7 @@ describeDb("dead-target human card failure clarity and fallback replacement", ()
     await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", status: "active" });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: "Clarity mission", status: "active" });
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Onboarding", stepsJson: [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId, missionId, status: "failed", triggeredBy: "test", completedAt: new Date() });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId, companyId, missionId, status: "failed", completedAt: new Date() });
     await db.insert(issues).values({
       id: oversightIssueId, companyId, missionId, title: "[OVERSIGHT] service-onboarding",
       status: opts.oversightStatus ?? "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerAgentId,
@@ -60,6 +62,21 @@ describeDb("dead-target human card failure clarity and fallback replacement", ()
       });
     }
     return { companyId, ownerAgentId, missionId, workflowRunId, oversightIssueId };
+  }
+
+  // P0-14 admission hardening: agent human-card submissions (request_input/escalate) require
+  // structured schemaVersion 1 evidence backed by an unconsumed terminal diagnosis for the
+  // mission's latest failed run. seedWorld already creates that failed run; this binds the
+  // terminal decision to it and returns the evidence JSON the submission must carry.
+  async function seedTerminalEvidence(w: { companyId: string; workflowRunId: string }) {
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({
+      companyId: w.companyId, workflowRunId: w.workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+      discoveryPath: "test", origin: "test",
+    }).returning({ id: workflowTerminalDecisions.id });
+    return JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminal!.id } });
   }
 
   it("shows 404 cause, recommends cancel-mission, includes target URL, and drops self-duplicate links on tool-step 404", async () => {
@@ -159,7 +176,7 @@ describeDb("dead-target human card failure clarity and fallback replacement", ()
       data: {
         decision: "escalate",
         reason: "입력 주소가 없는 페이지(404)로 확인되어 미션 취소가 필요합니다.",
-        evidence: "https://github.com/repos/ray-lea",
+        evidence: await seedTerminalEvidence(w),
         humanRequest: { schemaVersion: 1, requestKey: "owner-404-diagnosis", expectedCurrentLifetimeId: null },
       },
     });
@@ -232,7 +249,7 @@ describeDb("dead-target human card failure clarity and fallback replacement", ()
       data: {
         decision: "escalate" as const,
         reason: "입력 주소가 없는 페이지(404)로 확인되어 미션 취소가 필요합니다.",
-        evidence: "https://github.com/repos/ray-lea",
+        evidence: await seedTerminalEvidence(w),
         humanRequest: { schemaVersion: 1 as const, requestKey: "owner-404-atomic-recovery", expectedCurrentLifetimeId: null },
       },
     };

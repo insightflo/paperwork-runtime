@@ -8,6 +8,7 @@ import { setWorkflowStepRunStatus } from "./step-status-fencing.js";
 import { recordWorkflowStepStatusTransition, type WorkflowSyncSource } from "./workflow-sync-source.js";
 import { isQaRebindConsumer, persistQaRebindCandidate } from "./qa-rebind-candidate.js";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
+import { readToolStepProducerFailureFromError } from "../missions/tool-step-producer-failure.js";
 
 type FailedToolDispatch = {
   db: Db; step: WorkflowStep; stepRun: typeof workflowStepRuns.$inferSelect; now: Date;
@@ -42,9 +43,11 @@ export async function persistFailedToolDispatch(input: FailedToolDispatch, baseM
   const errorSummary = input.error instanceof Error ? input.error.message : String(input.error);
   const rebindDiagnostic = input.error instanceof ProducerRebindRequired || input.error instanceof ProducerRebindIssuanceFailed
     ? input.error.diagnostic : null;
+  const dispatchFailure = readToolStepProducerFailureFromError(input.error);
   const metadata: Record<string, unknown> = { ...baseMetadata, toolInvocation: {
     requestId: input.requestId, toolName: input.toolName, args: input.args,
     dispatchedAt: input.now.toISOString(), dispatchError: errorSummary,
+    ...(dispatchFailure ? { dispatchFailure } : {}),
     ...(rebindDiagnostic ? { producerRebindDiagnostic: rebindDiagnostic } : {}),
   } };
   delete metadata.concurrencyBlocked;

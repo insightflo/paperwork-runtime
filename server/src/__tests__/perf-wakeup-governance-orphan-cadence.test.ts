@@ -81,6 +81,8 @@ describe("mission wakeup scoped projection", () => {
       expect(compiled.sql).toContain('"run_id"');
       expect(compiled.sql).toContain("->>'missionId'");
       expect(compiled.sql).toContain("->>'issueId'");
+      expect(compiled.sql.match(/"payload" \? 'missionId'/g)).toHaveLength(1);
+      expect(compiled.sql.match(/"payload" \? 'issueId'/g)).toHaveLength(1);
       expect(compiled.params).toEqual(expect.arrayContaining([companyId, missionId, issueId, wakeupId, runId]));
     } finally {
       await inspectionDb.$client.end({ timeout: 1 });

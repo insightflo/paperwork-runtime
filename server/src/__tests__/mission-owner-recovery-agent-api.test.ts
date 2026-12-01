@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { loadLatestMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";
@@ -31,6 +32,9 @@ describeEP("mission owner recovery decision API source scope", () => {
   afterEach(async () => {
     await db.delete(activityLog);
     await db.delete(workflowTransitionEvents);
+    await db.delete(workflowTerminalDecisions);
+    await db.delete(workflowRuns);
+    await db.delete(workflowDefinitions);
     await db.delete(issueComments);
     await db.delete(heartbeatRuns);
     await db.delete(issues);
@@ -101,7 +105,8 @@ describeEP("mission owner recovery decision API source scope", () => {
     ]);
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerAgentId, issueId: ownerActionIssueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, ownerActionIssueId));
-    return { companyId, ownerAgentId, otherAgentId, missionId, sourceIssueId, ownerActionIssueId, runId };
+    const recovery = await insertFrozenMissionRecoveryEvidence(db, { companyId, missionId });
+    return { companyId, ownerAgentId, otherAgentId, missionId, sourceIssueId, ownerActionIssueId, runId, evidence: recovery.evidence };
   }
 
   async function submit(seed: Awaited<ReturnType<typeof seedOwnerAction>>) {
@@ -142,11 +147,11 @@ describeEP("mission owner recovery decision API source scope", () => {
     const actor = { actorType: "agent" as const, actorId: seed.ownerAgentId, agentId: seed.ownerAgentId, runId: seed.runId };
     const first = await submitMissionOwnerDecision({
       db, issueId: seed.ownerActionIssueId, actor,
-      data: { decision: "request_input", reason: "Need a credential." },
+      data: { decision: "request_input", reason: "Need a credential.", evidence: seed.evidence },
     });
     const revised = await submitMissionOwnerDecision({
       db, issueId: seed.ownerActionIssueId, actor,
-      data: { decision: "request_input", reason: "Need the production credential." },
+      data: { decision: "request_input", reason: "Need the production credential.", evidence: seed.evidence },
     });
     expect(revised.eventId).not.toBe(first.eventId);
     const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.id, revised.eventId));

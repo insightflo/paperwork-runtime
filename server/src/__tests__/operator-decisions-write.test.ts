@@ -340,19 +340,26 @@ describeDb("operator decision write service", () => {
     //   정상 — mission_owner_human_input(moi) 카드의 currentness는 이슈 종결 여부 기준으로 판정한다.
     //   라이브 사고(2026-10-17 14:30Z): 사람이 볼 새 없이 생성 2분 만에 issueStatus 불일치로 카드 취소.
     describe("mission_owner_human_input terminal-anchor currentness", () => {
-      function moiCard(requestKey: string, targetSnapshot: Record<string, unknown>) {
+      // [P0-12 admission 직렬화] moi create 는 sourceContext.missionId 를 uuid 컬럼 missions.id 에
+      //   대해 for update 잠금을 건다 — 리터럴 문자열("mission-moi")은 uuid 캐스팅 오류(22P02)로
+      //   트랜잭션이 깨지므로, 실제 미션 행을 심고 그 id를 쓴다.
+      async function moiCard(requestKey: string, targetSnapshot: Record<string, unknown>) {
         const base = input(requestKey, issueId);
+        const missionId = randomUUID();
+        await db.insert(missions).values({
+          id: missionId, companyId, ownerAgentId: agentId, title: "moi currentness fixture", status: "active",
+        });
         return {
           ...base,
           sourceType: "mission_owner_human_input",
           sourceId: requestKey,
-          sourceContext: { ...base.sourceContext, missionId: "mission-moi", targetSnapshot },
+          sourceContext: { ...base.sourceContext, missionId, targetSnapshot },
         };
       }
 
       it("M1: resolves across open-state issue status churn (in_progress→blocked)", async () => {
         const service = operatorDecisionWriteService(db);
-        const created = await service.create(companyId, moiCard("moi-open-churn", {
+        const created = await service.create(companyId, await moiCard("moi-open-churn", {
           issueId, issueStatus: "in_progress",
         }), { type: "agent", id: agentId });
         await db.update(issues).set({ status: "blocked" }).where(eq(issues.id, issueId));
@@ -363,7 +370,7 @@ describeDb("operator decision write service", () => {
 
       it("M2: terminal anchor issue (done) still lets a human resolve — 409 only on identifier loss", async () => {
         const service = operatorDecisionWriteService(db);
-        const created = await service.create(companyId, moiCard("moi-terminal", {
+        const created = await service.create(companyId, await moiCard("moi-terminal", {
           issueId, issueStatus: "in_progress",
         }), { type: "agent", id: agentId });
         await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
@@ -376,7 +383,7 @@ describeDb("operator decision write service", () => {
         // 식별자 소멸(스냅샷 대상 run 삭제)은 여전히 409 target_changed — 카드는 pending 유지, 추가 적용 없음.
         //   (이슈 하드 삭제 케이스는 FK set-null 로 카드 issueId 도 함께 null 이 되어 별개 경로다.)
         const { workflowRunId } = await seedWorkflowFixture();
-        const extinct = await service.create(companyId, moiCard("moi-extinct", {
+        const extinct = await service.create(companyId, await moiCard("moi-extinct", {
           workflowRunId, workflowRunStatus: "running",
         }), { type: "agent", id: agentId });
         await db.delete(workflowRuns).where(eq(workflowRuns.id, workflowRunId));
@@ -389,7 +396,7 @@ describeDb("operator decision write service", () => {
 
       it("M4: terminal anchor resolve blocks the continuation at birth with an explicit notice, not a silent pending hop", async () => {
         const service = operatorDecisionWriteService(db);
-        const created = await service.create(companyId, moiCard("moi-terminal-blocked", {
+        const created = await service.create(companyId, await moiCard("moi-terminal-blocked", {
           issueId, issueStatus: "in_progress",
         }), { type: "agent", id: agentId });
         await db.update(issues).set({ status: "done" }).where(eq(issues.id, issueId));
@@ -416,7 +423,7 @@ describeDb("operator decision write service", () => {
 
         // 진행 중 이슈는 기존 pending 전달 경로를 유지한다(회귀 가드).
         await db.update(issues).set({ status: "in_progress" }).where(eq(issues.id, issueId));
-        const open = await service.create(companyId, moiCard("moi-open-delivery", {
+        const open = await service.create(companyId, await moiCard("moi-open-delivery", {
           issueId, issueStatus: "in_progress",
         }), { type: "agent", id: agentId });
         const openResolved = await service.resolve(open.decision.id, resolveBody, "board");

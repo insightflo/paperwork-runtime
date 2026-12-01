@@ -1,5 +1,5 @@
-// Structured owner-recovery submission. Authorization/checkout and all durable request facts
-// commit together. Card creation retains its existing post-commit recovery boundary.
+// Structured owner-recovery submission. Authorization/checkout, durable request facts and
+// human-card materialization commit together under the mission lock.
 import type { Db } from "@paperclipai/db";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { badRequest, conflict, HttpError, unprocessable } from "../../errors.js";
@@ -22,9 +22,8 @@ import {
 } from "./mission-owner-human-input-card.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
 import {
-  findActiveMissionReworkStep,
-  findNewerActiveWorkflowRun,
   hasConcreteHumanCardContent,
+  assertOwnerHumanSubmissionAdmission,
 } from "./owner-human-card-admission-guards.js";
 import { isExactOwnerHumanReplay } from "./owner-human-request-submit.js";
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
@@ -57,6 +56,10 @@ function toSubmission(data: MissionOwnerDecisionSubmit, oversight = false): Owne
     throw conflict(`Unsupported mission owner decision: ${data.decision}`);
   }
   const targetAgentId = trimmed(data.targetAgentId);
+  const evidence = typeof data.evidence === "string"
+    ? trimmed(data.evidence)
+    : data.evidence ? JSON.stringify(data.evidence) : undefined;
+  if (evidence && evidence.length > 4000) throw badRequest("evidence must serialize to at most 4000 characters");
   return {
     decision: data.decision,
     ...(data.humanRequest ? { humanRequest: data.humanRequest } : {}),
@@ -67,7 +70,7 @@ function toSubmission(data: MissionOwnerDecisionSubmit, oversight = false): Owne
     ...(!oversight && targetAgentId ? { targetAgentId } : {}),
     ...(trimmed(data.reason) ? { reason: trimmed(data.reason) } : {}),
     ...(trimmed(data.nextAction) ? { nextAction: trimmed(data.nextAction) } : {}),
-    ...(trimmed(data.evidence) ? { evidence: trimmed(data.evidence) } : {}),
+    ...(evidence ? { evidence } : {}),
     ...(trimmed(data.recommendedOptionId) ? { recommendedOptionId: trimmed(data.recommendedOptionId) } : {}),
     ...(trimmed(data.recommendationReason) ? { recommendationReason: trimmed(data.recommendationReason) } : {}),
   };
@@ -121,52 +124,23 @@ export async function submitMissionOwnerDecision(input: {
           },
         );
       }
-      if (isOversight) {
-        const activeStep = await findActiveMissionReworkStep(tx, issue.companyId, humanAuthority.scope.missionId);
-        if (activeStep) {
-          throw unprocessable(
-            "미션의 재작업/실행 스텝이 현재 진행 중입니다 — 진행 중인 재작업 완료 또는 Exception Huddle 처리 후에도 해결되지 않으면 사람 카드를 요청하세요.",
-            {
-              code: "mission_rework_in_progress",
-              missionId: humanAuthority.scope.missionId,
-              activeStep,
-              decision: effectiveSubmission.decision,
-            },
-          );
-        }
-      }
-      const candidateWorkflowRunId = humanAuthority.scope.target.kind === "tool_step"
-        ? humanAuthority.scope.target.workflowRunId
-        : (auth.sourceIssueOriginRunId ?? null);
-      if (candidateWorkflowRunId) {
-        const newerRun = await findNewerActiveWorkflowRun(
-          tx,
-          issue.companyId,
-          humanAuthority.scope.missionId,
-          candidateWorkflowRunId,
-        );
-        if (newerRun) {
-          throw unprocessable(
-            "이미 최신 활성 워크플로 런이 실행 중이므로 대체된 구 런에서는 새 사람 결정 카드를 생성하지 않습니다.",
-            {
-              code: "superseded_workflow_run",
-              missionId: humanAuthority.scope.missionId,
-              workflowRunId: candidateWorkflowRunId,
-              newerWorkflowRunId: newerRun.newerWorkflowRunId,
-              decision: effectiveSubmission.decision,
-            },
-          );
-        }
-      }
+      await assertOwnerHumanSubmissionAdmission(tx, {
+        companyId: issue.companyId,
+        missionId: humanAuthority.scope.missionId,
+        decision: effectiveSubmission.decision,
+        evidence: effectiveSubmission.evidence,
+        authority: { targetKind: humanAuthority.scope.target.kind, sourceIssueId: humanAuthority.source?.id ?? null,
+          workflowRunId: humanAuthority.run?.id ?? null, stepRunId: humanAuthority.step?.id ?? null, agentId: humanAuthority.agentId },
+      });
     }
     // [R1 2026-11-08] Auto-recoverable causes never justify a human decision card. If the
     // source's latest terminal run failed with a retryable/settlement-owned error code
     // (429·quota adapter_failed, stale_queued, issue_status_blocked) or is still unsettled,
     // the escalation is rejected — retry/auto-recovery owns it, not a human card.
-    // tool_step 스코프·oversight 원천은 이 억제를 건너뛴다 — 원천의 terminal 런은 복구 대상이
-    // 아니라(tool-recovery-card.ts 경로와 동일한 판정 경계) 자동 회수 증거로 보지 않는다.
-    if (needsHumanAlert && sourceIssueId && humanAuthority?.scope.target.kind !== "tool_step"
-      && sourceIssueOriginKind !== "mission_main_executor_oversight") {
+    // tool_step 스코프는 이 억제를 건너뛴다 — 원천의 terminal 런은 복구 대상이 아니라
+    // (tool-recovery-card.ts 경로와 동일한 판정 경계) 자동 회수 증거로 보지 않는다.
+    // oversight 원천에는 더 이상 면제를 두지 않는다.
+    if (needsHumanAlert && sourceIssueId && humanAuthority?.scope.target.kind !== "tool_step") {
       const admission = await admitHumanCardForSource(tx, issue.companyId, sourceIssueId);
       if (!admission.admit) {
         throw unprocessable(
@@ -288,33 +262,30 @@ export async function submitMissionOwnerDecision(input: {
       sourceIssueId,
       heartbeatRunId: input.actor.runId,
     });
-    return { recorded, human, issue, sourceIssueOriginKind, submission, supersedeFallbackPending };
+    let operatorDecisionId: string | undefined;
+    if (human) {
+      let card;
+      try {
+        card = await createMissionOwnerHumanInputDecisionCard(
+          tx as unknown as Db,
+          supersedeFallbackPending
+            ? { ...human.humanInputCardSpec, allowSupersedeFallback: true }
+            : human.humanInputCardSpec,
+        );
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw new HttpError(500, "mission_owner_human_input_card_failed", {
+          code: "mission_owner_human_input_card_failed",
+          decisionEventId: recorded.eventId,
+        });
+      }
+      operatorDecisionId = card.decision.id;
+    }
+    return { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId };
   });
-  const { recorded, human, issue, sourceIssueOriginKind, submission, supersedeFallbackPending } = committed;
+  const { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId } = committed;
   if (human?.humanInserted && human.humanPayload) {
     publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
-  }
-  let operatorDecisionId: string | undefined;
-  if (human) {
-    try {
-      const card = await createMissionOwnerHumanInputDecisionCard(
-        input.db,
-        supersedeFallbackPending
-          ? { ...human.humanInputCardSpec, allowSupersedeFallback: true }
-          : human.humanInputCardSpec,
-      );
-      operatorDecisionId = card.decision.id;
-    } catch (error) {
-      throw new HttpError(500, "Operator decision card creation failed after the decision was committed. Resubmit the same decision — the ledger dedup returns the same event and the card is recreated by its idempotent request key.", {
-        code: "mission_owner_human_input_card_failed",
-        decisionEventId: recorded.eventId,
-        lifetimeId: human.lifetimeId,
-        requestKey: human.humanInputCardSpec.lifetimeId
-          ? `moi2:${human.lifetimeId}` : `moi1:${recorded.eventId}`,
-        resubmit: { ...recorded.submission, humanRequest: human.humanRequest },
-        cause: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-      });
-    }
   }
   if (
     submission.decision === "recover_artifact"

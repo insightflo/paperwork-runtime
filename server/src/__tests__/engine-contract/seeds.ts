@@ -204,7 +204,7 @@ export async function seedWorkflow(
 
 export async function seedPendingHumanCard(
   db: Db,
-  input: { companyId: string; missionId: string; requestKey?: string; title?: string },
+  input: { companyId: string; missionId: string; requestKey?: string; title?: string; decisionKind?: string; humanCardTargetKey?: string },
 ) {
   const requestKey = input.requestKey ?? `mission-owner-human-input:contract:${input.missionId}:${randomUUID()}`;
   const [card] = await db
@@ -224,6 +224,8 @@ export async function seedPendingHumanCard(
         workflowId: null,
         workflowRunId: null,
         artifactRefs: [],
+        ...(input.decisionKind ? { decisionKind: input.decisionKind } : {}),
+        ...(input.humanCardTargetKey ? { humanCardTargetKey: input.humanCardTargetKey } : {}),
       },
       definition: {
         options: [{ id: "approve", label: "승인", description: null, facts: [], evidenceRefs: [] }],

@@ -38,6 +38,8 @@ export interface WorkflowToolResultInput {
     stderr?: string;
     exitCode?: number | null;
     error?: string;
+    /** Optional versioned producer failure authority; validated only by the retry classifier. */
+    failure?: unknown;
     allowTerminalRecovery?: boolean;
 }
 export interface WorkflowToolResultAcceptanceHooks {

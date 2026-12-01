@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { workflowTransitionEvents } from "@paperclipai/db";
+import { TxTimeoutError, workflowTransitionEvents } from "@paperclipai/db";
+import { HttpError } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 
@@ -75,11 +76,16 @@ type TerminalContinuationSweepWarning = {
   readonly reason: string;
   readonly holds: number;
   readonly kind: "malformed" | "pending" | "execution_error";
-  readonly errorMessage?: string;
+  readonly errorCategory?: string;
 };
 
-function readErrorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 240);
+function readErrorDiagnosticCategory(error: unknown): string {
+  if (error instanceof TxTimeoutError || (error instanceof Error && error.name === "TxTimeoutError")) return "TxTimeout";
+  if (error instanceof HttpError) return `HttpError_${error.status}`;
+  const candidate = error && typeof error === "object" ? error as { code?: unknown } : null;
+  if (typeof candidate?.code === "string" && /^[0-9A-Z]{5}$/.test(candidate.code)) return "DbError";
+  if (error instanceof Error && error.name === "ImportError") return "ImportError";
+  return "Unknown";
 }
 
 function cursorAgeMs(position: TerminalContinuationCursorPosition | null, nowMs: number): number | null {
@@ -191,7 +197,7 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
         reason,
         holds: notice.state.holds,
         kind,
-        ...(error === undefined ? {} : { errorMessage: readErrorMessage(error) }),
+        ...(error === undefined ? {} : { errorCategory: readErrorDiagnosticCategory(error) }),
       });
     } else {
       suppressedWarningCount += 1;
@@ -257,7 +263,7 @@ export async function scanTerminalReleaseContinuations(deps: TerminalContinuatio
       },
       totalHolds,
       sampleContinuationEventIds: sweepWarnings.slice(0, 5).map(warning => warning.eventId),
-      firstErrorMessage: sweepWarnings.find(warning => warning.errorMessage)?.errorMessage ?? null,
+      firstErrorCategory: sweepWarnings.find(warning => warning.errorCategory)?.errorCategory ?? null,
     }, "terminal release reaper left continuation pending");
   });
 }

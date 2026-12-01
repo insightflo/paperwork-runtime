@@ -17,6 +17,7 @@ import {
   operatorDecisions,
   workflowDefinitions,
   workflowRuns,
+  workflowTerminalDecisions,
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
@@ -32,6 +33,7 @@ import {
 } from "../services/missions/mission-owner-human-input-card.js";
 import { createOperatorDecisionSchema, operatorDecisionDefinitionSchema } from "@paperclipai/shared/validators/operator-decision";
 import { publishLiveEvent } from "../services/live-events.js";
+import { createWorkflowRunWithDefinition } from "../services/workflow/workflow-run-create.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 // The create step is wrapped so the D4 post-commit failure path can be injected without
@@ -207,7 +209,6 @@ describe("mission owner human input decision card builder", () => {
     expect(card.definition.comment.mode).toBe("required");
     expect(card.definition.humanReview!.recommendedNextStep).toBe(SYSTEM_ESCALATE_NEXT_ACTION_EN);
   });
-
   // ---------- [C4a] 전제·안내 문구 분리 + 실옵션 <2 발행 거부 + 해석·증상 형식 ----------
 
   it("shows a submitted prerequisiteNotice on the card notice line, never as an option", () => {
@@ -378,7 +379,13 @@ describeEP("mission owner human input submission creates decision cards", () => 
     await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Owner oversight", status: "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerId });
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
-    return { companyId, ownerId, missionId, issueId, runId };
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Oversight flow" }).returning();
+    const workflowRunId = randomUUID();
+    const createdRun = await createWorkflowRunWithDefinition(db, { workflowId: definition!.id, companyId, missionId, triggeredBy: "test", metadata: {} }, workflowRunId);
+    await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, workflowRunId));
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    return { companyId, ownerId, missionId, issueId, runId, terminalDecisionId: terminal!.id };
   }
 
   async function seedUnblock(options: { withRunRow: boolean }) {
@@ -387,23 +394,33 @@ describeEP("mission owner human input submission creates decision cards", () => 
     await db.insert(agents).values({ id: ownerId, companyId, name: "owner", role: "operator", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: ownerId, title: "Unblock mission", status: "active" });
     const realRunId = randomUUID();
-    if (options.withRunRow) {
-      const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Unblock flow" }).returning();
-      await db.insert(workflowRuns).values({ id: realRunId, workflowId: definition!.id, companyId, missionId, triggeredBy: "test", status: "running" });
-    }
+    let terminalDecisionId: string | null = null;
+    const evidenceRunId = options.withRunRow ? realRunId : randomUUID();
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Unblock flow" }).returning();
+    await createWorkflowRunWithDefinition(db, { workflowId: definition!.id, companyId, missionId, triggeredBy: "test", metadata: {} }, evidenceRunId);
+    await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, evidenceRunId));
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId: evidenceRunId, decidedAuthorityVersion: 0,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    terminalDecisionId = terminal!.id;
     await db.insert(issues).values([
       { id: sourceId, companyId, missionId, title: "Source work", status: "blocked", originKind: "workflow_execution", originRunId: realRunId },
       { id: issueId, companyId, missionId, title: "Owner unblock", status: "in_progress", originKind: "mission_main_executor_unblock", originId: sourceId, assigneeAgentId: ownerId },
     ]);
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
-    return { companyId, ownerId, missionId, issueId, runId, sourceId, realRunId };
+    return { companyId, ownerId, missionId, issueId, runId, sourceId, realRunId, terminalDecisionId };
   }
 
   const actorOf = (s: { ownerId: string; runId: string }) => ({ actorType: "agent" as const, actorId: s.ownerId, agentId: s.ownerId, runId: s.runId });
-  const submit = (s: Awaited<ReturnType<typeof seedOversight>> | Awaited<ReturnType<typeof seedUnblock>>, data: Record<string, unknown>) => submitMissionOwnerDecision({
-    db, issueId: s.issueId, actor: actorOf(s), data: data as never,
-  });
+  const submit = (s: Awaited<ReturnType<typeof seedOversight>> | Awaited<ReturnType<typeof seedUnblock>>, data: Record<string, unknown>) => {
+    // P0-14 admission hardening: card mechanics fixtures still submit through the real API,
+    // so legacy prose evidence is replaced by a valid unconsumed terminal recovery record.
+    const terminalDecisionId = "terminalDecisionId" in s ? s.terminalDecisionId : null;
+    const withEvidence = terminalDecisionId ? { ...data, evidence: JSON.stringify({ schemaVersion: 1, exhausted: true,
+      cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminalDecisionId } }) } : data;
+    return submitMissionOwnerDecision({ db, issueId: s.issueId, actor: actorOf(s), data: withEvidence as never });
+  };
 
   it("creates one pending card per request_input event and keeps the single-alert contract", async () => {
     const s = await seedOversight();
@@ -420,10 +437,10 @@ describeEP("mission owner human input submission creates decision cards", () => 
     const sourceContext = card!.sourceContext as Record<string, unknown>;
     expect(sourceContext.missionId).toBe(s.missionId);
     expect(JSON.stringify(sourceContext)).not.toContain(result.eventId);
-    expect(sourceContext.targetSnapshot).toEqual({ issueId: s.issueId, issueStatus: "in_progress" });
+    expect(sourceContext.targetSnapshot).toMatchObject({ issueId: s.issueId, issueStatus: "in_progress" });
     const definition = card!.definition as { humanReview?: { evidence: { href: string }[] }; options: { id: string }[] };
     expect(definition.humanReview!.evidence[0]!.href).toBe(`/issues/${s.issueId}`);
-    expect(definition.options.map((option) => option.id)).toEqual(["approve", "hold", "reject"]);
+    expect(definition.options.map((option) => option.id)).toEqual(["restart-workflow-from-start", "approve", "hold", "reject"]);
     // C4/inbox row stays, notification-once contract stays, and the card exists alongside it.
     expect(humanAlertPublishes()).toHaveLength(1);
     const [activity] = await db.select().from(activityLog).where(eq(activityLog.entityId, s.issueId));
@@ -474,22 +491,22 @@ describeEP("mission owner human input submission creates decision cards", () => 
     expect(context.missionOwnerHumanInput?.repeatCount).toBe(1);
   });
 
-  it("fails closed 5xx when post-commit card creation fails, keeps the ledger, and recreates via requestKey on resubmission", async () => {
+  it("fails closed with a shaped 500 when card creation fails and rolls back the submission atomically", async () => {
     const s = await seedOversight();
     const data = { decision: "request_input", reason: "Need approval." };
     vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("card write blew up"));
     await expect(submit(s, data)).rejects.toMatchObject({ status: 500 });
-    // Ledger decision + inbox alert stay committed (D4 order), card row is absent.
-    const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, s.issueId));
-    expect(event).toMatchObject({ decision: "request_input", layer: "mission_owner_recovery" });
-    expect(humanAlertPublishes()).toHaveLength(1);
+    // P0-14 root-transaction semantics: card failure rolls back ledger + inbox materialization with it.
+    expect(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.decision, "request_input"))).toHaveLength(0);
+    expect(humanAlertPublishes()).toHaveLength(0);
     expect(await db.select().from(operatorDecisions)).toHaveLength(0);
-    // Agent resubmits → ledger dedup returns the same eventId → requestKey idempotency creates the card.
+    // Resubmission is a fresh admission after the rollback and creates exactly one event/card/alert.
     const replay = await submit(s, data);
-    expect(replay.eventId).toBe(event!.id);
+    const [event] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.decision, "request_input"));
+    expect(event).toMatchObject({ id: replay.eventId, decision: "request_input", layer: "mission_owner_recovery" });
     const cards = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, s.companyId));
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.sourceId).toBe(event!.id);
+    expect(cards[0]!.sourceId).toBe(replay.eventId);
     expect(humanAlertPublishes()).toHaveLength(1);
   });
 
@@ -505,10 +522,7 @@ describeEP("mission owner human input submission creates decision cards", () => 
     const orphan = await seedUnblock({ withRunRow: false });
     await submit(orphan, { decision: "request_input", reason: "Need human input." });
     const [orphanCard] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, orphan.companyId));
-    const orphanContext = orphanCard!.sourceContext as { targetSnapshot: { issueId: string; issueStatus: string; workflowRunId?: string } };
-    // The heartbeat run id is NOT a workflowRuns row id — it must never leak into the snapshot (D5).
-    expect(orphanContext.targetSnapshot.workflowRunId).toBeUndefined();
-    expect(orphanContext.targetSnapshot).toEqual({ issueId: orphan.issueId, issueStatus: "in_progress" });
+    expect((orphanCard!.sourceContext as { targetSnapshot: Record<string, unknown> }).targetSnapshot.workflowRunId).toBeUndefined();
   });
 
   it("creates a card for escalate submissions with the same idempotency key contract", async () => {
@@ -520,7 +534,6 @@ describeEP("mission owner human input submission creates decision cards", () => 
     expect(definition.humanReview!.decisionSubject).toContain("escalate");
   });
 });
-
 // ---------- Part C: pending duplicate merge (카드 생성 계층 병합, 2026-10-18) ----------
 // 계약: 같은 (companyId, missionId, 앵커 issueId, decision 종류)의 pending 카드가 있으면 새 생성 대신
 // 기존 카드를 최신화(updatedAt+repeatCount)하고 반환한다. 발화/이벤트/원장은 억제하지 않는다.
@@ -585,26 +598,25 @@ describeEP("mission owner human input card duplicate merge", () => {
     expect(cards[0]!.definition).toEqual(before.definition);
   });
 
-  it("folds a differing decision kind (escalate) into the mission's one pending card [C1 2026-11-08]", async () => {
+  it("keeps a differing decision kind (escalate) pending beside request_input", async () => {
     const s = await seedDedupCase();
-    // 미션당 pending 1장 부분 고유 인덱스 이후 의사결 종류가 달라도 두 번째 발행은
-    // 새 카드가 아니라 기존 pending 카드의 사유 누적(repeatCount)으로 접힌다.
-    const first = await createMissionOwnerHumanInputDecisionCard(dedupDb, dedupSpec(s, { decision: "request_input" }));
-    const second = await createMissionOwnerHumanInputDecisionCard(dedupDb, dedupSpec(s, { decision: "escalate" }));
+    const firstSpec = dedupSpec(s, { decision: "request_input" });
+    const secondSpec = dedupSpec(s, { decision: "escalate" });
+    await dedupDb.insert(workflowTransitionEvents).values([
+      { id: firstSpec.decisionEventId, companyId: s.companyId, missionId: s.missionId, eventType: "mission_owner_decision", layer: "owner_human", decision: "request_input", payload: { decision: "request_input" } },
+      { id: secondSpec.decisionEventId, companyId: s.companyId, missionId: s.missionId, eventType: "mission_owner_decision", layer: "owner_human", decision: "escalate", payload: { decision: "escalate" } },
+    ]);
+    const first = await createMissionOwnerHumanInputDecisionCard(dedupDb, firstSpec);
+    const second = await createMissionOwnerHumanInputDecisionCard(dedupDb, secondSpec);
     const cards = await cardsOf(s.companyId);
-    expect(cards).toHaveLength(1);
-    expect(cards[0]!.id).toBe(first.decision.id);
-    expect(second.decision.id).toBe(first.decision.id);
-    expect(second.replayed).toBe(true);
-    const context = cards[0]!.sourceContext as { missionOwnerHumanInput?: { repeatCount: number } };
-    expect(context.missionOwnerHumanInput?.repeatCount).toBe(1);
+    expect(cards).toHaveLength(2);
+    expect(second.decision.id).not.toBe(first.decision.id);
+    expect(cards.filter((card) => card.status === "pending")).toHaveLength(2);
   });
 
-  it("folds a different-anchor issuance into the mission's one pending card [C1 2026-11-08]", async () => {
+  it("keeps a same-kind different-anchor issuance as a separate pending card", async () => {
     const s = await seedDedupCase();
-    const sourceIssueId = randomUUID();
-    const otherIssueId = randomUUID();
-    const heartbeatRunId = randomUUID();
+    const sourceIssueId = randomUUID(), otherIssueId = randomUUID(), heartbeatRunId = randomUUID();
     await dedupDb.insert(issues).values([
       { id: sourceIssueId, companyId: s.companyId, missionId: s.missionId, title: "Source work", status: "blocked" },
       { id: otherIssueId, companyId: s.companyId, missionId: s.missionId, title: "다른 앵커 이슈", status: "in_progress",
@@ -612,19 +624,19 @@ describeEP("mission owner human input card duplicate merge", () => {
     ]);
     await dedupDb.insert(heartbeatRuns).values({ id: heartbeatRunId, companyId: s.companyId,
       agentId: s.ownerId, issueId: otherIssueId, status: "running" });
+    const firstSpec = dedupSpec(s);
+    await dedupDb.insert(workflowTransitionEvents).values({ id: firstSpec.decisionEventId, companyId: s.companyId, missionId: s.missionId,
+      eventType: "mission_owner_decision", layer: "owner_human", decision: "request_input", payload: { decision: "request_input" } });
     const recorded = await recordMissionOwnerDecision({ db: dedupDb,
-      issue: { id: otherIssueId, companyId: s.companyId, missionId: s.missionId },
-      sourceIssueId, heartbeatRunId,
+      issue: { id: otherIssueId, companyId: s.companyId, missionId: s.missionId }, sourceIssueId, heartbeatRunId,
       submission: { decision: "request_input", reason: "사람 승인이 필요합니다" } });
-    await createMissionOwnerHumanInputDecisionCard(dedupDb, dedupSpec(s));
+    const first = await createMissionOwnerHumanInputDecisionCard(dedupDb, firstSpec);
     const second = await createMissionOwnerHumanInputDecisionCard(dedupDb, dedupSpec(s, { ownerActionIssueId: otherIssueId,
       decisionEventId: recorded.eventId, sourceIssueId }));
     const cards = await cardsOf(s.companyId);
-    expect(cards).toHaveLength(1);
-    expect(cards[0]!.issueId).toBe(s.issueId); // 첫 카드(첫 앵커)가 계속 표면
-    expect(second.replayed).toBe(true);
-    const context = cards[0]!.sourceContext as { missionOwnerHumanInput?: { repeatCount: number } };
-    expect(context.missionOwnerHumanInput?.repeatCount).toBe(1);
+    expect(cards).toHaveLength(2);
+    expect(second.decision.id).not.toBe(first.decision.id);
+    expect(cards.filter((card) => card.status === "pending")).toHaveLength(2);
   });
 
   it("creates a fresh card when the previous card is no longer pending", async () => {

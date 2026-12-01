@@ -140,8 +140,9 @@ describe("terminal continuation reaper warning rate limit", () => {
   it("rate-limits repeated continuation execution errors in the sweep summary", async () => {
     const warnSpy = vi.spyOn(logger, "warn");
     const { deps } = scanDeps({ kind: "complete" });
+    const sentinel = "continuation-sentinel-secret";
     const failingContinuation = vi.fn(async (): Promise<{ kind: "complete" }> => {
-      throw new Error("continuation boom");
+      throw new Error(`continuation boom ${sentinel}`);
     });
     deps.runTerminalReleaseContinuation = failingContinuation;
 
@@ -156,10 +157,13 @@ describe("terminal continuation reaper warning rate limit", () => {
       expect.objectContaining({
         executionErrorCount: 1,
         sampleContinuationEventIds: [EVENT_ID],
-        firstErrorMessage: "continuation boom",
+        firstErrorCategory: "Unknown",
       }),
       SUMMARY_MESSAGE,
     );
+    const serializedPayload = JSON.stringify(warnSpy.mock.calls[0]?.[0]);
+    expect(serializedPayload).not.toContain(sentinel);
+    expect(serializedPayload).toContain("Unknown");
   });
 
   it("evicts stale warning states without dropping fresh entries", () => {

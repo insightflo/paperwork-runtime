@@ -37,9 +37,11 @@ import {
   operatorDecisions,
   workflowDefinitions,
   workflowRuns,
+  workflowTerminalDecisions,
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionRoutes } from "../routes/operator-decisions.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
@@ -78,6 +80,8 @@ describeDb("mission owner human-input decision card contract E2E", () => {
   let missionId: string;
   let issueId: string;
   let runId: string;
+  let terminalDecisionId: string;
+  let seededWorkflowRunId: string;
 
   beforeAll(async () => {
     tempDb = await startEmbeddedPostgresTestDatabase("mission-owner-human-input-e2e-");
@@ -99,6 +103,16 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Owner oversight", status: "in_progress", originKind: "mission_main_executor_oversight", assigneeAgentId: ownerId });
     await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: ownerId, issueId, status: "running" });
     await db.update(issues).set({ checkoutRunId: runId }).where(eq(issues.id, issueId));
+    // P0-14 admission hardening: human-card submissions require structured evidence backed by
+    // an unconsumed terminal diagnosis for the mission's latest failed run.
+    const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "E2E flow" }).returning();
+    const workflowRunId = randomUUID();
+    seededWorkflowRunId = workflowRunId;
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id, companyId, missionId, status: "failed" });
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId, workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+      discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    terminalDecisionId = terminal!.id;
   });
 
   afterEach(async () => {
@@ -118,6 +132,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     await db.delete(issueComments);
     await db.delete(activityLog);
     await db.delete(operatorDecisions);
+    await db.delete(workflowTerminalDecisions);
     await db.delete(workflowRuns);
     await db.delete(workflowDefinitions);
     await db.delete(issues);
@@ -145,7 +160,9 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     decision: "request_input",
     reason: "권한 밖 결정이라 사람 승인이 필요합니다",
     nextAction: "운영자 승인 후 다음 단계를 진행해 주세요",
-    evidence: "실행 근거 https://example.com/run-log",
+    evidence: JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminalDecisionId } }),
     ...overrides,
   });
   const submitDecision = (body: Record<string, unknown> = decisionBody()) =>
@@ -210,8 +227,13 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     const detail = await request(app("board")).get(`/api/operator-decisions/${card.id}`);
     expect(detail.status).toBe(200);
     const definition = detail.body.data.definition;
-    expect(definition.options.map((option: { id: string }) => option.id)).toEqual(["approve", "hold", "reject"]);
-    expect(definition.comment.mode).toBe("required");
+    expect(definition.options.map((option: { id: string }) => option.id)).toEqual(["restart-workflow-from-start", "approve", "hold", "reject"]);
+    // [표시 완화 2026-11-13 #726] 재시작 후보(moi) 카드는 저장 계약 '사유 필수'가 "." 자리채움을
+    //   강요해 GET 표시 사본에서만 optional 로 완화한다 — 저장 행의 원본 계약은 불변이라는 게 불변식.
+    //   카드가 workflowRunId 를 고정하면서 재시작 옵션이 붙어(b686f594 fixture) 이 완화 대상이 된다.
+    expect(definition.comment.mode).toBe("optional");
+    const [storedCardRow] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, card.id));
+    expect((storedCardRow!.definition as { comment?: { mode?: string } }).comment?.mode).toBe("required");
     expect(definition.humanReview.evidence[0]).toMatchObject({ href: `/issues/${issueId}` });
 
     // 3) run 종료 후 운영자 resolve → 200 applied
@@ -254,10 +276,8 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     expect(inboxActivities.filter((row) => row.action === "mission.owner.human_input_requested")).toHaveLength(1);
   });
 
-  it("S3: card-write failure fails the submission closed (D4), keeps the ledger, and recovers by resubmission", async () => {
+  it("S3: card-write failure fails the submission closed atomically (no partial state) and recovers by fresh resubmission", async () => {
     // 매핑 실패 실제 모드 — 빌더는 앵커/옵션을 해석할 수 없으면 422(mapping_failed)로 fail-closed 한다.
-    // 라우트 브리지는 이 경로가 커밋 전 가드로 차단되므로(앵커 무결성 검증) 라우트에서 관측되는
-    // 실패는 post-commit 카드 생성 실패(500 card_failed)다 — D4 계약 그 자체.
     const spec: MissionOwnerHumanInputCardSpec = {
       companyId, missionId, decisionEventId: randomUUID(), decision: "request_input",
       ownerActionIssueId: issueId, ownerActionIssueStatus: "in_progress",
@@ -270,7 +290,11 @@ describeDb("mission owner human-input decision card contract E2E", () => {
       expect(error).toMatchObject({ status: 422, details: { code: MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED } });
     }
 
-    // 라우트 레벨 D4 — 카드 생성 실패가 제출 실패(500)로 이어지고 카드는 남지 않는다.
+    // [루트 트랜잭션 계약 2026-11-30 c2d3b3b9 + shaped 500 2026-12-01 58373b52] 카드 생성은 제출
+    //   루트 트랜잭션 안에서 일어난다 — 실패하면 ledger 결정·lifetime·알림 materialization 이 전부
+    //   함께 롤백된다(옛 D4 post-commit 경계는 폐기). shaped 500 details 는 code + decisionEventId
+    //   (롤백된 이벤트의 진단용 id)만 담는다 — 커밋된 requestKey 가 존재하지 않으므로 재제출 안내
+    //   키도 없다. 유지되는 불변식: 카드 없는 커밋된 요청이 운영자에게 보이지 않는다(fail-closed).
     vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("injected card write failure"));
     const failed = await submitDecision();
     expect(failed.status, JSON.stringify(failed.body)).toBe(500);
@@ -278,25 +302,22 @@ describeDb("mission owner human-input decision card contract E2E", () => {
       details: {
         code: "mission_owner_human_input_card_failed",
         decisionEventId: expect.any(String),
-        requestKey: expect.stringMatching(/^moi1:/),
       },
     });
-    const eventId: string = failed.body.details.decisionEventId;
+    expect(failed.body.details).not.toHaveProperty("requestKey");
     expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, companyId))).toHaveLength(0);
 
-    // ledger 결정과 사람 알림은 커밋 유지(D4 순서), 재제출 없이도 inbox 행이 존재한다.
-    const [ledger] = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, issueId));
-    expect(ledger).toMatchObject({ id: eventId, layer: "mission_owner_recovery" });
-    expect(ledger?.payload).toMatchObject({ decision: "request_input" });
-    expect(publishesOfType("mission.human_input_requested")).toHaveLength(1);
+    // 원자 롤백 — ledger 결정 행과 사람 알림 발행이 모두 남지 않는다.
+    expect(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, issueId))).toHaveLength(0);
+    expect(publishesOfType("mission.human_input_requested")).toHaveLength(0);
 
-    // 재제출 → ledger dedup 동일 eventId → requestKey 멱등으로 카드 재생성, 알림 추가 없음.
+    // 재제출 — 롤백됐으므로 dedup 대상이 없는 완전히 새로운 접수: 새 eventId 로 카드 1장과 알림 1회.
     const replay = await submitDecision();
     expect(replay.status, JSON.stringify(replay.body)).toBe(201);
-    expect(replay.body.eventId).toBe(eventId);
+    expect(replay.body.eventId).toEqual(expect.any(String));
     const cards = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, companyId));
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.requestKey).toBe(`moi1:${eventId}`);
+    expect(cards[0]!.requestKey).toBe(`moi1:${replay.body.eventId}`);
     expect(publishesOfType("mission.human_input_requested")).toHaveLength(1);
   });
 
@@ -304,10 +325,11 @@ describeDb("mission owner human-input decision card contract E2E", () => {
     const submitted = await submitDecision();
     const eventId: string = submitted.body.eventId;
     const card = await moiCard(eventId);
-    // D5 앵커 확인 — 스냅샷은 owner-action 이슈의 issueId+issueStatus 만 담는다.
+    // D5 앵커 확인 — 스냅샷은 owner-action 이슈의 issueId+issueStatus 와 호출부가 실제 행 존재를
+    //   검증한 workflowRunId 를 담는다(oversight 권위는 미션의 최신 실패 run 을 고정 — 시드한 실패 run).
     const [row] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, card.id));
     expect((row!.sourceContext as { targetSnapshot: Record<string, unknown> }).targetSnapshot)
-      .toEqual({ issueId, issueStatus: "in_progress" });
+      .toEqual({ issueId, issueStatus: "in_progress", workflowRunId: seededWorkflowRunId });
 
     await db.update(issues).set({ status: "blocked" }).where(eq(issues.id, issueId));
     await completeOwnerRun();
@@ -346,7 +368,7 @@ describeDb("mission owner human-input decision card contract E2E", () => {
   }, 30_000);
 
   it("S5: escalate submissions satisfy the same card contract and deliver the resolve wake", async () => {
-    const submitted = await submitDecision({ decision: "escalate", reason: "외부 의존성 장애라 내 권한으로 돌파할 수 없습니다" });
+    const submitted = await submitDecision({ ...decisionBody(), decision: "escalate", reason: "외부 의존성 장애라 내 권한으로 돌파할 수 없습니다" });
     expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
     expect(submitted.body).toMatchObject({ decision: "escalate", eventId: expect.any(String) });
     const eventId: string = submitted.body.eventId;

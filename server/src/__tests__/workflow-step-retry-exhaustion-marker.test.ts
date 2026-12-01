@@ -121,6 +121,7 @@ describeEP("workflow step retry exhaustion markers", () => {
       lastDispatchErrorSummary: "boom",
       lastDispatchAttemptAt: new Date("2026-07-22T15:00:00.000Z"),
       metadata: {
+        toolResult: { success: false, error: "boom", failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } },
         workflowRetry: {
           state: "dispatching",
           retryNumber: 25,
@@ -139,7 +140,8 @@ describeEP("workflow step retry exhaustion markers", () => {
     const [after] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, stepRun.id));
     const metadata = after.metadata as Record<string, unknown>;
     expect(metadata.workflowRetry).toBeUndefined();
-    expect(metadata.workflowRetryExhaustion).toEqual({ attempts: 26, maxRetries: 25 });
+    // CEO decision 2026-11-30: bounded automatic retries are capped at 2 even when legacy workflow config says 25.
+    expect(metadata.workflowRetryExhaustion).toEqual({ attempts: 26, maxRetries: 2 });
     expect((metadata.workflowRetryAttempts as unknown[]).length).toBe(20);
     expect(
       await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.workflowStepRunId, stepRun.id)),

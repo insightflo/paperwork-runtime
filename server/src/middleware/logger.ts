@@ -29,6 +29,26 @@ fs.mkdirSync(logDir, { recursive: true });
 
 const logFile = path.join(logDir, "server.log");
 
+export function isOwnerHumanCardDecisionAccess(method: string | undefined, url: string | undefined, statusCode: number): boolean {
+  return method === "POST" && statusCode === 422 && typeof url === "string"
+    && /^(?:\/api)?\/issues\/[^/?]+\/owner-recovery\/decision\/?(?:\?|$)/i.test(url);
+}
+
+export function ownerHumanCardAccessLogProps(req: unknown, res: unknown, ctx: { error?: { details?: unknown }; reqParams?: unknown; reqQuery?: unknown } | undefined): Record<string, unknown> {
+  const body = (ctx as { reqBody?: unknown } | undefined)?.reqBody ?? (req as { body?: unknown }).body;
+  const details = ctx?.error?.details;
+  const admissionCauseCode = details && typeof details === "object" && !Array.isArray(details)
+    ? (details as Record<string, unknown>).admissionCauseCode : undefined;
+  return {
+    routePath: (req as { route?: { path?: string } }).route?.path ?? "/api/issues/:issueId/owner-recovery/decision",
+    statusCode: (res as { statusCode?: number }).statusCode,
+    ...(typeof admissionCauseCode === "string" ? { admissionCauseCode } : {}),
+    reqBodyBytes: body === undefined ? 0 : JSON.stringify(body)?.length ?? 0,
+    ...(ctx?.reqParams ? { reqParams: ctx.reqParams } : {}),
+    ...(ctx?.reqQuery ? { reqQuery: redactSensitiveQueryValue(ctx.reqQuery) } : {}),
+  };
+}
+
 function accessLogUrl(url: string | undefined): string | undefined {
   return typeof url === "string" ? redactSensitiveUrlQuery(url) : url;
 }
@@ -90,6 +110,9 @@ export const httpLogger = pinoHttp({
   customProps(req, res) {
     if (res.statusCode >= 400) {
       const ctx = (res as any).__errorContext;
+      if (isOwnerHumanCardDecisionAccess(req.method, (req as any).originalUrl ?? req.url, res.statusCode)) {
+        return ownerHumanCardAccessLogProps(req, res, ctx);
+      }
       if (ctx) {
         return {
           errorContext: ctx.error,

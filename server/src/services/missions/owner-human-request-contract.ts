@@ -61,7 +61,7 @@ export const ownerHumanLifetimeSchema = z.object({
 }).strict();
 export type OwnerHumanLifetime = z.infer<typeof ownerHumanLifetimeSchema>;
 
-const endReason = z.enum(["replaced", "source_settled", "mission_cancelled", "mission_completed"]);
+const endReason = z.enum(["replaced", "source_settled", "mission_cancelled", "mission_completed", "unrepairable"]);
 export const ownerHumanEndSchema = z.object({
   schemaVersion: z.literal(1), kind: z.literal("owner_human_end_v1"),
   scope: ownerHumanScopeSchema, lifetimeId: uuid, reason: endReason, nextLifetimeId: uuid.nullable(),

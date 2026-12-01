@@ -2,7 +2,7 @@
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { z } from "zod";
-import { conflict } from "../../errors.js";
+import { conflict, unprocessable } from "../../errors.js";
 import type { OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";
 import { MISSION_OWNER_DECISION_EVENT_TYPE, MISSION_OWNER_DECISION_SOURCE } from "./mission-owner-decision-contract.js";
 import { ownerRecoveryIdentityMatches, ownerRecoveryRunMatches, ownerRecoveryStepMatches } from "./owner-recovery-submission-guards.js";
@@ -148,7 +148,18 @@ export async function lockOwnerHumanRequestAuthority(tx: OwnerHumanTx, input: Ow
     if (!step) return reject();
   }
   const target = input.recoveryTarget;
-  if (target?.kind === "tool_step") {
+  const currentTargetSnapshot = tool && run && step ? { kind: "tool_step" as const, workflowRunId: run.id, stepRunId: step.id,
+    expectedAuthorityVersion: run.dispatchAuthorityVersion, expectedExecutionGeneration: step.executionGeneration,
+    failedDispatchRequestId: step.lastDispatchRequestId } : null;
+  const invalidRecoveryTarget = () => {
+    const details = { code: "owner_human_recovery_target_invalid", currentTargetSnapshot };
+    return purpose === "submit" ? unprocessable("Owner human recovery target is missing or stale", details)
+      : conflict("Owner human recovery target is missing or stale", details);
+  };
+  if (tool && purpose !== "settle") {
+    if (target?.kind !== "tool_step" || target.workflowRunId !== tool.workflowRunId || target.stepRunId !== tool.stepRunId
+      || !ownerRecoveryRunMatches(run, target) || !ownerRecoveryStepMatches(step, target)) throw invalidRecoveryTarget();
+  } else if (target?.kind === "tool_step") {
     if (!tool || target.workflowRunId !== tool.workflowRunId || target.stepRunId !== tool.stepRunId) return reject();
     if (purpose !== "settle" && (!ownerRecoveryRunMatches(run, target) || !ownerRecoveryStepMatches(step, target))) return reject();
   } else if (target && (target.kind !== "issue" || tool || target.issueId !== source?.id)) return reject();

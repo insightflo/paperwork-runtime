@@ -12,6 +12,8 @@ import {
   type OperatorDecisionActor,
 } from "./operator-decision-create.js";
 import { operatorDecisionResolutionWriteService } from "./operator-decision-resolution-write.js";
+import { reconcileStaleMissionHumanCards } from "./operator-decision-stale-card-reconciler.js";
+import { collectRootCauseResolution } from "./operator-decision-root-cause-resolution.js";
 import {
   collectTargetSnapshotMismatch,
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
@@ -27,30 +29,6 @@ const STALE_SWEEP_ACTOR_ID = "system:operator-decision-stale-sweep";
 // [stale-card sweep 4a] 한 번의 pollOnce 스윕이 검사하는 후보 상한 — 대량 테이블 스캔·장기 점유 방지.
 const STALE_SWEEP_BATCH_LIMIT = 50;
 
-
-// Resolved-root-cause probe. Snapshot values are used only as stable identifiers; every status
-// below is read live, so a frozen symptom/status snapshot never decides cancellation.
-async function collectRootCauseResolution(db: Db, companyId: string, snapshot: NonNullable<ReturnType<typeof readTargetSnapshot>>) {
-  if (snapshot.stepRunId) {
-    const [step] = await db.select({ status: workflowStepRuns.status, runCompanyId: workflowRuns.companyId })
-      .from(workflowStepRuns).innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId))
-      .where(eq(workflowStepRuns.id, snapshot.stepRunId)).limit(1);
-    if (step?.runCompanyId === companyId && step.status === "completed") return "upstream_step_succeeded";
-  }
-  if (snapshot.workflowRunId) {
-    const [run] = await db.select().from(workflowRuns).where(and(eq(workflowRuns.id, snapshot.workflowRunId), eq(workflowRuns.companyId, companyId))).limit(1);
-    if (run?.status === "completed") return "retry_succeeded";
-    if (run?.missionId) {
-      const [retry] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
-        eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, run.missionId),
-        eq(workflowRuns.workflowId, run.workflowId), eq(workflowRuns.status, "completed"),
-        sql`${workflowRuns.createdAt} > ${run.createdAt}`,
-      )).limit(1);
-      if (retry) return "retry_succeeded";
-    }
-  }
-  return null;
-}
 
 function conflictFor(id: string, status: string, message = "Operator decision conflict") {
   return conflict(message, { operatorDecisionId: id, status });
@@ -224,6 +202,7 @@ export function operatorDecisionWriteService(db: Db) {
   //   않는다(사람이 볼 새 없이 승인 버튼이 사라진 2026-10-17 라이브 사고 방지 유지).
   //   미션 completed 추가: 종료 미션에 남은 카드는 답할 수 없다(R3, 2026-11-02 미션에 5일 방치 사례).
   async function sweepStalePendingCards(now = new Date()) {
+    const reconciled = await reconcileStaleMissionHumanCards(db, { now, batchLimit: STALE_SWEEP_BATCH_LIMIT });
     const candidates = await db.select({
       id: operatorDecisions.id,
       companyId: operatorDecisions.companyId,
@@ -235,8 +214,8 @@ export function operatorDecisionWriteService(db: Db) {
       sql`coalesce(${operatorDecisions.sourceContext}, '{}'::jsonb) ? 'targetSnapshot'`,
     )).limit(STALE_SWEEP_BATCH_LIMIT);
 
-    let checked = 0;
-    let cancelled = 0;
+    let checked = reconciled.checked;
+    let cancelled = reconciled.cancelled;
     for (const candidate of candidates) {
       const snapshot = readTargetSnapshot(candidate.sourceContext);
       // 재검증 식별자(issueId/workflowRunId/stepRunId) 없는 스냅샷은 판정 불가 — 쓰지 않고 건너뛴다.

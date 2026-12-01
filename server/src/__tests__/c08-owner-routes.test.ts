@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns,
   issueComments, issues, missions, operatorDecisions, operatorDecisionContinuations,
-  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
@@ -23,12 +24,19 @@ import { appendOrRefreshMissionOwnerHumanInputInstructions, buildMainExecutorOve
 import { buildMissionOwnerUnblockDescription } from "../services/missions/mission-owner-unblock-description.js";
 import { buildToolStepRecoveryDescription } from "../services/missions/tool-step-recovery-description.js";
 import { loadToolRecoveryBriefFacts } from "../services/missions/tool-recovery-brief-facts.js";
+import { createMissionOwnerHumanInputDecisionCard } from "../services/missions/mission-owner-human-input-card.js";
 
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
+// Card-write failure injection for the fail-closed atomic submission test — the pass-through
+// spy keeps the real implementation for every other test (same pattern as the E2E S3 suite).
+vi.mock("../services/missions/mission-owner-human-input-card.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/missions/mission-owner-human-input-card.js")>();
+  return { ...actual, createMissionOwnerHumanInputDecisionCard: vi.fn(actual.createMissionOwnerHumanInputDecisionCard) };
+});
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
 type World = { companyId: string; missionId: string; agentId: string; sourceId: string;
-  issueId: string; runId: string; oldRunId: string };
+  issueId: string; runId: string; oldRunId: string; terminalDecisionId?: string };
 const keyed = (requestKey = "A", expectedCurrentLifetimeId: string | null = null,
   reason = "原文 A"): MissionOwnerDecisionSubmit => ({ decision: "request_input", reason,
   nextAction: "사람 확인", evidence: "원천 근거",
@@ -79,7 +87,30 @@ describeDb("C08 actual current-request HTTP routes", () => {
     server.use("/api", workflowAgentApiRoutes(db)); server.use(errorHandler); return server;
   }
   const url = (w: World) => `/api/issues/${w.issueId}/owner-recovery/decision`;
-  const post = (w: World, data = keyed()) => request(app(w)).post(url(w)).send(data);
+  // P0-14: human-card submissions whose mission has a latest workflow run need structured
+  // schemaVersion 1 evidence backed by an unconsumed terminal diagnosis of the latest failed
+  // run; oversight issues have no legacy exemption. admitTerminalFailure seeds that durable
+  // chain (creating the failed run unless the world already owns one) and post() attaches it.
+  async function admitTerminalFailure(w: World, existingWorkflowRunId?: string) {
+    let workflowRunId = existingWorkflowRunId;
+    if (!workflowRunId) {
+      const [definition] = await db.insert(workflowDefinitions).values({ companyId: w.companyId, name: "evidence flow" }).returning();
+      workflowRunId = randomUUID();
+      await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId: definition!.id, companyId: w.companyId,
+        missionId: w.missionId, status: "failed" });
+    }
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: w.companyId, workflowRunId,
+      decidedAuthorityVersion: 0, decision: "failed", policyCause: "recovery_deadline_hard",
+      discoveryPath: "test", origin: "test" }).returning({ id: workflowTerminalDecisions.id });
+    w.terminalDecisionId = terminal!.id;
+  }
+  const evidenceOf = (w: World) => JSON.stringify({ schemaVersion: 1, exhausted: true,
+    cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+    evidenceRef: { kind: "terminal_decision", id: w.terminalDecisionId } });
+  const post = async (w: World, data = keyed()) => {
+    if (!w.terminalDecisionId) await admitTerminalFailure(w);
+    return request(app(w)).post(url(w)).send({ ...data, evidence: evidenceOf(w) });
+  };
   // [R2 2026-11-08] 미션당 열린 사람 카드 1장 계약 — 교체(replacement)는 현재 카드에 사람이
   // 답한 뒤에만 가능하다. 테스트는 카드를 답하는 것으로 다음 라운드를 연다.
   async function answerPendingCard(w: World) {
@@ -117,6 +148,10 @@ describeDb("C08 actual current-request HTTP routes", () => {
   it.each([["oversight", "en"], ["unblock", "en"], ["unblock", "ko"]] as const)(
     "C08 %s/%s output guides first submission, lost-response replay and explicit replacement", async (kind, language) => {
       const w = await world(kind === "oversight");
+      // Oversight human asks carry no legacy evidence exemption — seed the failed run +
+      // unconsumed terminal diagnosis the structured admission evidence cites. Unblock worlds
+      // without a workflow run keep covering the legacy source-issue exemption path.
+      if (kind === "oversight") await admitTerminalFailure(w);
       const description = kind === "oversight"
         ? buildMainExecutorOversightDescription({ missionTitle: "C08", workflowName: "test" })
         : buildMissionOwnerUnblockDescription({ id: w.missionId, title: "C08" }, { id: w.sourceId,
@@ -152,7 +187,9 @@ describeDb("C08 actual current-request HTTP routes", () => {
   });
 
   it("POST preserves 201/original fields/audit and exposes the exact current replay envelope", async () => {
-    const w = await world(), body = keyed("original-key");
+    const w = await world();
+    await admitTerminalFailure(w);
+    const body = { ...keyed("original-key"), evidence: evidenceOf(w) };
     const first = await post(w, body); expect(first.status, JSON.stringify(first.body)).toBe(201);
     expect(first.body).toMatchObject({ decision: "request_input", humanRequest: {
       schemaVersion: 1, requestKey: "original-key", expectedCurrentLifetimeId: first.body.lifetimeId } });
@@ -230,17 +267,22 @@ describeDb("C08 actual current-request HTTP routes", () => {
   });
 
   it("uses actual oversight and durable tool-card/run/step scope, rejecting a broken step", async () => {
-    const oversight = await world(true); expect((await post(oversight)).status).toBe(201);
+    const oversight = await world(true);
+    await admitTerminalFailure(oversight);
+    expect((await post(oversight)).status).toBe(201);
     expect((await get(oversight)).scope.target).toEqual({ kind: "oversight" });
     const w = await world(), workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId: w.companyId, name: "tool", stepsJson: [] });
-    await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId: w.companyId,
-      missionId: w.missionId, status: "failed", triggeredBy: "test" });
+    await insertFrozenWorkflowRun(db, { id: workflowRunId, workflowId, companyId: w.companyId,
+      missionId: w.missionId, status: "failed" });
     await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "tool", status: "failed" });
     await db.insert(workflowTransitionEvents).values({ companyId: w.companyId, missionId: w.missionId,
       issueId: w.issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
       eventType: "owner_tool_recovery_target_v1", idempotencyKey: `owner-tool-card:${stepRunId}`,
       payload: { schemaVersion: 1, kind: "tool_step", workflowRunId, stepRunId } });
+    // The mission now has a latest failed run, so the legacy evidence exemption no longer applies —
+    // bind the unconsumed terminal diagnosis for this exact run as the admission evidence chain.
+    await admitTerminalFailure(w, workflowRunId);
     expect((await post(w)).status).toBe(201);
     expect((await get(w)).scope.target).toEqual({ kind: "tool_step", workflowRunId, stepRunId });
     const [[mission], [source], [run], [stepRun]] = await Promise.all([
@@ -283,20 +325,24 @@ describeDb("C08 actual current-request HTTP routes", () => {
     expect(current.resubmit.humanRequest.requestKey).toBe("A");
   });
 
-  it("GET leaves failed post-commit card creation untouched; exact POST repairs the same request", async () => {
-    const w = await world(), transaction = db.transaction.bind(db);
-    const spy = vi.spyOn(db, "transaction").mockImplementationOnce((callback) => transaction(callback))
-      .mockImplementationOnce((callback) => transaction(async (tx) => {
-        await callback(tx); throw new Error("card transaction interrupted");
-      }));
-    try {
-      await expect(submitMissionOwnerDecision({ db, issueId: w.issueId, data: keyed(),
-        actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.runId } }))
-        .rejects.toMatchObject({ status: 500 });
-    } finally { spy.mockRestore(); }
-    const current = await get(w); expect(current.card).toBeNull(); expect(current.recoveryNeeded).toBe(true);
-    const repaired = await post(w, current.resubmit); expect(repaired.status).toBe(201);
-    expect(repaired.body.lifetimeId).toBe(current.lifetimeId);
+  // Card materialization moved inside the submission's single mission-lock transaction
+  // (post-commit card creation no longer exists), so a card-write failure now fails closed
+  // atomically: the shaped 500 surfaces and no partial request facts survive the rollback.
+  // Recovery is the exact resubmission of the same keyed body, which commits request+card together.
+  it("card-write failure fails closed atomically; exact POST resubmission recovers", async () => {
+    const w = await world();
+    await admitTerminalFailure(w);
+    vi.mocked(createMissionOwnerHumanInputDecisionCard).mockRejectedValueOnce(new Error("injected card write failure"));
+    await expect(submitMissionOwnerDecision({ db, issueId: w.issueId, data: { ...keyed(), evidence: evidenceOf(w) },
+      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.runId } }))
+      .rejects.toMatchObject({ status: 500, details: { code: "mission_owner_human_input_card_failed" } });
+    // Atomic rollback — no partial durable state: no decision events, no card rows at all.
+    expect(await events(w)).toEqual([]);
+    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, w.companyId))).toEqual([]);
+    const current = await get(w); // GET still writes nothing (snapshot equality inside the helper).
+    expect(current.card).toBeNull(); expect(current.recoveryNeeded).toBe(false); expect(current.lifetimeId).toBeNull();
+    const repaired = await post(w, keyed()); expect(repaired.status).toBe(201);
+    expect(repaired.body.operatorDecisionId).toEqual(expect.any(String));
     expect((await get(w)).card.id).toBe(repaired.body.operatorDecisionId);
   });
 

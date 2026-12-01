@@ -3,7 +3,7 @@ import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createDb, missions, workflowRuns, workflowStepRuns, workflowStepOutputBindings, type Db } from "@paperclipai/db";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { fixture, database, databaseConnectionString } from "./helpers/qa-receipt-fixture.js";
 import type { ArtifactRoot } from "../services/workflow/artifact-files.js";
 import { prepareQaArtifactRequest } from "../services/workflow/qa-artifact-request.js";
@@ -11,6 +11,12 @@ import { assertQaReceiptScope, readQaReceiptBytes, verifyQaArtifact } from "../s
 import { completeWorkflowToolStepFromResult } from "../services/workflow/dag-engine.js";
 import * as writer from "../services/workflow/artifact-writer.js";
 
+const artifactIoBin = process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+delete process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+afterAll(() => {
+  if (artifactIoBin === undefined) delete process.env.PAPERCLIP_ARTIFACT_IO_BIN;
+  else process.env.PAPERCLIP_ARTIFACT_IO_BIN = artifactIoBin;
+});
 vi.mock("node:child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return { ...actual, spawn: vi.fn(actual.spawn) };
