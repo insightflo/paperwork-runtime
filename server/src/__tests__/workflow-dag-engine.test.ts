@@ -178,30 +178,23 @@ describeEmbeddedPostgres("executeWorkflowRun issue lifecycle parity", () => {
           { id: "select-targets", name: "Select Targets", type: "agent", agentId, dependencies: ["n-gov", "n-a", "n-b"] },
         ],
       });
-      await db.insert(workflowRuns).values({
-        id: runId,
-        workflowId,
-        companyId,
-        status: "running",
-        triggeredBy: "schedule",
-        startedAt: new Date(),
-        completedAt: null,
-      });
+      await db.insert(workflowRuns).values({ id: runId, workflowId, companyId, status: "running", triggeredBy: "schedule", startedAt: new Date(), completedAt: null });
       const now = new Date();
       // Stale state left when select-targets was force-skipped at first failure (deadlock-reconciler
       // sentinel) while n-gov later either recovered (completed) or stayed failed.
       await db.insert(workflowStepRuns).values([
-        {
-          workflowRunId: runId,
-          stepId: "n-gov",
-          status: normalizeGovStatus,
-          startedAt: normalizeGovStatus === "failed" ? now : null,
-          completedAt: normalizeGovStatus === "completed" ? now : null,
-        },
+        { workflowRunId: runId, stepId: "n-gov", status: normalizeGovStatus,
+          startedAt: normalizeGovStatus === "failed" ? now : null, completedAt: normalizeGovStatus === "completed" ? now : null },
         { workflowRunId: runId, stepId: "n-a", status: "completed", completedAt: now },
         { workflowRunId: runId, stepId: "n-b", status: "completed", completedAt: now },
         { workflowRunId: runId, stepId: "select-targets", status: "skipped", completedAt: now, metadata: { controlFlowSkipped: true } },
       ]);
+      const skipped = await db.select().from(workflowStepRuns).where(and(
+        eq(workflowStepRuns.workflowRunId, runId), eq(workflowStepRuns.stepId, "select-targets"))).then((rows) => rows[0]!);
+      await db.insert(workflowTransitionEvents).values({ companyId, workflowRunId: runId, workflowStepRunId: skipped.id,
+        eventType: "workflow_step_status_transition", layer: "workflow_sync", fromStatus: "pending", toStatus: "skipped",
+        reasonCode: "workflow_deadlock_reconciler", idempotencyKey: `wf-step-status:${skipped.id}:skipped:${skipped.statusTransitionVersion}`,
+        payload: { source: "workflow_deadlock_reconciler", priorStatus: "pending", transitionVersion: skipped.statusTransitionVersion } });
       return runId;
     }
 

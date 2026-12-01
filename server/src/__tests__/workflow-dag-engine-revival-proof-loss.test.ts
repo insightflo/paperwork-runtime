@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activityLog, agentWakeupRequests, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 // The boundary module registers the heartbeat/adapters vi.mocks for this test module,
 // so it must be imported before the mirror fixture/lifecycle helpers: those pull in
@@ -109,7 +109,17 @@ async function arrangeStalePublish(seed: MirrorSeed) {
   expect(validator).toMatchObject({ status: "completed" });
   await db.update(workflowStepRuns).set({
     status: "skipped",
+    issueId: null,
+    startedAt: null,
     completedAt: new Date(),
+    dispatchReadyAt: null,
+    evidenceReadyAt: null,
+    lastDispatchAttemptAt: null,
+    lastDispatchAcceptedAt: null,
+    lastDispatchRequestId: null,
+    lastDispatchErrorAt: null,
+    dispatchOwnerWakeupRequestId: null,
+    dispatchOwnerHeartbeatRunId: null,
     metadata: { controlFlowSkipped: true },
   }).where(and(
     eq(workflowStepRuns.workflowRunId, seed.runId),
@@ -124,6 +134,13 @@ async function arrangeStalePublish(seed: MirrorSeed) {
     eq(workflowStepRuns.workflowRunId, seed.runId),
     eq(workflowStepRuns.stepId, "mechanical-qa"),
   ));
+  const mirror = await getStepRun(seed.runId, "mirror");
+  await db.delete(workflowTransitionEvents).where(eq(workflowTransitionEvents.workflowStepRunId, mirror.id));
+  await db.insert(workflowTransitionEvents).values({ companyId: seed.companyId, missionId: seed.missionId,
+    workflowRunId: seed.runId, workflowStepRunId: mirror.id, issueId: mirror.issueId,
+    eventType: "workflow_step_status_transition", layer: "workflow_sync", fromStatus: "pending", toStatus: "skipped",
+    reasonCode: "workflow_deadlock_reconciler", idempotencyKey: `wf-step-status:${mirror.id}:skipped:${mirror.statusTransitionVersion}`,
+    payload: { source: "workflow_deadlock_reconciler", priorStatus: "pending", transitionVersion: mirror.statusTransitionVersion } });
 }
 
 async function scopedWakeupIds(seed: MirrorSeed) {
