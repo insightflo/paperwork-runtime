@@ -35,7 +35,8 @@ describe("owner human admission versus scheduled workflow retry", () => {
 
   async function lockWaiterCount(): Promise<number> {
     const rows = await fixture.sql<{ count: number }[]>`
-      select count(*)::int as count from pg_stat_activity where wait_event_type = 'Lock'
+      select count(*)::int as count from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'
     `;
     return rows[0]?.count ?? 0;
   }

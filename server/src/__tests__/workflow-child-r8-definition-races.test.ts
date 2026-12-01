@@ -119,8 +119,8 @@ async function observeLockWait(pid: number | null, label: string): Promise<void>
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     const rows = await db.execute(pid === null
-      ? sql`select wait_event_type from pg_stat_activity where wait_event_type = 'Lock' limit 1`
-      : sql`select wait_event_type from pg_stat_activity where pid = ${pid}`);
+      ? sql`select wait_event_type from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' limit 1`
+      : sql`select wait_event_type from pg_stat_activity where pid = ${pid} and datname = current_database()`);
     if ((rows[0] as { wait_event_type?: string | null } | undefined)?.wait_event_type === "Lock") return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }

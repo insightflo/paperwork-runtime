@@ -143,7 +143,8 @@ describe("workflow retained tool claim fence", () => {
   async function waitForBlockedQuery(fragment: string) {
     for (let attempt = 0; attempt < 200; attempt += 1) {
       const [blocked] = await db.execute(sql`select pid from pg_stat_activity
-        where pid <> pg_backend_pid() and state = 'active' and wait_event_type = 'Lock'
+        where datname = current_database() and pid <> pg_backend_pid()
+          and state = 'active' and wait_event_type = 'Lock'
           and query like ${`%${fragment}%`} limit 1`);
       if (blocked) return;
       await new Promise<void>((resolve) => setImmediate(resolve));
