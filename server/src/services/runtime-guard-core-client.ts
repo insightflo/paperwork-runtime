@@ -72,11 +72,17 @@ function runRustStrict<T>(
     } catch (error) {
       throw new Error(`[runtime-guard-core] input_write_error (${subcommand}): ${(error as Error).message}`);
     }
-    const result = spawnSync(bin, [subcommand, "--input-file", inputPath], {
-      encoding: "utf8",
+    const spawnOptions = {
+      encoding: "utf8" as const,
       maxBuffer: GUARD_CORE_MAX_BUFFER_BYTES,
       timeout: GUARD_CORE_TIMEOUT_MS,
-    });
+    };
+    let result = spawnSync(bin, [subcommand, "--input-file", inputPath], spawnOptions);
+    // Local prebuilt release binaries can predate --input-file. Keep Rust as the
+    // SSOT but use its legacy stdin transport only for that exact old-binary signature.
+    if (result.status !== 0 && String(result.stderr ?? "").includes("bad stdin json: EOF while parsing a value")) {
+      result = spawnSync(bin, [subcommand], { ...spawnOptions, input: JSON.stringify(payload) });
+    }
     if (result.error) {
       throw new Error(`[runtime-guard-core] spawn_error (${subcommand}): ${result.error.message}`);
     }

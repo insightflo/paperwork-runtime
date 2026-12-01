@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns,
-  issueComments, issues, missions, workflowDefinitions, workflowRuns,
+  issueComments, issues, missions, recoveryAnalyses, workflowDefinitions, workflowRuns,
   workflowStepRuns, workflowTransitionEvents,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -104,6 +104,16 @@ async function addWorkflowFailure(db: ReturnType<typeof createDb>, f: Fixture) {
   return runId;
 }
 
+async function waitForRecoveryAnalysisClaim(db: ReturnType<typeof createDb>, f: Fixture) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const rows = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status }).from(recoveryAnalyses)
+      .where(eq(recoveryAnalyses.missionId, f.missionId)).limit(1);
+    if (rows.length > 0 && rows[0]!.status !== "running") return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("recovery analysis shadow claim did not reach a terminal state");
+}
+
 const helperIssueId = "oversight-issue";
 type DecisionCase = {
   name: string; status?: string; origin?: string; runStatus?: string;
@@ -147,10 +157,14 @@ describeDb("terminal alert wakeup liveness", () => {
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
   beforeAll(async () => { tempDb = await startEmbeddedPostgresTestDatabase("paperclip-terminal-alert-liveness-"); db = createDb(tempDb.connectionString); }, 60_000);
   afterEach(async () => {
-    await db.delete(workflowTransitionEvents); await db.delete(issueComments); await db.delete(activityLog);
-    await db.delete(workflowStepRuns); await db.delete(workflowRuns); await db.delete(workflowDefinitions);
-    await db.delete(heartbeatRuns); await db.delete(agentWakeupRequests); await db.delete(issues);
-    await db.delete(missions); await db.delete(agents); await db.delete(companies);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`LOCK TABLE recovery_analyses IN ACCESS EXCLUSIVE MODE`);
+      await tx.delete(recoveryAnalyses);
+      await tx.delete(workflowTransitionEvents); await tx.delete(issueComments); await tx.delete(activityLog);
+      await tx.delete(workflowStepRuns); await tx.delete(workflowRuns); await tx.delete(workflowDefinitions);
+      await tx.delete(heartbeatRuns); await tx.delete(agentWakeupRequests); await tx.delete(issues);
+      await tx.delete(missions); await tx.delete(agents); await tx.delete(companies);
+    });
   });
   afterAll(async () => { await db?.$client.end({ timeout: 5 }); await tempDb?.cleanup(); });
 
@@ -207,6 +221,7 @@ describeDb("terminal alert wakeup liveness", () => {
     await addWakeup(db, f, "deferred_issue_execution", null);
     const runId = await addWorkflowFailure(db, f);
     await supervise(db, f); await supervise(db, f);
+    await waitForRecoveryAnalysisClaim(db, f);
     const rows = await reportRows(db, f);
     expect(rows.activities).toHaveLength(1); expect(rows.transitions).toHaveLength(1);
     expect(rows.transitions[0]?.workflowRunId).toBe(runId);

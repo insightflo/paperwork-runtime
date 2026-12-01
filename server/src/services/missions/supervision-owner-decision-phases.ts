@@ -27,6 +27,7 @@ import { LIVE_WAKEUP_STATUSES } from "./owner-action-unblock-handback.js";
 import type { MissionServiceDeps } from "../missions.js";
 import { loadLatestMissionOwnerDecision } from "./mission-owner-recovery-ledger.js";
 import { acquireOwnerRetryLock, resolveOwnerRetryKey } from "./mission-owner-retry-identity.js";
+import { sourceRetryEligibility } from "./owner-retry-eligibility.js";
 import { applyAutomaticOwnerRetryIfClear, checkAutomaticOwnerRetryWait, isCapOverrideRetryCandidate,
   loadLatestFailureReasonCode, loadQaGateVerdictMap } from "./owner-retry-apply.js";
 import {
@@ -245,7 +246,10 @@ export async function runMissionOwnerDecisionPhases({
                     decision: "retry_source_issue", sourceIssueId: markerTargetId,
                     decisionEventId: deadTargetDecisionEventId,
                   });
-                  if (priorNotAppliedCount >= DEAD_TARGET_RETRY_BREAKER_THRESHOLD) {
+                  const escalateImmediately = autoDefaulted || priorNotAppliedCount >= DEAD_TARGET_RETRY_BREAKER_THRESHOLD;
+                  if (autoDefaulted || priorNotAppliedCount < DEAD_TARGET_RETRY_BREAKER_THRESHOLD) await recordOwnerDecisionNotApplied(db, { companyId: mission.companyId, missionId: mission.id,
+                    ownerActionIssueId: issue.id, decision: "retry_source_issue", sourceIssueId: markerTargetId, decisionEventId: deadTargetDecisionEventId, reason, reasonCode, occurredAt: now });
+                  if (escalateImmediately) {
                     const escalation = await ensureDeadTargetHumanEscalation(db, {
                       companyId: mission.companyId, missionId: mission.id, ownerAgentId: mission.ownerAgentId,
                       loopKey: "retry_source_issue",
@@ -271,12 +275,6 @@ export async function runMissionOwnerDecisionPhases({
                     });
                     return;
                   }
-                  await recordOwnerDecisionNotApplied(db, {
-                    companyId: mission.companyId, missionId: mission.id, ownerActionIssueId: issue.id,
-                    decision: "retry_source_issue", sourceIssueId: markerTargetId,
-                    decisionEventId: deadTargetDecisionEventId,
-                    reason, reasonCode, occurredAt: now,
-                  });
                   findings.push(summarizeOwnerDecisionNotApplied({ ownerActionLabel: label, sourceLabel: deadLabel, reason }));
                 };
                 if (!sourceIssueId) {
@@ -355,7 +353,9 @@ export async function runMissionOwnerDecisionPhases({
                   await loadActiveWorkProductUpdatedAt(db, mission.companyId, sourceCandidate.id),
                 );
                 const sourceComments = commentsByIssueId.get(sourceCandidate.id) ?? [];
-                if (sourceHasActiveHeartbeat) break;
+                if (sourceHasActiveHeartbeat) {
+                  findings.push(`owner_action_decision_deferred_live_source: ${label} retry_source_issue source=${sourceCandidateLabel} — source heartbeat is active; retry application deferred while execution is live`); break;
+                }
                 const idempotencyKey = await resolveOwnerRetryKey({
                   db, companyId: mission.companyId, missionId: mission.id,
                   ownerActionIssueId: issue.id, sourceIssueId: sourceCandidate.id,
@@ -366,13 +366,10 @@ export async function runMissionOwnerDecisionPhases({
                   hasDispatchedRecoveryWakeup(db, mission.companyId, idempotencyKey),
                   hasRecoveryIdempotency(db, mission.companyId, retryApplyIdempotencyKey),
                 ]);
-                const sourceIsRetryableStaleQueue = (sourceCandidate.status === "todo" || sourceCandidate.status === "backlog")
-                  && !sourceHasActiveHeartbeat
-                  && (sourceHasFailedRun || sourceHasCompletedCorrectionEvidence || retryWakeupRecorded || retryApplyRecorded);
-                if (!isProducerRework && sourceCandidate.status !== "blocked" && !sourceIsRetryableStaleQueue) {
-                  findings.push(summarizeOwnerDecisionNotApplied({ ownerActionLabel: label, sourceLabel: sourceCandidateLabel, reason: `canonical source issue is status=${sourceCandidate.status}, not blocked, or not a stale queue with failure, correction, or prior retry evidence` }));
-                  break;
-                }
+                const capOverrideCandidate = isProducerRework
+                  && await isCapOverrideRetryCandidate(db, mission.companyId, sourceCandidate.id);
+                const sourceEligibility = sourceRetryEligibility({ status: sourceCandidate.status, hasActiveHeartbeat: sourceHasActiveHeartbeat, hasFailedRun: sourceHasFailedRun, hasCorrectionEvidence: sourceHasCompletedCorrectionEvidence, priorRetryEvidence: retryWakeupRecorded || retryApplyRecorded, hasFailedWorkflowRun: capOverrideCandidate, isProducerRework });
+                if (!sourceEligibility.eligible) { await handleDeadTargetNotApplied("source_not_retryable", sourceEligibility.reason ?? "source not retryable", sourceCandidate.id, sourceCandidateLabel); break; }
                 const originComments = issue.originId && issue.originId !== sourceCandidate.id
                   ? commentsByIssueId.get(issue.originId) ?? []
                   : [];
@@ -722,8 +719,6 @@ export async function runMissionOwnerDecisionPhases({
                   reopenStatuses = allowDoneReopen ? ["blocked", "todo", "backlog", "done"] : ["blocked", "todo", "backlog"];
                 }
                 // cap-override owns its atomic reopen/rollback; supervision must not reopen first.
-                const capOverrideCandidate = isProducerRework
-                  && await isCapOverrideRetryCandidate(db, mission.companyId, sourceCandidate.id);
                 const willDispatchWakeup = input.dispatchOwnerDecisionWakeups
                   && !!sourceCandidate.assigneeAgentId
                   && !!deps.onOwnerDecisionRetrySourceIssueApplied;
@@ -743,7 +738,11 @@ export async function runMissionOwnerDecisionPhases({
                       missionHasNativeLoop } : null,
                   });
                   if (applied.kind !== "applied") {
-                    findings.push(`owner_action_grace_default_not_applied: ${label} source=${sourceCandidateLabel} reason=${applied.reason}`);
+                    if (/^(human_wait|mission_changed|owner_action_changed|owner_decision_changed|source_binding_changed)/.test(applied.reason)) {
+                      findings.push(`owner_action_grace_default_not_applied: ${label} source=${sourceCandidateLabel} reason=${applied.reason}`);
+                    } else {
+                      await handleDeadTargetNotApplied("source_not_retryable", `${applied.reason}; sourceStatus=${sourceCandidate.status}`, sourceCandidate.id, sourceCandidateLabel);
+                    }
                     break;
                   }
                   sourceCandidate = applied.sourceIssue;

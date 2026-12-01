@@ -36,7 +36,7 @@ export type OwnerDecisionNotAppliedReasonCode =
   | "source_other_mission"
   | "source_hidden"
   | "source_terminal"
-  | "tool_target_missing";
+  | "source_not_retryable" | "tool_target_missing";
 
 function notAppliedCorrelationId(ownerActionIssueId: string, decision: string, sourceIssueId: string, decisionEventId: string): string {
   return `not-applied:${ownerActionIssueId}:${decision}:${sourceIssueId}:${decisionEventId}`;

@@ -12,16 +12,9 @@ import { isQaRecoveryLive, resolveRecoveryOwnership } from "./recovery-ownership
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { readExactOwnerRetryHumanWait, type OwnerRetryHumanWaitContext,
   type OwnerRetryHumanWaitVerdict } from "./owner-retry-human-wait.js";
+import { hasFailedWorkflowRunEvidence as isCapOverrideRetryCandidate, sourceRetryEligibility } from "./owner-retry-eligibility.js";
 
-export async function isCapOverrideRetryCandidate(db: Db, companyId: string, sourceIssueId: string): Promise<boolean> {
-  const [stepRun] = await db.select({ status: workflowStepRuns.status, workflowRunId: workflowStepRuns.workflowRunId })
-    .from(workflowStepRuns).where(eq(workflowStepRuns.issueId, sourceIssueId))
-    .orderBy(desc(workflowStepRuns.startedAt), desc(workflowStepRuns.completedAt)).limit(1);
-  if (!stepRun || stepRun.status !== "completed") return false;
-  const [run] = await db.select({ status: workflowRuns.status }).from(workflowRuns)
-    .where(and(eq(workflowRuns.id, stepRun.workflowRunId), eq(workflowRuns.companyId, companyId))).limit(1);
-  return Boolean(run && run.status === "failed");
-}
+export { isCapOverrideRetryCandidate };
 
 export async function loadQaGateVerdictMap(db: Db, companyId: string, qaGateIssueId: string | null) {
   const map = new Map<string, { verdict: string | null; observedAt: Date | null }>();
@@ -198,15 +191,19 @@ export async function applyAutomaticOwnerRetryIfClear(input: AutomaticOwnerRetry
     const [activeProduct] = await tx.select({ id: issueWorkProducts.id }).from(issueWorkProducts).where(and(
       eq(issueWorkProducts.companyId, input.companyId), eq(issueWorkProducts.issueId, source.id),
       eq(issueWorkProducts.status, "active"))).limit(1);
-    const sourceIsRetryableQueue = (source.status === "todo" || source.status === "backlog") && !activeHeartbeat
-      && (failedHeartbeats.some((row) => row.status === "failed" || row.status === "timed_out" || row.error
-        || row.errorCode || (row.exitCode != null && row.exitCode !== 0))
-        || Boolean(activeProduct));
-    const producerStatusAllowed = ["blocked", "todo", "backlog", "done"].includes(source.status);
-    if (activeHeartbeat || (input.producerRework ? !producerStatusAllowed
-      : source.status !== "blocked" && !sourceIsRetryableQueue)) {
-      return rejected("source_not_retryable");
-    }
+    const capOverride = input.producerRework
+      && await isCapOverrideRetryCandidate(tx as unknown as Db, input.companyId, source.id);
+    const sourceEligibility = sourceRetryEligibility({
+      status: source.status,
+      hasActiveHeartbeat: Boolean(activeHeartbeat),
+      hasFailedRun: failedHeartbeats.some((row) => row.status === "failed" || row.status === "timed_out" || row.error
+        || row.errorCode || (row.exitCode != null && row.exitCode !== 0)),
+      hasCorrectionEvidence: Boolean(activeProduct),
+      priorRetryEvidence: keys.some((row) => row.key === input.retryKey) || wakes.some((row) => row.key === input.retryKey),
+      hasFailedWorkflowRun: capOverride,
+      isProducerRework: input.producerRework,
+    });
+    if (!sourceEligibility.eligible) return rejected("source_not_retryable");
     if (input.producerRework) {
       const ownership = await resolveRecoveryOwnership(tx as unknown as Db, { companyId: input.companyId,
         missionId: input.missionId, sourceIssueId: source.id, qaGateIssueId: input.producer?.qaGateIssueId });
@@ -215,8 +212,6 @@ export async function applyAutomaticOwnerRetryIfClear(input: AutomaticOwnerRetry
       if (!auth.allowed) return rejected("producer_rework_not_current");
       if (!auth.reopenDone && source.status === "done") return rejected("producer_rework_not_current");
     }
-    const capOverride = input.producerRework
-      && await isCapOverrideRetryCandidate(tx as unknown as Db, input.companyId, source.id);
     const workflowBacked = (await tx.select({ id: workflowStepRuns.id }).from(workflowStepRuns)
       .innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId)).where(and(
         eq(workflowStepRuns.issueId, source.id), eq(workflowRuns.companyId, input.companyId),

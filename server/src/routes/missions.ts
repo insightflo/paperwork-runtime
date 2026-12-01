@@ -42,6 +42,7 @@ import {
 import { cardSummaryService, type CardSummaryRow } from "../services/card-summaries.js";
 import { loadMissionRuntimeSnapshot } from "../services/missions/mission-runtime-snapshot.js";
 import { getMissionRecoveryAdvice } from "../services/missions/mission-recovery-advice.js";
+import { getMissionRecoveryAnalysis } from "../services/recovery/recovery-shadow-comparison.js";
 import {
   applyMissionDecisionReports,
   getMissionDecisionLog,
@@ -578,6 +579,17 @@ export function missionRoutes(db: Db) { const router = Router();
     });
 
     res.status(201).json(result);
+  });
+
+  /**
+   * GET /missions/:id/recovery-analysis
+   *
+   * Read-only shadow analyst options beside existing human-decision cards.
+   */
+  router.get("/missions/:id/recovery-analysis", async (req, res) => {
+    const mission = await svc.getById(req.params.id);
+    assertCompanyAccess(req, mission.companyId);
+    res.json(await getMissionRecoveryAnalysis(db, mission.id));
   });
 
   /**

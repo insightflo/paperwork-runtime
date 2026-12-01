@@ -2,14 +2,9 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   agentWakeupRequests,
-  heartbeatRuns,
-  issues,
   workflowStepRuns,
 } from "@paperclipai/db";
-import {
-  lifecycleActiveClause,
-  lifecycleInFlightClause,
-} from "../heartbeat-finalization/lifecycle-active.js";
+import { liveStepRunClause } from "./step-run-liveness.js";
 
 export async function hasActiveWorkflowReworkIteration(
   db: Db,
@@ -23,8 +18,7 @@ export async function hasActiveWorkflowReworkIteration(
   //   일 때만 활동으로 인정한다. 살아 있는 실행·레거시 이슈/heartbeat·wakeup 채널은 그대로 보호.
   //   heartbeat 채널 생존은 lifecycleInFlightClause(queued/running + v1 미정산 terminal)를 쓴다 —
   //   플래그 OFF 에서는 기존 IN ('queued','running') 과 바이트 동일하다.
-  const stepExecutionLiveness = await lifecycleActiveClause(db);
-  const heartbeatChannelLiveness = await lifecycleInFlightClause(db);
+  const sharedLiveness = await liveStepRunClause(db, { issueStatuses: ["in_progress", "in_review"] });
   const active = await db
     .select({ id: workflowStepRuns.id })
     .from(workflowStepRuns)
@@ -32,27 +26,7 @@ export async function hasActiveWorkflowReworkIteration(
       eq(workflowStepRuns.workflowRunId, input.workflowRunId),
       gt(workflowStepRuns.iterationIndex, 0),
       sql`(
-        (
-          ${workflowStepRuns.status} = 'running'
-          AND EXISTS (
-            SELECT 1 FROM ${heartbeatRuns}
-            WHERE (
-              ${heartbeatRuns.issueId} = ${workflowStepRuns.issueId}
-              OR ${heartbeatRuns.workflowStepRunId} = ${workflowStepRuns.id}
-            )
-            AND (${stepExecutionLiveness})
-          )
-        )
-        OR EXISTS (
-          SELECT 1 FROM ${issues}
-          WHERE ${issues.id} = ${workflowStepRuns.issueId}
-            AND ${issues.status} IN ('in_progress', 'in_review')
-        )
-        OR EXISTS (
-          SELECT 1 FROM ${heartbeatRuns}
-          WHERE ${heartbeatRuns.issueId} = ${workflowStepRuns.issueId}
-            AND (${heartbeatChannelLiveness})
-        )
+        ${sharedLiveness}
         OR EXISTS (
           SELECT 1 FROM ${agentWakeupRequests}
           WHERE ${agentWakeupRequests.companyId} = ${input.companyId}

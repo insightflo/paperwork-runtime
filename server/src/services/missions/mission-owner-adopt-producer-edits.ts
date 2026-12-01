@@ -9,18 +9,9 @@ import { consumerDependsOnProducer } from "../workflow/producer-provenance-rebin
 import { issueProducerRebind } from "../workflow/producer-rebind-issuance.js";
 import { loadAppliedPayload, projectOwnerActionResult } from "./mission-owner-execution-state.js";
 import { dispatchOwnerExactRetry, OwnerActionRefusalError, type OwnerExecutionContext } from "./mission-owner-execute.js";
+import { isAdoptProducerEditsEligible } from "./owner-action-class-cap.js";
 
-type AdoptProducerEditsInvocation = {
-  dispatchError?: unknown;
-  producerRebindDiagnostic?: { conflictReason?: unknown } | undefined;
-};
-
-export function isAdoptProducerEditsEligible(invocation: AdoptProducerEditsInvocation | null | undefined): boolean {
-  const conflictReason = invocation?.producerRebindDiagnostic?.conflictReason;
-  return invocation?.dispatchError === "workproduct_selector_rebind_bytes_mismatch"
-    || (invocation?.dispatchError === "workproduct_selector_stale_producer"
-      && (conflictReason === "producer_rebind_bytes_changed" || conflictReason === "producer_rebind_iteration_mismatch"));
-}
+export { isAdoptProducerEditsEligible };
 
 /** [owner adopt producer edits] 오너가 생산자 산출물 바이트를 직접 수정한 뒤(bytes-changed 펜스,
  *   producer_rebind_bytes_changed) 그 수정을 증명과 함께 공식 채택하는 여덟 번째 오너 작업.
