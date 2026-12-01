@@ -23,6 +23,7 @@ import { z } from "zod";
 import { conflict, forbidden, notFound, unprocessable } from "../../errors.js";
 import { instanceSettingsService } from "../instance-settings.js";
 import { createIssueRecord } from "../issue-create-records.js";
+import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import { bindWorkflowStepIssueRecord, createWorkflowStepRunRecord } from "../workflow/workflow-step-issue-records.js";
 import { getStorageService } from "../../storage/index.js";
 import { hashContract, parseEvidence } from "./contract.js";
@@ -138,6 +139,7 @@ export async function submitQualityCandidate(db: Db, actorInput: unknown, input:
   const evaluationId = randomUUID();
   const steps = buildQualityVerificationSteps({ actionIntentKey: action.intentKey, verifierAgentId });
   const committed = await db.transaction(async (tx) => {
+    await lockMissionTerminalFence(tx, actor.companyId, binding.missionId);
     await tx.select({ id: qualityPolicyUsage.id }).from(qualityPolicyUsage)
       .where(and(eq(qualityPolicyUsage.companyId, actor.companyId), eq(qualityPolicyUsage.policyVersionId, action.policyVersionId)))
       .orderBy(asc(qualityPolicyUsage.windowStart)).for("update");
