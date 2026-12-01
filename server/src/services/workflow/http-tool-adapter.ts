@@ -8,6 +8,7 @@ import { createToolProgressStore } from "../tools/progress-store.js";
 import { withToolProgress } from "../tools/progress-monitor.js";
 import { httpDispatcher, undiciFetch } from "./http-tool-dispatcher.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionLifecycle, type RuntimeExecutionScope } from "../runtime-execution-lifecycle.js";
+import { collectTargetErrorSuffix, collectTargetNotFound, isCollectionTarget404, readCollectTargetContract, withCollectionTarget } from "./collect-target-fallback.js";
 export { redactSecret, persistArtifact } from "./http-tool-response.js";
 
 export type HttpWorkflowToolExecutionInput = {
@@ -82,8 +83,6 @@ export async function executeHttpWorkflowTool(input: HttpWorkflowToolExecutionIn
     if (!headerValue) return result(toolName, 403, `Workflow tool "${toolName}" auth secret could not be resolved`);
     const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json",
       [auth.headerName]: headerValue, "X-Papercompany-Request-Id": input.requestId };
-    // Serialize/validate transport input before creating a durable execution record.
-    const body = JSON.stringify(input.parameters ?? {});
     const directExecution = deps.runtimeScope === undefined && deps.progress?.workflowRunId && deps.progress.stepId
       ? await deps.progress.db.select({ id: workflowStepRuns.id, generation: workflowStepRuns.executionGeneration })
         .from(workflowStepRuns).where(and(eq(workflowStepRuns.workflowRunId, deps.progress.workflowRunId),
@@ -96,22 +95,50 @@ export async function executeHttpWorkflowTool(input: HttpWorkflowToolExecutionIn
     });
     const operation = async (signal: AbortSignal) => {
       signal.throwIfAborted();
-      const init = { method: "POST", headers, body, signal, dispatcher, ...(policy ? { redirect: "error" as const } : {}) };
-      const start = () => deps.fetchImpl
-        ? deps.fetchImpl(url, init as RequestInit)
-        // undici's Response type differs from the global one, but
-        // consumeHttpToolResponse only reads status/ok/text()/json(), so the
-        // structural cast is safe at runtime.
-        : undiciFetch(url, init) as unknown as Promise<Response>;
+      const collect = readCollectTargetContract(input.parameters);
+      const attempt = async (targetUrl: string | null) => {
+        const parameters = collect && targetUrl ? withCollectionTarget(input.parameters, collect.inputField, targetUrl)
+          : collect ? withCollectionTarget(input.parameters, collect.inputField, collect.primaryUrl) : input.parameters;
+        const init = { method: "POST", headers, body: JSON.stringify(parameters ?? {}), signal, dispatcher,
+          ...(policy ? { redirect: "error" as const } : {}) };
+        const res = deps.fetchImpl
+          ? await deps.fetchImpl(url, init as RequestInit)
+          : await undiciFetch(url, init) as unknown as Response;
+        signal.throwIfAborted();
+        const response = await consumeHttpToolResponse(res, input, responseContract, [headerValue, token], signal);
+        if (response.body.error) response.body.error = redactSecret(redactSecret(response.body.error, token), headerValue);
+        return response;
+      };
+      const start = async () => {
+        const primary = await attempt(null);
+        if (!collect || !isCollectionTarget404(primary.body.error)) return primary;
+        const attempts = [{ kind: "primary", url: collect.primaryUrl, status: 404 }];
+        for (const fallback of collect.fallbacks) {
+          const next = await attempt(fallback.url);
+          if (next.status === 200) {
+            next.body.data = { ...readObject(next.body.data), collectTargetResolution: { kind: fallback.kind, url: fallback.url, retriedPrimary: false } };
+            return next;
+          }
+          if (!isCollectionTarget404(next.body.error)) return next;
+          attempts.push({ kind: fallback.kind, url: fallback.url, status: 404 });
+        }
+        const retry = await attempt(null);
+        if (retry.status === 200) {
+          retry.body.data = { ...readObject(retry.body.data), collectTargetResolution: { kind: "primary_retry", url: collect.primaryUrl, retriedPrimary: true } };
+          return retry;
+        }
+        if (!isCollectionTarget404(retry.body.error)) return retry;
+        attempts.push({ kind: "primary_retry", url: collect.primaryUrl, status: 404 });
+        const typed = collectTargetNotFound(collect, attempts);
+        retry.body.data = { ...readObject(retry.body.data), collectTargetNotFound: typed };
+        retry.body.error = `${retry.body.error ?? "collection target returned 404"} [${collectTargetErrorSuffix(typed)}]`;
+        return retry;
+      };
       const decision = runtimeScope?.start(start) ?? { kind: "started" as const, value: start() };
       if (decision.kind === "deferred_before_start") return { status: 503 as const, deferredBeforeStart: decision.deferred,
         body: { tool: toolName, source: "core" as const, error: decision.deferred.reasonCode } };
       if (decision.kind === "additional_start_blocked") throw new Error("runtime_additional_start_blocked");
-      const res = await decision.value;
-      signal.throwIfAborted();
-      const response = await consumeHttpToolResponse(res, input, responseContract, [headerValue, token], signal);
-      if (response.body.error) response.body.error = redactSecret(redactSecret(response.body.error, token), headerValue);
-      return response;
+      return await decision.value;
     };
     if (!policy) return await withFixedDeadline(timeoutMs, operation);
     const context = deps.progress!;
