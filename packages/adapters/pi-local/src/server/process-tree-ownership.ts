@@ -28,6 +28,39 @@ export function sameStart(observed: number | null, expected: number | null): boo
   return observed !== null && Math.abs(observed - expected) <= START_TIME_TOLERANCE_MS;
 }
 
+export interface ProcessGroupContinuityProof {
+  continuous: boolean;
+  leaderProven: boolean;
+  fullyAttributed: boolean;
+}
+
+export function proveProcessGroupContinuity(
+  rows: ProcessTableEntry[],
+  rootPid: number,
+  rootIdentity: ProcessIdentity,
+  owned: Map<number, OwnedProcessState>,
+): ProcessGroupContinuityProof {
+  const pgid = rootIdentity.pgid;
+  if (pgid === null || pgid <= 0 || !Number.isInteger(pgid)) {
+    return { continuous: false, leaderProven: false, fullyAttributed: false };
+  }
+  const leader = rows.find((row) => row.pid === rootPid);
+  const leaderProven = Boolean(
+    leader &&
+    leader.pgid === pgid &&
+    leader.pid === leader.pgid &&
+    rootIdentity.startTimeMs !== null &&
+    sameStart(leader.startTimeMs, rootIdentity.startTimeMs),
+  );
+  if (leaderProven) return { continuous: true, leaderProven: true, fullyAttributed: false };
+  const groupRows = rows.filter((row) => row.pgid === pgid);
+  const fullyAttributed = groupRows.length > 0 && groupRows.every((row) => {
+    const state = owned.get(row.pid);
+    return state !== undefined && sameStart(row.startTimeMs, state.startTimeMs);
+  });
+  return { continuous: fullyAttributed, leaderProven: false, fullyAttributed };
+}
+
 function rootMatches(row: ProcessTableEntry, identity: ProcessIdentity): boolean {
   let proven = false;
   if (identity.startTimeMs !== null) {
@@ -107,8 +140,11 @@ export function resolveVerifiedProcesses(
   let ownedPgid = rootIdentity.pgid;
   if (ownedPgid === null && rootRow?.pgid === rootPid && verified.has(rootPid)) ownedPgid = rootPid;
   if (ownedPgid !== null) {
-    for (const row of rows) {
-      if (!burned.has(row.pid) && row.pgid === ownedPgid) verified.add(row.pid);
+    const continuity = proveProcessGroupContinuity(rows, rootPid, { ...rootIdentity, pgid: ownedPgid }, owned);
+    if (continuity.continuous) {
+      for (const row of rows) {
+        if (!burned.has(row.pid) && row.pgid === ownedPgid) verified.add(row.pid);
+      }
     }
   }
 

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { listUnixProcesses, type ProcessTableEntry } from "./process-tree-table.js";
 import {
+  proveProcessGroupContinuity,
   resolveVerifiedProcesses,
   type OwnedProcessIdentity,
   type OwnedProcessState,
@@ -172,8 +173,9 @@ export async function shutdownProcessTree(
   const signalOwnedGroup = (
     signalName: "SIGTERM" | "SIGKILL",
     targets: ProcessTableEntry[],
+    continuous: boolean,
   ): void => {
-    if (rootPgid === null || rootPgid <= 0) return;
+    if (!continuous || rootPgid === null || rootPgid <= 0) return;
     const groupTargets = targets.filter((target) => target.pgid === rootPgid);
     if (groupTargets.length === 0) return;
     try {
@@ -194,6 +196,7 @@ export async function shutdownProcessTree(
   };
 
   for (;;) {
+    const groupContinuity = proveProcessGroupContinuity(rows, input.pid, rootIdentity, owned);
     const targets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, owned, burned);
     survivors = targets.length;
     if (targets.length === 0) {
@@ -208,11 +211,11 @@ export async function shutdownProcessTree(
     const killAllowed = now() >= termDeadline;
     if (!groupTermAttempted) {
       groupTermAttempted = true;
-      signalOwnedGroup("SIGTERM", targets);
+      signalOwnedGroup("SIGTERM", targets, groupContinuity.continuous);
     }
     if (killAllowed && !groupKillAttempted) {
       groupKillAttempted = true;
-      signalOwnedGroup("SIGKILL", targets);
+      signalOwnedGroup("SIGKILL", targets, groupContinuity.continuous);
     }
     for (const target of targets) {
       if (now() >= deadline) {
