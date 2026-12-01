@@ -237,15 +237,8 @@ export type MissionOwnerPlanDecisionSubmit = z.infer<typeof missionOwnerPlanDeci
 export type WorkflowVerdictSubmit = z.infer<typeof workflowVerdictSubmitSchema>;
 export type WorkflowIssueComplete = z.infer<typeof workflowIssueCompleteSchema>;
 export const missionOwnerDecisionOptionSchema = z.enum([
-  "request_input",
-  "retry_source_issue",
-  "reassign_source_issue",
-  "replan_mission",
-  "restart_from_start",
-  "escalate",
-  "report_impossible",
-  "recover_artifact",
-  "no_action_waiting",
+  "request_input", "retry_source_issue", "reassign_source_issue", "replan_mission", "restart_from_start",
+  "escalate", "report_impossible", "recover_artifact", "no_action_waiting", "cancel_human_card",
 ]);
 
 // [structured authority] mission-owner recovery 결정의 유일한 실행 권위 제출 형태.
@@ -256,6 +249,7 @@ export const missionOwnerDecisionSubmitSchema = z.object({
   // Exact recovery identity; issue references remain artifact/reassignment inputs, not tool selectors.
   recoveryTarget: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("issue"), issueId: z.string().uuid() }).strict(),
+    z.object({ kind: z.literal("human_card"), operatorDecisionId: z.string().uuid() }).strict(),
     z.object({
       kind: z.literal("tool_step"),
       workflowRunId: z.string().uuid(),
@@ -278,20 +272,18 @@ export const missionOwnerDecisionSubmitSchema = z.object({
   recommendationReason: z.string().trim().min(1).max(2000).optional().nullable(),
 }).superRefine((value, ctx) => {
   if (value.humanRequest !== undefined && value.decision !== "request_input" && value.decision !== "escalate") {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["humanRequest"],
-      message: "humanRequest requires decision=request_input or escalate",
-    });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["humanRequest"], message: "humanRequest requires decision=request_input or escalate" });
+  }
+  if (value.decision === "cancel_human_card" && value.recoveryTarget?.kind !== "human_card") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recoveryTarget"], message: "human_card recoveryTarget is required when decision is cancel_human_card" });
+  }
+  if (value.decision !== "cancel_human_card" && value.recoveryTarget?.kind === "human_card") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recoveryTarget"], message: "human_card recoveryTarget requires decision=cancel_human_card" });
   }
   // reassign_source_issue requires a same-company agent UUID; other decisions leave it optional.
   if (value.decision !== "reassign_source_issue") return;
   if (typeof value.targetAgentId === "string" && value.targetAgentId.length > 0) return;
-  ctx.addIssue({
-    code: z.ZodIssueCode.custom,
-    path: ["targetAgentId"],
-    message: "targetAgentId is required when decision is reassign_source_issue",
-  });
+  ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["targetAgentId"], message: "targetAgentId is required when decision is reassign_source_issue" });
 });
 
 export type MissionOwnerDecisionOption = z.infer<typeof missionOwnerDecisionOptionSchema>;

@@ -10,7 +10,8 @@ export type MissionOwnerDecisionOption =
   | "escalate"
   | "report_impossible"
   | "recover_artifact"
-  | "no_action_waiting";
+  | "no_action_waiting"
+  | "cancel_human_card";
 
 export const MISSION_OWNER_DECISION_OPTIONS: MissionOwnerDecisionOption[] = [
   "request_input",
@@ -22,6 +23,7 @@ export const MISSION_OWNER_DECISION_OPTIONS: MissionOwnerDecisionOption[] = [
   "report_impossible",
   "recover_artifact",
   "no_action_waiting",
+  "cancel_human_card",
 ];
 
 export type MissionOwnerActionMarker = {
