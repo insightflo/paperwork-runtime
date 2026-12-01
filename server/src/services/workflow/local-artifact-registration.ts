@@ -46,6 +46,12 @@ function documentImageExtensionOf(artifactPath: string): string | null {
   return ext && DOCUMENT_IMAGE_EXTENSIONS.has(ext) ? ext : null;
 }
 
+export function canonicalWorkflowLocalArtifactPath(value: string): string {
+  const trimmed = value.trim().normalize("NFC");
+  if (!path.isAbsolute(trimmed)) return trimmed;
+  return path.resolve(trimmed).normalize("NFC");
+}
+
 export function workflowDelegationMetadata(delegation: WorkflowApiDelegation | null | undefined) {
   if (!delegation) return {};
   return {
@@ -60,18 +66,17 @@ async function findExistingWorkflowArtifact(input: {
   readonly issue: WorkflowApiIssue;
   readonly artifactPath: string;
 }) {
-  const row = await input.db
+  const rows = await input.db
     .select()
     .from(issueWorkProducts)
     .where(and(
       eq(issueWorkProducts.companyId, input.issue.companyId),
       eq(issueWorkProducts.issueId, input.issue.id),
       eq(issueWorkProducts.provider, "local_file"),
-      eq(issueWorkProducts.externalId, input.artifactPath),
       ne(issueWorkProducts.status, "archived"),
-    ))
-    .limit(1)
-    .then((rows) => rows[0] ?? null);
+    ));
+  const row = rows.find((candidate) => candidate.externalId
+    && canonicalWorkflowLocalArtifactPath(candidate.externalId) === input.artifactPath) ?? null;
   return row ? toIssueWorkProduct(row) : null;
 }
 
@@ -85,7 +90,7 @@ export async function writeWorkflowLocalArtifact(input: {
   readonly registeredVia?: WorkflowLocalArtifactRegistrationChannel;
   readonly metadata?: Record<string, unknown>;
 }) {
-  const artifactPath = input.data.path.trim();
+  const artifactPath = canonicalWorkflowLocalArtifactPath(input.data.path);
   if (!path.isAbsolute(artifactPath)) {
     throw unprocessable("Workflow artifact path must be an absolute local path");
   }

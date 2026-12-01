@@ -10,7 +10,7 @@ import { isPathInsideOrEqual, resolveMissionWorkProductPaths } from "../work-pro
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { completeLinkedWorkflowStepRunsForIssue } from "./issue-step-closeout.js";
-import { writeWorkflowLocalArtifact } from "./local-artifact-registration.js";
+import { canonicalWorkflowLocalArtifactPath, writeWorkflowLocalArtifact } from "./local-artifact-registration.js";
 import { ACTIVE_WORKFLOW_STEP_STATUS_CONDITION } from "./workflow-step-active-clause.js";
 
 const absolutePathError = "step_closeout_artifact_invalid";
@@ -49,13 +49,14 @@ async function validateCloseoutArtifact(input: {
   artifactPath: string;
   contractFileNames: readonly string[];
 }) {
-  const workspaceRoot = path.resolve(input.workspaceRoot);
-  const root = path.resolve(input.stepOutputDir);
-  const candidate = path.resolve(input.artifactPath);
+  const workspaceRoot = canonicalWorkflowLocalArtifactPath(input.workspaceRoot);
+  const root = canonicalWorkflowLocalArtifactPath(input.stepOutputDir);
+  const candidate = canonicalWorkflowLocalArtifactPath(input.artifactPath);
   if (!isPathInsideOrEqual(root, workspaceRoot) || root === workspaceRoot) invalidArtifact();
   if (!isPathInsideOrEqual(candidate, root) || candidate === root) invalidArtifact();
   const relative = path.relative(root, candidate);
-  if (input.contractFileNames.length > 0 && !input.contractFileNames.includes(relative)) invalidArtifact();
+  if (input.contractFileNames.length > 0
+    && !input.contractFileNames.some((name) => name.normalize("NFC") === relative)) invalidArtifact();
   const stats = await lstat(candidate).catch(() => null);
   if (!stats?.isFile() || stats.isSymbolicLink() || stats.size <= 0 || stats.size > STEP_CLOSEOUT_ARTIFACT_MAX_BYTES) invalidArtifact();
   const [realWorkspaceRoot, realRoot, realCandidate] = await Promise.all([

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -18,7 +18,9 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
 } from "@paperclipai/db";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { registerWorkflowArtifact } from "../services/workflow/agent-api.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   expectNoStepCloseout,
@@ -64,6 +66,12 @@ describeDb("step-closeout registration rework", () => {
   const seed = () => seedStepCloseoutWorld(db, tempDirs);
   const invoke = (w: Awaited<ReturnType<typeof seed>>, parameters: Record<string, unknown>) => invokeStepCloseout(db, w, parameters);
   const products = (w: Awaited<ReturnType<typeof seed>>) => stepCloseoutProducts(db, w);
+  const registerManual = async (w: Awaited<ReturnType<typeof seed>>, artifactPath: string) => {
+    const issue = (await db.select().from(issues).where(eq(issues.id, w.issue)))[0]!;
+    return registerWorkflowArtifact({ db, issue,
+      actor: { actorType: "agent", actorId: w.agent, agentId: w.agent, runId: w.heartbeat },
+      data: { path: artifactPath, type: "artifact" } });
+  };
 
   it("rejects a symlinked file inside the step output root", async () => {
     const w = await seed();
@@ -120,5 +128,41 @@ describeDb("step-closeout registration rework", () => {
     const rows = await products(w);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ externalId: artifact, title: "report.md" });
+  });
+
+  it("restamps a manual registration spelled with repeated slashes and parent segments", async () => {
+    const w = await seed();
+    const artifact = path.join(w.stepDir, "report.md");
+    await mkdir(path.join(w.stepDir, "nested"), { recursive: true });
+    await writeFile(artifact, "first");
+    const manualSpelling = `${w.stepDir}//nested/../report.md`;
+    const existing = await registerManual(w, manualSpelling);
+
+    const result = await invoke(w, { artifactPaths: [artifact] });
+
+    expect(result.status).toBe(200);
+    const rows = await products(w);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe(existing.id);
+    expect(rows[0]?.externalId).toBe(artifact);
+    expect(rows[0]?.metadata?.path).toBe(artifact);
+  });
+
+  it("restamps a manual registration spelled with a different unicode normalization", async () => {
+    const w = await seed();
+    const nfc = path.join(w.stepDir, "café.md");
+    const nfd = path.join(w.stepDir, "cafe\u0301.md");
+    await writeFile(nfc, "first");
+    await link(nfc, nfd).catch(() => undefined);
+    const existing = await registerManual(w, nfd);
+
+    const result = await invoke(w, { artifactPaths: [nfc] });
+
+    expect(result.status).toBe(200);
+    const rows = await products(w);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe(existing.id);
+    expect(rows[0]?.externalId).toBe(nfc);
+    expect(rows[0]?.metadata?.path).toBe(nfc);
   });
 });

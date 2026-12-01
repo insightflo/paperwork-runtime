@@ -12,6 +12,7 @@ import { toIssueWorkProduct, workProductService } from "../work-products.js";
 import { isPathInsideOrEqual, resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { workflowService } from "./engine.js";
 import {
+  canonicalWorkflowLocalArtifactPath,
   writeWorkflowLocalArtifact,
   workflowDelegationMetadata,
   type WorkflowApiActor,
@@ -144,7 +145,7 @@ export async function registerWorkflowArtifact(input: {
   if (!("path" in input.data)) {
     throw unprocessable("Workflow artifact registration requires a path or preview_url");
   }
-  const artifactPath = input.data.path.trim();
+  const artifactPath = canonicalWorkflowLocalArtifactPath(input.data.path);
   if (!path.isAbsolute(artifactPath)) {
     throw unprocessable("Workflow artifact path must be an absolute local path");
   }
@@ -158,7 +159,7 @@ export async function registerWorkflowArtifact(input: {
     db: input.db,
     issue: input.issue,
     actor: input.actor,
-    data: input.data,
+    data: { ...input.data, path: artifactPath },
     delegation: input.delegation,
     registeredVia: "workflow_api",
   });
