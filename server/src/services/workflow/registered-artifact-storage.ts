@@ -17,6 +17,7 @@ import {
   type WorkflowApiDelegation,
   type WorkflowApiIssue,
 } from "./agent-api.js";
+import { canonicalWorkflowLocalArtifactPath } from "./local-artifact-registration.js";
 import {
   mirrorRegisteredWorkflowArtifactToCompanyStorage,
   type WorkflowArtifactMirrorDeps,
@@ -34,7 +35,7 @@ export async function registerWorkflowArtifactWithStorage(input: {
   if (input.exactProducer !== undefined) return registerExactArtifact({ ...input, exactProducer: input.exactProducer });
   if (!("path" in input.data)) return registerWorkflowArtifact(input);
 
-  const artifactPath = input.data.path.trim();
+  const artifactPath = canonicalWorkflowLocalArtifactPath(input.data.path);
   if (!path.isAbsolute(artifactPath)) {
     throw unprocessable("Workflow artifact path must be an absolute local path");
   }
