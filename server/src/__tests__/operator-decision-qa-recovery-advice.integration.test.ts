@@ -44,7 +44,6 @@ describeDb("historical QA cause advice uses current structured facts", () => {
     addFrozenDefinition?: boolean;
     linkIssueId?: string;
     missionId?: string;
-    workflowRunId?: string;
     requestKey?: string;
     withSkippedFinalQa?: boolean;
   }) {
@@ -74,7 +73,7 @@ describeDb("historical QA cause advice uses current structured facts", () => {
       eq(workflowStepRuns.workflowRunId, seed.runId), eq(workflowStepRuns.stepId, "qa-validate"),
     ));
     const identity: HistoricalQaSourceDefectCardIdentityInput = {
-      workflowRunId: input.workflowRunId ?? seed.runId, producerStepId: "produce", iteration: 0, maxIterations: 2,
+      workflowRunId: seed.runId, producerStepId: "produce", iteration: 0, maxIterations: 2,
       findings: input.findings, qaRefs: [{ qaStepId: "qa-validate", qaIssueId: seed.qaIssueId }],
       missionId: input.missionId ?? seed.missionId, linkIssueId: input.linkIssueId ?? seed.oversightIssueId,
     };
@@ -264,8 +263,10 @@ describeDb("historical QA cause advice uses current structured facts", () => {
         ...(kind === "custom-key" ? { requestKey: "custom:qa-source-defect:v3:untrusted" } : {}),
         ...(kind === "custom-v4-key" ? { requestKey: "qa-source-defect:v4:custom:0" } : {}),
         ...(kind === "cross-scope" ? { missionId: randomUUID() } : {}),
-        ...(kind === "malformed-run-id" ? { workflowRunId: "not-a-uuid" } : {}),
       });
+      if (kind === "malformed-run-id") {
+        await db.update(operatorDecisions).set({ sourceContext: { ...createdRow.sourceContext, workflowRunId: "not-a-uuid" } }).where(eq(operatorDecisions.id, createdRow.id));
+      }
       if (kind === "full-hash-mismatch") {
         await db.update(operatorDecisions).set({ requestHash: "f".repeat(64) })
           .where(eq(operatorDecisions.id, createdRow.id));

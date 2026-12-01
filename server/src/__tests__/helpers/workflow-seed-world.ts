@@ -14,7 +14,7 @@ export async function seedWorld(db: Db, root: string,
   const companyId = randomUUID(), agentId = randomUUID();
   await db.insert(companies).values({ id: companyId, name: "Seed", issuePrefix: randomUUID(), workProductRoot: root });
   await db.insert(agents).values({ id: agentId, companyId, name: "Writer", role: "operator", adapterType: "process" });
-  const [sourceMission] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Source", status: "completed" }).returning();
+  const [sourceMission] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Source", status: "active" }).returning();
   const steps = [{ id: "write", name: "Write", type: "agent", agentId, dependencies: [], graphWorkProductRequired: true },
     { id: "use", name: "Use", type: "agent", agentId, dependencies: ["write"],
       workProductSelectors: { write: { type: "document", title: "content.json" } }, toolArgs: { content: "{$steps.write.workProductPath}" } }];
@@ -37,6 +37,8 @@ export async function seedWorld(db: Db, root: string,
     metadata: { path: file, sha256: createHash("sha256").update(bytes).digest("hex") } });
   await db.update(workflowStepRuns).set({ status: "completed", completedAt: new Date() }).where(eq(workflowStepRuns.id, sourceStep.id));
   await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, sourceRun.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, sourceMission.id));
+  sourceMission.status = "completed";
   const [revision] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Revision", status: "active",
     sourceMissionId: sourceMission.id, sourceWorkflowRunId: sourceRun.id }).returning();
   const input = { companyId, workflowId: definition.id, missionId: revision.id, triggeredBy: "board",

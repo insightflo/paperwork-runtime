@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { createDb, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { board, seedWorld } from "./helpers/workflow-seed-world.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -29,6 +29,7 @@ it("official generated QA rejection → changed plan → structured board approv
   const f = await seedWorld(db, root, mission => buildPaqoWorkflowSteps(draft as never, mission));
   const source = buildPaqoWorkflowSteps(draft as never, f.sourceMission);
   const qaStep = source.at(-1)!;
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, f.sourceMission.id));
   const [issue] = await db.insert(issues).values({ companyId: f.companyId, missionId: f.sourceMission.id,
     title: "[QA] Verify", originKind: "workflow_execution", status: "done", assigneeAgentId: f.agentId }).returning();
   const [qa] = await db.insert(workflowStepRuns).values({ workflowRunId: f.sourceRun.id, stepId: qaStep.id,
@@ -41,6 +42,7 @@ it("official generated QA rejection → changed plan → structured board approv
   await syncWorkflowRunState(db, f.sourceRun.id);
   const [rejected] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, qa.id));
   expect(rejected.status).toBe("failed");
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, f.sourceMission.id));
   const [planning] = await db.insert(issues).values({ companyId: f.companyId, missionId: f.revision.id,
     title: "PLAN", originKind: "mission_main_executor_plan", assigneeAgentId: f.agentId, status: "done" }).returning();
   await missionPlanArtifactService(db).createInitialMissionPlan({ companyId: f.companyId, missionId: f.revision.id,
