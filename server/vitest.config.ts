@@ -36,6 +36,7 @@ export default defineConfig({
     //   10s 기본 hook 예산을 넘는다(run 43170498991 plugin-runtime-drain "Hook timed out
     //   in 10000ms"). 테스트 본문 예산은 10s로 유지하고 정리 훅만 60s 헤드룸을 준다.
     hookTimeout: 60_000,
+    globalSetup: ["./src/__tests__/helpers/embedded-postgres-global-setup.ts"],
     exclude: [...configDefaults.exclude, ...serialOnlySuites],
   },
 });
