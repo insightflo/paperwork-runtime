@@ -41,8 +41,9 @@ export async function assertOwnerHumanDecisionCurrent(tx: OwnerHumanTx, row: Dec
   }
   const input = createInputFromDecision(row);
   const lifetimeCard = input.requestKey.startsWith("moi2:");
-  if (!lifetimeCard && !binding) return;
-  if (!lifetimeCard || !row.requestedByAgentId) throw conflict("Owner human decision is not current", {
+  // Legacy moi1 delivery remains valid without a C08 lifetime; strict current-lifetime locking is moi2-only.
+  if (!lifetimeCard) return;
+  if (!row.requestedByAgentId) throw conflict("Owner human decision is not current", {
     operatorDecisionId: row.id, code: "owner_human_decision_stale",
   });
   const guard = await lockOwnerHumanRequestCard(tx, row.companyId, input,
