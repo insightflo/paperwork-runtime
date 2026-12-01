@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, missions, operatorDecisions } from "@paperclipai/db";
+import { activityLog, agents, issueComments, missions, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { operatorDecisionOutcomeInputSchema } from "@paperclipai/shared/validators/operator-decision";
 import { conflict, forbidden, notFound } from "../errors.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
@@ -25,6 +25,31 @@ export type { IssueStatusCurrentnessPolicy } from "./operator-decision-currentne
 const STALE_SWEEP_ACTOR_ID = "system:operator-decision-stale-sweep";
 // [stale-card sweep 4a] 한 번의 pollOnce 스윕이 검사하는 후보 상한 — 대량 테이블 스캔·장기 점유 방지.
 const STALE_SWEEP_BATCH_LIMIT = 50;
+
+
+// Resolved-root-cause probe. Snapshot values are used only as stable identifiers; every status
+// below is read live, so a frozen symptom/status snapshot never decides cancellation.
+async function collectRootCauseResolution(db: Db, companyId: string, snapshot: NonNullable<ReturnType<typeof readTargetSnapshot>>) {
+  if (snapshot.stepRunId) {
+    const [step] = await db.select({ status: workflowStepRuns.status, runCompanyId: workflowRuns.companyId })
+      .from(workflowStepRuns).innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId))
+      .where(eq(workflowStepRuns.id, snapshot.stepRunId)).limit(1);
+    if (step?.runCompanyId === companyId && step.status === "completed") return "upstream_step_succeeded";
+  }
+  if (snapshot.workflowRunId) {
+    const [run] = await db.select().from(workflowRuns).where(and(eq(workflowRuns.id, snapshot.workflowRunId), eq(workflowRuns.companyId, companyId))).limit(1);
+    if (run?.status === "completed") return "retry_succeeded";
+    if (run?.missionId) {
+      const [retry] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
+        eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, run.missionId),
+        eq(workflowRuns.workflowId, run.workflowId), eq(workflowRuns.status, "completed"),
+        sql`${workflowRuns.createdAt} > ${run.createdAt}`,
+      )).limit(1);
+      if (retry) return "retry_succeeded";
+    }
+  }
+  return null;
+}
 
 function conflictFor(id: string, status: string, message = "Operator decision conflict") {
   return conflict(message, { operatorDecisionId: id, status });
@@ -158,7 +183,10 @@ export function operatorDecisionWriteService(db: Db) {
             && (mission.status === "cancelled" || mission.status === "completed")) mismatch.push("missionStatus");
         }
       }
-      if (mismatch.length === 0) continue; // 여전히 일치 — 아무 것도 쓰지 않는다.
+      const resolutionEvidence = mismatch.length === 0 && moi
+        ? await collectRootCauseResolution(db, candidate.companyId, snapshot)
+        : null;
+      if (mismatch.length === 0 && !resolutionEvidence) continue; // 여전히 일치·미해결 — 아무 것도 쓰지 않는다.
       const cancelledNow = await db.transaction(async (tx) => {
         const updated = await tx.update(operatorDecisions).set({
           status: "cancelled", cancelledAt: now, updatedAt: now,
@@ -179,10 +207,19 @@ export function operatorDecisionWriteService(db: Db) {
             cancelledByActorType: "user",
             cancelledByActorId: STALE_SWEEP_ACTOR_ID,
             cancelledAt: now.toISOString(),
-            reason: "target_changed",
+            reason: resolutionEvidence ? "root_cause_resolved" : "target_changed",
             mismatch,
+            ...(resolutionEvidence ? { resolutionEvidence } : {}),
           },
         });
+        if (resolutionEvidence) {
+          const [card] = await tx.select({ issueId: operatorDecisions.issueId, requestKey: operatorDecisions.requestKey })
+            .from(operatorDecisions).where(eq(operatorDecisions.id, candidate.id)).limit(1);
+          if (card?.issueId) await tx.insert(issueComments).values({
+            companyId: candidate.companyId, issueId: card.issueId, authorAgentId: null,
+            body: `사람 결정 카드의 근본 원인이 현재 구조 상태에서 해소되어 카드를 자동 회수했습니다. 카드: ${candidate.id}, 사유: root_cause_resolved, 근거: ${resolutionEvidence}`,
+          });
+        }
         return true;
       });
       if (cancelledNow) cancelled += 1;

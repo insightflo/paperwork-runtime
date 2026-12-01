@@ -8,7 +8,7 @@ import { conflict, forbidden, unauthorized } from "../../errors.js";
 import { issueService } from "../issues.js";
 import { readOwnerToolIdentity } from "./owner-human-request-authority.js";
 import type { OwnerHumanTx } from "./owner-human-request-contract.js";
-import { assertOwnerRecoveryTarget } from "./owner-recovery-target.js";
+import { assertOwnerRecoveryTarget, cancelOwnerHumanCard } from "./owner-recovery-target.js";
 import { toolRecoveryDecisionEffect } from "./owner-tool-recovery-eligibility.js";
 import { ownerRecoveryActorFailure, ownerRecoveryIssueFailure, ownerRecoveryOwnerMatches, ownerRecoverySourceMatches, ownerRecoveryIdentityMatches, ownerRecoveryOversightDecisionFailure, ownerRecoveryOversightRunIsActive } from "./owner-recovery-submission-guards.js";
 import type { OwnerRecoveryApiActor } from "./mission-owner-recovery-agent-api.js";
@@ -100,7 +100,7 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
   }
   // Validate every candidate before checkout; human decisions retain optional target semantics.
   const tool = await readOwnerToolIdentity(db as unknown as OwnerHumanTx, issue.companyId, issue.missionId, issue.id);
-  if (tool && ((data.recoveryTarget && (data.recoveryTarget.kind !== "tool_step"
+  if (tool && data.decision !== "cancel_human_card" && ((data.recoveryTarget && (data.recoveryTarget.kind !== "tool_step"
     || data.recoveryTarget.workflowRunId !== tool.workflowRunId || data.recoveryTarget.stepRunId !== tool.stepRunId))
     || (toolRecoveryDecisionEffect(data.decision) !== "no_tool_action" && data.recoveryTarget?.kind !== "tool_step"))) {
     throw conflict("Tool recovery decisions require an exact tool-step recovery target", {
@@ -149,6 +149,9 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
     throw conflict("Tool recovery card is no longer an active mission-owner anchor");
   }
   await issueService(db).assertCheckoutOwner(issue.id, actor.agentId, actor.runId);
+  if (data.decision === "cancel_human_card" && data.recoveryTarget?.kind === "human_card") {
+    await cancelOwnerHumanCard(db, issue.companyId, issue.missionId, data.recoveryTarget, data.reason);
+  }
   return {
     issue,
     ownerAgentId: mission.ownerAgentId,
