@@ -94,7 +94,7 @@ function previewUrlTitle(input: WorkflowPreviewUrlRegister, url: URL) {
 function delegationMetadata(delegation: WorkflowApiDelegation | null | undefined) {
   if (!delegation) return {};
   return {
-    delegatedWorkflowApi: delegation.kind,
+    delegatedWorkflowApi: delegation.kind, registeredVia: "owner_unblock",
     delegatedFromIssueId: delegation.issueId,
     delegatedFromIssueIdentifier: delegation.identifier,
   };

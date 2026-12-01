@@ -2,7 +2,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { z } from "zod";
-import { heartbeatRuns, issueWorkProducts, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, issueWorkProducts, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { workProductProducerPromotionMarkerSchema, workProductProducerRebindMarkerSchema, workProductProducerSchema, type WorkProductSelectors } from "@paperclipai/shared/validators/workflow-artifact";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 import { producerAttempt } from "../work-products/producer-attempt.js";
@@ -151,7 +151,24 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
     }
     throw new Error("workproduct_selector_stale_producer");
   }
-  if (promotion) {
+  const [producerHeartbeat] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, p.heartbeatRunId));
+  const alienProducerHeartbeatIssueId = producerHeartbeat && (producerHeartbeat.issueId !== s.issueId
+    || producerHeartbeat.workflowStepRunId !== s.id) ? producerHeartbeat.issueId : null;
+  const [ownerIssue] = alienProducerHeartbeatIssueId
+    ? await db.select().from(issues).where(eq(issues.id, alienProducerHeartbeatIssueId)) : [];
+  const delegated = !promotion && !rebind && ownerIssue?.originKind === "mission_main_executor_unblock"
+    && ownerIssue.originId === product.issueId;
+  if (delegated) {
+    if (!ownerIssue) throw new Error("workproduct_selector_provenance_missing");
+    if (!producerHeartbeat || producerHeartbeat.companyId !== p.companyId
+      || producerHeartbeat.issueId !== ownerIssue.id || product.createdByRunId !== p.heartbeatRunId) {
+      throw new Error("workproduct_selector_heartbeat_mismatch");
+    }
+    if (ownerIssue.companyId !== p.companyId || ownerIssue.missionId !== p.missionId
+      || ownerIssue.assigneeAgentId !== producerHeartbeat.agentId) {
+      throw new Error("workproduct_selector_provenance_missing");
+    }
+  } else if (promotion) {
     // [delegated producer promotion] 보드 승격 권위가 시도증명(producerAttempt) 사슬을 대체한다.
     //   위임 생산의 하트비트는 생산자 stepRun 이 아닌 위임 이슈에 연결돼 있으므로 존재·회사·
     //   위임 이슈 정합만 검증하고, 바이트 동일성은 아래에서 매 소비 재검증한다.
@@ -161,7 +178,7 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
       throw new Error("workproduct_selector_heartbeat_mismatch");
     }
   } else {
-    const [heartbeat] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, p.heartbeatRunId));
+    const heartbeat = producerHeartbeat;
     const heartbeatGenerationHolds = heartbeat
       && heartbeat.workflowExecutionGeneration === (rebind ? rebind.fromGeneration : s.executionGeneration);
     if (!heartbeat || heartbeat.companyId !== p.companyId || heartbeat.issueId !== s.issueId
@@ -185,6 +202,12 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
     if (sha256 !== authorityMarker.sha256 || bytes.byteLength !== authorityMarker.byteSize) {
       throw new Error(promotion ? "workproduct_selector_promotion_bytes_mismatch" : "workproduct_selector_rebind_bytes_mismatch");
     }
+  }
+  if (delegated) {
+    if (p.sha256 === undefined || p.byteSize === undefined) throw new Error("workproduct_selector_provenance_missing");
+    const bytes = await readFile(file);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (sha256 !== p.sha256 || bytes.byteLength !== p.byteSize) throw new Error("workproduct_selector_delegated_bytes_mismatch");
   }
   return { product, producer: p, file };
 }
