@@ -57,12 +57,15 @@ function providerAuthBinEnvOverride(): string | undefined {
 }
 
 export function resolveProviderAuthBin(
-  configured = providerAuthBinEnvOverride(),
+  configured?: string,
   defaultBin = DEFAULT_PROVIDER_AUTH_BIN,
 ): string | null {
-  if (configured !== undefined) {
+  const effectiveConfigured = configured === undefined && defaultBin === DEFAULT_PROVIDER_AUTH_BIN
+    ? providerAuthBinEnvOverride()
+    : configured;
+  if (effectiveConfigured !== undefined) {
     // configured 가 설정되면(blank 포함) 그 값만 신뢰 — defaultBin 폴백은 절대 참조하지 않는다(fail-closed).
-    const trimmed = configured.trim();
+    const trimmed = effectiveConfigured.trim();
     if (!trimmed || !path.isAbsolute(trimmed) || trimmed.includes("\0")) return null;
     return existsSync(trimmed) ? trimmed : null;
   }

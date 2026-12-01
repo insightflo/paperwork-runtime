@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express, { type Request } from "express";
 import type { Db } from "@paperclipai/db";
 import { errorHandler } from "../../middleware/index.js";
@@ -21,8 +21,10 @@ export function planQaApiApp(db: Db, w: GateWorld, actor?: Request["actor"]) {
   return app;
 }
 
+const evidenceCliPath = fileURLToPath(new URL("../../../../scripts/quality/evidence.mjs", import.meta.url));
+
 export async function runEvidenceCli(url: string, runId: string, args: string[]) {
-  const child = spawn(process.execPath, [path.resolve("scripts/quality/evidence.mjs"), ...args], {
+  const child = spawn(process.execPath, [evidenceCliPath, ...args], {
     env: { ...process.env, PAPERCLIP_API_URL: url, PAPERCLIP_API_KEY: "test-only-key", PAPERCLIP_RUN_ID: runId },
   });
   let stdout = ""; let stderr = "";
