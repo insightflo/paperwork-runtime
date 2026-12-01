@@ -22,6 +22,7 @@ import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-act
 import { executeOwnerUnblockPromotion } from "./mission-owner-promote-unblock.js";
 import { executeOwnerAdoptProducerEdits } from "./mission-owner-adopt-producer-edits.js";
 import { executeOwnerSkippedDownstreamResume, projectOwnerSkippedDownstreamResult } from "./mission-owner-resume-skipped.js";
+import { auditCmsPublishReplay, checkCmsPublishIntentCurrent, checkCmsPublishIntentScope, isCmsPublishOperation, projectCmsPublishOwnerResult, recordCmsPublishReplayNoop, resetCmsPublishIntent, type CmsPublishIntentTarget } from "./cms-publish-owner-actions.js";
 
 export type OwnerExecutionContext = { db: Db; companyId: string; agentId: string; heartbeatRunId: string };
 export type { OwnerActionResult, OwnerExecutionAdmission } from "./mission-owner-execution-state.js";
@@ -123,7 +124,7 @@ export async function projectIssueActionResult(db: Db, companyId: string, missio
 export async function executeMissionOwnerAction(context: OwnerExecutionContext,
   request: MissionOwnerExecuteRequest): Promise<OwnerActionResult> {
   const action = request.action;
-  if (action.operation !== "retry_step" && action.operation !== "resume_run" && action.operation !== "revise_plan" && action.operation !== "recollect" && action.operation !== "delegate_fix" && action.operation !== "reassign" && action.operation !== "promote_unblock_product" && action.operation !== "adopt_producer_edits" && action.operation !== "resume_skipped_downstream") throw new OwnerActionRefusalError(422, "operation_not_available");
+  if (action.operation !== "retry_step" && action.operation !== "resume_run" && action.operation !== "revise_plan" && action.operation !== "recollect" && action.operation !== "delegate_fix" && action.operation !== "reassign" && action.operation !== "promote_unblock_product" && action.operation !== "adopt_producer_edits" && action.operation !== "resume_skipped_downstream" && !isCmsPublishOperation(action.operation)) throw new OwnerActionRefusalError(422, "operation_not_available");
   await authenticateOwnerExecution(context, request, refusal);
   // [Stage 5] revise_plan 은 target 이 없다: intent 기록 전에 planning issue 실재를 확인한다(부작용 0).
   // recollect·delegate_fix·reassign preflight is read-only; promotion revalidates atomically with strict retry.
@@ -143,16 +144,23 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
     eq(workflowRuns.companyId, context.companyId))).limit(1) : [];
   if (target && (!stepRun || !run || run.missionId !== request.missionId
     || (target.kind === "issue_step" && stepRun.issueId !== target.issueId))) refusal(404, "target_not_found");
+  if (isCmsPublishOperation(action.operation)) {
+    const cmsCheck = await checkCmsPublishIntentScope(context.db, { companyId: context.companyId, missionId: request.missionId, target: target as CmsPublishIntentTarget });
+    if (!cmsCheck.ok) refusal(cmsCheck.status, cmsCheck.reasonCode); }
   if (action.operation === "recollect") await preflightOwnerRecollect(context, request);
   if (action.operation === "delegate_fix") await preflightOwnerDelegateFix(context, request);
   const { actionId: resolvedActionId, replay } = await saveOwnerExecutionIntent(context, request, refusal);
-  const validateIntent = async (tx: Db): Promise<boolean> => {
+  const validateOwnerIntent = async (tx: Db): Promise<boolean> => {
     const [mission] = await tx.select({ status: missions.status, ownerAgentId: missions.ownerAgentId }).from(missions).where(and(eq(missions.id, request.missionId), eq(missions.companyId, context.companyId))).limit(1);
     if (!mission || mission.status !== "active" || mission.ownerAgentId !== context.agentId) return false;
     return await latestIntentEventId(tx, context.companyId, request.ownerActionIssueId) === resolvedActionId;
   };
+  const validateIntent = isCmsPublishOperation(action.operation) ? async (tx: Db) => await validateOwnerIntent(tx) && (await checkCmsPublishIntentCurrent(tx, { companyId: context.companyId, missionId: request.missionId, target: target as CmsPublishIntentTarget })).ok : validateOwnerIntent;
   const project = () => action.operation === "resume_skipped_downstream"
     ? projectOwnerSkippedDownstreamResult(context.db, context.companyId, request.missionId, resolvedActionId)
+    : isCmsPublishOperation(action.operation)
+      ? projectCmsPublishOwnerResult(context.db, { companyId: context.companyId, missionId: request.missionId,
+        actionId: resolvedActionId, operation: action.operation, target: target as CmsPublishIntentTarget })
     : action.operation === "reassign"
     ? projectOwnerReassignResult(context.db, context.companyId, request.missionId, resolvedActionId)
     : action.operation === "recollect" || action.operation === "delegate_fix"
@@ -162,6 +170,24 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
       : action.operation === "revise_plan"
         ? projectOwnerPlanActionResult(context.db, context.companyId, request.missionId, resolvedActionId)
         : projectOwnerActionResult(context.db, context.companyId, request.missionId, resolvedActionId, action.operation);
+  const executeCmsPublishAction = async (): Promise<OwnerActionResult> => {
+    const cmsTarget = target as CmsPublishIntentTarget;
+    if (action.operation === "reset_publish_intent") {
+      const reset = await resetCmsPublishIntent(context.db, { companyId: context.companyId, missionId: request.missionId, ownerAgentId: context.agentId,
+        actionId: resolvedActionId, target: cmsTarget, reason: action.reason, validateIntent });
+      if (!reset.ok) throw new OwnerActionRefusalError(reset.status, reset.reasonCode);
+      return project(); }
+    const scoped = await checkCmsPublishIntentScope(context.db, { companyId: context.companyId, missionId: request.missionId, target: cmsTarget });
+    if (!scoped.ok) throw new OwnerActionRefusalError(scoped.status, scoped.reasonCode);
+    if (scoped.row.status !== "intent" && scoped.row.status !== "applied") throw new OwnerActionRefusalError(409, "cms_publish_intent_not_replayable");
+    if (scoped.row.status === "applied") {
+      const noop = await recordCmsPublishReplayNoop(context.db, { companyId: context.companyId, missionId: request.missionId, ownerAgentId: context.agentId, actionId: resolvedActionId, target: cmsTarget, validateIntent: async (tx: Db) => await validateOwnerIntent(tx) && (await checkCmsPublishIntentScope(tx, { companyId: context.companyId, missionId: request.missionId, target: cmsTarget })).ok });
+      if (!noop.ok) throw new OwnerActionRefusalError(noop.status, noop.reasonCode);
+      return project(); }
+    const result = await dispatchOwnerExactRetry(context, request, cmsTarget, resolvedActionId, validateIntent);
+    if (result.state !== "blocked") await auditCmsPublishReplay(context.db, { row: scoped.row, missionId: request.missionId, ownerAgentId: context.agentId, actionId: resolvedActionId });
+    return result;
+  };
   if (replay) {
     await recoverDeliveryIfNeeded(context, request, resolvedActionId, validateIntent);
     const projected = await project();
@@ -169,6 +195,7 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
       if (action.operation === "promote_unblock_product") return executeOwnerUnblockPromotion(context, request, resolvedActionId, validateIntent);
       if (action.operation === "adopt_producer_edits") return executeOwnerAdoptProducerEdits(context, request, resolvedActionId, validateIntent);
       if (action.operation === "resume_skipped_downstream") return executeOwnerSkippedDownstreamResume(context, request, resolvedActionId, validateIntent);
+      if (isCmsPublishOperation(action.operation)) return executeCmsPublishAction();
       if (action.operation === "resume_run") return { ...projected, reasonCode: (await previewOwnerNativeRunResume(context, request)).reasonCode };
       if (action.operation === "revise_plan" || action.operation === "reassign" || (action.operation === "recollect" && action.mode === "changed_collection")) return projected; // 계획/재배정 투영은 intent+refs 기반이라 이 상태가 없다
       return { ...projected, reasonCode: await diagnoseRefusal(context, target!) };
@@ -186,6 +213,7 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
   if (action.operation === "promote_unblock_product") return executeOwnerUnblockPromotion(context, request, resolvedActionId, validateIntent);
   if (action.operation === "adopt_producer_edits") return executeOwnerAdoptProducerEdits(context, request, resolvedActionId, validateIntent);
   if (target === null) throw new OwnerActionRefusalError(422, "target_kind_not_supported"); // 타입 펜스: 위 분기가 revise_plan/recollect 을 이미 반환했다
+  if (isCmsPublishOperation(action.operation)) return executeCmsPublishAction();
   return dispatchOwnerExactRetry(context, request, target, resolvedActionId, validateIntent);
 }
 /** [Stage 1/3 exact 재시도 dispatch] retry_step 과 recollect same_configuration 이 공유하는 실행 경계다.
@@ -258,6 +286,9 @@ export async function getMissionOwnerActionResult(context: OwnerExecutionContext
       ? await projectOwnerDelegateFixResult(context.db, context.companyId, request.missionId, request.actionId)
       : operation === "revise_plan"
         ? await projectOwnerPlanActionResult(context.db, context.companyId, request.missionId, request.actionId)
+        : isCmsPublishOperation(operation)
+          ? await projectCmsPublishOwnerResult(context.db, { companyId: context.companyId, missionId: request.missionId,
+            actionId: request.actionId, operation, target: intentTarget as unknown as CmsPublishIntentTarget })
         : intentTarget.kind === "issue_step" && typeof intentTarget.issueId === "string"
           ? await projectIssueActionResult(context.db, context.companyId, request.missionId, request.actionId,
             intentTarget.issueId as string, operation)

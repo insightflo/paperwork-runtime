@@ -22,8 +22,16 @@ const planInput = z.object({
   // Preserve the raw object; do not strip fields or synthesize revisionDelta.
   decision: z.record(z.unknown()),
 }).strict();
+const cmsPublishIntentTarget = exactFailure.extend({
+  kind: z.literal("tool_step"),
+  publishIntentEffectId: z.string().trim().min(1).max(128),
+  expectedParamsHash: z.string().trim().min(1).max(128).optional().nullable(),
+});
 const action = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("retry_step"), target: stepTarget }).strict(),
+  z.object({ operation: z.literal("replay_publish_intent"), target: cmsPublishIntentTarget }).strict(),
+  z.object({ operation: z.literal("reset_publish_intent"), target: cmsPublishIntentTarget,
+    reason: z.string().trim().min(1).max(2000) }).strict(),
   z.object({ operation: z.literal("promote_unblock_product"),
     target: exactFailure.extend({ kind: z.literal("tool_step") }),
     productId: uuid, producerStepId: z.string().min(1) }).strict(),
