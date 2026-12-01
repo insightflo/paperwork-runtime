@@ -12,9 +12,14 @@ import {
   issueComments,
   issues,
   missions,
+  workflowDefinitions,
+  workflowRunDefinitions,
+  workflowRuns,
+  workflowTerminalDecisions,
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
 
@@ -37,6 +42,10 @@ describeEP("owner-recovery decision POST wake identity", () => {
     await db.delete(workflowTransitionEvents);
     await db.delete(issueComments);
     await db.delete(heartbeatRuns);
+    await db.delete(workflowTerminalDecisions);
+    await db.delete(workflowRunDefinitions);
+    await db.delete(workflowRuns);
+    await db.delete(workflowDefinitions);
     await db.delete(issues);
     await db.delete(missions);
     await db.delete(agents);
@@ -115,9 +124,9 @@ describeEP("owner-recovery decision POST wake identity", () => {
     instance.use(errorHandler);
     return instance;
   }
-  const postDecision = (world: World, issueId: string, runId: string, decision: string) => request(app(world, runId))
+  const postDecision = (world: World, issueId: string, runId: string, decision: string, evidence?: string) => request(app(world, runId))
     .post(`/api/issues/${issueId}/owner-recovery/decision`)
-    .send({ decision, reason: "Need a deterministic owner decision." });
+    .send({ decision, reason: "Need a deterministic owner decision.", ...(evidence ? { evidence } : {}) });
 
   it("accepts an owner-action decision when the wake is bound to a source issue of the same mission", async () => {
     const world = await seedWorld();
@@ -132,7 +141,8 @@ describeEP("owner-recovery decision POST wake identity", () => {
     const world = await seedWorld();
     const runId = await bindRun(world, world.sourceIssueId);
     await checkout(world.oversightIssueId, runId);
-    const response = await postDecision(world, world.oversightIssueId, runId, "request_input");
+    const admission = await insertFrozenMissionRecoveryEvidence(db, { companyId: world.companyId, missionId: world.missionId });
+    const response = await postDecision(world, world.oversightIssueId, runId, "request_input", admission.evidence);
     expect(response.status, JSON.stringify(response.body)).toBe(201);
     expect(response.body.eventId).toEqual(expect.any(String));
   });
@@ -141,7 +151,8 @@ describeEP("owner-recovery decision POST wake identity", () => {
     const world = await seedWorld();
     const runId = await bindRun(world, world.oversightIssueId);
     await checkout(world.oversightIssueId, runId);
-    const response = await postDecision(world, world.oversightIssueId, runId, "request_input");
+    const admission = await insertFrozenMissionRecoveryEvidence(db, { companyId: world.companyId, missionId: world.missionId });
+    const response = await postDecision(world, world.oversightIssueId, runId, "request_input", admission.evidence);
     expect(response.status, JSON.stringify(response.body)).toBe(201);
   });
 
