@@ -42,6 +42,8 @@ import { assertWorkflowIssueWorkProductReadyForDone } from "./workflow/work-prod
 import type { WorkflowSyncSource } from "./workflow/workflow-sync-source.js";
 import { isHeartbeatFinalizationV1Enabled } from "./heartbeat-finalization/flag.js";
 import { commitIssueUpdate } from "./issue-update-commit.js";
+import { insertMissionFencedIssueComment } from "./issue-comment-write.js";
+import { MISSION_TERMINAL_ISSUE_WRITE_REJECTED } from "./missions/mission-issue-write-fence.js";
 import {
   TERMINAL_MISSION_STATUSES,
   assertCanCompleteMissionOversightIssue,
@@ -911,7 +913,7 @@ export function issueService(db: Db) {
         throw unprocessable("Mission must belong to the same company");
       }
       if (TERMINAL_MISSION_STATUSES.has(mission.status)) {
-        throw unprocessable("Cannot create issues for a completed or cancelled mission");
+        throw conflict(MISSION_TERMINAL_ISSUE_WRITE_REJECTED);
       }
       if (
         !data.createdByUserId &&
@@ -1312,7 +1314,7 @@ export function issueService(db: Db) {
           .where(and(eq(missions.id, existing.missionId), eq(missions.companyId, existing.companyId)))
           .limit(1);
         if (mission && TERMINAL_MISSION_STATUSES.has(mission.status)) {
-          throw unprocessable("Cannot reopen or execute issues for a completed or cancelled mission");
+          throw conflict(MISSION_TERMINAL_ISSUE_WRITE_REJECTED);
         }
       }
 
@@ -1350,7 +1352,7 @@ export function issueService(db: Db) {
             throw unprocessable("Mission must belong to the same company");
           }
           if (TERMINAL_MISSION_STATUSES.has(mission.status) && issueData.status !== "done" && issueData.status !== "cancelled") {
-            throw unprocessable("Cannot move issues into a completed or cancelled mission");
+            throw conflict(MISSION_TERMINAL_ISSUE_WRITE_REJECTED);
           }
         }
       }
@@ -1896,22 +1898,10 @@ export function issueService(db: Db) {
       const general = await generalPromise;
       const currentUserRedactionOptions = { enabled: general.censorUsernameInLogs };
       const redactedBody = redactCurrentUserText(body, currentUserRedactionOptions);
-      const [comment] = await db
-        .insert(issueComments)
-        .values({
-          companyId: issue.companyId,
-          issueId,
-          authorAgentId: actor.agentId ?? null,
-          authorUserId: actor.userId ?? null,
-          body: redactedBody,
-        })
-        .returning();
-
-      // Update issue's updatedAt so comment activity is reflected in recency sorting
-      await db
-        .update(issues)
-        .set({ updatedAt: new Date() })
-        .where(eq(issues.id, issueId));
+      // Comment insertion and recency touch share one fence-serialized transaction.
+      const comment = await insertMissionFencedIssueComment(db, {
+        issue, body: redactedBody, authorAgentId: actor.agentId ?? null, authorUserId: actor.userId ?? null,
+      });
 
       try {
         await recordHumanOperatorRequestEvent(db, {

@@ -1,4 +1,4 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { activityLog, issues, missionAgents, missionPlanArtifacts, missionSessions, missions, operatorDecisions } from "@paperclipai/db";
 import type { MissionRow } from "../missions.js";
@@ -11,6 +11,7 @@ import {
 import { resetSafeTerminalAgents, settleMissionTerminalResources } from "./terminal-cleanup-resources.js";
 import { stopMissionTerminalProcesses } from "./terminal-cleanup-processes.js";
 import { closeLockedOwnerHumanSettlements, lockMissionOwnerHumanSettlements } from "./mission-work-settlement.js";
+import { missionFenceIdentity, operatorDecisionMissionLinkPredicates } from "./mission-identity.js";
 
 /** Terminal status and DB cleanup share one epoch-checked transaction, including no-run missions.
  * Producer-owned child handles are captured under locks and signalled only after commit.
@@ -32,12 +33,23 @@ export interface MissionTerminalCleanupInput {
   /** @deprecated Source compatibility only; ignored. Generic cancellation may dispatch replacement work. */
   cancelHeartbeatRun?: (runId: string) => Promise<unknown>;
   completeOpenMissionOversightIfSettled?: (mission: MissionRow, completedAt: Date, executor: MissionTerminalCleanupDb) => Promise<void>;
+  /** Optional terminal gate revalidated inside the locked transaction before any terminal write. */
+  beforeTerminalCleanup?: (executor: MissionTerminalCleanupDb) => Promise<boolean>;
+  /** Serialize closeout predicates through the mission-scoped producer fence. */
+  missionFence?: boolean;
 }
 
 export interface MissionTerminalCleanupResult {
   aborted: boolean;
-  reason: "resume_reactivated" | null;
+  reason: "resume_reactivated" | "guard_not_satisfied" | null;
   stoppedRuntimeIds: string[];
+}
+
+/** Mission-scoped closeout fence shared by terminal settlement and mission work producers. */
+export async function lockMissionTerminalFence(executor: MissionTerminalCleanupDb, companyId: string, missionId: string) {
+  const canonicalMissionId = missionFenceIdentity(missionId);
+  const canonicalCompanyId = missionFenceIdentity(companyId);
+  await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mission-terminal-fence:${canonicalCompanyId}:${canonicalMissionId}`}, 0))`);
 }
 
 async function executeMissionTerminalCleanup(
@@ -81,10 +93,10 @@ async function executeMissionTerminalCleanup(
       .where(and(
         eq(operatorDecisions.companyId, companyId),
         eq(operatorDecisions.status, "pending"),
-        or(
-          sql`${operatorDecisions.sourceContext}->>'missionId' = ${missionId}`,
+        sql`(${sql.join([
           inArray(operatorDecisions.issueId, missionIssueIds),
-        ),
+          ...operatorDecisionMissionLinkPredicates(companyId, missionId),
+        ], sql` OR `)})`,
       ))
       .returning({ id: operatorDecisions.id, requestKey: operatorDecisions.requestKey });
     if (withdrawn.length > 0) {
@@ -152,9 +164,13 @@ export async function runMissionTerminalCleanup(
     input.pendingMissionUpdates ? input.missionSnapshot : undefined,
   );
   const settled = await db.transaction(async (tx) => {
+    if (input.missionFence) await lockMissionTerminalFence(tx, input.companyId, input.missionId);
     const matches = await lockAndCheckMissionTerminalAuthority(tx, input.companyId, input.missionId, captured);
     if (!matches || (!input.pendingMissionUpdates && captured.missionStatus !== input.status)) {
       return { aborted: true, reason: "resume_reactivated" as const, stoppedRuntimeIds: [], processStops: [] };
+    }
+    if (input.beforeTerminalCleanup && !(await input.beforeTerminalCleanup(tx))) {
+      return { aborted: true, reason: "guard_not_satisfied" as const, stoppedRuntimeIds: [], processStops: [] };
     }
     const ownerHuman = await lockMissionOwnerHumanSettlements(tx, input.companyId, input.missionId);
     if (input.pendingMissionUpdates) {

@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { activityLog, createDb, heartbeatRuns, issues, missionPlanArtifacts, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, createDb, heartbeatRuns, issues, missionPlanArtifacts, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
@@ -71,6 +71,7 @@ async function prepareWorld() {
 }
 
 async function writeFailureRows(w: World, mode: "turn_budget" | "no_progress" | "transient_prose") {
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, w.sourceMission.id));
   const [issue] = await db.insert(issues).values({ companyId: w.companyId, missionId: w.sourceMission.id,
     title: "Write failed", status: "blocked", assigneeAgentId: w.agentId }).returning();
   await db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, w.sourceRun.id));
@@ -81,6 +82,7 @@ async function writeFailureRows(w: World, mode: "turn_budget" | "no_progress" | 
     stepRunId: stepRun!.id, heartbeatId, status: "failed" });
   await db.update(workflowStepRuns).set({ status: mode === "transient_prose" ? "completed" : "failed" }).where(eq(workflowStepRuns.id, stepRun!.id));
   await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, w.sourceRun.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, w.sourceMission.id));
   return { issue: issue!, stepRun: stepRun!, heartbeatId };
 }
 

@@ -217,8 +217,10 @@ describeDb("C08 owner human request durable state", () => {
       payload: { schemaVersion: 1, kind: "tool_step", workflowRunId: run!.id, stepRunId: step!.id } }).returning();
     const saved = await write(w, "tool", null, body);
     expect(saved.lifetime.scope.target).toEqual({ kind: "tool_step", workflowRunId: run!.id, stepRunId: step!.id });
+    // P0-23: exact-target mismatch at submit is the typed 422 target-invalid contract.
     await expect(write(w, "wrong-step", saved.lifetime.lifetimeId, { ...body,
-      recoveryTarget: { ...body.recoveryTarget as Extract<NonNullable<OwnerHumanSubmission["recoveryTarget"]>, { kind: "tool_step" }>, stepRunId: randomUUID() } })).rejects.toMatchObject({ status: 409 });
+      recoveryTarget: { ...body.recoveryTarget as Extract<NonNullable<OwnerHumanSubmission["recoveryTarget"]>, { kind: "tool_step" }>, stepRunId: randomUUID() } })).rejects.toMatchObject({
+      status: 422, details: { code: "owner_human_recovery_target_invalid" } });
     await db.update(workflowTransitionEvents).set({ payload: { schemaVersion: 2 } }).where(eq(workflowTransitionEvents.id, link!.id));
     await expect(current(w, body)).rejects.toMatchObject({ status: 409 });
   });

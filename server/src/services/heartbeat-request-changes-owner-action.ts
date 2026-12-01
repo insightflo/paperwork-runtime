@@ -7,6 +7,7 @@ import type { WakeupOptions } from "./heartbeat-wake-context.js";
 import { buildMissionExecutionDigest } from "./missions/mission-execution-digest.js";
 import { createOwnerActions } from "./missions/owner-actions.js";
 import { isIneligibleUnblockSourceIssue, loadIneligibleUnblockRunIds, MAX_SOURCE_ANCHORS } from "./missions/unblock-source-eligibility.js";
+import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 
 export function createRequestChangesOwnerAction({ db, enqueueWakeup }: {
   db: Db;
@@ -20,6 +21,7 @@ export function createRequestChangesOwnerAction({ db, enqueueWakeup }: {
     if (!input.sourceIssue.missionId || isIneligibleUnblockSourceIssue(input.sourceIssue)) return null;
     if (!canCreateMissionOwnerUnblockForRequestChanges(input.sourceIssue)) return null;
     const result = await db.transaction(async (tx) => {
+      await lockMissionTerminalFence(tx, input.sourceIssue.companyId, input.sourceIssue.missionId!);
       const [mission] = await tx.select().from(missions).where(and(
         eq(missions.id, input.sourceIssue.missionId!), eq(missions.companyId, input.sourceIssue.companyId))).for("update");
       if (!mission?.ownerAgentId || ["completed", "cancelled"].includes(mission.status)) return null;

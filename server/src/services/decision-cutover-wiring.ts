@@ -171,7 +171,8 @@ async function executeCutover<T>(job: CutoverJob<T>): Promise<DecisionCutoverRes
   }
 
   try {
-    const result = await call(client, { timeoutMs: opts.timeoutMs, env });
+    const result = await call(client, { timeoutMs: opts.timeoutMs, env,
+      ...(opts.admissionDb ? { admissionDb: opts.admissionDb } : {}) });
     if (result.source === "rust") {
       metrics.rustOk += 1;
       emit("rust_ok", "rust");

@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts, missions } from "@paperclipai/db";
 import type { QualityDb } from "../quality/contract.js";
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 
 /** Shared ordering for PLAN-QA producers and board admission: mission → plan → issue → heartbeat → verdict.
  * Lock before reading authority, and retain the locks through the run/snapshot commit.
@@ -37,7 +38,10 @@ export async function lockPlanQaArtifact(db: QualityDb, companyId: string, planA
   const [plan] = await db.select({ missionId: missionPlanArtifacts.missionId }).from(missionPlanArtifacts).where(and(
     eq(missionPlanArtifacts.companyId, companyId), eq(missionPlanArtifacts.id, planArtifactId),
   ));
-  if (plan) await lockPlanQaMission(db, companyId, plan.missionId);
+  if (plan) {
+    await lockMissionTerminalFence(db, companyId, plan.missionId);
+    await lockPlanQaMission(db, companyId, plan.missionId);
+  }
   await db.select({ id: missionPlanArtifacts.id }).from(missionPlanArtifacts).where(and(
     eq(missionPlanArtifacts.companyId, companyId), eq(missionPlanArtifacts.id, planArtifactId),
   )).for("update");

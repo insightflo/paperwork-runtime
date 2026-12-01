@@ -36,13 +36,23 @@ export function ownerRecoveryStepMatches(step: { status: string; executionGenera
 }
 export function ownerRecoveryIdentityMatches(input: {
   heartbeat: { companyId: string; agentId: string; issueId: string | null } | undefined;
+  heartbeatIssue?: { companyId: string; missionId: string | null; originKind: string | null } | null;
   issue: { id: string; companyId: string; missionId: string | null; originId: string | null; originKind: string | null };
   currentIssue: { companyId: string; missionId: string | null; originId: string | null; originKind: string | null } | undefined;
   agentId: string | null;
 }) {
-  const { heartbeat, issue, currentIssue, agentId } = input;
-  return Boolean(heartbeat && heartbeat.companyId === issue.companyId && heartbeat.agentId === agentId
-    && heartbeat.issueId === issue.id && currentIssue && currentIssue.companyId === issue.companyId
+  const { heartbeat, heartbeatIssue, issue, currentIssue, agentId } = input;
+  const currentIssueMatches = currentIssue && currentIssue.companyId === issue.companyId
     && currentIssue.missionId === issue.missionId && currentIssue.originId === issue.originId
-    && currentIssue.originKind === issue.originKind);
+    && currentIssue.originKind === issue.originKind;
+  if (!heartbeat || heartbeat.companyId !== issue.companyId || heartbeat.agentId !== agentId || !currentIssueMatches) {
+    return false;
+  }
+  if (heartbeat.issueId === issue.id) return true;
+  if (!heartbeat.issueId || !issue.missionId || !heartbeatIssue
+    || heartbeatIssue.companyId !== issue.companyId || heartbeatIssue.missionId !== issue.missionId) return false;
+  if (issue.originKind === "mission_main_executor_unblock") {
+    return heartbeat.issueId === issue.originId && heartbeatIssue.originKind === "workflow_execution";
+  }
+  return issue.originKind === "mission_main_executor_oversight" && heartbeatIssue.originKind === "workflow_execution";
 }

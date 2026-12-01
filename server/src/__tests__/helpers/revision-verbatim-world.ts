@@ -72,7 +72,7 @@ export async function verbatimWorld(db: Db, root: string, options: { a2Condition
   const [storedSource] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, definition.id)).limit(1);
   const sourceSnapshot = storedSource!.stepsJson as VerbatimStep[]; // 실제 저장 경로가 남긴 정규형(합성 back-edge 포함)
 
-  const [sourceMission] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Source", status: "completed" }).returning();
+  const [sourceMission] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Source", status: "active" }).returning();
   const sourceRun = await createWorkflowRun(db, { companyId, workflowId: definition.id, missionId: sourceMission.id, triggeredBy: "board" });
   await db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, sourceRun.id));
 
@@ -101,6 +101,8 @@ export async function verbatimWorld(db: Db, root: string, options: { a2Condition
     issueId: null, lastDispatchRequestId: qaFailRequestId, startedAt: new Date(),
     metadata: { toolResult: { requestId: qaFailRequestId, success: false, error: "fixture content rejection" } } });
   await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, sourceRun.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, sourceMission.id));
+  sourceMission.status = "completed";
 
   const [revision] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Revision", status: "active",
     sourceMissionId: sourceMission.id, sourceWorkflowRunId: sourceRun.id }).returning();

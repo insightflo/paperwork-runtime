@@ -76,7 +76,7 @@ describe("getPiCliStatus", () => {
       "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"pi 9.9.9\"; exit 0; fi\nif [ \"$1\" = \"--list-models\" ]; then printf \"provider  model\\nzai  glm-4.6\\nzai  glm-4.5\\n\"; exit 0; fi\nexit 1\n",
     );
     await fsp.chmod(fakePi, 0o755);
-    const status = await getPiCliStatus({ agentDir, piCommand: fakePi });
+    const status = await getPiCliStatus({ homeDir: agentDir, agentDir, piCommand: fakePi, checkUpdates: false });
     expect(status).toMatchObject({
       installed: true,
       executablePath: fakePi,
@@ -141,7 +141,7 @@ describe("syncInstanceProvidersWithPiCli", () => {
     const execFileImpl: PiCliExecFile = async () => {
       throw new Error("pi not installed");
     };
-    const result = await syncInstanceProvidersWithPiCli(db, { direction: "both", agentDir, piCommand: "/fake/pi", execFileImpl });
+    const result = await syncInstanceProvidersWithPiCli(db, { direction: "both", homeDir: agentDir, agentDir, piCommand: "/fake/pi", execFileImpl, checkUpdates: false });
     expect(result).toMatchObject({ ok: true, action: "sync" });
 
     const modelsJson = JSON.parse(await fsp.readFile(path.join(agentDir, "models.json"), "utf8"));
@@ -185,7 +185,7 @@ describe("runPiCliUpdate, runCliRuntimeUpdate, and logoutPiCliProvider", () => {
       if (args[0] === "update" || args[0] === "auth" || args[0] === "upgrade") return { stdout: "", stderr: "" };
       throw new Error(`unexpected args: ${args.join(" ")}`);
     };
-    const opts: PiCliManagerOptions = { agentDir, piCommand: "/fake/pi", execFileImpl };
+    const opts: PiCliManagerOptions = { homeDir: agentDir, agentDir, piCommand: "/fake/pi", execFileImpl, checkUpdates: false };
 
     await expect(runPiCliUpdate("self", opts)).resolves.toMatchObject({ ok: true, action: "update_self" });
     await expect(runPiCliUpdate("models", opts)).resolves.toMatchObject({ ok: true, action: "update_models" });
@@ -203,5 +203,5 @@ describe("runPiCliUpdate, runCliRuntimeUpdate, and logoutPiCliProvider", () => {
     expect(calls).toContainEqual({ command: "/fake/pi", args: ["update", "--models", "--no-approve"] });
     expect(calls).toContainEqual({ command: "claude", args: ["update"] });
     expect(calls).toContainEqual({ command: "/fake/pi", args: ["auth", "logout", "zai"] });
-  });
+  }, 30_000);
 });

@@ -75,7 +75,7 @@ describe("mission wakeup scoped projection", () => {
       expect(compiled.sql.toLowerCase().match(/union all/g)).toHaveLength(5);
       expect(compiled.sql).toContain('"payload"');
       expect(compiled.sql).not.toContain('"quality_acceptance"');
-      expect(compiled.sql).not.toContain('"status"');
+      expect(compiled.sql).toContain('"status"');
       expect(compiled.sql).toContain('"mission_id"');
       expect(compiled.sql).toContain('"issue_id"');
       expect(compiled.sql).toContain('"run_id"');

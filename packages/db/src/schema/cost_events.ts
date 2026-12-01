@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { agents } from "./agents.js";
 import { issues } from "./issues.js";
@@ -17,6 +17,7 @@ export const costEvents = pgTable(
     goalId: uuid("goal_id").references(() => goals.id),
     heartbeatRunId: uuid("heartbeat_run_id").references(() => heartbeatRuns.id),
     billingCode: text("billing_code"),
+    automaticDedupeKey: text("automatic_dedupe_key"),
     provider: text("provider").notNull(),
     biller: text("biller").notNull().default("unknown"),
     billingType: text("billing_type").notNull().default("unknown"),
@@ -49,5 +50,6 @@ export const costEvents = pgTable(
       table.companyId,
       table.heartbeatRunId,
     ),
+    automaticDedupeKeyUq: uniqueIndex("cost_events_automatic_dedupe_key_uniq").on(table.automaticDedupeKey),
   }),
 );

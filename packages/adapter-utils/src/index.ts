@@ -54,6 +54,13 @@ export {
 } from "./session-compaction.js";
 export { countSessionFileMessages } from "./session-file-stats.js";
 export {
+  TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
+  TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
+  makeTurnBudgetContinuationCheckpoint,
+  readTurnBudgetContinuationCheckpoint,
+} from "./turn-budget-continuation.js";
+export type { TurnBudgetContinuationCheckpoint } from "./turn-budget-continuation.js";
+export {
   REDACTED_HOME_PATH_USER,
   redactHomePathUserSegments,
   redactHomePathUserSegmentsInValue,

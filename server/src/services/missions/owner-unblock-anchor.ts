@@ -14,6 +14,7 @@ import { ownerHumanCurrentKey, ownerHumanCurrentSchema, ownerHumanLifetimeSchema
   sameOwnerHumanValue, type OwnerHumanScope } from "./owner-human-request-contract.js";
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { renewOwnerHumanRequestWithCard } from "./owner-human-request-renew.js";
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";
 import { loadCompanySystemLanguage } from "./system-language.js";
 import {
@@ -48,6 +49,9 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
   ): Promise<IssueRow> {
     let suppressOwnerWake = false;
     const result = await db.transaction(async (tx): Promise<EnsureOwnerUnblockResult> => {
+      // Shared closeout fence first: closeout order is fence -> mission row, and this
+      // transaction may renew operator-visible human cards deeper in the same tx.
+      await lockMissionTerminalFence(tx, observedMission.companyId, observedMission.id);
       const [mission] = await tx.select().from(missions).where(and(
         eq(missions.id, observedMission.id), eq(missions.companyId, observedMission.companyId))).for("update");
       if (!mission || mission.ownerAgentId !== observedMission.ownerAgentId

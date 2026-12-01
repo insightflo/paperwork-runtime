@@ -2,10 +2,10 @@
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { z } from "zod";
-import { conflict } from "../../errors.js";
+import { conflict, unprocessable } from "../../errors.js";
 import type { OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";
 import { MISSION_OWNER_DECISION_EVENT_TYPE, MISSION_OWNER_DECISION_SOURCE } from "./mission-owner-decision-contract.js";
-import { ownerRecoveryRunMatches, ownerRecoveryStepMatches } from "./owner-recovery-submission-guards.js";
+import { ownerRecoveryIdentityMatches, ownerRecoveryRunMatches, ownerRecoveryStepMatches } from "./owner-recovery-submission-guards.js";
 import {
   OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanScopeSchema, ownerHumanSubmissionSchema, sameOwnerHumanValue,
   ownerHumanLifetimeSchema, ownerHumanLifetimeKey, ownerHumanEndKey, ownerHumanEndSchema,
@@ -118,7 +118,7 @@ export async function lockOwnerHumanRequestAuthority(tx: OwnerHumanTx, input: Ow
   const locked = new Map<string, typeof issues.$inferSelect>();
   for (const id of [...new Set([observed.id, ...(source ? [source.id] : []),
     ...(input.renewal ? [input.renewal.anchorIssueId] : []),
-    ...(purpose === "settle" && heartbeat?.issueId ? [heartbeat.issueId] : [])])].sort()) {
+    ...(heartbeat?.issueId ? [heartbeat.issueId] : [])])].sort()) {
     const [row] = await tx.select().from(issues).where(eq(issues.id, id)).for("update");
     if (!row || row.companyId !== input.companyId || row.missionId !== input.missionId) return reject();
     locked.set(id, row);
@@ -128,10 +128,13 @@ export async function lockOwnerHumanRequestAuthority(tx: OwnerHumanTx, input: Ow
   const exactAnchorHeartbeat = heartbeat?.issueId === anchor.id;
   const oversightInspectionHeartbeat = purpose === "settle" && !exactAnchorHeartbeat
     && heartbeatIssue !== undefined && heartbeatIssue.originKind === "mission_main_executor_oversight" && !heartbeatIssue.hiddenAt;
+  const missionScopedSubmissionHeartbeat = purpose === "submit" && ownerRecoveryIdentityMatches({
+    heartbeat, heartbeatIssue, issue: anchor, currentIssue: anchor, agentId: input.agentId,
+  });
   if ((tool && anchor.hiddenAt) || anchor.originKind !== observed.originKind || anchor.originId !== observed.originId
     || anchor.assigneeAgentId !== input.agentId || !heartbeat || heartbeat.companyId !== input.companyId
     || heartbeat.agentId !== input.agentId
-    || (purpose !== "renew" && !exactAnchorHeartbeat && !oversightInspectionHeartbeat)) return reject();
+    || (purpose !== "renew" && !exactAnchorHeartbeat && !oversightInspectionHeartbeat && !missionScopedSubmissionHeartbeat)) return reject();
   if (purpose === "submit" && (["done", "cancelled"].includes(anchor.status)
     || (oversight && heartbeat.status !== "running"))) return reject();
   if (source) {
@@ -145,10 +148,21 @@ export async function lockOwnerHumanRequestAuthority(tx: OwnerHumanTx, input: Ow
     if (!step) return reject();
   }
   const target = input.recoveryTarget;
-  if (target?.kind === "tool_step") {
+  const currentTargetSnapshot = tool && run && step ? { kind: "tool_step" as const, workflowRunId: run.id, stepRunId: step.id,
+    expectedAuthorityVersion: run.dispatchAuthorityVersion, expectedExecutionGeneration: step.executionGeneration,
+    failedDispatchRequestId: step.lastDispatchRequestId } : null;
+  const invalidRecoveryTarget = () => {
+    const details = { code: "owner_human_recovery_target_invalid", currentTargetSnapshot };
+    return purpose === "submit" ? unprocessable("Owner human recovery target is missing or stale", details)
+      : conflict("Owner human recovery target is missing or stale", details);
+  };
+  if (tool && purpose !== "settle") {
+    if (target?.kind !== "tool_step" || target.workflowRunId !== tool.workflowRunId || target.stepRunId !== tool.stepRunId
+      || !ownerRecoveryRunMatches(run, target) || !ownerRecoveryStepMatches(step, target)) throw invalidRecoveryTarget();
+  } else if (target?.kind === "tool_step") {
     if (!tool || target.workflowRunId !== tool.workflowRunId || target.stepRunId !== tool.stepRunId) return reject();
     if (purpose !== "settle" && (!ownerRecoveryRunMatches(run, target) || !ownerRecoveryStepMatches(step, target))) return reject();
-  } else if (target && (tool || target.issueId !== source?.id)) return reject();
+  } else if (target && (target.kind !== "issue" || tool || target.issueId !== source?.id)) return reject();
   const scope = ownerHumanScopeSchema.parse({ companyId: input.companyId, missionId: input.missionId,
     target: oversight ? { kind: "oversight" } : tool
       ? { kind: "tool_step", workflowRunId: tool.workflowRunId, stepRunId: tool.stepRunId }
@@ -250,9 +264,15 @@ async function assertSubmittedOwnerHumanOriginalDecision(tx: OwnerHumanTx, lifet
     || !sameOwnerHumanValue(submission, lifetime.submission)) return reject();
   const [heartbeat] = await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, lifetime.heartbeatRunId));
   const [anchor] = await tx.select().from(issues).where(eq(issues.id, lifetime.anchorIssueId));
-  if (!heartbeat || heartbeat.companyId !== lifetime.scope.companyId || heartbeat.issueId !== lifetime.anchorIssueId
-    || heartbeat.agentId !== lifetime.authorAgentId || !anchor || anchor.companyId !== lifetime.scope.companyId
+  const [heartbeatIssue] = heartbeat?.issueId && heartbeat.issueId !== lifetime.anchorIssueId
+    ? await tx.select({ companyId: issues.companyId, missionId: issues.missionId, originKind: issues.originKind }).from(issues)
+      .where(eq(issues.id, heartbeat.issueId)).limit(1)
+    : [];
+  if (!heartbeat || !anchor || heartbeat.companyId !== lifetime.scope.companyId
+    || heartbeat.agentId !== lifetime.authorAgentId || anchor.companyId !== lifetime.scope.companyId
     || anchor.missionId !== lifetime.scope.missionId) return reject();
+  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue: anchor, currentIssue: anchor,
+    agentId: lifetime.authorAgentId })) return reject();
   const target = lifetime.scope.target;
   if (target.kind === "oversight") {
     if (anchor.originKind !== "mission_main_executor_oversight" || lifetime.sourceIssueId !== null

@@ -11,6 +11,7 @@
 // [외부 연결] paperwork-engine-decision typed client(에러 분류 1:1 재사용),
 //   PaperworkEngineClient, middleware logger. 호출부는 기존 TS 작성자/리더
 //   호출을 그대로 tsFallback 으로 넘긴다.
+import type { Db } from "@paperclipai/db";
 import { logger } from "../middleware/logger.js";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
 import {
@@ -43,7 +44,7 @@ export type DecisionCutoverSource = "rust" | "ts";
 export interface DecisionCutoverResult<T> { source: DecisionCutoverSource; value: T }
 export type DecisionCutoverOperation = "create" | "resolve" | "cancel";
 type CutoverEnv = Readonly<Record<string, string | undefined>>;
-export interface DecisionCutoverCallOpts { timeoutMs?: number; env?: CutoverEnv }
+export interface DecisionCutoverCallOpts { timeoutMs?: number; env?: CutoverEnv; admissionDb?: Db }
 export type DecisionRpcErrorClassification = ReturnType<typeof classifyDecisionRpcError>;
 
 /** outcome 이 indeterminate 인 쓰기는 엔진이 커밋했을 수 있어 TS 재적용이
@@ -113,7 +114,8 @@ export async function createDecisionWithCutover(
     return { source: "ts", value: await tsFallback() };
   }
   return writeWithCutover("create",
-    () => createDecision(client, params, { timeoutMs: cutoverWriteTimeoutMs(opts.timeoutMs) }),
+    () => createDecision(client, params, { timeoutMs: cutoverWriteTimeoutMs(opts.timeoutMs),
+      ...(opts.admissionDb ? { admissionDb: opts.admissionDb } : {}) }),
     tsFallback);
 }
 

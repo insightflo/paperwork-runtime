@@ -236,9 +236,9 @@ describe("C03/C12 first complete source measurement", () => {
       const first = settle(owned.connect()); jobs.push(first); await until(async () => reads === 1);
       if (changed) await writeFile(file, "different");
       const second = settle(owned.connect()); jobs.push(second); await until(async () => reads === 2); releases[0]!();
-      await until(async () => (await observer.unsafe("SELECT query FROM pg_stat_activity WHERE wait_event_type = 'Lock'")).some(r => /insert into "workflow_transition_events"/i.test(String(r.query))));
+      await until(async () => (await observer.unsafe("SELECT query FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).some(r => /insert into "workflow_transition_events"/i.test(String(r.query))));
       releases[1]!();
-      await until(async () => { const rows = await observer.unsafe("SELECT pid, pg_blocking_pids(pid) AS blockers, query FROM pg_stat_activity WHERE wait_event_type = 'Lock'");
+      await until(async () => { const rows = await observer.unsafe("SELECT pid, pg_blocking_pids(pid) AS blockers, query FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
         const writer = rows.find(r => /insert into "workflow_transition_events"/i.test(String(r.query)));
         return !!writer && rows.some(r => /quality_policy_usage/.test(String(r.query)) && (r.blockers as number[]).includes(Number(writer.pid))); });
       await control.unsafe("SELECT pg_advisory_unlock(73006,1)"); held = false;

@@ -79,7 +79,7 @@ async function seedInputWorld(db: Db, topic: string, extraUseArgs: Record<string
   const companyId = randomUUID(), agentId = randomUUID();
   await db.insert(companies).values({ id: companyId, name: "Seed", issuePrefix: randomUUID(), workProductRoot: root });
   await db.insert(agents).values({ id: agentId, companyId, name: "Writer", role: "operator", adapterType: "process" });
-  const [sourceMission] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Source", status: "completed" }).returning();
+  const [sourceMission] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Source", status: "active" }).returning();
   const [definition] = await db.insert(workflowDefinitions).values({ companyId, name: "Seed", stepsJson: stepsJson(agentId, extraUseArgs) }).returning();
   const sourceRun = await createWorkflowRun(db, { companyId, workflowId: definition.id, missionId: sourceMission.id,
     triggeredBy: "board", runDate: RUN_DATE, metadata: runMetadata(topic) });
@@ -93,6 +93,8 @@ async function seedInputWorld(db: Db, topic: string, extraUseArgs: Record<string
   await db.insert(workflowStepOutputBindings).values({ companyId, workflowRunId: sourceRun.id,
     consumerStepRunId: use.stepRun.id, referencedStepId: "write", workProductId: write.product.id });
   await db.update(workflowRuns).set({ status: "completed", completedAt: new Date() }).where(eq(workflowRuns.id, sourceRun.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, sourceMission.id));
+  sourceMission.status = "completed";
   const [revision] = await db.insert(missions).values({ companyId, ownerAgentId: agentId, title: "Revision", status: "active",
     sourceMissionId: sourceMission.id, sourceWorkflowRunId: sourceRun.id }).returning();
   const input = { companyId, workflowId: definition.id, missionId: revision.id, triggeredBy: "board",

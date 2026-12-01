@@ -16,7 +16,7 @@ export function infloOpportunityOperatorDecisionInput(
     sourceContext: {
       missionId: null,
       workflowId: "inflo-opportunity-workflow",
-      workflowRunId: "fixture-run",
+      workflowRunId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       artifactRefs: [{ label: "Morning shortlist", uri: "artifact:inflo/morning-shortlist" }],
     },
     definition: {

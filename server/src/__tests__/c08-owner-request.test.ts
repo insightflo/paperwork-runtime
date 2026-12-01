@@ -284,10 +284,10 @@ describeDb("C08 actual owner human submission", () => {
       issueId: w.issueId, workflowRunId, workflowStepRunId: stepRunId, layer: "mission_owner_recovery",
       eventType: "owner_tool_recovery_target_v1", idempotencyKey: `owner-tool-card:${stepRunId}`,
       payload: { schemaVersion: 1, kind: "tool_step", workflowRunId, stepRunId } });
-    await submit(w, { ...keyed("A"), evidence: retryEvidence(workflowRunId, stepRunId) }); expect((await lifetimes(w))[0]!.scope.target).toEqual({ kind: "tool_step", workflowRunId, stepRunId });
+    const target = { kind: "tool_step" as const, workflowRunId, stepRunId, expectedAuthorityVersion: 0, expectedExecutionGeneration: 0, failedDispatchRequestId: null };
+    await submit(w, { ...keyed("A"), recoveryTarget: target, evidence: retryEvidence(workflowRunId, stepRunId) }); expect((await lifetimes(w))[0]!.scope.target).toEqual({ kind: "tool_step", workflowRunId, stepRunId });
     await unchanged(w, () => submit(w, { decision: "retry_source_issue" }));
-    await unchanged(w, () => submit(w, { ...keyed("bad"), recoveryTarget: { kind: "tool_step",
-      workflowRunId, stepRunId, expectedAuthorityVersion: 1, expectedExecutionGeneration: 0, failedDispatchRequestId: null } }));
+    await unchanged(w, () => submit(w, { ...keyed("bad"), recoveryTarget: { ...target, expectedAuthorityVersion: 1 } }), 422);
   });
 
   it("preserves oversight scope/target prohibition and nonhuman return/schema/reassignment contracts", async () => {

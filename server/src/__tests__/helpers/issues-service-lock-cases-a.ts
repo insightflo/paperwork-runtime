@@ -445,7 +445,7 @@ export function registerIssuesServiceLockCasesA(deps: {
         status: "todo",
         priority: "medium",
       }),
-    ).rejects.toThrow("Cannot create issues for a completed or cancelled mission");
+    ).rejects.toThrow("mission_terminal_issue_write_rejected");
   });
 
   it("rejects reopening an issue inside a terminal mission", async () => {
@@ -488,7 +488,7 @@ export function registerIssuesServiceLockCasesA(deps: {
     });
 
     await expect(svc.update(issueId, { status: "todo" })).rejects.toThrow(
-      "Cannot reopen or execute issues for a completed or cancelled mission",
+      "mission_terminal_issue_write_rejected",
     );
   });
 

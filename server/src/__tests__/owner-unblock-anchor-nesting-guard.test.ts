@@ -5,8 +5,65 @@ import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.j
 import { anchors, seedAnchors, sourceRun, unblockWorld, type UnblockWorld } from "./helpers/unblock-nesting-fixture.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { createRequestChangesOwnerAction } from "../services/heartbeat-request-changes-owner-action.js";
+import {
+  isFenceBlockingPair, isFenceHeldBy, missionFenceKey, sessionDb, waitForFenceLock,
+} from "./mission-superseded-plan-closeout.fixture.js";
 import { isIneligibleUnblockSourceIssue, MAX_SOURCE_ANCHORS } from "../services/missions/unblock-source-eligibility.js";
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
+
+
+async function installAnchorInsertSleep(db: Db, sourceId: string) {
+  await db.execute(sql.raw(`create or replace function s41_sleep_unblock_insert() returns trigger language plpgsql as $$
+    begin
+      if NEW.origin_id = '${sourceId}' and NEW.origin_kind = 'mission_main_executor_unblock' then
+        perform pg_sleep(0.8);
+      end if;
+      return NEW;
+    end $$;
+    drop trigger if exists s41_sleep_unblock_insert on issues;
+    create trigger s41_sleep_unblock_insert before insert on issues
+      for each row execute function s41_sleep_unblock_insert();`));
+  return async () => db.execute(sql.raw(
+    "drop trigger if exists s41_sleep_unblock_insert on issues; drop function if exists s41_sleep_unblock_insert()",
+  ));
+}
+
+type UnblockProducer = "heartbeat" | "owner";
+
+async function runOrderedProducerRace(
+  database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>,
+  db: Db,
+  order: readonly [UnblockProducer, UnblockProducer],
+) {
+  const w = await unblockWorld(db);
+  await seedAnchors(db, w, MAX_SOURCE_ANCHORS - 1);
+  const [firstKind, secondKind] = order;
+  const firstName = `s41-${firstKind}-first`;
+  const secondName = `s41-${secondKind}-second`;
+  const firstConn = sessionDb(database.connectionString, firstName);
+  const secondConn = sessionDb(database.connectionString, secondName);
+  const cleanupTrigger = await installAnchorInsertSleep(db, w.source.id);
+  const produce = (kind: UnblockProducer, connection: Db) => kind === "heartbeat"
+    ? createRequestChangesOwnerAction({ db: connection, enqueueWakeup: vi.fn(async () => {}) })({
+      sourceIssue: w.source, run: w.heartbeat, verdict: { excerpt: "REQUEST_CHANGES" },
+    })
+    : createOwnerActions({ db: connection, deps: {} }).ensureMainExecutorUnblockIssue(w.mission, w.source);
+  try {
+    const first = produce(firstKind, firstConn as never);
+    const fenceKey = missionFenceKey(w.companyId, w.missionId);
+    await waitForFenceLock(db, fenceKey, isFenceHeldBy(firstName), `${firstKind} holds the fence first`);
+    const second = produce(secondKind, secondConn as never);
+    await waitForFenceLock(db, fenceKey, isFenceBlockingPair(firstName, secondName),
+      `${secondKind} waits behind ${firstKind}`);
+    const [firstIssue, secondIssue] = await Promise.all([first, second]);
+    expect(firstIssue?.id).toBe(secondIssue?.id);
+    expect(await anchors(db, w)).toHaveLength(MAX_SOURCE_ANCHORS);
+  } finally {
+    await cleanupTrigger();
+    await firstConn.$client.end({ timeout: 5 });
+    await secondConn.$client.end({ timeout: 5 });
+  }
+}
 
 describe("unblock source guards across both producers", () => {
   let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: Db, other: Db;
@@ -126,11 +183,9 @@ describe("unblock source guards across both producers", () => {
     expect((await anchors(db, w)).filter((row) => !row.hiddenAt)).toHaveLength(MAX_SOURCE_ANCHORS);
   });
 
-  it("serializes concurrent heartbeat and canonical producers at the shared cap", async () => {
-    const w = await unblockWorld(db); await seedAnchors(db, w, MAX_SOURCE_ANCHORS - 1);
-    const [a, b, c] = await Promise.all([request(w), owner(w, other), request(w, vi.fn(async () => {}), other)]);
-    expect(a!.id).toBe(b.id); expect(c!.id).toBe(b.id);
-    expect(await anchors(db, w)).toHaveLength(MAX_SOURCE_ANCHORS);
+  it("serializes concurrent heartbeat and canonical producers at the shared cap in both arrival orders", async () => {
+    await runOrderedProducerRace(database, db, ["heartbeat", "owner"]);
+    await runOrderedProducerRace(database, db, ["owner", "heartbeat"]);
   });
 
   it("rolls back heartbeat creation and the company counter without waking on write failure", async () => {

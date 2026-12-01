@@ -218,7 +218,6 @@ describeEmbeddedPostgres("mission runtime queue readback (Task 6C/6D)", () => {
       contextSnapshot: {
         issueId,
         missionId,
-        workflowRunId: randomUUID(),
         stepId: "paused-agent-step",
         source: "workflow.resume",
       },

@@ -35,7 +35,6 @@ import {
 } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createFrozenRun } from "./helpers/workflow-frozen-execution-fixture.js";
-import { workProductService } from "../services/work-products.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import {
   completeWorkflowToolStepFromResult,
@@ -89,10 +88,12 @@ async function seed() {
   await db.update(issues).set({ checkoutRunId: wakeHeartbeatId }).where(eq(issues.id, ownerIssueId));
   // 위임 생산자 증명은 unblock 이슈가 살아 있는 체크아웃 상태여야 한다 — 생성 후 정산한다.
   await db.update(issues).set({ checkoutRunId: delegatedHeartbeatId }).where(eq(issues.id, unblockIssueId));
-  const product = (await workProductService(db).createForIssue(sourceIssueId, companyId, {
-    type: "document", title: "report.json", provider: "local_file", status: "active", metadata: { path: file },
-    createdByRunId: delegatedHeartbeatId,
-  }, { kind: "mission_owner_unblock_source", issueId: unblockIssueId }))!;
+  const product = (await db.insert(issueWorkProducts).values({ companyId, issueId: sourceIssueId,
+    type: "document", title: "report.json", provider: "local_file", status: "active", createdByRunId: delegatedHeartbeatId,
+    metadata: { path: file, workflowProducer: { schemaVersion: "workflow.delegated-work-product-producer.v1",
+      kind: "mission_owner_unblock_source", companyId, missionId, sourceIssueId,
+      delegatedFromIssueId: unblockIssueId, heartbeatRunId: delegatedHeartbeatId, executionGeneration: null } },
+  }).returning())[0]!;
   await db.update(issues).set({ status: "done", checkoutRunId: null }).where(eq(issues.id, unblockIssueId));
   const script = path.join(root, "inspect.mjs");
   await writeFile(script, "import fs from 'node:fs';const file=process.argv[process.argv.indexOf('--report-path')+1];console.log(JSON.stringify({report:JSON.parse(fs.readFileSync(file,'utf8')).report}));");
@@ -188,6 +189,17 @@ describe("owner decision window for mission_owner_execute (isolated PostgreSQL)"
     const settled = await s.post(s.ownerActor, { ...s.baseBody, actionRequestId: randomUUID() });
     expect(settled.status).toBe(409);
     expect(await s.authorities()).toHaveLength(1);
+  });
+
+  it("returns the current intent event id in the 409 body for a stale promote expectation", async () => {
+    const s = await seed();
+    const first = await s.post(s.ownerActor);
+    expect(first.status).toBe(200);
+    const actionId = (first.body as { actionId: string }).actionId;
+    const stale = await s.post(s.ownerActor, { ...s.baseBody, actionRequestId: randomUUID(),
+      expectedIntentEventId: randomUUID() });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ error: "stale_intent", details: { currentIntentEventId: actionId } });
   });
 
   it("rejects non-owner agents, board users, cross-company access, stray ownerActionIssueId and detached heartbeats", async () => {

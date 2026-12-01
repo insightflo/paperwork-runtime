@@ -1,5 +1,5 @@
-import { eq } from "drizzle-orm";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { and, eq, inArray } from "drizzle-orm";
+import { workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import type { WorkflowExecutionContext, WorkflowStep } from "./dag-engine.js";
 import { buildStepRunMap, toConditionalStepObservation } from "./dag-step-observation.js";
 import { buildPredFactsMap, type ValidationVerdictObservation } from "./dag-readiness-facts.js";
@@ -9,8 +9,39 @@ import { activateStepsWithNodeFallback } from "./workflow-core-client-s5.js";
 import { reviveConditionalSkip } from "./conditional-skip-settlement.js";
 import { reloadWorkflowStepRunsForSameRun } from "./workproduct-dependency-gate.js";
 import { buildWorkflowStepRunMetadata } from "./workflow-step-run-maintenance.js";
+import { unlaunched } from "./failure-cascade-provenance.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
+
+type TransitionEvent = typeof workflowTransitionEvents.$inferSelect;
+
+/**
+ * [P0-18 never-executed proof] skipped sentinel 와 현재 null pointer 만으로는 실행 이력이
+ * 없었다는 사실을 증명하지 못한다. 이 행의 유일한 durable 전이가 정확한 pending→skipped
+ * 현재 버전이고, 실행/재바인딩/세대 리셋을 남기는 다른 어떤 transition event 도 없을 때만
+ * never-executed 로 인정한다. 불완전한 이력은 부활하지 않고 fail-closed 로 남는다.
+ */
+export function hasNeverExecutedControlFlowSkipLineage(events: TransitionEvent[], row: StepRun): boolean {
+  const metadata = normalizeRecord(row.metadata);
+  if (row.status !== "skipped" || metadata.controlFlowSkipped !== true || !unlaunched(row)
+    || row.lastDispatchErrorAt !== null || metadata.toolInvocation != null
+    || metadata.toolQueue != null || metadata.cacheHit != null) return false;
+  const rowEvents = events.filter((event) => event.workflowStepRunId === row.id);
+  if (rowEvents.length !== 1) return false;
+  const event = rowEvents[0]!;
+  const payload = normalizeRecord(event.payload);
+  return event.eventType === "workflow_step_status_transition"
+    && event.layer === "workflow_sync"
+    && event.workflowRunId === row.workflowRunId
+    && event.issueId === row.issueId
+    && event.fromStatus === "pending"
+    && event.toStatus === "skipped"
+    && payload.priorStatus === "pending"
+    && payload.transitionVersion === row.statusTransitionVersion
+    && event.idempotencyKey === `wf-step-status:${row.id}:skipped:${row.statusTransitionVersion}`
+    && event.wakeupRequestId === null
+    && event.heartbeatRunId === null;
+}
 
 export type ControlFlowSkipRevivalPassResult = {
   stepRuns: StepRun[];
@@ -52,6 +83,15 @@ export async function reviveRunnableControlFlowSkippedSteps(input: {
   let reviveActivations: Map<string, StepActivation> | null = null;
   let revivedAny = false;
   const onlyEdgeStepIds = input.onlyEdgeStepIds;
+  const candidateIds = input.context.steps.flatMap((step) => {
+    const row = reviveRunMap.get(step.id);
+    return row && row.status === "skipped" && normalizeRecord(row.metadata).controlFlowSkipped === true ? [row.id] : [];
+  });
+  const lineageEvents = candidateIds.length === 0 ? [] : await input.db.select().from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, input.context.run.companyId),
+    eq(workflowTransitionEvents.workflowRunId, input.context.run.id),
+    inArray(workflowTransitionEvents.workflowStepRunId, candidateIds),
+  ));
 
   for (const step of input.context.steps) {
     const stepRun = reviveRunMap.get(step.id);
@@ -59,7 +99,7 @@ export async function reviveRunnableControlFlowSkippedSteps(input: {
     if (onlyEdgeStepIds && !resolveEdges(step).some((edge) => onlyEdgeStepIds.has(edge.stepId))) continue;
     reviveActivations ??= await activateStepsWithNodeFallback(input.context.steps, revivePredsByStepId);
     const activation = reviveActivations.get(step.id) ?? classifyStepActivation(step, revivePredsByStepId);
-    if (!activation.runnable) continue;
+    if (!activation.runnable || !hasNeverExecutedControlFlowSkipLineage(lineageEvents, stepRun)) continue;
 
     const nextMetadata = { ...buildWorkflowStepRunMetadata(step, stepRun.metadata), controlFlowSkipped: false };
     const result = await reviveConditionalSkip(input.db, {

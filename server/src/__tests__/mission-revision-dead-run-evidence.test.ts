@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, heartbeatRuns, issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedWorld } from "./helpers/workflow-seed-world.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -103,10 +103,12 @@ it("prefers the newest attempt's failure over an older generation verdict (no at
     source: "workflow_api", heartbeatRunId: oldHeartbeat.id });
   await fenceWithRealTerminal(f.companyId, f.sourceRun.id);
   const newerId = randomUUID();
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, f.sourceMission.id));
   await admittedProducer(db, { companyId: f.companyId, agentId: f.agentId,
     issueId: f.sourceStep.issueId, stepRunId: f.sourceStep.id, heartbeatId: newerId, status: "failed" });
   await db.update(heartbeatRuns).set({ errorCode: "current_timeout" }).where(eq(heartbeatRuns.id, newerId));
   await db.update(workflowStepRuns).set({ status: "failed" }).where(eq(workflowStepRuns.id, f.sourceStep.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, f.sourceMission.id));
   await expect(checkMissionRevisionSteps(db, { companyId: f.companyId, missionId: f.revision.id, steps: f.steps }))
     .rejects.toMatchObject({ details: expect.objectContaining({ errorCode: "current_timeout" }) });
 });

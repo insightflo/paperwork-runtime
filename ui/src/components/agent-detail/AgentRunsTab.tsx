@@ -6,6 +6,7 @@ import { createDirectLinkedRunStub } from "../../lib/heartbeat-run-stub";
 import { useSidebar } from "../../context/SidebarContext";
 import { cn, relativeTime, formatTokens, visibleRunCostUsd } from "../../lib/utils";
 import { Button } from "@/components/ui/button";
+import { resolveRunCostPricing, RunCostValue } from "../RunCostValue";
 import { ArrowLeft, CheckCircle2, XCircle, Clock, Timer, Loader2, Slash } from "lucide-react";
 import type {
   HeartbeatRun,
@@ -64,7 +65,8 @@ function runMetrics(run: HeartbeatRun | HeartbeatRunSummary) {
   const output = usageNumber(usage, "outputTokens", "output_tokens");
   const cached = usageNumber(usage, "cachedInputTokens", "cached_input_tokens", "cache_read_input_tokens");
   const cost = visibleRunCostUsd(usage, result);
-  return { input, output, cached, cost, totalTokens: input + output };
+  const pricing = resolveRunCostPricing({ usageJson: usage, resultJson: result });
+  return { input, output, cached, cost, pricing, totalTokens: input + output };
 }
 
 function usageNumber(usage: Record<string, unknown> | null, ...keys: string[]): number {
@@ -111,10 +113,12 @@ function RunListItem({ run, isSelected, agentId }: { run: HeartbeatRunSummary; i
           {summary.slice(0, 60)}
         </span>
       )}
-      {(metrics.totalTokens > 0 || metrics.cost > 0) && (
+      {(metrics.totalTokens > 0 || metrics.cost > 0 || metrics.pricing.status === "unknown") && (
         <div className="flex items-center gap-2 pl-5.5 text-[11px] text-slate-500 dark:text-[#8b97ad] tabular-nums">
           {metrics.totalTokens > 0 && <span>{formatTokens(metrics.totalTokens)} tok</span>}
-          {metrics.cost > 0 && <span>${metrics.cost.toFixed(3)}</span>}
+          {(metrics.pricing.status === "unknown" || metrics.cost > 0) && (
+            <RunCostValue run={run} fractionDigits={3} zeroLabel={null} />
+          )}
         </div>
       )}
     </Link>

@@ -57,6 +57,7 @@ export function workflowDelegationMetadata(delegation: WorkflowApiDelegation | n
   if (!delegation) return {};
   return {
     delegatedWorkflowApi: delegation.kind,
+    registeredVia: "owner_unblock",
     delegatedFromIssueId: delegation.issueId,
     delegatedFromIssueIdentifier: delegation.identifier,
   };
