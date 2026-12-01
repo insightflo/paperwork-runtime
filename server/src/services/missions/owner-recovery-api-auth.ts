@@ -107,14 +107,18 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
       reason: "owner_recovery_tool_target_required",
     });
   }
-  // The issuing heartbeat belongs to this owner-action issue, NOT the recovery target.
+  // The issuing heartbeat resolves inside this owner-action issue's mission, NOT the recovery target.
   // Check before assertCheckoutOwner: it can adopt or repair a stale checkout lock.
   await assertOwnerRecoveryTarget(db, issue.companyId, issue.missionId, data.recoveryTarget);
   const [heartbeat] = await db.select().from(heartbeatRuns)
     .where(eq(heartbeatRuns.id, actor.runId)).limit(1).for("share");
+  const [heartbeatIssue] = heartbeat?.issueId && heartbeat.issueId !== issue.id
+    ? await db.select({ companyId: issues.companyId, missionId: issues.missionId }).from(issues)
+      .where(eq(issues.id, heartbeat.issueId)).limit(1).for("share")
+    : [];
   const [currentIssue] = await db.select().from(issues)
     .where(eq(issues.id, issue.id)).limit(1).for("update");
-  if (!ownerRecoveryIdentityMatches({ heartbeat, issue, currentIssue, agentId: actor.agentId })) {
+  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId })) {
     // A live owner may check out a cap action from its supervision run. Require
     // the exact existing checkout, plus the runtime claim; never adopt a lock here.
     const sameAnchor = ownerRecoveryIdentityMatches({
