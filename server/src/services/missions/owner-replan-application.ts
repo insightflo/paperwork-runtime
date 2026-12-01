@@ -11,9 +11,8 @@ import { TERMINAL_ISSUE_STATUSES } from "../workflow/run-terminal-boundary-cause
 import { buildRevisionMissionPlanningDescription } from "./mission-revision-planning.js";
 import { missionPlanTemplateService } from "./mission-plan-templates.js";
 import { loadLatestMissionOwnerDecision, MISSION_OWNER_RECOVERY_LAYER } from "./mission-owner-recovery-ledger.js";
-
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 const RUNNABLE_PLAN_STATUSES = ["backlog", "todo", "in_progress", "in_review"];
-
 // [결정 소모 마커] 하나의 replan_mission 결정(eventId)이 [PLAN] 실체화에 기여한 사실을
 // workflow_transition_events 에 영속 기록한다. 종결(done)된 [Owner Action] 카드도 미션이 끝나기
 // 전까지 매 감시 스윕의 missionIssues 에 남아 과거 결정이 계속 latest 로 조회되므로, 마커와 충족
@@ -172,6 +171,7 @@ export async function applyOwnerReplanDecision(input: {
   expectedDecisionEventId: string;
 }): Promise<OwnerReplanApplication | null> {
   return input.db.transaction(async (tx) => {
+    await lockMissionTerminalFence(tx, input.mission.companyId, input.mission.id);
     const txDb = tx as unknown as Db;
     const [mission] = await tx
       .select({

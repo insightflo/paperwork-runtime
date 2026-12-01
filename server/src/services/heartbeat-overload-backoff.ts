@@ -8,6 +8,8 @@
 //   [호출부] heartbeat.ts 의 두 실패 후처리 지점(adapter run 실패 정산 직후)에서 사용.
 //   순수 판정 함수는 heartbeat-stability.ts 의 노브 함수들과 같은 스타일을 따른다.
 
+import { isNonRetryableTypedFailureErrorCode } from "./heartbeat-retry-context.js";
+
 /** 429/과부하 계열 실패에 허용하는 쿨다운 백오프 재시도 최대 횟수. */
 export const OVERLOAD_MAX_COOLDOWN_RETRIES = 5;
 
@@ -87,9 +89,14 @@ export type OverloadFailureHandling = {
  */
 export function resolveOverloadFailureHandling(input: {
   errorText: string | null | undefined;
+  errorCode?: string | null;
   processLossRetryCount?: number | null;
 }): OverloadFailureHandling {
-  const isOverload = isTransientServerOverloadError(input.errorText);
+  // [typed-code supremacy] fuse/strict-continuation typed failures 는 텍스트가 과부하 신호와
+  //   일치해도 절대 overload 재실행으로 분류하지 않는다 — 자동 복구는 typed code 로만 결정한다.
+  const isOverload = input.errorCode != null && isNonRetryableTypedFailureErrorCode(input.errorCode)
+    ? false
+    : isTransientServerOverloadError(input.errorText);
   if (!isOverload) {
     return { isOverload: false, retryQueued: false, cooldownSec: 0, attempt: 0, escalateToHuman: true };
   }

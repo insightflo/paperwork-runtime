@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, heartbeatRuns, issues, workflowDefinitions, workflowStepRuns } from "@paperclipai/db";
+import { createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowStepRuns } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { board, seedWorld } from "./helpers/workflow-seed-world.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -34,6 +34,7 @@ it("allows removing a failed approach and adding a corrective unit without sourc
 
 it("ignores stale same-generation retry failures, including missing codes, in guard and dossier", async () => {
   const f = await seedWorld(db, root);
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, f.sourceMission.id));
   await db.update(heartbeatRuns).set({ status: "failed", errorCode: null }).where(eq(heartbeatRuns.workflowStepRunId, f.sourceStep.id));
   await db.update(workflowStepRuns).set({ status: "running", retryCount: 1, iterationIndex: 2 }).where(eq(workflowStepRuns.id, f.sourceStep.id));
   const heartbeatId = randomUUID();
@@ -41,6 +42,7 @@ it("ignores stale same-generation retry failures, including missing codes, in gu
     stepRunId: f.sourceStep.id, heartbeatId, status: "failed" });
   await db.update(heartbeatRuns).set({ errorCode: "current_timeout" }).where(eq(heartbeatRuns.id, heartbeatId));
   await db.update(workflowStepRuns).set({ status: "failed" }).where(eq(workflowStepRuns.id, f.sourceStep.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, f.sourceMission.id));
   const context = await buildMissionRevisionContext(db, { companyId: f.companyId, missionId: f.revision.id });
   expect(context?.steps[0].attempts).toEqual([expect.objectContaining({ heartbeatRunId: heartbeatId, errorCode: "current_timeout" })]);
   await expect(checkMissionRevisionSteps(db, { companyId: f.companyId, missionId: f.revision.id,
@@ -114,12 +116,14 @@ it("uses atomic structural request_changes ledger without any heartbeat", async 
 
 it("rejects unlinked equivalent dependent steps even when every generated id and title changes", async () => {
   const f = await seedWorld(db, root);
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, f.sourceMission.id));
   const [issue] = await db.insert(issues).values({ companyId: f.companyId, missionId: f.sourceMission.id, title: "Use" }).returning();
   const [step] = await db.insert(workflowStepRuns).values({ workflowRunId: f.sourceRun.id, stepId: "use", issueId: issue.id, status: "running" }).returning();
   const heartbeatId = randomUUID();
   await admittedProducer(db, { companyId: f.companyId, agentId: f.agentId, issueId: issue.id, stepRunId: step.id, heartbeatId, status: "failed" });
   await db.update(heartbeatRuns).set({ errorCode: "timeout" }).where(eq(heartbeatRuns.id, heartbeatId));
   await db.update(workflowStepRuns).set({ status: "failed" }).where(eq(workflowStepRuns.id, step.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, f.sourceMission.id));
   const steps = [{ ...f.steps[0], id: "new-write", name: "New producer" }, { ...f.steps[1], id: "new-use", name: "New consumer", graphWorkProductRequired: false,
     dependencies: ["new-write"], workProductSelectors: { "new-write": { type: "document", title: "content.json" } },
     toolArgs: { content: "{$steps.new-write.workProductPath}" } }];
@@ -133,12 +137,14 @@ it.each(["final QA", "machine check"])("compares generated %s execution without 
       ...(kind === "machine check" ? { machineChecks: [{ kind: "file_exists", path: "content.json" }] } : {}) }] } };
   const f = await seedWorld(db, root, mission => buildPaqoWorkflowSteps(draft as never, mission));
   const source = buildPaqoWorkflowSteps(draft as never, f.sourceMission);
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, f.sourceMission.id));
   const [issue] = await db.insert(issues).values({ companyId: f.companyId, missionId: f.sourceMission.id, title: "QA" }).returning();
   const [qa] = await db.insert(workflowStepRuns).values({ workflowRunId: f.sourceRun.id, stepId: source[kind === "machine check" ? 1 : source.length - 1].id, issueId: issue.id, status: "running" }).returning();
   const heartbeatId = randomUUID();
   await admittedProducer(db, { companyId: f.companyId, agentId: f.agentId, issueId: issue.id, stepRunId: qa.id, heartbeatId, status: "failed" });
   await db.update(heartbeatRuns).set({ errorCode: "timeout" }).where(eq(heartbeatRuns.id, heartbeatId));
   await db.update(workflowStepRuns).set({ status: "failed" }).where(eq(workflowStepRuns.id, qa.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, f.sourceMission.id));
   const steps = buildPaqoWorkflowSteps(draft as never, f.revision);
   await expect(checkMissionRevisionSteps(db, { companyId: f.companyId, missionId: f.revision.id, steps }))
     .rejects.toThrow("mission_revision_repeat_failure");

@@ -283,7 +283,8 @@ describeDb("C08 actual current-request HTTP routes", () => {
     // The mission now has a latest failed run, so the legacy evidence exemption no longer applies —
     // bind the unconsumed terminal diagnosis for this exact run as the admission evidence chain.
     await admitTerminalFailure(w, workflowRunId);
-    expect((await post(w)).status).toBe(201);
+    const initialTarget = { kind: "tool_step" as const, workflowRunId, stepRunId, expectedAuthorityVersion: 0, expectedExecutionGeneration: 0, failedDispatchRequestId: null };
+    expect((await post(w, { ...keyed(), recoveryTarget: initialTarget })).status).toBe(201);
     expect((await get(w)).scope.target).toEqual({ kind: "tool_step", workflowRunId, stepRunId });
     const [[mission], [source], [run], [stepRun]] = await Promise.all([
       db.select().from(missions).where(eq(missions.id, w.missionId)),

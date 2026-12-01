@@ -1,94 +1,22 @@
 import fs from "node:fs";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
 import { type ChildProcess } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe } from "vitest";
-import { applyPendingMigrations, createDb, ensurePostgresDatabase, approvals, agents, agentRuntimeState, agentWikiEntries, companySkills, companySecrets, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRunFinalizationSteps, heartbeatRunFinalizations, heartbeatRuns, instanceSettings, issueApprovals, issues, issueComments, missionSessions, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, startEmbeddedPostgresTestDatabase, type EmbeddedPostgresTestDatabase, approvals, agents, agentRuntimeState, agentWikiEntries, companySkills, companySecrets, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRunFinalizationSteps, heartbeatRunFinalizations, heartbeatRuns, instanceSettings, issueApprovals, issues, issueComments, missionSessions, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { runningProcesses } from "../adapters/index.ts";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
 import { registerHeartbeatProcessRecoveryCasesA } from "./helpers/heartbeat-process-recovery-cases-a.js";
 import { registerHeartbeatProcessRecoveryCasesB } from "./helpers/heartbeat-process-recovery-cases-b.js";
 import { bindHeartbeatProcessRecoveryDb } from "./helpers/heartbeat-process-recovery-fixtures.js";
 
-type EmbeddedPostgresInstance = {
-  initialise(): Promise<void>;
-  start(): Promise<void>;
-  stop(): Promise<void>;
-};
-
-type EmbeddedPostgresCtor = new (opts: {
-  databaseDir: string;
-  user: string;
-  password: string;
-  port: number;
-  persistent: boolean;
-  initdbFlags?: string[];
-  onLog?: (message: unknown) => void;
-  onError?: (message: unknown) => void;
-}) => EmbeddedPostgresInstance;
-
-async function getEmbeddedPostgresCtor(): Promise<EmbeddedPostgresCtor> {
-  const mod = await import("embedded-postgres");
-  return mod.default as EmbeddedPostgresCtor;
-}
-
-async function getAvailablePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close(() => reject(new Error("Failed to allocate test port")));
-        return;
-      }
-      const { port } = address;
-      server.close((error) => {
-        if (error) reject(error);
-        else resolve(port);
-      });
-    });
-  });
-}
-
-async function startTempDatabase() {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "paperclip-heartbeat-recovery-"));
-  const port = await getAvailablePort();
-  const EmbeddedPostgres = await getEmbeddedPostgresCtor();
-  const instance = new EmbeddedPostgres({
-    databaseDir: dataDir,
-    user: "paperclip",
-    password: "paperclip",
-    port,
-    persistent: true,
-    initdbFlags: ["--encoding=UTF8", "--locale=C"],
-    onLog: () => {},
-    onError: () => {},
-  });
-  await instance.initialise();
-  await instance.start();
-
-  const adminConnectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/postgres`;
-  await ensurePostgresDatabase(adminConnectionString, "paperclip");
-  const connectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/paperclip`;
-  await applyPendingMigrations(connectionString);
-  return { connectionString, instance, dataDir };
-}
-
 describe("heartbeat orphaned process recovery", () => {
   let db!: ReturnType<typeof createDb>;
-  let instance: EmbeddedPostgresInstance | null = null;
-  let dataDir = "";
+  let database: EmbeddedPostgresTestDatabase | null = null;
   const childProcesses = new Set<ChildProcess>();
   const tempDirs = new Set<string>();
 
   beforeAll(async () => {
-    const started = await startTempDatabase();
-    db = createDb(started.connectionString);
-    instance = started.instance;
-    dataDir = started.dataDir;
+    database = await startEmbeddedPostgresTestDatabase("paperclip-heartbeat-recovery-");
+    db = createDb(database.connectionString);
   }, 60_000);
 
   afterEach(async () => {
@@ -135,10 +63,7 @@ describe("heartbeat orphaned process recovery", () => {
     }
     childProcesses.clear();
     runningProcesses.clear();
-    await instance?.stop();
-    if (dataDir) {
-      fs.rmSync(dataDir, { recursive: true, force: true });
-    }
+    await database?.cleanup();
   });
 
 

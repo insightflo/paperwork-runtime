@@ -16,12 +16,21 @@ import type { Db } from "@paperclipai/db";
 import { withTxTimeout } from "@paperclipai/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperclipai/db";
 import {
+  TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
+  type TurnBudgetContinuationCheckpoint,
+} from "@paperclipai/adapter-utils";
+import {
   TURN_BUDGET_CONTINUATION_COUNT_KEY,
   TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
   retryContext,
   turnBudgetContinuationCount,
 } from "./heartbeat-retry-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
+import {
+  lockContinuationAdmissionScope,
+  readTurnBudgetContinuationDisposition,
+  writeAdmittedContinuationDisposition,
+} from "./heartbeat-turn-budget-replay.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { parseObject } from "../adapters/utils.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -63,7 +72,10 @@ export async function enqueueProcessLossRetry(
   run: HeartbeatRunRow,
   agent: AgentRow,
   now: Date,
-  opts?: { kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation" },
+  opts?: {
+    kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation";
+    checkpoint?: TurnBudgetContinuationCheckpoint | null;
+  },
 ) {
   const kind = opts?.kind ?? "process_lost";
   const retryWakeReason = kind === "turn_budget_continuation" || kind === "adapter_failed_transient"
@@ -83,12 +95,15 @@ export async function enqueueProcessLossRetry(
   const { missionId: retryMissionId, workflowRunId: retryWorkflowRunId, stepId: retryStepId } =
     await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
   const taskKey = deriveTaskKey(contextSnapshot, null);
-  const sessionBefore = await deps.resolveSessionBeforeForWakeup(agent, taskKey, {
-    missionId: retryMissionId,
-  });
+  const sessionBefore = kind === "turn_budget_continuation"
+    ? opts?.checkpoint?.sessionId ?? null
+    : await deps.resolveSessionBeforeForWakeup(agent, taskKey, {
+        missionId: retryMissionId,
+      });
   if (kind === "turn_budget_continuation" && !readNonEmptyString(sessionBefore)) {
     throw new Error("turn_budget_continuation_missing_session_checkpoint");
   }
+  const retryIdentity = await retryWorkflowIdentity(deps.db, run);
   const retryContextSnapshot = {
     ...contextSnapshot,
     ...(issueId ? { issueId } : {}),
@@ -102,11 +117,23 @@ export async function enqueueProcessLossRetry(
       ? {
           [TURN_BUDGET_CONTINUATION_COUNT_KEY]: parentTurnBudgetContinuationCount + 1,
           [TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY]: run.id,
+          [TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY]: opts?.checkpoint ?? null,
         }
       : {}),
   };
 
-  const queued = await withTxTimeout(deps.db, async (tx) => {
+  const txOutcome = await withTxTimeout(deps.db, async (tx) => {
+    const continuationState: {
+      parentLock: { locked: HeartbeatRunRow | null; lockedContext: Record<string, unknown> } | null;
+      replay: { outcome: "blocked" } | { outcome: "admitted"; childRunId: string } | null;
+    } = { parentLock: null, replay: null };
+    if (kind === "turn_budget_continuation") {
+      await lockContinuationAdmissionScope(tx as unknown as Db, {
+        companyId: run.companyId,
+        missionId: retryMissionId,
+        issueId,
+      });
+    }
     const wakeupRequest = await insertWorkflowWakeRequest(tx as unknown as Db, {
         companyId: run.companyId,
         agentId: run.agentId,
@@ -124,9 +151,35 @@ export async function enqueueProcessLossRetry(
         issueId: issueId ?? null,
         missionId: retryMissionId ?? null,
         workflowRunId: retryWorkflowRunId ?? null,
-        ...await retryWorkflowIdentity(tx as unknown as Db, run),
+        ...retryIdentity,
         updatedAt: now,
-      }, run.id).then((rows) => rows[0]);
+      }, run.id, kind === "turn_budget_continuation" ? {
+        parentLockMode: "update",
+        beforeInsert: async (_tx, parent) => {
+          const lockedContext = parseObject(parent?.contextSnapshot);
+          continuationState.parentLock = { locked: parent, lockedContext };
+          const disposition = readTurnBudgetContinuationDisposition(lockedContext);
+          if (disposition?.outcome === "blocked") {
+            continuationState.replay = { outcome: "blocked" };
+            return false;
+          }
+          if (disposition?.outcome === "admitted" && disposition.childRunId) {
+            continuationState.replay = { outcome: "admitted", childRunId: disposition.childRunId };
+            return false;
+          }
+          return true;
+        },
+      } : undefined).then((rows) => rows[0]);
+
+      if (!wakeupRequest) {
+        if (continuationState.replay?.outcome === "blocked") return { row: null, fresh: false };
+        if (continuationState.replay?.outcome === "admitted") {
+          const existingChild = await tx.select().from(heartbeatRuns)
+            .where(eq(heartbeatRuns.id, continuationState.replay.childRunId)).then((rows) => rows[0] ?? null);
+          if (existingChild) return { row: existingChild, fresh: false };
+        }
+        throw new Error("retry_wakeup_insert_missing");
+      }
 
       const retryRun = await tx
         .insert(heartbeatRuns)
@@ -181,8 +234,26 @@ export async function enqueueProcessLossRetry(
         .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId), eq(issues.executionRunId, run.id)));
     }
 
-    return tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, retryRun.id)).then(rows => rows[0]!);
+    if (kind === "turn_budget_continuation" && continuationState.parentLock?.locked) {
+      await writeAdmittedContinuationDisposition(tx as unknown as Db, {
+        parentRunId: run.id,
+        parentContext: continuationState.parentLock.lockedContext,
+        cause: "turn_budget_resume",
+        checkpoint: sessionBefore,
+        checkpointSnapshot: opts?.checkpoint ?? null,
+        childRunId: retryRun.id,
+        now,
+      });
+    }
+    return {
+      row: await tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, retryRun.id)).then(rows => rows[0]!),
+      fresh: true,
+    };
   });
+
+  if (!txOutcome.row) return null;
+  const queued = txOutcome.row;
+  if (!txOutcome.fresh) return queued;
 
   publishLiveEvent({
     companyId: queued.companyId,
@@ -213,155 +284,4 @@ export async function enqueueProcessLossRetry(
   return queued;
 }
 
-export async function enqueueAdapterFallbackRun(
-  deps: HeartbeatRetryEnqueueDeps,
-  run: HeartbeatRunRow,
-  agent: AgentRow,
-  now: Date,
-  input: {
-    // 폴백 실행 명령. 빈 값/생략 시 컨텍스트에 아예 넣지 않는다(동일 어댑터 provider/model 폴백 지원).
-    fallbackCommand?: string;
-    fallbackProvider?: string;
-    fallbackModel?: string;
-    fallbackThinking?: string;
-    // 순차 폴백 체인에서 선택된 후보의 어댑터 타입과 체인 색인(기본 어댑터와 같으면 생략 가능).
-    fallbackAdapterType?: string;
-    fallbackCandidateIndex?: number;
-    fallbackReason: string;
-  },
-) {
-  const contextSnapshot = parseObject(run.contextSnapshot);
-  const issueId = run.issueId ?? readNonEmptyString(contextSnapshot.issueId);
-  const { missionId: fallbackMissionId, workflowRunId: fallbackWorkflowRunId, stepId: fallbackStepId } =
-    await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
-
-  const fallbackAttempt = resolveAdapterFallbackAttempt(contextSnapshot) + 1;
-  const fallbackContextSnapshot = {
-    ...contextSnapshot,
-    ...(issueId ? { issueId } : {}),
-    ...(fallbackMissionId ? { missionId: fallbackMissionId } : {}),
-    ...(fallbackWorkflowRunId ? { workflowRunId: fallbackWorkflowRunId } : {}),
-    ...(fallbackStepId ? { workflowStepId: fallbackStepId, stepId: fallbackStepId } : {}),
-    retryOfRunId: run.id,
-    fallbackOfRunId: run.id,
-    fallbackReason: input.fallbackReason,
-    fallbackAttempt,
-    ...(input.fallbackCommand ? { fallbackCommand: input.fallbackCommand } : {}),
-    ...(input.fallbackProvider ? { fallbackProvider: input.fallbackProvider } : {}),
-    ...(input.fallbackModel ? { fallbackModel: input.fallbackModel } : {}),
-    ...(input.fallbackThinking ? { fallbackThinking: input.fallbackThinking } : {}),
-    ...(input.fallbackAdapterType ? { fallbackAdapterType: input.fallbackAdapterType } : {}),
-    ...(typeof input.fallbackCandidateIndex === "number" ? { fallbackCandidateIndex: input.fallbackCandidateIndex } : {}),
-    wakeReason: "adapter_fallback",
-  };
-  const taskKey = deriveTaskKey(fallbackContextSnapshot, null);
-  const sessionBefore = await deps.resolveSessionBeforeForWakeup(agent, taskKey, {
-    missionId: fallbackMissionId,
-  });
-
-  const queued = await withTxTimeout(deps.db, async (tx) => {
-    const wakeupRequest = await insertWorkflowWakeRequest(tx as unknown as Db, {
-        companyId: run.companyId,
-        agentId: run.agentId,
-        source: "automation",
-        triggerDetail: "system",
-        reason: "adapter_fallback",
-        payload: {
-          ...(issueId ? { issueId } : {}),
-          fallbackOfRunId: run.id,
-          fallbackReason: input.fallbackReason,
-        },
-        status: "queued",
-        requestedByActorType: "system",
-        requestedByActorId: null,
-        requestKind: "adapter_fallback",
-        issueId: issueId ?? null,
-        missionId: fallbackMissionId ?? null,
-        ...await retryWorkflowIdentity(tx as unknown as Db, run),
-        updatedAt: now,
-      }, run.id).then((rows) => rows[0]);
-
-    const fallbackRun = await tx
-      .insert(heartbeatRuns)
-      .values({
-        companyId: run.companyId,
-        agentId: run.agentId,
-        issueId,
-        invocationSource: "automation",
-        triggerDetail: "system",
-        status: "queued",
-        wakeupRequestId: wakeupRequest.id,
-        contextSnapshot: {
-          ...fallbackContextSnapshot,
-          dispatchGeneration: await resolveNextDispatchGeneration(tx as unknown as Db, {
-            agentId: run.agentId,
-            issueId,
-            taskKey,
-          }),
-        },
-        sessionIdBefore: sessionBefore,
-        retryOfRunId: run.id,
-        processLossRetryCount: run.processLossRetryCount ?? 0,
-        updatedAt: now,
-      })
-      .returning()
-      .then((rows) => rows[0]);
-
-    await tx
-      .update(agentWakeupRequests)
-      .set({
-        runId: fallbackRun.id,
-        updatedAt: now,
-      })
-      .where(eq(agentWakeupRequests.id, wakeupRequest.id));
-    await maybeTransferHeartbeatAuthorityToChild(tx, {
-      parent: run,
-      childRunId: fallbackRun.id,
-      childWakeupRequestId: wakeupRequest.id,
-      now,
-      reason: "adapter_fallback",
-    });
-
-    if (issueId) {
-      await tx
-        .update(issues)
-        .set({
-          executionRunId: fallbackRun.id,
-          executionAgentNameKey: normalizeAgentNameKey(agent.name),
-          executionLockedAt: now,
-          updatedAt: now,
-        })
-        .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId), eq(issues.executionRunId, run.id)));
-    }
-
-    return tx.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, fallbackRun.id)).then(rows => rows[0]!);
-  });
-
-  publishLiveEvent({
-    companyId: queued.companyId,
-    type: "heartbeat.run.queued",
-    payload: {
-      runId: queued.id,
-      agentId: queued.agentId,
-      invocationSource: queued.invocationSource,
-      triggerDetail: queued.triggerDetail,
-      wakeupRequestId: queued.wakeupRequestId,
-    },
-  });
-
-  await deps.appendRunEvent(queued, 1, {
-    eventType: "lifecycle",
-    stream: "system",
-    level: "warn",
-    message: "Queued adapter fallback after primary adapter retry was exhausted",
-    payload: {
-      fallbackOfRunId: run.id,
-      fallbackReason: input.fallbackReason,
-      fallbackAttempt,
-      ...(input.fallbackAdapterType ? { fallbackAdapterType: input.fallbackAdapterType } : {}),
-      ...(typeof input.fallbackCandidateIndex === "number" ? { fallbackCandidateIndex: input.fallbackCandidateIndex } : {}),
-    },
-  });
-
-  return queued;
-}
+export { enqueueAdapterFallbackRun } from "./heartbeat-adapter-fallback-enqueue.js";

@@ -59,7 +59,8 @@ const mockDecisionWrite = vi.hoisted(() => ({ create: vi.fn(), resolve: vi.fn(),
 const mockHeartbeatForDecisions = vi.hoisted(() => ({ wakeup: vi.fn() }));
 
 vi.mock("../services/operator-decisions-read.js", () => ({ operatorDecisionReadService: () => mockDecisionRead }));
-vi.mock("../services/operator-decisions-write.js", () => ({ operatorDecisionWriteService: () => mockDecisionWrite }));
+vi.mock("../services/operator-decisions-write.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../services/operator-decisions-write.js")>()),
+  operatorDecisionWriteService: () => mockDecisionWrite }));
 vi.mock("../services/heartbeat.js", () => ({ heartbeatService: () => mockHeartbeatForDecisions }));
 
 function createApp(actor: Record<string, unknown>) {

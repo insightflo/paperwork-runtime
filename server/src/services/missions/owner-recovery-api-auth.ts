@@ -2,13 +2,13 @@
 // Submission normalization is supplied by the API; this module does not write decisions.
 import type { Db } from "@paperclipai/db";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { agents, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { agents, heartbeatRuns, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { conflict, forbidden, unauthorized } from "../../errors.js";
 import { issueService } from "../issues.js";
 import { readOwnerToolIdentity } from "./owner-human-request-authority.js";
 import type { OwnerHumanTx } from "./owner-human-request-contract.js";
-import { assertOwnerRecoveryTarget } from "./owner-recovery-target.js";
+import { assertOwnerRecoveryTarget, cancelOwnerHumanCard } from "./owner-recovery-target.js";
 import { toolRecoveryDecisionEffect } from "./owner-tool-recovery-eligibility.js";
 import { ownerRecoveryActorFailure, ownerRecoveryIssueFailure, ownerRecoveryOwnerMatches, ownerRecoverySourceMatches, ownerRecoveryIdentityMatches, ownerRecoveryOversightDecisionFailure, ownerRecoveryOversightRunIsActive } from "./owner-recovery-submission-guards.js";
 import type { OwnerRecoveryApiActor } from "./mission-owner-recovery-agent-api.js";
@@ -100,21 +100,29 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
   }
   // Validate every candidate before checkout; human decisions retain optional target semantics.
   const tool = await readOwnerToolIdentity(db as unknown as OwnerHumanTx, issue.companyId, issue.missionId, issue.id);
-  if (tool && ((data.recoveryTarget && (data.recoveryTarget.kind !== "tool_step"
+  if (tool && data.decision !== "cancel_human_card" && ((data.recoveryTarget && (data.recoveryTarget.kind !== "tool_step"
     || data.recoveryTarget.workflowRunId !== tool.workflowRunId || data.recoveryTarget.stepRunId !== tool.stepRunId))
     || (toolRecoveryDecisionEffect(data.decision) !== "no_tool_action" && data.recoveryTarget?.kind !== "tool_step"))) {
     throw conflict("Tool recovery decisions require an exact tool-step recovery target", {
       reason: "owner_recovery_tool_target_required",
     });
   }
-  // The issuing heartbeat belongs to this owner-action issue, NOT the recovery target.
+  // The issuing heartbeat resolves inside this owner-action issue's mission, NOT the recovery target.
   // Check before assertCheckoutOwner: it can adopt or repair a stale checkout lock.
   await assertOwnerRecoveryTarget(db, issue.companyId, issue.missionId, data.recoveryTarget);
   const [heartbeat] = await db.select().from(heartbeatRuns)
     .where(eq(heartbeatRuns.id, actor.runId)).limit(1).for("share");
+  const [heartbeatIssue] = heartbeat?.issueId && heartbeat.issueId !== issue.id
+    ? await db.select({ companyId: issues.companyId, missionId: issues.missionId, originKind: issues.originKind }).from(issues)
+      .where(eq(issues.id, heartbeat.issueId)).limit(1).for("share")
+    : [];
   const [currentIssue] = await db.select().from(issues)
     .where(eq(issues.id, issue.id)).limit(1).for("update");
-  if (!ownerRecoveryIdentityMatches({ heartbeat, issue, currentIssue, agentId: actor.agentId })) {
+  const [capClaim] = issue.missionId ? await db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
+    .where(and(eq(workflowTransitionEvents.companyId, issue.companyId), eq(workflowTransitionEvents.missionId, issue.missionId),
+      eq(workflowTransitionEvents.issueId, issue.id), eq(workflowTransitionEvents.eventType, "qa_cap_oversight_claim"),
+      eq(workflowTransitionEvents.layer, "workflow_validation"))).limit(1) : [];
+  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId }) || capClaim) {
     // A live owner may check out a cap action from its supervision run. Require
     // the exact existing checkout, plus the runtime claim; never adopt a lock here.
     const sameAnchor = ownerRecoveryIdentityMatches({
@@ -137,6 +145,14 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
       });
     }
   }
+  // Cross-issue source/supervision wakes may use only the checkout they already hold.
+  // assertCheckoutOwner below may repair a stale same-issue lock, but it must never adopt
+  // a different owner-action issue merely because mission and agent identity match.
+  if (heartbeat?.issueId !== issue.id && currentIssue?.checkoutRunId !== actor.runId) {
+    throw conflict("Owner-recovery submission requires the same company, agent and owner-action heartbeat", {
+      reason: "owner_recovery_submission_identity_mismatch",
+    });
+  }
   if (isOversight && !ownerRecoveryOversightRunIsActive(heartbeat)) {
     throw conflict("Oversight submissions require the current running heartbeat");
   }
@@ -145,6 +161,9 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
     throw conflict("Tool recovery card is no longer an active mission-owner anchor");
   }
   await issueService(db).assertCheckoutOwner(issue.id, actor.agentId, actor.runId);
+  if (data.decision === "cancel_human_card" && data.recoveryTarget?.kind === "human_card") {
+    await cancelOwnerHumanCard(db, issue.companyId, issue.missionId, data.recoveryTarget, data.reason);
+  }
   return {
     issue,
     ownerAgentId: mission.ownerAgentId,

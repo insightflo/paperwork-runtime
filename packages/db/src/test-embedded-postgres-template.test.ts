@@ -18,11 +18,11 @@ async function expectMigrated(connectionString: string): Promise<void> {
 
 describe("embedded PostgreSQL test template", () => {
   it("reuses one stopped migrated template for two sequential starts", async () => {
-    const first = await startEmbeddedPostgresTestDatabase("paperclip-template-first-");
+    const first = await startEmbeddedPostgresTestDatabase("paperclip-template-first-", { isolatedInstance: true });
     let second: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | undefined;
     try {
       const readyStart = performance.now();
-      second = await startEmbeddedPostgresTestDatabase("paperclip-template-second-");
+      second = await startEmbeddedPostgresTestDatabase("paperclip-template-second-", { isolatedInstance: true });
       const secondReadyMs = performance.now() - readyStart;
 
       expect(first.templateDir).toBeTruthy();

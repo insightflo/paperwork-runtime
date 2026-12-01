@@ -13,6 +13,7 @@ import {
   sweepTimedOutExceptionHuddles,
   type ExceptionHuddleTimeoutChairWakeup,
 } from "./exception-huddle-timeout.js";
+import { assertExecutableWakeMissionAdmission } from "../heartbeat-workflow-wake.js";
 
 interface HuddleMessageRecord {
   companyId: string;
@@ -146,7 +147,10 @@ export async function runExceptionHuddleTimeoutSweep(
   async function enqueueChairWakeup(wakeup: ExceptionHuddleTimeoutChairWakeup): Promise<void> {
     const record = transitionedRecords.shift();
     if (!record) throw new Error("exception huddle timeout wakeup without a transitioned huddle");
-    await db.insert(agentWakeupRequests).values({
+    await db.transaction(async (tx) => {
+      await assertExecutableWakeMissionAdmission(tx as unknown as Db, { companyId: record.companyId,
+        missionId: record.huddle.missionId, issueId: record.huddle.sourceIssueId, workflowRunId: record.huddle.workflowRunId });
+      await tx.insert(agentWakeupRequests).values({
       companyId: record.companyId,
       agentId: wakeup.agentId,
       source: "on_demand",
@@ -167,8 +171,9 @@ export async function runExceptionHuddleTimeoutSweep(
         sourceStepId: record.huddle.sourceStepId,
         sourceIssueId: record.huddle.sourceIssueId,
         timeoutAt: record.huddle.timeoutAt,
-      },
-    }).onConflictDoNothing();
+        },
+      }).onConflictDoNothing();
+    });
   }
 
   return sweepTimedOutExceptionHuddles({

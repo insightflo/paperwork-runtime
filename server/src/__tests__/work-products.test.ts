@@ -407,14 +407,14 @@ describeEmbedded("work product registration representative rules (createForIssue
     await db.insert(companies).values({ id: companyId, name: "Delegated", issuePrefix: companyId.slice(0, 8) });
     await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Owner", status: "active" });
     await db.insert(missions).values({ id: missionId, companyId, ownerAgentId, title: "Delegated rescue", status: "active" });
-    await db.insert(issues).values([
-      { id: sourceIssueId, companyId, missionId, title: "Report", originKind: "workflow_execution", status: "done" },
-      { id: unblockIssueId, companyId, missionId, title: "Unblock", originKind: "mission_main_executor_unblock",
-        originId: sourceIssueId, assigneeAgentId: ownerAgentId, status: "in_progress" },
-    ]);
-    await db.insert(heartbeatRuns).values({ id: delegatedHeartbeatId, companyId, agentId: ownerAgentId,
-      issueId: unblockIssueId, status: "succeeded" });
+    await db.insert(issues).values([{ id: sourceIssueId, companyId, missionId, title: "Report", originKind: "workflow_execution", status: "done" },
+      { id: unblockIssueId, companyId, missionId, title: "Unblock", originKind: "mission_main_executor_unblock", originId: sourceIssueId, assigneeAgentId: ownerAgentId, status: "in_progress" }]);
+    await db.insert(heartbeatRuns).values({ id: delegatedHeartbeatId, companyId, agentId: ownerAgentId, issueId: unblockIssueId, status: "succeeded" });
     await db.update(issues).set({ checkoutRunId: delegatedHeartbeatId }).where(eq(issues.id, unblockIssueId));
+    const delegatedWorkflowId = randomUUID(), delegatedRunId = randomUUID(), delegatedStepRunId = randomUUID();
+    await db.insert(workflowDefinitions).values({ id: delegatedWorkflowId, companyId, name: "Delegated source" });
+    await db.insert(workflowRuns).values({ id: delegatedRunId, companyId, workflowId: delegatedWorkflowId, missionId, status: "failed", triggeredBy: "test" });
+    await db.insert(workflowStepRuns).values({ id: delegatedStepRunId, workflowRunId: delegatedRunId, stepId: "write", issueId: sourceIssueId, status: "failed" });
     // 원본 미러 대상 이슈는 이미 비어 있지 않다 → ②도 거짓. 위임 생산자는 run/step 신원이 없어 ① 대상도 아니다.
     await seedProduct(companyId, sourceIssueId, { type: "artifact", title: "existing.png", isPrimary: true });
     const product = await workProductService(db).createForIssue(sourceIssueId, companyId, {

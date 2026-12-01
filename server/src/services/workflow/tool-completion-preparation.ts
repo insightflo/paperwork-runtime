@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, type SQL } from "drizzle-orm";
-import { workflowQaRebindClaims, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowQaRebindClaims, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { PersistedWorkflowStep } from "./execution-steps.js";
 import type { WorkflowToolResultInput, WorkflowToolResultAcceptanceHooks } from "./workflow-tool-result-acceptance.js";
@@ -15,6 +15,7 @@ import { stripRetryTrackingOnSuccess } from "./retry-launch-dispatch.js";
 import { isQaRebindConsumer, persistQaRebindCandidate } from "./qa-rebind-candidate.js";
 import { readQaRebindContext } from "./qa-rebind-evidence.js";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
+import { readCollectTargetNotFound } from "./collect-target-fallback.js";
 
 type CompletionRow = { run: typeof workflowRuns.$inferSelect; stepRun: typeof workflowStepRuns.$inferSelect };
 export type ToolCompletionPreparationHooks = Pick<WorkflowToolResultAcceptanceHooks,
@@ -94,6 +95,28 @@ export async function writePreparedToolCompletion(
     requestId: workflowStepRuns.lastDispatchRequestId, generation: workflowStepRuns.executionGeneration,
     acceptedAt: workflowStepRuns.lastDispatchAcceptedAt,
   });
+  const collectNotFound = updated && nextStatus === "failed" ? readCollectTargetNotFound(input.data) : null;
+  if (updated && collectNotFound && row.run.missionId) {
+    await writer.insert(workflowTransitionEvents).values({
+      companyId: row.run.companyId,
+      missionId: row.run.missionId,
+      workflowRunId: row.run.id,
+      workflowStepRunId: updated.id,
+      eventType: "collect_target_not_found",
+      layer: "workflow_tool_completion",
+      fromStatus: row.stepRun.status,
+      toStatus: collectNotFound.userCorrectable ? "failed" : "cancelled",
+      decision: collectNotFound.userCorrectable ? "user_correctable" : "self_cancel",
+      reason: `collect target 404 after deterministic fallbacks; inputField=${collectNotFound.inputField}`,
+      reasonCode: "collect_target_not_found",
+      idempotencyKey: `collect-target-not-found:${updated.id}`,
+      payload: { ...collectNotFound },
+    }).onConflictDoNothing();
+    if (!collectNotFound.userCorrectable) {
+      await writer.update(missions).set({ status: "cancelled", completedAt: now, updatedAt: now })
+        .where(and(eq(missions.id, row.run.missionId), eq(missions.companyId, row.run.companyId)));
+    }
+  }
   if (updated && nextStatus === "failed" && isQaRebindConsumer(row.stepRun.issueId, step, existingMetadata)) {
     const scope = { companyId: row.run.companyId, workflowRunId: row.run.id, consumerStepRunId: updated.id };
     await persistQaRebindCandidate(writer, scope);

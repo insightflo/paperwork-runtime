@@ -1,6 +1,7 @@
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, operatorDecisions } from "@paperclipai/db";
+import { activityLog, agents, issueComments, missions, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { operatorDecisionOutcomeInputSchema } from "@paperclipai/shared/validators/operator-decision";
 import { conflict, forbidden, notFound } from "../errors.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
@@ -12,6 +13,7 @@ import {
 } from "./operator-decision-create.js";
 import { operatorDecisionResolutionWriteService } from "./operator-decision-resolution-write.js";
 import { reconcileStaleMissionHumanCards } from "./operator-decision-stale-card-reconciler.js";
+import { collectRootCauseResolution } from "./operator-decision-root-cause-resolution.js";
 import {
   collectTargetSnapshotMismatch,
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
@@ -27,9 +29,23 @@ const STALE_SWEEP_ACTOR_ID = "system:operator-decision-stale-sweep";
 // [stale-card sweep 4a] 한 번의 pollOnce 스윕이 검사하는 후보 상한 — 대량 테이블 스캔·장기 점유 방지.
 const STALE_SWEEP_BATCH_LIMIT = 50;
 
+
 function conflictFor(id: string, status: string, message = "Operator decision conflict") {
   return conflict(message, { operatorDecisionId: id, status });
 }
+
+
+export const appendOperatorDecisionEvidenceSchema = z.object({
+  missionId: z.string().uuid().transform((value) => value.toLowerCase()),
+  evidence: z.object({
+    kind: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/),
+    summary: z.string().trim().min(1).max(1_000),
+    refIds: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
+  }).strict(),
+}).strict();
+
+type EvidenceAppendInput = z.infer<typeof appendOperatorDecisionEvidenceSchema>["evidence"];
+const evidenceFingerprint = (evidence: EvidenceAppendInput) => JSON.stringify([evidence.kind, evidence.summary, evidence.refIds]);
 
 export function operatorDecisionWriteService(db: Db) {
   const read = operatorDecisionReadService(db);
@@ -112,6 +128,66 @@ export function operatorDecisionWriteService(db: Db) {
     return { applied: true, decision: await read.getRequired(id) };
   }
 
+  // [R8] 카드 요청자(미션 오너)만 대기 중인 사람 카드에 구조화 근거를 누적한다. 본문은
+  //   server-owned sourceContext 에만 저장해 immutable 카드 입력/requestHash 바인딩을 깨지 않는다.
+  async function appendCardEvidence(id: string, actor: OperatorDecisionActor, rawInput: unknown, now = new Date()) {
+    const input = appendOperatorDecisionEvidenceSchema.parse(rawInput);
+    if (actor.type !== "agent") throw forbidden("Only the card requester agent may append evidence");
+    const before = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, id)).then((rows) => rows[0] ?? null);
+    if (!before) throw notFound("Operator decision not found");
+    if (before.sourceType !== MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE) {
+      throw conflict("Evidence append requires a mission owner human input card", { code: "operator_decision_evidence_unsupported", operatorDecisionId: id });
+    }
+    if (before.requestedByAgentId !== actor.id) throw forbidden("Only the card requester agent may append evidence");
+    if ((before.sourceContext.missionId ?? "").toLowerCase() !== input.missionId) {
+      throw conflict("Operator decision belongs to another mission", { code: "operator_decision_mission_mismatch", operatorDecisionId: id, missionId: before.sourceContext.missionId ?? null });
+    }
+    if (before.status !== "pending") throw conflictFor(id, before.status, "Operator decision evidence append requires a pending card");
+    const outcome = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(operatorDecisions).where(eq(operatorDecisions.id, id)).for("update");
+      if (!locked) throw notFound("Operator decision not found");
+      if (locked.status !== "pending") throw conflictFor(id, locked.status, "Operator decision evidence append requires a pending card");
+      const priorMeta = locked.sourceContext.missionOwnerHumanInput ?? { repeatCount: 0 };
+      const priorAppends = Array.isArray(priorMeta.evidenceAppends) ? priorMeta.evidenceAppends : [];
+      const fingerprint = evidenceFingerprint(input.evidence);
+      const duplicate = priorAppends.some((entry) => evidenceFingerprint(entry) === fingerprint);
+      const evidenceCount = typeof priorMeta.evidenceCount === "number" && Number.isFinite(priorMeta.evidenceCount)
+        ? priorMeta.evidenceCount
+        : priorAppends.length;
+      if (duplicate) return { applied: false, evidenceCount };
+      if (priorAppends.length >= 50) throw conflict("Operator decision evidence append limit reached", { code: "operator_decision_evidence_limit", operatorDecisionId: id });
+      const nextCount = evidenceCount + 1;
+      const append = { ...input.evidence, appendedAt: now.toISOString(), appendedByAgentId: actor.id };
+      const [updated] = await tx.update(operatorDecisions).set({
+        updatedAt: now,
+        sourceContext: {
+          ...locked.sourceContext,
+          missionOwnerHumanInput: { ...priorMeta, evidenceCount: nextCount, evidenceAppends: [...priorAppends, append] },
+        },
+      }).where(and(eq(operatorDecisions.id, id), eq(operatorDecisions.status, "pending"))).returning({ id: operatorDecisions.id });
+      if (!updated) throw conflictFor(id, "terminal");
+      await tx.insert(activityLog).values({
+        companyId: locked.companyId,
+        actorType: "agent",
+        actorId: actor.id,
+        agentId: actor.id,
+        action: "operator_decision.evidence_appended",
+        entityType: "operator_decision",
+        entityId: id,
+        details: {
+          schemaVersion: 1,
+          operatorDecisionId: id,
+          missionId: input.missionId,
+          evidence: input.evidence,
+          evidenceCount: nextCount,
+          appendedAt: now.toISOString(),
+        },
+      });
+      return { applied: true, evidenceCount: nextCount };
+    });
+    return { ...outcome, decision: await read.getRequired(id) };
+  }
+
   // [stale-card sweep 4a] 선택 전 상태 변경 → 카드 자동 취소(2026-10-15 정책). 스냅샷 있는 pending 카드 중
   //   현재 상태와 불일치하는 카드를 시스템 주체로 cancelled 처리한다. 불일치 판정은 2단계
   //   assertTargetSnapshotCurrent(409 target_changed)와 같은 비교(collectTargetSnapshotMismatch)를
@@ -134,7 +210,6 @@ export function operatorDecisionWriteService(db: Db) {
       sourceContext: operatorDecisions.sourceContext,
     }).from(operatorDecisions).where(and(
       eq(operatorDecisions.status, "pending"),
-      ne(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
       isNull(operatorDecisions.qualityActionId),
       sql`coalesce(${operatorDecisions.sourceContext}, '{}'::jsonb) ? 'targetSnapshot'`,
     )).limit(STALE_SWEEP_BATCH_LIMIT);
@@ -145,9 +220,29 @@ export function operatorDecisionWriteService(db: Db) {
       const snapshot = readTargetSnapshot(candidate.sourceContext);
       // 재검증 식별자(issueId/workflowRunId/stepRunId) 없는 스냅샷은 판정 불가 — 쓰지 않고 건너뛴다.
       if (!snapshot || (snapshot.issueId == null && snapshot.workflowRunId == null && snapshot.stepRunId == null)) continue;
+      const moi = candidate.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE;
+      // moi 의 일반 수명 회수는 stale-card-reconciler 가 SQL 프리필터로 단독 집계한다.
+      // legacy 재검증은 R1 근본원인 해소를 증명할 수 있는 run/step 식별자가 있는 카드만 본다.
+      if (moi && snapshot.workflowRunId == null && snapshot.stepRunId == null) continue;
       checked += 1;
-      const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot, "exact");
-      if (mismatch.length === 0) continue; // 여전히 일치 — 아무 것도 쓰지 않는다.
+      // [moi 2026-11-08] mission_alive: 식별자 소멸만 취소 트리거 — 대상 상태 변화(앵커 종결 포함)는 취소하지 않는다.
+      const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot,
+        moi ? "mission_alive" : "exact");
+      if (moi) {
+        // [moi] 미션 종료 판정 — missionId 는 moi 카드 생성 시 항상 채워진다(빠면 판정 불가로 통과).
+        const sourceContext = candidate.sourceContext as unknown as Record<string, unknown> | null;
+        const missionId = typeof sourceContext?.missionId === "string" ? sourceContext.missionId : null;
+        if (missionId) {
+          const mission = await db.select({ companyId: missions.companyId, status: missions.status }).from(missions)
+            .where(eq(missions.id, missionId)).then((rows) => rows[0] ?? null);
+          if (mission?.companyId === candidate.companyId
+            && (mission.status === "cancelled" || mission.status === "completed")) mismatch.push("missionStatus");
+        }
+      }
+      const resolutionEvidence = mismatch.length === 0 && moi
+        ? await collectRootCauseResolution(db, candidate.companyId, snapshot)
+        : null;
+      if (mismatch.length === 0 && !resolutionEvidence) continue; // 여전히 일치·미해결 — 아무 것도 쓰지 않는다.
       const cancelledNow = await db.transaction(async (tx) => {
         const updated = await tx.update(operatorDecisions).set({
           status: "cancelled", cancelledAt: now, updatedAt: now,
@@ -168,10 +263,19 @@ export function operatorDecisionWriteService(db: Db) {
             cancelledByActorType: "user",
             cancelledByActorId: STALE_SWEEP_ACTOR_ID,
             cancelledAt: now.toISOString(),
-            reason: "target_changed",
+            reason: resolutionEvidence ? "root_cause_resolved" : "target_changed",
             mismatch,
+            ...(resolutionEvidence ? { resolutionEvidence } : {}),
           },
         });
+        if (resolutionEvidence) {
+          const [card] = await tx.select({ issueId: operatorDecisions.issueId, requestKey: operatorDecisions.requestKey })
+            .from(operatorDecisions).where(eq(operatorDecisions.id, candidate.id)).limit(1);
+          if (card?.issueId) await tx.insert(issueComments).values({
+            companyId: candidate.companyId, issueId: card.issueId, authorAgentId: null,
+            body: `사람 결정 카드의 근본 원인이 현재 구조 상태에서 해소되어 카드를 자동 회수했습니다. 카드: ${candidate.id}, 사유: root_cause_resolved, 근거: ${resolutionEvidence}`,
+          });
+        }
         return true;
       });
       if (cancelledNow) cancelled += 1;
@@ -179,5 +283,5 @@ export function operatorDecisionWriteService(db: Db) {
     return { checked, cancelled };
   }
 
-  return { create, resolve, cancel, reportOutcome, retryContinuation: retry.retryContinuation, sweepStalePendingCards };
+  return { create, resolve, cancel, reportOutcome, appendCardEvidence, retryContinuation: retry.retryContinuation, sweepStalePendingCards };
 }

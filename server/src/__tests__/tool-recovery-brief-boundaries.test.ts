@@ -24,7 +24,7 @@ describeQualityDb("brief boundaries and accepted decision matrix", () => {
     const [stepRun] = await f.db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, s.stepRunId));
     return { mission, oversightIssue, run, stepRun, step: step as never, workflowName: "test" };
   }
-  it("all nine accepted options distinguish recorded intent from direct effects and operator authority", async () => {
+  it("all accepted options distinguish recorded intent from direct effects and operator authority", async () => {
     const i = await input({ id: "collect-us-stockflow", type: "agent", toolNames: ["caller-hint-only"] });
     await f.db.insert(toolDefinitions).values({ companyId: i.mission.companyId, name: "caller-hint-only", adapterType: "builtin",
       adapterConfig: { env: { PRIVATE_HINT_TOKEN: "HINT_SECRET" } } });
@@ -34,10 +34,11 @@ describeQualityDb("brief boundaries and accepted decision matrix", () => {
       ["reassign_source_issue", "no_tool_action", false, false], ["replan_mission", "no_tool_action", false, false],
       ["restart_from_start", "no_tool_action", false, true], ["escalate", "no_tool_action", true, false],
       ["report_impossible", "no_tool_action", false, false], ["recover_artifact", "artifact", false, false],
-      ["no_action_waiting", "no_tool_action", false, false],
+      ["no_action_waiting", "no_tool_action", false, false], ["cancel_human_card", "no_tool_action", false, false],
     ]);
     for (const row of facts.decisions) expect(missionOwnerDecisionSubmitSchema.safeParse({ decision: row.decision,
-      ...(row.decision === "reassign_source_issue" ? { targetAgentId: i.mission.ownerAgentId } : {}) }).success).toBe(true);
+      ...(row.decision === "reassign_source_issue" ? { targetAgentId: i.mission.ownerAgentId } : {}),
+      ...(row.decision === "cancel_human_card" ? { recoveryTarget: { kind: "human_card", operatorDecisionId: crypto.randomUUID() } } : {}) }).success).toBe(true);
     expect(facts.execution).toMatchObject({ decision: "legacy_source_observation_only", sourceState: "held",
       status: "blocked_evidence_unavailable", ownership: true, canonicalToolShape: true });
     expect(facts.registry).toContainEqual(expect.objectContaining({ name: "caller-hint-only",

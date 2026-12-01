@@ -3,6 +3,7 @@ import { heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions
 import type { MissionRow, MissionServiceDeps } from "../missions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 import {
   decideToolStepRetryEligibility,
   getWorkflowStepToolNames,
@@ -19,6 +20,7 @@ import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { renewOwnerHumanRequestWithCard } from "./owner-human-request-renew.js";
 import { logger } from "../../middleware/logger.js";
 import { loadToolRecoveryBriefFacts } from "./tool-recovery-brief-facts.js";
+import { repairOwnerHumanRecoveryTargetLifetimes } from "./owner-human-request-repair.js";
 
 /** Hard runaway cap on recovery issues minted for a single (run.id, stepRun.id). */
 export const MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN = 3;
@@ -50,6 +52,9 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
 }, createIssue: (tx: Db, companyId: string, data: IssueCreateInput) => Promise<IssueRow>) {
   const fail = (): never => { throw conflict("Tool recovery card authority mismatch"); };
   const result = await db.transaction(async (tx) => {
+    // Shared closeout fence first: closeout order is fence -> mission row, and this
+    // transaction may renew operator-visible human cards deeper in the same tx.
+    await lockMissionTerminalFence(tx, input.mission.companyId, input.mission.id);
     const [mission] = await tx.select().from(missions).where(and(eq(missions.id, input.mission.id),
       eq(missions.companyId, input.mission.companyId))).for("update");
     if (!mission || !mission.ownerAgentId || mission.ownerAgentId !== input.mission.ownerAgentId
@@ -71,6 +76,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
     if (links.some((link) => !link.issueId)) return fail();
     const scope = { companyId: mission.companyId, missionId: mission.id,
       target: { kind: "tool_step" as const, workflowRunId: run.id, stepRunId: input.stepRun.id } };
+    await repairOwnerHumanRecoveryTargetLifetimes(tx, { companyId: mission.companyId, missionId: mission.id });
     const pointers = await tx.select().from(workflowTransitionEvents).where(and(
       eq(workflowTransitionEvents.companyId, mission.companyId),
       or(eq(workflowTransitionEvents.idempotencyKey, ownerHumanCurrentKey(scope)), and(

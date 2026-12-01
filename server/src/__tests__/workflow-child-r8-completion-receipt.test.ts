@@ -96,7 +96,7 @@ const invalidState = (reason: string) => ({
 async function observedLockWait(): Promise<boolean> {
   for (let n = 0; n < 200; n++) {
     const rows = await db.execute(sql`select 1 from pg_stat_activity
-      where wait_event_type = 'Lock' and query ilike '%for update%' and query ilike '%workflow_runs%'`);
+      where datname = current_database() and wait_event_type = 'Lock' and query ilike '%for update%' and query ilike '%workflow_runs%'`);
     if (rows.length > 0) return true;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

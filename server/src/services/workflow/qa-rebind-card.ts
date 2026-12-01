@@ -7,6 +7,8 @@ import { QA_REBIND_CARD_SOURCE_TYPE, qaRebindApprovalTargetHash, qaRebindCardReq
 import { readQaRebindContext } from "./qa-rebind-evidence.js";
 import { persistQaRebindCandidate } from "./qa-rebind-candidate.js";
 import { retryIssueLessToolWorkflowStep } from "./dag-engine.js";
+import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
+import { assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection } from "../missions/operator-decision-mission-scope.js";
 import { logger } from "../../middleware/logger.js";
 import { workflowQaRebindExpectedDigestsSchema } from "@paperclipai/shared/validators/workflow-qa-rebind";
 
@@ -35,6 +37,11 @@ export async function ensureQaRebindCard(db: Db, companyId: string, candidateId:
     const language = await loadCompanySystemLanguage(tx as unknown as Db, companyId);
     const [observed] = await tx.select().from(workflowQaRebindClaims).where(candidateWhere(companyId, candidateId));
     if (!observed || observed.status !== "card_required") return null;
+    // Serialize against mission closeout before any row lock, in closeout lock order.
+    const [fenceScope] = await tx.select({ missionId: workflowRuns.missionId }).from(workflowRuns).where(and(
+      eq(workflowRuns.companyId, companyId), eq(workflowRuns.id, observed.workflowRunId)));
+    const fenceMissionId = fenceScope?.missionId ?? null;
+    if (fenceMissionId) await lockMissionTerminalFence(tx, companyId, fenceMissionId);
     const scope = await lockCardScope(tx as unknown as Db, observed);
     if (!scope || scope.run.status !== "failed") return null;
     const c = await readQaRebindContext(tx, { companyId, workflowRunId: observed.workflowRunId, consumerStepRunId: observed.consumerStepRunId });
@@ -56,6 +63,8 @@ export async function ensureQaRebindCard(db: Db, companyId: string, candidateId:
       eq(operatorDecisions.companyId, companyId), eq(operatorDecisions.requestKey, requestKey))))[0];
     const replay = await load();
     if (replay) return readQaRebindCard(replay, candidate) ? { decision: replay, replayed: true } : null;
+    // Terminal revalidation under the fence: replay returns above even on terminal missions.
+    if (fenceMissionId) await assertOperatorDecisionMissionsOpen(tx, companyId, [fenceMissionId]);
     const { input, requestHash } = validateAndHashOperatorDecisionCreate(buildQaRebindCard(candidate, c.run.missionId,
       hash, scope.steps.some(s => s.metadata.failureCascadeSkipped === true), language));
     // The unique key chooses the first stored language; never submit new text to shared replay hashing.
@@ -70,6 +79,7 @@ export async function ensureQaRebindCard(db: Db, companyId: string, candidateId:
       details: { schemaVersion: "workflow.qa-rebind-card.v1", candidateId, approvalTargetHash: hash, requestKey: input.requestKey } });
     return { decision: created, replayed: false };
   }).catch(err => {
+    if (isMissionTerminalOperatorDecisionRejection(err)) throw err;
     logger.warn({ err, companyId, candidateId }, "QA rebind card observation deferred");
     return null;
   });
@@ -133,6 +143,8 @@ export async function sweepQaRebindCards(db: Db, companyId: string) {
             executionGeneration: candidate.executionGeneration, operatorDecisionId: card.id } });
       }
       await ensureQaRebindCard(db, companyId, candidate.id);
-    } catch (err) { logger.warn({ err, companyId, candidateId: candidate.id }, "QA rebind card sweep deferred"); }
+    } catch (err) {
+      if (!isMissionTerminalOperatorDecisionRejection(err)) logger.warn({ err, companyId, candidateId: candidate.id }, "QA rebind card sweep deferred");
+    }
   }
 }

@@ -6,7 +6,7 @@
  */
 
 import type { Db } from "@paperclipai/db";
-import { schedules } from "@paperclipai/db";
+import { missions, schedules } from "@paperclipai/db";
 import { eq, and, desc, sql, isNull } from "drizzle-orm";
 import { computeNextRun } from "./cron-wakeup.js";
 import type {
@@ -14,6 +14,45 @@ import type {
   CreateScheduleInput,
   UpdateScheduleInput,
 } from "./types.js";
+import { conflict, unprocessable } from "../../errors.js";
+import { canonicalUuidText } from "../missions/mission-identity.js";
+import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "../missions/terminal-cleanup-fence.js";
+
+async function revalidateScheduleMissionAdmission(
+  tx: MissionTerminalCleanupDb,
+  companyId: string,
+  missionId: string | null,
+  enabled: boolean,
+) {
+  if (!missionId) return;
+  const canonicalMissionId = canonicalUuidText(missionId);
+  if (!canonicalMissionId) {
+    throw unprocessable("Schedule mission id is not a canonicalizable UUID", { code: "schedule_mission_invalid" });
+  }
+  await lockMissionTerminalFence(tx, companyId, canonicalMissionId);
+  const mission = await tx.select({ status: missions.status }).from(missions)
+    .where(and(eq(missions.companyId, companyId), eq(missions.id, canonicalMissionId)))
+    .limit(1).then((rows) => rows[0] ?? null);
+  if (!mission) {
+    throw unprocessable("Schedule mission was not found in this company", { code: "schedule_mission_not_found" });
+  }
+  if (!enabled) return;
+  if (mission?.status === "completed" || mission?.status === "cancelled") {
+    throw unprocessable("Cannot enable or mutate an enabled schedule for a terminal mission", {
+      code: "schedule_mission_terminal",
+    });
+  }
+}
+
+
+function canonicalizeScheduleMissionInput(missionId: string | null | undefined): string | null {
+  if (missionId == null) return null;
+  const canonicalMissionId = canonicalUuidText(missionId);
+  if (!canonicalMissionId) {
+    throw unprocessable("Schedule mission id is not a canonicalizable UUID", { code: "schedule_mission_invalid" });
+  }
+  return canonicalMissionId;
+}
 
 /**
  * Schedule store service.
@@ -33,25 +72,24 @@ export const scheduleStore = {
       now,
     );
 
-    await db.insert(schedules).values({
-      id,
-      companyId: input.companyId,
-      agentId: input.agentId,
-      cronExpression: input.cronExpression,
-      timezone: input.timezone ?? "UTC",
-      missionId: input.missionId ?? null,
-      enabled: input.enabled ?? true,
-      lastRunAt: null,
-      nextRunAt,
-      createdAt: now,
-      updatedAt: now,
+    const result = await db.transaction(async (tx) => {
+      const canonicalMissionId = canonicalizeScheduleMissionInput(input.missionId);
+      await revalidateScheduleMissionAdmission(tx, input.companyId, canonicalMissionId, input.enabled ?? true);
+      await tx.insert(schedules).values({
+        id,
+        companyId: input.companyId,
+        agentId: input.agentId,
+        cronExpression: input.cronExpression,
+        timezone: input.timezone ?? "UTC",
+        missionId: canonicalMissionId,
+        enabled: input.enabled ?? true,
+        lastRunAt: null,
+        nextRunAt,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return tx.select().from(schedules).where(eq(schedules.id, id)).limit(1);
     });
-
-    const result = await db
-      .select()
-      .from(schedules)
-      .where(eq(schedules.id, id))
-      .limit(1);
 
     if (!result[0]) {
       throw new Error("Failed to create schedule");
@@ -109,28 +147,43 @@ export const scheduleStore = {
     id: string,
     updates: UpdateScheduleInput,
   ): Promise<Schedule | null> {
-    const existing = await this.getScheduleById(db, id);
-    if (!existing) return null;
+    return db.transaction(async (tx) => {
+      const existingRows = await tx.select().from(schedules).where(eq(schedules.id, id)).limit(1);
+      if (!existingRows[0]) return null;
+      const existing = toSchedule(existingRows[0]);
 
-    const updateData: Partial<Schedule> = {
-      ...updates,
-      updatedAt: new Date(),
-    };
+      const updateData: Partial<Schedule> = {
+        ...updates,
+        updatedAt: new Date(),
+      };
 
-    // If cron expression or timezone changed, recompute next run
-    if (updates.cronExpression || updates.timezone) {
-      const cronExpression = updates.cronExpression ?? existing.cronExpression;
-      const timezone = updates.timezone ?? existing.timezone;
-      const nextRunAt = computeNextRun(cronExpression, timezone, new Date());
-      updateData.nextRunAt = nextRunAt as Date | null;
-    }
+      // If cron expression or timezone changed, recompute next run
+      if (updates.cronExpression || updates.timezone) {
+        const cronExpression = updates.cronExpression ?? existing.cronExpression;
+        const timezone = updates.timezone ?? existing.timezone;
+        updateData.nextRunAt = computeNextRun(cronExpression, timezone, new Date()) as Date | null;
+      }
 
-    await db
-      .update(schedules)
-      .set(updateData)
-      .where(eq(schedules.id, id));
+      const updateMissionId = updates.missionId === undefined
+        ? undefined
+        : canonicalizeScheduleMissionInput(updates.missionId);
+      if (updates.missionId !== undefined) updateData.missionId = updateMissionId;
+      const resultingMissionId = updates.missionId === undefined ? existing.missionId : updateMissionId ?? null;
+      const resultingEnabled = updates.enabled ?? existing.enabled;
+      await revalidateScheduleMissionAdmission(tx, existing.companyId, resultingMissionId, resultingEnabled);
 
-    return this.getScheduleById(db, id);
+      const observedMissionId = existing.missionId == null ? null : canonicalUuidText(existing.missionId);
+      const versioned = await tx.update(schedules).set(updateData).where(and(
+        eq(schedules.id, id),
+        observedMissionId ? eq(schedules.missionId, observedMissionId) : isNull(schedules.missionId),
+        eq(schedules.enabled, existing.enabled),
+      )).returning({ id: schedules.id });
+      if (versioned.length === 0) {
+        throw conflict("Schedule changed concurrently; retry the update", { code: "schedule_update_conflict" });
+      }
+      const updated = await tx.select().from(schedules).where(eq(schedules.id, id)).limit(1);
+      return updated[0] ? toSchedule(updated[0]) : null;
+    });
   },
 
   /**

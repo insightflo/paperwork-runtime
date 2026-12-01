@@ -1,16 +1,12 @@
 // C03/C12: the existing company-period attempt cap is one shared budget across groups.
 // Real independent PostgreSQL backends must be observed waiting before either contender is released.
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import EmbeddedPostgres from "embedded-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import {
-  applyPendingMigrations, createDb, qualityActionGroups, qualityActions, qualityPolicyUsage,
-  qualityPolicyVersions, workflowRuns, workflowStepRuns, type Db,
+  createDb, qualityActionGroups, qualityActions, qualityPolicyUsage,
+  qualityPolicyVersions, startEmbeddedPostgresTestDatabase, workflowRuns, workflowStepRuns, type Db,
+  type EmbeddedPostgresTestDatabase,
 } from "@paperclipai/db";
 import { seedQualityFixture } from "./helpers/quality-fixture.js";
 import { hashContract } from "../services/quality/contract.js";
@@ -33,45 +29,21 @@ async function until(predicate: () => Promise<boolean>) {
 }
 
 describe("quality reservation serialization", () => {
-  let instance: EmbeddedPostgres | undefined;
-  let directory = "";
+  let database: EmbeddedPostgresTestDatabase | undefined;
   const clients: Db[] = [];
   let db: Db, first: Db, second: Db, watcher: Db;
   beforeAll(async () => {
-    const port = await new Promise<number>((resolve, reject) => {
-      const listener = net.createServer();
-      listener.once("error", reject);
-      listener.listen(0, "127.0.0.1", () => {
-        const address = listener.address();
-        listener.close(error => {
-          if (error) reject(error);
-          else if (!address || typeof address === "string") reject(new Error("quality_race_no_port"));
-          else resolve(address.port);
-        });
-      });
-    });
-    if ([54329, 55432].includes(port)) throw new Error("quality_race_forbidden_port");
-    directory = await mkdtemp(path.join(os.tmpdir(), "quality-reservation-race-"));
-    instance = new EmbeddedPostgres({
-      databaseDir: directory, port, user: "paperclip", password: "paperclip", persistent: true,
-      initdbFlags: ["--encoding=UTF8", "--locale=C", "--lc-messages=C"],
-      onLog: () => {}, onError: () => {},
-    });
-    await instance.initialise();
-    await instance.start();
-    const url = "postgres://paperclip:paperclip@127.0.0.1:" + port + "/postgres";
-    await applyPendingMigrations(url);
+    const started = await startEmbeddedPostgresTestDatabase("quality-reservation-race-");
+    database = started;
+    const url = started.connectionString;
+    if ([54329, 55432].includes(Number(new URL(url).port))) throw new Error("quality_race_forbidden_port");
     for (let index = 0; index < 4; index++) clients.push(createDb(url));
     [db, first, second, watcher] = clients as [Db, Db, Db, Db];
   }, 180_000);
   afterAll(async () => {
     const results = await Promise.allSettled(clients.map(client => client.$client.end({ timeout: 5 })));
     const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
-    let stopped = !instance;
-    try { await instance?.stop(); stopped = true; } catch (error) { errors.push(error); }
-    if (stopped && directory) {
-      try { await rm(directory, { recursive: true, force: true }); } catch (error) { errors.push(error); }
-    }
+    try { await database?.cleanup(); } catch (error) { errors.push(error); }
     if (errors.length) throw new AggregateError(errors, "quality race cleanup failed");
   });
 

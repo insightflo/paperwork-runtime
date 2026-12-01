@@ -35,14 +35,8 @@ import { requestMissionTerminalCloseoutWake } from "./mission-wake-guards.js";
 import { isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
 import type { OwnerToolRecoveryOutcome } from "./owner-tool-recovery.js";
 import {
-  asRecord,
-  asRecordArray,
-  executionUnitKey,
-  executionUnitKeyFromSourceRef,
-  isApprovalRuleMode,
-  normalizedPlanStatus,
-  trimmedString,
-  unitRequiresGovernedAction,
+  asRecord, asRecordArray, executionUnitKey, executionUnitKeyFromSourceRef, isApprovalRuleMode,
+  normalizedPlanStatus, trimmedString, unitRequiresGovernedAction,
 } from "./supervision-helpers.js";
 import type { runMissionPreLoopPhases } from "./supervision-pre-loop-phases.js";
 import {
@@ -57,6 +51,7 @@ import type {
   MissionOwnerSupervisionResult,
 } from "./supervision-types.js";
 import { selectTerminalWorkflowAuthoritySource } from "./terminal-mission-authority-source.js";
+import { isTerminalMissionStatus } from "./shared-types.js";
 import {
   TERMINAL_FAILURE_RUN_STATUSES,
   type TerminalMissionFailedRun,
@@ -135,6 +130,9 @@ export async function runMissionPostLoopPhases({
   planSubmissionMissingCandidate,
 }: MissionPostLoopPhaseInputs): Promise<MissionOwnerSupervisionResult> {
   const { mission, missionIssues, missionIssueById, commentsByIssueId, stepRows, executionSnapshot, activePlan } = context;
+  if (isTerminalMissionStatus(mission.status)) {
+    return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: [...new Set(findings)], recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations: [], commented: false };
+  }
 
     // A workflow run can itself be the terminal failure even when no recovery owner-action
     // heartbeat has failed yet. Evaluate that authoritative run snapshot directly; only after

@@ -145,3 +145,36 @@ describe("scheduleOverloadCooldownRetry", () => {
     timer.unref?.();
   });
 });
+
+describe("resolveOverloadFailureHandling typed-code classification", () => {
+  it("does not treat per_call_time_fuse_exceeded as overload even when text matches", () => {
+    const handling = resolveOverloadFailureHandling({
+      errorText: "429 too many requests: provider overloaded",
+      errorCode: "per_call_time_fuse_exceeded",
+      processLossRetryCount: 0,
+    });
+    expect(handling.isOverload).toBe(false);
+    expect(handling.retryQueued).toBe(false);
+  });
+
+  it("does not treat typed continuation outcomes as overload even when text matches", () => {
+    for (const errorCode of ["turn_budget_continuation_would_rotate", "turn_budget_continuation_checkpoint_invalid"]) {
+      const handling = resolveOverloadFailureHandling({
+        errorText: "503 service unavailable",
+        errorCode,
+        processLossRetryCount: 0,
+      });
+      expect(handling.isOverload).toBe(false);
+      expect(handling.retryQueued).toBe(false);
+    }
+  });
+
+  it("still classifies ordinary overload text when no typed code is present", () => {
+    const handling = resolveOverloadFailureHandling({
+      errorText: "429 too many requests",
+      processLossRetryCount: 0,
+    });
+    expect(handling.isOverload).toBe(true);
+    expect(handling.retryQueued).toBe(true);
+  });
+});

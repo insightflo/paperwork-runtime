@@ -34,6 +34,8 @@ import {
 } from "./owner-choice-card-contract.js";
 import { isPendingMissionHumanCardUniqueViolation } from "./mission-owner-human-input-card.js";
 import { fenceMissionHumanCardAdmission } from "../operator-decision-human-card-fence.js";
+import { canonicalUuidText } from "./mission-identity.js";
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 
 export const OWNER_CHOICE_CARD_REQUESTED_ACTION = "mission.owner.choice_card_requested";
 
@@ -130,9 +132,6 @@ export async function emitMissionOwnerChoiceCard(db: Db, input: EmitMissionOwner
   if (!mission) {
     throw unprocessable("Mission must belong to the company", { code: "owner_choice_mission_invalid" });
   }
-  if (mission.status === "completed" || mission.status === "cancelled") {
-    throw unprocessable("Cannot emit an owner choice card for a terminal mission", { code: "owner_choice_mission_terminal" });
-  }
   if (input.actor.type === "agent") {
     const requester = await db.select({ companyId: agents.companyId }).from(agents)
       .where(eq(agents.id, input.actor.id)).then((rows) => rows[0] ?? null);
@@ -187,6 +186,7 @@ export async function emitMissionOwnerChoiceCard(db: Db, input: EmitMissionOwner
   let committedId: string;
   try {
     const committed = await db.transaction(async (tx) => {
+      await lockMissionTerminalFence(tx, input.companyId, canonicalUuidText(input.missionId) ?? input.missionId);
       const existing = await tx.select({ id: operatorDecisions.id, requestHash: operatorDecisions.requestHash })
         .from(operatorDecisions).where(and(
           eq(operatorDecisions.companyId, input.companyId),
@@ -198,9 +198,16 @@ export async function emitMissionOwnerChoiceCard(db: Db, input: EmitMissionOwner
         }
         return { id: existing.id, replayed: true as const };
       }
-      await tx.select({ id: missions.id }).from(missions).where(and(
-        eq(missions.id, input.missionId), eq(missions.companyId, input.companyId),
-      )).for("update");
+      const currentMission = await tx.select({ status: missions.status }).from(missions)
+        .where(and(eq(missions.id, input.missionId), eq(missions.companyId, input.companyId)))
+        .for("update")
+        .then((rows) => rows[0] ?? null);
+      if (!currentMission) {
+        throw unprocessable("Mission must belong to the company", { code: "owner_choice_mission_invalid" });
+      }
+      if (currentMission.status === "completed" || currentMission.status === "cancelled") {
+        throw unprocessable("Cannot emit an owner choice card for a terminal mission", { code: "owner_choice_mission_terminal" });
+      }
       const contextForStorage = { ...fullContext, ...(targetSnapshot ? { targetSnapshot } : {}) };
       const fence = await fenceMissionHumanCardAdmission(tx as unknown as Db, {
         companyId: input.companyId, missionId: input.missionId,

@@ -7,9 +7,8 @@ import {
   workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
 } from "@paperclipai/db";
 import type { seedToolRecoveryScenario } from "./tool-recovery-scenario.js";
-
+import { captureSixSupervisions, type CapturedSqlWrite } from "./sql-write-capture.js";
 type Scenario = Awaited<ReturnType<typeof seedToolRecoveryScenario>>;
-type CapturedSqlWrite = { operation: string; table: string; columns: string[]; parameters: unknown[] };
 
 export function canonicalRows<T extends { id: string }>(rows: T[]): T[] {
   return [...rows].sort((left, right) => left.id.localeCompare(right.id));
@@ -62,56 +61,6 @@ export async function snapshotNativeDownstreamState(db: Db, s: Scenario) {
   const heartbeats = wakeIds.length ? canonicalRows(await db.select().from(heartbeatRuns)
     .where(inArray(heartbeatRuns.wakeupRequestId, wakeIds))) : [];
   return { run, sourceStep, downstreamStep, wakes, heartbeats };
-}
-
-function parseSqlWrites(statement: string, parameters: unknown[]): CapturedSqlWrite[] {
-  const pattern = /\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE(?:\s+TABLE)?)\s+(?:"([A-Za-z_][\w$]*)"|([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?))/gi;
-  return [...statement.matchAll(pattern)].flatMap(match => {
-    const operation = match[1]!.toUpperCase().startsWith("INSERT") ? "INSERT"
-      : match[1]!.toUpperCase().startsWith("DELETE") ? "DELETE"
-        : match[1]!.toUpperCase().startsWith("TRUNCATE") ? "TRUNCATE"
-          : match[1]!.toUpperCase().startsWith("MERGE") ? "MERGE" : "UPDATE";
-    const end = match.index! + match[0].length;
-    if (operation === "UPDATE" && !/^\s+SET\b/i.test(statement.slice(end))) return [];
-    const table = (match[2] ?? match[3]!).split(".").at(-1)!;
-    const clause = statement.slice(end);
-    const columns = operation === "INSERT"
-      ? clause.match(/^\s*\(([^)]+)\)/)?.[1]?.split(",").map(value => value.trim().replaceAll('"', "")) ?? []
-      : operation === "UPDATE"
-        ? (clause.match(/^\s+SET\s+([\s\S]*?)(?:\s+WHERE\b|\s+RETURNING\b|$)/i)?.[1] ?? "")
-          .split(",").map(value => value.split("=")[0]!.trim().replaceAll('"', "")).filter(Boolean)
-        : [];
-    return [{ operation, table, columns, parameters }];
-  });
-}
-
-export async function captureBoundedSqlWrites<T>(db: Db, action: () => Promise<T>) {
-  const writes: CapturedSqlWrite[] = [], failures: string[] = [];
-  const client = db.$client as unknown as { unsafe: (...args: unknown[]) => unknown };
-  const original = client.unsafe;
-  client.unsafe = (...args: unknown[]) => {
-    const statement = args[0], parameters = Array.isArray(args[1]) ? args[1] as unknown[] : [];
-    if (typeof statement !== "string") failures.push("SQL statement was not captured as text");
-    else {
-      if (statement.length > 4096 || parameters.length > 64 || JSON.stringify(parameters).length > 8192) failures.push("SQL capture limit exceeded");
-      else writes.push(...parseSqlWrites(statement, parameters.slice()));
-      if (writes.length > 32) failures.push("SQL write count exceeded");
-    }
-    return Reflect.apply(original, client, args);
-  };
-  try {
-    const value = await action();
-    if (failures.length) throw new Error(failures.join(", "));
-    return { value, writes };
-  } finally { client.unsafe = original; }
-}
-
-export async function captureSixSupervisions<T>(db: Db, supervise: () => Promise<T>) {
-  const sequential: Array<{ value: T; writes: CapturedSqlWrite[] }> = [];
-  for (let index = 0; index < 4; index++) sequential.push(await captureBoundedSqlWrites(db, supervise));
-  const concurrent = await captureBoundedSqlWrites(db, () => Promise.all([supervise(), supervise()]));
-  return { results: [...sequential.map(call => call.value), ...concurrent.value],
-    writes: [...sequential.map(call => call.writes), concurrent.writes] };
 }
 
 export function supervisionDiagnosticMarker(missionId: string, now: Date, findings: string[]): string {

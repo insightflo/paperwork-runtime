@@ -28,7 +28,7 @@ export type Case = { s: CommitSourceCase; phase: Phase; requestId?: string };
 export const scope = (c: Case) => ({ companyId: c.s.p.companyId, runId: c.s.p.workflowRunId });
 
 export async function createHarness() {
-  const owned = await createCommitSourceHarness();
+  const owned = await createCommitSourceHarness({ isolatedInstance: true });
   try {
     // Open both transactions at once: these are physical PostgreSQL sessions, not PGlite/mocks.
     const peer = owned.connect();

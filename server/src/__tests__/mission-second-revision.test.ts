@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, workflowDefinitions, workflowRuns, workflowStepRuns, issues, heartbeatRuns } from "@paperclipai/db";
+import { createDb, workflowDefinitions, workflowRuns, workflowStepRuns, issues, heartbeatRuns, missions } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedWorld, board } from "./helpers/workflow-seed-world.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -25,6 +25,7 @@ async function world(failed: boolean) {
     { id: "b1", sourceStepId: "b", agentId: mission.ownerAgentId!, name: "Transform", dependencies: ["a1"],
       toolArgs: { content: "{$steps.a1.workProductPath}" }, workProductSelectors: { a1: { type: "document", title: "content.json" } } },
   ]);
+  await db.update(missions).set({ status: "active" }).where(eq(missions.id, f.sourceMission.id));
   const [issue] = await db.insert(issues).values({ companyId: f.companyId, missionId: f.sourceMission.id, title: "Transform", status: "done" }).returning();
   const [step] = await db.insert(workflowStepRuns).values({ workflowRunId: f.sourceRun.id, stepId: "b1", issueId: issue.id,
     status: "running", startedAt: new Date() }).returning();
@@ -39,6 +40,7 @@ async function world(failed: boolean) {
   await db.update(workflowStepRuns).set({ status: failed ? "failed" : "completed", completedAt: new Date() }).where(eq(workflowStepRuns.id, step.id));
   if (failed) await db.update(heartbeatRuns).set({ status: "failed", errorCode: "adapter_timeout" }).where(eq(heartbeatRuns.id, heartbeatId));
   await db.update(workflowRuns).set({ status: failed ? "failed" : "completed" }).where(eq(workflowRuns.id, f.sourceRun.id));
+  await db.update(missions).set({ status: "completed" }).where(eq(missions.id, f.sourceMission.id));
   const targetSteps = [
     { id: "a2", sourceStepId: "a1", agentId: f.agentId, name: "Write again", dependencies: [], graphWorkProductRequired: true },
     { id: "b2", sourceStepId: "b1", agentId: f.agentId, name: "Transform again", dependencies: ["a2"],

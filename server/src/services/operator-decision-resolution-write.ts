@@ -1,10 +1,11 @@
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { activityLog, companies, issueComments, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { activityLog, companies, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { normalizeSystemLanguage, type SystemLanguage } from "./missions/system-language.js";
+import { insertMissionFencedIssueComment } from "./issue-comment-write.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
 import { sameOperatorDecisionResult, validateOperatorDecisionResult } from "./operator-decision-result.js";
 import {
@@ -27,6 +28,7 @@ import { isOwnerHumanRestartCandidate, loadRecoveryAdviceIdentityFacts,
   relaxedRestartCommentDefinition, type RecoveryAdviceDecision } from "./operator-decision-recovery-advice.js";
 import { lockQaRecoveryCollectionAdmission } from "./operator-decision-qa-recovery-admission.js";
 import { withOperatorRestartTransaction } from "./operator-decision-restart-transaction.js";
+import { recordOperatorDecisionSuppressionReceipt } from "./operator-decision-suppression.js";
 import {
   WORKFLOW_RESTART_FROM_START_OPTION_ID,
   WORKFLOW_RESTART_FROM_START_SCOPE,
@@ -60,13 +62,11 @@ async function insertOperatorDecisionResolvedComment(
   input: {
     companyId: string;
     issueId: string;
-    operatorDecisionId: string; language: SystemLanguage;
-    selectedOptions: { id: string; label: string; description: string | null }[];
+    operatorDecisionId: string; issueMissionId: string | null; language: SystemLanguage;    selectedOptions: { id: string; label: string; description: string | null }[];
     anchorIssueStatus: string | null;
   },
 ): Promise<void> {
-  const selectionLines = input.selectedOptions.map((option) =>
-    `- 선택: ${option.label}${option.description ? ` — ${option.description}` : ""}`);
+  const selectionLines = input.selectedOptions.map((option) => `- 선택: ${option.label}${option.description ? ` — ${option.description}` : ""}`);
   // [B5 2026-11-15] 종결(done/cancelled) 이슈 컨텍스트에서는 "다음 실행자가 따른다"는 안내가
   //   거짓이 된다 — 후속이 없음과 복구 방법(이슈 재오픈·새 카드)을 명시해 200 승인이
   //   무동작으로 끝나지 않게 한다(2026-11-14 RES-11444 사례).
@@ -86,9 +86,8 @@ async function insertOperatorDecisionResolvedComment(
     nextActionLine,
   ].join("\n");
   try {
-    await db.insert(issueComments).values({
-      companyId: input.companyId,
-      issueId: input.issueId,
+    await insertMissionFencedIssueComment(db, {
+      issue: { id: input.issueId, companyId: input.companyId, missionId: input.issueMissionId },
       authorAgentId: null,
       authorUserId: null,
       body,
@@ -196,13 +195,11 @@ export function operatorDecisionResolutionWriteService(
         if (current?.status === "resolved" && sameOperatorDecisionResult(current.result, result)) return false;
         throw conflictFor(id, current?.status ?? "missing");
       }
-      // [currentness gate] CAS 성공(첫 적용) 경로에서만 재검증한다 — 이미 확정된 결정의 멱등 replay
-      //   (applied=false)는 스냅샷과 무관하게 그대로 둔다. throw 시 트랜잭션이 롤백되어 카드는 pending 유지.
+      await recordOperatorDecisionSuppressionReceipt(tx, updated);
+      // [currentness gate] CAS 성공 경로에서만 재검증한다 — replay 는 스냅샷과 무관하고 throw 시 롤백된다.
       const targetSnapshot = readTargetSnapshot(updated.sourceContext);
       if (targetSnapshot) {
-        // [moi currentness 2026-11-08] moi 카드는 mission_alive 정책 — 식별자 소멸만 409.
-        //   앵커 종결은 정상 churn 이므로 사람 resolve 를 막지 않는다(2026-11-07 남발: 앵커 종결 →
-        //   resolve 409 + sweep 취소 → 사람이 답할 새 없이 5분마다 재발행).
+        // [moi currentness] mission_alive 정책 — 앵커 종결은 정상 churn 이므로 resolve 를 막지 않는다.
         await assertTargetSnapshotCurrent(tx, id, updated.companyId, targetSnapshot,
           updated.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE ? "mission_alive" : "exact");
       }
@@ -317,16 +314,18 @@ export function operatorDecisionResolutionWriteService(
     //   이슈가 삭제된 경우 decision.issueId 는 FK(set null) 로 비어 자연 스킵되고, 읽기 실패는
     //   null(종결 미확인)로 둬 승인 후속을 억제하지 않는다.
     let anchorIssueStatus: string | null = null;
+    let anchorIssueMissionId: string | null = null;
     if (applied && decision.issueId) {
-      anchorIssueStatus = await db.select({ status: issues.status }).from(issues)
+      const anchorIssue = await db.select({ status: issues.status, missionId: issues.missionId }).from(issues)
         .where(and(eq(issues.id, decision.issueId), eq(issues.companyId, decision.companyId)))
-        .then((rows) => rows[0]?.status ?? null)
-        .catch(() => null);
+        .then((rows) => rows[0] ?? null).catch(() => null);
+      anchorIssueStatus = anchorIssue?.status ?? null;
+      anchorIssueMissionId = anchorIssue?.missionId ?? null;
       // [delivery bridge] applied(첫 적용)에만 코멘트를 남긴다 — replay 는 이미 코멘트가 존재한다.
       await insertOperatorDecisionResolvedComment(db, {
         companyId: decision.companyId,
         issueId: decision.issueId,
-        operatorDecisionId: id, language: normalizeSystemLanguage(before.defaultLanguage),
+        operatorDecisionId: id, issueMissionId: anchorIssueMissionId, language: normalizeSystemLanguage(before.defaultLanguage),
         selectedOptions: resolveSelectedOptions(decision.definition, result.selectedOptionIds),
         anchorIssueStatus,
       });

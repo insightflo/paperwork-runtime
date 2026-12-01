@@ -1,9 +1,8 @@
 // [파일 목적] heartbeat.ts 에서 추출된 고아 런 정리(reaper) 스윕.
 //   heartbeatService 클로저 값과 인스턴스 스코프 스캔 커서는 deps 로 주입받는다.
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { type agents, heartbeatRuns, issues } from "@paperclipai/db";
-import type { agentWakeupRequests } from "@paperclipai/db";
+import { heartbeatRuns, issues } from "@paperclipai/db";
+import type { Db, agents, agentWakeupRequests } from "@paperclipai/db";
 import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
 import { logger } from "../middleware/logger.js";
 import { runningProcesses } from "../adapters/index.js";
@@ -29,6 +28,7 @@ import { publishLiveEvent } from "./live-events.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 import { SHUTDOWN_INTERRUPTED_ERROR_CODE } from "./shutdown-flush.js";
 import { shouldRetryProcessLostRun, sweepOrphanedLocks } from "./heartbeat-orphan-lock-sweeper.js";
+import { resolveInstructionRunStaleBudget } from "./heartbeat-instruction-stale-budget.js";
 import { discoverActiveRunsForReaper } from "./heartbeat-orphan-reaper-cutover.js";
 import { scanTerminalReleaseContinuations, type TerminalContinuationCursor } from "./heartbeat-terminal-continuation-scan.js";
 
@@ -178,8 +178,9 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
       //   기본 부실 역치(900s) 대신 그 등급의 역치로 판정한다(낮추지 않는다).
       const stepAwareTimeoutMs = await deps.resolveRunActiveExecutionTimeoutMs(run, activeExecutionTimeoutMs);
       if (stepAwareTimeoutMs <= 0) continue;
+      const staleBudget = resolveInstructionRunStaleBudget({ contextSnapshot: run.contextSnapshot, baseMs: activeExecutionTimeoutMs, stepAwareTimeoutMs });
       const refTime = new Date(run.updatedAt).getTime();
-      if (now.getTime() - refTime < stepAwareTimeoutMs) continue;
+      if (now.getTime() - refTime < staleBudget.timeoutMs) continue;
 
       // [approval-waiting marker] 실행이 pending 운영자 결정/승인 대기 중이면 stuck 이 아니다.
       // 프로세스는 살아있고 사람 결정에 막혀 있으므로 타임아웃/kill 을 보류한다(자동취소 금지).
@@ -203,7 +204,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
         runningProcesses.delete(run.id);
       }
 
-      const timeoutMessage = `Heartbeat execution exceeded ${Math.round(stepAwareTimeoutMs / 1000)}s without reaching a terminal state`;
+      const timeoutMessage = `Heartbeat execution exceeded ${Math.round(staleBudget.timeoutMs / 1000)}s without reaching a terminal state${staleBudget.instruction ? `; operatorInstructionId=${staleBudget.instruction.id}` : ""}`;
       const timedOutRun = await deps.setRunStatus(run.id, "timed_out", {
         error: timeoutMessage,
         errorCode: "execution_stale_timeout",
@@ -223,6 +224,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
             activeExecution: hasActiveExecution,
             trackedProcess: Boolean(trackedProcess),
             activeExecutionTimeoutMs,
+            ...(staleBudget.instruction ? { operatorInstructionId: staleBudget.instruction.id, effectiveActiveExecutionTimeoutMs: staleBudget.timeoutMs } : {}),
           },
         });
         // [recovery liveness hardening] per-run isolation: 이 run 의 terminal 처리(release,
@@ -346,10 +348,7 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
       const agent = await deps.getAgent(run.agentId);
       const fallback = agent ? resolveAdapterFallbackConfig(agent.adapterConfig) : null;
       const fallbackAttempt = resolveAdapterFallbackAttempt(run.contextSnapshot);
-      const shouldFallback =
-        Boolean(agent) &&
-        Boolean(fallback) &&
-        fallbackAttempt < fallback!.maxAttempts;
+      const shouldFallback = Boolean(agent) && Boolean(fallback) && fallbackAttempt < fallback!.maxAttempts;
       if (agent && fallback && shouldFallback) {
         fallbackRun = await deps.enqueueAdapterFallbackRun(deps.retryEnqueueDeps, finalizedRun, agent, now, {
           fallbackCommand: fallback.command,

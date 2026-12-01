@@ -64,16 +64,19 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
     await createWorkflowRunWithDefinition(db, { workflowId: w.definitionId, companyId: w.companyId, missionId: w.missionId, triggeredBy: "test", metadata: {} }, runId);
     await db.update(workflowRuns).set({ status: "failed", createdAt: new Date("2026-11-19T01:00:00.000Z") }).where(eq(workflowRuns.id, runId));
   }
-  async function admissionSubmission(w: World, key: string, expectedLifetime: string | null = null) {
+  async function admissionSubmission(w: World, key: string, expectedLifetime: string | null = null,
+    recoveryTarget?: MissionOwnerDecisionSubmit["recoveryTarget"]) {
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.missionId, w.missionId))
       .orderBy(desc(workflowRuns.createdAt), desc(workflowRuns.id)).limit(1);
     const [terminal] = await db.select().from(workflowTerminalDecisions).where(eq(workflowTerminalDecisions.workflowRunId, run!.id)).limit(1);
-    return keyed(key, expectedLifetime, JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
-      attemptCount: 0, lastFailureCause: "terminal recovery exhausted", evidenceRef: { kind: "terminal_decision", id: terminal!.id } }));
+    return { ...keyed(key, expectedLifetime, JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted", evidenceRef: { kind: "terminal_decision", id: terminal!.id } })),
+      ...(recoveryTarget ? { recoveryTarget } : {}) };
   }
-  async function submitCard(w: World, key: string, expectedLifetime: string | null = null) {
+  async function submitCard(w: World, key: string, expectedLifetime: string | null = null,
+    recoveryTarget?: MissionOwnerDecisionSubmit["recoveryTarget"]) {
     const submitted = await submitMissionOwnerDecision({ db, issueId: w.anchorId,
-      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId }, data: await admissionSubmission(w, key, expectedLifetime) });
+      actor: { actorType: "agent", actorId: w.agentId, agentId: w.agentId, runId: w.heartbeatId }, data: await admissionSubmission(w, key, expectedLifetime, recoveryTarget) });
     const card = await db.select().from(operatorDecisions).where(eq(operatorDecisions.sourceId, submitted.eventId)).then((rows) => rows[0]!);
     expect(card.status).toBe("pending");
     return { submitted, card };
@@ -119,6 +122,8 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
       workflowRunId: w.runId, workflowStepRunId: stepRunId, eventType: "owner_tool_recovery_target_v1", layer: "mission_owner_recovery",
       idempotencyKey: `owner-tool-card:${stepRunId}`,
       payload: { schemaVersion: 1, kind: "tool_step", workflowRunId: w.runId, stepRunId } });
+    return { kind: "tool_step" as const, workflowRunId: w.runId, stepRunId,
+      expectedAuthorityVersion: 0, expectedExecutionGeneration: 0, failedDispatchRequestId: null };
   }
 
   it("a. latest run failed while the mission is active -> card stays", async () => {
@@ -272,8 +277,8 @@ describeDb("stale mission human card reconciler (embedded pg)", () => {
 
   it("k. fresh tool-recovery card on latest failed run survives both sweeps until answered", async () => {
     const w = await world("failed");
-    await insertToolRecoveryEvidence(w);
-    const created = await submitCard(w, "fresh-tool-recovery");
+    const recoveryTarget = await insertToolRecoveryEvidence(w);
+    const created = await submitCard(w, "fresh-tool-recovery", null, recoveryTarget);
     await db.update(issues).set({ status: "done", updatedAt: new Date(Date.now() - 120_000) }).where(eq(issues.id, w.anchorId));
     const now = new Date();
     await expect(sweep({ companyId: w.companyId, now })).resolves.toMatchObject({ cancelled: 0 });

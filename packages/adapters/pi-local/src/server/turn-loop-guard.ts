@@ -1,5 +1,20 @@
 import { createHash } from "node:crypto";
 import { asNumber } from "@paperclipai/adapter-utils/server-utils";
+import {
+  PiPerCallTimeFuse,
+  PI_PER_CALL_TIME_FUSE_ERROR_CODE,
+  type PiPerCallTimeFuseOptions,
+} from "./per-call-time-fuse.js";
+import { isPiSafeObservationTool } from "./safe-observation-tools.js";
+import { AnonymousToolCallKeys } from "./anonymous-tool-calls.js";
+
+export {
+  DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS,
+  PI_PER_CALL_TIME_FUSE_ERROR_CODE,
+  buildPiPerCallTimeFuseMessage,
+  resolvePiPerCallTimeFuseConfig,
+} from "./per-call-time-fuse.js";
+export type { PiPerCallClock, PiPerCallTimeFuseConfig, PiPerCallTimeFuseOptions } from "./per-call-time-fuse.js";
 
 export const DEFAULT_PI_MAX_TURNS = 60;
 export const PI_TURN_BUDGET_EXCEEDED_ERROR_CODE = "turn_budget_exceeded" as const;
@@ -9,7 +24,8 @@ export const PI_TURN_BUDGET_WRAP_UP_FRACTION = 0.8;
 
 export type PiTurnLoopErrorCode =
   | typeof PI_TURN_BUDGET_EXCEEDED_ERROR_CODE
-  | typeof PI_NO_PROGRESS_LOOP_ERROR_CODE;
+  | typeof PI_NO_PROGRESS_LOOP_ERROR_CODE
+  | typeof PI_PER_CALL_TIME_FUSE_ERROR_CODE;
 
 export interface PiTurnLoopGuardAbort {
   errorCode: PiTurnLoopErrorCode;
@@ -79,27 +95,48 @@ function textSnippet(value: unknown, maxLength = 240): string {
   return raw.replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-function toolCallKey(event: JsonObject): string {
-  return readString(event.toolCallId).trim() || `tool:${readString(event.toolName, "unknown")}`;
-}
-
 export class PiTurnLoopGuard {
   private readonly maxTurns: number;
   private readonly repeatLimit: number;
+  private readonly timeFuse: PiPerCallTimeFuse | null;
   private turnStartCount = 0;
   private wrapUpSteerSent = false;
   private aborted = false;
+  private onTimeFuseAbort: ((abort: PiTurnLoopGuardAbort) => void) | null = null;
   private readonly pendingToolCalls = new Map<string, { toolName: string; argsHash: string }>();
+  private readonly anonymousToolCalls = new AnonymousToolCallKeys();
   private lastFailingToolSignature: string | null = null;
   private consecutiveIdenticalFailingToolCount = 0;
+  private lastObservationSignature: string | null = null;
+  private consecutiveIdenticalObservationCount = 0;
   private currentTurnToolSignatures: string[] = [];
   private currentTurnErrorToolNames: string[] = [];
   private lastErrorTurnFingerprint: string | null = null;
   private consecutiveIdenticalErrorTurnCount = 0;
 
-  constructor(options: { maxTurns: number; repeatLimit?: number }) {
+  constructor(options: { maxTurns: number; repeatLimit?: number; timeFuse?: PiPerCallTimeFuseOptions }) {
     this.maxTurns = Math.max(0, Math.floor(options.maxTurns));
     this.repeatLimit = Math.max(1, Math.floor(options.repeatLimit ?? DEFAULT_PI_NO_PROGRESS_REPEAT_LIMIT));
+    this.timeFuse = options.timeFuse ? new PiPerCallTimeFuse(options.timeFuse) : null;
+  }
+
+  beginAttempt(
+    attemptId: string,
+    onTimeFuseAbort: ((abort: PiTurnLoopGuardAbort) => void) | null = null,
+  ): void {
+    this.endAttempt();
+    this.timeFuse?.beginAttempt(attemptId, (abort) => {
+      const action = this.abort(abort);
+      this.onTimeFuseAbort?.(action.abort);
+    });
+    this.onTimeFuseAbort = onTimeFuseAbort;
+  }
+
+  endAttempt(): void {
+    this.timeFuse?.endAttempt();
+    this.pendingToolCalls.clear();
+    this.anonymousToolCalls.clear();
+    this.onTimeFuseAbort = null;
   }
 
   observeLine(line: string): PiTurnLoopGuardAction | null {
@@ -148,14 +185,21 @@ export class PiTurnLoopGuard {
 
   private observeToolExecutionStart(event: JsonObject): void {
     const toolName = readString(event.toolName, "unknown").trim() || "unknown";
-    this.pendingToolCalls.set(toolCallKey(event), {
+    const explicitCallId = readString(event.toolCallId).trim();
+    const key = explicitCallId || this.anonymousToolCalls.start(toolName);
+    this.pendingToolCalls.set(key, {
       toolName,
       argsHash: hashValue(event.args ?? null),
     });
+    this.timeFuse?.start(key, toolName);
   }
 
   private observeToolExecutionEnd(event: JsonObject): PiTurnLoopGuardAction | null {
-    const key = toolCallKey(event);
+    const endToolName = readString(event.toolName).trim() || "unknown";
+    const key = readString(event.toolCallId).trim()
+      || this.anonymousToolCalls.end(endToolName)
+      || `tool:${endToolName}`;
+    this.timeFuse?.end(key);
     const pending = this.pendingToolCalls.get(key) ?? null;
     this.pendingToolCalls.delete(key);
     const toolName = (readString(event.toolName).trim() || pending?.toolName || "unknown");
@@ -170,9 +214,24 @@ export class PiTurnLoopGuard {
     if (!isError) {
       this.lastFailingToolSignature = null;
       this.consecutiveIdenticalFailingToolCount = 0;
-      return null;
+      if (!isPiSafeObservationTool(toolName) || event.result === undefined) {
+        this.lastObservationSignature = null;
+        this.consecutiveIdenticalObservationCount = 0;
+        return null;
+      }
+      const observationSignature = [toolName.trim().toLowerCase(), argsHash, hashValue(event.result)].join("\n");
+      if (observationSignature === this.lastObservationSignature) {
+        this.consecutiveIdenticalObservationCount += 1;
+      } else {
+        this.lastObservationSignature = observationSignature;
+        this.consecutiveIdenticalObservationCount = 1;
+      }
+      if (this.consecutiveIdenticalObservationCount < this.repeatLimit) return null;
+      return this.abortNoProgressLoop(toolName);
     }
 
+    this.lastObservationSignature = null;
+    this.consecutiveIdenticalObservationCount = 0;
     this.currentTurnErrorToolNames.push(toolName);
     if (signature === this.lastFailingToolSignature) {
       this.consecutiveIdenticalFailingToolCount += 1;
@@ -215,7 +274,8 @@ export class PiTurnLoopGuard {
     });
   }
 
-  private abort(abort: PiTurnLoopGuardAbort): PiTurnLoopGuardAction {
+  private abort(abort: PiTurnLoopGuardAbort): { type: "abort"; abort: PiTurnLoopGuardAbort } {
+    this.timeFuse?.cancelAll();
     this.aborted = true;
     return { type: "abort", abort };
   }

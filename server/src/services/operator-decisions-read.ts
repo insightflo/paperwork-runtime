@@ -4,6 +4,7 @@ import { operatorDecisions } from "@paperclipai/db";
 import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
 import type { OperatorDecisionListQuery } from "@paperclipai/shared/validators/operator-decision";
 import { badRequest, notFound } from "../errors.js";
+import { canonicalUuidText } from "./missions/mission-identity.js";
 import { loadOperatorDecisionProjection, loadOperatorDecisionProjections } from "./operator-decision-view.js";
 
 const priorityRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -56,15 +57,6 @@ function historyTuple(item: OperatorDecisionView): [string, string] {
 //   표기(owner-choice-card-emit)와 스키마는 변경하지 않는다 — 다른 표기로 저장된 컨텍스트도 읽힌다.
 const UUID_TEXT_PATTERN =
   "^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-
-/** 정규 UUID 표기(하이픈 포함 소문자)로 접는다. UUID 로 읽을 수 없는 표기는 null(비매치). */
-function canonicalUuidText(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const compact = value.trim().toLowerCase().replace(/-/g, "");
-  if (!/^[0-9a-f]{32}$/.test(compact)) return null;
-  return [compact.slice(0, 8), compact.slice(8, 12), compact.slice(12, 16), compact.slice(16, 20),
-    compact.slice(20)].join("-");
-}
 
 function isOwnerChoiceCardForMission(item: OperatorDecisionView, targetMissionUuid: string): boolean {
   const sourceContext = item.sourceContext as OperatorDecisionView["sourceContext"] & { decisionKind?: unknown };
@@ -147,12 +139,12 @@ export function operatorDecisionReadService(db: Db) {
     if (!targetMissionUuid) return [];
     // [조회 범위 2026-11-24] 미션 술어를 쿼리로 내려 회사 전체 pending 사람 카드 적재를 피한다.
     //   비교는 UUID 값 동등성 — 저장 텍스트가 UUID 표기일 때만 캐스트하고 그 외에는 비매치로 둔다.
-    const storedMissionId = sql`trim(${operatorDecisions.sourceContext} ->> 'missionId')`;
+    const storedMissionId = sql`regexp_replace(trim(${operatorDecisions.sourceContext} ->> 'missionId'), ${"-"}, ${""}, ${"g"})`;
     const rows = await db.select().from(operatorDecisions).where(and(
       eq(operatorDecisions.companyId, companyId),
       eq(operatorDecisions.status, "pending"),
       eq(operatorDecisions.sourceType, "mission_owner_human_input"),
-      sql`case when ${storedMissionId} ~* ${UUID_TEXT_PATTERN} then (${storedMissionId})::uuid end
+      sql`case when ${storedMissionId} ~* ${"^[0-9a-f]{32}$"} then (${storedMissionId})::uuid end
         = ${targetMissionUuid}::uuid`,
     ));
     const projections = await loadOperatorDecisionProjections(db, rows);

@@ -19,8 +19,8 @@ import { admittedProducer } from "./admitted-producer.js";
 import { seedQualityFixture, type QualityFixture } from "./quality-fixture.js";
 import { reviewItemForAction } from "./quality-proofs.js";
 
-export async function createQaCorrectionTestDb() {
-  const temporary = await startEmbeddedPostgresTestDatabase("qa-correction-authority-");
+export async function createQaCorrectionTestDb(options?: Parameters<typeof startEmbeddedPostgresTestDatabase>[1]) {
+  const temporary = await startEmbeddedPostgresTestDatabase("qa-correction-authority-", options);
   const clients: Db[] = [];
   const connect = () => { const db = createDb(temporary.connectionString); clients.push(db); return db; };
   return { db: connect(), connect, close: async () => {

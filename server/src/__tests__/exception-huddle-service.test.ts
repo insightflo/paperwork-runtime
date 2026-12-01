@@ -47,33 +47,21 @@ async function seedWorld() {
   const [producer] = await db.insert(agents).values({ companyId: company.id, name: `producer-${randomUUID()}`, status: "running" }).returning();
   const [validator] = await db.insert(agents).values({ companyId: company.id, name: `validator-${randomUUID()}`, status: "running" }).returning();
   const [outsider] = await db.insert(agents).values({ companyId: company.id, name: `outsider-${randomUUID()}`, status: "running" }).returning();
-  return { company, owner, producer, validator, outsider };
+  const [mission] = await db.insert(missions).values({ companyId: company.id, ownerAgentId: owner.id, title: `mission-${randomUUID()}` }).returning();
+  const [workflow] = await db.insert(workflowDefinitions).values({ companyId: company.id, missionId: mission.id, name: `workflow-${randomUUID()}` }).returning();
+  const [run] = await db.insert(workflowRuns).values({ companyId: company.id, missionId: mission.id, workflowId: workflow.id, triggeredBy: "exception-huddle-test" }).returning();
+  const [issue] = await db.insert(issues).values({ companyId: company.id, missionId: mission.id, assigneeAgentId: producer.id, title: `issue-${randomUUID()}` }).returning();
+  return { company, owner, producer, validator, outsider, refs: { missionId: mission.id, workflowRunId: run.id, sourceIssueId: issue.id } };
 }
 type World = Awaited<ReturnType<typeof seedWorld>>;
-
-async function seedExecutionRefs(world: World) {
-  const [mission] = await db.insert(missions).values({
-    companyId: world.company.id, ownerAgentId: world.owner.id, title: `mission-${randomUUID()}`,
-  }).returning();
-  const [workflow] = await db.insert(workflowDefinitions).values({
-    companyId: world.company.id, missionId: mission.id, name: `workflow-${randomUUID()}`,
-  }).returning();
-  const [run] = await db.insert(workflowRuns).values({
-    companyId: world.company.id, missionId: mission.id, workflowId: workflow.id, triggeredBy: "exception-huddle-test",
-  }).returning();
-  const [issue] = await db.insert(issues).values({
-    companyId: world.company.id, missionId: mission.id, assigneeAgentId: world.producer.id, title: `issue-${randomUUID()}`,
-  }).returning();
-  return { missionId: mission.id, workflowRunId: run.id, sourceIssueId: issue.id };
-}
 
 function huddleInput(world: World, overrides: Partial<ConveneExceptionHuddleInput> = {}): ConveneExceptionHuddleInput {
   return {
     companyId: world.company.id,
-    missionId: randomUUID(),
-    workflowRunId: randomUUID(),
+    missionId: world.refs.missionId,
+    workflowRunId: world.refs.workflowRunId,
     sourceStepId: "qa-review",
-    sourceIssueId: randomUUID(),
+    sourceIssueId: world.refs.sourceIssueId,
     ownerAgentId: world.owner.id,
     producerAgentId: world.producer.id,
     validatorAgentId: world.validator.id,
@@ -234,8 +222,7 @@ describe("exception huddle routes", () => {
 
   it("enforces owner-only structured decisions and persists thread resolution", async () => {
     const world = await seedWorld();
-    const refs = await seedExecutionRefs(world);
-    const created = await conveneThroughRoute(world, refs);
+    const created = await conveneThroughRoute(world);
     const decidePath = `${huddlesPath(world.company.id)}/${created.threadId}/decide`;
     const invalid = await request(createApp(db, boardActor(world.company.id)))
       .post(decidePath)
@@ -261,17 +248,17 @@ describe("exception huddle routes", () => {
       decidedByAgentId: world.owner.id,
       decision: { kind: "retry_with_guidance", guidance: decision.guidance },
     });
-    const auditKey = `huddle-exec:${refs.workflowRunId}:qa-review:retry_with_guidance`;
+    const auditKey = `huddle-exec:${world.refs.workflowRunId}:qa-review:retry_with_guidance`;
     expect(decided.body.executionPlan).toStrictEqual({
-      kind: "retry_existing_step", createUnblockIssue: false, workflowRunId: refs.workflowRunId,
-      sourceStepId: "qa-review", sourceIssueId: refs.sourceIssueId, guidance: decision.guidance,
+      kind: "retry_existing_step", createUnblockIssue: false, workflowRunId: world.refs.workflowRunId,
+      sourceStepId: "qa-review", sourceIssueId: world.refs.sourceIssueId, guidance: decision.guidance,
       rationale: decision.rationale, forcedByChair: false, idempotencyKey: auditKey,
     });
     const auditRows = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.idempotencyKey, auditKey));
     expect(auditRows).toHaveLength(1);
     expect(auditRows[0]).toMatchObject({
-      companyId: world.company.id, missionId: refs.missionId, workflowRunId: refs.workflowRunId,
-      issueId: refs.sourceIssueId, eventType: "exception_huddle_decision_planned", layer: "mission_owner_recovery",
+      companyId: world.company.id, missionId: world.refs.missionId, workflowRunId: world.refs.workflowRunId,
+      issueId: world.refs.sourceIssueId, eventType: "exception_huddle_decision_planned", layer: "mission_owner_recovery",
       reasonCode: "retry_with_guidance",
     });
     expect(auditRows[0]?.payload).toMatchObject({ threadId: created.threadId, plan: decided.body.executionPlan });
