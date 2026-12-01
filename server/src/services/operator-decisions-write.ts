@@ -12,6 +12,7 @@ import {
   type OperatorDecisionActor,
 } from "./operator-decision-create.js";
 import { operatorDecisionResolutionWriteService } from "./operator-decision-resolution-write.js";
+import { logger } from "../middleware/logger.js";
 import { reconcileStaleMissionHumanCards } from "./operator-decision-stale-card-reconciler.js";
 import { collectRootCauseResolution } from "./operator-decision-root-cause-resolution.js";
 import {
@@ -225,60 +226,64 @@ export function operatorDecisionWriteService(db: Db) {
       // legacy 재검증은 R1 근본원인 해소를 증명할 수 있는 run/step 식별자가 있는 카드만 본다.
       if (moi && snapshot.workflowRunId == null && snapshot.stepRunId == null) continue;
       checked += 1;
-      // [moi 2026-11-08] mission_alive: 식별자 소멸만 취소 트리거 — 대상 상태 변화(앵커 종결 포함)는 취소하지 않는다.
-      const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot,
-        moi ? "mission_alive" : "exact");
-      if (moi) {
-        // [moi] 미션 종료 판정 — missionId 는 moi 카드 생성 시 항상 채워진다(빠면 판정 불가로 통과).
-        const sourceContext = candidate.sourceContext as unknown as Record<string, unknown> | null;
-        const missionId = typeof sourceContext?.missionId === "string" ? sourceContext.missionId : null;
-        if (missionId) {
-          const mission = await db.select({ companyId: missions.companyId, status: missions.status }).from(missions)
-            .where(eq(missions.id, missionId)).then((rows) => rows[0] ?? null);
-          if (mission?.companyId === candidate.companyId
-            && (mission.status === "cancelled" || mission.status === "completed")) mismatch.push("missionStatus");
+      try {
+        // [moi 2026-11-08] mission_alive: 식별자 소멸만 취소 트리거 — 대상 상태 변화(앵커 종결 포함)는 취소하지 않는다.
+        const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot,
+          moi ? "mission_alive" : "exact");
+        if (moi) {
+          // [moi] 미션 종료 판정 — missionId 는 moi 카드 생성 시 항상 채워진다(빠면 판정 불가로 통과).
+          const sourceContext = candidate.sourceContext as unknown as Record<string, unknown> | null;
+          const missionId = typeof sourceContext?.missionId === "string" ? sourceContext.missionId : null;
+          if (missionId) {
+            const mission = await db.select({ companyId: missions.companyId, status: missions.status }).from(missions)
+              .where(eq(missions.id, missionId)).then((rows) => rows[0] ?? null);
+            if (mission?.companyId === candidate.companyId
+              && (mission.status === "cancelled" || mission.status === "completed")) mismatch.push("missionStatus");
+          }
         }
-      }
-      const resolutionEvidence = mismatch.length === 0 && moi
-        ? await collectRootCauseResolution(db, candidate.companyId, snapshot)
-        : null;
-      if (mismatch.length === 0 && !resolutionEvidence) continue; // 여전히 일치·미해결 — 아무 것도 쓰지 않는다.
-      const cancelledNow = await db.transaction(async (tx) => {
-        const updated = await tx.update(operatorDecisions).set({
-          status: "cancelled", cancelledAt: now, updatedAt: now,
-        }).where(and(eq(operatorDecisions.id, candidate.id), eq(operatorDecisions.status, "pending")))
-          .returning({ id: operatorDecisions.id });
-        if (updated.length !== 1) return false; // 동시 resolve/cancel 승리 — 조용히 skip
-        await tx.insert(activityLog).values({
-          companyId: candidate.companyId,
-          actorType: "user",
-          actorId: STALE_SWEEP_ACTOR_ID,
-          agentId: null,
-          action: "operator_decision.cancelled",
-          entityType: "operator_decision",
-          entityId: candidate.id,
-          details: {
-            schemaVersion: 1,
-            operatorDecisionId: candidate.id,
-            cancelledByActorType: "user",
-            cancelledByActorId: STALE_SWEEP_ACTOR_ID,
-            cancelledAt: now.toISOString(),
-            reason: resolutionEvidence ? "root_cause_resolved" : "target_changed",
-            mismatch,
-            ...(resolutionEvidence ? { resolutionEvidence } : {}),
-          },
-        });
-        if (resolutionEvidence) {
-          const [card] = await tx.select({ issueId: operatorDecisions.issueId, requestKey: operatorDecisions.requestKey })
-            .from(operatorDecisions).where(eq(operatorDecisions.id, candidate.id)).limit(1);
-          if (card?.issueId) await tx.insert(issueComments).values({
-            companyId: candidate.companyId, issueId: card.issueId, authorAgentId: null,
-            body: `사람 결정 카드의 근본 원인이 현재 구조 상태에서 해소되어 카드를 자동 회수했습니다. 카드: ${candidate.id}, 사유: root_cause_resolved, 근거: ${resolutionEvidence}`,
+        const resolutionEvidence = mismatch.length === 0 && moi
+          ? await collectRootCauseResolution(db, candidate.companyId, snapshot)
+          : null;
+        if (mismatch.length === 0 && !resolutionEvidence) continue; // 여전히 일치·미해결 — 아무 것도 쓰지 않는다.
+        const cancelledNow = await db.transaction(async (tx) => {
+          const updated = await tx.update(operatorDecisions).set({
+            status: "cancelled", cancelledAt: now, updatedAt: now,
+          }).where(and(eq(operatorDecisions.id, candidate.id), eq(operatorDecisions.status, "pending")))
+            .returning({ id: operatorDecisions.id });
+          if (updated.length !== 1) return false; // 동시 resolve/cancel 승리 — 조용히 skip
+          await tx.insert(activityLog).values({
+            companyId: candidate.companyId,
+            actorType: "user",
+            actorId: STALE_SWEEP_ACTOR_ID,
+            agentId: null,
+            action: "operator_decision.cancelled",
+            entityType: "operator_decision",
+            entityId: candidate.id,
+            details: {
+              schemaVersion: 1,
+              operatorDecisionId: candidate.id,
+              cancelledByActorType: "user",
+              cancelledByActorId: STALE_SWEEP_ACTOR_ID,
+              cancelledAt: now.toISOString(),
+              reason: resolutionEvidence ? "root_cause_resolved" : "target_changed",
+              mismatch,
+              ...(resolutionEvidence ? { resolutionEvidence } : {}),
+            },
           });
-        }
-        return true;
-      });
-      if (cancelledNow) cancelled += 1;
+          if (resolutionEvidence) {
+            const [card] = await tx.select({ issueId: operatorDecisions.issueId, requestKey: operatorDecisions.requestKey })
+              .from(operatorDecisions).where(eq(operatorDecisions.id, candidate.id)).limit(1);
+            if (card?.issueId) await tx.insert(issueComments).values({
+              companyId: candidate.companyId, issueId: card.issueId, authorAgentId: null,
+              body: `사람 결정 카드의 근본 원인이 현재 구조 상태에서 해소되어 카드를 자동 회수했습니다. 카드: ${candidate.id}, 사유: root_cause_resolved, 근거: ${resolutionEvidence}`,
+            });
+          }
+          return true;
+        });
+        if (cancelledNow) cancelled += 1;
+      } catch (err) {
+        logger.warn({ err, operatorDecisionId: candidate.id, companyId: candidate.companyId }, "Operator decision stale-card candidate sweep failed");
+      }
     }
     return { checked, cancelled };
   }
