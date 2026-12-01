@@ -4,7 +4,8 @@ import { issues, operatorDecisions, workflowRuns, workflowStepRuns, workflowTran
 import type { OperatorDecisionTargetSnapshot } from "@paperclipai/shared/types/operator-decision";
 import { conflict } from "../errors.js";
 import { lockOwnerHumanRequestCard } from "./missions/owner-human-request-card.js";
-import type { OwnerHumanTx } from "./missions/owner-human-request-contract.js";
+import { OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanCurrentKey, ownerHumanCurrentSchema,
+  ownerHumanLifetimeSchema, sameOwnerHumanValue, type OwnerHumanTx } from "./missions/owner-human-request-contract.js";
 import { validateAndHashOperatorDecisionCreate } from "./operator-decision-result.js";
 import { stripOperatorDecisionServerContext } from "./operator-decision-server-context.js";
 
@@ -26,6 +27,49 @@ function createInputFromDecision(row: DecisionRow) {
     definition: row.definition, issueId: row.issueId, continuationMode: row.continuationMode }).input;
 }
 
+function staleOwnerHumanDecision(row: DecisionRow): never {
+  throw conflict("Owner human decision is not current", {
+    operatorDecisionId: row.id, code: "owner_human_decision_stale",
+  });
+}
+
+/** Legacy moi1 rows predate C08 only when no lifetime records exist. If their decision event is
+ * part of C08 state, the same current-lifetime rule applies; otherwise old cards survive replacement. */
+async function assertLegacyOwnerHumanNotSuperseded(tx: OwnerHumanTx, row: DecisionRow, requestKey: string) {
+  if (!requestKey.startsWith("moi1:")) return;
+  const decisionEventId = requestKey.slice("moi1:".length);
+  const rows = await tx.select({
+    id: workflowTransitionEvents.id,
+    payload: workflowTransitionEvents.payload,
+  }).from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, row.companyId),
+    eq(workflowTransitionEvents.eventType, "owner_human_lifetime_v1"),
+    eq(workflowTransitionEvents.layer, OWNER_HUMAN_LAYER),
+    eq(workflowTransitionEvents.reason, OWNER_HUMAN_SOURCE),
+    eq(workflowTransitionEvents.reasonCode, OWNER_HUMAN_SOURCE),
+    sql`${workflowTransitionEvents.payload}->>'decisionEventId' = ${decisionEventId}`,
+  ));
+  if (rows.length === 0) return;
+  if (rows.length !== 1) staleOwnerHumanDecision(row);
+  const lifetime = ownerHumanLifetimeSchema.safeParse(rows[0]!.payload);
+  if (!lifetime.success || rows[0]!.id !== lifetime.data.lifetimeId
+    || lifetime.data.decisionEventId !== decisionEventId) {
+    staleOwnerHumanDecision(row);
+  }
+  const [pointerRow] = await tx.select({ payload: workflowTransitionEvents.payload })
+    .from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, row.companyId),
+      eq(workflowTransitionEvents.idempotencyKey, ownerHumanCurrentKey(lifetime.data.scope)),
+    )).for("update");
+  const pointer = ownerHumanCurrentSchema.safeParse(pointerRow?.payload);
+  if (!pointer.success || pointer.data.lifetimeId !== lifetime.data.lifetimeId
+    || !pointer.data.recoveryNeeded || pointer.data.requestKey !== lifetime.data.requestKey
+    || pointer.data.anchorIssueId !== lifetime.data.anchorIssueId
+    || !sameOwnerHumanValue(pointer.data.scope, lifetime.data.scope)) {
+    staleOwnerHumanDecision(row);
+  }
+}
+
 // C08 resolve gate: lock mission/current lifetime before the pending card CAS. The stored card is
 // rebuilt byte-for-byte and checked through the same binding authority as creation.
 export async function assertOwnerHumanDecisionCurrent(tx: OwnerHumanTx, row: DecisionRow,
@@ -41,8 +85,11 @@ export async function assertOwnerHumanDecisionCurrent(tx: OwnerHumanTx, row: Dec
   }
   const input = createInputFromDecision(row);
   const lifetimeCard = input.requestKey.startsWith("moi2:");
-  // Legacy moi1 delivery remains valid without a C08 lifetime; strict current-lifetime locking is moi2-only.
-  if (!lifetimeCard) return;
+  // Legacy moi1 delivery remains valid without a C08 lifetime; linked C08 lifetimes still fail closed when superseded.
+  if (!lifetimeCard) {
+    await assertLegacyOwnerHumanNotSuperseded(tx, row, input.requestKey);
+    return;
+  }
   if (!row.requestedByAgentId) throw conflict("Owner human decision is not current", {
     operatorDecisionId: row.id, code: "owner_human_decision_stale",
   });
