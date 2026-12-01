@@ -82,9 +82,8 @@ vi.mock("../services/operator-decisions-read.js", () => ({
   operatorDecisionReadService: () => mockOperatorDecisionRead,
 }));
 
-vi.mock("../services/operator-decisions-write.js", () => ({
-  operatorDecisionWriteService: () => mockOperatorDecisionWrite,
-}));
+vi.mock("../services/operator-decisions-write.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../services/operator-decisions-write.js")>()),
+  operatorDecisionWriteService: () => mockOperatorDecisionWrite }));
 
 vi.mock("../services/card-summaries.js", () => ({
   cardSummaryService: () => mockCardSummaries,
