@@ -42,6 +42,7 @@ import {
   terminalRestartPathAvailable,
 } from "./terminal-recovery-card-options.js";
 import { deriveResumeStartStep } from "./terminal-resume-from-decision.js";
+import { collectTargetErrorSuffix, loadLatestCollectTargetNotFound } from "../workflow/collect-target-fallback.js";
 export {
   hasEnoughActionableOptions,
   isPrerequisiteNoticeOption,
@@ -311,6 +312,7 @@ type TerminalHumanInputCardContext = {
   restartAvailable: boolean;
   /** [재개 대상 명시 C1] 재개 시작 단계 — 있으면 재개 옵션 라벨·설명에 대상 단계를 표시한다. */
   readonly resumeStartStepId?: string | null;
+  collectTargetNotice: string | null;
 };
 
 // [fail-loud] 시스템 경로는 제출 응답이 없으므로 카드 매핑/생성 실패를 activity+로그 로 남긴다.
@@ -473,6 +475,7 @@ export async function ensureTerminalHumanInputDecisionCard(
       actorType: "system",
       // [승인=재개 2026-10-23] 재개가 실제로 작동할 때만 “이 실행 이어서 진행(재개)” 선택지를 추가한다.
       ...cardOptions,
+      prerequisiteNotice: [cardOptions.prerequisiteNotice, context.collectTargetNotice].filter(Boolean).join("\n") || null,
     });
     return { ensured: true, reason: "card-created" };
   } catch (error) {
@@ -497,16 +500,15 @@ export async function emitTerminalMissionHumanOperatorReport(
     return { emitted: false, reason: "owner-action issue has no mission scope" };
   }
   const terminalFailedRuns = input.failedRuns.filter((run) => TERMINAL_FAILURE_RUN_STATUSES.has(run.status));
-  if (terminalFailedRuns.length === 0) {
-    return { emitted: false, reason: "no terminal failed/timed_out run in snapshot" };
+  if (terminalFailedRuns.length === 0) return { emitted: false, reason: "no terminal failed/timed_out run in snapshot" };
+  const collectNotFound = input.workflowRunId
+    ? await loadLatestCollectTargetNotFound(db, input.expectedCompanyId, input.workflowRunId) : null;
+  if (collectNotFound && !collectNotFound.userCorrectable) {
+    return { emitted: false, reason: "collect_target_not_found_self_cancelled" };
   }
-
-  const snapshotKey = buildTerminalMissionSnapshotKey({
-    companyId: input.expectedCompanyId,
-    missionId: input.expectedMissionId,
-    workflowRunId: input.workflowRunId,
-    failedRuns: terminalFailedRuns,
-  });
+  const collectDetail = collectNotFound ? `\n${collectTargetErrorSuffix(collectNotFound)}` : "";
+  const snapshotKey = buildTerminalMissionSnapshotKey({ companyId: input.expectedCompanyId, missionId: input.expectedMissionId,
+    workflowRunId: input.workflowRunId, failedRuns: terminalFailedRuns });
   const resumeCandidateRunId = terminalResumeCandidateRunId(input.workflowRunId, terminalFailedRuns);
   const resumePathAvailable = await terminalResumePathAvailable(db, input.expectedCompanyId,
     input.expectedMissionId, resumeCandidateRunId);
@@ -516,17 +518,12 @@ export async function emitTerminalMissionHumanOperatorReport(
   const resumeStartStepId = resumePathAvailable && resumeCandidateRunId
     ? await deriveResumeStartStep(db, resumeCandidateRunId)
     : null;
-  const body = buildTerminalMissionHumanOperatorComment({
-    issueId: input.issue.id,
-    issueIdentifier: input.issue.identifier,
-    missionTitle: input.missionTitle,
-    sourceIssueIdentifier: input.sourceIssueIdentifier,
-    failedRuns: terminalFailedRuns,
-    retryAttempts: input.retryAttempts,
-    retryMaxRetries: input.retryMaxRetries,
-    provider403Ladder: input.provider403Ladder ?? null,
-    resumeGuidance: terminalResumeGuidanceText(resumePathAvailable, "en"),
-  });
+  const body = `${buildTerminalMissionHumanOperatorComment({
+    issueId: input.issue.id, issueIdentifier: input.issue.identifier, missionTitle: input.missionTitle,
+    sourceIssueIdentifier: input.sourceIssueIdentifier, failedRuns: terminalFailedRuns,
+    retryAttempts: input.retryAttempts, retryMaxRetries: input.retryMaxRetries,
+    provider403Ladder: input.provider403Ladder ?? null, resumeGuidance: terminalResumeGuidanceText(resumePathAvailable, "en"),
+  })}${collectDetail}`;
   const sanitizedFailedRunsPayload = terminalFailedRuns
     .slice(0, FAILED_RUN_AGGREGATE_MAX)
     .map((run) => {
@@ -607,6 +604,7 @@ export async function emitTerminalMissionHumanOperatorReport(
       resumeAvailable: resumePathAvailable,
       restartAvailable: restartPathAvailable,
       resumeStartStepId,
+      collectTargetNotice: collectNotFound ? collectTargetErrorSuffix(collectNotFound) : null,
     };
 
     // atomic claim: 동시/재시도 중 정확히 한 번만 통과(design section 9 unique-index 패턴).
@@ -657,7 +655,7 @@ export async function emitTerminalMissionHumanOperatorReport(
         issueId: input.issue.id,
         authorAgentId: null,
         authorUserId: null,
-        body: locked.language === "ko" ? buildTerminalMissionHumanOperatorComment({ ...input, issueId: input.issue.id, issueIdentifier: input.issue.identifier, failedRuns: terminalFailedRuns, language: "ko", resumeGuidance: terminalResumeGuidanceText(resumePathAvailable, "ko") }) : body,
+        body: locked.language === "ko" ? `${buildTerminalMissionHumanOperatorComment({ ...input, issueId: input.issue.id, issueIdentifier: input.issue.identifier, failedRuns: terminalFailedRuns, language: "ko", resumeGuidance: terminalResumeGuidanceText(resumePathAvailable, "ko") })}${collectDetail}` : body,
       })
       .returning();
     void comment;
