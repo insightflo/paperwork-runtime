@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { artifactContractSchema } from "@paperclipai/shared/validators/artifact-contract";
 import { conflict, HttpError, unprocessable } from "../../errors.js";
+import { insertActivityRecord } from "../activity-log-records.js";
 import { resolveStepRunRequiresWorkProduct } from "../heartbeat-output-validation.js";
 import { isPathInsideOrEqual, resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
@@ -201,12 +202,28 @@ export async function executeStepCloseoutTool(input: {
           tx, companyId, issue, step: requiredStep.step, missionId: requiredStep.run.missionId, artifactPaths,
         });
         for (const artifact of verifiedArtifacts) {
-          await writeWorkflowLocalArtifact({
+          const write = await writeWorkflowLocalArtifact({
             db: tx as unknown as Db,
             issue,
             actor: { actorType: "agent", actorId: agentId, agentId, runId: heartbeatRunId },
             data: { path: artifact.path, type: "artifact" },
             registeredVia: "workflow_step_closeout",
+          });
+          await insertActivityRecord(tx as unknown as Db, {
+            companyId,
+            actorType: "agent",
+            actorId: agentId,
+            agentId,
+            runId: heartbeatRunId,
+            action: "issue.workflow_artifact_registered",
+            entityType: "issue",
+            entityId: issue.id,
+            details: {
+              identifier: issue.identifier,
+              workProductId: write.product.id,
+              type: write.product.type,
+              ...(write.product.metadata?.path ? { path: write.product.metadata.path } : {}),
+            },
           });
         }
       }
