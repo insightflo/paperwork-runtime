@@ -21,6 +21,7 @@ import { truncateToolOutput } from "../tool-output-truncator.js";
 import { compactPromptFooter } from "../prompt-footer-compactor.js";
 import { isForeignDominantLine } from "./mission-owner-human-input-card.js";
 import { DEAD_TARGET_RECOVERY_ACTION_OPTIONS } from "./terminal-recovery-card-options.js";
+import { isCmsPublishIntentFailure, REPLAY_PUBLISH_INTENT_OPTION_ID, RESET_PUBLISH_INTENT_OPTION_ID } from "./cms-publish-owner-actions.js";
 import {
   WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION,
   WORKFLOW_RESTART_FROM_START_OPTION_ID,
@@ -227,17 +228,23 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   const effectiveSourceIssueId = input.sourceIssueId && input.sourceIssueId !== input.anchorId
     ? input.sourceIssueId
     : null;
+  const cmsIntentFailure = isCmsPublishIntentFailure(combinedError);
+  const cmsOptions = [
+    { id: REPLAY_PUBLISH_INTENT_OPTION_ID, label: "같은 발행 의도 다시 적용", description: "기록된 CMS 발행 의도와 동일 payload만 멱등 재적용합니다." },
+    { id: RESET_PUBLISH_INTENT_OPTION_ID, label: "막힌 발행 의도 정리", description: "새 실행이 진행할 수 있게 stuck 의도를 사유와 함께 reset으로 정산합니다." },
+    ...DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
+  ];
 
   const noRunBinding: DeadTargetCardContext = {
     workflowRunId: null,
-    structuredOptions: DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
-    recommendedOptionId: isPermanentNotFound ? "cancel-mission" : null,
-    recommendationReason: isPermanentNotFound
-      ? "수집 대상이 404(없는 페이지)로 확인되어 취소를 권장합니다."
-      : null,
-    prerequisiteNotice: isPermanentNotFound
-      ? "입력 주소가 없는 페이지(404)여서 재시작으로 해결되지 않습니다 — 취소를 권장합니다."
-      : "종결된 원천은 재실행할 수 없어 아래 복구 방법 중 하나를 선택해야 합니다.",
+    structuredOptions: cmsIntentFailure ? cmsOptions : DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
+    recommendedOptionId: cmsIntentFailure ? REPLAY_PUBLISH_INTENT_OPTION_ID : isPermanentNotFound ? "cancel-mission" : null,
+    recommendationReason: cmsIntentFailure
+      ? "기록된 CMS 발행 의도가 적용되지 않은 채 멈췄으므로 새 실행이 아니라 같은 의도의 멱등 재적용을 권장합니다."
+      : isPermanentNotFound ? "수집 대상이 404(없는 페이지)로 확인되어 취소를 권장합니다." : null,
+    prerequisiteNotice: cmsIntentFailure
+      ? "CMS 발행 의도 잠금/미적용 상태입니다 — 처음부터 새 실행은 중복 발행 위험이 있으므로 replay/reset intent를 선택해 주세요."
+      : isPermanentNotFound ? "입력 주소가 없는 페이지(404)여서 재시작으로 해결되지 않습니다 — 취소를 권장합니다." : "종결된 원천은 재실행할 수 없어 아래 복구 방법 중 하나를 선택해야 합니다.",
     cardReason,
     cardEvidence,
     effectiveSourceIssueId,
@@ -273,22 +280,18 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   }
 
   return {
-    workflowRunId: source.id,
-    structuredOptions: [
-      {
-        id: WORKFLOW_RESTART_FROM_START_OPTION_ID,
-        label: WORKFLOW_RESTART_FROM_START_OPTION_LABEL,
-        description: WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION,
-      },
+    workflowRunId: cmsIntentFailure ? null : source.id,
+    structuredOptions: cmsIntentFailure ? cmsOptions : [
+      { id: WORKFLOW_RESTART_FROM_START_OPTION_ID, label: WORKFLOW_RESTART_FROM_START_OPTION_LABEL, description: WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION },
       ...DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
     ],
-    recommendedOptionId: isPermanentNotFound ? "cancel-mission" : WORKFLOW_RESTART_FROM_START_OPTION_ID,
-    recommendationReason: isPermanentNotFound
-      ? "수집 대상이 404(없는 페이지)로 확인되어 동일 조건 재시작으로는 해결되지 않으므로 취소를 권장합니다."
-      : "종결된 원천을 다시 열지 않고 같은 미션의 새 최상위 실행을 시작합니다.",
-    prerequisiteNotice: isPermanentNotFound
-      ? "입력 주소가 없는 페이지(404)여서 처음부터 새 실행을 시작해도 동일하게 실패합니다 — 취소를 권장합니다."
-      : null,
+    recommendedOptionId: cmsIntentFailure ? REPLAY_PUBLISH_INTENT_OPTION_ID : isPermanentNotFound ? "cancel-mission" : WORKFLOW_RESTART_FROM_START_OPTION_ID,
+    recommendationReason: cmsIntentFailure
+      ? "기록된 CMS 발행 의도가 적용되지 않은 채 멈췄으므로 새 실행이 아니라 같은 의도의 멱등 재적용을 권장합니다."
+      : isPermanentNotFound ? "수집 대상이 404(없는 페이지)로 확인되어 동일 조건 재시작으로는 해결되지 않으므로 취소를 권장합니다." : "종결된 원천을 다시 열지 않고 같은 미션의 새 최상위 실행을 시작합니다.",
+    prerequisiteNotice: cmsIntentFailure
+      ? "CMS 발행 의도 잠금/미적용 상태입니다 — 처음부터 새 실행은 추천하지 않습니다. stuck이면 reset 후 새 실행을 진행하세요."
+      : isPermanentNotFound ? "입력 주소가 없는 페이지(404)여서 처음부터 새 실행을 시작해도 동일하게 실패합니다 — 취소를 권장합니다." : null,
     cardReason,
     cardEvidence,
     effectiveSourceIssueId,
