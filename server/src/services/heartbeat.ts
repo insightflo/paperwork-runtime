@@ -23,6 +23,7 @@ import {
   agentWakeupRequests,
   activityLog,
   companies,
+  costEvents,
   heartbeatRunEvents,
   heartbeatRuns,
   workflowRuns,
@@ -70,6 +71,14 @@ import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
 import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import {
+  makeTurnBudgetContinuationCheckpoint,
+  readTurnBudgetContinuationCheckpoint,
+} from "@paperclipai/adapter-utils";
+import {
+  enforceTurnBudgetContinuationAdmissionAtDispatch,
+  assertTurnBudgetContinuationRuntimeResume,
+} from "./heartbeat-turn-budget-dispatch.js";
 import { hasSatisfiedWorkProductRegistration } from "./heartbeat-artifact-registration.js";
 export { hasSatisfiedWorkProductRegistration, workProductReferencesClaimedArtifact } from "./heartbeat-artifact-registration.js";
 import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
@@ -351,16 +360,6 @@ function findRegisteredServerAdapter(type: string) {
 
 export const CODEX_REAUTH_REQUIRED_PAUSE_REASON = "reauth_required";
 
-type SessionCompactionDecision = {
-  rotate: boolean;
-  reason: string | null;
-  handoffMarkdown: string | null;
-  handoffArtifact: SessionHandoffArtifact | null;
-  previousRunId: string | null;
-};
-
-
-
 
 
 export { prioritizeProjectWorkspaceCandidatesForRun };
@@ -468,6 +467,16 @@ export async function demoteAgentStuckDetachedAgentStatus(
       errorCode: "detached_agent_demoted",
     }, run.id);
   }
+}
+
+type AutomaticHeartbeatCostEventInput = typeof costEvents.$inferInsert & { runId: string; pricingSourceClass?: string | null };
+export async function recordAutomaticHeartbeatCostEvent(
+  db: Db, input: AutomaticHeartbeatCostEventInput, costs: ReturnType<typeof costService> = costService(db),
+): Promise<"recorded" | "duplicate"> {
+  const { runId, companyId, pricingSourceClass, ...eventInput } = input;
+  const automaticDedupeKey = `heartbeat-auto:v1:${companyId}:${runId}:${pricingSourceClass?.trim() || "unclassified"}`;
+  const inserted = await costs.createEventIfAbsent(companyId, { ...eventInput, heartbeatRunId: runId, automaticDedupeKey });
+  return inserted ? "recorded" : "duplicate";
 }
 
 export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) {
@@ -835,118 +844,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     );
   }
 
-  async function getLatestRunForSession(
-    agentId: string,
-    sessionId: string,
-    opts?: { excludeRunId?: string | null },
-  ) {
-    const conditions = [
-      eq(heartbeatRuns.agentId, agentId),
-      eq(heartbeatRuns.sessionIdAfter, sessionId),
-    ];
-    if (opts?.excludeRunId) {
-      conditions.push(sql`${heartbeatRuns.id} <> ${opts.excludeRunId}`);
-    }
-    return db
-      .select()
-      .from(heartbeatRuns)
-      .where(and(...conditions))
-      .orderBy(desc(heartbeatRuns.createdAt))
-      .limit(1)
-      .then((rows) => rows[0] ?? null);
-  }
-
-  type IssueScopedRawSessionResumeDecision =
-    | { readonly rotate: false }
-    | {
-        readonly rotate: true;
-        readonly previousSessionId: string;
-        readonly reason: string;
-      };
-
-  async function evaluateIssueScopedRawSessionResume(input: {
-    readonly agentId: string;
-    readonly currentIssueId: string | null;
-    readonly currentMissionId: string | null;
-    readonly currentRunId: string;
-    readonly sessionId: string | null;
-  }): Promise<IssueScopedRawSessionResumeDecision> {
-    const currentIssueId = readNonEmptyString(input.currentIssueId);
-    const currentMissionId = readNonEmptyString(input.currentMissionId);
-    const sessionId = readNonEmptyString(input.sessionId);
-    if (!sessionId) return { rotate: false };
-    if (!currentIssueId && !currentMissionId) return { rotate: false };
-
-    const previousRun = await getLatestRunForSession(input.agentId, sessionId, {
-      excludeRunId: input.currentRunId,
-    });
-    const previousContext = parseObject(previousRun?.contextSnapshot);
-    // [session hygiene] 미션 간 세션 재개 금지 — 같은 세션을 다른 미션 컨텍스트에서
-    //   재개하면 이전 미션의 대화 히스토리가 새 미션에 흘러든다. 미션이 다르면 회전.
-    const previousMissionId = readNonEmptyString(previousContext.missionId);
-    if (currentMissionId && previousMissionId && previousMissionId !== currentMissionId) {
-      return {
-        rotate: true,
-        previousSessionId: sessionId,
-        reason: `mission changed from ${previousMissionId} to ${currentMissionId}`,
-      };
-    }
-    const previousIssueId =
-      readNonEmptyString(previousRun?.issueId) ?? readNonEmptyString(previousContext.issueId);
-    if (!currentIssueId || !previousIssueId || previousIssueId === currentIssueId) return { rotate: false };
-
-    return {
-      rotate: true,
-      previousSessionId: sessionId,
-      reason: `workflow step issue changed from ${previousIssueId} to ${currentIssueId}`,
-    };
-  }
-
-  async function getOldestRunForSession(agentId: string, sessionId: string) {
-    return db
-      .select({
-        id: heartbeatRuns.id,
-        createdAt: heartbeatRuns.createdAt,
-      })
-      .from(heartbeatRuns)
-      .where(and(eq(heartbeatRuns.agentId, agentId), eq(heartbeatRuns.sessionIdAfter, sessionId)))
-      .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id))
-      .limit(1)
-      .then((rows) => rows[0] ?? null);
-  }
-
-  async function getLatestRawUsageForSession(
-    companyId: string,
-    agentId: string,
-    sessionId: string,
-    opts?: { excludeRunId?: string | null },
-  ) {
-    const conditions = [
-      eq(heartbeatRuns.companyId, companyId),
-      eq(heartbeatRuns.agentId, agentId),
-      eq(heartbeatRuns.sessionIdAfter, sessionId),
-      sql`${heartbeatRuns.usageJson} is not null`,
-    ];
-    if (opts?.excludeRunId) {
-      conditions.push(sql`${heartbeatRuns.id} <> ${opts.excludeRunId}`);
-    }
-    const pageSize = 50;
-    for (let offset = 0; ; offset += pageSize) {
-      const rows = await db
-        .select({ usageJson: heartbeatRuns.usageJson })
-        .from(heartbeatRuns)
-        .where(and(...conditions))
-        .orderBy(desc(heartbeatRuns.createdAt), desc(heartbeatRuns.id))
-        .limit(pageSize)
-        .offset(offset);
-      for (const row of rows) {
-        const usage = readRawUsageTotals(row.usageJson);
-        if (usage) return usage;
-      }
-      if (rows.length < pageSize) return null;
-    }
-  }
-
   async function resolveNormalizedUsageForSession(input: {
     companyId: string;
     agentId: string;
@@ -964,163 +861,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       };
     }
 
-    const previousRawUsage = await getLatestRawUsageForSession(companyId, agentId, sessionId, {
+    const previousRawUsage = await getLatestRawUsageForSession(db, companyId, agentId, sessionId, {
       excludeRunId: runId,
     });
     return resolveSessionUsageDelta(rawUsage, previousRawUsage, adapterType);
-  }
-
-  async function evaluateSessionCompaction(input: {
-    agent: typeof agents.$inferSelect;
-    sessionId: string | null;
-    issueId: string | null;
-    missionId?: string | null;
-  }): Promise<SessionCompactionDecision> {
-    const { agent, sessionId, issueId } = input;
-    if (!sessionId) {
-      return {
-        rotate: false,
-        reason: null,
-        handoffMarkdown: null,
-        handoffArtifact: null,
-        previousRunId: null,
-      };
-    }
-
-    const policy = parseSessionCompactionPolicy(agent);
-    if (!policy.enabled || !hasSessionCompactionThresholds(policy)) {
-      return {
-        rotate: false,
-        reason: null,
-        handoffMarkdown: null,
-        handoffArtifact: null,
-        previousRunId: null,
-      };
-    }
-
-    const fetchLimit = Math.max(policy.maxSessionRuns > 0 ? policy.maxSessionRuns + 1 : 0, 4);
-    const runs = await db
-      .select({
-        id: heartbeatRuns.id,
-        createdAt: heartbeatRuns.createdAt,
-        usageJson: heartbeatRuns.usageJson,
-        resultJson: heartbeatRuns.resultJson,
-        error: heartbeatRuns.error,
-      })
-      .from(heartbeatRuns)
-      .where(and(eq(heartbeatRuns.agentId, agent.id), eq(heartbeatRuns.sessionIdAfter, sessionId)))
-      .orderBy(desc(heartbeatRuns.createdAt))
-      .limit(fetchLimit);
-
-    if (runs.length === 0) {
-      return {
-        rotate: false,
-        reason: null,
-        handoffMarkdown: null,
-        handoffArtifact: null,
-        previousRunId: null,
-      };
-    }
-
-    const latestRun = runs[0] ?? null;
-    const oldestRun =
-      policy.maxSessionAgeHours > 0
-        ? await getOldestRunForSession(agent.id, sessionId)
-        : runs[runs.length - 1] ?? latestRun;
-    const latestRawUsage = policy.maxRawInputTokens > 0
-      ? runs
-        .map((run) => readRawUsageTotals(run.usageJson))
-        .find((usage): usage is UsageTotals => usage !== null)
-        ?? await getLatestRawUsageForSession(agent.companyId, agent.id, sessionId)
-      : null;
-    const tokenRotationTrigger = resolveSessionRotationTokenTrigger(latestRawUsage, policy.maxRawInputTokens);
-    const sessionAgeHours =
-      latestRun && oldestRun
-        ? Math.max(
-            0,
-            (new Date(latestRun.createdAt).getTime() - new Date(oldestRun.createdAt).getTime()) / (1000 * 60 * 60),
-          )
-        : 0;
-
-    let reason: string | null = null;
-    if (policy.maxSessionMessages > 0) {
-      // [session hygiene] 재개 히스토리 상한 — usageJson이 비어 토큰 트리거가 동작하지
-      //   않아도 세션 파일의 메시지 수로 무한 증식(hermes-era 136+ 메시지 사례)을 막는다.
-      const sessionMessageCount = await countSessionFileMessages(sessionId, {
-        stopAfter: policy.maxSessionMessages,
-      });
-      if (sessionMessageCount !== null && sessionMessageCount > policy.maxSessionMessages) {
-        reason = `session exceeded ${policy.maxSessionMessages} messages`;
-      }
-    }
-    if (!reason && policy.maxSessionRuns > 0 && runs.length > policy.maxSessionRuns) {
-      reason = `session exceeded ${policy.maxSessionRuns} runs`;
-    } else if (tokenRotationTrigger) {
-      reason = tokenRotationTrigger.source === "turn_context"
-        ? `session turn context reached ${formatCount(tokenRotationTrigger.tokens)} tokens ` +
-          `(threshold ${formatCount(policy.maxRawInputTokens)})`
-        : tokenRotationTrigger.source === "raw_input"
-          ? `session raw input reached ${formatCount(tokenRotationTrigger.tokens)} tokens ` +
-            `(threshold ${formatCount(policy.maxRawInputTokens)})`
-          : `session cached input reached ${formatCount(tokenRotationTrigger.tokens)} tokens ` +
-            `(threshold ${formatCount(policy.maxRawInputTokens)})`;
-    } else if (policy.maxSessionAgeHours > 0 && sessionAgeHours >= policy.maxSessionAgeHours) {
-      reason = `session age reached ${Math.floor(sessionAgeHours)} hours`;
-    }
-
-    if (!reason || !latestRun) {
-      return {
-        rotate: false,
-        reason: null,
-        handoffMarkdown: null,
-        handoffArtifact: null,
-        previousRunId: latestRun?.id ?? null,
-      };
-    }
-
-    const latestSummary = summarizeHeartbeatRunResultJson(latestRun.resultJson);
-    const latestTextSummary =
-      readNonEmptyString(latestSummary?.summary) ??
-      readNonEmptyString(latestSummary?.result) ??
-      readNonEmptyString(latestSummary?.message) ??
-      readNonEmptyString(latestRun.error);
-
-    // [A안] 세션 회전 시 결정원장 포인터(미션+판번호)를 실어 다음 세션이
-    // 권위 있는 구조 레코드(mission_rolling_state)를 찾게 한다. 표시용 맥락일 뿐.
-    const decisionLogPointer = input.missionId
-      ? await resolveMissionDecisionLogPointer(db, input.missionId)
-      : null;
-
-    const handoffMarkdown = [
-      "Paperclip session handoff:",
-      `- Previous session: ${sessionId}`,
-      issueId ? `- Issue: ${issueId}` : "",
-      `- Rotation reason: ${reason}`,
-      latestTextSummary ? `- Last run summary: ${latestTextSummary}` : "",
-      decisionLogPointer
-        ? `- Mission decision log: mission ${decisionLogPointer.missionId} rolling state revision ${decisionLogPointer.revision} (authoritative decision statuses: confirmed/under_review/retired)`
-        : "",
-      "Continue from the current task state. Rebuild only the minimum context you need.",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const handoffArtifact = buildSessionHandoffArtifact({
-      previousSessionId: sessionId,
-      previousRunId: latestRun.id,
-      issueId,
-      rotationReason: reason,
-      lastRunSummaryText: latestTextSummary ?? null,
-      // 원장이 실제로 존재할 때만 필드가 실린다(없으면 기존 형태 유지).
-      missionDecisionLogPointer: decisionLogPointer ?? undefined,
-    });
-
-    return {
-      rotate: true,
-      reason,
-      handoffMarkdown,
-      handoffArtifact,
-      previousRunId: latestRun.id,
-    };
   }
 
   async function resolveSessionBeforeForWakeup(
@@ -2397,22 +2141,11 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       .where(eq(agentRuntimeState.agentId, agent.id));
 
     if (additionalCostCents > 0 || hasTokenUsage) {
-      const costs = costService(db, budgetHooks);
-      await costs.createEvent(agent.companyId, {
-        heartbeatRunId: run.id,
-        agentId: agent.id,
-        issueId: ledgerScope.issueId,
-        projectId: ledgerScope.projectId,
-        provider,
-        biller,
-        billingType,
-        model: result.model ?? "unknown",
-        inputTokens,
-        cachedInputTokens,
-        outputTokens,
-        costCents: additionalCostCents,
-        occurredAt: new Date(),
-      });
+      await recordAutomaticHeartbeatCostEvent(db, {
+        runId: run.id, companyId: agent.companyId, agentId: agent.id, issueId: ledgerScope.issueId, projectId: ledgerScope.projectId,
+        provider, biller, billingType, model: result.model ?? "unknown",
+        inputTokens, cachedInputTokens, outputTokens, costCents: additionalCostCents, occurredAt: new Date(), pricingSourceClass: result.costPricingStatus,
+      }, costService(db, budgetHooks));
     }
   }
 
@@ -2789,7 +2522,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         executionFrame.noActualInvocationConfirmed = true;
         return { kind: "legacy" };
       }
-      if (executionFrame.c5ExecutionOptedIn && !c5RefusalConfirmed && !actual && !executionFrame.adapterInvocationAttempted) {
+      if (executionFrame.c5ExecutionOptedIn && !c5RefusalConfirmed && !actual && !executionFrame.adapterInvocationAttempted
+        && finished.errorCode !== TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE
+        && finished.errorCode !== TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE) {
         return holdOwnerRelease("adapter_start_outcome_unproven");
       }
       const positivelyNonworkflow = expectsV1 && current
@@ -2825,13 +2560,17 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         return holdOwnerRelease("terminal_actual_or_workflow_identity_unobserved");
       }
       if (!actual && !executionFrame.adapterInvocationAttempted) {
-        if (expectsV1 && !positivelyNonworkflow
-          && (!executionFrame.identityObserved || !actualDrainIdentity)) {
-          return holdOwnerRelease("terminal_identity_missing_before_actual");
-        }
-        if (expectsV1 && !positivelyNonworkflow && actualDrainIdentity
-          && !heartbeatActualIdentityMatchesRun(actualDrainIdentity, finished)) {
-          return holdOwnerRelease("terminal_identity_attempt_mismatch_before_actual");
+        const provenContinuationRefusal = finished.errorCode === TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE
+          || finished.errorCode === TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE;
+        if (!provenContinuationRefusal) {
+          if (expectsV1 && !positivelyNonworkflow
+            && (!executionFrame.identityObserved || !actualDrainIdentity)) {
+            return holdOwnerRelease("terminal_identity_missing_before_actual");
+          }
+          if (expectsV1 && !positivelyNonworkflow && actualDrainIdentity
+            && !heartbeatActualIdentityMatchesRun(actualDrainIdentity, finished)) {
+            return holdOwnerRelease("terminal_identity_attempt_mismatch_before_actual");
+          }
         }
         executionFrame.noActualInvocationConfirmed = true;
       }
@@ -3607,8 +3346,20 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     let runtimeSessionIdForAdapter =
       readNonEmptyString(runtimeSessionParams?.sessionId) ?? runtimeSessionFallback;
     let runtimeSessionParamsForAdapter = runtimeSessionParams;
+    const admittedContinuationCheckpoint = readTurnBudgetContinuationCheckpoint(context);
+    if (isTurnBudgetContinuationContext(context) && admittedContinuationCheckpoint) {
+      runtimeSessionIdForAdapter = admittedContinuationCheckpoint.sessionId;
+      runtimeSessionParamsForAdapter = admittedContinuationCheckpoint.sessionParams ?? {
+        sessionId: admittedContinuationCheckpoint.sessionId,
+        ...(admittedContinuationCheckpoint.cwd ? { cwd: admittedContinuationCheckpoint.cwd } : {}),
+      };
+      previousSessionDisplayId = truncateDisplayId(
+        admittedContinuationCheckpoint.displayId ?? admittedContinuationCheckpoint.sessionId,
+      );
+    }
+    const turnBudgetContinuationCheckpointBeforeRotation = runtimeSessionIdForAdapter ?? previousSessionDisplayId;
 
-    const issueScopedRawSessionResume = await evaluateIssueScopedRawSessionResume({
+    const issueScopedRawSessionResume = await evaluateIssueScopedRawSessionResume(db, {
       agentId: agent.id,
       currentIssueId: issueId,
       currentMissionId: missionId,
@@ -3617,9 +3368,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     });
     const sessionCompaction = issueScopedRawSessionResume.rotate
       ? null
-      : await evaluateSessionCompaction({
+      : await evaluateSessionCompaction(db, {
           agent,
-          sessionId: previousSessionDisplayId ?? runtimeSessionIdForAdapter,
+          sessionId: runtimeSessionIdForAdapter ?? previousSessionDisplayId,
           issueId,
           missionId,
         });
@@ -3651,6 +3402,17 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       delete context.paperclipSessionRotationReason;
       delete context.paperclipPreviousSessionId;
     }
+
+    await enforceTurnBudgetContinuationAdmissionAtDispatch({
+      db,
+      run,
+      context,
+      admittedCheckpointSessionId: admittedContinuationCheckpoint?.sessionId ?? null,
+      actualCheckpointBeforeRotation: turnBudgetContinuationCheckpointBeforeRotation,
+      issueScopedRotation: issueScopedRawSessionResume,
+      sessionCompaction,
+      effectiveExecutionAdapterType,
+    });
     let instructionInjectionPlan = null as Awaited<ReturnType<typeof prepareInstructionInjection>>;
     try {
       instructionInjectionPlan = await prepareInstructionInjection({
@@ -3712,7 +3474,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         adapterType: effectiveExecutionAdapterType,
       });
       const normalizedUsage = sessionUsageResolution.normalizedUsage;
-      const usageJson = normalizedUsage || result.costUsd != null
+      const usageJson = normalizedUsage || result.costUsd != null || result.costPricingStatus != null
         ? ({
             ...(normalizedUsage ?? {}),
             ...(rawUsage ? {
@@ -3732,7 +3494,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             provider: readNonEmptyString(result.provider) ?? "unknown",
             biller: resolveLedgerBiller(result),
             model: readNonEmptyString(result.model) ?? "unknown",
-            ...(result.costUsd != null ? { costUsd: result.costUsd } : {}),
+            ...(result.costUsd !== undefined || result.costPricingStatus != null ? { costUsd: result.costUsd ?? null } : {}), ...(result.costPricingStatus != null ? { costPricingStatus: result.costPricingStatus } : {}),
             billingType: normalizeLedgerBillingType(result.billingType),
           } as Record<string, unknown>)
         : null;
@@ -4181,6 +3943,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         executionFrame.identityObserved = true;
         executionFrame.actualDrainIdentity = actualDrainIdentity;
       }
+      assertTurnBudgetContinuationRuntimeResume({
+        context, runtime: runtimeForAdapter, cwd: executionWorkspace.cwd, effectiveExecutionAdapterType,
+      });
       const fencedAdapterExecution = await executeFencedEffect(db, {
         companyId: agent.companyId,
         effectKind: HEARTBEAT_ADAPTER_EXECUTE_EFFECT_KIND,
@@ -4713,8 +4478,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           //   폴백 체인 대신 쿨다운 백오프 재시도로 흡수한다. 예산 소진 시에도 인간 카드 없이
           //   defer 한다(사용자 원칙 — overload ≠ 계정 한도 소진).
           const overloadFailure = resolveOverloadFailureHandling({
-            errorText: finalizedRun.error ?? adapterResult.errorMessage
-              ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
+            errorText: finalizedRun.error ?? adapterResult.errorMessage ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
+            errorCode: failedErrorCode,
             processLossRetryCount: finalizedRun.processLossRetryCount,
           });
           if (overloadFailure.isOverload) {
@@ -4756,10 +4521,17 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             errorMessage: adapterResult.errorMessage ?? null,
             exitCode: adapterResult.exitCode ?? null,
             overload: overloadFailure.isOverload,
+            checkpoint: makeTurnBudgetContinuationCheckpoint({
+              adapterType: effectiveExecutionAdapterType,
+              sessionId: nextSessionState.legacySessionId ?? readNonEmptyString(nextSessionState.params?.sessionId) ?? persistedSessionIdAfter,
+              sessionParams: nextSessionState.params,
+              displayId: nextSessionState.displayId,
+              cwd: readNonEmptyString(nextSessionState.params?.cwd) ?? executionWorkspace.cwd,
+            }),
             appendRunEvent: (event) => appendRunEvent(finalizedRun, seq++, event),
           });
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
-          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback;
+          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback || isNonRetryableTypedFailureErrorCode(failedErrorCode);
           const transientRetryQueued =
             !overloadFailure.isOverload &&
             !devinLocalRoutingRecovery &&
@@ -5007,6 +4779,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         //   폴백 체인 대신 쿨다운 백오프 재시도로 흡수한다. 예산 소진 시에도 인간 카드 없이 defer.
         const overloadFailure = resolveOverloadFailureHandling({
           errorText: failedRun.error ?? message,
+          errorCode,
           processLossRetryCount: failedRun.processLossRetryCount,
         });
         if (overloadFailure.isOverload && !c5Held) {
@@ -7624,6 +7397,17 @@ import { applyPaperclipApiContext } from "./heartbeat-api-address.js";
 import { buildCodexAuthAutoBlockedComment } from "./heartbeat-run-presentation.js";
 import { parseIssueAssigneeAdapterOverrides } from "./heartbeat-assignee-adapter-overrides.js";
 import { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";
+import {
+  evaluateIssueScopedRawSessionResume,
+  evaluateSessionCompaction,
+  evaluateTurnBudgetContinuationRotation,
+  getLatestRawUsageForSession,
+  isNonRetryableTypedFailureErrorCode,
+  isTurnBudgetContinuationContext,
+  TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
+  TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
+  TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE,
+} from "./heartbeat-retry-context.js";
 import { isSucceededHeartbeatRunStatus } from "./heartbeat-run-status.js";
 import { containsToolLimitLifecycleFailure } from "./heartbeat-failure-classification.js";
 import { isTrackedLocalChildProcessAdapter } from "./heartbeat-process-liveness.js";

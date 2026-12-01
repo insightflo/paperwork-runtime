@@ -10,8 +10,12 @@ export function parseIssueAssigneeAdapterOverrides(
 ): ParsedIssueAssigneeAdapterOverrides | null {
   const parsed = parseObject(raw);
   const parsedAdapterConfig = parseObject(parsed.adapterConfig);
+  // Issue/assignee overrides are agent-influenceable input, not trusted operator
+  // policy. Fuse budgets and long profiles must come only from the agent's
+  // operator-controlled adapter config.
+  const { perCallTimeFuse: _untrustedPerCallTimeFuse, ...sanitizedAdapterConfig } = parsedAdapterConfig;
   const adapterConfig =
-    Object.keys(parsedAdapterConfig).length > 0 ? parsedAdapterConfig : null;
+    Object.keys(sanitizedAdapterConfig).length > 0 ? sanitizedAdapterConfig : null;
   const useProjectWorkspace =
     typeof parsed.useProjectWorkspace === "boolean"
       ? parsed.useProjectWorkspace

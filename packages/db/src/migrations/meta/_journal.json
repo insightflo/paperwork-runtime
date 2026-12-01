@@ -1009,6 +1009,13 @@
       "when": 1796006542567,
       "tag": "0144_wakeup_and_step_partial_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1796075323676,
+      "tag": "0145_cost_event_automatic_dedupe",
+      "breakpoints": true
     }
   ]
 }

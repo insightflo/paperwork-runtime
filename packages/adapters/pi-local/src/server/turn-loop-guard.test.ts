@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS,
   PiTurnLoopGuard,
   PI_NO_PROGRESS_LOOP_ERROR_CODE,
+  PI_PER_CALL_TIME_FUSE_ERROR_CODE,
   PI_TURN_BUDGET_EXCEEDED_ERROR_CODE,
+  resolvePiPerCallTimeFuseConfig,
 } from "./turn-loop-guard.js";
 
 const line = (event: Record<string, unknown>) => JSON.stringify(event);
@@ -13,6 +16,63 @@ function toolStart(toolCallId: string, toolName: string, args: Record<string, un
 
 function toolEnd(toolCallId: string, result: unknown, isError: boolean) {
   return line({ type: "tool_execution_end", toolCallId, result, isError });
+}
+
+type TimerCallback = () => void;
+
+class FakeMonotonicClock {
+  private nowMs = 0;
+  private nextHandle = 1;
+  private readonly timers = new Map<number, { at: number; callback: TimerCallback }>();
+
+  now(): number {
+    return this.nowMs;
+  }
+
+  setTimeout(callback: TimerCallback, ms: number): number {
+    const handle = this.nextHandle++;
+    this.timers.set(handle, { at: this.nowMs + ms, callback });
+    return handle;
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.timers.delete(Number(handle));
+  }
+
+  advance(ms: number): void {
+    const target = this.nowMs + ms;
+    for (;;) {
+      let earliestHandle = 0;
+      let earliest: { at: number; callback: TimerCallback } | null = null;
+      for (const [handle, timer] of this.timers) {
+        if (timer.at > target) continue;
+        if (!earliest || timer.at < earliest.at) {
+          earliestHandle = handle;
+          earliest = timer;
+        }
+      }
+      if (!earliest) break;
+      this.timers.delete(earliestHandle);
+      this.nowMs = earliest.at;
+      earliest.callback();
+    }
+    this.nowMs = target;
+  }
+
+  activeCount(): number {
+    return this.timers.size;
+  }
+}
+
+type RecordedAbort = { errorCode: string; message: string; toolName?: string };
+
+function timeFuseGuard(config: Record<string, unknown>, clock: FakeMonotonicClock, aborts: RecordedAbort[]) {
+  const guard = new PiTurnLoopGuard({
+    maxTurns: 60,
+    timeFuse: { ...resolvePiPerCallTimeFuseConfig(config), clock },
+  });
+  guard.beginAttempt("attempt-1", (abort) => aborts.push(abort));
+  return guard;
 }
 
 describe("PiTurnLoopGuard", () => {
@@ -105,5 +165,121 @@ describe("PiTurnLoopGuard", () => {
     for (let turn = 1; turn <= 100; turn += 1) {
       expect(guard.observeLine(line({ type: "turn_start" }))).toBeNull();
     }
+  });
+
+  it("resolves the explicit default and operator-configured trusted profiles", () => {
+    expect(resolvePiPerCallTimeFuseConfig({}).defaultBudgetMs).toBe(DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS);
+    expect(resolvePiPerCallTimeFuseConfig({ perCallTimeFuse: { defaultBudgetMs: 0 } }).defaultBudgetMs)
+      .toBe(DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS);
+    const resolved = resolvePiPerCallTimeFuseConfig({
+      perCallTimeFuse: {
+        defaultBudgetMs: 120_000,
+        profile: "long",
+        profiles: { long: 900_000, zero: 0 },
+        toolProfiles: { build: "long", export: "long", bash: "missing" },
+      },
+    });
+    expect(resolved).toMatchObject({
+      defaultBudgetMs: 120_000,
+      profileBudgetMs: 900_000,
+      toolBudgetsMs: { build: 900_000, export: 900_000 },
+    });
+  });
+
+  it("aborts a silent hung tool call exactly once at the per-call fuse", () => {
+    const clock = new FakeMonotonicClock();
+    const aborts: RecordedAbort[] = [];
+    const guard = timeFuseGuard({ perCallTimeFuse: { defaultBudgetMs: 100 } }, clock, aborts);
+    expect(guard.observeLine(toolStart("call-hung", "bash", { command: "sleep 999" }))).toBeNull();
+    clock.advance(99);
+    expect(aborts).toHaveLength(0);
+    clock.advance(1);
+    expect(aborts).toHaveLength(1);
+    expect(aborts[0]).toMatchObject({ errorCode: PI_PER_CALL_TIME_FUSE_ERROR_CODE, toolName: "bash" });
+    expect(aborts[0]!.message).toContain("per-call time fuse");
+    expect(aborts[0]!.message).not.toContain("sleep 999");
+    clock.advance(1_000);
+    expect(aborts).toHaveLength(1);
+  });
+
+  it("lets a ten-minute trusted build finish under a fake clock", () => {
+    const clock = new FakeMonotonicClock();
+    const aborts: RecordedAbort[] = [];
+    const guard = timeFuseGuard({
+      perCallTimeFuse: {
+        defaultBudgetMs: 1_000,
+        profiles: { long: 900_000 },
+        toolProfiles: { build: "long" },
+      },
+    }, clock, aborts);
+    expect(guard.observeLine(toolStart("build-1", "build", { target: "workspace" }))).toBeNull();
+    clock.advance(600_000);
+    expect(aborts).toHaveLength(0);
+    expect(guard.observeLine(toolEnd("build-1", "build complete", false))).toBeNull();
+    clock.advance(900_000);
+    expect(aborts).toHaveLength(0);
+  });
+
+  it("tracks overlapping call ids independently", () => {
+    const clock = new FakeMonotonicClock();
+    const aborts: RecordedAbort[] = [];
+    const guard = timeFuseGuard({ perCallTimeFuse: { defaultBudgetMs: 100 } }, clock, aborts);
+    guard.observeLine(toolStart("alpha", "read", { path: "a" }));
+    guard.observeLine(toolStart("beta", "write", { path: "b" }));
+    clock.advance(50);
+    expect(guard.observeLine(toolEnd("alpha", "done", false))).toBeNull();
+    clock.advance(50);
+    expect(aborts).toHaveLength(1);
+    expect(aborts[0]!.toolName).toBe("write");
+  });
+
+  it("does not restart the monotonic fuse when a start event is repeated", () => {
+    const clock = new FakeMonotonicClock();
+    const aborts: RecordedAbort[] = [];
+    const guard = timeFuseGuard({ perCallTimeFuse: { defaultBudgetMs: 120 } }, clock, aborts);
+    guard.observeLine(toolStart("repeat-start", "bash", { command: "build" }));
+    clock.advance(80);
+    guard.observeLine(toolStart("repeat-start", "bash", { command: "build" }));
+    clock.advance(50);
+    expect(aborts).toHaveLength(1);
+  });
+
+  it("cancels the fuse when completion wins the race with expiry", () => {
+    const clock = new FakeMonotonicClock();
+    const aborts: RecordedAbort[] = [];
+    const guard = timeFuseGuard({ perCallTimeFuse: { defaultBudgetMs: 100 } }, clock, aborts);
+    guard.observeLine(toolStart("race", "bash", { command: "make" }));
+    clock.advance(99);
+    guard.observeLine(toolEnd("race", "done", false));
+    clock.advance(1_000);
+    expect(aborts).toHaveLength(0);
+    expect(clock.activeCount()).toBe(0);
+  });
+
+  it("does not treat changing poll output as a loop", () => {
+    const guard = new PiTurnLoopGuard({ maxTurns: 60 });
+    for (let index = 1; index <= 6; index += 1) {
+      const id = `poll-${index}`;
+      expect(guard.observeLine(toolStart(id, "read", { path: "status.json" }))).toBeNull();
+      expect(guard.observeLine(toolEnd(id, `processed ${index}`, false))).toBeNull();
+    }
+  });
+
+  it("cancels timers on attempt exit and leaves no stale timer for a restarted attempt", () => {
+    const clock = new FakeMonotonicClock();
+    const aborts: RecordedAbort[] = [];
+    const guard = timeFuseGuard({ perCallTimeFuse: { defaultBudgetMs: 100 } }, clock, aborts);
+    guard.observeLine(toolStart("same-call", "bash", { command: "sleep 10" }));
+    expect(clock.activeCount()).toBe(1);
+    guard.endAttempt();
+    expect(clock.activeCount()).toBe(0);
+    clock.advance(1_000);
+    expect(aborts).toHaveLength(0);
+    guard.beginAttempt("attempt-2", (abort) => aborts.push(abort));
+    guard.observeLine(toolStart("same-call", "bash", { command: "sleep 10" }));
+    clock.advance(100);
+    expect(aborts).toHaveLength(1);
+    guard.endAttempt();
+    expect(clock.activeCount()).toBe(0);
   });
 });
