@@ -10,10 +10,8 @@ import {
   loadInstructionsWithInlinedReferences,
 } from "@paperclipai/adapter-utils/instructions";
 import {
-  asString,
-  asNumber,
-  asStringArray,
-  parseObject,
+  asString, asNumber, asStringArray, parseObject,
+  appendWithCap,
   buildPaperclipEnv,
   buildPaperclipExecutionEnv,
   redactEnvForLogs,
@@ -79,7 +77,6 @@ export { buildPiRuntimeResourceArgs } from "./execute-runtime-utils.js";
 export { ensurePiSkillsInjected, resetPiSkillsInjectCacheForTests } from "./isolated-skills.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
-
 
 async function ensureSessionsDir(sessionsDir: string): Promise<string> {
   await fs.mkdir(sessionsDir, { recursive: true });
@@ -385,6 +382,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
     // Buffer stdout by lines to handle partial JSON chunks
     let stdoutBuffer = "";
+    const capturedOutput = { stdout: "", stderr: "" };
     let turnLoopAbort: PiTurnLoopGuardAbort | null = null;
     // pi --mode rpc exits on stdin EOF: if stdin closes right after the prompt
     // is written, pi accepts the prompt, records the user message, and exits 0
@@ -456,6 +454,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
     };
     const bufferedOnLog = async (stream: "stdout" | "stderr", chunk: string) => {
+      capturedOutput[stream] = appendWithCap(capturedOutput[stream], chunk);
       if (stream === "stderr") {
         // Pass stderr through immediately (not JSONL)
         await onLog(stream, chunk);
@@ -565,6 +564,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         settleShutdown: () => terminateAttemptProcessTree.settle(),
         pid: () => childPid,
         startedAtMs: () => childStartedAtMs,
+        output: () => ({ stdout: capturedOutput.stdout, stderr: capturedOutput.stderr }),
       });
     } finally {
       writeStdinChunk = null;

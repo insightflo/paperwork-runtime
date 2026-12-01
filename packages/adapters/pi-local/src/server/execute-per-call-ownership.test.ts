@@ -29,13 +29,19 @@ async function prepareFixture() {
   await writeExecutable(intermediatePath, `
 const fs = require("node:fs");
 const { spawn } = require("node:child_process");
-const daemon = spawn(process.execPath, [${JSON.stringify(daemonPath)}], {
-  detached: true,
-  stdio: ["ignore", "inherit", "inherit"],
-  env: process.env,
-});
-fs.writeFileSync(process.env.PI_TEST_DAEMON_PID_PATH, String(daemon.pid));
-setTimeout(() => process.exit(0), 250);
+const daemonDelayMs = Number(process.env.PI_TEST_DAEMON_DELAY_MS ?? "0");
+const exitDelayMs = Number(process.env.PI_TEST_INTERMEDIATE_EXIT_DELAY_MS ?? "250");
+const spawnDaemon = () => {
+  const daemon = spawn(process.execPath, [${JSON.stringify(daemonPath)}], {
+    detached: true,
+    stdio: ["ignore", "inherit", "inherit"],
+    env: process.env,
+  });
+  fs.writeFileSync(process.env.PI_TEST_DAEMON_PID_PATH, String(daemon.pid));
+};
+if (daemonDelayMs === 0) spawnDaemon();
+else setTimeout(spawnDaemon, daemonDelayMs);
+setTimeout(() => process.exit(0), daemonDelayMs + exitDelayMs);
 `);
   await writeExecutable(launcherPath, `
 const { spawn } = require("node:child_process");
@@ -59,6 +65,17 @@ process.stdin.on("data", (chunk) => {
   fs.appendFileSync(process.env.PI_TEST_CAPTURE_PATH, chunk);
   if (started) return;
   started = true;
+  if (process.env.PI_TEST_PREFUSE_OUTPUT === "1") {
+    process.stdout.write(JSON.stringify({
+      type: "turn_end",
+      message: {
+        role: "assistant",
+        content: "pre-fuse usage evidence",
+        usage: { input: 123, output: 45, cacheRead: 67, cost: { total: 0.0123 } },
+      },
+    }) + "\\n");
+    process.stderr.write("pre-fuse stderr marker\\n");
+  }
   spawn(process.execPath, [${JSON.stringify(launcherPath)}], {
     stdio: ["ignore", "inherit", "inherit"],
     env: process.env,
@@ -74,7 +91,10 @@ process.stdin.on("data", (chunk) => {
   return { root, cwd, home, command, capturePath, daemonPidPath };
 }
 
-function buildContext(fixture: Awaited<ReturnType<typeof prepareFixture>>): AdapterExecutionContext {
+function buildContext(
+  fixture: Awaited<ReturnType<typeof prepareFixture>>,
+  options: { env?: Record<string, string>; perCallTimeFuse?: Record<string, number> } = {},
+): AdapterExecutionContext {
   return {
     runId: "run-ownership",
     agent: {
@@ -93,11 +113,13 @@ function buildContext(fixture: Awaited<ReturnType<typeof prepareFixture>>): Adap
         HOME: fixture.home,
         PI_TEST_CAPTURE_PATH: fixture.capturePath,
         PI_TEST_DAEMON_PID_PATH: fixture.daemonPidPath,
+        ...options.env,
       },
       perCallTimeFuse: {
         defaultBudgetMs: 700,
         shutdownHardBoundMs: 2_000,
         ownershipPollMs: 50,
+        ...options.perCallTimeFuse,
       },
     },
     context: {},
@@ -151,4 +173,42 @@ describe("pi_local continuous process ownership integration", () => {
       await fs.rm(fixture.root, { recursive: true, force: true });
     }
   }, 10_000);
+
+  it("preserves pre-fuse output and usage when inherited pipes keep close pending", async () => {
+    const fixture = await prepareFixture();
+    let daemonPid: number | null = null;
+    const startedAt = performance.now();
+    try {
+      const result = await execute(buildContext(fixture, {
+        env: {
+          PI_TEST_PREFUSE_OUTPUT: "1",
+          PI_TEST_DAEMON_DELAY_MS: "600",
+          PI_TEST_INTERMEDIATE_EXIT_DELAY_MS: "5",
+        },
+        perCallTimeFuse: {
+          defaultBudgetMs: 1_200,
+          shutdownHardBoundMs: 1_000,
+          ownershipPollMs: 10_000,
+        },
+      }));
+      daemonPid = Number(await fs.readFile(fixture.daemonPidPath, "utf8"));
+
+      expect(result.errorCode).toBe(PI_PER_CALL_TIME_FUSE_ERROR_CODE);
+      expect(pidIsAlive(daemonPid)).toBe(true);
+      expect(String(result.resultJson?.stdout ?? "")).toContain("pre-fuse usage evidence");
+      expect(String(result.resultJson?.stderr ?? "")).toContain("pre-fuse stderr marker");
+      expect(result.usage).toMatchObject({
+        inputTokens: 123,
+        outputTokens: 45,
+        cachedInputTokens: 67,
+      });
+      expect(result.costUsd).toBeCloseTo(0.0123, 4);
+      expect(result.costPricingStatus).toBe("measured");
+      expect(performance.now() - startedAt).toBeLessThan(7_000);
+    } finally {
+      killIfAlive(daemonPid);
+      await fs.rm(fixture.root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
 });

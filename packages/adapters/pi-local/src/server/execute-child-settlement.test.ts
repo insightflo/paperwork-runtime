@@ -30,4 +30,18 @@ describe("awaitPiChildProcessOrFuseSettlement", () => {
     });
     expect(performance.now() - startedAt).toBeLessThan(500);
   });
+  it("preserves the bounded output snapshot in the synthetic fuse result", async () => {
+    const result = await awaitPiChildProcessOrFuseSettlement({
+      childPromise: new Promise(() => {}),
+      fuseAbort: Promise.resolve(),
+      settleShutdown: async () => null,
+      pid: () => 123,
+      startedAtMs: () => 5_000,
+      output: () => ({ stdout: "pre-fuse stdout\n", stderr: "pre-fuse stderr\n" }),
+    });
+
+    expect(result.stdout).toBe("pre-fuse stdout\n");
+    expect(result.stderr).toBe("pre-fuse stderr\n");
+  });
+
 });
