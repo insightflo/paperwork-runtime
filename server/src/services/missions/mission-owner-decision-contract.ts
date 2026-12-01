@@ -56,7 +56,7 @@ export function normalizeSubmission(raw: {
   evidence?: string | null;
 }): MissionOwnerDecisionSubmission | null {
   if (!MISSION_OWNER_DECISION_OPTIONS.includes(raw.decision as MissionOwnerDecisionOption)) return null;
-  const target = missionOwnerDecisionSubmitSchema.safeParse({ decision: raw.decision, recoveryTarget: raw.recoveryTarget });
+  const target = missionOwnerDecisionSubmitSchema.safeParse({ decision: raw.decision, recoveryTarget: raw.recoveryTarget, targetAgentId: raw.targetAgentId });
   if (!target.success) return null;
   const trimmed = (value: string | null | undefined): string | undefined => {
     const normalized = typeof value === "string" ? value.trim() : "";
