@@ -116,7 +116,10 @@ describeEP("QA cap owner decision wake suppression", () => {
       await recordMissionOwnerDecision({
         db,
         issue: { id: capIssue.id, companyId: base.companyId, missionId: base.missionId },
-        submission: { decision, sourceIssueRef: producerIssueId },
+        submission: { decision, sourceIssueRef: producerIssueId,
+          ...(decision === "reassign_source_issue" ? { targetAgentId: base.agentId } : {}),
+          ...(decision === "cancel_human_card"
+            ? { recoveryTarget: { kind: "human_card" as const, operatorDecisionId: randomUUID() } } : {}) },
         sourceIssueId: producerIssueId,
         heartbeatRunId: ownerRun.id,
       });
