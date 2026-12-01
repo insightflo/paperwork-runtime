@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { issues, operatorDecisions } from "@paperclipai/db";
+import { issues, missions, operatorDecisions } from "@paperclipai/db";
 import {
   loadApplyRequestRows,
   loadApplyRunRow,
@@ -38,7 +38,7 @@ describe("operator decision resume atomic transaction", () => {
   beforeEach(() => resetReviewedPolicies());
 
   async function createResumeDecision(prefix: string) {
-    const scenario = await seedResumeApplyScenario(db, sql, prefix);
+    const scenario = await seedResumeApplyScenario(db, sql, prefix, { missionStatus: "active" });
     const issueId = randomUUID();
     await db.insert(issues).values({
       id: issueId,
@@ -87,6 +87,8 @@ describe("operator decision resume atomic transaction", () => {
       issueId,
       continuationMode: "issue_current_assignee",
     }, { type: "user", id: "board-user" });
+    await db.update(missions).set({ status: "completed", completedAt: new Date("2026-09-07T09:41:00.000Z") })
+      .where(eq(missions.id, scenario.missionId));
     return { scenario, decisionId: created.decision.id };
   }
 

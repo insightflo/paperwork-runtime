@@ -109,15 +109,15 @@ describeDb("QA source defect v3 history continuity with real shared writer", () 
     },
     {
       name: "English overflow key", language: "en" as const,
-      input: { ...inputFor("iteration0"), workflowRunId: "run", producerStepId: "p".repeat(140) }, recurring: [],
-      requestKey: "qa-source-defect-sha256:v3:run:803523a58a07dcb13ad3e8f0ea11de302db139f5bd859f462c5857a00863c775:0",
-      hash: "ecd394f058c361c5898b298981d6398dae712c1a560d572ef2cffc1b90bdcaf3",
+      input: { ...inputFor("iteration0"), workflowRunId: "22222222-2222-4222-8222-222222222222", producerStepId: "p".repeat(140) }, recurring: [],
+      requestKey: "qa-source-defect-sha256:v3:22222222-2222-4222-8222-222222222222:803523a58a07dcb13ad3e8f0ea11de302db139f5bd859f462c5857a00863c775:0",
+      hash: "f40ac559ee4e4a378549f922a92f320c024808fd75d53617f59287a7d0961014",
     },
     {
       name: "Korean digest-token producer", language: "ko" as const,
-      input: { ...inputFor("iteration0"), workflowRunId: "run", producerStepId: `sha256:${"a".repeat(64)}` }, recurring: [],
-      requestKey: `qa-source-defect:v3:run:sha256:${"a".repeat(64)}:0`,
-      hash: "dc94d91b366e4882ec7dd7b96fa67185bc457bb5b8990cdf9fa659426b3e49bc",
+      input: { ...inputFor("iteration0"), workflowRunId: "22222222-2222-4222-8222-222222222222", producerStepId: `sha256:${"a".repeat(64)}` }, recurring: [],
+      requestKey: `qa-source-defect:v3:22222222-2222-4222-8222-222222222222:sha256:${"a".repeat(64)}:0`,
+      hash: "a5ad796bfa99e011cfc37848930b915a5dfa47622daae42c2686d6bc1420b775",
     },
     {
       name: "English mixed declared findings", language: "en" as const,
