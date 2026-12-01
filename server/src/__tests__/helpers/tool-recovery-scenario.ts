@@ -14,7 +14,7 @@ import {
   workflowStepRuns,
 } from "@paperclipai/db";
 import type { createDb } from "@paperclipai/db";
-import { captureExecutionDefinition } from "../../services/workflow/execution-definition.js";
+import { insertFrozenWorkflowRun } from "./frozen-workflow-run.js";
 
 const FAILED_STARTED_AT = new Date("2026-07-06T04:52:47.000Z");
 const FAILED_COMPLETED_AT = new Date("2026-07-06T04:56:23.000Z");
@@ -127,19 +127,18 @@ export async function seedToolRecoveryScenario(input: {
       },
     ],
   });
-  await input.db.insert(workflowRuns).values(input.captureExecutionDefinitionSnapshot
-    ? {
+  if (input.captureExecutionDefinitionSnapshot) {
+    await insertFrozenWorkflowRun(input.db, {
       id: workflowRunId,
       workflowId,
       companyId,
       missionId,
-      triggeredBy: "test",
-      status: "pending",
-      startedAt: null,
-      completedAt: null,
-      metadata: { executionDefinitionVersion: 1 },
-    }
-    : {
+      status: "failed",
+      startedAt: FAILED_STARTED_AT,
+      completedAt: FAILED_COMPLETED_AT,
+    });
+  } else {
+    await input.db.insert(workflowRuns).values({
       id: workflowRunId,
       workflowId,
       companyId,
@@ -149,16 +148,6 @@ export async function seedToolRecoveryScenario(input: {
       startedAt: FAILED_STARTED_AT,
       completedAt: FAILED_COMPLETED_AT,
     });
-  if (input.captureExecutionDefinitionSnapshot) {
-    // Real capture path: the production invariant is "snapshot only inside run creation
-    // while pending". Capture here with the real service, then restore the intended
-    // failed facts BEFORE any execution or assertion can observe the pending window.
-    await input.db.transaction((tx) => captureExecutionDefinition(tx, workflowRunId));
-    await input.db.update(workflowRuns).set({
-      status: "failed",
-      startedAt: FAILED_STARTED_AT,
-      completedAt: FAILED_COMPLETED_AT,
-    }).where(eq(workflowRuns.id, workflowRunId));
   }
   await input.db.insert(workflowStepRuns).values([
     {

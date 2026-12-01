@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions,
-  workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { issueService } from "../services/issues.js";
@@ -22,8 +22,20 @@ describe("C08 closed tool request recurrence", () => {
   beforeAll(async () => { temp = await startEmbeddedPostgresTestDatabase("c08-tool-recurrence-"); db = createDb(temp.connectionString); }, 60_000);
   afterAll(async () => { await db?.$client.end({ timeout: 5 }); await temp?.cleanup(); roots.forEach(root => rmSync(root, { recursive: true, force: true })); });
 
+  // P0-14 admission hardening: human-card submissions now require structured evidence backed by
+  // an unconsumed terminal diagnosis for the mission's current latest failed run.
+  async function seedTerminalDiagnosisEvidence(input: { companyId: string; workflowRunId: string; decidedAuthorityVersion: number }) {
+    const [terminal] = await db.insert(workflowTerminalDecisions).values({ companyId: input.companyId,
+      workflowRunId: input.workflowRunId, decidedAuthorityVersion: input.decidedAuthorityVersion,
+      decision: "failed", policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "test" })
+      .returning({ id: workflowTerminalDecisions.id });
+    return JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record",
+      attemptCount: 0, lastFailureCause: "terminal recovery exhausted",
+      evidenceRef: { kind: "terminal_decision", id: terminal!.id } });
+  }
+
   it("reads one v2 recurrence anchor and accepts only a fresh request", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
@@ -42,8 +54,10 @@ describe("C08 closed tool request recurrence", () => {
       failedDispatchRequestId: stepRun.lastDispatchRequestId };
     const originalKey = randomUUID(), actor = { actorType: "agent" as const, actorId: s.ownerAgentId,
       agentId: s.ownerAgentId, runId: firstRunId };
+    const evidence = await seedTerminalDiagnosisEvidence({ companyId: s.companyId,
+      workflowRunId: s.workflowRunId, decidedAuthorityVersion: run.dispatchAuthorityVersion });
     const original = await submitMissionOwnerDecision({ db, issueId: first.issue.id, actor, data: {
-      decision: "request_input", reason: "old tool request", recoveryTarget: target,
+      decision: "request_input", reason: "old tool request", recoveryTarget: target, evidence,
       humanRequest: { schemaVersion: 1, requestKey: originalKey, expectedCurrentLifetimeId: null },
     } });
     await db.update(workflowStepRuns).set({ status: "completed" }).where(eq(workflowStepRuns.id, s.stepRunId));
@@ -91,7 +105,7 @@ describe("C08 closed tool request recurrence", () => {
       card: null, delivery: null, resubmit: null });
     const freshKey = randomUUID();
     const fresh = await submitMissionOwnerDecision({ db, issueId: next.issue.id, actor: nextActor, data: {
-      decision: "request_input", reason: "new tool recurrence", recoveryTarget: target,
+      decision: "request_input", reason: "new tool recurrence", recoveryTarget: target, evidence,
       humanRequest: { schemaVersion: 1, requestKey: freshKey, expectedCurrentLifetimeId: before.lifetimeId },
     } });
     expect(fresh.eventId).not.toBe(original.eventId); expect(fresh.lifetimeId).not.toBe(original.lifetimeId);
@@ -106,14 +120,14 @@ describe("C08 closed tool request recurrence", () => {
       expect(afterEvents.find(value => value.id === row.id)).toEqual(row);
     for (const row of closedCards) expect(afterCards.find(value => value.id === row.id)).toEqual(row);
     await expect(submitMissionOwnerDecision({ db, issueId: next.issue.id, actor: nextActor, data: {
-      decision: "request_input", reason: "old tool request", recoveryTarget: target,
+      decision: "request_input", reason: "old tool request", recoveryTarget: target, evidence,
       humanRequest: { schemaVersion: 1, requestKey: originalKey, expectedCurrentLifetimeId: before.lifetimeId },
     } })).rejects.toMatchObject({ status: 422,
       details: expect.objectContaining({ code: "mission_owner_human_input_card_pending" }) }); // [R2] 대기 중 카드 있으면 재요청 차단
   });
 
   it("creates a fresh owner card after a cancelled legacy human handoff", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
@@ -132,7 +146,9 @@ describe("C08 closed tool request recurrence", () => {
       failedDispatchRequestId: stepRun.lastDispatchRequestId };
     const legacy = await submitMissionOwnerDecision({ db, issueId: first.issue.id,
       actor: { actorType: "agent", actorId: s.ownerAgentId, agentId: s.ownerAgentId, runId: ownerRunId },
-      data: { decision: "escalate", reason: "legacy handoff", recoveryTarget: target } });
+      data: { decision: "escalate", reason: "legacy handoff", recoveryTarget: target,
+        evidence: await seedTerminalDiagnosisEvidence({ companyId: s.companyId,
+          workflowRunId: s.workflowRunId, decidedAuthorityVersion: run.dispatchAuthorityVersion }) } });
     await issueService(db).update(first.issue.id, { status: "done" });
     await db.update(operatorDecisions).set({ status: "cancelled", cancelledAt: new Date() })
       .where(eq(operatorDecisions.sourceId, legacy.eventId));
@@ -154,7 +170,7 @@ describe("C08 closed tool request recurrence", () => {
   });
 
   it("creates a new v2 card per failure generation while stale nonhuman decisions stay inert", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     let [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
@@ -224,7 +240,7 @@ describe("C08 closed tool request recurrence", () => {
   }, 30_000);
 
   it("reuses the decided card across the post-apply retry window on generations 0 and 1", async () => {
-    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false, captureExecutionDefinitionSnapshot: true }); roots.push(s.tempRoot);
     const [mission] = await db.select().from(missions).where(eq(missions.id, s.missionId));
     const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, s.oversightIssueId));
     let [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));

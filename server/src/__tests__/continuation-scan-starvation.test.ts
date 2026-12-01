@@ -155,4 +155,22 @@ describe("terminal continuation scan starvation ordering", () => {
     expect(typeof (payload.cursorLag as Record<string, unknown>).highWaterAgeMs).toBe("number");
   });
 
+  it("redacts execution exception text to a fixed diagnostic category", async () => {
+    const sentinel = "starvation-scan-sentinel-secret";
+    const harness = createHarness([[row(301, new Date().toISOString())]]);
+    harness.runTerminalReleaseContinuation.mockImplementation(async (): Promise<{ kind: "complete" }> => {
+      throw new Error(`database password-like detail ${sentinel}`);
+    });
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+    await scanTerminalReleaseContinuations(harness.deps);
+    await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1), { timeout: 1000 });
+
+    const payload = warnSpy.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload).toMatchObject({ executionErrorCount: 1, firstErrorCategory: "Unknown" });
+    const serializedPayload = JSON.stringify(payload);
+    expect(serializedPayload).not.toContain(sentinel);
+    expect(serializedPayload).toContain("Unknown");
+  });
+
 });

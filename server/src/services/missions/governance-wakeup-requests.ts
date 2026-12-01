@@ -31,11 +31,11 @@ function missionWakeupScopePredicates(input: MissionWakeupScopeInput): SQL[] {
   if (input.runIds.length > 0) predicates.push(inArray(agentWakeupRequests.runId, input.runIds));
   if (input.missionId.trim().length > 0) {
     predicates.push(eq(agentWakeupRequests.missionId, input.missionId));
-    predicates.push(sql`${agentWakeupRequests.payload}->>'missionId' = ${input.missionId}`);
+    predicates.push(sql`(${agentWakeupRequests.payload} ? 'missionId') and (${agentWakeupRequests.payload}->>'missionId' = ${input.missionId})`);
   }
   if (input.issueIds.length > 0) {
     predicates.push(inArray(agentWakeupRequests.issueId, input.issueIds));
-    predicates.push(inArray(sql`${agentWakeupRequests.payload}->>'issueId'`, input.issueIds));
+    predicates.push(sql`(${agentWakeupRequests.payload} ? 'issueId') and (${inArray(sql`${agentWakeupRequests.payload}->>'issueId'`, input.issueIds)})`);
   }
   return predicates;
 }

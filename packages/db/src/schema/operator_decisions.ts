@@ -96,11 +96,24 @@ export const operatorDecisions = pgTable(
     issueCreatedIdx: index("operator_decisions_issue_created_idx")
       .on(table.issueId, table.createdAt)
       .where(sql`${table.issueId} is not null`),
-    // [C1 2026-11-08] 미션당 pending mission_owner_human_input 카드 1장을 DB 수준에서 보장한다.
-    // R2 게이트(SELECT→INSERT)의 동시 제출 레이스가 두 번째 pending insert 를 거부한다.
-    // 충돌 시 서비스 계층이 기존 카드에 사유(repeatCount)를 누적한다(R2 계약과 동일).
+    // [P0-12/14] 미션·kind·논리 target 당 pending mission_owner_human_input 카드 1장.
+    // 서로 다른 kind/target 은 공존하고, 같은 kind/target 의 최신 요청만 이전 pending 을 교체한다.
     pendingMissionHumanInputUq: uniqueIndex("operator_decisions_pending_mission_human_input_uq")
-      .on(table.companyId, sql`(${table.sourceContext} ->> 'missionId')`)
+      .on(
+        table.companyId,
+        sql`(${table.sourceContext} ->> 'missionId')`,
+        sql`coalesce(nullif(${table.sourceContext} ->> 'decisionKind', ''), 'legacy')`,
+        sql`coalesce(nullif(${table.sourceContext} ->> 'humanCardTargetKey', ''), case
+          when ${table.sourceContext} #>> '{targetSnapshot,stepRunId}' is not null then 'step:' || (${table.sourceContext} #>> '{targetSnapshot,stepRunId}')
+          when ${table.sourceContext} #>> '{targetSnapshot,issueId}' is not null then 'issue:' || (${table.sourceContext} #>> '{targetSnapshot,issueId}') ||
+            case when nullif(${table.sourceContext} ->> 'decisionPoint', '') is not null then ':choice:' || (${table.sourceContext} ->> 'decisionPoint') else '' end
+          when ${table.sourceContext} #>> '{targetSnapshot,workflowRunId}' is not null then 'run:' || (${table.sourceContext} #>> '{targetSnapshot,workflowRunId}') ||
+            case when nullif(${table.sourceContext} ->> 'decisionPoint', '') is not null then ':choice:' || (${table.sourceContext} ->> 'decisionPoint') else '' end
+          when nullif(${table.sourceContext} ->> 'workflowRunId', '') is not null then 'run:' || (${table.sourceContext} ->> 'workflowRunId') ||
+            case when nullif(${table.sourceContext} ->> 'decisionPoint', '') is not null then ':choice:' || (${table.sourceContext} ->> 'decisionPoint') else '' end
+          when nullif(${table.sourceContext} ->> 'decisionPoint', '') is not null then 'choice:' || (${table.sourceContext} ->> 'decisionPoint')
+          else '' end)`,
+      )
       .where(sql`${table.sourceType} = 'mission_owner_human_input' and ${table.status} = 'pending'`),
     schemaVersionCheck: check("operator_decisions_schema_version_check", sql`${table.schemaVersion} = 1`),
     statusCheck: check("operator_decisions_status_check", sql`${table.status} in ('pending', 'resolved', 'cancelled')`),

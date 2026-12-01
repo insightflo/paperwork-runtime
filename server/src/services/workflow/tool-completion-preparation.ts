@@ -56,6 +56,7 @@ export async function prepareToolCompletion(
     ...(input.data === undefined ? {} : { data: toolArtifactReceipt ? { ...artifactDataRecord, artifactPath: undefined, rawPath: undefined } : input.data }),
     ...(artifactPath ? { artifactPath, ...(producedArtifactSha256 ? { artifactSha256: producedArtifactSha256 } : {}) } : {}),
     stderr: input.stderr ?? null, exitCode: input.exitCode ?? null, error: input.error ?? null, completedAt: now.toISOString(),
+    ...(input.failure === undefined ? {} : { failure: input.failure }),
   };
   const toolResult = input.allowTerminalRecovery === true ? { ...baseToolResult, recoveredBy: "owner-action" } : baseToolResult;
   let resultMetadata: Record<string, unknown> = deleteAfterUse

@@ -181,7 +181,7 @@ export function installMechanicalQaExecutor() {
 export async function processOneMechanicalQa(
   seed: MirrorSeed,
   requests: WorkflowToolStepExecutionRequest[],
-  input: { success?: boolean; error?: string } = {},
+  input: { success?: boolean; error?: string; failure?: unknown } = {},
 ) {
   const dispatch = await processQueuedWorkflowToolStepRuns(mirrorFixture.db);
   const afterQa = await getStepRun(seed.runId, "mechanical-qa");
@@ -204,7 +204,7 @@ export async function processOneMechanicalQa(
     stepRunId: afterQa.id,
     requestId: request.requestId,
     success,
-    ...(success ? { data: { ok: true } } : { error: input.error ?? "simulated qa failure" }),
+    ...(success ? { data: { ok: true } } : { error: input.error ?? "simulated qa failure", ...(input.failure ? { failure: input.failure } : {}) }),
   });
   expect(result, "tool completion callback must be accepted for the live dispatch request").not.toBeNull();
   return result!;

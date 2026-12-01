@@ -20,6 +20,7 @@ const SERVER_OWNED_CONTEXT_KEYS = new Set([
   "suggestedDecision",
   "safeAutoAdvance",
   "irreversible",
+  "humanCardTargetKey",
 ]);
 
 /** Server-owned context is excluded when rebuilding the caller-authored immutable card input. */

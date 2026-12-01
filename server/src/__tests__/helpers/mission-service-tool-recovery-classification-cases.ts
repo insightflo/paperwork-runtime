@@ -87,6 +87,7 @@ export function registerMissionToolRecoveryClassificationCases(getDb: () => Retu
           error: "Command failed: python3 /Users/dev/workspace/sample-project/scripts/automation/paperclip_run.py collect --mode macro",
           stdout: "",
           stderr: "/Users/dev/.pyenv/versions/3.11.6/bin/python3: can't open file '/Users/dev/workspace/sample-project/scripts/automation/paperclip_run.py': [Errno 2] No such file or directory",
+          failure: { schemaVersion: 1, code: "missing_file", retryability: "permanent" },
         },
       },
     });

@@ -385,10 +385,11 @@ describeDb("operator decision continuation worker", () => {
       expect(await cardActivities(cardId)).toHaveLength(0);
     });
 
-    // [moi terminal-anchor sweep 2026-10-17] 사람 결정(mission_owner_human_input) pending 카드는 앵커
-    //   이슈가 종결(done/cancelled)되거나 미션이 cancelled 될 때만 취소된다 — 열린 상태 간 status
-    //   churn(todo↔in_progress↔blocked)은 사람 응답 대기 중 정상 흐름이라 카드를 살려둔다(라이브 사고
-    //   2026-10-17 14:30Z: 사람이 볼 새 없이 생성 2분 만에 자동 취소).
+    // [moi terminal-anchor sweep 2026-10-17 → P0-12 수명 규칙] 사람 결정(mission_owner_human_input)
+    //   pending 카드의 취소는 stale-card-reconciler 의 수명 분류(미션 종결·같은-kind 대체·TTL+종결/소실
+    //   앵커)로만 일어난다 — 열린 상태 간 status churn(todo↔in_progress↔blocked)은 물론 앵커 종결
+    //   만으로도 취소하지 않는다(2026-11-07 남발 엔진 제거). 열린 churn 은 사람 응답 대기 중 정상
+    //   흐름이다(라이브 사고 2026-10-17 14:30Z: 사람이 볼 새 없이 생성 2분 만에 자동 취소).
     async function insertMissionFixture(status: string) {
       const id = randomUUID();
       await db.insert(missions).values({ id, companyId, ownerAgentId: agentId, title: "moi sweep mission", status });
@@ -408,9 +409,11 @@ describeDb("operator decision continuation worker", () => {
       expect(await cardRow(cardId)).toMatchObject({ status: "pending", cancelledAt: null });
       expect((await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled")).toHaveLength(0);
       expect(wakeup).not.toHaveBeenCalled();
-      // 직접 호출 집계 계약 — churn 후에도 checked 1·cancelled 0(생존).
+      // 직접 호출 집계 계약 — [P0-12 prefilter] reconciler 는 회수 후보(종결 미션·TTL+종결/소실
+      //   앵커·같은-kind 대체 존재)만 SQL 1차 필터로 골라 checked 를 센다. 활성 미션의 신선한
+      //   카드는 후보가 아니므로 checked 0 — 생존 불변은 위의 pending·무취소·무발행 단언이 보장한다.
       await expect(operatorDecisionWriteService(db).sweepStalePendingCards(fixtureTime))
-        .resolves.toEqual({ checked: 1, cancelled: 0 });
+        .resolves.toEqual({ checked: 0, cancelled: 0 });
     });
 
     // [2026-11-08 개정] 앵커 이슈 종결만으로는 moi 카드를 취소하지 않는다 — 오너 회수 run 이
@@ -439,8 +442,12 @@ describeDb("operator decision continuation worker", () => {
       expect(await operatorDecisionContinuationWorker(db, { wakeup: vi.fn(), workerId: "sweep-moi-2b" }).pollOnce(fixtureTime)).toBe(0);
       expect(await cardRow(cardId)).toMatchObject({ status: "cancelled", cancelledAt: fixtureTime });
       const [cancelActivity] = (await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled");
-      expect(cancelActivity).toMatchObject({ actorId: "system:operator-decision-stale-sweep" });
-      expect(cancelActivity?.details).toMatchObject({ mismatch: ["missionStatus"] });
+      // [P0-12 수명 권위] moi 카드 취소의 단일 주체는 stale-card-reconciler 다 — 감사는 스냅샷
+      //   mismatch 가 아니라 수명 분류(mission_terminal)와 미션 식별을 남긴다.
+      expect(cancelActivity).toMatchObject({ actorId: "system:operator-decision-stale-card-reconciler" });
+      expect(cancelActivity?.details).toMatchObject({
+        reason: "mission_terminal", missionId: missionFixtureId, missionStatus: "completed",
+      });
     });
 
     it("SW-M3: cancels a moi pending card when the mission is cancelled even if the issue stays open", async () => {
@@ -454,7 +461,10 @@ describeDb("operator decision continuation worker", () => {
       expect(await operatorDecisionContinuationWorker(db, { wakeup: vi.fn(), workerId: "sweep-moi-3" }).pollOnce(fixtureTime)).toBe(0);
       expect(await cardRow(cardId)).toMatchObject({ status: "cancelled", cancelledAt: fixtureTime });
       const [cancelActivity] = (await cardActivities(cardId)).filter((row) => row.action === "operator_decision.cancelled");
-      expect(cancelActivity?.details).toMatchObject({ reason: "target_changed", mismatch: ["missionStatus"] });
+      expect(cancelActivity).toMatchObject({ actorId: "system:operator-decision-stale-card-reconciler" });
+      expect(cancelActivity?.details).toMatchObject({
+        reason: "mission_terminal", missionId: missionFixtureId, missionStatus: "cancelled",
+      });
     });
 
     it("SW-M4: non-moi cards keep the exact-snapshot sweep on the same open-state churn", async () => {

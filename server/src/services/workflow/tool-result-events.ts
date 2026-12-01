@@ -45,6 +45,7 @@ export function registerNativeWorkflowToolResultEventHandlers(
       stderr: typeof payload.stderr === "string" ? payload.stderr : undefined,
       exitCode: optionalExitCode(payload.exitCode),
       error: typeof payload.error === "string" ? payload.error : undefined,
+      failure: payload.failure,
     });
   };
 

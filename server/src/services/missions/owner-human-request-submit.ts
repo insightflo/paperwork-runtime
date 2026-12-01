@@ -5,7 +5,7 @@ import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
 import { issues, missions, workflowTransitionEvents } from "@paperclipai/db";
 import { ownerHumanRequestSchema } from "@paperclipai/shared/validators/owner-human-request";
 import { and, eq } from "drizzle-orm";
-import { conflict, forbidden, unauthorized } from "../../errors.js";
+import { conflict, forbidden, unauthorized, unprocessable } from "../../errors.js";
 import type { OwnerRecoveryApiActor } from "./mission-owner-recovery-agent-api.js";
 import { ownerDecisionRequestsHuman } from "./owner-tool-recovery-eligibility.js";
 import { ownerRecoveryOwnerMatches } from "./owner-recovery-submission-guards.js";
@@ -22,6 +22,11 @@ import {
 } from "./mission-owner-recovery-ledger.js";
 import { materializeHumanOperatorRequestEvent } from "./human-operator-alert-events.js";
 import type { MissionOwnerHumanInputCardSpec } from "./mission-owner-human-input-card.js";
+import {
+  findNewerAdmittedSameKindMissionHumanCard,
+  missionHumanDecisionKind,
+} from "../operator-decision-stale-card-reconciler.js";
+import { missionHumanCardTargetKey } from "../operator-decision-human-card-target.js";
 
 export type OwnerHumanSubmissionInput = MissionOwnerDecisionSubmission & {
   readonly humanRequest?: NonNullable<MissionOwnerDecisionSubmit["humanRequest"]>;
@@ -142,12 +147,35 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
     submission, sourceIssueId: auth.source?.id ?? null, heartbeatRunId: auth.heartbeatRunId,
     ...(request ? { humanRequest: request } : {}),
   });
+  const admissionKind = missionHumanDecisionKind(submission.decision);
+  const newerAdmitted = admissionKind ? await findNewerAdmittedSameKindMissionHumanCard(auth.tx as unknown as Db, {
+    companyId: auth.scope.companyId,
+    missionId: auth.scope.missionId,
+    kind: admissionKind,
+    runId: auth.run?.id ?? null,
+    requestEventId: recorded.eventId,
+    targetKey: missionHumanCardTargetKey({ targetSnapshot: { issueId: auth.anchor.id } }),
+  }) : null;
+  if (newerAdmitted) {
+    throw unprocessable(
+      "같은 종류의 사람 결정 카드가 더 최신 실행/요청으로 이미 접수되었습니다 — 지연된 과거 실행의 요청은 새 카드를 만들지 않습니다.",
+      {
+        code: "superseded_workflow_run",
+        missionId: auth.scope.missionId,
+        workflowRunId: auth.run?.id ?? null,
+        newerWorkflowRunId: newerAdmitted.runId,
+        newerOperatorDecisionId: newerAdmitted.id,
+        decision: submission.decision,
+      },
+    );
+  }
   const saved = await saveOwnerHumanRequest(auth, {
     schemaVersion: 1, requestKey, expectedCurrentLifetimeId: expected, identityMode,
     decisionEventId: recorded.eventId, submission,
   });
   const lifetime = saved.lifetime;
   const card = lifetime.cardInput;
+  const recurrentLegacyRepeat = lifetime.identityMode === "legacy_exact" && lifetime.decisionEventId !== recorded.eventId;
   // A replay's notification and card input belong to the immutable original anchor/display,
   // not the current heartbeat, today's issue title, or caller-supplied source reference.
   const materialized = await materializeHumanOperatorRequestEvent(auth.tx as unknown as Db, {
@@ -156,13 +184,17 @@ export async function recordOwnerHumanSubmission(auth: OwnerHumanAuthority, inpu
       originKind: lifetime.scope.target.kind === "oversight"
         ? "mission_main_executor_oversight" : "mission_main_executor_unblock",
       originId: lifetime.sourceIssueId, title: card.issueTitle, identifier: card.issueIdentifier },
-    record: { eventId: lifetime.decisionEventId, authorAgentId: lifetime.authorAgentId },
-    decision: lifetime.submission,
+    record: recurrentLegacyRepeat
+      ? { eventId: recorded.eventId, authorAgentId: lifetime.authorAgentId }
+      : { eventId: lifetime.decisionEventId, authorAgentId: lifetime.authorAgentId },
+    decision: recurrentLegacyRepeat ? submission : lifetime.submission,
   });
   // Preserve the adopted legacy moi1 contract. New explicit-key lifetimes use the stage-9
   // moi2 writer, whose own create transaction checks currentness and persists the binding.
   const humanInputCardSpec: MissionOwnerHumanInputCardSpec = {
-    ...card, ...(lifetime.identityMode === "keyed" ? { lifetimeId: lifetime.lifetimeId } : {}),
+    ...card,
+    ...(recurrentLegacyRepeat ? { decisionEventId: recorded.eventId } : {}),
+    ...(lifetime.identityMode === "keyed" ? { lifetimeId: lifetime.lifetimeId } : {}),
   };
   return { recorded, lifetimeId: lifetime.lifetimeId, humanRequest: replayEnvelope(saved),
     humanPayload: materialized.payload, humanInserted: materialized.inserted, humanInputCardSpec };

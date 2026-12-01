@@ -50,7 +50,8 @@ it('new retry snapshots current contract and replaces the prior request binding'
   const first = await readStep(world.runId);
   await fixture.db.update(toolDefinitions).set({ adapterConfig: { artifactContract: { ...contract, resultFileName: 'next.json' } } }).where(eq(toolDefinitions.id, world.tool.id));
   await completeWorkflowToolStepFromResult(fixture.db, { companyId: world.companyId, stepRunId: first.id,
-    requestId: first.lastDispatchRequestId!, success: false, error: 'retry fixture' });
+    requestId: first.lastDispatchRequestId!, success: false, error: 'retry fixture',
+    failure: { schemaVersion: 1, code: 'network_transient', retryability: 'transient' } });
   const next = await readStep(world.runId);
   expect(next.status).toBe('running'); expect(next.retryCount).toBe(1);
   expect(next.lastDispatchRequestId).not.toBe(first.lastDispatchRequestId);

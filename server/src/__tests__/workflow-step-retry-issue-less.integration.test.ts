@@ -58,6 +58,7 @@ describeEP("issue-less tool step retry through DAG sync", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: stepRun.id, success: false,
       requestId: stepRun.lastDispatchRequestId!, error: "first failure",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // Retry scheduling and launch complete synchronously for this issue-less step.
@@ -85,6 +86,7 @@ describeEP("issue-less tool step retry through DAG sync", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: stepRun.id, success: false,
       requestId: stepRun.lastDispatchRequestId!, error: "fail 1",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // After retry 1 (retryCount=1), it is re-dispatched with an exact request id.
@@ -95,6 +97,7 @@ describeEP("issue-less tool step retry through DAG sync", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: stepRun.id, success: false,
       requestId: stepRun.lastDispatchRequestId!, error: "fail 2",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // maxRetries=1 means 1 retry after initial attempt = 2 total attempts.
@@ -122,6 +125,7 @@ describeEP("issue-less tool step retry through DAG sync", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: stepRun.id, success: false,
       requestId: oldReqId, error: "fail",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     // After retry, dispatch state is cleared and replaced
@@ -234,7 +238,7 @@ describeEP("issue-less tool step retry through DAG sync", () => {
       workflowRunId: runId, stepId, status: "failed",
       completedAt: new Date(), lastDispatchAttemptAt: new Date(),
       lastDispatchErrorSummary: "fail",
-      metadata: {},
+      metadata: { toolResult: { success: false, error: "fail", failure: { schemaVersion: 1, code: "timeout", retryability: "transient" } } },
     });
 
     setWorkflowToolStepExecutor(() => Promise.resolve({ accepted: true }));

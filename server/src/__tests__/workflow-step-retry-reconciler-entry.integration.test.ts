@@ -55,6 +55,7 @@ describeEP("reconcileWorkflow entry point releases due delayed retries", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: sr.id, success: false,
       requestId: sr.lastDispatchRequestId!, error: "fail",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     const [afterFail] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, sr.id));
@@ -88,6 +89,7 @@ describeEP("reconcileWorkflow entry point releases due delayed retries", () => {
     await completeWorkflowToolStepFromResult(db, {
       companyId, stepRunId: sr.id, success: false,
       requestId: sr.lastDispatchRequestId!, error: "fail",
+      failure: { schemaVersion: 1, code: "timeout", retryability: "transient" },
     });
 
     const [afterFail] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, sr.id));

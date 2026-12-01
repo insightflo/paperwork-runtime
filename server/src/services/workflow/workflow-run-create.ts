@@ -1,4 +1,5 @@
-import { workflowRuns, type Db } from "@paperclipai/db";
+import { eq } from "drizzle-orm";
+import { workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
 import {
   captureExecutionDefinition,
   EXECUTION_DEFINITION_CREATION_MARKER_VERSION,
@@ -6,6 +7,52 @@ import {
 import type { CreateWorkflowRunInput } from "./types.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { checkMissionRevisionSteps } from "../missions/mission-revision-guard.js";
+
+export const WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "workflowRunInputContract";
+export const LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY = "inputContract";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** New runs use the server-owned key; legacy runs only had the colliding injected key. */
+export function workflowRunInputContractMetadata(metadata: unknown): unknown {
+  return workflowRunInputContractMetadataProvenance(metadata).value;
+}
+
+export type WorkflowRunInputContractProvenance = "server_owned" | "legacy_injected" | "unproven" | "absent";
+
+/**
+ * Distinguishes a launch-time server injection from user-controlled metadata. New runs use
+ * workflowRunInputContract; pre-repair runs prove the legacy colliding key through the
+ * server-owned executionDefinitionVersion creation marker. Anything else is display data only.
+ */
+export function workflowRunInputContractMetadataProvenance(metadata: unknown): {
+  value: unknown; provenance: WorkflowRunInputContractProvenance;
+} {
+  if (!isRecord(metadata)) return { value: undefined, provenance: "absent" };
+  if (Object.prototype.hasOwnProperty.call(metadata, WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY)) {
+    return { value: metadata[WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY], provenance: "server_owned" };
+  }
+  if (Object.prototype.hasOwnProperty.call(metadata, LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY)) {
+    return {
+      value: metadata[LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY],
+      provenance: metadata.executionDefinitionVersion === EXECUTION_DEFINITION_CREATION_MARKER_VERSION
+        ? "legacy_injected" : "unproven",
+    };
+  }
+  return { value: undefined, provenance: "absent" };
+}
+
+
+function freezeWorkflowRunInputContract(runInputs: unknown): unknown[] {
+  if (!Array.isArray(runInputs)) return [];
+  return runInputs.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    const { placeholder: _placeholder, ...frozen } = entry as Record<string, unknown>;
+    return frozen;
+  });
+}
 
 /**
  * [파일 목적] Task5a1 원자적 workflow run 생성. run INSERT 와 실행정의 스냅샷 캡처를
@@ -23,6 +70,8 @@ export async function createWorkflowRunWithDefinition(
   const id = reservedId ?? crypto.randomUUID();
   const now = new Date();
   return await db.transaction(async (tx) => {
+    const [definition] = await tx.select({ runInputs: workflowDefinitions.runInputs }).from(workflowDefinitions)
+      .where(eq(workflowDefinitions.id, input.workflowId)).limit(1);
     const [row] = await tx.insert(workflowRuns).values({
       id,
       workflowId: input.workflowId,
@@ -41,6 +90,7 @@ export async function createWorkflowRunWithDefinition(
       scheduledSlotId: input.scheduledSlotId ?? null,
       metadata: {
         ...(input.metadata ?? {}),
+        [WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY]: freezeWorkflowRunInputContract(definition?.runInputs),
         executionDefinitionVersion: EXECUTION_DEFINITION_CREATION_MARKER_VERSION,
       },
       createdAt: now,
