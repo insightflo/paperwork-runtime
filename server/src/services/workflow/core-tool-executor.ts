@@ -6,7 +6,8 @@ import { executeAgentArtifactTool } from './agent-artifact-tool.js';
 import { executeDataGraphQueryTool } from "../data-graph/data-graph-tool.js";
 import { captureToolCallProvenance, recordToolCallProvenance, type ToolCallProvenance } from "./tool-call-provenance.js";
 import { prepareQaConsumer } from "./qa-artifact-consumer.js";
-import { verifyPublicationResult } from "./publication-result.js";
+import { adaptPublication, expectedPublicationId, verifyPublicationResult } from "./publication-result.js";
+import { buildCmsPublishPayload, completeCmsPublishIntent, prepareCmsPublishIntent } from "./cms-publish-intent.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { executeQaByteTool } from "./qa-byte-transport.js";
 import { writeArtifactFile } from "./artifact-writer.js";
@@ -44,7 +45,7 @@ export type CoreWorkflowToolExecutionResult = {
   artifactPath?: string;
   toolArtifactReceipt?: ToolArtifactReceipt;
   deferredBeforeStart?: DeferredBeforeStart;
-  body: { content?: string; data?: unknown; stderr?: string; tool?: string; source?: "core"; error?: string; invocationProvenance?: ToolCallProvenance | null };
+  body: { content?: string; data?: unknown; stderr?: string; tool?: string; source?: "core"; error?: string; details?: Record<string, unknown>; invocationProvenance?: ToolCallProvenance | null };
 };
 export async function checkCoreWorkflowToolsAvailable(db: Db, input: { companyId: string; toolNames: string[] }): Promise<
   { available: true } | { available: false; reason: string }
@@ -235,26 +236,31 @@ export async function executeCoreWorkflowTool(input: {
     const prepared = qaRequest ?? await prepareQaConsumer({ ...input, artifactExecution, dispatch: initialDispatch }), dispatch = prepared.dispatch;
     const allArgs = [...commandParts.slice(1), ...parametersToCliArgs(prepared.parameters)], consumerRoot = "resultRoot" in prepared ? prepared.resultRoot : undefined,
       publicationScope = "publicationScope" in prepared ? prepared.publicationScope : undefined;
+    let cmsIntent: Awaited<ReturnType<typeof prepareCmsPublishIntent>> | undefined, cmsReplayBytes: Buffer | undefined,
+      runPaths: Awaited<ReturnType<typeof resolveMissionWorkProductPaths>> | undefined;
+    if (!qaRequest && consumerRoot && publicationScope && prepared.inputBytes && artifactExecution?.contract.role === "publication") {
+      runPaths = await resolveMissionWorkProductPaths(input.db, { companyId: publicationScope.companyId, missionId: publicationScope.missionId, workflowRunId: publicationScope.workflowRunId });
+      const contentId = await expectedPublicationId(readObject(input.parameters), runPaths?.runOutputDir, artifactExecution.contract.publication?.identity);
+      if (contentId) {
+        cmsIntent = await prepareCmsPublishIntent(input.db, { companyId: input.companyId, contentId, attemptRunId: input.requestId, publicationScope,
+          payload: buildCmsPublishPayload({ toolName: input.toolName, contractHash: artifactExecution.contractHash, inputBytes: prepared.inputBytes, parameters: readObject(input.parameters), contract: artifactExecution.contract }) });
+        if (cmsIntent.kind === "conflict" || cmsIntent.kind === "busy") return { status: 409, body: { error: cmsIntent.kind === "conflict" ? "cms_publish_intent_conflict" : "cms_publish_intent_busy",
+          details: { contentId, storedIntent: cmsIntent.storedIntent }, tool: input.toolName, source: "core", invocationProvenance: null } };
+        if (cmsIntent.kind === "replay") cmsReplayBytes = Buffer.from(cmsIntent.resultJson, "utf8");
+      }
+    }
     const policy = readToolProgressPolicy(adapterConfig);
-    const env: NodeJS.ProcessEnv = { ...inheritedEnv, ...resolvedEnv,
-      PAPERCLIP_COMPANY_ID: input.companyId,
-      ...(agentId ? { PAPERCLIP_AGENT_ID: agentId } : {}),
-      ...(input.issueId ? { PAPERCLIP_TASK_ID: input.issueId } : {}), ...(input.stepEnv ?? {}),
-      ...(qaRequest ? { PAPERCLIP_STEP_OUTPUT_DIR: qaRequest.snapshot.outputRoot,
-        PAPERCLIP_WORKFLOW_STEP_ID: qaRequest.snapshot.stepId, PAPERCLIP_EXECUTION_GENERATION: String(qaRequest.snapshot.executionGeneration),
-        PAPERCLIP_REQUEST_ID: input.requestId } : {}),
-      PAPERCOMPANY_ARTIFACT_INPUT: prepared.inputBytes ? "stdin-v1" : undefined,
-      PAPERCOMPANY_ARTIFACT_INPUT_VERSION: artifactExecution?.contract.inputEnvelopeVersion,
-      PAPERCOMPANY_ARTIFACT_RESULT_FD: qaRequest || consumerRoot ? "4" : undefined,
-      PAPERCOMPANY_ARTIFACT_RESULT_SCHEMA: artifactExecution?.contract.resultSchemaVersion,
+    const env: NodeJS.ProcessEnv = { ...inheritedEnv, ...resolvedEnv, PAPERCLIP_COMPANY_ID: input.companyId,
+      ...(agentId ? { PAPERCLIP_AGENT_ID: agentId } : {}), ...(input.issueId ? { PAPERCLIP_TASK_ID: input.issueId } : {}), ...(input.stepEnv ?? {}),
+      ...(qaRequest ? { PAPERCLIP_STEP_OUTPUT_DIR: qaRequest.snapshot.outputRoot, PAPERCLIP_WORKFLOW_STEP_ID: qaRequest.snapshot.stepId,
+        PAPERCLIP_EXECUTION_GENERATION: String(qaRequest.snapshot.executionGeneration), PAPERCLIP_REQUEST_ID: input.requestId } : {}),
+      PAPERCOMPANY_ARTIFACT_INPUT: prepared.inputBytes ? "stdin-v1" : undefined, PAPERCOMPANY_ARTIFACT_INPUT_VERSION: artifactExecution?.contract.inputEnvelopeVersion,
+      PAPERCOMPANY_ARTIFACT_RESULT_FD: qaRequest || consumerRoot ? "4" : undefined, PAPERCOMPANY_ARTIFACT_RESULT_SCHEMA: artifactExecution?.contract.resultSchemaVersion,
       PAPERCOMPANY_ARTIFACT_CONTRACT: artifactExecution ? JSON.stringify(artifactExecution.contract) : undefined,
-      PAPERCOMPANY_ARTIFACT_SCOPE: publicationScope ? JSON.stringify(publicationScope) : undefined,
-      PAPERCOMPANY_QA_INPUT: prepared.inputBytes ? "stdin-v1" : undefined,
-      PAPERCOMPANY_QA_RESULT_FD: qaRequest || consumerRoot ? "4" : undefined,
-      PAPERCOMPANY_PUBLICATION_SCOPE: publicationScope ? JSON.stringify(publicationScope) : undefined,
-      ...(consumerRoot ? { PAPERCLIP_STEP_OUTPUT_DIR: consumerRoot.path } : {}),
-    };
-    invocationProvenance = await captureToolCallProvenance({ ...input, toolId: tool.id, commandParts, cwd, env, deploymentFiles });
+      PAPERCOMPANY_ARTIFACT_SCOPE: publicationScope ? JSON.stringify(publicationScope) : undefined, PAPERCOMPANY_QA_INPUT: prepared.inputBytes ? "stdin-v1" : undefined,
+      PAPERCOMPANY_QA_RESULT_FD: qaRequest || consumerRoot ? "4" : undefined, PAPERCOMPANY_PUBLICATION_SCOPE: publicationScope ? JSON.stringify(publicationScope) : undefined,
+      ...(consumerRoot ? { PAPERCLIP_STEP_OUTPUT_DIR: consumerRoot.path } : {}) };
+    invocationProvenance = cmsReplayBytes ? null : await captureToolCallProvenance({ ...input, toolId: tool.id, commandParts, cwd, env, deploymentFiles });
     if (invocationProvenance?.executable.sha256) executable = invocationProvenance.executable.path;
     // Only a deployed JS entrypoint on this known Node binary, without preceding
     // options/preloads, can opt into guarded exit-one. Other calls keep exit-zero.
@@ -262,39 +268,33 @@ export async function executeCoreWorkflowTool(input: {
     const entrypoint = qaRequest && commandParts[1] && !commandParts[1].startsWith("-")
       ? await realpath(path.resolve(cwd, commandParts[1])).catch(() => null) : null;
     const nodeFile = node?.files.find(file => file.path === node.executablePath);
-    const acceptQaExit1 = !!(qaRequest && artifactExecution?.contract.role === "qa" && deployment?.length
-      && node?.nodeVersion.startsWith("v24.") && !env.NODE_OPTIONS?.trim()
-      && invocationProvenance?.executable.path === node.executablePath && nodeFile?.sha256
-      && invocationProvenance.executable.sha256 === nodeFile.sha256
-      && invocationProvenance.interpreter.path === invocationProvenance.executable.path
-      && invocationProvenance.interpreter.sha256 === nodeFile.sha256
-      && entrypoint && /\.(mjs|cjs|js)$/.test(entrypoint)
-      && invocationProvenance.toolFiles.some(file => file.path === entrypoint && file.sha256)
+    const acceptQaExit1 = !!(qaRequest && artifactExecution?.contract.role === "qa" && deployment?.length && node?.nodeVersion.startsWith("v24.") && !env.NODE_OPTIONS?.trim()
+      && invocationProvenance?.executable.path === node.executablePath && nodeFile?.sha256 && invocationProvenance.executable.sha256 === nodeFile.sha256
+      && invocationProvenance.interpreter.path === invocationProvenance.executable.path && invocationProvenance.interpreter.sha256 === nodeFile.sha256
+      && entrypoint && /\.(mjs|cjs|js)$/.test(entrypoint) && invocationProvenance.toolFiles.some(file => file.path === entrypoint && file.sha256)
       && deploymentFiles?.every((file, index) => {
         const observed = invocationProvenance?.toolFiles[index], pinned = deployment.find(item => item.fileName === file);
-        return !!pinned && !!observed?.sha256 && observed.sha256 === pinned.sha256 && observed.byteSize === pinned.byteSize;
-      }));
-    await recordToolCallProvenance(input.db, invocationProvenance, "prepared");
-    const launch = await createCoreToolRuntimeStart(input, dispatch);
+        return !!pinned && !!observed?.sha256 && observed.sha256 === pinned.sha256 && observed.byteSize === pinned.byteSize; }));
+    if (!cmsReplayBytes) await recordToolCallProvenance(input.db, invocationProvenance, "prepared");
+    const launch = cmsReplayBytes ? null : await createCoreToolRuntimeStart(input, dispatch);
     // Fence owner-execute-linked attempts right before the real child process launch;
     // unrelated tools pass through with existing behavior.
-    const invocation = () => withCurrentOwnerToolAttempt<
-      { stdout: string; stderr: string; qaResultBytes?: Buffer; exitCode?: number } | { deferredBeforeStart: DeferredBeforeStart }
-    >(
+    const invocation = () => cmsReplayBytes ? Promise.resolve({ stdout: "", stderr: "", qaResultBytes: cmsReplayBytes, exitCode: 0 })
+      : withCurrentOwnerToolAttempt<{ stdout: string; stderr: string; qaResultBytes?: Buffer; exitCode?: number } | { deferredBeforeStart: DeferredBeforeStart }>(
       { db: input.db, companyId: input.companyId, requestId: input.requestId,
         workflowRunId: input.workflowRunId ?? null, stepRunId: input.stepRunId ?? null },
       () => policy
       ? executeLocalToolWithProgress({ db: input.db, scope: { companyId: input.companyId, toolId: tool.id,
           requestId: input.requestId, adapterType: "builtin", workflowRunId: input.workflowRunId, stepId: input.stepId },
         progressEvidenceContext: input.progressEvidenceContext, agentId, stepRunId: input.stepRunId,
-        policy, executable, args: allArgs, cwd, env, launch, inputBytes: prepared.inputBytes, qaResult: !!(qaRequest || consumerRoot), acceptQaExit1 })
-      : launch(() => prepared.inputBytes
+        policy, executable, args: allArgs, cwd, env, launch: launch!, inputBytes: prepared.inputBytes, qaResult: !!(qaRequest || consumerRoot), acceptQaExit1 })
+      : launch!(() => prepared.inputBytes
         ? executeQaByteTool({ executable, args: allArgs, cwd, env, inputBytes: prepared.inputBytes, qaResult: !!(qaRequest || consumerRoot), acceptQaExit1, timeoutMs })
         : execFile(executable, allArgs, { cwd, env, maxBuffer: 10 * 1024 * 1024, timeout: timeoutMs })));
     const result = await invocation();
     if ("deferredBeforeStart" in result) return { status: 503, deferredBeforeStart: result.deferredBeforeStart,
       body: { error: result.deferredBeforeStart.reasonCode, tool: input.toolName, source: "core" } };
-    await recordToolCallProvenance(input.db, invocationProvenance, "returned");
+    if (!cmsReplayBytes) await recordToolCallProvenance(input.db, invocationProvenance, "returned");
     const { stdout, stderr } = result;
     if (qaRequest && deployment) {
       const bytes = "qaResultBytes" in result ? result.qaResultBytes : undefined;
@@ -312,18 +312,19 @@ export async function executeCoreWorkflowTool(input: {
         throw error;
       });
       if (exitCode !== 0) throw exitFailure();
-      return { status: 200, toolArtifactReceipt: verified.receipt,
-        body: { content: stdout.trim(), stderr: stderr.trim(), data: { ...verified.qa, verdict: "pass" }, tool: input.toolName, source: "core", invocationProvenance } };
+      return { status: 200, toolArtifactReceipt: verified.receipt, body: { content: stdout.trim(), stderr: stderr.trim(), data: { ...verified.qa, verdict: "pass" }, tool: input.toolName, source: "core", invocationProvenance } };
     }
     if (consumerRoot) {
       const bytes = "qaResultBytes" in result ? result.qaResultBytes : undefined;
       if (!publicationScope || !prepared.inputBytes) throw new Error("qa_publish_result_scope_missing");
       // idSourcePath is only honored inside this run's company-scoped work-product directory.
-      const runPaths = await resolveMissionWorkProductPaths(input.db, { companyId: publicationScope.companyId,
-        missionId: publicationScope.missionId, workflowRunId: publicationScope.workflowRunId });
-      const verified = await verifyPublicationResult({ bytes, root: consumerRoot, scope: publicationScope,
+      const verified = await verifyPublicationResult({ bytes, root: consumerRoot, scope: cmsReplayBytes ? adaptPublication(JSON.parse(cmsReplayBytes.toString("utf8")), artifactExecution!.contract).scope : publicationScope,
         contract: artifactExecution!.contract, sourcePublication: 'sourcePublication' in prepared ? prepared.sourcePublication : undefined,
         inputBytes: prepared.inputBytes, parameters: readObject(prepared.parameters), runOutputDir: runPaths?.runOutputDir });
+      if (cmsIntent?.kind === "execute" && bytes) {
+        const completed = await completeCmsPublishIntent(input.db, { row: cmsIntent.row, attemptRunId: input.requestId, resultJson: bytes.toString("utf8"), publicationScope });
+        if (!completed) logger.warn({ effectId: cmsIntent.row.effectId, requestId: input.requestId }, "cms publish intent applied CAS lost");
+      }
       return { status: 200, artifactPath: verified.artifactPath,
         body: { content: stdout.trim(), stderr: stderr.trim(), data: verified, tool: input.toolName, source: "core", invocationProvenance } };
     }
@@ -339,8 +340,7 @@ export async function executeCoreWorkflowTool(input: {
     const typed = error as Error & { code?: string | number; exitCode?: number; stdout?: unknown; stderr?: unknown };
     const stdout = typeof typed.stdout === "string" ? typed.stdout.trim() : "", stderr = typeof typed.stderr === "string" ? typed.stderr.trim() : "";
     const code = typed.code === undefined ? "" : ` (exit: ${String(typed.code)})`, status = error instanceof HttpError && error.status === 409 && typed.message === "qa_artifact_consumer_receipt_required" ? 409 : (error instanceof ToolProgressError && error.status === 422) || typed.message.startsWith("artifact_contract_") ? 422 : 500;
-    const message = adapterConfig.progress !== undefined && status !== 409 && !(error instanceof ToolProgressError) && !(error instanceof QaArtifactRejectionError) && !typed.message.startsWith("artifact_contract_")
-      ? "tool_progress_execution_failed" : typed.message;
+    const message = adapterConfig.progress !== undefined && status !== 409 && !(error instanceof ToolProgressError) && !(error instanceof QaArtifactRejectionError) && !typed.message.startsWith("artifact_contract_") ? "tool_progress_execution_failed" : typed.message;
     return { status, body: { error: `${message}${code}`, data: { stdout, ...(typed.exitCode === undefined ? {} : { exitCode: typed.exitCode }) }, stderr, tool: input.toolName, source: "core", invocationProvenance } };
   }
 }
