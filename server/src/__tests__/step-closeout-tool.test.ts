@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   activityLog,
@@ -20,25 +19,16 @@ import {
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import { workflowIssueCompleteSchema } from "@paperclipai/shared";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { registerWorkflowArtifact } from "../services/workflow/agent-api.js";
 import { executeStepCloseoutTool } from "../services/workflow/step-closeout-tool.js";
 import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { expectNoStepCloseout, invokeStepCloseout, seedStepCloseoutWorld, stepCloseoutProducts } from "./helpers/step-closeout-scenario.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
-const CONTRACT = {
-  role: "qa",
-  resultFileName: "result.json",
-  resultSchemaVersion: "qa.result.v1",
-  resultAdapter: "generic",
-  inputParams: {},
-  deploymentFiles: ["result.json"],
-  inputEnvelopeVersion: "qa.input.v1",
-};
-
 describeDb("step-closeout workProduct registration", () => {
   let db!: ReturnType<typeof createDb>;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
@@ -70,57 +60,10 @@ describeDb("step-closeout workProduct registration", () => {
 
   afterAll(async () => { await tempDb?.cleanup(); });
 
-  async function seed(options: { required?: boolean; contract?: boolean } = {}) {
-    const required = options.required ?? true;
-    const ids = Object.fromEntries(["company", "agent", "mission", "workflow", "run", "issue", "stepRun", "wake", "heartbeat"]
-      .map((key) => [key, randomUUID()])) as Record<string, string>;
-    const root = await mkdtemp(path.join(tmpdir(), "closeout-root-"));
-    tempDirs.add(root);
-    const prefix = `C${ids.company.replaceAll("-", "").slice(0, 7).toUpperCase()}`;
-    await db.insert(companies).values({ id: ids.company, name: "Closeout Co", issuePrefix: prefix, workProductRoot: root });
-    await db.insert(agents).values({ id: ids.agent, companyId: ids.company, name: "Producer", role: "operator",
-      status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
-    await db.insert(missions).values({ id: ids.mission, companyId: ids.company, ownerAgentId: ids.agent, title: "Closeout mission" });
-    const step: Record<string, unknown> = { id: "produce", name: "Produce", agentId: ids.agent, dependencies: [],
-      graphWorkProductRequired: required, ...(options.contract ? { toolName: "contract-tool" } : {}) };
-    await db.insert(workflowDefinitions).values({ id: ids.workflow, companyId: ids.company, name: "closeout-flow", stepsJson: [step] });
-    await db.insert(workflowRuns).values({ id: ids.run, workflowId: ids.workflow, companyId: ids.company,
-      missionId: ids.mission, triggeredBy: "test", status: "running" });
-    await db.insert(issues).values({ id: ids.issue, companyId: ids.company, missionId: ids.mission, identifier: `${prefix}-1`,
-      title: "Produce", status: "in_progress", originKind: "workflow_execution", originRunId: ids.run,
-      assigneeAgentId: ids.agent, startedAt: new Date("2026-01-01T00:00:00.000Z") });
-    await db.insert(workflowStepRuns).values({ id: ids.stepRun, workflowRunId: ids.run, stepId: "produce", issueId: ids.issue,
-      status: "running", startedAt: new Date("2026-01-01T00:00:01.000Z"), metadata: { graphWorkProductRequired: required } });
-    const proof = { schemaVersion: 1, companyId: ids.company, agentId: ids.agent, issueId: ids.issue, missionId: ids.mission,
-      workflowRunId: ids.run, stepRunId: ids.stepRun, executionGeneration: 0, retryCount: 0, iterationIndex: 0,
-      wakeupRequestId: ids.wake, parentHeartbeatRunId: null };
-    await db.insert(agentWakeupRequests).values({ id: ids.wake, companyId: ids.company, agentId: ids.agent, source: "automation",
-      status: "completed", issueId: ids.issue, missionId: ids.mission, workflowRunId: ids.run, workflowStepRunId: ids.stepRun,
-      workflowExecutionGeneration: 0, runId: ids.heartbeat, requestedAt: new Date("2026-01-01T00:00:02.000Z"),
-      payload: { __paperclipWorkflowProducerAttempt: proof } });
-    await db.insert(heartbeatRuns).values({ id: ids.heartbeat, companyId: ids.company, agentId: ids.agent, issueId: ids.issue,
-      status: "running", wakeupRequestId: ids.wake, workflowStepRunId: ids.stepRun, workflowExecutionGeneration: 0,
-      startedAt: new Date("2026-01-01T00:00:03.000Z") });
-    if (options.contract) await db.insert(toolDefinitions).values({ companyId: ids.company, name: "contract-tool",
-      adapterType: "builtin", adapterConfig: { artifactContract: CONTRACT } });
-    const stepDir = path.join(root, "missions", ids.mission, "runs", ids.run, "steps", "produce");
-    await mkdir(stepDir, { recursive: true });
-    return { ...ids, root, stepDir };
-  }
-
-  const invoke = (w: Awaited<ReturnType<typeof seed>>, parameters: Record<string, unknown>) => executeStepCloseoutTool({
-    db, companyId: w.company, agentId: w.agent, heartbeatRunId: w.heartbeat, issueId: w.issue,
-    toolName: "step-closeout", parameters,
-  });
-  const products = (w: Awaited<ReturnType<typeof seed>>) => db.select().from(issueWorkProducts)
-    .where(and(eq(issueWorkProducts.companyId, w.company), eq(issueWorkProducts.issueId, w.issue)));
-
-  async function expectNoCloseout(w: Awaited<ReturnType<typeof seed>>) {
-    expect((await db.select().from(issues).where(eq(issues.id, w.issue)))[0]?.status).toBe("in_progress");
-    expect((await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, w.stepRun)))[0]?.status).toBe("running");
-    expect(await products(w)).toHaveLength(0);
-    expect(await db.select().from(issueComments).where(eq(issueComments.issueId, w.issue))).toHaveLength(0);
-  }
+  const seed = (options: { required?: boolean; contract?: boolean } = {}) => seedStepCloseoutWorld(db, tempDirs, options);
+  const invoke = (w: Awaited<ReturnType<typeof seed>>, parameters: Record<string, unknown>) => invokeStepCloseout(db, w, parameters);
+  const products = (w: Awaited<ReturnType<typeof seed>>) => stepCloseoutProducts(db, w);
+  const expectNoCloseout = (w: Awaited<ReturnType<typeof seed>>) => expectNoStepCloseout(db, w);
 
   it.each(["agentId", "heartbeatRunId"] as const)("requires authenticated %s", async (key) => {
     const result = await executeStepCloseoutTool({ db, companyId: "company", agentId: "agent", heartbeatRunId: "heartbeat",

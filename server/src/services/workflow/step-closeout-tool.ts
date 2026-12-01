@@ -34,22 +34,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function validateCloseoutArtifact(stepOutputDir: string, artifactPath: string, contractFileNames: readonly string[]) {
-  const root = path.resolve(stepOutputDir);
-  const candidate = path.resolve(artifactPath);
-  if (!isPathInsideOrEqual(candidate, root) || candidate === root) invalidArtifact();
-  const relative = path.relative(root, candidate);
-  if (contractFileNames.length > 0 && !contractFileNames.includes(relative)) invalidArtifact();
-  const stats = await lstat(candidate).catch(() => null);
-  if (!stats?.isFile() || stats.isSymbolicLink() || stats.size <= 0 || stats.size > STEP_CLOSEOUT_ARTIFACT_MAX_BYTES) invalidArtifact();
-  const [realRoot, realCandidate] = await Promise.all([realpath(root).catch(() => null), realpath(candidate).catch(() => null)]);
-  if (!realRoot || !realCandidate || !isPathInsideOrEqual(realCandidate, realRoot)) invalidArtifact();
-  let current = root;
-  for (const part of relative.split(path.sep)) {
+async function assertNoSymlinkedComponents(base: string, relative: string) {
+  let current = base;
+  for (const part of relative.split(path.sep).filter(Boolean)) {
     current = path.join(current, part);
     const component = await lstat(current).catch(() => null);
     if (!component || component.isSymbolicLink()) invalidArtifact();
   }
+}
+
+async function validateCloseoutArtifact(input: {
+  workspaceRoot: string;
+  stepOutputDir: string;
+  artifactPath: string;
+  contractFileNames: readonly string[];
+}) {
+  const workspaceRoot = path.resolve(input.workspaceRoot);
+  const root = path.resolve(input.stepOutputDir);
+  const candidate = path.resolve(input.artifactPath);
+  if (!isPathInsideOrEqual(root, workspaceRoot) || root === workspaceRoot) invalidArtifact();
+  if (!isPathInsideOrEqual(candidate, root) || candidate === root) invalidArtifact();
+  const relative = path.relative(root, candidate);
+  if (input.contractFileNames.length > 0 && !input.contractFileNames.includes(relative)) invalidArtifact();
+  const stats = await lstat(candidate).catch(() => null);
+  if (!stats?.isFile() || stats.isSymbolicLink() || stats.size <= 0 || stats.size > STEP_CLOSEOUT_ARTIFACT_MAX_BYTES) invalidArtifact();
+  const [realWorkspaceRoot, realRoot, realCandidate] = await Promise.all([
+    realpath(workspaceRoot).catch(() => null),
+    realpath(root).catch(() => null),
+    realpath(candidate).catch(() => null),
+  ]);
+  if (!realWorkspaceRoot || !realRoot || !realCandidate
+    || !isPathInsideOrEqual(realRoot, realWorkspaceRoot)
+    || !isPathInsideOrEqual(realCandidate, realRoot)) invalidArtifact();
+  await assertNoSymlinkedComponents(workspaceRoot, path.relative(workspaceRoot, root));
+  await assertNoSymlinkedComponents(root, relative);
   return { path: candidate, sizeBytes: stats.size };
 }
 
@@ -119,7 +137,12 @@ async function prepareRequiredArtifacts(input: {
   if (candidates.length === 0) invalidArtifact();
   const verified = [];
   for (const candidate of candidates) {
-    verified.push(await validateCloseoutArtifact(paths.stepOutputDir, candidate, contractFileNames));
+    verified.push(await validateCloseoutArtifact({
+      workspaceRoot: paths.workProductRoot,
+      stepOutputDir: paths.stepOutputDir,
+      artifactPath: candidate,
+      contractFileNames,
+    }));
   }
   return verified;
 }
