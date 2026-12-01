@@ -1,7 +1,7 @@
 import { and, desc, eq, notExists } from "drizzle-orm";
 import { preserveProducerMetadata, type registeredProducer } from "./work-products/producer-provenance.js";
 import { workProductProducerWrite } from "./work-products/producer-write.js";
-import { resolveWorkProductLocalFilePath } from "./work-products/producer-seal.js";
+import { resolveWorkProductLocalFilePath, type PinnedProducerSealFile } from "./work-products/producer-seal.js";
 export { resolveWorkProductLocalFilePath } from "./work-products/producer-seal.js";
 import type { Db } from "@paperclipai/db";
 import { issueWorkProducts, workflowStepOutputBindings } from "@paperclipai/db";
@@ -100,13 +100,13 @@ export function workProductService(db: Db) {
       return row ? toIssueWorkProduct(row) : null;
     },
 
-    createForIssue: async (issueId: string, companyId: string, data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">, delegation?: Parameters<typeof registeredProducer>[4]) => {
-      const row = await producerWrite.createForIssue(issueId, companyId, data, delegation);
+    createForIssue: async (issueId: string, companyId: string, data: Omit<typeof issueWorkProducts.$inferInsert, "issueId" | "companyId">, delegation?: Parameters<typeof registeredProducer>[4], pinnedFile?: PinnedProducerSealFile) => {
+      const row = await producerWrite.createForIssue(issueId, companyId, data, delegation, pinnedFile);
       return row ? toIssueWorkProduct(row) : null;
     },
 
-    restampProducer: async (id: string, runId: string, stamp: Record<string, unknown>, delegation?: Parameters<typeof registeredProducer>[4]) => {
-      const row = await producerWrite.restampProducer(id, runId, stamp, delegation);
+    restampProducer: async (id: string, runId: string, stamp: Record<string, unknown>, delegation?: Parameters<typeof registeredProducer>[4], pinnedFile?: PinnedProducerSealFile) => {
+      const row = await producerWrite.restampProducer(id, runId, stamp, delegation, pinnedFile);
       return row ? toIssueWorkProduct(row) : null;
     },
 
