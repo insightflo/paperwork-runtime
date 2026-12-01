@@ -130,7 +130,9 @@ export function registerMissionStaleRetryDispatchCases(getDb: () => ReturnType<t
     const sourceBody = sourceCommentRows.map((comment) => comment.body).join("\n");
     expect(sourceBody).toContain("workProduct-reuse wakeup dispatched");
     expect(sourceBody).toContain("POST /api/issues/{issueId}/workflow/artifacts");
-    expect(sourceBody).toContain("This is the only registration authority.");
+    expect(sourceBody).toContain(
+      "- Authorities: pre-completion `POST /api/issues/{issueId}/workflow/artifacts` or `step-closeout` `artifactPaths` (validated+atomic).",
+    );
     expect(sourceBody).toContain(artifactPath);
     expect(sourceBody).toContain("or an `[ARTIFACT]` marker to register");
     expect(sourceBody).toContain("Comments, stdout, and artifact markers are no longer registration authority");

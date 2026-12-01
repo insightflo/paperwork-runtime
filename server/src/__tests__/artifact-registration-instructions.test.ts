@@ -17,7 +17,9 @@ describe("artifact registration instructions", () => {
       "Creating the deliverable file and registering the workProduct are separate steps.",
     );
     expect(text).toContain("POST /api/issues/{issueId}/workflow/artifacts");
-    expect(text).toContain("This is the only registration authority.");
+    expect(text).toContain(
+      "- Authorities: pre-completion `POST /api/issues/{issueId}/workflow/artifacts` or `step-closeout` `artifactPaths` (validated+atomic).",
+    );
     expect(text).toContain("If the deliverable file does not exist yet, create it");
     expect(text).toContain("If it already exists, do not regenerate it");
     expect(text).toContain("Do not use the generic workProduct route");
