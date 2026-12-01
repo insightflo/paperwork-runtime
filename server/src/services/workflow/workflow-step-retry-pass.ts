@@ -142,11 +142,9 @@ export async function applyWorkflowStepRetryPass(input: {
     const autoRetryMaxRetries = toolDecision?.automaticRetry ? toolStepFailureAutoRetryMaxRetries(step) : 0;
     const policy = toolDecision?.automaticRetry
       ? {
+        ...configuredPolicy,
         enabled: autoRetryMaxRetries > 0,
         maxRetries: autoRetryMaxRetries,
-        delaySeconds: 0,
-        backoff: "fixed" as const,
-        jitter: false,
       }
       : toolDecision && !toolDecision.configuredRetryAllowed
         ? { ...configuredPolicy, enabled: false }
