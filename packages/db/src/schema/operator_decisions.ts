@@ -54,6 +54,14 @@ export interface OperatorDecisionSourceContextJson {
   missionOwnerHumanInput?: {
     repeatCount: number;
     lastSeenDecisionEventId?: string;
+    evidenceCount?: number;
+    evidenceAppends?: Array<{
+      kind: string;
+      summary: string;
+      refIds: string[];
+      appendedAt: string;
+      appendedByAgentId: string;
+    }>;
   } | null;
 }
 

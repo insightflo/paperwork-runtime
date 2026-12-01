@@ -44,6 +44,28 @@ type OperatorDecisionProjection = {
   continuationUpdatedAt: Date | null;
 };
 
+// [R8] owner append evidence는 server-owned context에 저장된다. immutable 카드 정의를 바꾸지
+//   않고 표시 투영에서만 최신 추가 근거를 증상 문구에 다시 합성한다(최대 240자 계약 유지).
+function withOwnerEvidenceSymptom(
+  definition: OperatorDecisionDefinition,
+  sourceContext: unknown,
+): OperatorDecisionDefinition {
+  const meta = sourceContext !== null && typeof sourceContext === "object" && !Array.isArray(sourceContext)
+    ? (sourceContext as { missionOwnerHumanInput?: { evidenceAppends?: Array<{ summary?: unknown }> | null } }).missionOwnerHumanInput
+    : null;
+  const summaries = (Array.isArray(meta?.evidenceAppends) ? meta!.evidenceAppends! : [])
+    .map((entry) => typeof entry.summary === "string" ? entry.summary.trim() : "")
+    .filter(Boolean).reverse();
+  if (!definition.humanReview || summaries.length === 0) return definition;
+  const rawAddition = `추가 근거: ${summaries.join(" / ")}`.replace(/\s{2,}/g, " ");
+  const addition = rawAddition.length > 140 ? `${rawAddition.slice(0, 139)}…` : rawAddition;
+  const base = definition.humanReview.symptom?.trim() ?? "";
+  const room = Math.max(0, 240 - addition.length - (base ? 1 : 0));
+  const clippedBase = base.length > room ? `${base.slice(0, Math.max(0, room - 1)).trimEnd()}…` : base;
+  const symptom = [clippedBase, addition].filter(Boolean).join("\n");
+  return { ...definition, humanReview: { ...definition.humanReview, symptom } };
+}
+
 function uniqueIds(values: (string | null | undefined)[]): string[] {
   return Array.from(new Set(values.filter((value): value is string => typeof value === "string" && value.length > 0)));
 }
@@ -179,9 +201,9 @@ export async function loadOperatorDecisionProjections(
     const qaProjection = qaAdviceFacts
       ? overlayQaRecoveryAdvice(row, qaAdviceFacts, languageByCompanyId.get(row.companyId) ?? "en")
       : null;
-    const projectedDefinition = advice
+    const projectedDefinition = withOwnerEvidenceSymptom(advice
       ? overlayRecoveryAdvice(row.definition as OperatorDecisionDefinition, advice)
-      : qaProjection?.definition ?? row.definition;
+      : qaProjection?.definition ?? row.definition, row.sourceContext);
 
     let requesterOutcome: OperatorDecisionRequesterOutcomeView | null = null;
     let cancellationReason: string | null = null;

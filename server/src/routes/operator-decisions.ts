@@ -17,6 +17,7 @@ import { logger } from "../middleware/logger.js";
 import { validate } from "../middleware/validate.js";
 import { operatorDecisionReadService } from "../services/operator-decisions-read.js";
 import {
+  appendOperatorDecisionEvidenceSchema,
   operatorDecisionWriteService,
   type OperatorDecisionActor,
 } from "../services/operator-decisions-write.js";
@@ -25,7 +26,6 @@ import { cardSummaryService } from "../services/card-summaries.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../services/operator-decision-currentness.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
-
 function requestActor(req: Request): OperatorDecisionActor {
   if (req.actor.type === "agent") {
     if (!req.actor.agentId) throw unauthorized();
@@ -34,12 +34,10 @@ function requestActor(req: Request): OperatorDecisionActor {
   if (req.actor.type === "board") return { type: "user", id: req.actor.userId ?? "board" };
   throw unauthorized();
 }
-
 function boardUserId(req: Request): string {
   assertBoard(req);
   return req.actor.type === "board" ? req.actor.userId ?? "board" : "board";
 }
-
 export function operatorDecisionRoutes(db: Db) {
   const router = Router();
   const access = accessService(db);
@@ -47,7 +45,6 @@ export function operatorDecisionRoutes(db: Db) {
   const write = operatorDecisionWriteService(db);
   const heartbeat = heartbeatService(db);
   const summaries = cardSummaryService(db);
-
   /** [휴먼카드 해석] 표시 전용 조인+늦은 생성 — 결정 플로우 무변경, 실패 시 원문 폴백. */
   async function attachDecisionSummaries(
     decisions: Array<{ id: string; companyId: string; status: string; title: string; description: string; interactionType: string; definition?: unknown }>,
@@ -73,7 +70,6 @@ export function operatorDecisionRoutes(db: Db) {
       return row ?? null;
     });
   }
-
   function serializeSummary(row: Awaited<ReturnType<typeof attachDecisionSummaries>>[number]) {
     if (!row) return null;
     return {
@@ -85,7 +81,6 @@ export function operatorDecisionRoutes(db: Db) {
       updatedAt: row.updatedAt,
     };
   }
-
   router.post(
     "/companies/:companyId/operator-decisions",
     validate(createOperatorDecisionSchema),
@@ -96,7 +91,6 @@ export function operatorDecisionRoutes(db: Db) {
       res.status(result.replayed ? 200 : 201).json({ data: result.decision, replayed: result.replayed });
     },
   );
-
   router.get("/companies/:companyId/operator-decisions", async (req, res) => {
     assertBoard(req);
     const companyId = req.params.companyId as string;
@@ -106,7 +100,6 @@ export function operatorDecisionRoutes(db: Db) {
     const summaryRows = await Promise.all(await attachDecisionSummaries(list.data));
     res.json({ ...list, data: list.data.map((d, i) => ({ ...d, humanSummary: serializeSummary(summaryRows[i]) })) });
   });
-
   router.get("/operator-decisions/:id", async (req, res) => {
     const decision = await read.getRequired(req.params.id as string);
     assertCompanyAccess(req, decision.companyId);
@@ -142,7 +135,6 @@ export function operatorDecisionRoutes(db: Db) {
     });
     res.json({ id: decision.id, humanSummary: serializeSummary(row) });
   });
-
   router.post(
     "/operator-decisions/:id/resolve",
     validate(operatorDecisionResolveInputSchema),
@@ -266,7 +258,17 @@ export function operatorDecisionRoutes(db: Db) {
       res.json({ data: result });
     },
   );
-
+  // [R8] 카드 요청자 에이전트의 근거 추가 — 새 카드 발행 없이 pending 카드의 server-owned
+  //   evidence 목록만 갱신한다. validate 실패는 다른 사람 카드 형식 오류와 같은 422다.
+  router.post(
+    "/operator-decisions/:id/evidence",
+    validate(appendOperatorDecisionEvidenceSchema, 422),
+    async (req, res) => {
+      const decision = await read.getRequired(req.params.id as string);
+      assertCompanyAccess(req, decision.companyId);
+      res.json({ data: await write.appendCardEvidence(decision.id, requestActor(req), req.body) });
+    },
+  );
   router.post(
     "/operator-decisions/:id/cancel",
     validate(cancelOperatorDecisionSchema),
@@ -279,7 +281,6 @@ export function operatorDecisionRoutes(db: Db) {
       res.json({ data: await write.cancel(decision.id, requestActor(req)) });
     },
   );
-
   // [4c outcome] 요청자 에이전트 전용 결과 회신 — 무효 status 는 형식 오류(422)로 구분해 요청자가
   //   재시도 without body surgery 할 수 있게 한다(resolve/cancel 의 400 과 달리 감독 루프 해석용).
   router.post(
@@ -291,7 +292,6 @@ export function operatorDecisionRoutes(db: Db) {
       res.json({ data: await write.reportOutcome(decision.id, requestActor(req), req.body) });
     },
   );
-
   router.post(
     "/operator-decisions/:id/retry-continuation",
     validate(retryOperatorDecisionContinuationSchema),
@@ -303,6 +303,5 @@ export function operatorDecisionRoutes(db: Db) {
       res.json({ data: await write.retryContinuation(decision.id, userId) });
     },
   );
-
   return router;
 }
