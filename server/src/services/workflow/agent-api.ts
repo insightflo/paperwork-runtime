@@ -6,37 +6,25 @@ import type {
   WorkflowArtifactRegister,
   WorkflowIssueComplete,
 } from "@paperclipai/shared/validators/workflow-agent-api";
-import { conflict, notFound, unprocessable } from "../../errors.js";
+import { notFound, unprocessable } from "../../errors.js";
 import { issueService } from "../issues.js";
 import { toIssueWorkProduct, workProductService } from "../work-products.js";
 import { isPathInsideOrEqual, resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { workflowService } from "./engine.js";
-import { canonicalLocalArtifactTitle, reconcileExistingLocalArtifactTitle } from "./local-artifact-title.js";
+import {
+  canonicalWorkflowLocalArtifactPath,
+  writeWorkflowLocalArtifact,
+  workflowDelegationMetadata,
+  type WorkflowApiActor,
+  type WorkflowApiDelegation,
+  type WorkflowApiIssue,
+} from "./local-artifact-registration.js";
+export type { WorkflowApiActor, WorkflowApiDelegation, WorkflowApiIssue } from "./local-artifact-registration.js";
 export { submitWorkflowVerdict } from "./agent-verdict-api.js";
 import { assertQualityStepCompletionAllowed } from "../quality/evaluation-candidates.js";
-import { publicationPreviewProvider } from './publication-preview-contract.js';
+import { publicationPreviewProvider } from "./publication-preview-contract.js";
 import { assertReworkCompletionReady } from "./rework-completion-restamp.js";
 export { isWorkflowReworkRun, runMadeObservableProgress } from "./rework-completion-restamp.js";
-
-type IssueRow = typeof issues.$inferSelect;
-
-export type WorkflowApiIssue = Pick<
-  IssueRow,
-  "id" | "companyId" | "missionId" | "projectId" | "originKind" | "title" | "startedAt" | "status"
->;
-
-export type WorkflowApiActor = {
-  readonly actorType: "agent" | "user";
-  readonly actorId: string;
-  readonly agentId: string | null;
-  readonly runId: string | null;
-};
-
-export type WorkflowApiDelegation = {
-  readonly kind: "mission_owner_unblock_source";
-  readonly issueId: string;
-  readonly identifier: string | null;
-};
 
 type WorkflowPreviewUrlRegister = {
   readonly type: "preview_url";
@@ -53,30 +41,8 @@ type WorkflowPreviewUrlRegister = {
   readonly isPrimary?: boolean;
 };
 
-type WorkflowLocalArtifactRegister = {
-  readonly path: string;
-  readonly title?: string;
-  readonly type: "artifact" | "document";
-  readonly summary?: string | null;
-  // preview_url 과 동일 — 생략 해석은 createForIssue 가 수행한다.
-  readonly isPrimary?: boolean;
-};
-
 function isPreviewUrlRegister(data: WorkflowArtifactRegister): data is WorkflowPreviewUrlRegister {
   return data.type === "preview_url";
-}
-
-// [하드닝 2단계 2b] 문서(type=document) 자리에 이미지가 앉는 것을 막는 확장자 블랙리스트.
-//   판별은 path 확장자 기반만(대소문자 무시) — MIME 스니핑 없이 단순·결정적으로.
-const DOCUMENT_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "heic"]);
-
-function documentImageExtensionOf(artifactPath: string): string | null {
-  const ext = path.extname(artifactPath).slice(1).toLowerCase();
-  return ext && DOCUMENT_IMAGE_EXTENSIONS.has(ext) ? ext : null;
-}
-
-function isLocalArtifactRegister(data: WorkflowArtifactRegister): data is WorkflowLocalArtifactRegister {
-  return "path" in data;
 }
 
 function parsePreviewUrl(value: string) {
@@ -91,46 +57,17 @@ function previewUrlTitle(input: WorkflowPreviewUrlRegister, url: URL) {
   return input.title?.trim() || path.basename(url.pathname) || url.hostname;
 }
 
-function delegationMetadata(delegation: WorkflowApiDelegation | null | undefined) {
-  if (!delegation) return {};
-  return {
-    delegatedWorkflowApi: delegation.kind,
-    delegatedFromIssueId: delegation.issueId,
-    delegatedFromIssueIdentifier: delegation.identifier,
-  };
-}
-
 function previewUrlMetadata(input: WorkflowPreviewUrlRegister, runId: string | null, delegation?: WorkflowApiDelegation | null) {
   return {
     registeredVia: "workflow_api",
     registeredByRunId: runId,
-    ...delegationMetadata(delegation),
+    ...workflowDelegationMetadata(delegation),
     deliveryReadback: { required: true, source: "workflow_preview_url" },
     ...(input.expectedTitle ? { expectedTitle: input.expectedTitle } : {}),
     ...(input.contentMarker ? { contentMarker: input.contentMarker } : {}),
     ...(input.marker ? { marker: input.marker } : {}),
     ...(input.topic ? { topic: input.topic } : {}),
   };
-}
-
-async function findExistingWorkflowArtifact(input: {
-  readonly db: Db;
-  readonly issue: WorkflowApiIssue;
-  readonly artifactPath: string;
-}) {
-  const row = await input.db
-    .select()
-    .from(issueWorkProducts)
-    .where(and(
-      eq(issueWorkProducts.companyId, input.issue.companyId),
-      eq(issueWorkProducts.issueId, input.issue.id),
-      eq(issueWorkProducts.provider, "local_file"),
-      eq(issueWorkProducts.externalId, input.artifactPath),
-      ne(issueWorkProducts.status, "archived"),
-    ))
-    .limit(1)
-    .then((rows) => rows[0] ?? null);
-  return row ? toIssueWorkProduct(row) : null;
 }
 
 async function findExistingWorkflowPreviewUrl(input: {
@@ -200,74 +137,34 @@ export async function registerWorkflowArtifact(input: {
       metadata: previewUrlMetadata(input.data, input.actor.runId, input.delegation),
       createdByRunId: input.actor.runId,
     }, input.delegation);
-    if (!product) {
-      throw unprocessable("Workflow preview_url workProduct could not be registered");
-    }
+    if (!product) throw unprocessable("Workflow preview_url workProduct could not be registered");
     await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
     return product;
   }
 
-  if (!isLocalArtifactRegister(input.data)) {
+  if (!("path" in input.data)) {
     throw unprocessable("Workflow artifact registration requires a path or preview_url");
   }
-
-  const artifactPath = input.data.path.trim();
+  const artifactPath = canonicalWorkflowLocalArtifactPath(input.data.path);
   if (!path.isAbsolute(artifactPath)) {
     throw unprocessable("Workflow artifact path must be an absolute local path");
   }
-  await assertWorkflowArtifactPath({ db: input.db, issue: input.issue, artifactPath, delegation: input.delegation });
-
-  const existing = await findExistingWorkflowArtifact({ db: input.db, issue: input.issue, artifactPath });
-  if (existing) {
-    // [same-path rework restamp] in-place rework re-registers the same path; the heartbeat must prove
-    //   the current attempt and becomes the producer of record (fail closed, same checks as create).
-    const restamped = input.actor.runId
-      ? await workProductService(input.db).restampProducer(existing.id, input.actor.runId, {
-        registeredByRunId: input.actor.runId,
-        // Clear prior delegation markers; the current registration's delegation (if any) replaces them.
-        delegatedWorkflowApi: null, delegatedFromIssueId: null, delegatedFromIssueIdentifier: null,
-        ...delegationMetadata(input.delegation),
-      }, input.delegation)
-      : existing;
-    if (!restamped) throw conflict("workproduct_restamp_target_missing", { workProductId: existing.id });
-    return reconcileExistingLocalArtifactTitle(input.db, restamped, artifactPath);
-  }
-
-  // [하드닝 2단계 2b] 신규 등록만 대상 — 같은 경로 restamp(위 분기)는 기존 산출물 재봉인이므로 차단하지 않는다.
-  if (input.data.type === "document") {
-    const imageExt = documentImageExtensionOf(artifactPath);
-    if (imageExt) {
-      throw unprocessable("workproduct_document_image_extension_rejected", { path: artifactPath, extension: imageExt });
-    }
-  }
-
-  const product = await workProductService(input.db).createForIssue(input.issue.id, input.issue.companyId, {
-    projectId: input.issue.projectId ?? null,
-    executionWorkspaceId: null,
-    runtimeServiceId: null,
-    type: input.data.type,
-    provider: "local_file",
-    externalId: artifactPath,
-    title: canonicalLocalArtifactTitle(artifactPath),
-    url: null,
-    status: "active",
-    reviewState: "none",
-    isPrimary: input.data.isPrimary,
-    healthStatus: "unknown",
-    summary: input.data.summary ?? null,
-    metadata: {
-      path: artifactPath,
-      registeredVia: "workflow_api",
-      registeredByRunId: input.actor.runId,
-      ...delegationMetadata(input.delegation),
-    },
-    createdByRunId: input.actor.runId,
-  }, input.delegation);
-  if (!product) {
-    throw unprocessable("Workflow artifact path must point to an existing local file");
-  }
-  await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
-  return product;
+  await assertWorkflowArtifactPath({
+    db: input.db,
+    issue: input.issue,
+    artifactPath,
+    delegation: input.delegation,
+  });
+  const write = await writeWorkflowLocalArtifact({
+    db: input.db,
+    issue: input.issue,
+    actor: input.actor,
+    data: { ...input.data, path: artifactPath },
+    delegation: input.delegation,
+    registeredVia: "workflow_api",
+  });
+  if (!write.existed) await workflowService.syncRunStatusForIssue(input.db, input.issue.id, "workflow_agent_api");
+  return write.product;
 }
 
 export async function completeWorkflowIssue(input: {
@@ -284,6 +181,8 @@ export async function completeWorkflowIssue(input: {
   //   (producer가 rework 무시하고 complete 하는 GAZ-265 사고 방지). 진행 증거 = 이 run의 artifact 등록/댓글.
   await assertReworkCompletionReady({ db: input.db, companyId: input.issue.companyId,
     issueId: input.issue.id, heartbeatRunId: input.actor.runId });
+  // POST /workflow/complete intentionally cannot use writeWorkflowLocalArtifact: its public
+  // schema accepts only `comment`, so no artifact path can be admitted or validated here.
   const svc = issueService(input.db);
   const comment = input.data.comment?.trim();
   if (comment) {
