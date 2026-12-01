@@ -42,8 +42,12 @@ export async function authorizeOwnerRecoveryWindow(db: Db, issueId: string, acto
     throw conflict(`Owner-recovery ${label} API requires a source issue in the same company and mission`);
   }
   const [heartbeat] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, actor.runId)).limit(1).for("share");
+  const [heartbeatIssue] = heartbeat?.issueId && heartbeat.issueId !== issue.id
+    ? await db.select({ companyId: issues.companyId, missionId: issues.missionId }).from(issues)
+      .where(eq(issues.id, heartbeat.issueId)).limit(1).for("share")
+    : [];
   const [currentIssue] = await db.select().from(issues).where(eq(issues.id, issue.id)).limit(1).for("update");
-  if (!ownerRecoveryIdentityMatches({ heartbeat, issue, currentIssue, agentId: actor.agentId })) {
+  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId })) {
     throw conflict("Owner-recovery submission requires the same company, agent and owner-action heartbeat", {
       reason: "owner_recovery_submission_identity_mismatch",
     });
