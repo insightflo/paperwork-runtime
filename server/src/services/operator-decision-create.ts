@@ -11,6 +11,7 @@ import type { operatorDecisionReadService } from "./operator-decisions-read.js";
 import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanRequestCard } from "./missions/owner-human-request-card.js";
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
 import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-fence.js";
+import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -98,6 +99,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
           storedSourceContext = { ...fence.storedSourceContext,
             planDecisionHash: await activePlanDecisionHash(tx, companyId, missionId) } as typeof storedSourceContext;
         }
+        const suppressedCardId = await findOperatorDecisionSuppressionReplay(tx, { companyId, sourceContext: storedSourceContext });
+        if (suppressedCardId) return { id: suppressedCardId, replayed: true };
         const [created] = await tx.insert(operatorDecisions).values({
           companyId,
           requestKey: validated.input.requestKey,

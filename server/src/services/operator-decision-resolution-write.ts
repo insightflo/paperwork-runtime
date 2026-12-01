@@ -27,6 +27,7 @@ import { isOwnerHumanRestartCandidate, loadRecoveryAdviceIdentityFacts,
   relaxedRestartCommentDefinition, type RecoveryAdviceDecision } from "./operator-decision-recovery-advice.js";
 import { lockQaRecoveryCollectionAdmission } from "./operator-decision-qa-recovery-admission.js";
 import { withOperatorRestartTransaction } from "./operator-decision-restart-transaction.js";
+import { recordOperatorDecisionSuppressionReceipt } from "./operator-decision-suppression.js";
 import {
   WORKFLOW_RESTART_FROM_START_OPTION_ID,
   WORKFLOW_RESTART_FROM_START_SCOPE,
@@ -196,13 +197,11 @@ export function operatorDecisionResolutionWriteService(
         if (current?.status === "resolved" && sameOperatorDecisionResult(current.result, result)) return false;
         throw conflictFor(id, current?.status ?? "missing");
       }
-      // [currentness gate] CAS 성공(첫 적용) 경로에서만 재검증한다 — 이미 확정된 결정의 멱등 replay
-      //   (applied=false)는 스냅샷과 무관하게 그대로 둔다. throw 시 트랜잭션이 롤백되어 카드는 pending 유지.
+      await recordOperatorDecisionSuppressionReceipt(tx, updated);
+      // [currentness gate] CAS 성공 경로에서만 재검증한다 — replay 는 스냅샷과 무관하고 throw 시 롤백된다.
       const targetSnapshot = readTargetSnapshot(updated.sourceContext);
       if (targetSnapshot) {
-        // [moi currentness 2026-11-08] moi 카드는 mission_alive 정책 — 식별자 소멸만 409.
-        //   앵커 종결은 정상 churn 이므로 사람 resolve 를 막지 않는다(2026-11-07 남발: 앵커 종결 →
-        //   resolve 409 + sweep 취소 → 사람이 답할 새 없이 5분마다 재발행).
+        // [moi currentness] mission_alive 정책 — 앵커 종결은 정상 churn 이므로 resolve 를 막지 않는다.
         await assertTargetSnapshotCurrent(tx, id, updated.companyId, targetSnapshot,
           updated.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE ? "mission_alive" : "exact");
       }
