@@ -12,8 +12,7 @@ export async function cancelOwnerHumanCard(db: Db, companyId: string, missionId:
   const [card] = await db.select().from(operatorDecisions).where(and(
     eq(operatorDecisions.id, target.operatorDecisionId), eq(operatorDecisions.companyId, companyId),
   )).limit(1).for("update");
-  const cardMissionId = card?.sourceContext && typeof card.sourceContext === "object"
-    ? (card.sourceContext as Record<string, unknown>).missionId : null;
+  const cardMissionId = card?.sourceContext?.missionId ?? null;
   const ownerAgentId = mission?.ownerAgentId;
   if (!ownerAgentId || !card || card.sourceType !== "mission_owner_human_input" || cardMissionId !== missionId) throw reject();
   if (card.status === "cancelled") return;

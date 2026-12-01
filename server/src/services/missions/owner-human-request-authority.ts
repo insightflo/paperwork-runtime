@@ -151,7 +151,7 @@ export async function lockOwnerHumanRequestAuthority(tx: OwnerHumanTx, input: Ow
   if (target?.kind === "tool_step") {
     if (!tool || target.workflowRunId !== tool.workflowRunId || target.stepRunId !== tool.stepRunId) return reject();
     if (purpose !== "settle" && (!ownerRecoveryRunMatches(run, target) || !ownerRecoveryStepMatches(step, target))) return reject();
-  } else if (target && (tool || target.issueId !== source?.id)) return reject();
+  } else if (target && (target.kind !== "issue" || tool || target.issueId !== source?.id)) return reject();
   const scope = ownerHumanScopeSchema.parse({ companyId: input.companyId, missionId: input.missionId,
     target: oversight ? { kind: "oversight" } : tool
       ? { kind: "tool_step", workflowRunId: tool.workflowRunId, stepRunId: tool.stepRunId }
