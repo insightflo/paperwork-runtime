@@ -20,6 +20,8 @@ import {
   issueComments,
   issues,
   missions,
+  workflowDefinitions,
+  workflowRuns,
   workflowTransitionEvents,
 } from "@paperclipai/db";
 import {
@@ -55,43 +57,17 @@ async function seedScenario(
   opts?: { errorText?: string; agentStatus?: string; stepId?: string; baseAt?: Date },
 ) {
   const baseAt = opts?.baseAt ?? ANCHOR_AT;
-  const companyId = randomUUID();
-  const agentId = randomUUID();
-  const missionId = randomUUID();
-  const issueId = randomUUID();
-  const workflowRunId = randomUUID();
-  await db.insert(companies).values({
-    id: companyId,
-    name: "P403Co",
-    issuePrefix: `P4${companyId.replaceAll("-", "").slice(0, 5).toUpperCase()}`,
-    requireBoardApprovalForNewAgents: false,
-  });
-  await db.insert(agents).values({
-    id: agentId,
-    companyId,
-    name: "p403-agent",
-    role: "engineer",
-    status: opts?.agentStatus ?? "active",
-    adapterType: "codex_local",
-    adapterConfig: {},
-    runtimeConfig: {},
-    permissions: {},
-  });
-  await db.insert(missions).values({
-    id: missionId,
-    companyId,
-    ownerAgentId: agentId,
-    title: "p403 mission",
-    status: "active",
-  });
-  await db.insert(issues).values({
-    id: issueId,
-    companyId,
-    missionId,
-    title: "produce report",
-    status: "in_progress",
-    assigneeAgentId: agentId,
-  });
+  const companyId = randomUUID(), agentId = randomUUID(), missionId = randomUUID();
+  const issueId = randomUUID(), workflowRunId = randomUUID(), workflowId = randomUUID();
+  await db.insert(companies).values({ id: companyId, name: "P403Co",
+    issuePrefix: `P4${companyId.replaceAll("-", "").slice(0, 5).toUpperCase()}`, requireBoardApprovalForNewAgents: false });
+  await db.insert(agents).values({ id: agentId, companyId, name: "p403-agent", role: "engineer",
+    status: opts?.agentStatus ?? "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: {} });
+  await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "p403 mission", status: "active" });
+  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, missionId, name: "p403 workflow" });
+  await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId, missionId, status: "failed", triggeredBy: "test" });
+  await db.insert(issues).values({ id: issueId, companyId, missionId, title: "produce report",
+    status: "in_progress", assigneeAgentId: agentId });
   const anchorRunId = randomUUID();
   await db.insert(heartbeatRuns).values({
     id: anchorRunId,

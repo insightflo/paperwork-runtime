@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   agentWakeupRequests,
   collabMessages,
+  issues,
+  missions,
+  workflowRuns,
   type Db,
 } from "@paperclipai/db";
 import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
@@ -74,9 +77,15 @@ function createInsertMock(calls: InsertCall[]) {
 }
 
 function createMockDb(rows: unknown[], updateRows: Array<{ id: string }>) {
+  const rowsFor = (table: unknown) => table === issues || table === workflowRuns
+    ? [{ missionId }] : table === missions ? [{ id: missionId, status: "active" }] : rows;
   const selectWhere = vi.fn(async () => rows);
   const innerJoin = vi.fn(() => ({ where: selectWhere }));
-  const from = vi.fn(() => ({ innerJoin }));
+  const from = vi.fn((table: unknown) => {
+    const selected = rowsFor(table);
+    const whereResult = Object.assign(Promise.resolve(selected), { limit: vi.fn(async () => selected) });
+    return { innerJoin, where: vi.fn(() => whereResult) };
+  });
   const select = vi.fn(() => ({ from }));
 
   const updateReturning = vi.fn(async () => updateRows);
@@ -85,7 +94,7 @@ function createMockDb(rows: unknown[], updateRows: Array<{ id: string }>) {
   const update = vi.fn(() => ({ set: updateSet }));
 
   const insertCalls: InsertCall[] = [];
-  const tx = { update, insert: createInsertMock(insertCalls) };
+  const tx = { select, update, insert: createInsertMock(insertCalls), execute: vi.fn(async () => []) };
   const transaction = vi.fn(async (callback: (txArg: typeof tx) => Promise<unknown>) => callback(tx));
   const db = {
     select,
