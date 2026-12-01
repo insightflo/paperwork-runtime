@@ -29,7 +29,7 @@ function alive(pid: number): boolean {
 }
 
 export async function createCascadeHarness() {
-  const temporary = await startEmbeddedPostgresTestDatabase("failure-cascade-atomicity-");
+  const temporary = await startEmbeddedPostgresTestDatabase("failure-cascade-atomicity-", { isolatedInstance: true });
   const url = new URL(temporary.connectionString);
   if (url.hostname !== "127.0.0.1" || [54329, 55432].includes(Number(url.port))) throw Error("Expected owned test PostgreSQL");
   const db = createDb(temporary.connectionString), peer = createDb(temporary.connectionString);

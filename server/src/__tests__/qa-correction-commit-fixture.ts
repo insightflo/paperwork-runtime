@@ -64,9 +64,9 @@ async function save(root: string, relative: string, files: Map<string, Buffer>, 
   return (await createArtifactDirectory(await captureArtifactRoot(root), relative,
     [...files].map(([relative, bytes]) => ({ relative, bytes })), directories(files, assets))).path;
 }
-export async function createCommitSourceHarness() {
+export async function createCommitSourceHarness(options?: Parameters<typeof createQaCorrectionTestDb>[0]) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "qa-commit-source-")));
-  const owned = await createQaCorrectionTestDb();
+  const owned = await createQaCorrectionTestDb(options);
   async function writable(target: string): Promise<void> {
     const relative = path.relative(root, target);
     if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(".." + path.sep)) throw Error("cleanup escaped own root");
