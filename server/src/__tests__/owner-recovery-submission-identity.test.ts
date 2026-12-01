@@ -145,11 +145,21 @@ describe("owner recovery submission identity before checkout writes", () => {
     expect(latest?.decision.recoveryTarget).toEqual(recoveryTarget);
   });
 
-  it.each(["request_input", "escalate", "no_action_waiting"] as const)("allows structured tool-card %s without a tool target", async (decision) => {
+  it.each(["request_input", "escalate"] as const)("requires and accepts an exact structured tool target for %s", async (decision) => {
     const s = await seed();
     const target = await toolCard(s);
     const evidence = await seedTerminalEvidence(s.companyId, target.workflowRunId);
-    const result = await postDecision(s, { decision, reason: "Human decision needed", evidence });
+    await expect(postDecision(s, { decision, reason: "Human decision needed", evidence })).rejects.toMatchObject({ status: 422,
+      details: expect.objectContaining({ code: "owner_human_recovery_target_invalid" }) });
+    const result = await postDecision(s, { decision, reason: "Human decision needed", evidence, recoveryTarget: target });
+    expect((await loadLatestMissionOwnerDecision({ db, companyId: s.companyId, ownerActionIssueId: s.issueId }))?.eventId).toBe(result.eventId);
+  });
+
+  it("allows structured tool-card no_action_waiting without a tool target", async () => {
+    const s = await seed();
+    const target = await toolCard(s);
+    const evidence = await seedTerminalEvidence(s.companyId, target.workflowRunId);
+    const result = await postDecision(s, { decision: "no_action_waiting", reason: "Human decision needed", evidence });
     expect((await loadLatestMissionOwnerDecision({ db, companyId: s.companyId, ownerActionIssueId: s.issueId }))?.eventId).toBe(result.eventId);
   });
 
