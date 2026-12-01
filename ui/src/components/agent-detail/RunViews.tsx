@@ -16,6 +16,7 @@ import { AgentRunsTab } from "./AgentRunsTab";
 import { LogViewer } from "./LogViewer";
 import { RunSessionAndIssues } from "./RunSessionAndIssues";
 import { runMetrics } from "../../pages/agent-detail-view-helpers";
+import { resolveRunCostPricing, RunCostValue } from "../RunCostValue";
 import { asNonEmptyString, asRecord, redactRunOutputText } from "../../pages/agent-detail-redaction";
 
 const RUN_DETAIL_PANEL_CLASS =
@@ -153,7 +154,11 @@ function RunDetail({
       ? Math.round((new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)
       : null;
   const displayDurationSec = durationSec ?? (isRunning ? elapsedSec : null);
-  const hasMetrics = metrics.input > 0 || metrics.output > 0 || metrics.cached > 0 || metrics.cost > 0;
+  // Unknown pricing must stay visible as the "—" badge instead of vanishing
+  // behind a zero-cost usage block (P0-22).
+  const hasUnknownPricing = resolveRunCostPricing(run).status === "unknown";
+  const hasMetrics =
+    metrics.input > 0 || metrics.output > 0 || metrics.cached > 0 || metrics.cost > 0 || hasUnknownPricing;
   const hasNonZeroExit = run.exitCode !== null && run.exitCode !== 0;
 
   return (
@@ -233,7 +238,9 @@ function RunDetail({
               </div>
               <div>
                 <div className="text-xs text-slate-500 dark:text-muted-foreground">Cost</div>
-                <div className="text-sm font-medium font-mono text-slate-900 dark:text-foreground">{metrics.cost > 0 ? `$${metrics.cost.toFixed(4)}` : "-"}</div>
+                <div className="text-sm font-medium font-mono text-slate-900 dark:text-foreground">
+                  <RunCostValue run={run} fractionDigits={4} zeroLabel="-" />
+                </div>
               </div>
             </div>
           )}
