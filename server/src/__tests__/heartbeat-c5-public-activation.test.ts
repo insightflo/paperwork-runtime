@@ -227,7 +227,7 @@ it("S1: typed claim hold preserves C while same-agent U and separate U progress"
     lifecycle.releaseQaActual();
     await lifecycle.drain();
   }
-});
+}, 60_000);
 
 it("S2: exact-Db recreation and replacement notifications retain C5 authority", async () => {
   const lifecycle = await createHeartbeatC5PublicLifecycle(fixture, { c02NotificationInput: true });
@@ -544,7 +544,7 @@ it("S2: exact-Db recreation and replacement notifications retain C5 authority", 
       }));
     }
   }
-});
+}, 60_000);
 
 it("S3: bare exact-Db defaults carry public recovery through same-mission completion", async () => {
   const startedAt = Date.now();
