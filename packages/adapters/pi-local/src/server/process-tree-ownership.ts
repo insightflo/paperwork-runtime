@@ -5,6 +5,13 @@ export interface ProcessIdentity {
   pgid: number | null;
 }
 
+export interface OwnedProcessIdentity {
+  pid: number;
+  startTimeMs: number | null;
+  pgid: number | null;
+  sessionId: number | null;
+}
+
 export interface OwnedProcessState {
   startTimeMs: number | null;
   pgid: number | null;

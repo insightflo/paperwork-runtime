@@ -158,13 +158,18 @@ describe("shutdownProcessTree ownership safety", () => {
         listProcesses: async () => rows(),
         signal: (pid, signal) => {
           signals.push({ pid, signal });
-          if (signal === "SIGTERM") terminated.add(pid);
+          if (pid === -100 && signal === "SIGTERM") {
+            terminated.add(100);
+            terminated.add(101);
+          } else if (signal === "SIGTERM") {
+            terminated.add(pid);
+          }
         },
       },
     );
 
     expect(result.errors).toEqual([]);
-    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([101, 100]);
+    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([-100]);
     expect(signals.some((call) => call.pid === 200)).toBe(false);
   });
 

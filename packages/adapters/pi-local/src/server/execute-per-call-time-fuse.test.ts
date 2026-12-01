@@ -91,6 +91,7 @@ function buildContext(input: {
       command: input.command,
       cwd: input.cwd,
       model: "test/model",
+      graceSec: 0.2,
       env: {
         HOME: input.home,
         PI_TEST_CAPTURE_PATH: input.capturePath,

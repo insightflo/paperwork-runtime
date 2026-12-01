@@ -1,0 +1,29 @@
+import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
+import type { PiProcessTreeShutdown } from "./process-tree-terminator.js";
+
+export async function awaitPiChildProcessOrFuseSettlement(input: {
+  childPromise: Promise<RunProcessResult>;
+  fuseAbort: Promise<void>;
+  settleShutdown: () => Promise<PiProcessTreeShutdown | null>;
+  pid: () => number | null;
+  startedAtMs: () => number | null;
+}): Promise<RunProcessResult> {
+  input.childPromise.catch(() => {});
+  const child = input.childPromise.then((proc) => ({ kind: "process" as const, proc }));
+  const fuse = input.fuseAbort.then(async () => {
+    await input.settleShutdown().catch(() => null);
+    return { kind: "fuse" as const };
+  });
+  const winner = await Promise.race([child, fuse]);
+  if (winner.kind === "process") return winner.proc;
+  const startedAtMs = input.startedAtMs();
+  return {
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    stdout: "",
+    stderr: "",
+    pid: input.pid(),
+    startedAt: startedAtMs === null ? null : new Date(startedAtMs).toISOString(),
+  };
+}

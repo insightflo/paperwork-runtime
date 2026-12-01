@@ -1,4 +1,4 @@
-import { shutdownProcessTree, type ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
+import { shutdownProcessTree, type ProcessTreeShutdownInput, type ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
 
 export const PI_PER_CALL_TIME_FUSE_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;
@@ -15,6 +15,7 @@ export interface PiPerCallTimeFuseConfig {
   profileBudgetMs: number | null;
   toolBudgetsMs: Record<string, number>;
   shutdownHardBoundMs: number;
+  ownershipPollMs: number;
 }
 
 export type PiPerCallTimeFuseOptions = PiPerCallTimeFuseConfig & {
@@ -62,7 +63,8 @@ export function resolvePiPerCallTimeFuseConfig(config: Record<string, unknown>):
     if (toolName && budgetMs !== undefined) toolBudgetsMs[toolName] = budgetMs;
   }
   const shutdownHardBoundMs = positiveMs(fuse.shutdownHardBoundMs) ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS;
-  return { defaultBudgetMs, profileBudgetMs, toolBudgetsMs, shutdownHardBoundMs };
+  const ownershipPollMs = positiveMs(fuse.ownershipPollMs) ?? 1_000;
+  return { defaultBudgetMs, profileBudgetMs, toolBudgetsMs, shutdownHardBoundMs, ownershipPollMs };
 }
 
 export function buildPiPerCallTimeFuseMessage(toolName: string, budgetMs: number): string {
@@ -75,6 +77,8 @@ export function terminatePiProcessTree(input: {
   rootStartedAtMs?: number | null;
   rootPgid?: number | null;
   hardBoundMs?: number;
+  ownedProcesses?: ProcessTreeShutdownInput["ownedProcesses"];
+  ownershipErrors?: string[];
 }): Promise<ProcessTreeShutdownResult> {
   const graceMs = Math.max(0, input.graceSec) * 1_000;
   return shutdownProcessTree({
@@ -83,6 +87,8 @@ export function terminatePiProcessTree(input: {
     hardBoundMs: input.hardBoundMs ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS,
     rootStartedAtMs: input.rootStartedAtMs ?? null,
     rootPgid: input.rootPgid ?? null,
+    ownedProcesses: input.ownedProcesses,
+    ownershipErrors: input.ownershipErrors,
   });
 }
 

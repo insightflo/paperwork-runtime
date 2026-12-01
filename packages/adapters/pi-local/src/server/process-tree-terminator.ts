@@ -1,5 +1,6 @@
 import { terminatePiProcessTree } from "./per-call-time-fuse.js";
 import type { ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
+import type { PiProcessOwnershipSnapshot } from "./process-tree-tracker.js";
 
 type OnLog = (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
 
@@ -22,6 +23,7 @@ export function createPiProcessTreeTerminator(input: {
   shutdownHardBoundMs: number;
   onLog: OnLog;
   rootStartedAtMs: () => number | null;
+  ownership?: () => PiProcessOwnershipSnapshot | null;
 }): { start: () => void; settle: () => Promise<PiProcessTreeShutdown | null> } {
   let promise: Promise<ProcessTreeShutdownResult> | null = null;
   let logged = false;
@@ -33,12 +35,15 @@ export function createPiProcessTreeTerminator(input: {
         promise = Promise.resolve(unexpectedFailure("owned child pid unavailable; refusing process-tree signals"));
         return;
       }
+      const ownership = input.ownership?.() ?? null;
       promise = terminatePiProcessTree({
         pid,
         graceSec: input.graceSec,
         rootStartedAtMs: input.rootStartedAtMs(),
         rootPgid: process.platform === "win32" ? null : pid,
         hardBoundMs: input.shutdownHardBoundMs,
+        ownedProcesses: ownership?.members,
+        ownershipErrors: ownership?.errors,
       }).catch((err) => unexpectedFailure(err instanceof Error ? err.message : String(err)));
     },
     settle: async () => {

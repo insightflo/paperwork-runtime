@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { listUnixProcesses, type ProcessTableEntry } from "./process-tree-table.js";
 import {
   resolveVerifiedProcesses,
+  type OwnedProcessIdentity,
   type OwnedProcessState,
   type ProcessIdentity,
 } from "./process-tree-ownership.js";
@@ -15,6 +16,8 @@ export interface ProcessTreeShutdownInput {
   hardBoundMs?: number;
   rootStartedAtMs?: number | null;
   rootPgid?: number | null;
+  ownedProcesses?: OwnedProcessIdentity[];
+  ownershipErrors?: string[];
 }
 
 export interface ProcessTreeShutdownResult {
@@ -136,6 +139,22 @@ export async function shutdownProcessTree(
 
   const owned = new Map<number, OwnedProcessState>();
   const burned = new Set<number>();
+  const ownershipDegraded = (input.ownershipErrors?.length ?? 0) > 0;
+  if (ownershipDegraded) {
+    for (const error of input.ownershipErrors ?? []) errors.push(error);
+    errors.push("process ownership tracking was degraded; refusing verified completion");
+  }
+  for (const member of input.ownedProcesses ?? []) {
+    if (!Number.isInteger(member.pid) || member.pid <= 0) continue;
+    owned.set(member.pid, {
+      startTimeMs: member.startTimeMs,
+      pgid: member.pgid,
+      sessionId: member.sessionId,
+      termSignaled: false,
+      killSignaled: false,
+      depth: 0,
+    });
+  }
   const killReserveMs = Math.min(1_000, Math.max(1, Math.floor(hardBoundMs * 0.2)));
   const termDeadline = startedAt + Math.min(Math.max(0, input.graceMs), Math.max(0, hardBoundMs - killReserveMs));
   let complete = false;
@@ -147,12 +166,38 @@ export async function shutdownProcessTree(
     deadlineReported = true;
     errors.push("hard bound exhausted before shutdown completion; refusing further process-tree signals");
   };
+  const rootPgid = rootIdentity.pgid;
+  let groupTermAttempted = false;
+  let groupKillAttempted = false;
+  const signalOwnedGroup = (
+    signalName: "SIGTERM" | "SIGKILL",
+    targets: ProcessTableEntry[],
+  ): void => {
+    if (rootPgid === null || rootPgid <= 0) return;
+    const groupTargets = targets.filter((target) => target.pgid === rootPgid);
+    if (groupTargets.length === 0) return;
+    try {
+      signal(-rootPgid, signalName);
+      for (const target of groupTargets) {
+        const state = owned.get(target.pid);
+        if (!state) continue;
+        if (signalName === "SIGTERM") {
+          state.termSignaled = true;
+          terminatedPids.push(target.pid);
+        } else {
+          state.killSignaled = true;
+        }
+      }
+    } catch (err) {
+      errors.push(`${signalName} process group ${rootPgid} failed: ${errorMessage(err)}`);
+    }
+  };
 
   for (;;) {
     const targets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, owned, burned);
     survivors = targets.length;
     if (targets.length === 0) {
-      complete = true;
+      complete = !ownershipDegraded;
       break;
     }
     if (now() >= deadline) {
@@ -161,6 +206,14 @@ export async function shutdownProcessTree(
     }
 
     const killAllowed = now() >= termDeadline;
+    if (!groupTermAttempted) {
+      groupTermAttempted = true;
+      signalOwnedGroup("SIGTERM", targets);
+    }
+    if (killAllowed && !groupKillAttempted) {
+      groupKillAttempted = true;
+      signalOwnedGroup("SIGKILL", targets);
+    }
     for (const target of targets) {
       if (now() >= deadline) {
         reportDeadline();
@@ -212,7 +265,7 @@ export async function shutdownProcessTree(
       rows = await listProcesses();
       const targets = resolveVerifiedProcesses(rows, input.pid, rootIdentity, owned, burned);
       survivors = targets.length;
-      complete = targets.length === 0;
+      complete = targets.length === 0 && !ownershipDegraded;
     } catch (err) {
       errors.push(`process table lookup failed during final verification: ${errorMessage(err)}`);
     }

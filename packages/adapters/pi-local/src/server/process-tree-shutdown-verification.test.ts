@@ -45,20 +45,25 @@ describe("shutdownProcessTree verified completion", () => {
             return [
               entry(100, 1, 5_000, 100, 100),
               entry(101, 100, 6_000, 100, 100),
-              entry(102, 101, 7_000, 100, 100),
+              entry(102, 101, 7_000, 102, 102),
             ];
           }
           return rowsAfterTerm();
         },
         signal: (pid, signal) => {
           signals.push({ pid, signal });
-          if (signal === "SIGTERM") terminated.add(pid);
+          if (pid === -100 && signal === "SIGTERM") {
+            terminated.add(100);
+            terminated.add(101);
+          } else if (signal === "SIGTERM") {
+            terminated.add(pid);
+          }
           if (signal === "SIGKILL") killed.add(pid);
         },
       },
     );
 
-    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([102, 101, 100]);
+    expect(signals.filter((call) => call.signal === "SIGTERM").map((call) => call.pid)).toEqual([-100, 102]);
     expect(signals.filter((call) => call.signal === "SIGKILL").map((call) => call.pid)).toEqual([102]);
     expect(result.complete).toBe(true);
     expect(result.bounded).toBe(true);
@@ -122,7 +127,7 @@ describe("shutdownProcessTree verified completion", () => {
       },
     );
 
-    expect(signals).toEqual([{ pid: 100, signal: "SIGTERM" }]);
+    expect(signals).toEqual([{ pid: -100, signal: "SIGTERM" }]);
     expect(result.complete).toBe(true);
     expect(result.bounded).toBe(true);
     expect(result.survivors).toBe(0);

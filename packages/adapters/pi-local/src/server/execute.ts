@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inferOpenAiCompatibleBiller, renderTemplate, type AdapterExecutionContext, type AdapterExecutionResult } from "@paperclipai/adapter-utils";
+import { renderTemplate, type AdapterExecutionContext, type AdapterExecutionResult } from "@paperclipai/adapter-utils";
 import {
   applyInstructionInjectionPolicy,
   clearInstructionInjectionDelivery,
@@ -28,6 +27,8 @@ import {
 } from "@paperclipai/adapter-utils/server-utils";
 import { buildPiPerCallTimeFuseErrorMeta, PI_PER_CALL_TIME_FUSE_ERROR_CODE, resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
 import { createPiProcessTreeTerminator, type PiProcessTreeShutdown } from "./process-tree-terminator.js";
+import { createPiProcessOwnershipTracker } from "./process-tree-tracker.js";
+import { awaitPiChildProcessOrFuseSettlement } from "./execute-child-settlement.js";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { buildPiUserPrompt } from "./prompt-sections.js";
 import { piFlavor } from "./pi-flavor.js";
@@ -40,7 +41,6 @@ import {
   usePiIsolatedSkillsDir,
 } from "./runtime-paths.js";
 import {
-  DEFAULT_OPERATOR_INTERRUPT_POLL_MS,
   startOperatorInterruptPolling,
 } from "./operator-interrupt.js";
 import { runPiRetryAttempt } from "./retry-start-result.js";
@@ -64,49 +64,22 @@ import {
   resolvePiRateLimitBackoffConfig,
 } from "./rate-limit-backoff.js";
 
+import {
+  buildPiRuntimeResourceArgs,
+  firstNonEmptyLine,
+  parseModelId,
+  parseModelProvider,
+  resolveOperatorInterruptPollMs,
+  resolvePiBiller,
+  sleepForMs,
+  hrElapsedMs,
+} from "./execute-runtime-utils.js";
+
+export { buildPiRuntimeResourceArgs } from "./execute-runtime-utils.js";
 export { ensurePiSkillsInjected, resetPiSkillsInjectCacheForTests } from "./isolated-skills.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
-export function buildPiRuntimeResourceArgs(extensionPath?: string): string[] {
-  const compiledExtensionPath = path.join(__moduleDir, "tool-output-budget-extension.js");
-  const sourceExtensionPath = path.join(__moduleDir, "tool-output-budget-extension.ts");
-  return ["--no-skills", "--extension", extensionPath ?? (existsSync(compiledExtensionPath) ? compiledExtensionPath : sourceExtensionPath)];
-}
 
-function firstNonEmptyLine(text: string): string {
-  return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
-}
-
-function parseModelProvider(model: string | null): string | null {
-  if (!model) return null;
-  const trimmed = model.trim();
-  if (!trimmed.includes("/")) return null;
-  return trimmed.slice(0, trimmed.indexOf("/")).trim() || null;
-}
-
-function parseModelId(model: string | null): string | null {
-  if (!model) return null;
-  const trimmed = model.trim();
-  if (!trimmed.includes("/")) return trimmed || null;
-  return trimmed.slice(trimmed.indexOf("/") + 1).trim() || null;
-}
-
-// Operator interrupt inbox poll interval. Production default 5s; tests and
-// local debugging may lower it. Values below 20ms are treated as unset so a
-// stray env var cannot spin the loop.
-function resolveOperatorInterruptPollMs(): number {
-  const raw = process.env.PAPERCLIP_OPERATOR_INTERRUPT_POLL_MS;
-  if (typeof raw !== "string" || raw.trim().length === 0) return DEFAULT_OPERATOR_INTERRUPT_POLL_MS;
-  const parsed = Number(raw.trim());
-  if (!Number.isFinite(parsed) || parsed < 20) return DEFAULT_OPERATOR_INTERRUPT_POLL_MS;
-  return parsed;
-}
-
-function resolvePiBiller(env: Record<string, string>, provider: string | null): string {
-  return inferOpenAiCompatibleBiller(env, null) ?? provider ?? "unknown";
-}
-
-const sleepForMs = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 async function ensureSessionsDir(sessionsDir: string): Promise<string> {
   await fs.mkdir(sessionsDir, { recursive: true });
@@ -122,10 +95,6 @@ type PiLocalTiming = {
   promptAssembleMs?: number; spawnMs?: number; firstEventMs?: number; settledMs?: number;
   exitMs?: number; parseMs?: number; totalMs?: number; rateLimitRetries?: number; rateLimitWaitMs?: number;
 };
-
-function hrElapsedMs(start: bigint): number {
-  return Number((process.hrtime.bigint() - start) / 1_000_000n);
-}
 
 function buildSessionPath(sessionsDir: string, agentId: string, timestamp: string): string {
   const safeTimestamp = timestamp.replace(/[:.]/g, "-");
@@ -525,12 +494,16 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     // prompt commands. Polling is cleaned up when the attempt settles.
     let writeStdinChunk: ((chunk: string) => boolean) | null = null;
     let childPid: number | null = null, childStartedAtMs: number | null = null;
+    const ownershipTrackerRef: { current: ReturnType<typeof createPiProcessOwnershipTracker> | null } = { current: null };
+    let observeFuseAbort: () => void = () => {};
+    const fuseAbortObserved = new Promise<void>((resolve) => { observeFuseAbort = resolve; });
     const terminateAttemptProcessTree = createPiProcessTreeTerminator({
       pid: () => childPid,
       graceSec,
       shutdownHardBoundMs: perCallTimeFuseConfig.shutdownHardBoundMs,
       onLog,
       rootStartedAtMs: () => childStartedAtMs,
+      ownership: () => ownershipTrackerRef.current?.snapshot() ?? null,
     });
     let processTreeShutdown: PiProcessTreeShutdown | null = null;
     attemptSequence += 1;
@@ -538,6 +511,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       if (!turnLoopAbort) turnLoopAbort = abort;
       writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
       terminateAttemptProcessTree.start();
+      observeFuseAbort();
     });
     const interruptPoller = startOperatorInterruptPolling({
       agentHome,
@@ -552,15 +526,29 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     });
     let proc: Awaited<ReturnType<typeof runChildProcess>>;
     try {
-      proc = await runChildProcess(runId, command, args, {
+      const childPromise = runChildProcess(runId, command, args, {
         cwd,
         env: runtimeEnv,
         timeoutSec,
         graceSec,
         fatalOnLogError: true,
         onSpawn: async (meta) => {
-          childPid = meta.pid;
-          childStartedAtMs = Date.parse(meta.startedAt);
+          const ownership = {
+            pid: meta.pid,
+            pgid: process.platform === "win32" ? null : meta.pid,
+            startTimeMs: Date.parse(meta.startedAt),
+          };
+          childPid = ownership.pid;
+          childStartedAtMs = Number.isFinite(ownership.startTimeMs) ? ownership.startTimeMs : null;
+          if (ownership.pgid !== null) {
+            ownershipTrackerRef.current = createPiProcessOwnershipTracker({
+              pid: ownership.pid,
+              rootStartedAtMs: childStartedAtMs,
+              rootPgid: ownership.pgid,
+              pollIntervalMs: perCallTimeFuseConfig.ownershipPollMs,
+            });
+            ownershipTrackerRef.current.start();
+          }
           timing.spawnMs = hrElapsedMs(spawnStart);
           if (onSpawn) await onSpawn(meta);
         },
@@ -571,6 +559,13 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           writeStdinChunk = write;
         },
       });
+      proc = await awaitPiChildProcessOrFuseSettlement({
+        childPromise,
+        fuseAbort: fuseAbortObserved,
+        settleShutdown: () => terminateAttemptProcessTree.settle(),
+        pid: () => childPid,
+        startedAtMs: () => childStartedAtMs,
+      });
     } finally {
       writeStdinChunk = null;
       interruptPoller.stop();
@@ -578,6 +573,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       releaseStdin();
       releaseStdin = () => {};
       processTreeShutdown = await terminateAttemptProcessTree.settle();
+      ownershipTrackerRef.current?.stop();
     }
     timing.exitMs = hrElapsedMs(spawnStart);
     

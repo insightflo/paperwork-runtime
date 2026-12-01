@@ -17,6 +17,7 @@ describe("resolvePiPerCallTimeFuseConfig timer-safe values", () => {
       profileBudgetMs: 1,
       toolBudgetsMs: { build: 1 },
       shutdownHardBoundMs: 5_000,
+      ownershipPollMs: 1_000,
     });
   });
 });
