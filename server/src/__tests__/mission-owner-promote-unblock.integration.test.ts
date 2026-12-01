@@ -9,7 +9,6 @@ import { agents, agentToolGrants, companies, createDb, heartbeatRuns, issues, is
   workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createFrozenRun } from "./helpers/workflow-frozen-execution-fixture.js";
-import { workProductService } from "../services/work-products.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import { completeWorkflowToolStepFromResult, processQueuedWorkflowToolStepRuns,
   setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
@@ -47,10 +46,12 @@ async function seed() {
     { id: heartbeatRunId, companyId, agentId: ownerAgentId, issueId: ownerIssueId, status: "succeeded" },
   ]);
   await db.update(issues).set({ checkoutRunId: delegatedHeartbeatId }).where(eq(issues.id, unblockIssueId));
-  const product = (await workProductService(db).createForIssue(sourceIssueId, companyId, {
-    type: "document", title: "report.json", provider: "local_file", status: "active", metadata: { path: file },
-    createdByRunId: delegatedHeartbeatId,
-  }, { kind: "mission_owner_unblock_source", issueId: unblockIssueId }))!;
+  const product = (await db.insert(issueWorkProducts).values({ companyId, issueId: sourceIssueId,
+    type: "document", title: "report.json", provider: "local_file", status: "active", createdByRunId: delegatedHeartbeatId,
+    metadata: { path: file, workflowProducer: { schemaVersion: "workflow.delegated-work-product-producer.v1",
+      kind: "mission_owner_unblock_source", companyId, missionId, sourceIssueId,
+      delegatedFromIssueId: unblockIssueId, heartbeatRunId: delegatedHeartbeatId, executionGeneration: null } },
+  }).returning())[0]!;
   // A prior unblock has settled: its live checkout is released, but immutable provenance remains.
   await db.update(issues).set({ status: "done", checkoutRunId: null }).where(eq(issues.id, unblockIssueId));
   const script = path.join(root, "inspect.mjs");

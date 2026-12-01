@@ -5,11 +5,12 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, companies, createDb, heartbeatRuns, issues, missions, issueWorkProducts,
-  workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workProductService } from "../services/work-products.js";
 import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
 import { selectOfficialWorkProduct } from "../services/workflow/workproduct-selector.js";
+import { saveOwnerExecutionIntent } from "../services/missions/mission-owner-execute-intent.js";
 
 let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: ReturnType<typeof createDb>;
 beforeAll(async () => { temp = await startEmbeddedPostgresTestDatabase("producer-delegation-"); db = createDb(temp.connectionString); }, 60000);
@@ -91,4 +92,55 @@ it.each(["origin", "mission", "company", "checkout", "agent", "status", "kind", 
   }
   await expect(f.register()).rejects.toThrow("workproduct_producer_scope_mismatch");
   expect(await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.issueId, f.issueId))).toEqual([]);
+});
+
+async function ownerExecutionFixture() {
+  const companyId = randomUUID(), agentId = randomUUID(), missionId = randomUUID(), issueId = randomUUID(), heartbeatRunId = randomUUID();
+  await db.insert(companies).values({ id: companyId, name: "Intent", issuePrefix: companyId.slice(0, 8) });
+  await db.insert(agents).values({ id: agentId, companyId, name: "Owner" });
+  await db.insert(missions).values({ id: missionId, companyId, title: "Mission", ownerAgentId: agentId, status: "active" });
+  await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Owner action",
+    originKind: "mission_main_executor_unblock", originId: randomUUID(), assigneeAgentId: agentId, status: "in_progress" });
+  const workflowId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID();
+  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Intent", stepsJson: [] });
+  await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, triggeredBy: "board" });
+  await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "consume", status: "failed" });
+  await db.insert(heartbeatRuns).values({ id: heartbeatRunId, companyId, agentId, issueId, status: "running" });
+  const context = { db, companyId, agentId, heartbeatRunId };
+  const refusal = (status: 403 | 404 | 409 | 422, reasonCode: string): never => {
+    throw Object.assign(new Error(reasonCode), { status });
+  };
+  const request = (actionRequestId: string, expectedIntentEventId: string | null, productId = randomUUID()) => ({
+    schemaVersion: 1 as const, missionId, ownerActionIssueId: issueId, actionRequestId, expectedIntentEventId,
+    ownerDecisionEventId: null, action: { operation: "promote_unblock_product" as const, productId, producerStepId: "write",
+      target: { kind: "tool_step" as const, workflowRunId, stepRunId,
+        expectedAuthorityVersion: 1, expectedExecutionGeneration: 1, failedDispatchRequestId: "request" } },
+  });
+  return { companyId, issueId, context, refusal, request };
+}
+
+it("returns the current intent id on a stale promote request, then accepts the corrected request", async () => {
+  const s = await ownerExecutionFixture();
+  const first = await saveOwnerExecutionIntent(s.context, s.request(randomUUID(), null), s.refusal);
+  const staleRequest = s.request(randomUUID(), randomUUID());
+  await expect(saveOwnerExecutionIntent(s.context, staleRequest, s.refusal)).rejects.toMatchObject({
+    status: 409, message: "stale_intent", details: { currentIntentEventId: first.actionId } });
+  const corrected = await saveOwnerExecutionIntent(s.context,
+    { ...staleRequest, expectedIntentEventId: first.actionId }, s.refusal);
+  expect(corrected.replay).toBe(false);
+  expect(corrected.actionId).not.toBe(first.actionId);
+});
+
+it("caps the third identical failed promote submission with a typed conflict", async () => {
+  const s = await ownerExecutionFixture();
+  const failed = s.request(randomUUID(), randomUUID());
+  for (let i = 0; i < 2; i++) {
+    await expect(saveOwnerExecutionIntent(s.context, failed, s.refusal)).rejects.toMatchObject({
+      status: 409, message: "stale_intent", details: { currentIntentEventId: null } });
+  }
+  await expect(saveOwnerExecutionIntent(s.context, failed, s.refusal)).rejects.toMatchObject({
+    status: 409, message: "repeated_failed_submission" });
+  const rejections = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, s.issueId));
+  expect(rejections.filter(row => row.eventType === "owner_execute_rejection_v1")).toHaveLength(2);
+  expect(rejections.filter(row => row.eventType === "owner_execute_intent_v1")).toHaveLength(0);
 });

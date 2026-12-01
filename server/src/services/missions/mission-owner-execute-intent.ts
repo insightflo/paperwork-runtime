@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { heartbeatRuns, issues, missions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { conflict } from "../../errors.js";
 import type { MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
 import type { OwnerExecutionContext } from "./mission-owner-execute.js";
 import { intentIdempotencyKey, intentKeyWhere, latestIntentEventId, ownerIntentResponseSource,
@@ -31,8 +32,11 @@ export async function saveOwnerExecutionIntent(context: OwnerExecutionContext, r
   refusal: OwnerExecutionRefusal): Promise<{ actionId: string; replay: boolean }> {
   const idempotencyKey = intentIdempotencyKey(context.companyId, request.missionId, request.ownerActionIssueId, request.actionRequestId);
   const fingerprint = createHash("sha256").update(stable(request)).digest("hex").slice(0, 24);
+  const failureFingerprint = createHash("sha256").update(stable({ missionId: request.missionId,
+    ownerActionIssueId: request.ownerActionIssueId, action: request.action })).digest("hex").slice(0, 24);
   let actionId: string | null = null;
   let replay = false;
+  const outcome: { staleIntent?: { currentIntentEventId: string | null } } = {};
   await context.db.transaction(async (tx) => {
     const [lockedMission] = await tx.select({ id: missions.id }).from(missions).where(and(
       eq(missions.id, request.missionId), eq(missions.companyId, context.companyId))).for("update");
@@ -46,7 +50,6 @@ export async function saveOwnerExecutionIntent(context: OwnerExecutionContext, r
       eq(heartbeatRuns.companyId, context.companyId), eq(heartbeatRuns.agentId, context.agentId),
       eq(heartbeatRuns.issueId, request.ownerActionIssueId))).limit(1);
     if (!heartbeat) refusal(403, "heartbeat_mismatch");
-    const response = await consumeOwnerHumanResponse(tx as unknown as Db, heartbeat);
     await tx.select({ id: issues.id }).from(issues).where(and(eq(issues.id, request.ownerActionIssueId), eq(issues.companyId, context.companyId))).for("update");
     const [racedExisting] = await tx.select({ id: workflowTransitionEvents.id, payload: workflowTransitionEvents.payload })
       .from(workflowTransitionEvents).where(intentKeyWhere(context.companyId, idempotencyKey)).limit(1);
@@ -54,8 +57,11 @@ export async function saveOwnerExecutionIntent(context: OwnerExecutionContext, r
       if (record(racedExisting.payload).bodyFingerprint !== fingerprint) refusal(409, "action_request_conflict");
       actionId = racedExisting.id; replay = true; return;
     }
-    if (request.expectedIntentEventId != null && await latestIntentEventId(tx as unknown as Db,
-      context.companyId, request.ownerActionIssueId) !== request.expectedIntentEventId) refusal(409, "stale_intent");
+    const currentIntentEventId = await latestIntentEventId(tx as unknown as Db, context.companyId, request.ownerActionIssueId);
+    if (request.expectedIntentEventId != null && currentIntentEventId !== request.expectedIntentEventId) {
+      outcome.staleIntent = { currentIntentEventId }; return;
+    }
+    const response = await consumeOwnerHumanResponse(tx as unknown as Db, heartbeat);
     const responseSource = ownerIntentResponseSource(response, heartbeat.id);
     const inserted = await tx.insert(workflowTransitionEvents).values({ companyId: context.companyId,
       missionId: request.missionId, issueId: request.ownerActionIssueId, heartbeatRunId: context.heartbeatRunId,
@@ -68,8 +74,35 @@ export async function saveOwnerExecutionIntent(context: OwnerExecutionContext, r
       .onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
     if (inserted[0]) { actionId = inserted[0].id; return; }
     // Same key inserted concurrently — resolve the authoritative row under the same lock.
-    const [raced] = await tx.select({ id: workflowTransitionEvents.id, payload: workflowTransitionEvents.payload }).from(workflowTransitionEvents).where(intentKeyWhere(context.companyId, idempotencyKey)).limit(1);    if (!raced || record(raced.payload).bodyFingerprint !== fingerprint) refusal(409, "action_request_conflict");
+    const [raced] = await tx.select({ id: workflowTransitionEvents.id, payload: workflowTransitionEvents.payload }).from(workflowTransitionEvents).where(intentKeyWhere(context.companyId, idempotencyKey)).limit(1);
+    if (!raced || record(raced.payload).bodyFingerprint !== fingerprint) refusal(409, "action_request_conflict");
     actionId = raced.id; replay = true;
   });
+  if (outcome.staleIntent) {
+    const repeated = await context.db.transaction(async tx => {
+      const [lockedMission] = await tx.select({ id: missions.id }).from(missions).where(and(
+        eq(missions.id, request.missionId), eq(missions.companyId, context.companyId))).for("update");
+      if (!lockedMission) refusal(404, "mission_not_found");
+      const rows = await tx.select({ payload: workflowTransitionEvents.payload }).from(workflowTransitionEvents)
+        .where(and(eq(workflowTransitionEvents.companyId, context.companyId), eq(workflowTransitionEvents.issueId, request.ownerActionIssueId),
+          eq(workflowTransitionEvents.eventType, "owner_execute_rejection_v1"), eq(workflowTransitionEvents.reasonCode, "stale_intent")));
+      const count = rows.filter(row => record(row.payload).actionFingerprint === failureFingerprint).length;
+      if (count < 2) await tx.insert(workflowTransitionEvents).values({ companyId: context.companyId,
+        missionId: request.missionId, issueId: request.ownerActionIssueId, heartbeatRunId: context.heartbeatRunId,
+        workflowRunId: request.action.operation === "promote_unblock_product" ? request.action.target.workflowRunId : null,
+        workflowStepRunId: request.action.operation === "promote_unblock_product" ? request.action.target.stepRunId : null,
+        eventType: "owner_execute_rejection_v1", layer: "mission_owner_authority", reason: SOURCE, reasonCode: "stale_intent",
+        payload: { schemaVersion: 1, kind: "owner_execute_rejection_v1", actionFingerprint: failureFingerprint,
+          actionRequestId: request.actionRequestId, operation: request.action.operation,
+          productId: request.action.operation === "promote_unblock_product" ? request.action.productId : null,
+          error: "stale_intent", expectedIntentEventId: request.expectedIntentEventId } });
+      return count >= 2;
+    });
+    if (repeated) refusal(409, "repeated_failed_submission");
+    if (request.action.operation === "promote_unblock_product") {
+      throw conflict("stale_intent", { currentIntentEventId: outcome.staleIntent.currentIntentEventId });
+    }
+    refusal(409, "stale_intent");
+  }
   return { actionId: actionId!, replay };
 }
