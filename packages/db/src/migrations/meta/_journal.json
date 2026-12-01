@@ -1023,6 +1023,20 @@
       "when": 1796075323676,
       "tag": "0146_cost_event_automatic_dedupe",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1796104202097,
+      "tag": "0147_capability_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1796107800000,
+      "tag": "0148_recovery_analyses",
+      "breakpoints": true
     }
   ]
 }

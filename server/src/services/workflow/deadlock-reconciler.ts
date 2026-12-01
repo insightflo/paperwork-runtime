@@ -1,6 +1,6 @@
 import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import { and, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { classifyStepActivation, workflowHasConditionalEdges } from "./control-flow/edge-condition.js";
 import {
   getWorkflowLaunchSteps,
@@ -10,14 +10,11 @@ import { buildPredFactsMap, buildStepRunMap } from "./reconciler-edge-helpers.js
 import { activateStepsWithNodeFallback } from "./workflow-core-client-s5.js";
 import type { ReconciliationResult } from "./reconciler.js";
 import { hasActiveWorkflowReworkIteration } from "./rework-liveness.js";
-import {
-  lifecycleActiveClause,
-  lifecycleInFlightClause,
-} from "../heartbeat-finalization/lifecycle-active.js";
 import { isHeartbeatFinalizationV1Enabled } from "../heartbeat-finalization/flag.js";
 import { logger } from "../../middleware/logger.js";
 // [run-terminal-boundary v1] deadlock 수렴의 경계 우회 + 커밋 후 부작용 즉시 실행(플래그 게이팅은 호출자 책임).
 import { settleDeadlockFailureCascade } from "./failure-cascade-finalization.js";
+import { liveStepRunClause } from "./step-run-liveness.js";
 import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js";
 
 // [B3] 종결(terminal) 이슈 상태 — 이 상태의 연결 이슈는 회복 채널이 닫혀 있으므로 기존 deadlock
@@ -25,6 +22,7 @@ import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js"
 //   비종결)는 회복 정책상 아직 진행 가능하므로 최종 skip 확정을 보류한다(아래 hold 분기).
 //   알 수 없는 상태는 fail-closed 로 비종결 취급하며, 장기 수렴은 기존 60분 stuck reconciler 가 담당한다.
 const TERMINAL_ISSUE_STATUSES = new Set(["done", "cancelled"]);
+const TERMINAL_STEP_STATUSES = new Set(["completed", "failed", "skipped", "cancelled"]);
 
 export async function reconcileDeadlockedWorkflowRuns(
   db: Db,
@@ -38,9 +36,6 @@ export async function reconcileDeadlockedWorkflowRuns(
     .from(workflowRuns)
     .where(and(eq(workflowRuns.status, "running"), lt(workflowRuns.startedAt, settlingCutoff)));
 
-  // [orphan-run close R2] 생존 술어는 pass 당 1회만 읽는다(플래그 I/O 최소화 — reconciler 와 대칭).
-  const stepExecutionLiveness = await lifecycleActiveClause(db);
-  const heartbeatChannelLiveness = await lifecycleInFlightClause(db);
   const results: ReconciliationResult[] = [];
   for (const run of candidates) {
     try {
@@ -48,12 +43,12 @@ export async function reconcileDeadlockedWorkflowRuns(
         companyId: run.companyId,
         workflowRunId: run.id,
       })) continue;
-      if (await hasActiveWorkflowStep(db, run.id, stepExecutionLiveness, heartbeatChannelLiveness)) continue;
+      if (await hasActiveWorkflowStep(db, run.id)) continue;
 
       const runSteps = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, run.id));
       const pending = runSteps.filter((step) => step.status === "pending");
       const hasFailedPredecessor = runSteps.some((step) => step.status === "failed");
-      if (pending.length === 0 || !hasFailedPredecessor) continue;
+      if (!hasFailedPredecessor) continue;
 
       const linkedIssueIds = [
         ...new Set(
@@ -67,6 +62,18 @@ export async function reconcileDeadlockedWorkflowRuns(
         : [];
       if (linkedIssueRows.some((issue) => issue.status === "in_review")) continue;
       const issueStatusById = new Map(linkedIssueRows.map((issue) => [issue.id, issue.status]));
+
+      if (pending.length === 0) {
+        const hasNonTerminalStep = runSteps.some((step) => !TERMINAL_STEP_STATUSES.has(step.status));
+        if (hasNonTerminalStep) continue;
+        // [P0-25 zero-pending] 전 step terminal + 실패 보유 + (위 게이트 통과로) 활성 실행 없음 — 어떤
+        //   pass 도 이 run 을 소유하지 않아 영구 running 이었다. 빈 skip 목록으로 즉시 실패 수렴한다.
+        const zeroPendingSettlement = await settleDeadlockFailureCascade(db, {
+          run, stepsToSkip: [], runSteps, boundaryEnabled, now: new Date(), mayFinalize: true,
+        });
+        if (zeroPendingSettlement !== null) results.push(zeroPendingSettlement);
+        continue;
+      }
 
       const definition = await db
         .select()
@@ -173,38 +180,14 @@ export async function reconcileDeadlockedWorkflowRuns(
   return results;
 }
 
-async function hasActiveWorkflowStep(db: Db, workflowRunId: string, stepExecutionLiveness: SQL, heartbeatChannelLiveness: SQL) {
-  // [orphan-run close R2] reconciler.ts 의 activeStep 게이트와 동일 계약 — step 행 status='running'
-  //   자체는 생존이 아니며 heartbeat lifecycle 술어로 실제 실행 생존만 인정한다(stale running step 가
-  //   deadlock 수렴을 영구 차단하지 않게). 살아 있는 실행은 보호, 레거시 이슈/heartbeat 채널은 유지.
+async function hasActiveWorkflowStep(db: Db, workflowRunId: string) {
+  // [P0-25] 공용 조각(step-run-liveness.ts) — terminal step 의 열린 이슈는 실행 생존으로 세지 않는다.
   return db
     .select({ id: workflowStepRuns.id })
     .from(workflowStepRuns)
     .where(and(
       eq(workflowStepRuns.workflowRunId, workflowRunId),
-      sql`(
-        (
-          ${workflowStepRuns.status} = 'running'
-          AND EXISTS (
-            SELECT 1 FROM ${heartbeatRuns}
-            WHERE (
-              ${heartbeatRuns.issueId} = ${workflowStepRuns.issueId}
-              OR ${heartbeatRuns.workflowStepRunId} = ${workflowStepRuns.id}
-            )
-            AND (${stepExecutionLiveness})
-          )
-        )
-        OR EXISTS (
-          SELECT 1 FROM ${issues}
-          WHERE ${issues.id} = ${workflowStepRuns.issueId}
-            AND ${issues.status} IN ('in_progress', 'in_review')
-        )
-        OR EXISTS (
-          SELECT 1 FROM ${heartbeatRuns}
-          WHERE ${heartbeatRuns.issueId} = ${workflowStepRuns.issueId}
-            AND (${heartbeatChannelLiveness})
-        )
-      )`,
+      await liveStepRunClause(db, { issueStatuses: ["in_progress", "in_review"] }),
     ))
     .limit(1)
     .then((rows) => Boolean(rows[0]));

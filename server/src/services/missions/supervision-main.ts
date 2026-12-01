@@ -38,6 +38,7 @@ import { createMissionWorkSettlement } from "./mission-work-settlement.js";
 import { isQaReworkCapOversightIssue } from "./qa-rework-cap-oversight.js";
 import { TERMINAL_FAILURE_RUN_STATUSES } from "./terminal-mission-human-operator-alert.js";
 import { hasRecoveryIdempotency } from "./supervision-support.js";
+import { evaluateAndRecordGraceIneligibility } from "./owner-retry-eligibility.js";
 import {
   STALE_SOURCE_WAKEUP_AUTO_THRESHOLD,
   countStaleSourceWakeupDiagnoses,
@@ -653,22 +654,21 @@ export function createRunMainExecutorSupervision({
                 || Boolean(graceSource.hiddenAt)
                 || (isTerminalIssueStatus(graceSource.status)
                   && (stepRowsByIssueId.get(issue.originId) ?? []).length === 0);
-              const gracePriorNotApplied = graceSourceNotRetryable
-                ? await countOwnerDecisionNotApplied(db, {
-                  companyId: mission.companyId, ownerActionIssueId: issue.id,
-                  decision: "retry_source_issue", sourceIssueId: issue.originId,
-                  decisionEventId: "auto",
-                })
-                : 0;
-              if (graceSourceNotRetryable || gracePriorNotApplied >= DEAD_TARGET_RETRY_BREAKER_THRESHOLD) {
+              const graceIneligibleReason = !graceSourceNotRetryable && graceSource ? await evaluateAndRecordGraceIneligibility(db, { companyId: mission.companyId, missionId: mission.id, ownerActionIssueId: issue.id, sourceIssueId: graceSource.id, sourceStatus: graceSource.status, sourceRuns: heartbeatRunsByIssueId.get(graceSource.id) ?? [], occurredAt: now }) : null;
+              const gracePriorNotApplied = graceSourceNotRetryable || graceIneligibleReason
+                ? await countOwnerDecisionNotApplied(db, { companyId: mission.companyId, ownerActionIssueId: issue.id,
+                  decision: "retry_source_issue", sourceIssueId: issue.originId, decisionEventId: "auto" }) : 0;
+              if (graceSourceNotRetryable || graceIneligibleReason || gracePriorNotApplied >= DEAD_TARGET_RETRY_BREAKER_THRESHOLD) {
                 const graceSourceLabel = graceSource ? (graceSource.identifier ?? graceSource.id) : issue.originId;
                 const escalation = await ensureDeadTargetHumanEscalation(db, {
                   companyId: mission.companyId, missionId: mission.id, ownerAgentId: mission.ownerAgentId,
                   loopKey: "retry_source_issue",
                   anchors: [issue, oversightIssue],
                   ownerActionIssueId: issue.id, sourceIssueId: issue.originId,
-                  reason: `Auto-defaulted retry_target for owner action ${label} points at ${graceSourceLabel}, which is ${graceSource ? (graceSource.hiddenAt ? `hidden` : `terminal status=${graceSource.status}`) : "missing from this mission"}. Retrying it can never be applied, so the auto-default switched to escalate instead of repeating a no-op retry every supervision tick.`,
-                  evidence: `owner-action=${label} target=${graceSourceLabel} targetStatus=${graceSource?.status ?? "missing"} priorNotApplied=${gracePriorNotApplied} graceAgeMin=${Math.round(ageMs / 60000)}`,
+                  reason: graceIneligibleReason && graceSource
+                    ? `Auto-defaulted retry_source_issue for owner action ${label} can never be applied: ${graceIneligibleReason} (sourceStatus=${graceSource.status}). The auto-default switched to escalate instead of repeating a no-op retry every supervision tick.`
+                    : `Auto-defaulted retry_target for owner action ${label} points at ${graceSourceLabel}, which is ${graceSource ? (graceSource.hiddenAt ? `hidden` : `terminal status=${graceSource.status}`) : "missing from this mission"}. Retrying it can never be applied, so the auto-default switched to escalate instead of repeating a no-op retry every supervision tick.`,
+                  evidence: `owner-action=${label} target=${graceSourceLabel} targetStatus=${graceSource?.status ?? "missing"} priorNotApplied=${gracePriorNotApplied} graceAgeMin=${Math.round(ageMs / 60000)}${graceIneligibleReason ? ` ineligible=${graceIneligibleReason}` : ""}`,
                 });
                 autoDefaulted = true;
                 ownerDecision = {
@@ -676,7 +676,7 @@ export function createRunMainExecutorSupervision({
                   reason: `auto-default (owner grace ${GRACE_MS / 60000}min expired; retry target ${graceSourceLabel} is not actionable — escalate to human)`,
                   sourceIssueRef: issue.originId,
                 };
-                findings.push(`owner_action_grace_default_dead_target: ${label} source=${graceSourceLabel} is not actionable (${graceSource ? (graceSource.hiddenAt ? "hidden" : `terminal status=${graceSource.status}`) : "missing"}${(stepRowsByIssueId.get(issue.originId) ?? []).length > 0 ? "; producer-rework candidates exist so application decides" : ""}, prior not_applied=${gracePriorNotApplied}) — auto-default switched retry_source_issue to escalate; human decision card=${escalation.ensured ? "ensured" : `skipped(${escalation.reason})`}. Loop escape: replan, retry a live source, or cancel this recovery`);
+                findings.push(`owner_action_grace_default_dead_target: ${label} source=${graceSourceLabel} is not actionable (${graceIneligibleReason && graceSource ? `status=${graceSource.status} not retryable` : graceSource ? (graceSource.hiddenAt ? "hidden" : `terminal status=${graceSource.status}`) : "missing"}${(stepRowsByIssueId.get(issue.originId) ?? []).length > 0 ? "; producer-rework candidates exist so application decides" : ""}, prior not_applied=${gracePriorNotApplied}) — auto-default switched retry_source_issue to escalate; human decision card=${escalation.ensured ? "ensured" : `skipped(${escalation.reason})`}. Loop escape: replan, retry a live source, or cancel this recovery`);
               } else {
                 const graceWait = await checkAutomaticOwnerRetryWait(db, {
                   companyId: mission.companyId, missionId: mission.id, ownerAgentId: mission.ownerAgentId,

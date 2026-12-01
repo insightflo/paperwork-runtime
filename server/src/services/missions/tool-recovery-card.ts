@@ -21,9 +21,11 @@ import { renewOwnerHumanRequestWithCard } from "./owner-human-request-renew.js";
 import { logger } from "../../middleware/logger.js";
 import { loadToolRecoveryBriefFacts } from "./tool-recovery-brief-facts.js";
 import { repairOwnerHumanRecoveryTargetLifetimes } from "./owner-human-request-repair.js";
-
-/** Hard runaway cap on recovery issues minted for a single (run.id, stepRun.id). */
-export const MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN = 3;
+import {
+  loadOwnerRecoveryActionClasses, OWNER_ACTION_CLASS_CAP, OWNER_ACTION_CLASS_EVENT_TYPE,
+  ownerRecoveryActionClassForStepRun,
+} from "./owner-action-class-cap.js";
+export { MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN } from "./owner-action-class-cap.js";
 
 function nonhumanDecisionMatchesFailure(
   decision: MissionOwnerDecisionRecord,
@@ -137,7 +139,17 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
         || anchors.some((old) => old.id === anchor.id)) return fail();
       anchors.push(anchor);
     }
-    const open = anchors.filter((anchor) => !["done", "cancelled"].includes(anchor.status));
+    const actionClassRows = await loadOwnerRecoveryActionClasses(tx as unknown as Db, mission.companyId, stepRun.id);
+    const currentSnapshot = (anchorId: string) => {
+      const snapshot = actionClassRows.get(anchorId);
+      // Legacy links predate snapshots and retain the historical reuse path. New links are
+      // generation-scoped: stale snapshots are counted for their action budget but never reused.
+      return !snapshot || (snapshot.expectedAuthorityVersion === run.dispatchAuthorityVersion
+        && snapshot.expectedExecutionGeneration === stepRun.executionGeneration
+        && snapshot.failedDispatchRequestId === stepRun.lastDispatchRequestId);
+    };
+    const open = anchors.filter((anchor) => !["done", "cancelled"].includes(anchor.status)
+      && currentSnapshot(anchor.id));
     if (open.length > 1) return fail();
     const retryDecision = decideToolStepRetryEligibility(input.step, stepRun);
     const classification = retryDecision.classification, toolNames = getWorkflowStepToolNames(input.step);
@@ -192,10 +204,17 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
       return { issue: null, created: false, classification, toolNames, deferredAutoRetry: true };
     }
 
-    // Runaway cap: fail closed without minting once a step run already has this many
-    // recovery anchors. Open and matching decided anchors are still reused above.
-    if (anchors.length >= MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN) {
-      return { issue: null, created: false, classification, toolNames };
+    // Runaway cap: retries retain the original budget, while a structurally distinct
+    // owner action receives its own small budget. Admission is audited beside the anchor.
+    const actionClass = ownerRecoveryActionClassForStepRun(stepRun);
+    const actionCounts = new Map<string, number>();
+    for (const anchor of anchors) {
+      const anchorClass = actionClassRows.get(anchor.id)?.actionClass ?? "retry_step";
+      actionCounts.set(anchorClass, (actionCounts.get(anchorClass) ?? 0) + 1);
+    }
+    if ((actionCounts.get(actionClass) ?? 0) >= OWNER_ACTION_CLASS_CAP[actionClass]) {
+      return { issue: null, created: false, classification, toolNames,
+        actionClass, capReason: "owner_action_class_cap_exhausted" };
     }
     const recurring = anchors.length > 0;
     if (recurring && (run.status !== "failed" || run.dispatchAuthorityVersion !== input.run.dispatchAuthorityVersion
@@ -225,7 +244,19 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
       payload: recurring ? { schemaVersion: 2, kind: "tool_step", companyId: mission.companyId, missionId: mission.id,
         anchorIssueId: issue.id, sourceIssueId: source.id, workflowRunId: run.id, stepRunId: stepRun.id }
         : { schemaVersion: 1, kind: "tool_step", workflowRunId: run.id, stepRunId: stepRun.id } }).returning();
-    if (!link || !await readOwnerToolIdentity(tx, mission.companyId, mission.id, issue.id)
+    if (!link) return fail();
+    await tx.insert(workflowTransitionEvents).values({ companyId: mission.companyId, missionId: mission.id,
+      issueId: issue.id, workflowRunId: run.id, workflowStepRunId: stepRun.id,
+      layer: "mission_owner_recovery", eventType: OWNER_ACTION_CLASS_EVENT_TYPE,
+      reason: "tool_recovery_card", reasonCode: actionClass, correlationId: link.id,
+      executionGeneration: stepRun.executionGeneration,
+      idempotencyKey: `owner-recovery-action-class:v1:${link.id}`,
+      payload: { schemaVersion: 1, kind: "owner_recovery_action_class", actionClass,
+        workflowRunId: run.id, stepRunId: stepRun.id, anchorIssueId: issue.id,
+        expectedAuthorityVersion: run.dispatchAuthorityVersion,
+        expectedExecutionGeneration: stepRun.executionGeneration,
+        failedDispatchRequestId: stepRun.lastDispatchRequestId } });
+    if (!await readOwnerToolIdentity(tx, mission.companyId, mission.id, issue.id)
       || issue.originId !== source.id || issue.assigneeAgentId !== mission.ownerAgentId || issue.hiddenAt
       || ["done", "cancelled"].includes(issue.status)) return fail();
     if (current?.pointer.recoveryNeeded) {
@@ -233,7 +264,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
         previousLifetimeId: current.lifetime.lifetimeId, anchorIssueId: issue.id,
         requestKey: `owner-tool-renewal:v2:${stepRun.id}:${issue.id}` });
     }
-    return { issue, created: true, classification, toolNames };
+    return { issue, created: true, classification, toolNames, actionClass };
   });
   if (result.created && result.issue && deps.onOwnerActionCreated) {
     void Promise.resolve(deps.onOwnerActionCreated({ mission: input.mission, issue: result.issue,
