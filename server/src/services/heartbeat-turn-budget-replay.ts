@@ -10,6 +10,7 @@ import type { TurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-util
 import { TURN_BUDGET_CONTINUATION_ADMISSION_KEY } from "./heartbeat-retry-context.js";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
+import { writeHeartbeatRunContextSnapshot } from "./heartbeat-queue-lifecycle.js";
 
 export type TurnBudgetContinuationDisposition = {
   outcome: "blocked" | "admitted";
@@ -100,10 +101,8 @@ export async function writeBlockedContinuationDisposition(
     checkpointSnapshot: input.checkpointSnapshot,
     rotationReason: input.rotationReason ?? null,
   });
-  await tx.update(heartbeatRuns).set({
-    contextSnapshot: { ...input.parentContext, [TURN_BUDGET_CONTINUATION_ADMISSION_KEY]: admission },
-    updatedAt: input.now,
-  }).where(eq(heartbeatRuns.id, input.parentRunId));
+  await writeHeartbeatRunContextSnapshot(tx, input.parentRunId,
+    { ...input.parentContext, [TURN_BUDGET_CONTINUATION_ADMISSION_KEY]: admission }, input.now);
   return admission;
 }
 
@@ -127,9 +126,7 @@ export async function writeAdmittedContinuationDisposition(
     checkpointSnapshot: input.checkpointSnapshot,
     childRunId: input.childRunId,
   });
-  await tx.update(heartbeatRuns).set({
-    contextSnapshot: { ...input.parentContext, [TURN_BUDGET_CONTINUATION_ADMISSION_KEY]: admission },
-    updatedAt: input.now,
-  }).where(eq(heartbeatRuns.id, input.parentRunId));
+  await writeHeartbeatRunContextSnapshot(tx, input.parentRunId,
+    { ...input.parentContext, [TURN_BUDGET_CONTINUATION_ADMISSION_KEY]: admission }, input.now);
   return admission;
 }

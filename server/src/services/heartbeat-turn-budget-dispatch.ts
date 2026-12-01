@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
-import { eq } from "drizzle-orm";
 import { heartbeatRuns, type Db } from "@paperclipai/db";
 import path from "node:path";
 import { readTurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-utils";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
+import { writeHeartbeatRunContextSnapshot } from "./heartbeat-queue-lifecycle.js";
 import {
   isTurnBudgetContinuationContext,
   TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
@@ -60,8 +60,7 @@ export async function enforceTurnBudgetContinuationAdmissionAtDispatch(input: {
     detail: failureDetail,
     evaluatedAt: new Date().toISOString(),
   };
-  await input.db.update(heartbeatRuns).set({ contextSnapshot: context, updatedAt: new Date() })
-    .where(eq(heartbeatRuns.id, input.run.id));
+  await writeHeartbeatRunContextSnapshot(input.db, input.run.id, context);
   const failure = new Error(`turn budget continuation rejected: ${failureDetail ?? failureCode}`);
   (failure as Error & { code?: string }).code = failureCode;
   throw failure;

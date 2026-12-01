@@ -187,6 +187,17 @@ export async function setHeartbeatRunStatus(
   return updated;
 }
 
+
+/** Metadata-only context write kept inside the designated heartbeat write module. */
+export async function writeHeartbeatRunContextSnapshot(
+  db: Db,
+  runId: string,
+  contextSnapshot: Record<string, unknown>,
+  updatedAt = new Date(),
+) {
+  await db.update(heartbeatRuns).set({ contextSnapshot, updatedAt }).where(eq(heartbeatRuns.id, runId));
+}
+
 export function publishQueuedRun(run: typeof heartbeatRuns.$inferSelect) {
     publishLiveEvent({
       companyId: run.companyId, type: "heartbeat.run.queued",
