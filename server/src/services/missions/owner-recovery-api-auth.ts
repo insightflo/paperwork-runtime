@@ -2,7 +2,7 @@
 // Submission normalization is supplied by the API; this module does not write decisions.
 import type { Db } from "@paperclipai/db";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { agents, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { agents, heartbeatRuns, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { conflict, forbidden, unauthorized } from "../../errors.js";
 import { issueService } from "../issues.js";
@@ -118,7 +118,11 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
     : [];
   const [currentIssue] = await db.select().from(issues)
     .where(eq(issues.id, issue.id)).limit(1).for("update");
-  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId })) {
+  const [capClaim] = issue.missionId ? await db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
+    .where(and(eq(workflowTransitionEvents.companyId, issue.companyId), eq(workflowTransitionEvents.missionId, issue.missionId),
+      eq(workflowTransitionEvents.issueId, issue.id), eq(workflowTransitionEvents.eventType, "qa_cap_oversight_claim"),
+      eq(workflowTransitionEvents.layer, "workflow_validation"))).limit(1) : [];
+  if (!ownerRecoveryIdentityMatches({ heartbeat, heartbeatIssue, issue, currentIssue, agentId: actor.agentId }) || capClaim) {
     // A live owner may check out a cap action from its supervision run. Require
     // the exact existing checkout, plus the runtime claim; never adopt a lock here.
     const sameAnchor = ownerRecoveryIdentityMatches({
@@ -140,6 +144,14 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
         reason: "owner_recovery_submission_identity_mismatch",
       });
     }
+  }
+  // Cross-issue source/supervision wakes may use only the checkout they already hold.
+  // assertCheckoutOwner below may repair a stale same-issue lock, but it must never adopt
+  // a different owner-action issue merely because mission and agent identity match.
+  if (heartbeat?.issueId !== issue.id && currentIssue?.checkoutRunId !== actor.runId) {
+    throw conflict("Owner-recovery submission requires the same company, agent and owner-action heartbeat", {
+      reason: "owner_recovery_submission_identity_mismatch",
+    });
   }
   if (isOversight && !ownerRecoveryOversightRunIsActive(heartbeat)) {
     throw conflict("Oversight submissions require the current running heartbeat");

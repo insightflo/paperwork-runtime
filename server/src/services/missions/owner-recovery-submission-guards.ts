@@ -51,6 +51,8 @@ export function ownerRecoveryIdentityMatches(input: {
   if (heartbeat.issueId === issue.id) return true;
   if (!heartbeat.issueId || !issue.missionId || !heartbeatIssue
     || heartbeatIssue.companyId !== issue.companyId || heartbeatIssue.missionId !== issue.missionId) return false;
-  if (issue.originKind === "mission_main_executor_unblock") return heartbeat.issueId === issue.originId;
+  if (issue.originKind === "mission_main_executor_unblock") {
+    return heartbeat.issueId === issue.originId && heartbeatIssue.originKind === "workflow_execution";
+  }
   return issue.originKind === "mission_main_executor_oversight" && heartbeatIssue.originKind === "workflow_execution";
 }
