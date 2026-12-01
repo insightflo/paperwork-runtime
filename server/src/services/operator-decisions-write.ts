@@ -220,8 +220,11 @@ export function operatorDecisionWriteService(db: Db) {
       const snapshot = readTargetSnapshot(candidate.sourceContext);
       // 재검증 식별자(issueId/workflowRunId/stepRunId) 없는 스냅샷은 판정 불가 — 쓰지 않고 건너뛴다.
       if (!snapshot || (snapshot.issueId == null && snapshot.workflowRunId == null && snapshot.stepRunId == null)) continue;
-      checked += 1;
       const moi = candidate.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE;
+      // moi 의 일반 수명 회수는 stale-card-reconciler 가 SQL 프리필터로 단독 집계한다.
+      // legacy 재검증은 R1 근본원인 해소를 증명할 수 있는 run/step 식별자가 있는 카드만 본다.
+      if (moi && snapshot.workflowRunId == null && snapshot.stepRunId == null) continue;
+      checked += 1;
       // [moi 2026-11-08] mission_alive: 식별자 소멸만 취소 트리거 — 대상 상태 변화(앵커 종결 포함)는 취소하지 않는다.
       const mismatch = await collectTargetSnapshotMismatch(db, candidate.companyId, snapshot,
         moi ? "mission_alive" : "exact");
