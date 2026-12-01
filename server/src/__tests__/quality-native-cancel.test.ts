@@ -66,15 +66,14 @@ describeQualityDb("Quality native cancel", () => {
     const db = owned.db;
     // 실행이 계속 붙어 있는 상태를 만든다(어댑터가 완료되지 않는다).
     executeSpy.mockImplementation(() => new Promise((resolve) => { releaseExecution = () => resolve(successfulAdapterResult()); }));
+    const callsBefore = executeSpy.mock.calls.length;
     const delivered = await deliverQualityIntent(db, { companyId: f.companyId, actionId: f.actionId });
     expect(delivered.status).toBe("accepted");
     const [row] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, delivered.receiptId!));
-    for (let i = 0; i < 150; i++) {
-      const [run] = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns).where(eq(heartbeatRuns.id, row!.runId!));
-      if (run && (run.status === "running" || run.status === "succeeded" || run.status === "failed")) break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    const adapterStarted = await pollUntil(20_000, async () => executeSpy.mock.calls.length > callsBefore);
+    expect(adapterStarted).toBe(true);
     const [runBefore] = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns).where(eq(heartbeatRuns.id, row!.runId!));
+    expect(runBefore!.status).toBe("running");
 
     const requested = await cancelQualityIntent(db, { companyId: f.companyId, actionId: f.actionId });
     expect(requested.cancelRequestedAt).toBeTruthy();

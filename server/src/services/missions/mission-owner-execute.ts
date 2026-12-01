@@ -23,6 +23,7 @@ import { executeOwnerUnblockPromotion } from "./mission-owner-promote-unblock.js
 import { executeOwnerAdoptProducerEdits } from "./mission-owner-adopt-producer-edits.js";
 import { executeOwnerSkippedDownstreamResume, projectOwnerSkippedDownstreamResult } from "./mission-owner-resume-skipped.js";
 import { auditCmsPublishReplay, checkCmsPublishIntentCurrent, checkCmsPublishIntentScope, isCmsPublishOperation, projectCmsPublishOwnerResult, recordCmsPublishReplayNoop, resetCmsPublishIntent, type CmsPublishIntentTarget } from "./cms-publish-owner-actions.js";
+import { countAppliedOwnerActionClass, OWNER_ACTION_CLASS_CAP } from "./owner-action-class-cap.js";
 
 export type OwnerExecutionContext = { db: Db; companyId: string; agentId: string; heartbeatRunId: string };
 export type { OwnerActionResult, OwnerExecutionAdmission } from "./mission-owner-execution-state.js";
@@ -150,6 +151,11 @@ export async function executeMissionOwnerAction(context: OwnerExecutionContext,
   if (action.operation === "recollect") await preflightOwnerRecollect(context, request);
   if (action.operation === "delegate_fix") await preflightOwnerDelegateFix(context, request);
   const { actionId: resolvedActionId, replay } = await saveOwnerExecutionIntent(context, request, refusal);
+  const cappedClass = action.operation === "retry_step" || action.operation === "adopt_producer_edits" ? action.operation : null;
+  if (!replay && cappedClass && target?.kind === "tool_step"
+    && await countAppliedOwnerActionClass(context.db, context.companyId, target.stepRunId, cappedClass) >= OWNER_ACTION_CLASS_CAP[cappedClass]) {
+    refusal(409, "owner_action_class_cap_exhausted");
+  }
   const validateOwnerIntent = async (tx: Db): Promise<boolean> => {
     const [mission] = await tx.select({ status: missions.status, ownerAgentId: missions.ownerAgentId }).from(missions).where(and(eq(missions.id, request.missionId), eq(missions.companyId, context.companyId))).limit(1);
     if (!mission || mission.status !== "active" || mission.ownerAgentId !== context.agentId) return false;

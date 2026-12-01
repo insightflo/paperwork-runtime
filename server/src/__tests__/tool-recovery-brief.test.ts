@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { createDb, activityLog, agents, companies, heartbeatRuns, issueComments, issues, missions, operatorDecisions, operatorDecisionContinuations, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
@@ -131,13 +131,13 @@ describe("tool recovery brief creation (real transaction)", () => {
       await tx.execute(sql.raw(`alter table ${table} rename to ${table}_brief_unavailable`));
       const result = await create(input, tx as unknown as typeof db);
       expect(result.issue.description).toContain("unavailable");
-      expect(await tx.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.issueId, result.issue.id))).toHaveLength(1);
+      expect(await tx.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.issueId, result.issue.id), eq(workflowTransitionEvents.eventType, "owner_tool_recovery_target_v1")))).toHaveLength(1);
       await tx.execute(sql.raw(`alter table ${table}_brief_unavailable rename to ${table}`));
     });
   });
   type Input = Awaited<ReturnType<typeof seed>>;
-  const events = (input: Input) => db.select().from(workflowTransitionEvents)
-    .where(eq(workflowTransitionEvents.companyId, input.mission.companyId)).orderBy(workflowTransitionEvents.id);
+  const events = (input: Input) => db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, input.mission.companyId)).orderBy(workflowTransitionEvents.id);
+  const targetEvents = async (input: Input) => (await events(input)).filter(row => row.eventType === "owner_tool_recovery_target_v1");
   const snapshot = (input: Input) => Promise.all([events(input),
     db.select().from(issues).where(eq(issues.companyId, input.mission.companyId)).orderBy(issues.id),
     db.select().from(heartbeatRuns).where(eq(heartbeatRuns.companyId, input.mission.companyId)),
@@ -172,7 +172,7 @@ describe("tool recovery brief creation (real transaction)", () => {
   }
 
   it("preserves the first v1 bytes and converges two connections on one terminal successor v2", async () => {
-    const input = await seed(), first = await create(input), original = await events(input);
+    const input = await seed(), first = await create(input), original = await targetEvents(input);
     expect(original[0]).toMatchObject({ idempotencyKey: `owner-tool-card:${input.stepRun.id}`,
       payload: { schemaVersion: 1, kind: "tool_step", workflowRunId: input.run.id, stepRunId: input.stepRun.id } });
     await issueService(db).update(first.issue.id, { status: "cancelled" });
@@ -183,7 +183,7 @@ describe("tool recovery brief creation (real transaction)", () => {
     } }, input, async (tx, companyId, data) => (await tx.insert(issues).values({ ...data, companyId }).returning())[0]);
     const [a, b] = await Promise.all([produce(), produce(other)]);
     expect(a.issue.id).toBe(b.issue.id); expect([a.created, b.created].sort()).toEqual([false, true]);
-    const rows = await events(input);
+    const rows = await targetEvents(input);
     expect(rows.find(row => row.id === original[0].id)).toEqual(original[0]);
     expect(rows.find(row => row.issueId === a.issue.id)).toMatchObject({
       eventType: "owner_tool_recovery_target_v1", layer: "mission_owner_recovery",
@@ -232,7 +232,7 @@ describe("tool recovery brief creation (real transaction)", () => {
   });
 
   it.each(["payload", "header", "key", "source-hidden", "run-drift", "duplicate", "multiple-open", "hidden", "source", "owner", "mission", "resolved", "drift"])("fails closed on %s without writing", async damage => {
-      const input = await seed(), first = await create(input), [link] = await events(input);
+      const input = await seed(), first = await create(input), [link] = await targetEvents(input);
       if (["run-drift", "resolved", "drift"].includes(damage)) await issueService(db).update(first.issue.id, { status: "cancelled" });
       if (damage === "payload") await db.update(workflowTransitionEvents).set({ payload: { ...link.payload as object, extra: true } }).where(eq(workflowTransitionEvents.id, link.id));
       if (damage === "header") await db.update(workflowTransitionEvents).set({ layer: "wrong" }).where(eq(workflowTransitionEvents.id, link.id));
@@ -275,7 +275,7 @@ describe("tool recovery brief creation (real transaction)", () => {
         data: { decision: "retry_source_issue", recoveryTarget } })).rejects.toMatchObject({ status: 409 });
       expect(await snapshot(input)).toEqual(before);
     }
-    const link = (await events(input)).find(row => row.issueId === next.issue.id)!;
+    const link = (await targetEvents(input)).find(row => row.issueId === next.issue.id)!;
     await db.update(workflowTransitionEvents).set({ payload: { ...link.payload as object, sourceIssueId: next.issue.id } })
       .where(eq(workflowTransitionEvents.id, link.id));
     const before = await snapshot(input);

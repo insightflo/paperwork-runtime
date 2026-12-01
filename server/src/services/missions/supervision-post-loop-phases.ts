@@ -33,6 +33,7 @@ import { missionPlanTemplateService } from "./mission-plan-templates.js";
 import { buildOwnerActionExplanations } from "./mission-owner-recovery-explanations.js";
 import { requestMissionTerminalCloseoutWake } from "./mission-wake-guards.js";
 import { isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
+import { ensureStaleNativeRunBackstop } from "./mission-stale-native-run-backstop.js";
 import type { OwnerToolRecoveryOutcome } from "./owner-tool-recovery.js";
 import {
   asRecord, asRecordArray, executionUnitKey, executionUnitKeyFromSourceRef, isApprovalRuleMode,
@@ -360,15 +361,13 @@ export async function runMissionPostLoopPhases({
       if (lastObservedAt && now.getTime() - lastObservedAt.getTime() >= staleAfterMs) {
         findings.push(`stale_execution_unit: source=${unit.sourceRef.type} id=${unit.sourceRef.id} status=${unit.status} stale_since=${lastObservedAt.toISOString()}${unit.stepId ? ` step=${unit.stepId}` : ""}`);
         addRecommendation({
-          type: "request_replan",
-          missionId: mission.id,
-          workflowRunId: unit.workflowRunId ?? undefined,
-          stepId: unit.stepId ?? undefined,
-          issueId: unit.issueId ?? undefined,
-          sourceRef: unit.sourceRef,
+          type: "request_replan", missionId: mission.id, workflowRunId: unit.workflowRunId ?? undefined,
+          stepId: unit.stepId ?? undefined, issueId: unit.issueId ?? undefined, sourceRef: unit.sourceRef,
           reason: `Execution unit ${unit.sourceRef.type}:${unit.sourceRef.id} is still ${unit.status} after ${input.staleAfterMinutes ?? 120} minutes; owner should recover/replan/escalate`,
           safeToAutoApply: false,
         });
+        if (unit.kind === "native_workflow_run") await ensureStaleNativeRunBackstop(db, { companyId: mission.companyId, missionId: mission.id, ownerAgentId: mission.ownerAgentId,
+          ownerActionIssue: oversightIssue, runId: unit.sourceRef.id, runStatus: unit.status, staleAfterMinutes: input.staleAfterMinutes ?? 120, lastObservedAt, stepRows });
         if (unit.issueId) {
           const linkedIssue = missionIssueById.get(unit.issueId);
           if (linkedIssue && linkedIssue.originKind !== "mission_main_executor_unblock" && !linkedIssue.hiddenAt && !isTerminalIssueStatus(linkedIssue.status)) {

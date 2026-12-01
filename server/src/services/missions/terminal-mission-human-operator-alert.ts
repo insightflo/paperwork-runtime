@@ -43,6 +43,7 @@ import {
 } from "./terminal-recovery-card-options.js";
 import { deriveResumeStartStep } from "./terminal-resume-from-decision.js";
 import { collectTargetErrorSuffix, loadLatestCollectTargetNotFound } from "../workflow/collect-target-fallback.js";
+import { triggerRecoveryAnalysisShadow } from "../recovery/recovery-analyst-run.js";
 export {
   hasEnoughActionableOptions,
   isPrerequisiteNoticeOption,
@@ -698,6 +699,13 @@ export async function emitTerminalMissionHumanOperatorReport(
   const card = decisionEventId
     ? await ensureTerminalHumanInputDecisionCard(db, { ...txResult.cardContext!, decisionEventId })
     : undefined;
+  if (card?.ensured && txResult.cardContext?.workflowRunId) {
+    triggerRecoveryAnalysisShadow(db, {
+      companyId: input.expectedCompanyId,
+      missionId: input.expectedMissionId,
+      workflowRunId: txResult.cardContext.workflowRunId,
+    });
+  }
   return {
     emitted: txResult.emitted,
     reason: txResult.reason,

@@ -5,7 +5,7 @@
  * Replaces PluginContext with direct database access via Drizzle.
  */
 
-import { type Db, heartbeatRuns, issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { type Db, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { eq, and, lt, sql } from "drizzle-orm";
 import { reconcileDeadlockedWorkflowRuns } from "./deadlock-reconciler.js";
 import { reconcileRunnableWorkflowStepWakeups } from "./runnable-step-wakeups-reconciler.js";
@@ -14,10 +14,10 @@ import { reconcileGraceWaitingControlNodes } from "./grace-waiting-control-node-
 import { reconcileWorkflowChildStepWaits } from "./workflow-child-execution.js";
 import { reconcileUnmaterializedChildStartTimeout } from "./workflow-child-start-recovery-timeout.js";
 import { hasActiveWorkflowReworkIteration } from "./rework-liveness.js";
-import { lifecycleActiveClause, lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { isChildStartContention, isChildStartDatabaseTimeout } from "./workflow-child-start-contention.js";
 // [run-terminal-boundary v1] stuck 강제 종결의 경계 우회 + 커밋 후 부작용 즉시 실행(플래그 게이팅은 호출자 책임).
 import { settleStuckFailureCascade } from "./failure-cascade-finalization.js";
+import { liveStepRunClause } from "./step-run-liveness.js";
 import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js";
 import { settleTerminalToolQueueClaims } from "./tool-queue-terminal-settlement.js";
 
@@ -116,42 +116,15 @@ export async function reconcileStuckWorkflowRuns(
         continue;
       }
 
-      // [orphan-run close R2] step 행 status='running' 은 생존 신호가 아니다 — executor 사망 후
-      //   heartbeat 정산까지 끝난 run 에도 stale running step 이 남아 stuck 판정을 영구 차단했다
-      //   (2026-11-08 장기 running 3건, longrun-check §6-①). 생존 판정은 lifecycleActiveClause 의
-      //   heartbeat 술어(status='running' 또는 terminal-unsettled v1)를 재사용한다. 살아 있는 실행은
-      //   계속 보호되고, 아래 레거시 이슈/heartbeat 채널도 그대로 유지된다.
-      const stepExecutionLiveness = await lifecycleActiveClause(db);
-      const heartbeatChannelLiveness = await lifecycleInFlightClause(db);
+      // [P0-25] 실행 생존은 step run 자체가 비종결일 때만 인정한다 — terminal(failed/skipped) step 의
+      //   열린 이슈가 run 을 영구 stuck 으로 붙잡는 결함의 수정. 공용 조각은 step-run-liveness.ts.
       const activeStep = await db
         .select({ id: workflowStepRuns.id })
         .from(workflowStepRuns)
         .where(
           and(
             eq(workflowStepRuns.workflowRunId, run.id),
-            sql`(
-              (
-                ${workflowStepRuns.status} = 'running'
-                AND EXISTS (
-                  SELECT 1 FROM ${heartbeatRuns}
-                  WHERE (
-                    ${heartbeatRuns.issueId} = ${workflowStepRuns.issueId}
-                    OR ${heartbeatRuns.workflowStepRunId} = ${workflowStepRuns.id}
-                  )
-                  AND (${stepExecutionLiveness})
-                )
-              )
-              OR EXISTS (
-                SELECT 1 FROM ${issues}
-                WHERE ${issues.id} = ${workflowStepRuns.issueId}
-                  AND ${issues.status} IN ('todo', 'in_progress', 'in_review')
-              )
-              OR EXISTS (
-                SELECT 1 FROM ${heartbeatRuns}
-                WHERE ${heartbeatRuns.issueId} = ${workflowStepRuns.issueId}
-                  AND (${heartbeatChannelLiveness})
-              )
-            )`,
+            await liveStepRunClause(db),
           ),
         )
         .limit(1)
