@@ -37,6 +37,10 @@ const action = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("resume_run"), target: stepTarget,
     terminalDecisionId: uuid,
     previewPolicy: z.enum(["native_failed_anchor_v1", "signed_unexecuted_tail"]) }).strict(),
+  // [P0-18] 늦게 완료된 상류를 다시 실행하지 않고, 같은 실행 안에서 한번도 발화하지 않은
+  //   skipped 하류만 명시적 오너 권한으로 해제한다. target 은 완료된 상류 step 의 exact identity 다.
+  z.object({ operation: z.literal("resume_skipped_downstream"), target: stepTarget,
+    terminalDecisionId: uuid }).strict(),
   z.object({ operation: z.literal("revise_plan"), plan: planInput }).strict(),
   z.object({ operation: z.literal("recollect"), collectorTarget: stepTarget,
     sourceRefs: z.array(z.string().min(1)).min(1),
