@@ -232,13 +232,23 @@ export async function evaluateSessionCompaction(db: Db, input: {
   return { rotate: true, reason, handoffMarkdown, handoffArtifact, previousRunId: latestRun.id };
 }
 
+export type TurnBudgetContinuationRotationDecision =
+  | { readonly rotate: false; readonly kind: null; readonly reason: null }
+  | {
+      readonly rotate: true;
+      readonly kind: "scope_changed" | "session_compaction";
+      readonly reason: string;
+      readonly handoffMarkdown: string | null;
+      readonly handoffArtifact: SessionHandoffArtifact | null;
+    };
+
 export async function evaluateTurnBudgetContinuationRotation(db: Db, input: {
   agent: typeof agents.$inferSelect;
   issueId: string | null;
   missionId: string | null;
   sessionId: string;
   currentRunId?: string | null;
-}): Promise<{ rotate: false; reason: null } | { rotate: true; reason: string }> {
+}): Promise<TurnBudgetContinuationRotationDecision> {
   const scoped = await evaluateIssueScopedRawSessionResume(db, {
     agentId: input.agent.id,
     currentIssueId: input.issueId,
@@ -246,12 +256,28 @@ export async function evaluateTurnBudgetContinuationRotation(db: Db, input: {
     currentRunId: input.currentRunId,
     sessionId: input.sessionId,
   });
-  if (scoped.rotate) return { rotate: true, reason: scoped.reason };
+  if (scoped.rotate) {
+    return {
+      rotate: true,
+      kind: "scope_changed",
+      reason: scoped.reason,
+      handoffMarkdown: null,
+      handoffArtifact: null,
+    };
+  }
   const compacted = await evaluateSessionCompaction(db, {
     agent: input.agent,
     issueId: input.issueId,
     missionId: input.missionId,
     sessionId: input.sessionId,
   });
-  return compacted.rotate && compacted.reason ? { rotate: true, reason: compacted.reason } : { rotate: false, reason: null };
+  return compacted.rotate && compacted.reason
+    ? {
+        rotate: true,
+        kind: "session_compaction",
+        reason: compacted.reason,
+        handoffMarkdown: compacted.handoffMarkdown,
+        handoffArtifact: compacted.handoffArtifact,
+      }
+    : { rotate: false, kind: null, reason: null };
 }
