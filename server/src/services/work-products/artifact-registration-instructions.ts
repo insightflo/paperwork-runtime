@@ -24,7 +24,7 @@ export function buildWorkProductRegistrationContractLines(input: {
   return [
     "WorkProduct registration contract:",
     "- Creating the deliverable file and registering the workProduct are separate steps. Unregistered: disk/comments/run output.",
-    "- `POST /api/issues/{issueId}/workflow/artifacts` after create/reuse, pre-completion. This is the only registration authority.",
+    "- Authorities: pre-completion `POST /api/issues/{issueId}/workflow/artifacts` or `step-closeout` `artifactPaths` (validated+atomic).",
     "- Curl once: `curl -sS -H \"Content-Type: application/json\" --data-raw '{\"path\":\"/abs/file.md\",\"type\":\"document\"}' \"$PAPERCLIP_API_URL/api/issues/{issueId}/workflow/artifacts\" -H \"Authorization: Bearer $PAPERCLIP_API_KEY\" -H \"X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID\"`. Title=server basename; omit the `title` field.",
     "- Local file `type` must be exactly `artifact` or `document`; `image` and `file` are invalid. Use `artifact` for image/binary assets (`.png`, .jpg, .jpeg, .gif, .webp, .svg, .bmp, .avif, .heic) and `document` for text/data. Public URLs use `type: \"preview_url\"` and `url`.",
     "- 400/422: do not repeat the same payload or cycle `image`/`document`; fix `type` once; if it still fails, stop and report the exact error instead of retrying.",

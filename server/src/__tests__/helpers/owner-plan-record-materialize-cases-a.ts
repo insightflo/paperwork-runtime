@@ -372,7 +372,9 @@ export function registerOwnerPlanRecordMaterializeCasesA(deps: {
     expect(actionIssue?.description).toContain("Deliverable output (use exactly this directory):");
     expect(actionIssue?.description).toContain("WorkProduct registration contract:");
     expect(actionIssue?.description).toContain("POST /api/issues/{issueId}/workflow/artifacts");
-    expect(actionIssue?.description).toContain("This is the only registration authority.");
+    expect(actionIssue?.description).toContain(
+      "- Authorities: pre-completion `POST /api/issues/{issueId}/workflow/artifacts` or `step-closeout` `artifactPaths` (validated+atomic).",
+    );
     expect(actionIssue?.description).toContain("Do not use the generic workProduct route");
     expect(actionIssue?.description).toContain("or an `[ARTIFACT]` marker to register");
     expect(actionIssue?.description).toContain("Comments, stdout, and artifact markers are no longer registration authority");
