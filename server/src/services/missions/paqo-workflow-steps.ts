@@ -183,6 +183,9 @@ export function buildPaqoWorkflowSteps(
       unit,
     })),
   );
+  const autoSplitAudit = splitExpanded.decisions.length > 0
+    ? `paperworkAutoSplitDecisions=${JSON.stringify(splitExpanded.decisions.map((entry) => ({ stepId: entry.stepId, shouldSplit: entry.decision.shouldSplit, reason: entry.decision.reason, sliceCount: entry.decision.slices.length, maxParallelism: entry.decision.maxParallelism })))}`
+    : null;
 
   const qaStep: WorkflowStep = {
     id: reuse?.finalQaStepId
@@ -203,6 +206,7 @@ export function buildPaqoWorkflowSteps(
       isPublishPlan ? "" : null,
       draft.successCriteria.length > 0 ? `Success criteria: ${JSON.stringify(draft.successCriteria)}` : null,
       draft.steps.length > 0 ? `Planned steps: ${JSON.stringify(draft.steps)}` : null,
+      autoSplitAudit,
       ...unitOutcomeContractLines,
     ].filter(Boolean).join("\n"),
   };

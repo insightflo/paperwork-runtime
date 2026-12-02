@@ -12,6 +12,7 @@ import {
   issues,
   operatorDecisions,
   workflowStepRuns,
+  workflowTransitionEvents,
   type Db,
 } from "@paperclipai/db";
 import { applyBackEdgeReworkPass } from "../services/workflow/control-flow/loop-driver.js";
@@ -24,6 +25,10 @@ import {
   FINDINGS_SOURCE_ONLY,
   seedQaSourceDefectScenario,
 } from "./helpers/qa-source-defect-seed.js";
+
+const FINDINGS_ARTIFACT_ONLY = [
+  { id: "mobile-overflow", summary: "report table overflows on mobile", layer: "artifact" as const },
+];
 
 let db: Db;
 let closeDb: () => void = () => undefined;
@@ -43,8 +48,8 @@ async function seedScenario(dbArg: Db, findings: unknown[] | null) {
   );
 }
 
-async function seedLiveScenario(iterationIndex = 0) {
-  const seed = await seedScenario(db, FINDINGS_SOURCE_ONLY);
+async function seedLiveScenario(iterationIndex = 0, findings: unknown[] = FINDINGS_SOURCE_ONLY) {
+  const seed = await seedScenario(db, findings);
   const [producerAgent] = await db.insert(agents).values({
     companyId: seed.companyId,
     name: `producer-${randomUUID()}`,
@@ -92,6 +97,17 @@ async function huddleRows(companyId: string) {
   return { threads, messages };
 }
 
+async function outcomeEvents(runId: string, eventType: string) {
+  return db.select().from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.workflowRunId, runId),
+    eq(workflowTransitionEvents.eventType, eventType),
+  ));
+}
+
+function evidenceDbMock(): Db {
+  return { insert: vi.fn(() => ({ values: vi.fn(() => ({ onConflictDoNothing: vi.fn(async () => undefined) })) })) } as unknown as Db;
+}
+
 function hookInput(overrides: Partial<QaFailureHuddleInput> = {}): QaFailureHuddleInput {
   return {
     companyId: randomUUID(),
@@ -113,7 +129,50 @@ function hookInput(overrides: Partial<QaFailureHuddleInput> = {}): QaFailureHudd
   };
 }
 
-describe("wire exception huddle into live QA source-defect escalation", () => {
+describe("wire exception huddle into live QA rejection handling", () => {
+  it("convenes a huddle for an artifact-only structured QA rejection without a source-defect card", async () => {
+    const seed = await seedLiveScenario(0, FINDINGS_ARTIFACT_ONLY);
+    const result = await runBackEdgePass(seed);
+    expect(result.reworkedCount).toBe(0);
+
+    const { threads } = await huddleRows(seed.companyId);
+    expect(threads).toHaveLength(1);
+    expect(await cardsForCompany(seed.companyId)).toHaveLength(0);
+    expect(await outcomeEvents(seed.runId, "qa_source_defect_routed")).toHaveLength(0);
+    const convened = await outcomeEvents(seed.runId, "exception_huddle_convened");
+    expect(convened).toHaveLength(1);
+    expect(convened[0]!.payload).toMatchObject({ action: "huddle_convened", threadId: threads[0]!.id });
+
+    const [producer] = await db.select().from(workflowStepRuns).where(and(
+      eq(workflowStepRuns.workflowRunId, seed.runId),
+      eq(workflowStepRuns.stepId, "produce"),
+    ));
+    expect(producer.status).toBe("completed");
+    expect(producer.iterationIndex).toBe(0);
+  });
+
+  it("records missing-participant fallback evidence and continues standard artifact producer rework", async () => {
+    const seed = await seedLiveScenario(0, FINDINGS_ARTIFACT_ONLY);
+    await db.update(issues).set({ assigneeAgentId: seed.ownerId }).where(eq(issues.id, seed.producerIssueId));
+    await db.update(issues).set({ assigneeAgentId: seed.ownerId }).where(eq(issues.id, seed.qaIssueId));
+
+    const result = await runBackEdgePass(seed);
+    expect(result.reworkedCount).toBe(1);
+    expect((await huddleRows(seed.companyId)).threads).toHaveLength(0);
+    expect(await cardsForCompany(seed.companyId)).toHaveLength(0);
+    expect(await outcomeEvents(seed.runId, "qa_source_defect_routed")).toHaveLength(0);
+    const fallback = await outcomeEvents(seed.runId, "exception_huddle_qa_fallback");
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0]!.payload).toMatchObject({ action: "fallback_standard_flow", reason: "missing_huddle_participants" });
+
+    const [producer] = await db.select().from(workflowStepRuns).where(and(
+      eq(workflowStepRuns.workflowRunId, seed.runId),
+      eq(workflowStepRuns.stepId, "produce"),
+    ));
+    expect(producer.status).toBe("pending");
+    expect(producer.iterationIndex).toBe(1);
+  });
+
   it("opens one huddle for the first structured QA rejection, suppresses the human card, and blocks duplicates", async () => {
     const seed = await seedLiveScenario();
     const result = await runBackEdgePass(seed);
@@ -204,7 +263,7 @@ describe("wire exception huddle into live QA source-defect escalation", () => {
     const convene = vi.fn(async (_db: Db, _input: ConveneExceptionHuddleInput): Promise<never> => {
       throw new Error("convene must not be called");
     });
-    const result = await maybeConveneQaFailureHuddle(hookInput(override), { db, convene });
+    const result = await maybeConveneQaFailureHuddle(hookInput(override), { db: evidenceDbMock(), convene });
     expect(convene).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       action: "fallback_standard_flow",

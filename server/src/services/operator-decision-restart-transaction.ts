@@ -7,6 +7,7 @@ import {
   QaCorrectionRootOwnerRequired, withReplacementRootNotificationDb,
 } from "./issue-assignment-wakeup.js";
 import { drainReplacementRootNotifications } from "./workflow/replacement-agent-delivery.js";
+import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 import type { ResumeMutationTransaction } from "./workflow/resume/serialization.js";
 
 /** Queue inside the decision transaction, but allow execution only after its owning commit. */
@@ -17,6 +18,7 @@ export async function withOperatorRestartTransaction<T>(db: Db, input: {
   const outer = ownsCommit ? null : currentReplacementRootNotifications(db);
   const notifications = createReplacementRootNotifications();
   const result = await db.transaction(async tx => withReplacementRootNotificationDb(tx as unknown as Db, notifications, async () => {
+    await lockMissionTerminalFence(tx, input.companyId, input.missionId);
     const [mission] = await tx.select({ id: missions.id }).from(missions).where(and(
       eq(missions.id, input.missionId), eq(missions.companyId, input.companyId),
     )).for("update");

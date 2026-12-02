@@ -233,12 +233,14 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       rawExitCode,
     });
 
+    const outputDiagnostics = outcome.kind === "missing_result" ? (parsed.diagnostics ?? null) : null;
     return {
       exitCode: reportedExitCode,
       signal: proc.signal,
       timedOut: false,
       errorMessage,
       errorCode: outcome.errorCode,
+      errorMeta: outputDiagnostics ? { reason: "commandcode_missing_result", outputDiagnostics } : undefined,
       usage: {
         inputTokens: parsed.usage.inputTokens,
         outputTokens: parsed.usage.outputTokens,
@@ -252,7 +254,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       model: model || null,
       billingType: "unknown",
       costUsd: parsed.costUsd,
-      resultJson: { stdout: proc.stdout, stderr: proc.stderr },
+      resultJson: { stdout: proc.stdout, stderr: proc.stderr, ...(outputDiagnostics ? { outputDiagnostics } : {}) },
       summary: parsed.finalMessage ?? (parsed.messages.join("\n\n").trim() || null),
       clearSession,
     };

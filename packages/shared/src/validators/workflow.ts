@@ -377,6 +377,7 @@ export type ResumeWorkflowRun = z.infer<typeof resumeWorkflowRunSchema>;
 
 export const cancelWorkflowRunSchema = z.object({
   reason: z.string().optional(),
+  cancelMission: z.boolean().optional(),
 }).strict();
 export type CancelWorkflowRun = z.infer<typeof cancelWorkflowRunSchema>;
 

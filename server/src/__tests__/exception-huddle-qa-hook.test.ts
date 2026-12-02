@@ -9,7 +9,11 @@ import {
 import type { ConveneExceptionHuddleInput } from "../services/missions/exception-huddle-service.js";
 
 const NOW = new Date("2026-11-28T01:00:00.000Z");
-const db = {} as Db;
+const db = {
+  insert: vi.fn(() => ({
+    values: vi.fn(() => ({ onConflictDoNothing: vi.fn(async () => undefined) })),
+  })),
+} as unknown as Db;
 
 function hookInput(overrides: Partial<QaFailureHuddleInput> = {}): QaFailureHuddleInput {
   return {

@@ -340,6 +340,7 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
           companyId: issues.companyId,
           status: issues.status,
           executionRunId: issues.executionRunId,
+          checkoutRunId: issues.checkoutRunId,
           executionAgentNameKey: issues.executionAgentNameKey,
         })
         .from(issues)
@@ -374,17 +375,14 @@ export async function enqueueHeartbeatWakeup(deps: HeartbeatEnqueueWakeupDeps, a
         return { kind: "quality_existing" as const, row: existingQualityWake };
       }
 
-      let activeExecutionRun = issue.executionRunId
+      const issueLockRunIds = [...new Set([issue.executionRunId, issue.checkoutRunId].filter((id): id is string => Boolean(id)))];
+      const issueLockRuns = issueLockRunIds.length > 0
         ? await tx
           .select()
           .from(heartbeatRuns)
-          .where(eq(heartbeatRuns.id, issue.executionRunId))
-          .then((rows) => rows[0] ?? null)
-        : null;
-
-      if (activeExecutionRun && activeExecutionRun.status !== "queued" && activeExecutionRun.status !== "running") {
-        activeExecutionRun = null;
-      }
+          .where(inArray(heartbeatRuns.id, issueLockRunIds))
+        : [];
+      let activeExecutionRun = issueLockRuns.find((run) => run.status === "queued" || run.status === "running") ?? null;
 
       if (!activeExecutionRun && issue.executionRunId) {
         await tx

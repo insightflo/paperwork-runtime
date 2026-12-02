@@ -101,6 +101,45 @@ async function lockLinkedScope(tx: WorkflowTx, expected: Extract<ExpectedWorkflo
   return { ...base, steps, scopeIssue: null };
 }
 
+const LOCK_SCOPE_CONTENTION_SQLSTATES = new Set(["55P03", "40P01", "40001"]);
+const LOCK_SCOPE_RETRY_ATTEMPTS = 3;
+const LOCK_SCOPE_RETRY_BASE_DELAY_MS = 25;
+
+function hasLockScopeContentionSqlState(error: unknown, depth = 0, seen = new Set<unknown>()): boolean {
+  if (depth > 5 || error === null || typeof error !== "object" || seen.has(error)) return false;
+  seen.add(error);
+  const candidate = error as { code?: unknown; cause?: unknown };
+  if (typeof candidate.code === "string" && LOCK_SCOPE_CONTENTION_SQLSTATES.has(candidate.code)) return true;
+  return hasLockScopeContentionSqlState(candidate.cause, depth + 1, seen);
+}
+
+function lockScopeRetryDelayMs(attempt: number, random: () => number): number {
+  const exponential = LOCK_SCOPE_RETRY_BASE_DELAY_MS * 2 ** Math.max(0, attempt - 1);
+  return Math.round(exponential * (0.5 + random()));
+}
+
+export async function runWorkflowToolLockScopeWithRetry<T>(
+  attemptBody: (markWorkStarted: () => void) => Promise<T>,
+  options: Readonly<{
+    maxAttempts?: number;
+    sleep?: (ms: number) => Promise<void>;
+    random?: () => number;
+  }> = {},
+): Promise<T> {
+  const maxAttempts = options.maxAttempts ?? LOCK_SCOPE_RETRY_ATTEMPTS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const random = options.random ?? Math.random;
+  for (let attempt = 1; ; attempt += 1) {
+    let workStarted = false;
+    try {
+      return await attemptBody(() => { workStarted = true; });
+    } catch (error) {
+      if (workStarted || attempt >= maxAttempts || !hasLockScopeContentionSqlState(error)) throw error;
+      await sleep(lockScopeRetryDelayMs(attempt, random));
+    }
+  }
+}
+
 /** Open the single root transaction and acquire the shared raw prefix before calling the owner. */
 export async function withWorkflowToolLockScope<T>(
   db: Db,
@@ -108,14 +147,15 @@ export async function withWorkflowToolLockScope<T>(
   work: ScopeWork<T>,
 ): Promise<T> {
   if (is(db, PgTransaction)) throw new Error("workflow_tool_lock_scope_requires_root_db");
-  return db.transaction(async (tx) => {
+  return runWorkflowToolLockScopeWithRetry(async (markWorkStarted) => db.transaction(async (tx) => {
     const txHandle = tx as unknown as WorkflowTx;
     await setLockTimeouts(txHandle);
     const scope = expected.kind === "plain"
       ? await lockPlainScope(txHandle, expected)
       : await lockLinkedScope(txHandle, expected);
+    markWorkStarted();
     return work(scope);
-  });
+  }));
 }
 
 function held(reason: string): LegacyStructuralScopeDiscovery {

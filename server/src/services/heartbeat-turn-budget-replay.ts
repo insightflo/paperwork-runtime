@@ -11,6 +11,7 @@ import { TURN_BUDGET_CONTINUATION_ADMISSION_KEY } from "./heartbeat-retry-contex
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
 import { writeHeartbeatRunContextSnapshot } from "./heartbeat-queue-lifecycle.js";
+import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 
 export type TurnBudgetContinuationDisposition = {
   outcome: "blocked" | "admitted";
@@ -72,6 +73,7 @@ export async function lockContinuationAdmissionScope(
   input: { companyId: string; missionId?: string | null; issueId?: string | null },
 ) {
   if (input.missionId) {
+    await lockMissionTerminalFence(tx, input.companyId, input.missionId);
     await tx.select({ id: missions.id }).from(missions)
       .where(eq(missions.id, input.missionId)).for("update");
   }

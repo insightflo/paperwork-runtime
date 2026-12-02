@@ -10,6 +10,8 @@ import { conflict } from "../../errors.js";
 import { workProductProducerMismatches } from "./workproduct-producer-comparison.js";
 import { ProducerRebindIssuanceFailed, ProducerRebindRequired, withAutomaticProducerRebind } from "./automatic-producer-rebind.js";
 import { readQaCorrectionSelectedProduct, type CorrectionSelectedProduct } from "./control-flow/qa-correction-selection.js";
+import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
+import { selectCheckpointStepOwnedWorkProduct } from "./checkpoint-artifact-adoption.js";
 
 /**
  * [producer provenance rebind] 보드 승인 재바인딩 표시가 생산 사실과 정합한지 검증.
@@ -142,6 +144,13 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
     .innerJoin(workflowStepRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
     .where(and(eq(workflowRuns.id, scope.workflowRunId), eq(workflowRuns.companyId, scope.companyId), eq(workflowStepRuns.stepId, scope.stepId)));
   if (!source?.step.issueId || source.step.status !== "completed") throw new Error("workproduct_selector_producer_unavailable");
+  if (source.run.missionId && isCheckpointModelEnabledForMission(source.run.missionId)) {
+    return selectCheckpointStepOwnedWorkProduct(db, {
+      scope,
+      run: source.run as typeof source.run & { missionId: string },
+      step: source.step,
+    });
+  }
   const baseConds = [
     eq(issueWorkProducts.companyId, scope.companyId), eq(issueWorkProducts.issueId, source.step.issueId),
     ...(scope.pinnedId ? [eq(issueWorkProducts.id, scope.pinnedId)] : [ne(issueWorkProducts.status, "archived")]),

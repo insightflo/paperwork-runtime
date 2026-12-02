@@ -10,6 +10,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { runningProcesses } from "../adapters/index.js";
 import { heartbeatService } from "../services/heartbeat.js";
+import { issueService } from "../services/issues.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported
@@ -41,7 +42,20 @@ function fakeChild() {
     return true;
   });
   child.kill = kill as FakeChild["kill"];
-  return { child, kill };
+  const close = (code = 0) => {
+    child.exitCode = code;
+    child.emit("close", code, null);
+  };
+  return { child, kill, close };
+}
+
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(await condition()).toBe(true);
 }
 
 async function seedRunningLinkedRun(db: Db) {
@@ -65,8 +79,8 @@ async function seedRunningLinkedRun(db: Db) {
     name: "Runner",
     role: "engineer",
     status: "running",
-    adapterType: "codex_local",
-    adapterConfig: {},
+    adapterType: "process",
+    adapterConfig: { command: "/bin/true" },
     runtimeConfig: {},
     permissions: {},
   });
@@ -108,8 +122,17 @@ async function seedRunningLinkedRun(db: Db) {
     createdAt: now,
     updatedAt: now,
   });
+  await db.update(issues).set({
+    checkoutRunId: runId,
+    executionRunId: runId,
+    executionLockedAt: now,
+  }).where(eq(issues.id, issueId));
 
   return { companyId, agentId, issueId, runId, wakeupRequestId };
+}
+
+async function getRun(db: Db, runId: string) {
+  return db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId)).then((rows) => rows[0] ?? null);
 }
 
 describeEmbeddedPostgres("heartbeat linked-run SIGKILL escalation", () => {
@@ -123,6 +146,7 @@ describeEmbeddedPostgres("heartbeat linked-run SIGKILL escalation", () => {
 
   afterEach(() => {
     runningProcesses.clear();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -131,7 +155,8 @@ describeEmbeddedPostgres("heartbeat linked-run SIGKILL escalation", () => {
     await tempDb?.cleanup();
   });
 
-  it("escalates a tracked child whose killed flag is true but whose process never exited", async () => {
+  it("terminalizes promptly but defers child termination through the post-close grace window", async () => {
+    vi.stubEnv("PAPERCLIP_ISSUE_TERMINAL_CHILD_GRACE_MS", "30");
     const fixture = await seedRunningLinkedRun(db);
     const { child, kill } = fakeChild();
     runningProcesses.set(fixture.runId, { child, graceSec: 1 });
@@ -145,20 +170,82 @@ describeEmbeddedPostgres("heartbeat linked-run SIGKILL escalation", () => {
     });
 
     expect(result).toEqual({ finalized: 1, runIds: [fixture.runId] });
+    expect(kill).not.toHaveBeenCalled();
+    expect(runningProcesses.has(fixture.runId)).toBe(true);
+    expect((await getRun(db, fixture.runId))).toMatchObject({ status: "succeeded", errorCode: null });
+
+    await waitFor(() => kill.mock.calls.length >= 1);
     expect(kill.mock.calls[0]).toEqual(["SIGTERM"]);
-    expect(runningProcesses.has(fixture.runId)).toBe(false);
-
-    const deadline = Date.now() + 2_000;
-    while (kill.mock.calls.length < 2 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-
+    await waitFor(() => kill.mock.calls.length >= 2);
     expect(kill.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
-    const run = await db
-      .select()
-      .from(heartbeatRuns)
-      .where(eq(heartbeatRuns.id, fixture.runId))
-      .then((rows) => rows[0] ?? null);
-    expect(run).toMatchObject({ status: "succeeded", errorCode: null });
   }, 5_000);
+
+  it("cancels the post-close termination when the child exits cleanly during grace", async () => {
+    vi.stubEnv("PAPERCLIP_ISSUE_TERMINAL_CHILD_GRACE_MS", "35");
+    const fixture = await seedRunningLinkedRun(db);
+    const { child, kill, close } = fakeChild();
+    runningProcesses.set(fixture.runId, { child, graceSec: 1 });
+
+    const heartbeat = heartbeatService(db);
+    const result = await heartbeat.finalizeLinkedRunsForIssueStatus({
+      issueId: fixture.issueId,
+      companyId: fixture.companyId,
+      status: "done",
+      linkedRunIds: [fixture.runId],
+    });
+
+    expect(result.finalized).toBe(1);
+    close(0);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it("runs the same terminal finalizer when issueService commits done without a route hook", async () => {
+    vi.stubEnv("PAPERCLIP_ISSUE_TERMINAL_CHILD_GRACE_MS", "35");
+    const fixture = await seedRunningLinkedRun(db);
+    const { child, kill } = fakeChild();
+    runningProcesses.set(fixture.runId, { child, graceSec: 1 });
+    heartbeatService(db);
+
+    const updated = await issueService(db).update(fixture.issueId, { status: "done" });
+
+    expect(updated?.status).toBe("done");
+    expect((await getRun(db, fixture.runId))).toMatchObject({ status: "succeeded", errorCode: null });
+    expect(kill).not.toHaveBeenCalled();
+    await waitFor(() => kill.mock.calls.length >= 1);
+    expect(kill.mock.calls[0]).toEqual(["SIGTERM"]);
+  });
+
+  it("releases the issue lock and drains a queued run in the orphan-reaper backstop", async () => {
+    const fixture = await seedRunningLinkedRun(db);
+    const queuedRunId = randomUUID();
+    const now = new Date();
+    await db.update(issues).set({ status: "done", completedAt: now }).where(eq(issues.id, fixture.issueId));
+    await db.insert(heartbeatRuns).values({
+      id: queuedRunId,
+      companyId: fixture.companyId,
+      agentId: fixture.agentId,
+      invocationSource: "on_demand",
+      triggerDetail: "manual",
+      status: "queued",
+      contextSnapshot: {},
+      createdAt: new Date(now.getTime() + 1),
+      updatedAt: now,
+    });
+    const { child, kill } = fakeChild();
+    runningProcesses.set(fixture.runId, { child, graceSec: 1 });
+
+    const heartbeat = heartbeatService(db);
+    await heartbeat.reapOrphanedRuns({ staleThresholdMs: 0, activeExecutionTimeoutMs: 0, queuedStaleThresholdMs: 0 });
+
+    expect(kill.mock.calls[0]).toEqual(["SIGTERM"]);
+    expect((await getRun(db, fixture.runId))).toMatchObject({
+      status: "succeeded",
+      errorCode: "issue_done_child_not_exited",
+    });
+    const issue = await db.select().from(issues).where(eq(issues.id, fixture.issueId)).then((rows) => rows[0] ?? null);
+    expect(issue).toMatchObject({ checkoutRunId: null, executionRunId: null });
+    await waitFor(async () => (await getRun(db, queuedRunId))?.status !== "queued");
+    expect((await getRun(db, queuedRunId))?.status).not.toBe("queued");
+  }, 10_000);
 });

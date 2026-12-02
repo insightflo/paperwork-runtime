@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCommandCodeJsonl, isCommandCodeUnknownSessionError } from "./parse.js";
+import { parseCommandCodeJsonl, isCommandCodeUnknownSessionError, extractRunEndRecovery } from "./parse.js";
 
 function event(type: string, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ type: "event", event: { type, ...extra } });
@@ -152,6 +152,48 @@ describe("parseCommandCodeJsonl - nested AgentEvents", () => {
     expect(parsed.subtype).toBe("success");
     expect(parsed.finalMessage).toBe("ok");
     expect(parsed.toolCalls).toEqual([]);
+  });
+});
+
+
+describe("parseCommandCodeJsonl - framed output diagnostics", () => {
+  it("recovers a schema-valid result frame surrounded by transport noise", () => {
+    const frame = result({ subtype: "success", sessionId: "s-noisy", stopReason: "end_turn", finalText: "done", usage: { inputTokens: 3, outputTokens: 2 }, durationMs: 1 });
+    const parsed = parseCommandCodeJsonl(`noise-before ${frame} noise-after`);
+    expect(parsed.subtype).toBe("success");
+    expect(parsed.finalMessage).toBe("done");
+    expect(parsed.sessionId).toBe("s-noisy");
+    expect(parsed.diagnostics).toMatchObject({ noiseFramedJsonLines: 1, validResultFrames: 1, invalidResultFrames: 0, linesAfterLastValidResult: 0 });
+  });
+
+  it("accepts a non-final result frame while recording trailing output diagnostics", () => {
+    const frame = result({ subtype: "success", finalText: "done", usage: { inputTokens: 3, outputTokens: 2 }, durationMs: 1 });
+    const parsed = parseCommandCodeJsonl([frame, "cli shutdown noise", "more noise"].join("\n"));
+    expect(parsed.subtype).toBe("success");
+    expect(parsed.finalMessage).toBe("done");
+    expect(parsed.diagnostics!.ignoredNoiseLines).toBe(2);
+    expect(parsed.diagnostics!.linesAfterLastValidResult).toBe(2);
+  });
+
+  it("fails closed on a truncated result candidate without harvesting partial fields", () => {
+    const truncated = '{"type":"result","subtype":"success","finalText":"partial","usage":{"inputTokens":1';
+    const parsed = parseCommandCodeJsonl(truncated);
+    expect(parsed.subtype).toBeNull();
+    expect(parsed.finalMessage).toBeNull();
+    expect(parsed.diagnostics).toMatchObject({ malformedFrameLines: 1, resultFrames: 0, validResultFrames: 0 });
+  });
+
+  it("does not harvest final text from an invalid result subtype", () => {
+    const parsed = parseCommandCodeJsonl(result({ subtype: "unexpected", finalText: "must not count", usage: { inputTokens: 1, outputTokens: 1 } }));
+    expect(parsed.subtype).toBeNull();
+    expect(parsed.finalMessage).toBeNull();
+    expect(parsed.diagnostics).toMatchObject({ resultFrames: 1, validResultFrames: 0, invalidResultFrames: 1 });
+  });
+
+  it("recovers run_end authority even when transport noise wraps the frame", () => {
+    const frame = event("run_end", { result: { finalText: "completed", stopReason: "end_turn", sessionId: "s-run", usage: { inputTokens: 4, outputTokens: 2 } } });
+    const recovery = extractRunEndRecovery(`noise ${frame} trailing`);
+    expect(recovery).toMatchObject({ recovered: true, finalMessage: "completed", sessionId: "s-run", stopReason: "end_turn" });
   });
 });
 

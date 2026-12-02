@@ -4,11 +4,12 @@ import { digest } from "./artifact-files.js";
 import { collectQaProcessGuard, qaProcessGuardNodeArgs, QA_PROCESS_GUARD_FD, type QaProcessGuard } from "./qa-process-guard.js";
 
 export function encodeQaInput(content: Buffer, assets: { fileName: string; bytes: Buffer }[], qa: Buffer | null = null,
-  html?: { ancillary: { fileName: string; bytes: Buffer }[] }, schemaVersion = "workflow.artifact-input.v1") {
+  html?: { ancillary: { fileName: string; bytes: Buffer }[]; mode?: "html" | "content" }, schemaVersion = "workflow.artifact-input.v1") {
   const part = (bytes: Buffer) => ({ base64: bytes.toString("base64"), sha256: digest(bytes), byteSize: bytes.length });
   const data = Buffer.from(JSON.stringify({ schemaVersion, content: part(content),
     assets: assets.map(a => ({ fileName: a.fileName, ...part(a.bytes) })), qa: qa ? part(qa) : null,
-    ...(html ? { mode: "html", ancillary: html.ancillary.map(a => ({ fileName: a.fileName, ...part(a.bytes) })) } : {}) }));
+    ...(html ? { ...(html.mode === "content" ? {} : { mode: "html" }),
+      ancillary: html.ancillary.map(a => ({ fileName: a.fileName, ...part(a.bytes) })) } : {}) }));
   if (data.length > 64 * 1024 * 1024) throw new Error("qa_input_transport_too_large");
   return data;
 }

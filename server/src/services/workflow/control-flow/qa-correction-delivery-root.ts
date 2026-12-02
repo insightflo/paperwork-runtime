@@ -9,6 +9,7 @@ import { budgetService } from "../../budgets.js";
 import { lifecycleInFlightClause } from "../../heartbeat-finalization/lifecycle-active.js";
 import { missionDedupExemptOversightReviewClause } from "../../heartbeat-mission-dedup.js";
 import { uuidAwareTextEqualitySql } from "../../missions/mission-identity.js";
+import { lockMissionTerminalFence } from "../../missions/terminal-cleanup-fence.js";
 import { insertWorkflowWakeRequest } from "../../heartbeat-workflow-wake.js";
 import { lockQualityAttemptBudget } from "../../quality/retry-budget.js";
 import { observeQaCorrectionFollowup, readCurrentQaCorrectionFollowup, readQaCorrectionFollowupDb } from "./qa-correction-followup.js";
@@ -69,6 +70,7 @@ async function lockPrefix(tx: DeliveryTx, i: CorrectionDeliveryInput, o: Observe
   if (p.authority.kind === "quality_current_output") {
     await lockQualityAttemptBudget(tx, { companyId: i.companyId, actionId: p.authority.actionId, now: new Date() });
   }
+  await lockMissionTerminalFence(tx, i.companyId, i.missionId);
   await tx.select().from(missions).where(and(eq(missions.companyId, i.companyId), eq(missions.id, i.missionId)))
     .for("no key update");
   await tx.select().from(workflowRuns).where(and(eq(workflowRuns.companyId, i.companyId), eq(workflowRuns.id, i.workflowRunId)))

@@ -14,6 +14,7 @@ import {
 } from "../../missions/exception-huddle-qa-hook.js";
 import { listMissionExceptionHuddles } from "../../missions/exception-huddle-queries.js";
 import { evaluateExceptionHuddleReopenGuard } from "../../missions/exception-huddle-reopen-guard.js";
+import { withExceptionHuddleConveneTransaction } from "../../missions/exception-huddle-convene-lock.js";
 import { loadProducerOwnReworkContext } from "./rework-producer-context.js";
 import {
   buildQaSourceDefectCardRequestKey,
@@ -155,47 +156,55 @@ export async function attemptQaFailureHuddleHandoff(
     };
   }
 
-  const snapshots = await listMissionExceptionHuddles(input.db, {
+  return withExceptionHuddleConveneTransaction(input.db, {
     companyId: input.run.companyId,
     missionId,
-    limit: 100,
-  });
-  const reopenDecision = evaluateExceptionHuddleReopenGuard(
-    { missionId, workflowRunId: input.run.id, sourceStepId: input.producerStepId },
-    snapshots.items.map((item) => ({ threadId: item.threadId, channelId: item.channelId, huddle: item.huddle })));
-  if (!reopenDecision.allowed) return duplicateActiveHuddleResult(reopenDecision);
-
-  const [ownerAgentId, producerAgentId, validatorAgentId, workProductLinks] = await Promise.all([
-    loadOwnerAgentId(input.db, input.run.companyId, missionId),
-    loadProducerAgentId(input.db, input.run.companyId, missionId, input.producerIssueId),
-    loadSingleValidatorAgentId({
-      db: input.db,
+    workflowRunId: input.run.id,
+    sourceStepId: input.producerStepId,
+  }, async (tx) => {
+    const txDb = tx as unknown as Db;
+    const snapshots = await listMissionExceptionHuddles(txDb, {
       companyId: input.run.companyId,
       missionId,
-      rejectedQas: input.rejectedQas,
-    }),
-    loadWorkProductLinks(input, missionId),
-  ]);
+      limit: 100,
+    });
+    const reopenDecision = evaluateExceptionHuddleReopenGuard(
+      { missionId, workflowRunId: input.run.id, sourceStepId: input.producerStepId },
+      snapshots.items.map((item) => ({ threadId: item.threadId, channelId: item.channelId, huddle: item.huddle })));
+    if (!reopenDecision.allowed) return duplicateActiveHuddleResult(reopenDecision);
 
-  return maybeConveneQaFailureHuddle({
-    companyId: input.run.companyId, missionId, workflowRunId: input.run.id,
-    sourceStepId: input.producerStepId,
-    sourceIssueId: input.producerIssueId,
-    ownerAgentId,
-    producerAgentId,
-    validatorAgentId,
-    verdict: "REQUEST_CHANGES",
-    errorCode: null,
-    errorSummary: null,
-    failureKind: "qa_rejection",
-    qaFailureCount: input.iteration + 1,
-    workProductLinks,
-    failureSummary: renderQaFailureHuddleSummary({
-      producerStepId: input.producerStepId,
-      iteration: input.iteration,
-      findings: input.findings,
-    }),
-  }, { db: input.db });
+    const [ownerAgentId, producerAgentId, validatorAgentId, workProductLinks] = await Promise.all([
+      loadOwnerAgentId(txDb, input.run.companyId, missionId),
+      loadProducerAgentId(txDb, input.run.companyId, missionId, input.producerIssueId),
+      loadSingleValidatorAgentId({
+        db: txDb,
+        companyId: input.run.companyId,
+        missionId,
+        rejectedQas: input.rejectedQas,
+      }),
+      loadWorkProductLinks({ ...input, db: txDb }, missionId),
+    ]);
+
+    return maybeConveneQaFailureHuddle({
+      companyId: input.run.companyId, missionId, workflowRunId: input.run.id,
+      sourceStepId: input.producerStepId,
+      sourceIssueId: input.producerIssueId,
+      ownerAgentId,
+      producerAgentId,
+      validatorAgentId,
+      verdict: "REQUEST_CHANGES",
+      errorCode: null,
+      errorSummary: null,
+      failureKind: "qa_rejection",
+      qaFailureCount: input.iteration + 1,
+      workProductLinks,
+      failureSummary: renderQaFailureHuddleSummary({
+        producerStepId: input.producerStepId,
+        iteration: input.iteration,
+        findings: input.findings,
+      }),
+    }, { db: txDb });
+  });
 }
 
 /**
@@ -255,19 +264,6 @@ export async function escalateQaSourceDefectToOwner(input: {
     },
   }).onConflictDoNothing();
 
-  // 2) first structured QA rejection handoff — huddle_convened 또는 active huddle 이면
-  //   human-card 경로를 생략한다. fallback_standard_flow 면 아래 기존 카드 경로를 그대로 탄다.
-  const huddleHandoff = await attemptQaFailureHuddleHandoff({
-    db,
-    run,
-    producerStepId: input.producerStepId,
-    producerIssueId: input.producerIssueId,
-    iteration: input.iteration,
-    findings,
-    rejectedQas: qaRefs,
-  });
-  if (huddleHandoff.skipUnblockIssue) return true;
-
   // continuation wake 대상: mission owner agent 가 assignee 인 oversight 이슈(기존 감독이 유지하는 상시 이슈).
   const [oversight] = await db
     .select({ id: issues.id })
@@ -280,7 +276,7 @@ export async function escalateQaSourceDefectToOwner(input: {
     .limit(1);
   if (!oversight) return false;
 
-  // 3) interactive owner card — requestKey 멱등(회사+키 unique). 카드 확보 실패(conflict/failed)면
+  // 2) interactive owner card — requestKey 멱등(회사+키 unique). 카드 확보 실패(conflict/failed)면
   //   에스컬레이션 성공이 아니다: false 를 반환해 caller 가 기존 재작업 경로로 fail-closed 한다.
   //   라우팅 사실(1)은 어느 경우든 남는다(감사). created/replayed 만 카드 존재를 보증한다.
   const card = await ensureQaSourceDefectOwnerCard({

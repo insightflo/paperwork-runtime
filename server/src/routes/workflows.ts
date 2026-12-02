@@ -27,9 +27,11 @@ import {
   type ConfigHygieneWarning,
 } from "../services/config-hygiene-warnings.js";
 import { issueService } from "../services/issues.js";
+import { missionService } from "../services/missions.js";
 import { safeMarkerForWorkflowRun } from "../services/operator-approval-wait.js";
 import { workProductService } from "../services/work-products.js";
-import { retryIssueLessToolWorkflowStep } from "../services/workflow/dag-engine.js";
+import { retryIssueLessToolWorkflowStep, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
+import { cancelMissionWorkflowRuns } from "../services/workflow/workflow-cancellation.js";
 import { type WorkflowDefinitionStepWarning } from "../services/workflow/definition-step-validation.js";
 import {
   findWorkflowDefinitionStepWarningsWithNodeFallback,
@@ -41,6 +43,9 @@ import { WorkflowRunInputValidationError } from "../services/workflow/run-input-
 import { enableQaCapAcceptanceForCompany } from "../services/workflow/qa-cap-acceptance-rollout.js";
 import { parseWorkflowRunListQuery } from "../services/workflow/workflow-run-list-pagination.js";
 import { workflowService } from "../services/workflow/engine.js";
+import { isCheckpointModelEnabledForMission } from "../services/workflow/checkpoint-model-flag.js";
+import { rerunCheckpointStep } from "../services/workflow/checkpoint-coarse-recovery.js";
+import { loadExecutionDefinition } from "../services/workflow/execution-definition.js";
 import { attachStepRunHumanWaitDecisions } from "../services/workflow/step-run-decision-overlay.js";
 import { buildWorkflowRunHarnessSummary } from "../services/workflow/harness-summary.js";
 import {
@@ -679,6 +684,56 @@ export function workflowRoutes(db: Db) {
     }
     await assertCompanyWriteAccess(access, req, run.companyId);
 
+    if (isCheckpointModelEnabledForMission(run.missionId)) {
+      const execution = await loadExecutionDefinition(db, run.id, { requireHistorical: false });
+      const checkpointRerun = await rerunCheckpointStep(db, {
+        companyId: run.companyId,
+        runId: run.id,
+        stepRunId,
+        stepId: stepRun.stepId,
+        steps: execution.steps,
+      });
+      if (!checkpointRerun) throw notFound("Workflow step run not found");
+      if (checkpointRerun.idempotent) {
+        res.json({
+          ok: true,
+          idempotent: true,
+          status: checkpointRerun.status,
+          runId: run.id,
+          stepId: stepRun.stepId,
+          stepRunId,
+          retryCount: checkpointRerun.retryCount,
+        });
+        return;
+      }
+      const result = await syncWorkflowRunState(db, run.id, "workflow_retry");
+      const actor = actorForActivity(req);
+      await logActivity(db, {
+        companyId: run.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        action: "workflow_step_run.rerun",
+        entityType: "workflow_step_run",
+        entityId: stepRunId,
+        details: { workflowRunId: run.id, workflowId: run.workflowId, stepId: stepRun.stepId, checkpointModel: true },
+      });
+      res.json({
+        ok: true,
+        idempotent: false,
+        status: "pending",
+        issueId: stepRun.issueId ?? null,
+        resumedRun: checkpointRerun.runResumed,
+        runId: run.id,
+        stepId: stepRun.stepId,
+        stepRunId: checkpointRerun.stepRunId,
+        retryCount: checkpointRerun.retryCount,
+        result: serializeValue(result),
+      });
+      return;
+    }
+
     let retryResult: Awaited<ReturnType<typeof retryIssueLessToolWorkflowStep>>;
     try {
       retryResult = await retryIssueLessToolWorkflowStep(db, {
@@ -872,6 +927,13 @@ export function workflowRoutes(db: Db) {
     }
     await assertCompanyWriteAccess(access, req, run.companyId);
     const cancelled = await workflowService.cancelRun(db, { runId, companyId: run.companyId });
+    const cancelMission = req.body.cancelMission === true;
+    let missionStatus: string | undefined;
+    if (cancelMission && run.missionId) {
+      await cancelMissionWorkflowRuns(db, { companyId: run.companyId, missionId: run.missionId });
+      const mission = await missionService(db).update(run.missionId, { status: "cancelled" });
+      missionStatus = mission.status;
+    }
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId: run.companyId,
@@ -882,9 +944,16 @@ export function workflowRoutes(db: Db) {
       action: "workflow_run.cancelled",
       entityType: "workflow_run",
       entityId: runId,
-      details: { workflowId: run.workflowId, reason: req.body.reason ?? null },
+      details: { workflowId: run.workflowId, reason: req.body.reason ?? null, cancelMission },
     });
-    res.json({ id: runId, runId, status: cancelled ? "cancelled" : run.status, cancelled });
+    res.json({
+      id: runId,
+      runId,
+      status: cancelled ? "cancelled" : run.status,
+      cancelled,
+      ...(run.missionId ? { missionId: run.missionId } : {}),
+      ...(missionStatus ? { missionStatus } : {}),
+    });
   });
 
   router.post("/issues/:issueId/workflow/manual-complete", hermesOpsMutationGuard("workflow.manual-complete"), validate(manualCompleteWorkflowIssueSchema), async (req, res) => {

@@ -18,6 +18,8 @@ export interface ParsedCommandCodeOutput {
   };
   /** Command Code results carry no cost field; always null, never fabricated. */
   costUsd: null;
+  /** Counts/positions only: no stdout content, secrets, or agent prose. */
+  diagnostics?: CommandCodeOutputDiagnostics;
   toolCalls: Array<{
     toolCallId: string;
     toolName: string;
@@ -74,6 +76,77 @@ function readErrorText(error: unknown): string {
   const rec = asRecord(error);
   if (rec) return asString(rec.message, "");
   return error == null ? "" : String(error);
+}
+
+export interface CommandCodeOutputDiagnostics {
+  nonEmptyLines: number;
+  ignoredNoiseLines: number;
+  noiseFramedJsonLines: number;
+  malformedFrameLines: number;
+  eventFrames: number;
+  resultFrames: number;
+  validResultFrames: number;
+  invalidResultFrames: number;
+  lastValidResultLine: number | null;
+  linesAfterLastValidResult: number | null;
+}
+
+function emptyDiagnostics(): CommandCodeOutputDiagnostics {
+  return {
+    nonEmptyLines: 0, ignoredNoiseLines: 0, noiseFramedJsonLines: 0, malformedFrameLines: 0,
+    eventFrames: 0, resultFrames: 0, validResultFrames: 0, invalidResultFrames: 0,
+    lastValidResultLine: null, linesAfterLastValidResult: null,
+  };
+}
+
+type JsonFrameExtraction = Readonly<{
+  frames: Record<string, unknown>[];
+  noiseFramed: boolean;
+  malformedCandidate: boolean;
+}>;
+
+function balancedJsonObjectEnd(text: string, start: number): number | null {
+  let depth = 0, inString = false, escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+      if (depth < 0) return null;
+    }
+  }
+  return null;
+}
+
+function extractJsonFrames(line: string): JsonFrameExtraction {
+  const direct = asRecord(parseJson(line));
+  if (direct) return { frames: [direct], noiseFramed: false, malformedCandidate: false };
+  const starts = new Set<number>();
+  for (const prefix of ['{"type":"result"', '{"type":"event"']) {
+    for (let at = line.indexOf(prefix); at >= 0; at = line.indexOf(prefix, at + 1)) starts.add(at);
+  }
+  const frames: Record<string, unknown>[] = [];
+  let malformed = false;
+  for (const start of [...starts].sort((a, b) => a - b)) {
+    const end = balancedJsonObjectEnd(line, start);
+    if (end === null) { malformed = true; continue; }
+    const frame = asRecord(parseJson(line.slice(start, end)));
+    if (frame) frames.push(frame);
+    else malformed = true;
+  }
+  return { frames, noiseFramed: frames.length > 0, malformedCandidate: malformed };
+}
+
+function eventPayload(frame: Record<string, unknown>): Record<string, unknown> | null {
+  return asString(frame.type, "") === "event" ? asRecord(frame.event) : null;
 }
 
 /**
@@ -146,16 +219,9 @@ export function extractRunTailRecovery(stdout: string): RunEndRecovery {
   let turnEndFound = false;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i]!.trim();
-    if (!line.startsWith('{"type":"event"')) continue;
-    let frame: unknown;
-    try {
-      frame = JSON.parse(line);
-    } catch {
-      continue; // 잘린 줄은 권위 없음 — 계속 역주행
-    }
-    const event = (frame as { event?: unknown }).event;
-    if (typeof event !== "object" || event === null) continue;
-    const ev = event as { type?: unknown };
+    const events = extractJsonFrames(line).frames.map(eventPayload).filter((event): event is Record<string, unknown> => event !== null);
+    if (events.length === 0) continue; // 잘린 줄은 권위 없음 — 계속 역주행
+    const ev = events[events.length - 1] as { type?: unknown };
     if (!turnEndFound) {
       if (ev.type === "turn_end") {
         const usage = readUsage((ev as { usage?: unknown }).usage);
@@ -194,17 +260,10 @@ export function extractRunEndRecovery(stdout: string): RunEndRecovery {
   const lines = stdout.split(/\r?\n/).filter((line) => line.trim().length > 0);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i]!.trim();
-    if (!line.startsWith('{"type":"event"')) continue;
     // 후미부터 역주행: 첫 번째로 만나는 온전한 run_end 프레임만 후보로 검증한다.
-    let frame: unknown;
-    try {
-      frame = JSON.parse(line);
-    } catch {
-      continue; // 잘린 줄 — 권위 없음
-    }
-    const event = (frame as { event?: unknown }).event;
-    if (typeof event !== "object" || event === null) continue;
-    const ev = event as { type?: unknown; result?: unknown };
+    const events = extractJsonFrames(line).frames.map(eventPayload).filter((event): event is Record<string, unknown> => event !== null);
+    if (events.length === 0) continue; // 잘린 줄 — 권위 없음
+    const ev = events[events.length - 1] as { type?: unknown; result?: unknown };
     if (ev.type !== "run_end") continue;
     const result = ev.result;
     if (typeof result !== "object" || result === null) continue;
@@ -250,46 +309,64 @@ export function parseCommandCodeJsonl(stdout: string): ParsedCommandCodeOutput {
   let provisionalUsage: ParsedCommandCodeOutput["usage"] | null = null;
   let resultUsageSeen = false;
 
+  const diagnostics = emptyDiagnostics();
+  result.diagnostics = diagnostics;
+  let nonEmptyLine = 0;
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
+    nonEmptyLine += 1;
+    diagnostics.nonEmptyLines = nonEmptyLine;
 
-    const frame = parseJson(line);
-    if (!frame) continue; // non-JSON line: never execution authority
-    const frameType = asString(frame.type, "");
-
-    if (frameType === "result") {
-      const subtype = asString(frame.subtype, "");
-      if (subtype === "success" || subtype === "error" || subtype === "max_turns") {
-        result.subtype = subtype;
-      }
-      const sid = asString(frame.sessionId, "");
-      if (sid) result.sessionId = sid;
-      const stopReason = asString(frame.stopReason, "");
-      if (stopReason) result.stopReason = stopReason;
-      const finalText = asString(frame.finalText, "");
-      if (finalText) {
-        result.finalMessage = finalText;
-        result.messages.push(finalText);
-      }
-      if (subtype === "error") {
-        const errMsg = readErrorText(frame.error);
-        if (errMsg) result.errors.push(errMsg);
-      }
-      // Authoritative totals: REPLACE any provisional event usage.
-      const usage = readUsage(frame.usage);
-      if (usage) {
-        result.usage = usage;
-        resultUsageSeen = true;
-      }
-      continue;
+    const extraction = extractJsonFrames(line);
+    if (extraction.noiseFramed) diagnostics.noiseFramedJsonLines += 1;
+    if (extraction.malformedCandidate) diagnostics.malformedFrameLines += 1;
+    if (extraction.frames.length === 0) {
+      if (!extraction.malformedCandidate) diagnostics.ignoredNoiseLines += 1;
+      continue; // non-JSON line: never execution authority
     }
 
-    if (frameType !== "event") continue; // unknown outer frame: ignore
+    for (const frame of extraction.frames) {
+      const frameType = asString(frame.type, "");
+      if (frameType === "result") diagnostics.resultFrames += 1;
+      if (frameType === "event") diagnostics.eventFrames += 1;
 
-    const event = asRecord(frame.event);
-    if (!event) continue;
-    const eventType = asString(event.type, "");
+      if (frameType === "result") {
+        const subtype = asString(frame.subtype, "");
+        if (subtype !== "success" && subtype !== "error" && subtype !== "max_turns") {
+          diagnostics.invalidResultFrames += 1;
+          continue;
+        }
+        diagnostics.validResultFrames += 1;
+        diagnostics.lastValidResultLine = nonEmptyLine;
+        result.subtype = subtype;
+        const sid = asString(frame.sessionId, "");
+        if (sid) result.sessionId = sid;
+        const stopReason = asString(frame.stopReason, "");
+        if (stopReason) result.stopReason = stopReason;
+        const finalText = asString(frame.finalText, "");
+        if (finalText) {
+          result.finalMessage = finalText;
+          result.messages.push(finalText);
+        }
+        if (subtype === "error") {
+          const errMsg = readErrorText(frame.error);
+          if (errMsg) result.errors.push(errMsg);
+        }
+        // Authoritative totals: REPLACE any provisional event usage.
+        const usage = readUsage(frame.usage);
+        if (usage) {
+          result.usage = usage;
+          resultUsageSeen = true;
+        }
+        continue;
+      }
+
+      if (frameType !== "event") continue; // unknown outer frame: ignore
+
+      const event = eventPayload(frame);
+      if (!event) continue;
+      const eventType = asString(event.type, "");
 
     if (eventType === "run_start") {
       const sid = asString(event.sessionId, "");
@@ -324,8 +401,12 @@ export function parseCommandCodeJsonl(stdout: string): ParsedCommandCodeOutput {
       const usage = readUsage(event.usage);
       if (usage) provisionalUsage = provisionalUsage ? addUsage(provisionalUsage, usage) : usage;
     }
-    // Unknown nested AgentEvent types are ignored (forward-compatible).
+      // Unknown nested AgentEvent types are ignored (forward-compatible).
+    }
   }
+  diagnostics.linesAfterLastValidResult = diagnostics.lastValidResultLine === null
+    ? null
+    : diagnostics.nonEmptyLines - diagnostics.lastValidResultLine;
 
   if (!resultUsageSeen && provisionalUsage) result.usage = provisionalUsage;
   return result;

@@ -62,13 +62,14 @@ describe('PAQO agent artifact tools', () => {
   it('keeps ordinary non-artifact legacy fields byte-identical to pre-314 plus validated additive binding', () => {
     const units = [{ id: 'build', title: 'Build', toolNames: ['search'], toolArgs: { query: 'paper' } },
       { id: 'qa', title: 'Review', type: 'qa', qaType: 'action' }];
-    // revisionDescriptionBinding is the single additive key of this revision: project exactly that key
-    // away (shallow copy + delete, key order preserved) so the remaining legacy structure still hashes
+    // revisionDescriptionBinding and autoSplitEvaluation are additive keys of this revision: project exactly
+    // those keys away (shallow copy + delete, key order preserved) so the remaining legacy structure still hashes
     // to the original pre-314 guard. No other field is hidden, deleted or weakened.
-    type StepMaybeBinding = ReturnType<typeof build>[number] & { revisionDescriptionBinding?: unknown };
+    type StepMaybeBinding = ReturnType<typeof build>[number] & { revisionDescriptionBinding?: unknown; autoSplitEvaluation?: unknown };
     const legacySteps = (steps: ReturnType<typeof build>) => steps.map((step): StepMaybeBinding => {
       const legacy: StepMaybeBinding = { ...step };
       delete legacy.revisionDescriptionBinding;
+      delete legacy.autoSplitEvaluation;
       return legacy;
     });
     const ordinary = build(units, []);
