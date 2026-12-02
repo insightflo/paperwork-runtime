@@ -16,6 +16,7 @@ import {
 import { logger } from "../../middleware/logger.js";
 import { settleRunningStepRunsForTerminalRun } from "./workflow-sync-source.js";
 import { maybeAutoRestartMechanicalFailure } from "./mechanical-failure-auto-restart.js";
+import { deferCheckpointReconcilerIfRetained } from "./checkpoint-coarse-recovery.js";
 
 type Finalized = Extract<TerminalFinalizeResult, { kind: "finalized" }>;
 type Cancelled = Exclude<TerminalFinalizeResult, Finalized> | "stale_observation";
@@ -81,6 +82,14 @@ export async function settleStuckFailureCascade(
   },
 ): Promise<ReconciliationResult> {
   if (pendingSteps.length > 0) {
+    const checkpointDeferral = await deferCheckpointReconcilerIfRetained(db, {
+      run,
+      stepRows: boundaryStepRuns.length > 0 ? boundaryStepRuns : pendingSteps,
+      pendingStepRows: pendingSteps,
+      kind: "stuck",
+      now: new Date(),
+    });
+    if (checkpointDeferral) return checkpointDeferral;
     const normalizeMetadata = (m: unknown): Record<string, unknown> =>
       m && typeof m === "object" && !Array.isArray(m)
         ? (m as Record<string, unknown>)
@@ -191,6 +200,14 @@ export async function settleDeadlockFailureCascade(
     mayFinalize: boolean;
   },
 ): Promise<ReconciliationResult | null> {
+  const checkpointDeferral = await deferCheckpointReconcilerIfRetained(db, {
+    run,
+    stepRows: runSteps,
+    pendingStepRows: stepsToSkip,
+    kind: "deadlock",
+    now,
+  });
+  if (checkpointDeferral) return checkpointDeferral;
   try {
     const boundary = await db.transaction(async (tx) => {
       const observation = await lockCascadeObservation(tx, {

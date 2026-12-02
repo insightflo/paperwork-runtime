@@ -55,6 +55,8 @@ import type { WorkflowRunListFilters } from "./workflow-run-list-pagination.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { normalizeWorkflowSteps } from "./normalize-definition-steps.js";
 import { findActiveScheduledWorkflowMissionRun, prepareWorkflowTrigger } from "./trigger-preparation.js";
+import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
+import { continueCheckpointRun } from "./checkpoint-coarse-recovery.js";
 
 import { assertWorkflowChildDefinitionCycles } from "./workflow-child-execution.js";
 import { discoverWorkflowChildStart } from "./workflow-child-discovery.js";
@@ -426,8 +428,13 @@ async resumeRun(
     //   missing/corrupt snapshot 은 run 상태/startedAt/reset 이 전혀 없이 422 로 거절된다.
     const execution = await loadExecutionDefinition(db, existingRun.id, { requireHistorical: false });
     await assertWorkflowToolReadiness(db, input.companyId, execution.steps);
-    const resumedId = await db.transaction(async (tx) => {
+    const checkpointEnabled = isCheckpointModelEnabledForMission(existingRun.missionId);
+    const resumed = await db.transaction(async (tx) => {
     const db = tx as unknown as Db;
+    if (checkpointEnabled) {
+      const outcome = await continueCheckpointRun(db, { runId: input.runId, companyId: input.companyId, steps: execution.steps });
+      return { id: outcome.runId, shouldSync: outcome.shouldSync };
+    }
     await lockUnreplacedRun(db, input.runId, input.companyId);
     const run = await resumeWorkflowRun(db, input.runId, input.companyId);
     if (!run) {
@@ -450,8 +457,14 @@ async resumeRun(
       workflowRunId: run.id,
       steps: execution.steps,
     });
-    return run.id;
+    return { id: run.id, shouldSync: true };
     });
+    if (!resumed.shouldSync) {
+      const snapshot = await getWorkflowExecutionResultSnapshot(db, resumed.id);
+      if (!snapshot) throw new Error(`Workflow run not found: ${input.runId}`);
+      return snapshot;
+    }
+    const resumedId = resumed.id;
     // [C5 hold] 공개 resume 의 sync 가 qa-remediation 정착 보류(예: publication io 오류)를
     //   QaRemediationWorkflowHoldError 로 알리는 것은 실패가 아니라 "이번 시도 양보"다. 보류는 이미
     //   내구 preparation 으로 남아 후속 정산 주체가 소유하고, sync 는 그 지점에서 중단되므로 이후
