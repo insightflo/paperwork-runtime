@@ -89,12 +89,83 @@ const MECHANICAL_QA_REQUEUE_CLEAR_KEYS = [
   "artifactExecution", "toolArtifactRequest", "toolArtifactReceipt",
 ] as const;
 
-/** 기계 QA 재작업 피드백 렌더 — structural-gate boundedFeedback 관례(총 2000자, 항목 200자). */
+const MAX_FAILING_CHECKS = 12;
+const MAX_FAILING_CHECK_CHARS = 1500;
+
+function feedbackRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function sanitizeFeedbackText(value: unknown): string {
+  let text = "";
+  if (typeof value === "string") text = value;
+  else if (["number", "boolean", "bigint"].includes(typeof value)) text = String(value);
+  else if (value && typeof value === "object") {
+    try { text = JSON.stringify(value) ?? ""; } catch { text = ""; }
+  }
+  return text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function clipFeedbackText(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 3).trimEnd()}...`;
+}
+
+function formatFailingCheck(check: unknown): string | null {
+  const record = feedbackRecord(check);
+  const id = sanitizeFeedbackText(record?.id);
+  if (!id) return null;
+  for (const key of ["detail", "message", "reason"] as const) {
+    const detail = sanitizeFeedbackText(record?.[key]);
+    if (detail) return `${id}: ${detail}`;
+  }
+  return id;
+}
+
+/** 이슈 없는 기계 QA의 구조화 toolResult.data.checks[] 만 읽는다(댓글/stdout 파싱 금지). */
+function readMechanicalQaToolFailingChecks(metadata: unknown): string | null {
+  const data = feedbackRecord(feedbackRecord(feedbackRecord(metadata)?.toolResult)?.data);
+  const checks = data?.checks;
+  if (!Array.isArray(checks)) return null;
+  const formatted = checks
+    .filter((check) => feedbackRecord(check)?.ok === false)
+    .map(formatFailingCheck)
+    .filter((check): check is string => check !== null);
+  if (formatted.length === 0) return null;
+
+  const selected = formatted.slice(0, MAX_FAILING_CHECKS);
+  const rendered: string[] = [];
+  let used = 0;
+  let omittedCount = formatted.length - selected.length;
+  let truncated = omittedCount > 0;
+  for (const [index, item] of selected.entries()) {
+    const separator = rendered.length > 0 ? 2 : 0;
+    if (used + separator + item.length > MAX_FAILING_CHECK_CHARS) {
+      const partial = item.slice(0, Math.max(0, MAX_FAILING_CHECK_CHARS - used - separator)).trimEnd();
+      if (partial) rendered.push(partial);
+      else omittedCount += 1;
+      omittedCount += selected.length - index - 1;
+      truncated = true;
+      break;
+    }
+    rendered.push(item);
+    used += separator + item.length;
+  }
+  const body = rendered.join("; ");
+  if (!truncated) return body;
+  const suffix = omittedCount > 0 ? ` ... (+${omittedCount} more)` : " ...";
+  const bodyBudget = Math.max(0, MAX_FAILING_CHECK_CHARS - suffix.length);
+  return `${body.length > bodyBudget ? body.slice(0, bodyBudget).trimEnd() : body}${suffix}`;
+}
+
+/** 기계 QA 재작업 피드백 렌더 — 총 2000자, 실패 체크 상세는 1500자까지 보존. */
 function renderMechanicalQaFeedback(stepId: string, failingChecks: string): string {
+  const checks = clipFeedbackText(sanitizeFeedbackText(failingChecks) || "tool checks failed", MAX_FAILING_CHECK_CHARS);
   return [
     `### Mechanical QA gate feedback: ${stepId}`,
     `Verdict: REQUEST_CHANGES (mechanical content rules)`,
-    `Failing checks: ${failingChecks.slice(0, 200)}`,
+    `Failing checks: ${checks}`,
     `Fix the flagged content-rule violations in the registered work product and re-register it.`,
   ].join("\n").slice(0, 2000);
 }
@@ -161,7 +232,7 @@ async function loadQaReworkFeedback(input: {
   const summary = mechanicalQaRejectionSummary(qaStepRun);
   if (summary === null) return null;
   const failingChecks = summary === "qa_artifact_verdict_failed"
-    ? "tool checks failed"
+    ? readMechanicalQaToolFailingChecks(qaStepRun.metadata) ?? "tool checks failed"
     : summary.slice("qa_artifact_runtime_checks_failed:".length);
   return renderMechanicalQaFeedback(qaStepRun.stepId, failingChecks || "tool checks failed");
 }
