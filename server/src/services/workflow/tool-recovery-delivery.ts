@@ -1,12 +1,41 @@
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { issueAutomaticProducerRebind, ProducerRebindIssuanceFailed } from "./automatic-producer-rebind.js";
-import { DeferredProducerRebindDispatch } from "./tool-dispatch-failure.js";
+import { issueAutomaticProducerRebind, ProducerRebindIssuanceFailed, ProducerRebindRequired } from "./automatic-producer-rebind.js";
+import { DeferredProducerRebindDispatch, withProducerRebindDeferral, withoutProducerRebindDeferral } from "./tool-dispatch-failure.js";
 import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import type { WorkflowExecutionResult } from "./types.js";
 import { assertRunNotReplaced } from "./run-replacement-guard.js";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";
 import { recordAcceptedToolRecoveryOutcome } from "./tool-recovery-outcome.js";
+
+/** Canonical non-transactional sync envelope: one outside-transaction issuance, then one fail-closed retry. */
+export async function withDeferredProducerRebindRecovery<T>(input: {
+  db: Db;
+  syncOnce: () => Promise<T>;
+  staleSnapshot: () => Promise<T | null>;
+}): Promise<T> {
+  if (is(input.db, PgTransaction)) return input.syncOnce();
+  return withProducerRebindDeferral(async () => {
+    try { return await input.syncOnce(); }
+    catch (error) {
+      if (!(error instanceof DeferredProducerRebindDispatch)) throw error;
+      const [step] = await input.db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, error.stepRunId));
+      if (!step || !error.matchesStep(step)) {
+        const snapshot = await input.staleSnapshot();
+        if (!snapshot) throw error;
+        return snapshot;
+      }
+      let issuanceFailure: ProducerRebindIssuanceFailed | undefined;
+      try { await issueAutomaticProducerRebind(input.db, error); }
+      catch (issuanceError) {
+        if (!(issuanceError instanceof ProducerRebindIssuanceFailed)) throw issuanceError;
+        issuanceFailure = issuanceError;
+      }
+      if (issuanceFailure) await error.persist(input.db, issuanceFailure);
+      return withoutProducerRebindDeferral(input.syncOnce);
+    }
+  });
+}
 
 /** Delivery of one accepted reset, never a new authorization or reset. */
 export async function deliverAcceptedToolRecovery(db: Db, stepRunId: string,
@@ -29,7 +58,7 @@ export async function deliverAcceptedToolRecovery(db: Db, stepRunId: string,
       catch (error) {
         if (!(error instanceof DeferredProducerRebindDispatch) || error.stepRunId !== stepRunId) throw error;
         // No second issuance: a new/still-stale input fails visibly under the existing dispatch contract.
-        await error.persist(tx, error);
+        await error.persist(tx, new ProducerRebindRequired(error.scope));
         return sync(tx, runId);
       }
     }, request);

@@ -416,14 +416,14 @@ describe("parseSessionCompactionPolicy", () => {
       maxSessionRuns: 200,
       maxRawInputTokens: 2_000_000,
       maxSessionAgeHours: 72,
-      maxSessionMessages: 40,
+      maxSessionMessages: 60,
     });
     expect(parseSessionCompactionPolicy(buildAgent("opencode_local"))).toEqual({
       enabled: true,
       maxSessionRuns: 200,
       maxRawInputTokens: 2_000_000,
       maxSessionAgeHours: 72,
-      maxSessionMessages: 40,
+      maxSessionMessages: 60,
     });
   });
 

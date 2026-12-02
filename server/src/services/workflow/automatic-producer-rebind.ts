@@ -8,7 +8,7 @@ type RebindScope = { companyId: string; workflowRunId: string; producerStepId: s
   & AutomaticRebindSelection;
 export type ProducerRebindDiagnostic = {
   schemaVersion: "workflow.producer-rebind-diagnostic.v1";
-  outcome: "skipped-in-transaction" | "issuance-failed";
+  outcome: "skipped-in-transaction" | "deferred-for-issuance" | "issuance-failed";
   scope: Pick<RebindScope, "companyId" | "workflowRunId" | "producerStepId" | "productId">;
   conflictReason?: string;
 };
@@ -22,9 +22,9 @@ function diagnostic(scope: RebindScope, outcome: ProducerRebindDiagnostic["outco
 /** Machine-owned request, not an error-message parser or an execution grant. Issuer rechecks all proof. */
 export class ProducerRebindRequired extends Error {
   readonly diagnostic: ProducerRebindDiagnostic;
-  constructor(readonly scope: RebindScope) {
+  constructor(readonly scope: RebindScope, outcome: ProducerRebindDiagnostic["outcome"] = "skipped-in-transaction") {
     super("workproduct_selector_stale_producer");
-    this.diagnostic = diagnostic(scope, "skipped-in-transaction");
+    this.diagnostic = diagnostic(scope, outcome);
   }
 }
 

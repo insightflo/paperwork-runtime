@@ -4,8 +4,9 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { and, eq, is, or } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { agentWakeupRequests, missions, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { logger } from "../middleware/logger.js";
+import { pauseWorkflowIdentityDiverged } from "./heartbeat-pause-admission.js";
 import { PAUSE_CONTROL_COLUMNS, pauseControlSchema, readPauseControl } from "./heartbeat-pause-contract.js";
 import { deliverPauseResume, readPauseDeliveryOriginal } from "./heartbeat-pause-delivery.js";
 import { recheckPauseQuiescence } from "./heartbeat-pause-quiescence.js";
@@ -30,6 +31,30 @@ function isTerminalMissionRefusal(err: unknown) {
   const refusal = err as { code?: unknown; status?: unknown };
   return err instanceof Error && refusal.code === "mission_not_accepting_work"
     && TERMINAL_MISSION_STATUSES.has(String(refusal.status));
+}
+
+function isConflictRefusal(err: unknown) {
+  return err instanceof Error && (err as { status?: unknown }).status === 409;
+}
+
+/** SELECT only: cheap filter so the settle transaction runs only for receipts whose frozen workflow
+ * generation or authority can no longer match the live step/run rows. */
+async function receiptGenerationIsStale(db: Pick<Db, "select">, receiptId: string) {
+  const [row] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, receiptId));
+  if (!row) return false;
+  const control = readPauseControl(row);
+  if (control.kind !== "receipt") return false;
+  const f = control.identity.workflow;
+  if (!f) return false;
+  const [workflow] = await db.select({ dispatchAuthorityVersion: workflowRuns.dispatchAuthorityVersion,
+    status: workflowRuns.status }).from(workflowRuns).where(and(
+    eq(workflowRuns.id, f.runId), eq(workflowRuns.companyId, control.identity.companyId)));
+  const [step] = workflow ? await db.select({ status: workflowStepRuns.status,
+    executionGeneration: workflowStepRuns.executionGeneration,
+    retryCount: workflowStepRuns.retryCount, iterationIndex: workflowStepRuns.iterationIndex })
+    .from(workflowStepRuns).where(and(eq(workflowStepRuns.id, f.stepRunId),
+    eq(workflowStepRuns.workflowRunId, f.runId))) : [];
+  return pauseWorkflowIdentityDiverged(f, step, workflow);
 }
 
 /** Re-prove the receipt is still an undelivered candidate and lock its own mission as durably
@@ -62,22 +87,67 @@ async function settleTerminalMissionReceipt(db: Db, receiptId: string): Promise<
   }
 }
 
-/** One sweep attempt per receipt: quiescence, then delivery; a terminal mission retires the intent. */
+/** Re-prove the receipt is still an undelivered candidate and lock its live workflow identity rows as
+ * durably diverged before retiring it; a still-matching active receipt always keeps waiting. */
+async function settleStaleGenerationReceipt(db: Db, receiptId: string): Promise<boolean> {
+  if (is(db, PgTransaction)) return false;
+  try {
+    return await db.transaction(async tx => {
+      const t = tx as unknown as Db;
+      const original = await readPauseDeliveryOriginal(t, receiptId);
+      const receipt = original.receipt;
+      if (receipt.invalidated || receipt.delivery || receipt.resumeScopeId !== receipt.ownerScopeId) return false;
+      const f = receipt.identity.workflow;
+      if (!f) return false;
+      const [workflow] = await t.select({ dispatchAuthorityVersion: workflowRuns.dispatchAuthorityVersion,
+        status: workflowRuns.status }).from(workflowRuns).where(and(
+        eq(workflowRuns.id, f.runId), eq(workflowRuns.companyId, receipt.identity.companyId))).for("no key update");
+      const [step] = workflow ? await t.select({ status: workflowStepRuns.status,
+        executionGeneration: workflowStepRuns.executionGeneration,
+        retryCount: workflowStepRuns.retryCount, iterationIndex: workflowStepRuns.iterationIndex })
+        .from(workflowStepRuns).where(and(eq(workflowStepRuns.id, f.stepRunId),
+        eq(workflowStepRuns.workflowRunId, f.runId))).for("no key update") : [];
+      if (!pauseWorkflowIdentityDiverged(f, step, workflow)) return false;
+      const [locked] = await t.select().from(agentWakeupRequests)
+        .where(eq(agentWakeupRequests.id, receiptId)).for("update");
+      if (!locked || !same(readPauseControl(locked), receipt)) return false;
+      const now = new Date();
+      const payload = pauseControlSchema.parse({ ...receipt,
+        invalidated: { cause: "stale_generation", at: now.toISOString() } });
+      const [saved] = await t.update(agentWakeupRequests).set({ payload, updatedAt: now })
+        .where(and(eq(agentWakeupRequests.id, receiptId), marker(receipt.agentId))).returning();
+      return Boolean(saved && same(readPauseControl(saved), payload));
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** One sweep attempt per receipt: quiescence, then delivery; terminal missions and stale generations retire. */
 export async function attemptPauseResumeDelivery(db: Db, agentId: string, receiptId: string) {
-  const retired = async () => {
+  const retireTerminal = async () => {
     if (await settleTerminalMissionReceipt(db, receiptId)) {
       logger.info({ agentId, pauseReceiptId: receiptId }, "pause resume receipt retired: mission terminal");
       return true;
     }
     return false;
   };
+  const retireStale = async () => {
+    if (await settleStaleGenerationReceipt(db, receiptId)) {
+      logger.info({ agentId, pauseReceiptId: receiptId }, "pause resume receipt retired: stale generation");
+      return true;
+    }
+    return false;
+  };
   try {
-    if (await receiptMissionIsTerminal(db, receiptId) && await retired()) return null;
+    if (await receiptMissionIsTerminal(db, receiptId) && await retireTerminal()) return null;
+    if (await receiptGenerationIsStale(db, receiptId) && await retireStale()) return null;
     if (!await recheckPauseQuiescence(db, receiptId)) return null;
     return await deliverPauseResume(db, receiptId);
   } catch (err) {
     // The writer rolled back. Preserve intent and allow independent ordinary work to proceed.
-    if (isTerminalMissionRefusal(err) && await retired()) return null;
+    if (isTerminalMissionRefusal(err) && await retireTerminal()) return null;
+    if (isConflictRefusal(err) && await retireStale()) return null;
     logger.warn({ err, agentId, pauseReceiptId: receiptId }, "pause resume delivery deferred");
     return null;
   }

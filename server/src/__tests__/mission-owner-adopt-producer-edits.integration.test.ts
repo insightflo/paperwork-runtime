@@ -25,7 +25,7 @@ const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
 
 const ORIGINAL = '{"report":"original"}';
-const FIXED = '{"report":"fixed"}';
+const FIXED = '{"report":"fixed"   }';
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 async function stepRow(id: string) {
@@ -186,7 +186,19 @@ describeEP("mission owner adopt_producer_edits", () => {
     const failed = await stepRow(s.consumer.id);
     expect(failed.metadata.toolInvocation).toMatchObject({
       dispatchError: "workproduct_selector_rebind_bytes_mismatch",
+      workProductSelectorDiagnostic: {
+        schemaVersion: "workflow.workproduct-selector-diagnostic.v1",
+        kind: "bytes_mismatch",
+        sha256Mismatch: true,
+        byteSizeMismatch: false,
+        observedSha256: sha256(FIXED),
+        sealedSha256: sha256(ORIGINAL),
+        observedByteSize: Buffer.byteLength(FIXED),
+        sealedByteSize: Buffer.byteLength(ORIGINAL),
+      },
     });
+    expect(JSON.stringify((failed.metadata.toolInvocation as Record<string, unknown>).workProductSelectorDiagnostic))
+      .not.toMatch(/original|fixed/);
     const result = await s.call();
     expect(result.status, JSON.stringify(result.body)).toBe(200);
     expect((await s.readProduct()).metadata!.workflowProducerRebind).toMatchObject({

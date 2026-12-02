@@ -7,7 +7,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, issueWorkProducts, workflowStepRuns } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { genericProducerFixture } from "./helpers/generic-producer-rebind-fixture.js";
-import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";
+import { readWorkProductSelectorDiagnostic, selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";
+
+async function selectorRejection(promise: Promise<unknown>): Promise<Error> {
+  return promise.then(
+    () => { throw new Error("expected selector rejection"); },
+    error => error as Error,
+  );
+}
 
 describe("workproduct selector document/artifact fallback (Stage 35)", () => {
   let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
@@ -53,7 +60,33 @@ describe("workproduct selector document/artifact fallback (Stage 35)", () => {
     const row = await f.read();
     await db.insert(issueWorkProducts).values({ ...row, id: randomUUID(), isPrimary: false });
 
-    await expect(selectSameRunWorkProduct(db, f.scope)).rejects.toThrow("workproduct_selector_not_exactly_one");
+    const error = await selectorRejection(selectSameRunWorkProduct(db, f.scope));
+    expect(error.message).toBe("workproduct_selector_not_exactly_one");
+    expect(readWorkProductSelectorDiagnostic(error)).toEqual({
+      schemaVersion: "workflow.workproduct-selector-diagnostic.v1",
+      kind: "cardinality",
+      reason: "multiple_active",
+      candidateCount: 2,
+      candidateTitles: ["data.json", "data.json"],
+      typesProbed: ["document", "artifact"],
+    });
+  });
+
+  it("distinguishes zero active candidates after probing the fallback type", async () => {
+    const f = await genericProducerFixture(db, dir);
+    await db.update(workflowStepRuns).set({ executionGeneration: 1 }).where(eq(workflowStepRuns.id, f.stepRunId));
+    await f.patchProduct({ status: "archived" });
+
+    const error = await selectorRejection(selectSameRunWorkProduct(db, f.scope));
+    expect(error.message).toBe("workproduct_selector_not_exactly_one");
+    expect(readWorkProductSelectorDiagnostic(error)).toEqual({
+      schemaVersion: "workflow.workproduct-selector-diagnostic.v1",
+      kind: "cardinality",
+      reason: "zero_active",
+      candidateCount: 0,
+      candidateTitles: [],
+      typesProbed: ["document", "artifact"],
+    });
   });
 
   it("prefers exact document match when both document and artifact exist", async () => {

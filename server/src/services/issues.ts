@@ -1275,6 +1275,9 @@ export function issueService(db: Db) {
       data: Partial<typeof issues.$inferInsert> & {
         labelIds?: string[];
         workflowSyncSource?: WorkflowSyncSource;
+        // Admission-only: the caller carries a companion write (e.g. a comment saved after this
+        // PATCH), so this is not a pure terminal close and gets no terminal-mission waiver.
+        disallowTerminalClose?: boolean;
       },
     ) => {
       const existing = await db
@@ -1287,6 +1290,7 @@ export function issueService(db: Db) {
       const {
         labelIds: nextLabelIds,
         workflowSyncSource = "issues_service",
+        disallowTerminalClose = false,
         ...issueData
       } = data;
       const isolatedWorkspacesEnabled = (await instanceSettings.getExperimental()).enableIsolatedWorkspaces;
@@ -1391,6 +1395,17 @@ export function issueService(db: Db) {
         patch.executionLockedAt = null;
       }
 
+      const existingValues = existing as unknown as Record<string, unknown>;
+      const allowTerminalClose =
+        !disallowTerminalClose &&
+        (issueData.status === "done" || issueData.status === "cancelled") &&
+        existing.status !== "done" &&
+        existing.status !== "cancelled" &&
+        nextLabelIds === undefined &&
+        Object.entries(issueData as Record<string, unknown>).every(([key, value]) =>
+          key === "status" || value === undefined || value === existingValues[key]
+        );
+
       return await commitIssueUpdate({
         db,
         id,
@@ -1400,6 +1415,7 @@ export function issueService(db: Db) {
         nextLabelIds,
         workflowSyncSource,
         withIssueLabels,
+        allowTerminalClose,
       });
     },
 

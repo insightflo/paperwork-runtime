@@ -3,6 +3,7 @@ import { issueWorkProducts, workflowStepOutputBindings, workflowStepRuns, type D
 import { workProductProducerSchema, workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { workProductProducerMismatches } from "../workflow/workproduct-producer-comparison.js";
+import { workProductSelectorCardinalityDiagnostic } from "../workflow/workproduct-same-run.js";
 
 /** Read only: never invokes argument rendering (which pins), producerAttempt, or registration. */
 export async function loadToolRecoveryProducerFacts(db: Db, run: typeof workflowRuns.$inferSelect,
@@ -24,12 +25,18 @@ export async function loadToolRecoveryProducerFacts(db: Db, run: typeof workflow
       eq(issueWorkProducts.title, selector.title),
       ...(pin ? [eq(issueWorkProducts.id, pin.workProductId)] : [ne(issueWorkProducts.status, "archived")]),
     ];
+    const typesProbed: string[] = [selector.type];
     let products = await db.select().from(issueWorkProducts).where(and(...baseConds, eq(issueWorkProducts.type, selector.type))).limit(2);
     const fallbackType = products.length === 0 ? ({ document: "artifact", artifact: "document" } as Record<string, string>)[selector.type] : undefined;
     if (fallbackType) {
+      typesProbed.push(fallbackType);
       products = await db.select().from(issueWorkProducts).where(and(...baseConds, eq(issueWorkProducts.type, fallbackType))).limit(2);
     }
-    if (products.length !== 1) { facts.push({ stepId, status: "workproduct_selector_not_exactly_one" }); continue; }
+    if (products.length !== 1) {
+      facts.push({ stepId, status: "workproduct_selector_not_exactly_one",
+        diagnostic: workProductSelectorCardinalityDiagnostic(products, typesProbed) });
+      continue;
+    }
     const product = products[0];
     const parsed = workProductProducerSchema.safeParse(product.metadata?.workflowProducer);
     if (!parsed.success) { facts.push({ stepId, workProductId: product.id, status: "workproduct_selector_provenance_missing" }); continue; }

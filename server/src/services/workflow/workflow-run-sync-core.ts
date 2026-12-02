@@ -57,6 +57,7 @@ import { applyConditionalSkipPropagation } from "./workflow-conditional-skip.js"
 import { findRunnableStepsWithNodeFallback } from "./workflow-core-client.js";
 import { cancelOutstandingWorkflowIssues } from "./workflow-cancellation.js";
 import { startIssueLessToolStepRun } from "./workflow-tool-start.js";
+import { withDeferredProducerRebindRecovery } from "./tool-recovery-delivery.js";
 import type { WorkflowExecutionContext } from "./dag-engine.js";
 
 const WORKFLOW_STEP_TERMINAL_STATUSES = new Set(["completed", "failed", "skipped"]);
@@ -230,8 +231,16 @@ async function loadIssueStatusesForStepRuns(
 
 export async function syncWorkflowRunStateWithOutcome(db: Db, runId: string, source: WorkflowSyncSource = "workflow_sync",
   options?: { childStartFence?: ChildStartFence; requireRunning?: boolean; requireMaterialized?: boolean }): Promise<WorkflowSyncOutcome> {
-  return withQaCorrectionFollowupReconcile(db, runId, (rootDb, admission) =>
+  const syncOnce = () => withQaCorrectionFollowupReconcile(db, runId, (rootDb, admission) =>
     withReplacementFirstDelivery(rootDb, runId, (tx) => syncWorkflowRunStateCore(tx, runId, source, options, admission, rootDb)));
+  return withDeferredProducerRebindRecovery({
+    db,
+    syncOnce,
+    staleSnapshot: async () => {
+      const snapshot = await getWorkflowExecutionResultSnapshot(db, runId);
+      return snapshot ? { kind: "busy" as const, result: snapshot } : null;
+    },
+  });
 }
 
 async function syncWorkflowRunStateCore(

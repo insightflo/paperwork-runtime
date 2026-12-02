@@ -1356,8 +1356,16 @@ export function issueRoutes(db: Db, storage: StorageService) {
       updateFields.status = "todo";
     }
     let issue: Awaited<ReturnType<typeof svc.update>>;
+    // A companion comment/reopen is a second write after this status update, so the PATCH is not a
+    // pure terminal close: withhold the terminal-mission waiver instead of committing the close first.
+    const hasCompanionWrite = Boolean(commentBody) || reopenRequested === true;
+    const terminalClose = updateFields.status === "done" || updateFields.status === "cancelled";
     try {
-      issue = await svc.update(id, { ...updateFields, workflowSyncSource: "issues_route" });
+      issue = await svc.update(id, {
+        ...updateFields,
+        workflowSyncSource: "issues_route",
+        ...(hasCompanionWrite && terminalClose ? { disallowTerminalClose: true } : {}),
+      });
     } catch (err) {
       if (err instanceof HttpError && err.status === 422) {
         logger.warn(

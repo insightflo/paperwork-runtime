@@ -29,6 +29,7 @@ type IssueUpdateCommitInput<T extends IssueRow> = {
   nextLabelIds: string[] | undefined;
   workflowSyncSource: WorkflowSyncSource;
   withIssueLabels: (dbOrTx: IssueWriteDb, rows: IssueRow[]) => Promise<T[]>;
+  allowTerminalClose?: boolean;
 };
 
 type TerminalOwnerRelease = { heartbeatRunId: string; manifest: TerminalReleaseManifest };
@@ -158,9 +159,10 @@ export async function commitIssueUpdate<T extends IssueRow>({
   nextLabelIds,
   workflowSyncSource,
   withIssueLabels,
+  allowTerminalClose = false,
 }: IssueUpdateCommitInput<T>): Promise<T | null> {
   const updatedIssue = await db.transaction(async (tx) => {
-    await lockMissionIssueWriteFence(tx, existing.companyId, [existing.missionId, issueData.missionId]);
+    await lockMissionIssueWriteFence(tx, existing.companyId, [existing.missionId, issueData.missionId], { allowTerminalClose });
     const defaultCompanyGoal = await getDefaultCompanyGoal(tx, existing.companyId);
     const [currentProjectGoalId, nextProjectGoalId] = await Promise.all([
       getProjectDefaultGoalId(tx, existing.companyId, existing.projectId),
