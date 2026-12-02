@@ -25,6 +25,12 @@ type Reader = Pick<Db, "select">;
 const reject = (): never => { throw conflict("heartbeat_pause_child_unproven_or_changed"); };
 const sorted = (ids: string[]) => [...new Set(ids)].sort();
 type Proof = PauseDeliveryOriginal & { wake: Wake };
+type LiveWorkflowStep = Pick<typeof workflowStepRuns.$inferSelect, "executionGeneration"|"retryCount"|"iterationIndex">|null|undefined;
+type LiveWorkflowRun = Pick<typeof workflowRuns.$inferSelect, "dispatchAuthorityVersion"|"status">|null|undefined;
+export function pauseWorkflowIdentityDiverged(f: NonNullable<PauseReceipt["identity"]["workflow"]>, step: LiveWorkflowStep, workflow: LiveWorkflowRun) {
+  return !step || !workflow || workflow.status === "cancelled" || workflow.dispatchAuthorityVersion !== f.observedAuthorityVersion
+    || step.executionGeneration !== f.executionGeneration || step.retryCount !== f.retryCount || step.iterationIndex !== f.iterationIndex;
+}
 
 /** SELECT only. Historical delivery proves ancestry; only the current guard grants execution permission. */
 export async function readPauseChildProof(db: Reader, h: Run, historical = false): Promise<Proof | null> {
@@ -153,8 +159,7 @@ export function pauseDeliveryRun(observation: PauseDeliveryObservation) {
 }
 export function pauseDeliveryAncestors(plan: PauseChildAdmission) { return plan.entries.map(e => e.run.id); }
 /** This separate reader alone permits an unstarted terminal original, proved by its exact saved receipt. */
-export async function provePauseDeliveryAttempt(db: Reader, observation: PauseDeliveryObservation,
-  run: Run, step: typeof workflowStepRuns.$inferSelect) {
+export async function provePauseDeliveryAttempt(db: Reader, observation: PauseDeliveryObservation, run: Run, step: typeof workflowStepRuns.$inferSelect) {
   const old = captured(observation), fresh = await deliveryDiscovery(db, observation.receiptId);
   comparePauseDelivery(old.first, fresh.first);
   if (!same(fresh.entries.map(identity), old.entries.map(identity)) || !same(identity({ ...old.entries[0]!, run }), identity(old.entries[0]!))) return reject();
@@ -165,8 +170,7 @@ export async function provePauseDeliveryAttempt(db: Reader, observation: PauseDe
   await producerAttempt(db, { ...run, workflowStepRunId: f.stepRunId, workflowExecutionGeneration: f.executionGeneration },
     step, new Set(), run.status === "queued" || (run.id === fresh.first.parent.id && !run.startedAt));
 }
-export async function preparePauseDeliveryAdmission(tx: Db, observation: PauseDeliveryObservation,
-  admit: (missionId: string | null) => Promise<void>): Promise<PauseChildAdmission> {
+export async function preparePauseDeliveryAdmission(tx: Db, observation: PauseDeliveryObservation, admit: (missionId: string | null) => Promise<void>): Promise<PauseChildAdmission> {
   transaction(tx);
   const found = captured(observation), run = found.entries[0]!.run;
   if (found.native) await lockQualityAttemptBudget(tx as unknown as Parameters<typeof lockQualityAttemptBudget>[0],
@@ -201,8 +205,7 @@ async function nativeCurrent(tx: Db, run: Run, p: Discovery, step: typeof workfl
     if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return reject();
     return n;
   };
-  const totals = await readPolicyUsageTotals(tx, { companyId: run.companyId, policyVersionId: action.policyVersionId,
-    windowStart: new Date(policy.periodStart), windowEnd: new Date(policy.periodEnd) });
+  const totals = await readPolicyUsageTotals(tx, { companyId: run.companyId, policyVersionId: action.policyVersionId, windowStart: new Date(policy.periodStart), windowEnd: new Date(policy.periodEnd) });
   if (policy.nativeOwnership !== "native-active-plugin-disabled" || now < new Date(policy.periodStart)
     || now >= new Date(policy.periodEnd) || now >= new Date(envelope.deadlineAt)
     || (group.deadlineAt && now >= group.deadlineAt)
@@ -251,8 +254,7 @@ export async function assertCurrentPauseChild(tx: Db, run: Run, plan: PauseChild
   if (!current || current.receipt.id !== plan.first.receipt.id) return reject();
   await assertRuntime(tx, run, fresh, current.receipt);
 }
-export async function assertCurrentPauseDelivery(tx: Db, observation: PauseDeliveryObservation,
-  plan: PauseChildAdmission, beforeControls: () => Promise<void>) {
+export async function assertCurrentPauseDelivery(tx: Db, observation: PauseDeliveryObservation, plan: PauseChildAdmission, beforeControls: () => Promise<void>) {
   transaction(tx);
   const old = captured(observation), run = old.entries[0]!.run;
   if (plan.tx !== tx || !same(plan.entries.map(identity), old.entries.map(identity))) return reject();
@@ -291,9 +293,7 @@ async function assertRuntime(tx: Db, run: Run, plan: Discovery, receipt: PauseRe
   if (f) {
     const [step] = await tx.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, f.stepRunId));
     const [workflow] = await tx.select().from(workflowRuns).where(eq(workflowRuns.id, f.runId));
-    if (!step || !workflow || workflow.dispatchAuthorityVersion !== f.observedAuthorityVersion
-      || workflow.status === "cancelled" || step.executionGeneration !== f.executionGeneration
-      || step.retryCount !== f.retryCount || step.iterationIndex !== f.iterationIndex) return reject();
+    if (pauseWorkflowIdentityDiverged(f, step, workflow)) return reject();
     await nativeCurrent(tx, run, plan, step);
   }
 }
