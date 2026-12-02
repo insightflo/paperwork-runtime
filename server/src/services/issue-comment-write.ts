@@ -13,6 +13,7 @@ export async function insertMissionFencedIssueComment(
     body: string;
     authorAgentId?: string | null;
     authorUserId?: string | null;
+    allowTerminalClose?: boolean;
   },
 ) {
   return withMissionIssueWriteTransaction(dbOrTx, input.issue.companyId, [input.issue.missionId], async (tx) => {
@@ -28,5 +29,5 @@ export async function insertMissionFencedIssueComment(
       .returning();
     await tx.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, input.issue.id));
     return comment;
-  });
+  }, { allowTerminalClose: input.allowTerminalClose === true });
 }

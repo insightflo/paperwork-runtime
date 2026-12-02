@@ -42,9 +42,10 @@ export async function withMissionIssueWriteTransaction<T>(
   companyId: string,
   missionIds: Array<string | null | undefined>,
   run: (tx: MissionIssueWriteTx) => Promise<T>,
+  options: { allowTerminalClose?: boolean } = {},
 ): Promise<T> {
   const execute = async (tx: MissionIssueWriteTx) => {
-    await lockMissionIssueWriteFence(tx, companyId, missionIds);
+    await lockMissionIssueWriteFence(tx, companyId, missionIds, options);
     return run(tx);
   };
   if (typeof (dbOrTx as { nestedIndex?: unknown }).nestedIndex === "number") {

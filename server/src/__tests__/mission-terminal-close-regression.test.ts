@@ -154,18 +154,33 @@ describeDb("P0-33 terminal mission close regression", () => {
   );
 
   it.each(["todo", "in_progress", "blocked"] as const)(
-    "still rejects non-terminal %s writes on an issue of a completed mission",
+    "still rejects non-terminal %s writes by board and agent actors",
     async (status) => {
       const seed = await seedTerminalMission("completed");
-      const res = await request(createRouteApp(db, boardActor(seed.companyId)))
-        .patch(`/api/issues/${seed.oversightIssueId}`)
-        .send({ status });
+      for (const actor of [boardActor(seed.companyId), agentActor(seed.companyId, seed.ownerAgentId)]) {
+        const res = await request(createRouteApp(db, actor))
+          .patch(`/api/issues/${seed.oversightIssueId}`)
+          .send({ status });
 
-      expect(res.status).toBe(409);
-      expect(res.body.error).toBe("mission_terminal_issue_write_rejected");
-      expect((await readIssue(seed.oversightIssueId)).status).toBe("todo");
+        expect(res.status).toBe(409);
+        expect(res.body.error).toBe(actor.type === "agent" && status === "in_progress"
+          ? "Agents must use checkout to move an issue into in_progress" : "mission_terminal_issue_write_rejected");
+        expect((await readIssue(seed.oversightIssueId)).status).toBe("todo");
+      }
     },
   );
+
+  it("rejects an agent reopen of a closed issue on a completed mission", async () => {
+    const seed = await seedTerminalMission("completed");
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, seed.oversightIssueId));
+    const res = await request(createRouteApp(db, agentActor(seed.companyId, seed.ownerAgentId)))
+      .patch(`/api/issues/${seed.oversightIssueId}`)
+      .send({ status: "todo" });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe("mission_terminal_issue_write_rejected");
+    expect((await readIssue(seed.oversightIssueId)).status).toBe("done");
+  });
 
   it("rejects a terminal close combined with another field mutation", async () => {
     const seed = await seedTerminalMission("completed");
@@ -210,29 +225,50 @@ describeDb("P0-33 terminal mission close regression", () => {
     expect(comments.length).toBe(1);
   });
 
-  it("rejects a terminal close that carries a companion comment before committing either write", async () => {
-    const seed = await seedTerminalMission("completed");
-    const commentsBefore = await db
-      .select({ id: issueComments.id })
-      .from(issueComments)
-      .where(eq(issueComments.issueId, seed.oversightIssueId));
+  it.each([
+    { missionStatus: "completed", closeStatus: "done" },
+    { missionStatus: "completed", closeStatus: "cancelled" },
+    { missionStatus: "cancelled", closeStatus: "done" },
+    { missionStatus: "cancelled", closeStatus: "cancelled" },
+  ] as const)(
+    "allows a board operator $closeStatus close with a companion comment on a $missionStatus mission",
+    async ({ missionStatus, closeStatus }) => {
+      const seed = await seedTerminalMission(missionStatus);
+      const res = await request(createRouteApp(db, boardActor(seed.companyId)))
+        .patch(`/api/issues/${seed.oversightIssueId}`)
+        .send({ status: closeStatus, comment: "closing note" });
 
-    const res = await request(createRouteApp(db, boardActor(seed.companyId)))
-      .patch(`/api/issues/${seed.oversightIssueId}`)
-      .send({ status: "done", comment: "closing note" });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.status).toBe(closeStatus);
+      expect((await readMission(seed.missionId)).status).toBe(missionStatus);
+      expect((await readIssue(seed.oversightIssueId)).status).toBe(closeStatus);
 
-    expect(res.status, JSON.stringify(res.body)).toBe(409);
-    expect(res.body.error).toBe("mission_terminal_issue_write_rejected");
+      const comments = await db
+        .select({ id: issueComments.id, body: issueComments.body })
+        .from(issueComments)
+        .where(eq(issueComments.issueId, seed.oversightIssueId));
+      expect(comments).toHaveLength(1);
+      expect(comments[0]?.body).toBe("closing note");
+    },
+  );
 
-    const stored = await readIssue(seed.oversightIssueId);
-    expect(stored.status).toBe("todo");
-    expect(stored.completedAt).toBeNull();
+  it.each(["completed", "cancelled"] as const)(
+    "rejects an agent close with a companion comment on a %s mission",
+    async (missionStatus) => {
+      const seed = await seedTerminalMission(missionStatus);
+      const res = await request(createRouteApp(db, agentActor(seed.companyId, seed.ownerAgentId)))
+        .patch(`/api/issues/${seed.oversightIssueId}`)
+        .send({ status: "done", comment: "agent closing note" });
 
-    const commentsAfter = await db
-      .select({ id: issueComments.id })
-      .from(issueComments)
-      .where(eq(issueComments.issueId, seed.oversightIssueId));
-    expect(commentsAfter.length).toBe(commentsBefore.length);
-    expect(commentsAfter.length).toBe(0);
-  });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe("mission_terminal_issue_write_rejected");
+      expect((await readIssue(seed.oversightIssueId)).status).toBe("todo");
+
+      const comments = await db
+        .select({ id: issueComments.id })
+        .from(issueComments)
+        .where(eq(issueComments.issueId, seed.oversightIssueId));
+      expect(comments).toHaveLength(0);
+    },
+  );
 });
