@@ -10,6 +10,7 @@ import { readQaRemediationActualDrain } from "../../heartbeat-actual-drain.js";
 import { logger } from "../../../middleware/logger.js";
 import { createReplacementRootNotifications, registerQaCorrectionRootDrain, withReplacementRootNotificationDb,
   type ReplacementRootNotifications } from "../../issue-assignment-wakeup.js";
+import { lockMissionTerminalFence } from "../../missions/terminal-cleanup-fence.js";
 import { QA_REMEDIATION_EVENT_TYPE } from "./qa-remediation-contract.js";
 import { QA_REMEDIATION_PREPARATION_EVENT_TYPE, classifyQaRemediationLegacyRow, parseQaRemediationPreparation, qaRemediationLegacyAppliedPayloadSchema,
   qaRemediationPreparationKey, type QaRemediationPreparation, type QaRemediationPreparationScope,
@@ -1078,6 +1079,7 @@ export async function withQaRemediationSharedAdmission<T>(input: SharedAdmission
             if (!work) throw new Error("qa_remediation_admission_work_required");
             if (childCancellation) await childCancellation.setChildLockTimeouts(t);
             if (scope.target.missionId) {
+              await lockMissionTerminalFence(tx, scope.target.companyId, scope.target.missionId);
               const [mission] = await tx.select({ id: missions.id }).from(missions)
                 .where(and(eq(missions.id, scope.target.missionId), eq(missions.companyId, scope.target.companyId))).for("update");
               if (!mission) throw hold("mission_scope_changed", eventIds);
