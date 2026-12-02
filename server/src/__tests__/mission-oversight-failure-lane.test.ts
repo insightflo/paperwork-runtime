@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { agents, companies, createDb, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns,
+import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowTransitionEvents } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import * as shadow from "../services/mission-oversight-shadow.js";
@@ -51,6 +51,12 @@ describe("mission oversight failure lane (isolated PostgreSQL)", () => {
     onTestFinished(() => result.stop());
     return { lane: result, wake };
   }
+  async function heartbeat(f: World, errorCode: string, finishedAt = new Date()) {
+    const startedAt = new Date(finishedAt.getTime() - 1000);
+    await db.insert(heartbeatRuns).values({ companyId: f.company.id, agentId: f.agent.id, workflowStepRunId: f.step.id,
+      workflowExecutionGeneration: f.step.executionGeneration, status: "failed", errorCode,
+      createdAt: startedAt, startedAt, finishedAt, updatedAt: finishedAt });
+  }
 
   it("fires within its interval on a new failure transition and wakes the owner once", async () => {
     const f = await world();
@@ -76,6 +82,34 @@ describe("mission oversight failure lane (isolated PostgreSQL)", () => {
     fast.stop();
     await event(f); await vi.advanceTimersByTimeAsync(100);
     expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it("recent shutdown_interrupted drain suppresses cadence failure and the failure-lane wake", async () => {
+    const f = await world();
+    await heartbeat(f, "shutdown_interrupted");
+    const { lane: fast, wake } = await lane();
+    await event(f); await fast.run();
+    expect(wake).not.toHaveBeenCalled();
+    expect(await markers(f)).toHaveLength(0);
+    const s = await shadow.readMissionCadenceSnapshot(db, f.company.id, f.mission.id);
+    expect(s?.heartbeats).toContainEqual(expect.objectContaining({ status: "failed", drainInterrupted: true }));
+    expect(s?.steps).toContainEqual(expect.objectContaining({ id: f.step.id, stepDrainInterrupted: true }));
+    expect(await shadow.evaluateMissionOversightForMission(db, f.company.id, f.mission.id, new Date()))
+      .not.toMatchObject({ state: "FAILURE_OR_RECOVERY_NEEDED" });
+  });
+
+  it.each([
+    { errorCode: "adapter_failed", ageMinutes: 1 },
+    { errorCode: "process_lost", ageMinutes: 1 },
+    { errorCode: "execution_stale_timeout", ageMinutes: 1 },
+    { errorCode: "shutdown_interrupted", ageMinutes: 11 },
+  ])("non-drain failures and post-window drains still escalate", async ({ errorCode, ageMinutes }) => {
+    const f = await world();
+    await heartbeat(f, errorCode, new Date(Date.now() - ageMinutes * 60_000));
+    const { lane: fast, wake } = await lane();
+    await event(f); await fast.run();
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(await markers(f)).toHaveLength(1);
   });
 
   it("binds recovery to the canonical oversight issue even after that issue was reassigned", async () => {

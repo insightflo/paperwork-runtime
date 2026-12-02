@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, not, sql } from "drizzle-orm";
 import { issues, missions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { logger } from "../middleware/logger.js";
-import type { CadenceVerdict } from "./mission-oversight-cadence.js";
+import { OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS, type CadenceVerdict } from "./mission-oversight-cadence.js";
 import { evaluateMissionOversightForMission } from "./mission-oversight-shadow.js";
 import { decideOversightNoProgressGuard, readLatestOversightWakeClaim } from "./mission-oversight-noop-guard.js";
 
@@ -20,7 +20,7 @@ interface FailureLaneOptions {
   onMissionOversightFailureWakeRequested: MissionOversightFailureWakeRequestedHandler;
 }
 const DEFAULT_INTERVAL_MS = 30_000;
-const LOOKBACK_MS = 10 * 60_000;
+const LOOKBACK_MS = OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS;
 const PAGE_SIZE = 500;
 const WAKE_EVENT = "mission_oversight_failure_wake";
 // This lane is event-driven: after one identical claimed failure state, every repeat is redundant.
@@ -60,7 +60,22 @@ export function createMissionOversightFailureLane(db: Db, options: FailureLaneOp
     const epoch = lifecycle;
     try {
       const events = await db.select({ id: workflowTransitionEvents.id, companyId: workflowTransitionEvents.companyId,
-        missionId: workflowTransitionEvents.missionId, at: sql<string>`${workflowTransitionEvents.createdAt}::text` })
+        missionId: workflowTransitionEvents.missionId, at: sql<string>`${workflowTransitionEvents.createdAt}::text`,
+        drainInterrupted: sql<boolean>`exists (
+          select 1
+          from heartbeat_runs hr
+          left join agent_wakeup_requests awr on awr.id = hr.wakeup_request_id and awr.company_id = hr.company_id
+          left join workflow_step_runs wsr on wsr.id = hr.workflow_step_run_id
+          left join workflow_runs wr on wr.id = wsr.workflow_run_id
+          left join issues i on i.id = hr.issue_id and i.company_id = hr.company_id
+          where hr.company_id = workflow_transition_events.company_id
+            and hr.status = 'failed'
+            and hr.error_code = 'shutdown_interrupted'
+            and hr.finished_at > clock_timestamp() - (${LOOKBACK_MS}::double precision * interval '1 millisecond')
+            and (awr.mission_id = workflow_transition_events.mission_id
+              or wr.mission_id = workflow_transition_events.mission_id
+              or i.mission_id = workflow_transition_events.mission_id)
+        )` })
         .from(workflowTransitionEvents).where(and(
           gt(workflowTransitionEvents.createdAt, sql`${watermark}::timestamptz`),
           cursor ? sql`(${workflowTransitionEvents.createdAt}, ${workflowTransitionEvents.id}) > (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : undefined,
@@ -92,6 +107,11 @@ export function createMissionOversightFailureLane(db: Db, options: FailureLaneOp
           const verdict = await evaluateMissionOversightForMission(db, mission.companyId, mission.id, new Date());
           if (epoch !== lifecycle) return;
           if (verdict?.state !== "FAILURE_OR_RECOVERY_NEEDED" || !verdict.failureEntities?.length) continue;
+          if (event.drainInterrupted) {
+            logger.warn({ companyId: mission.companyId, missionId: mission.id, triggerEventId: event.id },
+              "Mission oversight failure wake skipped: recent shutdown_interrupted drain");
+            continue;
+          }
           const failureEntities = verdict.failureEntities.map(({ kind, id, status, version }) => ({ kind, id, status, version }))
             .sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
           const failureFingerprint = createHash("sha256").update(JSON.stringify({ schemaVersion: 1,

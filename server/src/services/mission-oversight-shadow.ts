@@ -121,6 +121,7 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
     // Mission-only wakes (including the monitor's real periodic-review path) and
     // issue-less typed workflow heartbeats must not vanish at an issue-only join.
     const hbs = await tx.select({ id: heartbeatRuns.id, agentId: heartbeatRuns.agentId, issueId: heartbeatRuns.issueId, status: heartbeatRuns.status,
+      errorCode: heartbeatRuns.errorCode,
       observedAt: heartbeatRuns.updatedAt, createdAt: heartbeatRuns.createdAt, startedAt: heartbeatRuns.startedAt, finishedAt: heartbeatRuns.finishedAt,
       stepId: heartbeatRuns.workflowStepRunId, generation: heartbeatRuns.workflowExecutionGeneration,
       wakeupRequestId: heartbeatRuns.wakeupRequestId, wakeReason: agentWakeupRequests.reason })
@@ -132,12 +133,15 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       .orderBy(asc(heartbeatRuns.createdAt), asc(heartbeatRuns.id));
     const group = (hb: typeof hbs[number]) => hb.stepId ?? hb.issueId ?? hb.agentId;
     const latestHb = new Map(hbs.map((hb) => [group(hb), hb.id]));
+    const stepDrain = new Map<string, { interrupted: boolean; finishedAt: Date | null }>();
     const observe = (id: string, at: Date) => s.events.push({ id, at, type: "owner_diagnosis", layer: "mission_owner_supervision", fromStatus: null, toStatus: null });
     for (const hb of hbs) {
       if (hb.wakeReason === "mission_owner_periodic_review" || issueRows.some((i) => i.id === hb.issueId && NOISE_ISSUE_KINDS.has(i.originKind))) {
         observe(`heartbeat-observation:${hb.id}`, hb.observedAt); continue;
       }
       const step = stepRows.find((sr) => sr.id === hb.stepId || (!hb.stepId && hb.issueId !== null && sr.issueId === hb.issueId && currentRuns.has(sr.workflowRunId)));
+      const drainInterrupted = hb.status === "failed" && hb.errorCode === "shutdown_interrupted";
+      if (step) stepDrain.set(step.id, { interrupted: drainInterrupted, finishedAt: hb.finishedAt });
       const issue = workIssues.find((i) => i.id === hb.issueId);
       // Assignment-path heartbeats retain pre-start generation 0; only non-zero mismatches prove supersession.
       // Initial-generation assignment wakes can precede step start; resets still require creation at or after start.
@@ -148,7 +152,8 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
           && readWorkflowRetryMetadata(step.metadata.workflowRetry)?.state !== "waiting"));
       s.heartbeats.push({ id: hb.id, status: hb.status, current, stepId: step?.id ?? null,
         observedAt: hb.status === "queued" ? hb.createdAt : hb.observedAt, startedAt: hb.startedAt, finishedAt: hb.finishedAt,
-        allowedIntervalMs: timeoutByStep.get(step?.id ?? "") ?? 15 * 60_000, waiting: hb.issueId !== null && waitingIssueIds.has(hb.issueId) });
+        allowedIntervalMs: timeoutByStep.get(step?.id ?? "") ?? 15 * 60_000, waiting: hb.issueId !== null && waitingIssueIds.has(hb.issueId),
+        ...(drainInterrupted ? { drainInterrupted: true } : {}) });
     }
     // Typed requests prove queue admission before a heartbeat row exists. The
     // exact machine reason code below is emitted by app.ts, not parsed prose.
@@ -186,6 +191,13 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
         current: Boolean(step?.current && step.generation === tool.generation && step.retryCount === tool.retryCount && step.iterationIndex === tool.iterationIndex),
         observedAt: tool.observedAt, startedAt: tool.startedAt, finishedAt: tool.finishedAt,
         allowedIntervalMs: Math.min(policy.idleTimeoutMs, tool.startedAt.getTime() + policy.maxDurationMs - tool.observedAt.getTime()) });
+    }
+    for (const step of s.steps) {
+      const drain = stepDrain.get(step.id);
+      if (drain?.interrupted) {
+        step.stepDrainInterrupted = true;
+        step.stepDrainInterruptedAt = drain.finishedAt;
+      }
     }
     return s;
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
