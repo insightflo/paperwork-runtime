@@ -255,19 +255,6 @@ export async function escalateQaSourceDefectToOwner(input: {
     },
   }).onConflictDoNothing();
 
-  // 2) first structured QA rejection handoff — huddle_convened 또는 active huddle 이면
-  //   human-card 경로를 생략한다. fallback_standard_flow 면 아래 기존 카드 경로를 그대로 탄다.
-  const huddleHandoff = await attemptQaFailureHuddleHandoff({
-    db,
-    run,
-    producerStepId: input.producerStepId,
-    producerIssueId: input.producerIssueId,
-    iteration: input.iteration,
-    findings,
-    rejectedQas: qaRefs,
-  });
-  if (huddleHandoff.skipUnblockIssue) return true;
-
   // continuation wake 대상: mission owner agent 가 assignee 인 oversight 이슈(기존 감독이 유지하는 상시 이슈).
   const [oversight] = await db
     .select({ id: issues.id })
@@ -280,7 +267,7 @@ export async function escalateQaSourceDefectToOwner(input: {
     .limit(1);
   if (!oversight) return false;
 
-  // 3) interactive owner card — requestKey 멱등(회사+키 unique). 카드 확보 실패(conflict/failed)면
+  // 2) interactive owner card — requestKey 멱등(회사+키 unique). 카드 확보 실패(conflict/failed)면
   //   에스컬레이션 성공이 아니다: false 를 반환해 caller 가 기존 재작업 경로로 fail-closed 한다.
   //   라우팅 사실(1)은 어느 경우든 남는다(감사). created/replayed 만 카드 존재를 보증한다.
   const card = await ensureQaSourceDefectOwnerCard({

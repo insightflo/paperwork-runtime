@@ -60,7 +60,7 @@ import { loadWorkflowApiFeedback, loadWorkflowApiFindings, loadPriorRejectedFind
 import { tryQaRemediationPass } from "./qa-remediation.js";
 import { readCapBoostAmount, type StepIterationAttempt } from "./types.js";
 import { activateStepsWithNodeFallback } from "../workflow-core-client-s5.js";
-import { escalateQaSourceDefectToOwner } from "./qa-failure-huddle-handoff.js";
+import { attemptQaFailureHuddleHandoff, escalateQaSourceDefectToOwner } from "./qa-failure-huddle-handoff.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 
@@ -317,18 +317,17 @@ export async function applyBackEdgeReworkPass(
     const hasSourceData = rejectedWithFindings.some((qa) => qa.effectiveFindings?.some((finding) => finding.layer === "source_data"));
     const allSourceData = allFindingsPresent
       && rejectedWithFindings.every((qa) => qa.effectiveFindings!.every((finding) => finding.layer === "source_data"));
+    if (allFindingsPresent) {
+      const huddleHandoff = await attemptQaFailureHuddleHandoff({
+        db, run, producerStepId: step.id, producerIssueId: stepRun.issueId ?? null, iteration: currentIteration,
+        findings: rejectedWithFindings.flatMap((qa) => qa.findings ?? []), rejectedQas: rejectedWithFindings });
+      if (huddleHandoff.skipUnblockIssue) continue;
+    }
     if (allFindingsPresent && hasSourceData) {
       // 원천-only 는 리셋을 대체하고, 진짜 혼합은 기존 재작업과 카드 생성을 병행한다.
       const escalated = await escalateQaSourceDefectToOwner({
-        db,
-        run,
-        producerStepId: step.id,
-        producerIssueId: stepRun.issueId ?? null,
-        iteration: currentIteration,
-        maxIterations,
-        rejectedQas: rejectedWithFindings,
-        route: allSourceData ? "source_only" : "mixed",
-      });
+        db, run, producerStepId: step.id, producerIssueId: stepRun.issueId ?? null, iteration: currentIteration,
+        maxIterations, rejectedQas: rejectedWithFindings, route: allSourceData ? "source_only" : "mixed" });
       if (allSourceData && escalated) {
         // 생산자 리셋 스킵 — iteration 불변(한도 미소모). 런은 QA failed 로 수담하고 오너 카드가 조치를 기다린다.
         continue;
