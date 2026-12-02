@@ -1,91 +1,147 @@
 // server/src/services/heartbeat-overload-backoff.ts
 //
-// [purpose] LLM provider 429/일시 과부하(overload) 실패의 쿨다운 백오프 재시도 결정 헬퍼.
+// [purpose] LLM provider 429/일시 과부하(overload) 실패의 durable 백오프 재시도 결정 헬퍼.
 //   [사용자 원칙 s34-w1] provider HTTP 429 / "Rate limit reached for requests" (예: glm-zcode)는
-//   실제 계정 한도 소진이 아니라 일시적 서버 과부하다 — 인간 카드(escalate /
-//   dispatch_run_retries_exhausted)로 승격 금지. 쿨다운 백오프 재시도로 흡수하고,
-//   재시도 예산 소진 시에도 사람을 호출하지 않고 defer 한다.
+//   실제 계정 한도 소진이 아니라 일시적 서버 과부하다. 인증·설정·모델·명시적 쿼터 소진은
+//   장기 백오프에 넣지 않고 기존 운영자 경로를 보존한다.
 //   [호출부] heartbeat.ts 의 두 실패 후처리 지점(adapter run 실패 정산 직후)에서 사용.
 //   순수 판정 함수는 heartbeat-stability.ts 의 노브 함수들과 같은 스타일을 따른다.
 
 import { isNonRetryableTypedFailureErrorCode } from "./heartbeat-retry-context.js";
 
-/** 429/과부하 계열 실패에 허용하는 쿨다운 백오프 재시도 최대 횟수. */
-export const OVERLOAD_MAX_COOLDOWN_RETRIES = 5;
+/** 초기 실패 이후 자동으로 실행하는 provider-transient 재시도 최대 횟수. */
+export const PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS = 6;
 
-const OVERLOAD_BASE_COOLDOWN_SEC = 30;
-/** 백오프 상한 — 과부하 정체가 길어져도 한 방 대기가 5분을 넘지 않는다. */
-const OVERLOAD_COOLDOWN_CAP_SEC = 300;
+const PROVIDER_BACKOFF_DELAYS_SEC = [120, 300, 600, 1200, 1200, 1200] as const;
+const PROVIDER_BACKOFF_CONTRACT_KIND = "provider_transient_retry" as const;
+const PROVIDER_BACKOFF_SCHEMA_VERSION = 1 as const;
+const SCAN_TEXT_MAX = 4_000;
 
-/**
- * [판정 근거] 과부하 신호 텍스트 (대소문자 무시).
- *   - 숫자 상태 코드(429/529)는 단어 경계로만 매칭한다 — "14293 bytes" 같은
- *     무관한 숫자 substring 오탐을 막는다(모델명 glm-529x 도 제외).
- *   - "503 Service Unavailable" 은 스펙 지정 대로 구(句) 단위로 매칭한다.
- */
-const OVERLOAD_ERROR_SIGNALS: ReadonlyArray<{ kind: "phrase"; value: string } | { kind: "code"; value: string }> = [
-  { kind: "code", value: "429" },
-  { kind: "phrase", value: "rate limit reached for requests" },
-  { kind: "phrase", value: "overloaded" },
-  { kind: "code", value: "529" },
-  { kind: "phrase", value: "503 service unavailable" },
-  { kind: "phrase", value: "too many requests" },
-  { kind: "code", value: "55p03" },
-  { kind: "phrase", value: "canceling statement due to lock timeout" },
-];
+export type ProviderBackoffErrorClass = "rate_limit" | "overloaded";
+export type ProviderBackoffContract = {
+  schemaVersion: typeof PROVIDER_BACKOFF_SCHEMA_VERSION;
+  kind: typeof PROVIDER_BACKOFF_CONTRACT_KIND;
+  notBefore: string;
+  attempt: number;
+  maxAttempts: typeof PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS;
+  errorClass: ProviderBackoffErrorClass;
+  parentRunId: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasStandaloneStatusCode(text: string, statusCode: string): boolean {
+  return new RegExp(`(?<![0-9a-z])${statusCode}(?![0-9a-z])`).test(text);
+}
+
+function hasAnyPhrase(text: string, phrases: readonly string[]): boolean {
+  return phrases.some((phrase) => text.includes(phrase));
+}
+
+const PERMANENT_PROVIDER_STATUS_CODES = ["400", "401", "403", "404", "409", "422"] as const;
+const PERMANENT_PROVIDER_PHRASES = [
+  "invalid api key",
+  "invalid grant",
+  "unauthenticated",
+  "unauthorized",
+  "authentication error",
+  "authentication failed",
+  "authentication required",
+  "authorization error",
+  "authorization required",
+  "access denied",
+  "permission denied",
+  "token expired",
+  "session expired",
+  "forbidden",
+  "permission",
+  "model not found",
+  "invalid model",
+  "unknown model",
+  "invalid config",
+  "missing config",
+  "configuration error",
+  "insufficient quota",
+  "quota exceeded",
+  "billing limit",
+  "credits exhausted",
+] as const;
+const RATE_LIMIT_PHRASES = [
+  "rate limit",
+  "rate-limit",
+  "rate_limit",
+  "too many requests",
+  "provider throttle",
+  "provider_throttle",
+  "throttled",
+] as const;
+const OVERLOAD_PHRASES = [
+  "overloaded",
+  "service unavailable",
+  "temporarily unavailable",
+  "provider busy",
+  "server busy",
+] as const;
+
+/** 영구 인증/설정/모델/쿼터 실패 신호 — transient congestion 판정보다 항상 먼저 거부한다. */
+export function isPermanentProviderFailureError(text: string | null | undefined): boolean {
+  if (typeof text !== "string") return false;
+  const normalized = text.slice(0, SCAN_TEXT_MAX).toLowerCase();
+  if (normalized.length === 0) return false;
+  const tokenized = normalized.replace(/[_-]+/g, " ");
+  return PERMANENT_PROVIDER_STATUS_CODES.some((code) => hasStandaloneStatusCode(normalized, code) || hasStandaloneStatusCode(tokenized, code))
+    || /(^|[^a-z])(?:auth|authentication|authorization|unauthenticated|unauthorized)(?![a-z])/.test(normalized)
+    || hasAnyPhrase(tokenized, PERMANENT_PROVIDER_PHRASES);
+}
+
+/** provider transient congestion 판정. 인증·설정·모델·쿼터 실패는 denylist 가 먼저 제외한다. */
+export function classifyTransientProviderError(text: string | null | undefined): ProviderBackoffErrorClass | null {
+  if (typeof text !== "string") return null;
+  const normalized = text.slice(0, SCAN_TEXT_MAX).toLowerCase();
+  if (normalized.length === 0 || isPermanentProviderFailureError(normalized)) return null;
+  if (hasStandaloneStatusCode(normalized, "429") || hasAnyPhrase(normalized, RATE_LIMIT_PHRASES)) return "rate_limit";
+  if (hasStandaloneStatusCode(normalized, "503") || hasStandaloneStatusCode(normalized, "529")
+    || hasAnyPhrase(normalized, OVERLOAD_PHRASES) || /\bbusy\b/.test(normalized)) return "overloaded";
+  return null;
+}
 
 /** provider 429/일시 과부하 신호(텍스트) 판정 — null/빈값/무관한 실패는 false. */
 export function isTransientServerOverloadError(text: string | null | undefined): boolean {
-  if (typeof text !== "string") return false;
-  const normalized = text.toLowerCase();
-  if (normalized.length === 0) return false;
-  return OVERLOAD_ERROR_SIGNALS.some((signal) => {
-    if (signal.kind === "phrase") return normalized.includes(signal.value);
-    // 숫자 상태 코드는 양옆이 숫자·알파벳이 아닐 때만 인정한다(모델명 glm-529x, 로그 바이트 14293 제외).
-    const codePattern = new RegExp(`(?<![0-9a-z])${signal.value}(?![0-9a-z])`);
-    return codePattern.test(normalized);
-  });
+  return classifyTransientProviderError(text) !== null;
 }
 
-/**
- * 쿨다운 백오프(초) — 시도 1부터 30/60/120/240 지수 증가, 300초 상한.
- * 0·NaN·음수 같은 무효 시도는 1회차로 간주한다.
- */
+/** 시도 1..6 의 고정 백오프(초): 2m,5m,10m,20m,20m,20m. */
 export function computeOverloadCooldownSec(attempt: number): number {
   const safeAttempt = Number.isFinite(attempt) ? Math.max(1, Math.floor(attempt)) : 1;
-  const exponential = OVERLOAD_BASE_COOLDOWN_SEC * 2 ** (safeAttempt - 1);
-  return Math.min(exponential, OVERLOAD_COOLDOWN_CAP_SEC);
+  return PROVIDER_BACKOFF_DELAYS_SEC[Math.min(safeAttempt, PROVIDER_BACKOFF_DELAYS_SEC.length) - 1] ?? 120;
 }
 
-/**
- * [인간 카드 가드] 실패의 인간 승격 여부.
- *   과부하(isOverload=true)면 재시도 소진 여부와 무관하게 항상 false — 인간 카드 없음.
- *   과부하가 아니면 기존 계약 보존: 재시도 소진 시 true(기존 blocked 정산 경로).
- */
+/** [인간 카드 가드] 과부하 재시도가 남았을 때만 인간 승격을 미루고, 소진 후에는 허용한다. */
 export function shouldEscalateToHumanOnFailure(input: {
   isOverload: boolean;
   retriesExhausted?: boolean;
 }): boolean {
-  if (input.isOverload === true) return false;
-  return input.retriesExhausted === true;
+  return !input.isOverload || input.retriesExhausted === true;
 }
 
 export type OverloadFailureHandling = {
   readonly isOverload: boolean;
-  /** true 면 호출부가 cooldownSec 후 재시도 run 을 큐잉해야 한다. */
+  /** true 면 호출부가 durable child run 을 즉시 큐잉해야 한다. */
   readonly retryQueued: boolean;
   readonly cooldownSec: number;
   /** 다음 재시도 회차(1 기반). processLossRetryCount + 1. */
   readonly attempt: number;
+  readonly errorClass: ProviderBackoffErrorClass | null;
   readonly escalateToHuman: boolean;
 };
 
 /**
  * 단일 실패의 과부하 후처리 결정 — heartbeat.ts 두 실패 지점이 공유하는 계약.
- *   - 과부하 아님 → 기존 동작 보존(재시도 없음, 소진 시 인간 카드 true).
- *   - 과부하 + 예산 내 → 쿨다운 백오프 재시도, 인간 카드 없음.
- *   - 과부하 + 예산 소진(processLossRetryCount >= OVERLOAD_MAX_COOLDOWN_RETRIES)
- *     → defer(재시도 없음), 그래도 인간 카드 없음.
+ *   - 과부하 아님 → 기존 동작 보존(재시도 없음).
+ *   - 과부하 + 예산 내 → durable 백오프 재시도, 인간 카드 없음.
+ *   - 과부하 + 6회 소진 → 추가 재시도 없이 일반 정산/카드 경로 허용.
  */
 export function resolveOverloadFailureHandling(input: {
   errorText: string | null | undefined;
@@ -94,22 +150,23 @@ export function resolveOverloadFailureHandling(input: {
 }): OverloadFailureHandling {
   // [typed-code supremacy] fuse/strict-continuation typed failures 는 텍스트가 과부하 신호와
   //   일치해도 절대 overload 재실행으로 분류하지 않는다 — 자동 복구는 typed code 로만 결정한다.
-  const isOverload = input.errorCode != null && isNonRetryableTypedFailureErrorCode(input.errorCode)
-    ? false
-    : isTransientServerOverloadError(input.errorText);
-  if (!isOverload) {
-    return { isOverload: false, retryQueued: false, cooldownSec: 0, attempt: 0, escalateToHuman: true };
+  const classificationText = input.errorCode ? `${input.errorCode}\n${input.errorText ?? ""}` : input.errorText;
+  const errorClass = input.errorCode != null && isNonRetryableTypedFailureErrorCode(input.errorCode)
+    ? null
+    : classifyTransientProviderError(classificationText);
+  if (!errorClass) {
+    return { isOverload: false, retryQueued: false, cooldownSec: 0, attempt: 0, errorClass: null, escalateToHuman: true };
   }
   const attempt = Math.max(0, Math.floor(input.processLossRetryCount ?? 0)) + 1;
-  const retriesExhausted = attempt > OVERLOAD_MAX_COOLDOWN_RETRIES;
-  if (retriesExhausted) {
-    return { isOverload: true, retryQueued: false, cooldownSec: 0, attempt, escalateToHuman: false };
+  if (attempt > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS) {
+    return { isOverload: true, retryQueued: false, cooldownSec: 0, attempt, errorClass, escalateToHuman: true };
   }
   return {
     isOverload: true,
     retryQueued: true,
     cooldownSec: computeOverloadCooldownSec(attempt),
     attempt,
+    errorClass,
     escalateToHuman: false,
   };
 }
@@ -117,27 +174,104 @@ export function resolveOverloadFailureHandling(input: {
 /** heartbeat 런 이벤트용 과부하 백오프 메시지(표시용 — 실행 근거 아님). */
 export function overloadBackoffEventMessage(overloadFailure: OverloadFailureHandling): string {
   return overloadFailure.retryQueued
-    ? `Run failed (transient server overload) — cooldown ${overloadFailure.cooldownSec}s before automatic retry ${overloadFailure.attempt}/${OVERLOAD_MAX_COOLDOWN_RETRIES}`
-    : "Run failed (transient server overload) — cooldown retry budget exhausted; deferred without paging a human";
+    ? `Run failed (transient server overload) — durable retry ${overloadFailure.attempt}/${PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS} scheduled in ${overloadFailure.cooldownSec}s`
+    : "Run failed (transient server overload) — bounded retry budget exhausted; ordinary settlement may proceed";
 }
 
-/**
- * 쿨다운 후 재시도 큐잉 예약 — in-process 지연 타이머.
- *   unref 로 서버 종료를 막지 않고, enqueue 실패는 onError 로 격리한다(무응답 rejection 금지).
- *   프로세스 재시작 시 타이머는 사라지지만 그 경우에도 인간 카드 없이
- *   기존 stalled-lock 회수 경로가 defer 를 이어받는다(호출부 계약).
- */
-export function scheduleOverloadCooldownRetry(input: {
-  cooldownSec: number;
-  enqueue: () => Promise<unknown> | unknown;
-  onError?: (err: unknown) => void;
-}): NodeJS.Timeout {
-  const delayMs = Math.max(0, Math.round(input.cooldownSec * 1000));
-  const timer = setTimeout(() => {
-    void Promise.resolve().then(input.enqueue).catch((err) => {
-      input.onError?.(err);
-    });
-  }, delayMs);
-  timer.unref?.();
-  return timer;
+/** machine-written provider backoff 계약 생성. 실행 시각 계산의 유일한 원천이다. */
+export function buildProviderBackoffContract(input: {
+  parentRunId: string;
+  attempt: number;
+  errorClass: ProviderBackoffErrorClass;
+  now: Date;
+}): ProviderBackoffContract {
+  if (!input.parentRunId) throw new Error("provider_backoff_parent_run_required");
+  if (!Number.isInteger(input.attempt) || input.attempt < 1 || input.attempt > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS) {
+    throw new Error("provider_backoff_attempt_out_of_range");
+  }
+  return {
+    schemaVersion: PROVIDER_BACKOFF_SCHEMA_VERSION,
+    kind: PROVIDER_BACKOFF_CONTRACT_KIND,
+    notBefore: new Date(input.now.getTime() + computeOverloadCooldownSec(input.attempt) * 1000).toISOString(),
+    attempt: input.attempt,
+    maxAttempts: PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS,
+    errorClass: input.errorClass,
+    parentRunId: input.parentRunId,
+  };
+}
+
+export type ProviderBackoffReadResult =
+  | { kind: "none" }
+  | { kind: "valid"; contract: ProviderBackoffContract }
+  | { kind: "invalid" };
+
+const PROVIDER_BACKOFF_CONTRACT_KEYS = new Set([
+  "schemaVersion", "kind", "notBefore", "attempt", "maxAttempts", "errorClass", "parentRunId",
+]);
+const UTC_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseStrictUtcIsoMs(value: string): number | null {
+  const match = UTC_ISO_RE.exec(value);
+  if (!match) return null;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const parsed = new Date(ms);
+  return parsed.getUTCFullYear() === Number(match[1])
+    && parsed.getUTCMonth() + 1 === Number(match[2])
+    && parsed.getUTCDate() === Number(match[3])
+    && parsed.getUTCHours() === Number(match[4])
+    && parsed.getUTCMinutes() === Number(match[5])
+    && parsed.getUTCSeconds() === Number(match[6])
+    ? ms
+    : null;
+}
+
+/** contextSnapshot.providerBackoff strict validator — malformed JSON 은 실행 근거가 아니다. */
+export function readProviderBackoffContract(
+  contextSnapshot: unknown,
+  expectedParentRunId?: string | null,
+): ProviderBackoffReadResult {
+  if (!isRecord(contextSnapshot) || !("providerBackoff" in contextSnapshot)) return { kind: "none" };
+  const value = contextSnapshot.providerBackoff;
+  if (!isRecord(value)) return { kind: "invalid" };
+  if (Object.keys(value).some((key) => !PROVIDER_BACKOFF_CONTRACT_KEYS.has(key))) return { kind: "invalid" };
+  const notBefore = value.notBefore;
+  const notBeforeMs = typeof notBefore === "string" ? parseStrictUtcIsoMs(notBefore) : null;
+  const contract = {
+    schemaVersion: value.schemaVersion,
+    kind: value.kind,
+    notBefore,
+    attempt: value.attempt,
+    maxAttempts: value.maxAttempts,
+    errorClass: value.errorClass,
+    parentRunId: value.parentRunId,
+  };
+  if (contract.schemaVersion !== PROVIDER_BACKOFF_SCHEMA_VERSION
+    || contract.kind !== PROVIDER_BACKOFF_CONTRACT_KIND
+    || typeof contract.notBefore !== "string" || notBeforeMs === null
+    || !Number.isInteger(contract.attempt)
+    || (contract.attempt as number) < 1
+    || (contract.attempt as number) > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS
+    || contract.maxAttempts !== PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS
+    || (contract.errorClass !== "rate_limit" && contract.errorClass !== "overloaded")
+    || typeof contract.parentRunId !== "string" || !UUID_RE.test(contract.parentRunId)
+    || (expectedParentRunId !== undefined && contract.parentRunId !== expectedParentRunId)) {
+    return { kind: "invalid" };
+  }
+  return { kind: "valid", contract: contract as ProviderBackoffContract };
+}
+
+export type ProviderBackoffClaimGate = "absent" | "wait" | "due" | "invalid";
+
+/** 실행 게이트 — 미래 notBefore 는 대기, 손상 계약은 fail-closed 비클레임이다. */
+export function providerBackoffClaimGate(
+  contextSnapshot: unknown,
+  now: Date,
+  expectedParentRunId?: string | null,
+): ProviderBackoffClaimGate {
+  const read = readProviderBackoffContract(contextSnapshot, expectedParentRunId);
+  if (read.kind === "none") return "absent";
+  if (read.kind === "invalid") return "invalid";
+  return Date.parse(read.contract.notBefore) > now.getTime() ? "wait" : "due";
 }

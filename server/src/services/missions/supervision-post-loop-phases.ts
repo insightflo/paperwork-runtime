@@ -58,7 +58,7 @@ import {
   type TerminalMissionFailedRun,
 } from "./terminal-mission-human-operator-alert.js";
 import { isIssueLessToolWorkflowStep } from "./tool-step-failure.js";
-import { issueLessToolRecoveryOwnsFailure } from "./tool-step-recovery-authority.js";
+import { issueLessToolRecoveryOwnsFailure, probeActiveMechanicalQaRework } from "./tool-step-recovery-authority.js";
 
 /** 앞 단계(runMissionPreLoopPhases)가 만들어 넘기는 값. 필드가 바뀌면 양쪽이 함께 컴파일 오류로 드러난다. */
 type PreLoopPhaseResult = Awaited<ReturnType<typeof runMissionPreLoopPhases>>;
@@ -241,6 +241,10 @@ export async function runMissionPostLoopPhases({
     const failedStepRows = stepRows.filter((row) => row.stepRun.status === "failed");
     for (const row of failedStepRows) {
       if (issueLessToolRecoveryOwnsFailure(row)) {
+        if ((await probeActiveMechanicalQaRework({ db, companyId: mission.companyId, missionId: mission.id, row, stepRows, now })).active) {
+          findings.push(`mechanical_qa_rework_active: run=${row.run.id} step=${row.stepRun.stepId}`);
+          continue;
+        }
         const workflowName = row.definition.name || row.run.workflowId;
         const workflowSteps = (row.definition.stepsJson as WorkflowStep[] | null) ?? [];
         const workflowStep = workflowSteps.find((step) => step.id === row.stepRun.stepId) ?? null;
@@ -261,13 +265,9 @@ export async function runMissionPostLoopPhases({
           stepId: row.stepRun.stepId,
           issueId: recovery.issue?.id,
           sourceRef: {
-            type: "native_workflow_run",
-            id: row.run.id,
-            workflowRunId: row.run.id,
-            stepId: row.stepRun.stepId,
-            issueId: null,
-            pluginId: null,
-            externalId: null,
+            type: "native_workflow_run", id: row.run.id,
+            workflowRunId: row.run.id, stepId: row.stepRun.stepId,
+            issueId: null, pluginId: null, externalId: null,
           },
           reason: `Tool step ${row.stepRun.stepId} failed as ${recovery.classification.className}; main executor must diagnose tool logs/input/external state before retry`,
           safeToAutoApply: false,

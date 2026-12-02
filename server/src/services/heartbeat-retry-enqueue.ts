@@ -32,6 +32,7 @@ import {
   writeAdmittedContinuationDisposition,
 } from "./heartbeat-turn-budget-replay.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
+import { readProviderBackoffContract, type ProviderBackoffContract } from "./heartbeat-overload-backoff.js";
 import { parseObject } from "../adapters/utils.js";
 import { publishLiveEvent } from "./live-events.js";
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";
@@ -75,6 +76,7 @@ export async function enqueueProcessLossRetry(
   opts?: {
     kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation";
     checkpoint?: TurnBudgetContinuationCheckpoint | null;
+    providerBackoff?: ProviderBackoffContract;
   },
 ) {
   const kind = opts?.kind ?? "process_lost";
@@ -104,8 +106,16 @@ export async function enqueueProcessLossRetry(
     throw new Error("turn_budget_continuation_missing_session_checkpoint");
   }
   const retryIdentity = await retryWorkflowIdentity(deps.db, run);
+  let providerBackoff: ProviderBackoffContract | null = null;
+  if (opts?.providerBackoff) {
+    const validated = readProviderBackoffContract({ providerBackoff: opts.providerBackoff }, run.id);
+    if (validated.kind !== "valid") throw new Error("provider_backoff_contract_invalid");
+    providerBackoff = validated.contract;
+  }
+  const inheritedContextSnapshot = { ...contextSnapshot };
+  delete inheritedContextSnapshot.providerBackoff;
   const retryContextSnapshot = {
-    ...contextSnapshot,
+    ...inheritedContextSnapshot,
     ...(issueId ? { issueId } : {}),
     ...(retryMissionId ? { missionId: retryMissionId } : {}),
     ...(retryWorkflowRunId ? { workflowRunId: retryWorkflowRunId } : {}),
@@ -113,6 +123,7 @@ export async function enqueueProcessLossRetry(
     retryOfRunId: run.id,
     wakeReason: retryWakeReason,
     retryReason: retryReasonValue,
+    ...(providerBackoff ? { providerBackoff } : {}),
     ...(kind === "turn_budget_continuation"
       ? {
           [TURN_BUDGET_CONTINUATION_COUNT_KEY]: parentTurnBudgetContinuationCount + 1,

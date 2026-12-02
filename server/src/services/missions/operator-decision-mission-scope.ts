@@ -40,8 +40,13 @@ type MissionRunProofRow = {
   startedAt: Date | null;
   completedAt: Date | null;
 };
-type MissionIssueLineageRow = {
+export type MissionIssueLineageRow = {
   id: string;
+  status: string;
+  createdAt: Date | null;
+  checkoutRunId: string | null;
+  executionRunId: string | null;
+  executionLockedAt: Date | null;
   originKind: string | null;
   originId: string | null;
   originRunId: string | null;
@@ -53,6 +58,17 @@ const RUN_CANCELLED = new Set(["aborted", "cancelled", "canceled"]);
 const RUN_TERMINAL = new Set([...RUN_SUCCESS, ...RUN_FAILURE, ...RUN_CANCELLED]);
 const STEP_TERMINAL = new Set(["completed", "succeeded", "done", "failed", "error", "skipped", "cancelled", "canceled"]);
 const normalizeStatus = (status: string | null | undefined) => status?.trim().toLowerCase() ?? "";
+
+export function isStaleIdleMissionPlanResidueAfterCompletedRun(
+  proof: MissionLatestCompletedRunProof,
+  issue: MissionIssueLineageRow,
+) {
+  return proof.supersededFailedRunIds.size > 0
+    && issue.originKind === "mission_main_executor_plan"
+    && normalizeStatus(issue.status) === "todo"
+    && !issue.checkoutRunId && !issue.executionRunId && !issue.executionLockedAt
+    && issue.createdAt instanceof Date && issue.createdAt.getTime() <= proof.completedAt.getTime();
+}
 
 function latestRunByMissionOrder(runs: MissionRunProofRow[]) {
   const keyed = runs.map((run) => ({ run, at: (run.createdAt ?? run.startedAt ?? run.completedAt)?.getTime() ?? 0 }));
@@ -192,7 +208,8 @@ export async function classifySupersededFailedRunMissionIssueIds(
   const stepRunPairs = new Set(stepRows.map((step) => pairKey(step.workflowRunId, step.id)));
   const sourceIds = [...new Set(candidates.map(({ link }) => link.sourceIssueId))];
   const sourceRows = sourceIds.length === 0 ? [] : await db.select({
-    id: issues.id, originKind: issues.originKind, originId: issues.originId, originRunId: issues.originRunId,
+    id: issues.id, status: issues.status, createdAt: issues.createdAt, checkoutRunId: issues.checkoutRunId, executionRunId: issues.executionRunId, executionLockedAt: issues.executionLockedAt,
+    originKind: issues.originKind, originId: issues.originId, originRunId: issues.originRunId,
   }).from(issues).where(and(
     eq(issues.companyId, companyId), eq(issues.missionId, missionId),
     eq(issues.originKind, "mission_main_executor_oversight"), inArray(issues.id, sourceIds),

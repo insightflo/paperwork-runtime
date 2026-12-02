@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agents,
   agentWakeupRequests,
@@ -39,6 +39,13 @@ beforeAll(async () => {
   closeDb = terminal.close;
 }, 60_000);
 afterAll(() => closeDb());
+
+const originalHuddleLiveHandoff = process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF;
+beforeEach(() => { process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF = "1"; });
+afterEach(() => {
+  if (originalHuddleLiveHandoff === undefined) delete process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF;
+  else process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF = originalHuddleLiveHandoff;
+});
 
 type Seed = Awaited<ReturnType<typeof seedScenario>>;
 async function seedScenario(dbArg: Db, findings: unknown[] | null) {
@@ -130,6 +137,25 @@ function hookInput(overrides: Partial<QaFailureHuddleInput> = {}): QaFailureHudd
 }
 
 describe("wire exception huddle into live QA rejection handling", () => {
+  it("uses standard automatic QA rework by default when live handoff is unset", async () => {
+    delete process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF;
+    const seed = await seedLiveScenario(0, FINDINGS_ARTIFACT_ONLY);
+    const result = await runBackEdgePass(seed);
+
+    expect(result.reworkedCount).toBe(1);
+    expect((await huddleRows(seed.companyId)).threads).toHaveLength(0);
+    expect(await outcomeEvents(seed.runId, "exception_huddle_convened")).toHaveLength(0);
+    const wakeRows = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, seed.companyId));
+    expect(wakeRows.filter((wake) => wake.triggerDetail === "exception_huddle_convened")).toHaveLength(0);
+
+    const [producer] = await db.select().from(workflowStepRuns).where(and(
+      eq(workflowStepRuns.workflowRunId, seed.runId),
+      eq(workflowStepRuns.stepId, "produce"),
+    ));
+    expect(producer.status).toBe("pending");
+    expect(producer.iterationIndex).toBe(1);
+  });
+
   it("convenes a huddle for an artifact-only structured QA rejection without a source-defect card", async () => {
     const seed = await seedLiveScenario(0, FINDINGS_ARTIFACT_ONLY);
     const result = await runBackEdgePass(seed);

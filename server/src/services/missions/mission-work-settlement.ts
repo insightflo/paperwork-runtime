@@ -1,12 +1,14 @@
-import { companies, activityLog, issueComments, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import { companies, activityLog, issueComments, issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missions, workflowTransitionEvents } from "@paperclipai/db";
 import type { Db } from "@paperclipai/db";
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { conflict } from "../../errors.js";
 import { lockOwnerHumanRequestAuthority, type OwnerHumanAuthority } from "./owner-human-request-authority.js";
 import { ownerHumanCurrentKey, ownerHumanCurrentSchema, ownerHumanLifetimeSchema,
   ownerHumanScopeSchema, sameOwnerHumanValue, type OwnerHumanTx } from "./owner-human-request-contract.js";
 import { closeOwnerHumanRequest, readOwnerHumanCurrent } from "./owner-human-request-state.js";
-import { classifySupersededFailedRunMissionIssueIds, loadMissionLatestCompletedRunProof } from "./operator-decision-mission-scope.js";
+import { classifySupersededFailedRunMissionIssueIds, isStaleIdleMissionPlanResidueAfterCompletedRun, loadMissionLatestCompletedRunProof } from "./operator-decision-mission-scope.js";
+import { readPlanQaVerdict } from "./mission-plan-qa-completion-gate.js";
+import { readPlanQaRef } from "./owner-plan-qa-consumers.js";
 
 const SETTLEABLE_OWNER_ACTION_STATUSES = ["backlog", "todo", "blocked"];
 
@@ -16,6 +18,29 @@ type OpenMissionWork = {
 };
 
 type LockedSettlement = { auth: OwnerHumanAuthority; lifetimeId: string };
+
+const objectRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+function ownerPlanDecisionIssueId(refs: unknown) {
+  const ownerDecision = objectRecord(objectRecord(refs).ownerPlanDecision);
+  return typeof ownerDecision.planningIssueId === "string" ? ownerDecision.planningIssueId : null;
+}
+
+async function latestPlanArtifactFailsClosed(db: Db, companyId: string, missionId: string,
+  latestArtifact: { id: string; refs: unknown } | undefined) {
+  if (!latestArtifact) return false;
+  const refs = objectRecord(latestArtifact.refs);
+  if (Array.isArray(refs.revisionBlockedUnits) && refs.revisionBlockedUnits.length > 0) return true;
+  if (objectRecord(refs.paqoWorkflow).awaitingBoardStart === true) return true;
+  const planQa = readPlanQaRef(refs);
+  if (!planQa) return false;
+  if (planQa.status !== "pass" || planQa.verdict !== "pass") return true;
+  return (await readPlanQaVerdict({
+    db, companyId, missionId, missionPlanArtifactId: latestArtifact.id,
+    planQaIssueId: planQa.issueId, decisionHash: planQa.decisionHash,
+  }))?.verdict !== "pass";
+}
 const settlementConflict = (): never => { throw conflict("Owner human settlement conflict", {
   reason: "owner_human_request_settlement_mismatch",
 }); };
@@ -212,7 +237,11 @@ export function createMissionWorkSettlement(db: Db) {
     }
 
     const openRows = await db
-      .select({ id: issues.id, status: issues.status, originKind: issues.originKind, originId: issues.originId, originRunId: issues.originRunId })
+      .select({
+        id: issues.id, status: issues.status, createdAt: issues.createdAt,
+        checkoutRunId: issues.checkoutRunId, executionRunId: issues.executionRunId, executionLockedAt: issues.executionLockedAt,
+        originKind: issues.originKind, originId: issues.originId, originRunId: issues.originRunId,
+      })
       .from(issues)
       .where(and(
         eq(issues.companyId, companyId),
@@ -223,7 +252,33 @@ export function createMissionWorkSettlement(db: Db) {
       ));
     const proof = await loadMissionLatestCompletedRunProof(db, companyId, missionId);
     if (!proof) return openRows[0] ? { id: openRows[0].id, status: openRows[0].status } : null;
-    const supersededIds = await classifySupersededFailedRunMissionIssueIds(db, companyId, missionId, proof, openRows);
+    const supersededIds = new Set(await classifySupersededFailedRunMissionIssueIds(db, companyId, missionId, proof, openRows));
+    const stalePlans = openRows.filter((issue) => isStaleIdleMissionPlanResidueAfterCompletedRun(proof, issue));
+    if (stalePlans.length > 0) {
+      const artifacts = await db.select({ id: missionPlanArtifacts.id, refs: missionPlanArtifacts.refs })
+        .from(missionPlanArtifacts)
+        .where(and(eq(missionPlanArtifacts.companyId, companyId), eq(missionPlanArtifacts.missionId, missionId)))
+        .orderBy(desc(missionPlanArtifacts.revision));
+      if (!(await latestPlanArtifactFailsClosed(db, companyId, missionId, artifacts[0]))) {
+        const candidateIds = stalePlans.map((issue) => issue.id);
+        const submissionRows = await db.select({ planningIssueId: missionPlanDecisionSubmissions.planningIssueId })
+          .from(missionPlanDecisionSubmissions)
+          .where(and(
+            eq(missionPlanDecisionSubmissions.companyId, companyId),
+            eq(missionPlanDecisionSubmissions.missionId, missionId),
+            inArray(missionPlanDecisionSubmissions.planningIssueId, candidateIds),
+            isNull(missionPlanDecisionSubmissions.sourceCommentId),
+          ));
+        const structuredLineageIds = new Set(submissionRows.map((row) => row.planningIssueId).filter((id): id is string => Boolean(id)));
+        for (const artifact of artifacts) {
+          const planningIssueId = ownerPlanDecisionIssueId(artifact.refs);
+          if (planningIssueId) structuredLineageIds.add(planningIssueId);
+        }
+        for (const issue of stalePlans) {
+          if (!structuredLineageIds.has(issue.id)) supersededIds.add(issue.id);
+        }
+      }
+    }
     const openWork = openRows.find((row) => !supersededIds.has(row.id));
     return openWork ? { id: openWork.id, status: openWork.status } : null;
   };
