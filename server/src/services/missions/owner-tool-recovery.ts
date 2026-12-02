@@ -9,6 +9,7 @@ import { evaluateOwnerToolRecoverySnapshot, loadBoundOwnerToolSourceState, toolR
 import type { MissionSupervisionIssue, MissionSupervisionMission, MissionSupervisionWorkflowStepRow } from "./mission-supervision-context.js";
 import type { MissionOwnerSupervisionAppliedAction } from "./supervision-types.js";
 import type { OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";
+import { probeActiveMechanicalQaRework } from "./tool-step-recovery-authority.js";
 
 export type OwnerToolRecoveryOutcome = {
   schemaVersion: 1;
@@ -68,6 +69,14 @@ export async function applyOwnerToolRecovery(input: {
     const source = await loadBoundOwnerToolSourceState({ ...input, decision });
     if (source.kind === "held") return noOp(source.reason);
     if (source.kind === "source_recovered") return noOp("source_already_recovered");
+    const targetLink = toolLinks[0]!;
+    const linkedRows = targetLink.eventType === "owner_tool_recovery_target_v1" && targetLink.workflowRunId && targetLink.workflowStepRunId
+      ? input.stepRows.filter((row) => row.run.id === targetLink.workflowRunId && row.stepRun.id === targetLink.workflowStepRunId)
+      : [];
+    if (linkedRows.length === 1
+      && (await probeActiveMechanicalQaRework({ db, companyId: mission.companyId, missionId: mission.id, row: linkedRows[0]!, stepRows: input.stepRows })).active) {
+      return noOp("mechanical_qa_rework_active", "already_in_flight");
+    }
   }
   const eligibility = evaluateOwnerToolRecoverySnapshot({ ...input, decision, toolCard, qaCard });
   if (eligibility.kind === "not_applicable") return null;
