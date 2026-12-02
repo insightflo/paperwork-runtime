@@ -25,6 +25,20 @@ import {
 const MAX_FAILURE_SUMMARY_CHARS = 2000;
 const MAX_FINDING_SUMMARY_CHARS = 240;
 
+export function isExceptionHuddleLiveHandoffEnabled(): boolean {
+  return process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF?.trim() === "1";
+}
+
+function standardFlowFallback(reason: string): QaFailureHuddleHandoffResult {
+  const eligibility = {
+    eligible: false as const,
+    category: "unknown_non_collaborative" as const,
+    recommendedRoute: "operator_escalation" as const,
+    reason,
+  };
+  return { action: "fallback_standard_flow", skipUnblockIssue: false, eligibility };
+}
+
 interface RunRef { readonly id: string; readonly companyId: string; readonly missionId?: string | null }
 export interface QaFailureHuddleRejectedQaRef { readonly qaStepId: string; readonly qaIssueId: string | null }
 export interface QaSourceDefectRejectedQa extends QaFailureHuddleRejectedQaRef {
@@ -142,19 +156,9 @@ function duplicateActiveHuddleResult(decision: Extract<ReturnType<typeof evaluat
 export async function attemptQaFailureHuddleHandoff(
   input: QaFailureHuddleHandoffInput,
 ): Promise<QaFailureHuddleHandoffResult> {
+  if (!isExceptionHuddleLiveHandoffEnabled()) return standardFlowFallback("huddle_live_handoff_disabled");
   const missionId = input.run.missionId ?? null;
-  if (!missionId) {
-    return {
-      action: "fallback_standard_flow",
-      skipUnblockIssue: false,
-      eligibility: {
-        eligible: false,
-        category: "unknown_non_collaborative",
-        recommendedRoute: "operator_escalation",
-        reason: "missing_mission_scope",
-      },
-    };
-  }
+  if (!missionId) return standardFlowFallback("missing_mission_scope");
 
   return withExceptionHuddleConveneTransaction(input.db, {
     companyId: input.run.companyId,

@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   agents,
   agentWakeupRequests,
@@ -47,6 +47,13 @@ describeEmbeddedPostgres("exception huddle convene concurrency", () => {
   let seedDb!: TestDb;
   let dbA!: TestDb;
   let dbB!: TestDb;
+
+  const originalHuddleLiveHandoff = process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF;
+  beforeEach(() => { process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF = "1"; });
+  afterEach(() => {
+    if (originalHuddleLiveHandoff === undefined) delete process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF;
+    else process.env.PAPERCLIP_EXCEPTION_HUDDLE_LIVE_HANDOFF = originalHuddleLiveHandoff;
+  });
 
   beforeAll(async () => {
     tempDb = await startEmbeddedPostgresTestDatabase("paperclip-huddle-race-");
