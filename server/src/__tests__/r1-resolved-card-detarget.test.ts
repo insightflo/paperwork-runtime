@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions,
   operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
@@ -8,6 +8,9 @@ import { eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
+import { readTargetSnapshot } from "../services/operator-decision-currentness.js";
+import { collectRootCauseResolution } from "../services/operator-decision-root-cause-resolution.js";
+import { logger } from "../middleware/logger.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -55,16 +58,27 @@ describeDb("P0-28 R1 resolved-card detargeting", () => {
     return ids;
   }
 
-  async function insertCard(ids: Awaited<ReturnType<typeof seedMission>>, key = randomUUID(), status = "pending") {
+  async function insertCard(ids: Awaited<ReturnType<typeof seedMission>>, key = randomUUID(), status = "pending", missionId = ids.missionId, snapshotRunId = ids.runId) {
     const [card] = await db.insert(operatorDecisions).values({
       companyId: ids.companyId, requestKey: key, requestHash: randomUUID(), status, priority: "high",
       interactionType: "single_select", title: "Human", description: "human", sourceType: "mission_owner_human_input",
-      sourceId: randomUUID(), sourceContext: { missionId: ids.missionId, workflowId: null, workflowRunId: ids.runId, artifactRefs: [],
-        targetSnapshot: { issueId: ids.ownerActionIssueId, issueStatus: "in_progress", workflowRunId: ids.runId, stepRunId: ids.stepRunId } },
+      sourceId: randomUUID(), sourceContext: { missionId, workflowId: null, workflowRunId: ids.runId, artifactRefs: [],
+        targetSnapshot: { issueId: ids.ownerActionIssueId, issueStatus: "in_progress", workflowRunId: snapshotRunId, stepRunId: ids.stepRunId } },
       issueId: ids.ownerActionIssueId, requestedByAgentId: ids.ownerAgentId, definition, continuationMode: "issue_current_assignee",
       ...(status === "resolved" ? { result: { actionId: "choose", outcome: "submit", selectedOptionIds: ["one"], comment: null }, resolvedByUserId: "board", resolvedAt: new Date() } : {}),
     }).returning();
     return card!;
+  }
+
+  async function seedThreeRunRetrySuccess(ids: Awaited<ReturnType<typeof seedMission>>) {
+    const baseMs = Date.parse("2026-11-30T12:00:00.000Z");
+    await db.update(workflowRuns).set({ createdAt: new Date(baseMs) }).where(eq(workflowRuns.id, ids.runId));
+    await db.insert(workflowRuns).values([
+      { id: randomUUID(), workflowId: ids.workflowId, companyId: ids.companyId, missionId: ids.missionId,
+        triggeredBy: "test", status: "failed", createdAt: new Date(baseMs + 60_000) },
+      { id: randomUUID(), workflowId: ids.workflowId, companyId: ids.companyId, missionId: ids.missionId,
+        triggeredBy: "test", status: "completed", createdAt: new Date(baseMs + 120_000), completedAt: new Date(baseMs + 120_000) },
+    ]);
   }
 
   it("cancels a pending card once the upstream target step succeeded, with durable audit and idempotent re-sweep", async () => {
@@ -79,6 +93,47 @@ describeDb("P0-28 R1 resolved-card detargeting", () => {
     const comments = await db.select().from(issueComments).where(eq(issueComments.issueId, ids.ownerActionIssueId));
     expect(comments.some((comment) => comment.body.includes("root_cause_resolved"))).toBe(true);
     await expect(operatorDecisionWriteService(db).sweepStalePendingCards()).resolves.toMatchObject({ checked: 0, cancelled: 0 });
+  });
+
+  it("cancels a pending card when a newer retry run succeeds across three dated workflow runs", async () => {
+    const ids = await seedMission();
+    await seedThreeRunRetrySuccess(ids);
+    const card = await insertCard(ids);
+    const snapshot = readTargetSnapshot(card.sourceContext);
+    expect(snapshot).not.toBeNull();
+    const runs = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(eq(workflowRuns.missionId, ids.missionId));
+    expect(runs).toHaveLength(3);
+    await expect(collectRootCauseResolution(db, ids.companyId, snapshot!)).resolves.toBe("retry_succeeded");
+    await expect(operatorDecisionWriteService(db).sweepStalePendingCards()).resolves.toMatchObject({ checked: 1, cancelled: 1 });
+    const [after] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, card.id));
+    expect(after?.status).toBe("cancelled");
+    const activities = await db.select().from(activityLog).where(eq(activityLog.entityId, card.id));
+    expect(activities.at(-1)?.details).toMatchObject({ reason: "root_cause_resolved", resolutionEvidence: "retry_succeeded" });
+  });
+
+  it("isolates a failing stale-card candidate and continues cancelling remaining candidates", async () => {
+    const ids = await seedMission();
+    await seedThreeRunRetrySuccess(ids);
+    const badMissionId = randomUUID();
+    await db.insert(missions).values({ id: badMissionId, companyId: ids.companyId, ownerAgentId: ids.ownerAgentId, title: "Bad mission", status: "active" });
+    const bad = await insertCard(ids, randomUUID(), "pending", badMissionId, "not-a-uuid");
+    const good = await insertCard(ids);
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+    let result: unknown;
+    try {
+      result = await operatorDecisionWriteService(db).sweepStalePendingCards();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ operatorDecisionId: bad.id, companyId: ids.companyId }),
+        "Operator decision stale-card candidate sweep failed",
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+    expect(result).toMatchObject({ checked: 2, cancelled: 1 });
+    const [badAfter] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, bad.id));
+    const [goodAfter] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, good.id));
+    expect(badAfter?.status).toBe("pending");
+    expect(goodAfter?.status).toBe("cancelled");
   });
 
   it("leaves an answered card untouched even when its target later succeeds", async () => {
