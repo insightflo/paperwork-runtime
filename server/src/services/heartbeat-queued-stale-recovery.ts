@@ -5,6 +5,7 @@ import { logger } from "../middleware/logger.js";
 import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { createQueuedStalePromotionFirst } from "./heartbeat-queued-stale-promotion.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
+import { readProviderBackoffContract } from "./heartbeat-overload-backoff.js";
 
 type Run = typeof heartbeatRuns.$inferSelect;
 type Agent = typeof agents.$inferSelect;
@@ -18,11 +19,8 @@ export function latestQueueActivityMs(createdAt: Date | null, updatedAt: Date | 
   return Math.max(createdMs, updatedMs);
 }
 
-type QueueEvent = {
-  companyId: string; issueId?: string | null; wakeupRequestId?: string | null; heartbeatRunId?: string | null;
-  eventType: string; layer: string; decision?: string | null; reason?: string | null; reasonCode?: string | null;
-  idempotencyKey: string; payload?: Record<string, unknown>;
-};
+type QueueEvent = { companyId: string; issueId?: string | null; wakeupRequestId?: string | null; heartbeatRunId?: string | null;
+  eventType: string; layer: string; decision?: string | null; reason?: string | null; reasonCode?: string | null; idempotencyKey: string; payload?: Record<string, unknown> };
 
 export type HeartbeatQueuedStaleRecoveryDeps = {
   db: Db;
@@ -46,10 +44,15 @@ export type HeartbeatQueuedStaleRecoveryDeps = {
 };
 
 function sameTime(left: Date | null, right: Date | null) { return left?.getTime() === right?.getTime(); }
+function olderThan(createdAt: Date | null, updatedAt: Date | null, thresholdMs: number) { const referenceMs = latestQueueActivityMs(createdAt, updatedAt); return referenceMs !== null && Date.now() - referenceMs >= thresholdMs; }
 
-function olderThan(createdAt: Date | null, updatedAt: Date | null, thresholdMs: number) {
-  const referenceMs = latestQueueActivityMs(createdAt, updatedAt);
-  return referenceMs !== null && Date.now() - referenceMs >= thresholdMs;
+/** queued stale 회수 시계 — valid provider backoff 는 생성 시각이 아니라 notBefore 경과로만 stale 판정한다. */
+export function isQueuedRunStaleForRecovery(input: { createdAt: Date | null; updatedAt: Date | null; contextSnapshot?: unknown; retryOfRunId?: string | null },
+  thresholdMs: number, nowMs = Date.now()): boolean {
+  const backoff = readProviderBackoffContract(input.contextSnapshot, input.retryOfRunId ?? null);
+  if (backoff.kind === "valid") return nowMs >= Date.parse(backoff.contract.notBefore) + thresholdMs;
+  const referenceMs = latestQueueActivityMs(input.createdAt, input.updatedAt);
+  return referenceMs !== null && nowMs - referenceMs >= thresholdMs;
 }
 
 function isWithinFreshPromotionHandoff(run: Run, observedAt: Date) {
@@ -130,7 +133,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       )).for("update").limit(1);
       if (!current || !sameTime(current.createdAt, snapshot.createdAt) || !sameTime(current.updatedAt, snapshot.updatedAt)
         || current.issueId !== snapshot.issueId || current.wakeupRequestId !== snapshot.wakeupRequestId
-        || !isPreStart(current) || !olderThan(current.createdAt, current.updatedAt, thresholdMs)
+        || !isPreStart(current) || !isQueuedRunStaleForRecovery(current, thresholdMs)
         || await hasCurrentExecution(current)) return null;
 
       if (current.issueId && (await operatorApprovalWaitService(conn).markerForIssue(current.issueId)).waiting) return null;
@@ -202,7 +205,7 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       lt(agentWakeupRequests.createdAt, orphanCutoff),
       lt(agentWakeupRequests.updatedAt, orphanCutoff),
     ));
-    const staleRuns = queuedSnapshots.filter((run) => olderThan(run.createdAt, run.updatedAt, thresholdMs));
+    const staleRuns = queuedSnapshots.filter((run) => isQueuedRunStaleForRecovery(run, thresholdMs));
     const staleOrphans = orphanSnapshots.filter((wake) => olderThan(wake.createdAt, wake.updatedAt, thresholdMs));
 
     for (const snapshot of staleRuns) {
