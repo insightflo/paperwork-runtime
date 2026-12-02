@@ -1391,6 +1391,16 @@ export function issueService(db: Db) {
         patch.executionLockedAt = null;
       }
 
+      const existingValues = existing as unknown as Record<string, unknown>;
+      const allowTerminalClose =
+        (issueData.status === "done" || issueData.status === "cancelled") &&
+        existing.status !== "done" &&
+        existing.status !== "cancelled" &&
+        nextLabelIds === undefined &&
+        Object.entries(issueData as Record<string, unknown>).every(([key, value]) =>
+          key === "status" || value === undefined || value === existingValues[key]
+        );
+
       return await commitIssueUpdate({
         db,
         id,
@@ -1400,6 +1410,7 @@ export function issueService(db: Db) {
         nextLabelIds,
         workflowSyncSource,
         withIssueLabels,
+        allowTerminalClose,
       });
     },
 
