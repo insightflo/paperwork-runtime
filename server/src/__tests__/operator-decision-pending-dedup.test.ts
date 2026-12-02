@@ -9,6 +9,7 @@ import {
 import { operatorDecisionDefinitionSchema } from "@paperclipai/shared/validators/operator-decision";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { sessionDb } from "./mission-superseded-plan-closeout.fixture.js";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
@@ -109,6 +110,55 @@ describeDb("operator decision P0-41 pending dedup and card guards", () => {
     operatorDecisionWriteService(db).create(companyId, input, actor);
   const rowsForCompany = () => db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, companyId));
 
+  async function waitForMissionRowWaiter(applicationName: string) {
+    const deadline = Date.now() + 5_000;
+    let rows: Array<Record<string, unknown>> = [];
+    while (Date.now() < deadline) {
+      rows = await db.$client.unsafe<Array<Record<string, unknown>>>(
+        "select pid, wait_event_type, wait_event, query from pg_stat_activity where application_name = $1",
+        [applicationName],
+      );
+      if (rows.some((row) => row.wait_event_type === "Lock" && ["transactionid", "tuple"].includes(String(row.wait_event))
+        && String(row.query).toLowerCase().includes('from "missions"') && String(row.query).toLowerCase().includes("for update"))) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`timed out waiting for mission row lock waiter: ${JSON.stringify(rows)}`);
+  }
+
+  async function expectTerminalCloseoutRace(sourceType: string) {
+    const input = cardInput(`p041-race-${sourceType}-${randomUUID()}`, await oversightIssue());
+    input.sourceType = sourceType;
+    const applicationName = `p041-create-${sourceType}`;
+    const raceDb = sessionDb(tempDb.connectionString, applicationName);
+    const closeoutSql = await db.$client.reserve();
+    let releaseCloseout = () => {};
+    let closeoutOpen = false;
+    try {
+      await closeoutSql.unsafe("begin");
+      closeoutOpen = true;
+      await closeoutSql.unsafe("select id from missions where id = $1 for update", [missionId]);
+      const closeout = (async () => {
+        await closeoutSql.unsafe("update missions set status = 'completed', updated_at = now() where id = $1", [missionId]);
+        await new Promise<void>((resolve) => { releaseCloseout = () => resolve(); });
+        await closeoutSql.unsafe("commit");
+        closeoutOpen = false;
+      })().catch((error) => error);
+      const write = operatorDecisionWriteService(raceDb).create(companyId, input, { type: "user", id: "board" })
+        .then(() => "created", (error) => error);
+      await waitForMissionRowWaiter(applicationName);
+      releaseCloseout();
+      const closeoutResult = await closeout;
+      if (closeoutResult instanceof Error) throw closeoutResult;
+      expect(await write).toMatchObject({ status: 409, message: "mission_terminal_operator_decision_rejected" });
+      expect(await rowsForCompany()).toHaveLength(0);
+    } finally {
+      releaseCloseout();
+      if (closeoutOpen) await closeoutSql.unsafe("rollback").catch(() => {});
+      closeoutSql.release();
+      await raceDb.$client.end({ timeout: 5 });
+    }
+  }
+
   it("deduplicates the same explicit root cause across changing issue, run, step, and request key", async () => {
     const secondRun = await extraRun();
     const first = await create(cardInput("p041same1", await oversightIssue(), { rootCause: "provider_capacity" }));
@@ -164,6 +214,10 @@ describeDb("operator decision P0-41 pending dedup and card guards", () => {
     await expect(create(cardInput(`p041-${status}`, await oversightIssue())))
       .rejects.toMatchObject({ status: 409, message: "mission_terminal_operator_decision_rejected" });
     expect(await rowsForCompany()).toHaveLength(0);
+  });
+
+  it.each(["mission_owner_human_input", "workflow_validation"])("rejects a %s card that waits behind terminal closeout", async (sourceType) => {
+    await expectTerminalCloseoutRace(sourceType);
   });
 
   it("rejects terminal missions resolved through workflowRunId or issueId", async () => {

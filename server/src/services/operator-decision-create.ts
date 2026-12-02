@@ -20,7 +20,7 @@ import { triggerRecoveryAnalysisShadow } from "./recovery/recovery-analyst-run.j
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
- type OperatorDecisionCreateDependencies = {
+type OperatorDecisionCreateDependencies = {
   read: Pick<ReturnType<typeof operatorDecisionReadService>, "getRequired">;
   conflictFor: (id: string, status: string, message?: string) => ReturnType<typeof conflict>;
 };
@@ -127,8 +127,7 @@ async function hasProducedArtifact(db: GuardDb, companyId: string, input: Create
 export function operatorDecisionCreateService(db: Db, { read, conflictFor }: OperatorDecisionCreateDependencies) {
   async function assertCreateOwnership(companyId: string, input: CreateOperatorDecisionInput, actor: OperatorDecisionActor) {
     if (actor.type === "agent") {
-      const requester = await db.select({ companyId: agents.companyId }).from(agents)
-        .where(eq(agents.id, actor.id)).then((rows) => rows[0] ?? null);
+      const requester = await db.select({ companyId: agents.companyId }).from(agents).where(eq(agents.id, actor.id)).then((rows) => rows[0] ?? null);
       if (!requester || requester.companyId !== companyId) throw forbidden("Agent key cannot access another company");
     }
     if (input.issueId) {
@@ -139,10 +138,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
   }
 
   async function loadReplay(companyId: string, requestKey: string, requestHash: string) {
-    const existing = await db.select().from(operatorDecisions).where(and(
-      eq(operatorDecisions.companyId, companyId),
-      eq(operatorDecisions.requestKey, requestKey),
-    )).then((rows) => rows[0] ?? null);
+    const existing = await db.select().from(operatorDecisions).where(and(eq(operatorDecisions.companyId, companyId),
+      eq(operatorDecisions.requestKey, requestKey))).then((rows) => rows[0] ?? null);
     if (!existing) return null;
     if (existing.requestHash !== requestHash) throw conflictFor(existing.id, existing.status, "Operator decision request key conflict");
     return { decision: (await read.getRequired(existing.id)), replayed: true };
@@ -184,7 +181,11 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
       committed = await db.transaction(async (tx) => {
         const orderedFenceMissionIds = await resolveOperatorDecisionFenceMissionIds(tx, companyId, validated.input);
         for (const missionId of orderedFenceMissionIds) await lockMissionTerminalFence(tx, companyId, missionId);
-        await assertOperatorDecisionMissionsOpen(tx, companyId, orderedFenceMissionIds);
+        for (const missionId of orderedFenceMissionIds) {
+          const [lockedMission] = await tx.select({ id: missions.id, status: missions.status }).from(missions)
+            .where(and(eq(missions.companyId, companyId), eq(missions.id, missionId))).for("update");
+          if (lockedMission?.status === "completed" || lockedMission?.status === "cancelled") throw conflict("mission_terminal_operator_decision_rejected");
+        }
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
