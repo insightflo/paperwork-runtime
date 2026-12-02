@@ -54,8 +54,8 @@ function latest(dates: Array<Date | null>): Date | null {
   return valid.length ? new Date(Math.max(...valid.map((date) => date.getTime()))) : null;
 }
 const iso = (date: Date | null) => date?.toISOString() ?? null;
-const inDrainInterruptedLookback = (at: Date | null | undefined, now: Date) => Boolean(at)
-  && now.getTime() - at!.getTime() >= 0 && now.getTime() - at!.getTime() < OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS;
+export const inDrainInterruptedLookback = (at: Date | null | undefined, now: Date) => at != null
+  && now.getTime() - at.getTime() >= 0 && now.getTime() - at.getTime() <= OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS;
 
 /** Deterministic policy: no timers, writes, wakes, cards, or execution authority.
  * Precedence: current failure > executing work/ghost > ready work > explicit wait > idle.
@@ -95,7 +95,8 @@ export function evaluateMissionOversightCadence(s: CadenceSnapshot, now: Date): 
       && !(step.stepDrainInterrupted && inDrainInterruptedLookback(step.stepDrainInterruptedAt, now))
       && (FAILURE.has(step.status) || (step.status === "blocked" && !step.waiting)))
       .map(({ id, status, version }) => ({ kind: "step" as const, id, status, version })),
-    ...s.heartbeats.filter((hb) => hb.current && !hb.drainInterrupted && FAILURE.has(hb.status))
+    ...s.heartbeats.filter((hb) => hb.current && FAILURE.has(hb.status)
+      && !(hb.drainInterrupted && inDrainInterruptedLookback(hb.finishedAt, now)))
       .map(({ id, status }) => ({ kind: "heartbeat" as const, id, status, version: null })),
   ];
   if (failureEntities.length) {

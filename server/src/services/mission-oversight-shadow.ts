@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { activityLog, agentWakeupRequests, approvals, heartbeatRuns, issueApprovals, issues, missions,
   operatorDecisions, toolExecutionHeartbeats, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { toolProgressPolicySchema } from "@paperclipai/shared";
-import { evaluateMissionOversightCadence, type CadenceSnapshot, type CadenceVerdict } from "./mission-oversight-cadence.js";
+import { evaluateMissionOversightCadence, inDrainInterruptedLookback, type CadenceSnapshot, type CadenceVerdict } from "./mission-oversight-cadence.js";
 import { loadExecutionDefinition } from "./workflow/execution-definition.js";
 import { classifyStepActivation, resolveEdges } from "./workflow/control-flow/edge-condition.js";
 import { buildPredFactsMap, buildStepRunMap } from "./workflow/reconciler-edge-helpers.js";
@@ -24,7 +24,8 @@ const record = (v: unknown): Record<string, unknown> => v && typeof v === "objec
  * Legacy heartbeat updatedAt is the existing reaper freshness signal (15m base,
  * raised by explicit step timeout/QA class); it is NEVER a progress timestamp.
  */
-export async function readMissionCadenceSnapshot(db: Db, companyId: string, missionId: string): Promise<CadenceSnapshot | null> {
+export async function readMissionCadenceSnapshot(db: Db, companyId: string, missionId: string,
+  referenceAt = new Date()): Promise<CadenceSnapshot | null> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`set local statement_timeout = '2000ms'`);
     const [mission] = await tx.select({ id: missions.id, companyId: missions.companyId, status: missions.status, createdAt: missions.createdAt })
@@ -140,7 +141,8 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
         observe(`heartbeat-observation:${hb.id}`, hb.observedAt); continue;
       }
       const step = stepRows.find((sr) => sr.id === hb.stepId || (!hb.stepId && hb.issueId !== null && sr.issueId === hb.issueId && currentRuns.has(sr.workflowRunId)));
-      const drainInterrupted = hb.status === "failed" && hb.errorCode === "shutdown_interrupted";
+      const drainInterrupted = hb.status === "failed" && hb.errorCode === "shutdown_interrupted"
+        && inDrainInterruptedLookback(hb.finishedAt, referenceAt);
       if (step) stepDrain.set(step.id, { interrupted: drainInterrupted, finishedAt: hb.finishedAt });
       const issue = workIssues.find((i) => i.id === hb.issueId);
       // Assignment-path heartbeats retain pre-start generation 0; only non-zero mismatches prove supersession.
@@ -208,7 +210,7 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
  * [주의] 쓰기·기록·깨우기 없음. [수정시 영향] 관찰용 호출자만 해당하며 기록 경로와 분리한다.
  */
 export async function evaluateMissionOversightForMission(db: Db, companyId: string, missionId: string, now: Date): Promise<CadenceVerdict | null> {
-  const snapshot = await readMissionCadenceSnapshot(db, companyId, missionId);
+  const snapshot = await readMissionCadenceSnapshot(db, companyId, missionId, now);
   return snapshot ? evaluateMissionOversightCadence(snapshot, now) : null;
 }
 
@@ -239,7 +241,7 @@ export async function recordActiveMissionCadenceShadow(db: Db, sweepAt: Date): P
     .where(inArray(missions.status, ["active", "planning"]));
   for (const mission of active) {
     try {
-      const snapshot = await readMissionCadenceSnapshot(db, mission.companyId, mission.id);
+      const snapshot = await readMissionCadenceSnapshot(db, mission.companyId, mission.id, sweepAt);
       if (snapshot) await persistMissionCadenceShadow(db, snapshot, sweepAt, evaluateMissionOversightCadence(snapshot, sweepAt));
     } catch (err) {
       // A bad input/store for one mission cannot prevent observations of others.

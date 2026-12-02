@@ -30,16 +30,17 @@ describe("mission oversight failure lane (isolated PostgreSQL)", () => {
       assigneeAgentId: agent.id, title: "[OVERSIGHT] Failure lane", status: "in_progress",
       originKind: "mission_main_executor_oversight" }).returning();
     const [definition] = await db.insert(workflowDefinitions).values({ companyId: company.id, name: "Build",
-      stepsJson: [{ id: "build", type: "agent", name: "Build" }] }).returning();
+      stepsJson: [{ id: "build", type: "agent", name: "Build" }, { id: "verify", type: "agent", name: "Verify" }] }).returning();
     const [run] = await db.insert(workflowRuns).values({ companyId: company.id, missionId: mission.id, workflowId: definition.id,
       status: "running", triggeredBy: "test" }).returning();
     const [step] = await db.insert(workflowStepRuns).values({ workflowRunId: run.id, stepId: "build", status: stepStatus }).returning();
     return { company, agent, mission, oversightIssue, run, step };
   }
   type World = Awaited<ReturnType<typeof world>>;
-  async function event(f: World, toStatus = "failed", eventType = "workflow_step_status_transition", createdAt = new Date()) {
+  async function event(f: World, toStatus = "failed", eventType = "workflow_step_status_transition", createdAt = new Date(),
+    stepRunId = f.step.id) {
     await db.insert(workflowTransitionEvents).values({ companyId: f.company.id, missionId: f.mission.id,
-      workflowRunId: f.run.id, workflowStepRunId: f.step.id, eventType, layer: "workflow_sync",
+      workflowRunId: f.run.id, workflowStepRunId: stepRunId, eventType, layer: "workflow_sync",
       fromStatus: "running", toStatus, createdAt });
   }
   const markers = (f: World) => db.select().from(workflowTransitionEvents).where(and(
@@ -51,11 +52,12 @@ describe("mission oversight failure lane (isolated PostgreSQL)", () => {
     onTestFinished(() => result.stop());
     return { lane: result, wake };
   }
-  async function heartbeat(f: World, errorCode: string, finishedAt = new Date()) {
+  async function heartbeat(f: World, errorCode: string, finishedAt = new Date(), step = f.step, status = "failed") {
     const startedAt = new Date(finishedAt.getTime() - 1000);
-    await db.insert(heartbeatRuns).values({ companyId: f.company.id, agentId: f.agent.id, workflowStepRunId: f.step.id,
-      workflowExecutionGeneration: f.step.executionGeneration, status: "failed", errorCode,
-      createdAt: startedAt, startedAt, finishedAt, updatedAt: finishedAt });
+    const [row] = await db.insert(heartbeatRuns).values({ companyId: f.company.id, agentId: f.agent.id, workflowStepRunId: step.id,
+      workflowExecutionGeneration: step.executionGeneration, status, errorCode,
+      createdAt: startedAt, startedAt, finishedAt, updatedAt: finishedAt }).returning();
+    return row;
   }
 
   it("fires within its interval on a new failure transition and wakes the owner once", async () => {
@@ -110,6 +112,31 @@ describe("mission oversight failure lane (isolated PostgreSQL)", () => {
     await event(f); await fast.run();
     expect(wake).toHaveBeenCalledTimes(1);
     expect(await markers(f)).toHaveLength(1);
+  });
+
+  it("a drain on step A does not mask an independent timeout on step B", async () => {
+    const f = await world();
+    const [stepB] = await db.insert(workflowStepRuns).values({ workflowRunId: f.run.id, stepId: "verify", status: "running" }).returning();
+    await heartbeat(f, "shutdown_interrupted");
+    const timeoutB = await heartbeat(f, "execution_stale_timeout", new Date(), stepB, "timed_out");
+    const { lane: fast, wake } = await lane();
+    await event(f, "failed", "workflow_step_status_transition", new Date(Date.now() - 60_000));
+    await event(f, "timed_out", "workflow_step_status_transition", new Date(), stepB.id);
+    await fast.run();
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(wake.mock.calls[0][0].failureEntities).toEqual([{ kind: "heartbeat", id: timeoutB.id, status: "timed_out", version: null }]);
+    expect(await markers(f)).toHaveLength(1);
+  });
+
+  it("heartbeat-only shutdown_interrupted resurfaces after the 10-minute drain window", async () => {
+    const f = await world("active", "running");
+    const hb = await heartbeat(f, "shutdown_interrupted", new Date(Date.now() - 11 * 60_000));
+    const s = await shadow.readMissionCadenceSnapshot(db, f.company.id, f.mission.id);
+    const snapshotHb = s?.heartbeats.find((row) => row.id === hb.id);
+    expect(snapshotHb).toMatchObject({ status: "failed" });
+    expect(snapshotHb).not.toHaveProperty("drainInterrupted");
+    const verdict = await shadow.evaluateMissionOversightForMission(db, f.company.id, f.mission.id, new Date());
+    expect(verdict?.failureEntities).toEqual([{ kind: "heartbeat", id: hb.id, status: "failed", version: null }]);
   });
 
   it("binds recovery to the canonical oversight issue even after that issue was reassigned", async () => {

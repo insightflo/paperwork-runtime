@@ -60,22 +60,7 @@ export function createMissionOversightFailureLane(db: Db, options: FailureLaneOp
     const epoch = lifecycle;
     try {
       const events = await db.select({ id: workflowTransitionEvents.id, companyId: workflowTransitionEvents.companyId,
-        missionId: workflowTransitionEvents.missionId, at: sql<string>`${workflowTransitionEvents.createdAt}::text`,
-        drainInterrupted: sql<boolean>`exists (
-          select 1
-          from heartbeat_runs hr
-          left join agent_wakeup_requests awr on awr.id = hr.wakeup_request_id and awr.company_id = hr.company_id
-          left join workflow_step_runs wsr on wsr.id = hr.workflow_step_run_id
-          left join workflow_runs wr on wr.id = wsr.workflow_run_id
-          left join issues i on i.id = hr.issue_id and i.company_id = hr.company_id
-          where hr.company_id = workflow_transition_events.company_id
-            and hr.status = 'failed'
-            and hr.error_code = 'shutdown_interrupted'
-            and hr.finished_at > clock_timestamp() - (${LOOKBACK_MS}::double precision * interval '1 millisecond')
-            and (awr.mission_id = workflow_transition_events.mission_id
-              or wr.mission_id = workflow_transition_events.mission_id
-              or i.mission_id = workflow_transition_events.mission_id)
-        )` })
+        missionId: workflowTransitionEvents.missionId, at: sql<string>`${workflowTransitionEvents.createdAt}::text` })
         .from(workflowTransitionEvents).where(and(
           gt(workflowTransitionEvents.createdAt, sql`${watermark}::timestamptz`),
           cursor ? sql`(${workflowTransitionEvents.createdAt}, ${workflowTransitionEvents.id}) > (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : undefined,
@@ -107,11 +92,6 @@ export function createMissionOversightFailureLane(db: Db, options: FailureLaneOp
           const verdict = await evaluateMissionOversightForMission(db, mission.companyId, mission.id, new Date());
           if (epoch !== lifecycle) return;
           if (verdict?.state !== "FAILURE_OR_RECOVERY_NEEDED" || !verdict.failureEntities?.length) continue;
-          if (event.drainInterrupted) {
-            logger.warn({ companyId: mission.companyId, missionId: mission.id, triggerEventId: event.id },
-              "Mission oversight failure wake skipped: recent shutdown_interrupted drain");
-            continue;
-          }
           const failureEntities = verdict.failureEntities.map(({ kind, id, status, version }) => ({ kind, id, status, version }))
             .sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
           const failureFingerprint = createHash("sha256").update(JSON.stringify({ schemaVersion: 1,
