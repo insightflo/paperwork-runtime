@@ -30,7 +30,7 @@ const SWEEP_OPTS = { activeExecutionTimeoutMs: ACTIVE_TIMEOUT_MS, queuedStaleThr
 
 type Db = ReturnType<typeof createDb>;
 
-async function seedExecutionFixture(db: Db) {
+async function seedExecutionFixture(db: Db, adapterType: "pi_local" | "devin_local" = "pi_local") {
   const companyId = randomUUID();
   const agentId = randomUUID();
   const missionId = randomUUID();
@@ -48,7 +48,7 @@ async function seedExecutionFixture(db: Db) {
     name: "Adapter Activity Agent",
     role: "engineer",
     status: "active",
-    adapterType: "pi_local",
+    adapterType,
     adapterConfig: {},
     runtimeConfig: {},
     permissions: {},
@@ -110,8 +110,11 @@ describeEmbeddedPostgres("heartbeat adapter activity liveness", () => {
     await tempDb?.cleanup();
   });
 
-  it("keeps a silent active execution alive and throttles rapid adapter activity writes", async () => {
-    const fixture = await seedExecutionFixture(db);
+  it.each([
+    ["pi_local", "stdout_chunk"],
+    ["devin_local", "stderr_chunk"],
+  ] as const)("keeps a silent %s active execution alive after %s and throttles rapid activity writes", async (adapterType, chunkSignal) => {
+    const fixture = await seedExecutionFixture(db, adapterType);
     let releaseAdapter!: () => void;
     const adapterGate = new Promise<void>((resolve) => { releaseAdapter = resolve; });
     executeSpy.mockImplementation(async () => {
@@ -133,8 +136,9 @@ describeEmbeddedPostgres("heartbeat adapter activity liveness", () => {
       await db.update(heartbeatRuns).set({ startedAt: staleSince, updatedAt: staleSince })
         .where(eq(heartbeatRuns.id, run.id));
 
-      await input.onActivity?.("turn_start");
+      await input.onActivity?.(chunkSignal);
       const touched = await readRun(db, run.id);
+      expect(touched?.startedAt.getTime()).toBe(staleSince.getTime());
       expect(touched?.updatedAt.getTime()).toBeGreaterThan(staleSince.getTime());
 
       const activeSweep = await heartbeat.reapOrphanedRuns(SWEEP_OPTS);

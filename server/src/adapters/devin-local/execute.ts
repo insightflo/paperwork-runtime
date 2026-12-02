@@ -14,6 +14,7 @@ import {
   runChildProcess,
   sanitizeInheritedPaperclipEnv,
 } from "@paperclipai/adapter-utils/server-utils";
+import { startDevinLocalActivityWatcher, type DevinLocalActivityWatcher } from "./activity.js";
 import { DEVIN_LOCAL_DEFAULT_MODEL } from "./models.js";
 import {
   buildDevinLocalArgs,
@@ -58,7 +59,7 @@ export function resolveDevinLocalBilling(model: string): {
 }
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onActivity, onMeta, onSpawn, authToken } = ctx;
 
   const command = asString(config.command, "devin");
   const model = asString(config.model, DEVIN_LOCAL_DEFAULT_MODEL).trim() || DEVIN_LOCAL_DEFAULT_MODEL;
@@ -132,16 +133,54 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     });
   }
 
-  const runAttempt = (sessionId: string | null) =>
-    runChildProcess(runId, command, buildArgs(sessionId), {
+  const emitOutputActivity = (() => {
+    let lastEmitMs = 0;
+    return async (signal: string) => {
+      if (!onActivity) return;
+      const nowMs = Date.now();
+      if (nowMs - lastEmitMs < 5_000) return;
+      lastEmitMs = nowMs;
+      await onActivity(signal);
+    };
+  })();
+  const onLogWithActivity = async (stream: "stdout" | "stderr", chunk: string) => {
+    await emitOutputActivity(`${stream}_chunk`);
+    await onLog(stream, chunk);
+  };
+
+  let activityWatcher: DevinLocalActivityWatcher | null = null;
+  const stopActivityWatcher = () => {
+    activityWatcher?.stop();
+    activityWatcher = null;
+  };
+  const onSpawnWithWatcher = async (meta: { pid: number; startedAt: string }) => {
+    activityWatcher?.stop();
+    activityWatcher = startDevinLocalActivityWatcher({
+      rootPid: meta.pid,
+      rootStartedAt: meta.startedAt,
       cwd,
+      resumedSessionId: resumeSessionId,
       env: runtimeEnv,
-      timeoutSec,
-      graceSec,
+      onActivity,
       onLog,
-      onSpawn,
-      stdin: "",
     });
+    if (onSpawn) await onSpawn(meta);
+  };
+  const runAttempt = async (sessionId: string | null) => {
+    try {
+      return await runChildProcess(runId, command, buildArgs(sessionId), {
+        cwd,
+        env: runtimeEnv,
+        timeoutSec,
+        graceSec,
+        onLog: onLogWithActivity,
+        onSpawn: onSpawnWithWatcher,
+        stdin: "",
+      });
+    } finally {
+      stopActivityWatcher();
+    }
+  };
 
   let proc = await runAttempt(resumeSessionId);
   let sawUnknownSession = false;
