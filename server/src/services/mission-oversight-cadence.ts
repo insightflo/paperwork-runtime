@@ -10,10 +10,10 @@ export interface CadenceSnapshot {
     createdAt: Date; startedAt: Date | null; completedAt: Date | null; readySince?: Date | null }>;
   steps: Array<{ id: string; status: string; version: number; generation: number; retryCount: number;
     iterationIndex: number; current: boolean; startedAt: Date | null; completedAt: Date | null;
-    readySince: Date | null; waiting?: boolean }>;
+    readySince: Date | null; waiting?: boolean; stepDrainInterrupted?: boolean; stepDrainInterruptedAt?: Date | null }>;
   heartbeats: Array<{ id: string; stepId: string | null; status: string; current: boolean;
     observedAt: Date; allowedIntervalMs: number; startedAt: Date | null; finishedAt: Date | null;
-    waiting?: boolean }>;
+    waiting?: boolean; drainInterrupted?: boolean }>;
   events: Array<{ id: string; at: Date; type: string; layer: string;
     fromStatus: string | null; toStatus: string | null }>;
   waits: Array<{ id: string; kind: "retry_backoff" | "approval" | "operator_decision" | "control_node_grace" | "child_start";
@@ -36,6 +36,7 @@ export interface CadenceVerdict {
     steps: Array<{ id: string; version: number; generation: number; retryCount: number; iterationIndex: number }> };
 }
 const WINDOW_MS = 5 * 60_000;
+export const OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS = 10 * 60_000;
 const FAILURE = new Set(["failed", "timed_out", "recovery_pending"]);
 const PROGRESS_EVENTS = new Set(["workflow_step_status_transition", "workflow_step_retry_scheduled",
   "workflow_run_status_transition", "queue_run_started", "queue_run_completed", "tool_result"]);
@@ -53,6 +54,8 @@ function latest(dates: Array<Date | null>): Date | null {
   return valid.length ? new Date(Math.max(...valid.map((date) => date.getTime()))) : null;
 }
 const iso = (date: Date | null) => date?.toISOString() ?? null;
+export const inDrainInterruptedLookback = (at: Date | null | undefined, now: Date) => at != null
+  && now.getTime() - at.getTime() >= 0 && now.getTime() - at.getTime() <= OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS;
 
 /** Deterministic policy: no timers, writes, wakes, cards, or execution authority.
  * Precedence: current failure > executing work/ghost > ready work > explicit wait > idle.
@@ -88,9 +91,12 @@ export function evaluateMissionOversightCadence(s: CadenceSnapshot, now: Date): 
   const failureEntities: NonNullable<CadenceVerdict["failureEntities"]> = [
     ...s.runs.filter((r) => r.current && FAILURE.has(r.status))
       .map(({ id, status, version }) => ({ kind: "run" as const, id, status, version })),
-    ...s.steps.filter((step) => step.current && (FAILURE.has(step.status) || (step.status === "blocked" && !step.waiting)))
+    ...s.steps.filter((step) => step.current
+      && !(step.stepDrainInterrupted && inDrainInterruptedLookback(step.stepDrainInterruptedAt, now))
+      && (FAILURE.has(step.status) || (step.status === "blocked" && !step.waiting)))
       .map(({ id, status, version }) => ({ kind: "step" as const, id, status, version })),
-    ...s.heartbeats.filter((hb) => hb.current && FAILURE.has(hb.status))
+    ...s.heartbeats.filter((hb) => hb.current && FAILURE.has(hb.status)
+      && !(hb.drainInterrupted && inDrainInterruptedLookback(hb.finishedAt, now)))
       .map(({ id, status }) => ({ kind: "heartbeat" as const, id, status, version: null })),
   ];
   if (failureEntities.length) {

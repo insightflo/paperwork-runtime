@@ -3562,6 +3562,20 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       await runLog.begin();
       const currentUserRedactionOptions = runLog.redactionOptions;
       const { onLog } = runLog;
+      let lastAdapterActivityTouchMs = 0;
+      const onActivity = async () => {
+        const nowMs = Date.now();
+        if (nowMs - lastAdapterActivityTouchMs < 15_000) return;
+        lastAdapterActivityTouchMs = nowMs;
+        try {
+          await db
+            .update(heartbeatRuns)
+            .set({ updatedAt: new Date(nowMs) })
+            .where(and(eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.status, "running")));
+        } catch (err) {
+          logger.warn({ err, runId: run.id }, "failed to refresh run activity from adapter progress");
+        }
+      };
       for (const warning of runtimeWorkspaceWarnings) {
         const logEntry = formatRuntimeWorkspaceWarningLog(warning);
         await onLog(logEntry.stream, logEntry.chunk);
@@ -3991,6 +4005,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             config: runtimeConfig,
             context,
             onLog,
+            onActivity,
             onMeta: onAdapterMeta,
             onSessionUpdate: onAdapterSessionUpdate,
             onSpawn: async (meta) => {
