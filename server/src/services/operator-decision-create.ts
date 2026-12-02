@@ -1,9 +1,10 @@
-import { and, eq, is } from "drizzle-orm";
+import { and, eq, inArray, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@paperclipai/db";
-import { activityLog, agents, issues, missions, operatorDecisions } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import { activityLog, agents, issueWorkProducts, issues, missions, operatorDecisions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
 import { conflict, forbidden, unprocessable } from "../errors.js";
+import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
 import { validateAndHashOperatorDecisionCreate } from "./operator-decision-result.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE, readTargetSnapshot } from "./operator-decision-currentness.js";
@@ -13,26 +14,120 @@ import { connectOwnerHumanRequestCard, isOwnerHumanLifetimeCard, lockOwnerHumanR
 import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-card-lock.js";
 import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-fence.js";
 import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
-import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
-import { resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
+import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./missions/terminal-cleanup-fence.js";
+import { assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection, resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
 import { triggerRecoveryAnalysisShadow } from "./recovery/recovery-analyst-run.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
- type OperatorDecisionCreateDependencies = {
+type OperatorDecisionCreateDependencies = {
   read: Pick<ReturnType<typeof operatorDecisionReadService>, "getRequired">;
   conflictFor: (id: string, status: string, message?: string) => ReturnType<typeof conflict>;
 };
 
+type GuardDb = MissionTerminalCleanupDb;
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const causeToken = (value: unknown) => {
+  if (typeof value !== "string") return null;
+  const token = value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 160);
+  return token || null;
+};
+const CAUSE_KEYS = ["rootCause", "failureKey", "failureCategory", "failureCause", "normalizedFailureCategory", "normalizedFailureCause", "loopKey", "errorCode", "cause", "reasonCode", "blocker"];
+function scanCause(value: unknown, includeReason = false): string | null {
+  const obj = asRecord(value);
+  if (!obj) return null;
+  for (const key of CAUSE_KEYS) {
+    const token = causeToken(obj[key]);
+    if (token) return `cause:${token}`; }
+  if (includeReason) for (const key of ["reason", "kind"]) {
+    const token = causeToken(obj[key]);
+    if (token) return `cause:${token}`;
+  }
+  return null;
+}
+function terminalCause(payload: unknown): string | null {
+  const runs = asRecord(payload)?.failedRuns;
+  if (!Array.isArray(runs)) return null;
+  const tokens = [...new Set(runs.map((run) => causeToken(asRecord(run)?.errorCode)).filter((v): v is string => Boolean(v)))].sort();
+  return tokens.length > 0 ? `cause:${tokens.join("|")}` : null;
+}
+async function failureIdentity(db: GuardDb, companyId: string, missionId: string, sourceType: string, sourceId: string, sourceContext: unknown) {
+  const ctx = asRecord(sourceContext);
+  const direct = scanCause(ctx) ?? scanCause(asRecord(ctx?.missionOwnerHumanInput));
+  if (direct) return direct;
+  if (sourceType !== MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE) return null;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sourceId)) {
+    const event = await db.select({ payload: workflowTransitionEvents.payload, reasonCode: workflowTransitionEvents.reasonCode })
+      .from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, companyId),
+        eq(workflowTransitionEvents.id, sourceId), eq(workflowTransitionEvents.missionId, missionId)))
+      .then((rows) => rows[0] ?? null);
+    const eventCause = causeToken(asRecord(event?.payload)?.decision) === "choice" ? null
+      : scanCause(event?.payload) ?? terminalCause(event?.payload);
+    if (eventCause) return eventCause;
+  }
+  if (causeToken(ctx?.decisionKind) === "choice") return null; const snapshot = asRecord(ctx?.targetSnapshot);
+  const runId = typeof ctx?.workflowRunId === "string" && ctx.workflowRunId.trim() ? ctx.workflowRunId.trim()
+    : typeof snapshot?.workflowRunId === "string" && snapshot.workflowRunId.trim() ? snapshot.workflowRunId.trim() : null;
+  const stepId = typeof snapshot?.stepRunId === "string" && snapshot.stepRunId.trim() ? snapshot.stepRunId.trim() : "", issueId = typeof snapshot?.issueId === "string" && snapshot.issueId.trim() ? snapshot.issueId.trim() : "";
+  return runId ? `run:${runId}:step:${stepId}:issue:${issueId}` : null;
+}
+async function pendingFailureDuplicate(db: GuardDb, companyId: string, missionId: string, sourceType: string, sourceId: string, sourceContext: unknown) {
+  const incoming = await failureIdentity(db, companyId, missionId, sourceType, sourceId, sourceContext);
+  if (!incoming) return null;
+  const rows = await db.select({ id: operatorDecisions.id, sourceType: operatorDecisions.sourceType, sourceId: operatorDecisions.sourceId,
+    sourceContext: operatorDecisions.sourceContext }).from(operatorDecisions)
+    .where(and(eq(operatorDecisions.companyId, companyId), eq(operatorDecisions.status, "pending"),
+      sql`${operatorDecisions.sourceContext}->>'missionId' = ${missionId}`));
+  for (const row of rows) {
+    if (await failureIdentity(db, companyId, missionId, row.sourceType, row.sourceId, row.sourceContext) !== incoming) continue;
+    const locked = await db.select({ id: operatorDecisions.id }).from(operatorDecisions).where(and(eq(operatorDecisions.companyId, companyId),
+      eq(operatorDecisions.id, row.id), eq(operatorDecisions.status, "pending"))).limit(1).for("update")
+      .then((lockedRows) => lockedRows[0] ?? null);
+    if (locked) return locked.id;
+  }
+  return null;
+}
+const restartReplanOptionRe = /(?:^|[-_:.])(?:restart|replan)(?:[-_:.]|$)/i;
+function filterRestartReplanOptions(definition: OperatorDecisionDefinition, artifactExists: boolean) {
+  if (!artifactExists) return definition;
+  const options = definition.options.filter((option) => !restartReplanOptionRe.test(option.id));
+  if (options.length === 0 || options.length === definition.options.length) return definition;
+  const max = definition.selection ? Math.min(definition.selection.max, options.length) : 0;
+  return { ...definition, options, optionGroups: null, selection: definition.selection ? { min: Math.min(definition.selection.min, max), max } : definition.selection };
+}
+async function hasProducedArtifact(db: GuardDb, companyId: string, input: CreateOperatorDecisionInput) {
+  const ctx = input.sourceContext, snapshot = ctx.targetSnapshot ?? null;
+  if (ctx.artifactRefs.length > 0) return true;
+  const issueIds = [...new Set([input.issueId, snapshot?.issueId].filter((v): v is string => typeof v === "string" && v.length > 0))], stepRunId = typeof snapshot?.stepRunId === "string" && snapshot.stepRunId ? snapshot.stepRunId : null;
+  if (stepRunId) {
+    const step = await db.select({ issueId: workflowStepRuns.issueId }).from(workflowStepRuns)
+      .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
+      .where(and(eq(workflowStepRuns.id, stepRunId), eq(workflowRuns.companyId, companyId))).then((rows) => rows[0] ?? null);
+    if (step?.issueId && !issueIds.includes(step.issueId)) issueIds.push(step.issueId);
+  }
+  if (issueIds.length > 0 && (await db.select({ id: issueWorkProducts.id }).from(issueWorkProducts).where(and(eq(issueWorkProducts.companyId, companyId),
+    inArray(issueWorkProducts.issueId, issueIds), inArray(issueWorkProducts.type, ["artifact", "document"]))).limit(1)).length > 0) return true;
+  const runId = ctx.workflowRunId ?? snapshot?.workflowRunId ?? null;
+  if (runId && (await db.select({ id: workflowStepOutputBindings.id }).from(workflowStepOutputBindings)
+    .where(and(eq(workflowStepOutputBindings.companyId, companyId), eq(workflowStepOutputBindings.workflowRunId, runId))).limit(1)).length > 0) return true;
+  if (stepRunId && (await db.select({ id: workflowStepOutputBindings.id }).from(workflowStepOutputBindings)
+    .where(and(eq(workflowStepOutputBindings.companyId, companyId), eq(workflowStepOutputBindings.consumerStepRunId, stepRunId))).limit(1)).length > 0) return true;
+  if (ctx.missionId) {
+    if ((await db.select({ id: workflowStepOutputBindings.id }).from(workflowStepOutputBindings)
+      .innerJoin(workflowRuns, eq(workflowStepOutputBindings.workflowRunId, workflowRuns.id))
+      .where(and(eq(workflowStepOutputBindings.companyId, companyId), eq(workflowRuns.missionId, ctx.missionId))).limit(1)).length > 0) return true;
+    if ((await db.select({ id: issueWorkProducts.id }).from(issueWorkProducts)
+      .innerJoin(issues, eq(issueWorkProducts.issueId, issues.id))
+      .where(and(eq(issueWorkProducts.companyId, companyId), eq(issues.missionId, ctx.missionId), inArray(issueWorkProducts.type, ["artifact", "document"]))).limit(1)).length > 0) return true;
+  }
+  return false;
+}
+
 export function operatorDecisionCreateService(db: Db, { read, conflictFor }: OperatorDecisionCreateDependencies) {
-  async function assertCreateOwnership(
-    companyId: string,
-    input: CreateOperatorDecisionInput,
-    actor: OperatorDecisionActor,
-  ) {
+  async function assertCreateOwnership(companyId: string, input: CreateOperatorDecisionInput, actor: OperatorDecisionActor) {
     if (actor.type === "agent") {
-      const requester = await db.select({ companyId: agents.companyId }).from(agents)
-        .where(eq(agents.id, actor.id)).then((rows) => rows[0] ?? null);
+      const requester = await db.select({ companyId: agents.companyId }).from(agents).where(eq(agents.id, actor.id)).then((rows) => rows[0] ?? null);
       if (!requester || requester.companyId !== companyId) throw forbidden("Agent key cannot access another company");
     }
     if (input.issueId) {
@@ -43,10 +138,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
   }
 
   async function loadReplay(companyId: string, requestKey: string, requestHash: string) {
-    const existing = await db.select().from(operatorDecisions).where(and(
-      eq(operatorDecisions.companyId, companyId),
-      eq(operatorDecisions.requestKey, requestKey),
-    )).then((rows) => rows[0] ?? null);
+    const existing = await db.select().from(operatorDecisions).where(and(eq(operatorDecisions.companyId, companyId),
+      eq(operatorDecisions.requestKey, requestKey))).then((rows) => rows[0] ?? null);
     if (!existing) return null;
     if (existing.requestHash !== requestHash) throw conflictFor(existing.id, existing.status, "Operator decision request key conflict");
     return { decision: (await read.getRequired(existing.id)), replayed: true };
@@ -55,6 +148,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
   async function create(companyId: string, rawInput: unknown, actor: OperatorDecisionActor) {
     const validated = validateAndHashOperatorDecisionCreate(rawInput);
     await assertCreateOwnership(companyId, validated.input, actor);
+    const preflightMissionIds = await resolveOperatorDecisionFenceMissionIds(db, companyId, validated.input);
+    await assertOperatorDecisionMissionsOpen(db, companyId, preflightMissionIds);
     const lifetimeCard = isOwnerHumanLifetimeCard(validated.input);
     // Lifetime replay must pass the same locked authority/binding checks as a new create.
     if (!lifetimeCard) {
@@ -67,10 +162,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     // 2026-10-06 rebind 승인 요청 2건). 생성 단계에서 거부해 요청자가 패킷을 갖춰 다시 만들게 한다.
     // 일반/구형 replay 는 이 게이트 앞에서 반환한다. 새 수명 카드는 아래 잠금 검사를 거친다.
     if (!validated.input.definition.humanReview) {
-      throw unprocessable(
-        "판단 주제, 근거 원본 위치, 해석, 영향과 다음 단계(definition.humanReview)가 없는 결정 카드는 만들 수 없습니다. 패킷을 갖춰 다시 요청해 주세요.",
-        { code: "human_review_packet_required" },
-      );
+      throw unprocessable("판단 주제, 근거 원본 위치, 해석, 영향과 다음 단계(definition.humanReview)가 없는 결정 카드는 만들 수 없습니다. 패킷을 갖춰 다시 요청해 주세요.",
+        { code: "human_review_packet_required" });
     }
 
     // [currentness gate] 스냅샷이 있으면 서버가 재검증할 식별자(issueId/workflowRunId/stepRunId)가
@@ -83,18 +176,18 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
       );
     }
 
-    let committed: { id: string; replayed: boolean };
+    let committed: { id: string; replayed: boolean; deduplicated?: boolean };
     try {
       committed = await db.transaction(async (tx) => {
         const orderedFenceMissionIds = await resolveOperatorDecisionFenceMissionIds(tx, companyId, validated.input);
         for (const missionId of orderedFenceMissionIds) await lockMissionTerminalFence(tx, companyId, missionId);
+        for (const missionId of orderedFenceMissionIds) {
+          const [lockedMission] = await tx.select({ id: missions.id, status: missions.status }).from(missions)
+            .where(and(eq(missions.companyId, companyId), eq(missions.id, missionId))).for("update");
+          if (lockedMission?.status === "completed" || lockedMission?.status === "cancelled") throw conflict("mission_terminal_operator_decision_rejected");
+        }
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
-        for (const missionId of orderedFenceMissionIds) {
-          const mission = await tx.select({ status: missions.status }).from(missions)
-            .where(and(eq(missions.companyId, companyId), eq(missions.id, missionId))).limit(1);
-          if (mission[0] && ["completed", "cancelled"].includes(mission[0].status)) throw conflict("mission_terminal_operator_decision_rejected");
-        }
         await lockLegacyOwnerHumanCardMission(tx, companyId, validated.input);
         const missionId = validated.input.sourceContext.missionId;
         let storedSourceContext: typeof operatorDecisions.$inferInsert.sourceContext = validated.input.sourceContext;
@@ -110,8 +203,19 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
           storedSourceContext = { ...fence.storedSourceContext,
             planDecisionHash: await activePlanDecisionHash(tx, companyId, missionId) } as typeof storedSourceContext;
         }
+        if (missionId) {
+          const duplicateId = await pendingFailureDuplicate(tx, companyId, missionId,
+            validated.input.sourceType, validated.input.sourceId, storedSourceContext);
+          if (duplicateId) {
+            logger.info({ companyId, missionId, operatorDecisionId: duplicateId, requestKey: validated.input.requestKey },
+              "operator decision pending card deduplicated");
+            return { id: duplicateId, replayed: true, deduplicated: true };
+          }
+        }
         const suppressedCardId = await findOperatorDecisionSuppressionReplay(tx, { companyId, sourceContext: storedSourceContext });
         if (suppressedCardId) return { id: suppressedCardId, replayed: true };
+        const definition = filterRestartReplanOptions(validated.input.definition,
+          ownerCard ? false : await hasProducedArtifact(tx, companyId, validated.input));
         const [created] = await tx.insert(operatorDecisions).values({
           companyId,
           requestKey: validated.input.requestKey,
@@ -127,7 +231,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
           issueId: validated.input.issueId,
           requestedByAgentId: actor.type === "agent" ? actor.id : null,
           requestedByUserId: actor.type === "user" ? actor.id : null,
-          definition: validated.input.definition,
+          definition,
           continuationMode: validated.input.continuationMode,
         }).returning({ id: operatorDecisions.id });
         await tx.insert(activityLog).values({
@@ -154,6 +258,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         return { id: created!.id, replayed: false };
       });
     } catch (error) {
+      if (isMissionTerminalOperatorDecisionRejection(error)) throw error;
       // A transaction error/response loss is not permission to replay an obsolete lifetime.
       const currentCardId = lifetimeCard ? await db.transaction(async (tx) => {
         const current = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
@@ -166,7 +271,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
       throw error;
     }
     const { id, replayed } = committed;
-    if (replayed) return { decision: await read.getRequired(id), replayed: true };
+    if (replayed) return { decision: await read.getRequired(id), replayed: true,
+      ...(committed.deduplicated ? { deduplicated: true } : {}) };
     // [card alert] 신규 생성(비-replay)에만 발행한다 — replay 는 이미 알림을 받았으므로 멱등하게 스킵.
     publishLiveEvent({
       companyId,
