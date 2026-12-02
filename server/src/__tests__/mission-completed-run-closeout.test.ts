@@ -104,10 +104,8 @@ async function seedA1Residue(base: Awaited<ReturnType<typeof proofSeed>>) {
 
 async function addToolUnblock(base: Awaited<ReturnType<typeof proofSeed>>, correct: boolean, extraMalformed = false) {
   const sourceIssueId = await addIssue(base, {
-    title: "Tool execution source", status: "blocked", originKind: "workflow_execution",
-    originId: base.failed.runId, originRunId: base.failed.runId,
+    title: "Owner oversight source", status: "in_progress", originKind: "mission_main_executor_oversight",
   });
-  await hideIssue(sourceIssueId);
   const unblockIssueId = await addIssue(base, {
     title: "[Owner Action] tool step", status: "todo", originKind: "mission_main_executor_unblock", originId: sourceIssueId,
   });
@@ -213,14 +211,24 @@ describeEP("mission completed-run closeout", () => {
   it("exactly linked v1 tool recovery residue is ignored", async () => {
     const base = await proofSeed();
     const sourceIssueId = await addIssue(base, {
-      title: "V1 execution source", status: "blocked", originKind: "workflow_execution",
-      originId: base.failed.runId, originRunId: base.failed.runId,
+      title: "V1 oversight source", status: "in_progress", originKind: "mission_main_executor_oversight",
     });
-    await hideIssue(sourceIssueId);
     await addRawToolLink(base, {
       schemaVersion: 1, stepRunId: base.failed.stepRunId, rowStepRunId: base.failed.stepRunId, sourceIssueId,
     });
     expect(await openWork(base)).toBeNull();
+  });
+
+  it("v1 null or missing source anchors and absent steps remain blocking", async () => {
+    for (const mode of ["null-source", "missing-source", "missing-step"] as const) {
+      const base = await proofSeed();
+      const oversightSourceId = await addIssue(base, { title: "V1 oversight source", status: "in_progress",
+        originKind: "mission_main_executor_oversight" });
+      const stepRunId = mode === "missing-step" ? randomUUID() : base.failed.stepRunId;
+      const sourceIssueId = mode === "null-source" ? null : mode === "missing-source" ? randomUUID() : oversightSourceId;
+      const unblockIssueId = await addRawToolLink(base, { schemaVersion: 1, sourceIssueId, stepRunId, rowStepRunId: stepRunId });
+      expect(await openWork(base)).toEqual({ id: unblockIssueId, status: "in_progress" });
+    }
   });
 
   it("null, non-UUID, and unverifiable v1 tool identities remain blocking", async () => {
