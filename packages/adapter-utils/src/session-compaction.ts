@@ -27,7 +27,9 @@ const DEFAULT_SESSION_COMPACTION_POLICY: SessionCompactionPolicy = {
   maxSessionRuns: 200,
   maxRawInputTokens: 2_000_000,
   maxSessionAgeHours: 72,
-  maxSessionMessages: 40,
+  // [session hygiene] Pi 기본 턴 예산(DEFAULT_PI_MAX_TURNS = 60)과 정합. 40이면 정상적인
+  // 60턴 런이 세션 회전으로 판정돼 턴예산 continuation이 스퓨리어스하게 차단된다.
+  maxSessionMessages: 60,
 };
 
 // Adapters with native context management still participate in session resume,

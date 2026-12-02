@@ -21,6 +21,7 @@ export async function lockMissionIssueWriteFence(
   executor: MissionTerminalCleanupDb,
   companyId: string,
   missionIds: Array<string | null | undefined>,
+  options: { allowTerminalClose?: boolean } = {},
 ) {
   const ids = uniqueMissionIds(missionIds);
   for (const missionId of ids) await lockMissionTerminalFence(executor, companyId, missionId);
@@ -30,7 +31,7 @@ export async function lockMissionIssueWriteFence(
     .from(missions)
     .where(and(eq(missions.companyId, companyId), inArray(missions.id, ids)));
   const terminal = rows.find((row) => TERMINAL_MISSION_STATUSES.has(row.status));
-  if (terminal) {
+  if (terminal && !options.allowTerminalClose) {
     throw conflict(MISSION_TERMINAL_ISSUE_WRITE_REJECTED, { missionId: terminal.id, status: terminal.status });
   }
 }

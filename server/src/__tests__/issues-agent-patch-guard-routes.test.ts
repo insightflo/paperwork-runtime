@@ -135,9 +135,12 @@ describe("issue routes agent patch guard", () => {
       .send({ status: "done", comment: "fixed" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // The PATCH carries a companion comment, so it is not a pure terminal close:
+    // the route must withhold the terminal-mission close waiver before committing.
     expect(mockIssueService.update).toHaveBeenCalledWith(issue.id, {
       status: "done",
       workflowSyncSource: "issues_route",
+      disallowTerminalClose: true,
     });
     expect(mockHeartbeatService.finalizeLinkedRunsForIssueStatus).toHaveBeenCalledWith({
       issueId: issue.id,
@@ -198,9 +201,12 @@ describe("issue routes agent patch guard", () => {
     expect(res.status).toBe(422);
     expect(res.body.error).toContain("mission_plan_qa");
     expect(mockRecordWorkflowValidationVerdictFromText).not.toHaveBeenCalled();
+    // The PATCH carries a companion comment, so it is not a pure terminal close:
+    // the route must withhold the terminal-mission close waiver before committing.
     expect(mockIssueService.update).toHaveBeenCalledWith(issue.id, {
       status: "done",
       workflowSyncSource: "issues_route",
+      disallowTerminalClose: true,
     });
     expect(mockIssueService.addComment).not.toHaveBeenCalled();
     expect(mockHeartbeatService.finalizeLinkedRunsForIssueStatus).not.toHaveBeenCalled();
@@ -230,9 +236,12 @@ describe("issue routes agent patch guard", () => {
       .send({ status: "done", comment: "PASS" });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // The PATCH carries a companion comment, so it is not a pure terminal close:
+    // the route must withhold the terminal-mission close waiver before committing.
     expect(mockIssueService.update).toHaveBeenCalledWith(issue.id, {
       status: "done",
       workflowSyncSource: "issues_route",
+      disallowTerminalClose: true,
     });
     expect(mockIssueService.addComment).toHaveBeenCalled();
     expect(mockHeartbeatService.finalizeLinkedRunsForIssueStatus).toHaveBeenCalledWith({

@@ -613,6 +613,18 @@ export function missionRoutes(db: Db) { const router = Router();
     await assertCompanyWriteAccess(access, req, existing.companyId);
 
     const { title, description, status, goalId, projectId, startedAt, completedAt } = req.body;
+    if (
+      req.actor.type === "agent" &&
+      isTerminalMissionStatus(existing.status) &&
+      status !== undefined &&
+      !isTerminalMissionStatus(status)
+    ) {
+      throw conflict("mission_terminal_reopen_rejected", {
+        missionId: existing.id,
+        currentStatus: existing.status,
+        requestedStatus: status,
+      });
+    }
     if (status === "cancelled") {
       const issueTree = await svc.getIssueTree(req.params.id);
       const candidateRunIds = new Set<string>();
