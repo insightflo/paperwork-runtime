@@ -221,15 +221,17 @@ export function applyComplexityAutoSplitExpansion(input: {
   const decisions: Array<{ stepId: string; decision: ComplexityAutoSplitDecision }> = [];
 
   for (const [index, step] of input.steps.entries()) {
+    // [수정 재사용] A 는 원문 스냅샷이다 — 어떤 진단 필드도 덧씌우지 않고 그대로 통과시킨다(구성 드리프트 금지).
+    if (input.copiedStepIds?.has(step.id)) {
+      expanded.push(step);
+      continue;
+    }
     const unit = input.units[index] ?? {};
-    const decision = input.copiedStepIds?.has(step.id) || !canSplitStep(step)
+    const decision = !canSplitStep(step)
       ? { shouldSplit: false, reason: "not_split_eligible_step", slices: [], maxParallelism: 1 }
       : evaluateComplexityAutoSplit(unit, { enabled });
     const diagnostic = buildComplexityAutoSplitDiagnostic({ decision, measured: measureComplexityAutoSplitUnit(unit) });
-    if (!decision.shouldSplit) {
-      expanded.push(stampComplexityAutoSplitDiagnostic(step, diagnostic));
-      continue;
-    }
+    if (!decision.shouldSplit) { expanded.push(stampComplexityAutoSplitDiagnostic(step, diagnostic)); continue; }
     decisions.push({ stepId: step.id, decision });
 
     const baseDependencies = stepDependencies(step);

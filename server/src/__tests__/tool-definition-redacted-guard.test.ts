@@ -19,6 +19,13 @@ const storedConfig = {
   command: 'pnpm qa',
   auth: { type: 'header', headerName: 'Authorization', secretId: 'fixture-secret', version: 'latest' },
 };
+// P0-38: depth cap regressed the advertised fail-closed guarantee — walk arbitrary depth instead.
+const deepDepth = 40;
+function deepNest(depth: number, leaf: unknown): Record<string, unknown> {
+  let node: Record<string, unknown> = { leaf };
+  for (let level = 1; level < depth; level += 1) node = level % 2 === 0 ? { branch: [node] } : { nested: node };
+  return node;
+}
 const rejectedPayloads: [string, unknown][] = [
   ['auth replaced by the sentinel string', { auth: REDACTED_EVENT_VALUE }],
   ['sentinel nested in an object', { command: 'pnpm qa', nested: { deeper: { token: REDACTED_EVENT_VALUE } } }],
@@ -64,6 +71,28 @@ describe('tool definition PATCH rejects redacted placeholder literals', () => {
     const after = await storedRow(toolId);
     expect(after.adapterConfig).toEqual(storedConfig);
     expect(after.adapterConfig).toEqual(before.adapterConfig);
+  });
+
+  it('rejects the sentinel nested beyond 35 levels and keeps the stored secret untouched', async () => {
+    const toolId = await createTool('redacted-deep');
+    const before = await storedRow(toolId);
+
+    const response = await patch(toolId).send({ adapterConfig: deepNest(deepDepth, REDACTED_EVENT_VALUE) });
+
+    expect(response.status).toBe(422);
+    expect(response.body.details).toEqual({ code: 'redacted_placeholder_not_allowed' });
+    expect((await storedRow(toolId)).adapterConfig).toEqual(before.adapterConfig);
+    expect((await storedRow(toolId)).adapterConfig).toEqual(storedConfig);
+  });
+
+  it('accepts a clean adapterConfig nested beyond 35 levels', async () => {
+    const toolId = await createTool('deep-clean');
+    const adapterConfig = { command: 'pnpm qa --deep', deep: deepNest(deepDepth, 'plain-value') };
+
+    const response = await patch(toolId).send({ adapterConfig });
+
+    expect(response.status).toBe(200);
+    expect((await storedRow(toolId)).adapterConfig).toEqual(adapterConfig);
   });
 
   it('accepts a valid adapterConfig without the sentinel', async () => {

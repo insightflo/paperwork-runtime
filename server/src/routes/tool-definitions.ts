@@ -26,19 +26,29 @@ type ToolDefinitionRoutesOptions = {
   httpHandlerLifetime?: ReturnType<typeof createHttpHandlerLifetime>;
 };
 
-const REDACTED_SCAN_MAX_DEPTH = 32;
-
 export const REDACTED_PLACEHOLDER_CODE = "redacted_placeholder_not_allowed";
 
-/** Depth-bounded, cycle-safe scan for the mask sentinel at any string leaf. */
-function containsRedactedPlaceholder(value: unknown, seen: WeakSet<object>, depth = 0): boolean {
-  if (typeof value === "string") return value.includes(REDACTED_EVENT_VALUE);
-  if (depth >= REDACTED_SCAN_MAX_DEPTH) return false;
-  if (typeof value !== "object" || value === null) return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  const children = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
-  return children.some((child) => containsRedactedPlaceholder(child, seen, depth + 1));
+/**
+ * Complete, cycle-safe scan for the mask sentinel at any string leaf.
+ * Explicit stack (no recursion-depth cap) so deep adapter configs are always walked in full
+ * and can never fail open.
+ */
+function containsRedactedPlaceholder(value: unknown): boolean {
+  const seen = new WeakSet<object>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === "string") {
+      if (current.includes(REDACTED_EVENT_VALUE)) return true;
+      continue;
+    }
+    if (typeof current !== "object" || current === null) continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const children = Array.isArray(current) ? current : Object.values(current as Record<string, unknown>);
+    for (const child of children) stack.push(child);
+  }
+  return false;
 }
 
 /**
@@ -46,7 +56,7 @@ function containsRedactedPlaceholder(value: unknown, seen: WeakSet<object>, dept
  * A "***REDACTED***" leaf would otherwise overwrite the real stored secret.
  */
 function assertNoRedactedPlaceholder(adapterConfig: unknown) {
-  if (!containsRedactedPlaceholder(adapterConfig, new WeakSet())) return;
+  if (!containsRedactedPlaceholder(adapterConfig)) return;
   throw unprocessable(
     `adapterConfig must not contain redacted placeholder literals ('${REDACTED_EVENT_VALUE}'); omit unchanged secret fields or provide the real secretId/value`,
     { code: REDACTED_PLACEHOLDER_CODE },

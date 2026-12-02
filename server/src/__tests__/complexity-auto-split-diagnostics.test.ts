@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { evaluateComplexityAutoSplit } from "../services/missions/complexity-auto-split.js";
+import { applyComplexityAutoSplitExpansion, evaluateComplexityAutoSplit } from "../services/missions/complexity-auto-split.js";
+import { assertRevisionReuseUnchanged } from "../services/missions/revision-reuse-materialization.js";
+import { stableStringify } from "../services/issue-execution-cards/hash.js";
 import { missionOwnerPlanDecisionSubmitSchema } from "@paperclipai/shared/validators/workflow-agent-api";
 import { buildMissionOwnerPlanRevisionDraft } from "../services/mission-owner-plan-decisions.js";
 import { buildPaqoWorkflowSteps } from "../services/missions/paqo-workflow-steps.js";
@@ -142,6 +144,32 @@ describe("complexity auto-split durable diagnostics", () => {
       maxParallelism: 1,
       measured: { estimatedFileCount: 0, structuredUnitCount: 0, candidateSliceCount: 0 },
     });
+  });
+
+  it("passes revision-reuse copied A steps through byte-identically without stamping autoSplitEvaluation", () => {
+    // P1-6: A 는 원문 스냅샷이므로 auto-split 진단이 덧씌워지면 재사용 물화 검증이 드리프트로 거부된다.
+    const copiedStep: WorkflowStep = {
+      id: "action-1-copied-a",
+      name: "[ACTION] Author launch package",
+      type: "action",
+      agentId: "agent-1",
+      dependencies: [],
+      graphWorkProductRequired: true,
+      description: "Historical A instructions copied verbatim.",
+    };
+    const copiedSteps = new Map([[copiedStep.id, structuredClone(copiedStep)]]);
+
+    const result = applyComplexityAutoSplitExpansion({
+      units: [{ ...complexUnit(threeCandidates), id: copiedStep.id }],
+      steps: [copiedStep],
+      copiedStepIds: new Set([copiedStep.id]),
+      env: {} as NodeJS.ProcessEnv,
+    });
+
+    expect(result.steps).toHaveLength(1);
+    expect(diagnosticOf(result.steps[0]!)).toBeUndefined();
+    expect(stableStringify(result.steps[0])).toBe(stableStringify(copiedSteps.get(copiedStep.id)));
+    expect(() => assertRevisionReuseUnchanged(copiedSteps, result.steps)).not.toThrow();
   });
 
   it("carries positive decisions into mission QA audit text without inventing one for legacy units", () => {
