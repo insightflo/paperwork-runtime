@@ -86,8 +86,10 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
     : await captureArtifactRoot(inputPaths?.missionOutputDir ?? "");
   const bytes = await readArtifactBytes(inputRoot, path.relative(inputRoot.path, selected.file), 8 * 1024 * 1024);
   if (selected.producer.workflowRunId !== row.run.id && digest(bytes) !== selected.product.metadata?.sha256) throw new Error("workflow_seed_sha_mismatch");
-  const assetsRoot = mode === "content" && names.assetsDir && typeof parameters[names.assetsDir] === "string" ? parameters[names.assetsDir] as string : "";
-  if (mode === "content" && names.assetsDir && !assetsRoot) throw new Error("qa_artifact_explicit_assets_required");
+  const declaredAssetsRoot = mode === "content" && names.assetsDir && typeof parameters[names.assetsDir] === "string" ? parameters[names.assetsDir] as string : "";
+  if (mode === "content" && names.assetsDir && !declaredAssetsRoot) throw new Error("qa_artifact_explicit_assets_required");
+  // [P2-7 / N6-b] A primary artifact that already lives inside `assets/` must not re-append the segment.
+  const assetsRoot = declaredAssetsRoot ? resolveSiblingAssetsDir(declaredAssetsRoot) : "";
   const html = mode === "html" ? await readHtmlBundle(inputRoot, selected.file, bytes,
     names.manifest ? parameters[names.manifest] : undefined, artifact.bundleManifest) : undefined;
   const assets = html?.assets ?? await readDraftAssets(inputRoot, bytes, assetsRoot, artifact.assetDiscovery ?? []);
@@ -218,6 +220,20 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
         ? { [names.manifest]: path.join(chosen.outputRoot, "input", path.basename(html.manifest.path)) } : {}),
       ...(mode === "content" && names.assetsDir ? { [names.assetsDir]: path.join(chosen.outputRoot, "input", "assets") } : {}),
       ...(names.out ? { [names.out]: path.join(chosen.outputRoot, artifact.resultFileName) } : {}) } };
+}
+
+/**
+ * [P2-7 / N6-b RES-13344] A primary artifact that is itself an image inside `assets/` renders its
+ * sibling assets directory as `dirname(image)/assets` = `.../assets/assets`, so every discovered
+ * `assetFile` read ends in ENOENT. A root whose own basename already is `assets` is the assets root,
+ * so a doubled `assets/assets` tail collapses one level (idempotently).
+ * Every other layout (`.../content.json` -> `.../assets`) is returned byte-for-byte unchanged.
+ */
+export function resolveSiblingAssetsDir(declared: string): string {
+  if (!path.isAbsolute(declared) || declared.includes("\0")) return declared;
+  let root = path.normalize(declared);
+  while (path.basename(root) === "assets" && path.basename(path.dirname(root)) === "assets") root = path.dirname(root);
+  return root;
 }
 
 async function readDraftAssets(root: ArtifactRoot, bytes: Buffer, assetsRoot: string, pointers: string[]) {
