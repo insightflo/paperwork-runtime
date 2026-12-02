@@ -6,6 +6,7 @@ import { lockOwnerHumanRequestAuthority, type OwnerHumanAuthority } from "./owne
 import { ownerHumanCurrentKey, ownerHumanCurrentSchema, ownerHumanLifetimeSchema,
   ownerHumanScopeSchema, sameOwnerHumanValue, type OwnerHumanTx } from "./owner-human-request-contract.js";
 import { closeOwnerHumanRequest, readOwnerHumanCurrent } from "./owner-human-request-state.js";
+import { classifySupersededFailedRunMissionIssueIds, loadMissionLatestCompletedRunProof } from "./operator-decision-mission-scope.js";
 
 const SETTLEABLE_OWNER_ACTION_STATUSES = ["backlog", "todo", "blocked"];
 
@@ -210,8 +211,8 @@ export function createMissionWorkSettlement(db: Db) {
       });
     }
 
-    return db
-      .select({ id: issues.id, status: issues.status })
+    const openRows = await db
+      .select({ id: issues.id, status: issues.status, originKind: issues.originKind, originId: issues.originId, originRunId: issues.originRunId })
       .from(issues)
       .where(and(
         eq(issues.companyId, companyId),
@@ -219,8 +220,11 @@ export function createMissionWorkSettlement(db: Db) {
         isNull(issues.hiddenAt),
         sql`${issues.status} not in ('done', 'cancelled')`,
         sql`${issues.originKind} <> 'mission_main_executor_oversight'`,
-      ))
-      .limit(1)
-      .then((rows) => rows[0] ?? null);
+      ));
+    const proof = await loadMissionLatestCompletedRunProof(db, companyId, missionId);
+    if (!proof) return openRows[0] ? { id: openRows[0].id, status: openRows[0].status } : null;
+    const supersededIds = await classifySupersededFailedRunMissionIssueIds(db, companyId, missionId, proof, openRows);
+    const openWork = openRows.find((row) => !supersededIds.has(row.id));
+    return openWork ? { id: openWork.id, status: openWork.status } : null;
   };
 }

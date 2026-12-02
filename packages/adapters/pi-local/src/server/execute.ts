@@ -98,8 +98,28 @@ function buildSessionPath(sessionsDir: string, agentId: string, timestamp: strin
   return path.join(sessionsDir, `${safeTimestamp}-${agentId}.jsonl`);
 }
 
+function stdoutChunkHasLifecycleEvent(chunk: string): boolean {
+  for (const line of chunk.split("\n")) {
+    if (!line.includes('"type"')) continue;
+    try {
+      const eventType = (JSON.parse(line) as { type?: unknown }).type;
+      if (eventType === "turn_start" || eventType === "turn_end"
+        || eventType === "tool_execution_start" || eventType === "tool_execution_end") return true;
+    } catch {}
+  }
+  return false;
+}
+
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
   const { runId, agent, runtime, config, context, onLog, onActivity, onMeta, onSpawn, authToken } = ctx;
+  let lastOutputActivityMs = 0;
+  const emitOutputActivity = async (signal: string, suppress = false) => {
+    if (!onActivity || suppress) return;
+    const nowMs = Date.now();
+    if (nowMs - lastOutputActivityMs < 5_000) return;
+    lastOutputActivityMs = nowMs;
+    await onActivity(signal);
+  };
 
   const executeStartedAt = process.hrtime.bigint();
   const timing: PiLocalTiming = {};
@@ -462,6 +482,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       writeStdinChunk?.(`${JSON.stringify({ type: "abort", id: randomUUID() })}\n`);
     };
     const bufferedOnLog = async (stream: "stdout" | "stderr", chunk: string) => {
+      await emitOutputActivity(`${stream}_chunk`, stream === "stdout" && stdoutChunkHasLifecycleEvent(chunk));
       capturedOutput[stream] = appendWithCap(capturedOutput[stream], chunk);
       if (stream === "stderr") {
         // Pass stderr through immediately (not JSONL)

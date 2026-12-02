@@ -32,6 +32,7 @@ import {
 import type { QaFileOwnerRuntime } from "./qa-remediation-runtime.js";
 import type { FileOwnerExit, QaRemediationFileOwner } from "./qa-remediation-file-owner.js";
 import { readQaRemediationActualDrain } from "../../heartbeat-actual-drain.js";
+import { lockMissionTerminalFence } from "../../missions/terminal-cleanup-fence.js";
 
 export class QaRemediationReconcileError extends Error {
   constructor(readonly reason: string, options?: ErrorOptions) { super(`qa_remediation_reconcile_${reason}`, options); }
@@ -238,7 +239,8 @@ export async function reconcileQaRemediationReservation(db: Db,
       quality = await verifyQaRemediationQualityRoot(rawTx, request, reserved.preparation);
       if (!quality.ok) return { outcome: "held", reason: "invalid_reservation" as const, detail: quality.detail };
     }
-    // 관측된 기존 순서(acceptIssued/prepare): missions → workflowRuns, FOR NO KEY UPDATE.
+    // Canonical closeout order: terminal fence first, then mission/run row locks.
+    await lockMissionTerminalFence(rawTx as unknown as Db, request.companyId, request.missionId);
     const [mission] = await rawTx.select().from(missions).where(and(
       eq(missions.id, request.missionId), eq(missions.companyId, request.companyId))).for("no key update");
     if (!mission) throw new QaRemediationReconcileError("scope");
