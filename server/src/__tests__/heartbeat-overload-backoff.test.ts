@@ -6,6 +6,7 @@ import {
   buildProviderBackoffContract,
   classifyTransientProviderError,
   computeOverloadCooldownSec,
+  isPermanentProviderFailureError,
   isTransientServerOverloadError,
   PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS,
   providerBackoffClaimGate,
@@ -43,6 +44,17 @@ describe("provider transient classification", () => {
       "spawn glm ENOENT", "ECONNRESET while reading stdout", "exit code 1", "log reached 14293 bytes", "model glm-529x",
     ]) expect(isTransientServerOverloadError(text)).toBe(false);
     expect(isTransientServerOverloadError(null)).toBe(false);
+  });
+
+  it("never classifies common auth failure forms as transient even when congestion signals are present", () => {
+    for (const text of [
+      "429 authentication_error", "authentication required; 429", "503 authorization_error", "unauthenticated",
+      "429 invalid_api_key", "429 invalid_grant", "503 permission_denied", "503 access_denied", "429 forbidden",
+    ]) {
+      expect(isPermanentProviderFailureError(text)).toBe(true);
+      expect(classifyTransientProviderError(text)).toBeNull();
+      expect(isTransientServerOverloadError(text)).toBe(false);
+    }
   });
 
   it("keeps typed non-retryable and structured permanent failures supreme even when text contains 429/503", () => {
@@ -93,6 +105,13 @@ describe("provider backoff durable contract", () => {
       (({ parentRunId: _omit, ...rest }) => rest)(contract),
     ];
     for (const providerBackoff of variants) expect(readProviderBackoffContract({ providerBackoff }, parentRunId).kind).toBe("invalid");
+  });
+
+  it("rejects impossible UTC calendar dates instead of accepting normalized Date.parse output", () => {
+    const impossible = { ...contract, notBefore: "2026-02-31T00:00:00Z" };
+    expect(readProviderBackoffContract({ providerBackoff: impossible }, parentRunId).kind).toBe("invalid");
+    const validLeapDay = { ...contract, notBefore: "2024-02-29T00:00:00Z" };
+    expect(readProviderBackoffContract({ providerBackoff: validLeapDay }, parentRunId).kind).toBe("valid");
   });
 
   it("gates claims as wait before notBefore, due at/after it, absent ordinarily, and invalid when corrupt", () => {

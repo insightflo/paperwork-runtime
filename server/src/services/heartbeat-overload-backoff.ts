@@ -43,8 +43,16 @@ function hasAnyPhrase(text: string, phrases: readonly string[]): boolean {
 const PERMANENT_PROVIDER_STATUS_CODES = ["400", "401", "403", "404", "409", "422"] as const;
 const PERMANENT_PROVIDER_PHRASES = [
   "invalid api key",
+  "invalid grant",
+  "unauthenticated",
   "unauthorized",
+  "authentication error",
   "authentication failed",
+  "authentication required",
+  "authorization error",
+  "authorization required",
+  "access denied",
+  "permission denied",
   "token expired",
   "session expired",
   "forbidden",
@@ -84,7 +92,7 @@ export function isPermanentProviderFailureError(text: string | null | undefined)
   if (normalized.length === 0) return false;
   const tokenized = normalized.replace(/[_-]+/g, " ");
   return PERMANENT_PROVIDER_STATUS_CODES.some((code) => hasStandaloneStatusCode(normalized, code) || hasStandaloneStatusCode(tokenized, code))
-    || /(^|[^a-z])auth([^a-z]|$)/.test(normalized)
+    || /(^|[^a-z])(?:auth|authentication|authorization|unauthenticated|unauthorized)(?![a-z])/.test(normalized)
     || hasAnyPhrase(tokenized, PERMANENT_PROVIDER_PHRASES);
 }
 
@@ -200,8 +208,24 @@ export type ProviderBackoffReadResult =
 const PROVIDER_BACKOFF_CONTRACT_KEYS = new Set([
   "schemaVersion", "kind", "notBefore", "attempt", "maxAttempts", "errorClass", "parentRunId",
 ]);
-const UTC_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const UTC_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseStrictUtcIsoMs(value: string): number | null {
+  const match = UTC_ISO_RE.exec(value);
+  if (!match) return null;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const parsed = new Date(ms);
+  return parsed.getUTCFullYear() === Number(match[1])
+    && parsed.getUTCMonth() + 1 === Number(match[2])
+    && parsed.getUTCDate() === Number(match[3])
+    && parsed.getUTCHours() === Number(match[4])
+    && parsed.getUTCMinutes() === Number(match[5])
+    && parsed.getUTCSeconds() === Number(match[6])
+    ? ms
+    : null;
+}
 
 /** contextSnapshot.providerBackoff strict validator — malformed JSON 은 실행 근거가 아니다. */
 export function readProviderBackoffContract(
@@ -213,9 +237,7 @@ export function readProviderBackoffContract(
   if (!isRecord(value)) return { kind: "invalid" };
   if (Object.keys(value).some((key) => !PROVIDER_BACKOFF_CONTRACT_KEYS.has(key))) return { kind: "invalid" };
   const notBefore = value.notBefore;
-  const notBeforeMs = typeof notBefore === "string" && UTC_ISO_RE.test(notBefore)
-    ? Date.parse(notBefore)
-    : Number.NaN;
+  const notBeforeMs = typeof notBefore === "string" ? parseStrictUtcIsoMs(notBefore) : null;
   const contract = {
     schemaVersion: value.schemaVersion,
     kind: value.kind,
@@ -227,7 +249,7 @@ export function readProviderBackoffContract(
   };
   if (contract.schemaVersion !== PROVIDER_BACKOFF_SCHEMA_VERSION
     || contract.kind !== PROVIDER_BACKOFF_CONTRACT_KIND
-    || typeof contract.notBefore !== "string" || Number.isNaN(notBeforeMs)
+    || typeof contract.notBefore !== "string" || notBeforeMs === null
     || !Number.isInteger(contract.attempt)
     || (contract.attempt as number) < 1
     || (contract.attempt as number) > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS
