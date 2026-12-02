@@ -1,8 +1,9 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { conflict, HttpError } from "../../errors.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";
 import { canonicalUuidText } from "./mission-identity.js";
+import { OWNER_HUMAN_LAYER } from "./owner-human-request-contract.js";
 
 function canonicalIds(values: unknown[]) {
   return [...new Set(values.map(canonicalUuidText).filter((value): value is string => Boolean(value)))];
@@ -23,6 +24,155 @@ export interface OperatorDecisionFenceScopeInput {
       stepRunId?: unknown;
     } | null;
   };
+}
+
+export type MissionLatestCompletedRunProof = {
+  latestRunId: string;
+  completedAt: Date;
+  supersededFailedRunIds: ReadonlySet<string>;
+};
+
+type MissionRunProofRow = {
+  id: string;
+  status: string;
+  createdAt: Date | null;
+  startedAt: Date | null;
+  completedAt: Date | null;
+};
+type MissionIssueLineageRow = {
+  id: string;
+  originKind: string | null;
+  originId: string | null;
+  originRunId: string | null;
+};
+
+const RUN_SUCCESS = new Set(["completed", "succeeded", "done"]);
+const RUN_FAILURE = new Set(["failed", "error"]);
+const RUN_CANCELLED = new Set(["aborted", "cancelled", "canceled"]);
+const RUN_TERMINAL = new Set([...RUN_SUCCESS, ...RUN_FAILURE, ...RUN_CANCELLED]);
+const STEP_TERMINAL = new Set(["completed", "succeeded", "done", "failed", "error", "skipped", "cancelled", "canceled"]);
+const normalizeStatus = (status: string | null | undefined) => status?.trim().toLowerCase() ?? "";
+
+function latestRunByMissionOrder(runs: MissionRunProofRow[]) {
+  const keyed = runs.map((run) => ({ run, at: (run.createdAt ?? run.startedAt ?? run.completedAt)?.getTime() ?? 0 }));
+  keyed.sort((left, right) => right.at - left.at);
+  if (keyed.length > 1 && keyed[0]!.at === keyed[1]!.at) return null;
+  return keyed[0]?.run ?? null;
+}
+
+/** Successful latest-run proof is available only when every mission run and latest-step state is terminal. */
+export async function loadMissionLatestCompletedRunProof(
+  db: MissionTerminalCleanupDb,
+  companyId: string,
+  missionId: string,
+): Promise<MissionLatestCompletedRunProof | null> {
+  const runs = await db.select({
+    id: workflowRuns.id, status: workflowRuns.status, createdAt: workflowRuns.createdAt,
+    startedAt: workflowRuns.startedAt, completedAt: workflowRuns.completedAt,
+  }).from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)));
+  if (runs.length === 0 || runs.some((run) => !RUN_TERMINAL.has(normalizeStatus(run.status)))) return null;
+  const latest = latestRunByMissionOrder(runs);
+  if (!latest || !RUN_SUCCESS.has(normalizeStatus(latest.status)) || !latest.completedAt) return null;
+  const steps = await db.select({ status: workflowStepRuns.status }).from(workflowStepRuns)
+    .where(eq(workflowStepRuns.workflowRunId, latest.id));
+  if (steps.some((step) => !STEP_TERMINAL.has(normalizeStatus(step.status)))) return null;
+  return {
+    latestRunId: latest.id,
+    completedAt: latest.completedAt,
+    supersededFailedRunIds: new Set(runs.filter((run) => run.id !== latest.id && RUN_FAILURE.has(normalizeStatus(run.status)))
+      .map((run) => run.id)),
+  };
+}
+
+function directSupersededExecutionIssue(proof: MissionLatestCompletedRunProof, issue: MissionIssueLineageRow) {
+  if (issue.originKind !== "workflow_execution") return false;
+  const links = [issue.originRunId, issue.originId].filter((value): value is string => Boolean(value));
+  return links.length > 0 && links.every((value) => value === links[0]) && proof.supersededFailedRunIds.has(links[0]!);
+}
+
+function objectPayload(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+function exactKeys(payload: Record<string, unknown>, keys: string[]) {
+  const actual = Object.keys(payload).sort();
+  return actual.length === keys.length && keys.every((key, index) => actual[index] === key);
+}
+function exactToolRecoveryLink(row: typeof workflowTransitionEvents.$inferSelect,
+  issue: MissionIssueLineageRow, companyId: string, missionId: string, proof: MissionLatestCompletedRunProof) {
+  const payload = objectPayload(row.payload);
+  if (!payload || row.companyId !== companyId || row.missionId !== missionId || row.issueId !== issue.id
+    || row.eventType !== "owner_tool_recovery_target_v1" || row.layer !== OWNER_HUMAN_LAYER
+    || !row.workflowRunId || !proof.supersededFailedRunIds.has(row.workflowRunId)
+    || payload.kind !== "tool_step" || payload.workflowRunId !== row.workflowRunId
+    || payload.stepRunId !== row.workflowStepRunId) return false;
+  if (payload.schemaVersion === 1) {
+    return exactKeys(payload, ["kind", "schemaVersion", "stepRunId", "workflowRunId"])
+      && row.idempotencyKey === `owner-tool-card:${row.workflowStepRunId}`;
+  }
+  if (payload.schemaVersion === 2) {
+    return exactKeys(payload, ["anchorIssueId", "companyId", "kind", "missionId", "schemaVersion", "sourceIssueId", "stepRunId", "workflowRunId"])
+      && payload.companyId === companyId && payload.missionId === missionId && payload.anchorIssueId === issue.id
+      && payload.sourceIssueId === issue.originId
+      && row.idempotencyKey === `owner-tool-card:v2:${row.workflowStepRunId}:${issue.id}`;
+  }
+  return false;
+}
+
+/** Batch structured-lineage classifier; malformed or multiple tool links fail closed by remaining unsettled work. */
+export async function classifySupersededFailedRunMissionIssueIds(
+  db: MissionTerminalCleanupDb,
+  companyId: string,
+  missionId: string,
+  proof: MissionLatestCompletedRunProof,
+  allOpenIssues: readonly MissionIssueLineageRow[],
+): Promise<ReadonlySet<string>> {
+  const superseded = new Set<string>();
+  const directIssueIds = new Set<string>();
+  for (const issue of allOpenIssues) {
+    if (!directSupersededExecutionIssue(proof, issue)) continue;
+    directIssueIds.add(issue.id);
+    superseded.add(issue.id);
+  }
+  const unblockIssues = allOpenIssues.filter((issue) => issue.originKind === "mission_main_executor_unblock");
+  for (const issue of unblockIssues) {
+    if (issue.originId && directIssueIds.has(issue.originId)) superseded.add(issue.id);
+  }
+  const toolIssueIds = unblockIssues.map((issue) => issue.id);
+  if (toolIssueIds.length === 0 || proof.supersededFailedRunIds.size === 0) return superseded;
+  const rows = await db.select().from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, companyId),
+    eq(workflowTransitionEvents.missionId, missionId),
+    inArray(workflowTransitionEvents.issueId, toolIssueIds),
+    or(
+      eq(workflowTransitionEvents.eventType, "owner_tool_recovery_target_v1"),
+      sql`${workflowTransitionEvents.payload}->>'kind' = 'tool_step'`,
+      sql`${workflowTransitionEvents.idempotencyKey} like 'owner-tool-card:%'`,
+    ),
+  ));
+  const rowsByIssue = new Map<string, typeof rows>();
+  for (const row of rows) {
+    if (!row.issueId) continue;
+    rowsByIssue.set(row.issueId, [...(rowsByIssue.get(row.issueId) ?? []), row]);
+  }
+  for (const issue of unblockIssues) {
+    const links = rowsByIssue.get(issue.id) ?? [];
+    if (links.length === 1 && exactToolRecoveryLink(links[0]!, issue, companyId, missionId, proof)) superseded.add(issue.id);
+  }
+  return superseded;
+}
+
+/** Operator-visible recovery cards are closed once the mission's unique latest run is a completed success. */
+export async function assertMissionLatestCompletedRunRejectsOperatorDecision(
+  tx: MissionTerminalCleanupDb,
+  companyId: string,
+  missionId: string,
+): Promise<void> {
+  if (await loadMissionLatestCompletedRunProof(tx, companyId, missionId)) {
+    throw conflict("mission_terminal_operator_decision_rejected", {
+      reason: "mission_latest_workflow_run_completed",
+      missionId,
+    });
+  }
 }
 
 export async function resolveOperatorDecisionFenceMissionIds(

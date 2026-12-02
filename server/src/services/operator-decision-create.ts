@@ -15,7 +15,7 @@ import { lockLegacyOwnerHumanCardMission } from "./missions/owner-human-legacy-c
 import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-fence.js";
 import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./missions/terminal-cleanup-fence.js";
-import { assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection, resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
+import { assertMissionLatestCompletedRunRejectsOperatorDecision, assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection, resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
 import { triggerRecoveryAnalysisShadow } from "./recovery/recovery-analyst-run.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
@@ -137,8 +137,8 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     }
   }
 
-  async function loadReplay(companyId: string, requestKey: string, requestHash: string) {
-    const existing = await db.select().from(operatorDecisions).where(and(eq(operatorDecisions.companyId, companyId),
+  async function loadReplay(executor: GuardDb, companyId: string, requestKey: string, requestHash: string) {
+    const existing = await executor.select().from(operatorDecisions).where(and(eq(operatorDecisions.companyId, companyId),
       eq(operatorDecisions.requestKey, requestKey))).then((rows) => rows[0] ?? null);
     if (!existing) return null;
     if (existing.requestHash !== requestHash) throw conflictFor(existing.id, existing.status, "Operator decision request key conflict");
@@ -152,15 +152,10 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
     await assertOperatorDecisionMissionsOpen(db, companyId, preflightMissionIds);
     const lifetimeCard = isOwnerHumanLifetimeCard(validated.input);
     // Lifetime replay must pass the same locked authority/binding checks as a new create.
-    if (!lifetimeCard) {
-      const replay = await loadReplay(companyId, validated.input.requestKey, validated.requestHash);
-      if (replay) return replay;
-    }
-
     // [결정 가능성 게이트] 판단 정보 패킷(definition.humanReview)이 없는 카드는 UI 버튼 잠금과
     // resolve 422(human_review_packet_required)로 결정 불가능한 죽은 카드가 된다(실제 사례:
     // 2026-10-06 rebind 승인 요청 2건). 생성 단계에서 거부해 요청자가 패킷을 갖춰 다시 만들게 한다.
-    // 일반/구형 replay 는 이 게이트 앞에서 반환한다. 새 수명 카드는 아래 잠금 검사를 거친다.
+    // 일반/구형 replay 도 이 게이트를 통과한 뒤 잠금된 트랜잭션 안에서 반환한다. 새 수명 카드는 아래 잠금 검사를 거친다.
     if (!validated.input.definition.humanReview) {
       throw unprocessable("판단 주제, 근거 원본 위치, 해석, 영향과 다음 단계(definition.humanReview)가 없는 결정 카드는 만들 수 없습니다. 패킷을 갖춰 다시 요청해 주세요.",
         { code: "human_review_packet_required" });
@@ -185,6 +180,11 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
           const [lockedMission] = await tx.select({ id: missions.id, status: missions.status }).from(missions)
             .where(and(eq(missions.companyId, companyId), eq(missions.id, missionId))).for("update");
           if (lockedMission?.status === "completed" || lockedMission?.status === "cancelled") throw conflict("mission_terminal_operator_decision_rejected");
+          await assertMissionLatestCompletedRunRejectsOperatorDecision(tx, companyId, missionId);
+        }
+        if (!lifetimeCard) {
+          const replay = await loadReplay(tx, companyId, validated.input.requestKey, validated.requestHash);
+          if (replay) return { id: replay.decision.id, replayed: true };
         }
         const ownerCard = await lockOwnerHumanRequestCard(tx, companyId, validated.input, actor);
         if (ownerCard?.card) return { id: ownerCard.card.id, replayed: true };
@@ -266,7 +266,7 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
       }) : null;
       const concurrentReplay = lifetimeCard
         ? currentCardId ? { decision: await read.getRequired(currentCardId), replayed: true } : null
-        : await loadReplay(companyId, validated.input.requestKey, validated.requestHash);
+        : await loadReplay(db, companyId, validated.input.requestKey, validated.requestHash);
       if (concurrentReplay) return concurrentReplay;
       throw error;
     }
