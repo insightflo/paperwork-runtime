@@ -178,7 +178,7 @@ export const operatorDecisionSourceContextSchema = z.object({
       "Expected an application path, HTTP(S), or artifact URI",
     ),
   }).strict()).max(20),
-  targetSnapshot: operatorDecisionTargetSnapshotSchema.nullable().optional(),
+  rootCause: nullableNormalized(1, 500).optional(), failureKey: nullableNormalized(1, 500).optional(), targetSnapshot: operatorDecisionTargetSnapshotSchema.nullable().optional(),
 }).strict();
 
 const createShape = z.object({
