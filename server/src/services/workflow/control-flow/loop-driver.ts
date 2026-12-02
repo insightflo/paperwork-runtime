@@ -93,24 +93,20 @@ const MAX_FAILING_CHECKS = 12;
 const MAX_FAILING_CHECK_CHARS = 1500;
 
 function feedbackRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
 function sanitizeFeedbackText(value: unknown): string {
-  let text = "";
-  if (typeof value === "string") text = value;
-  else if (["number", "boolean", "bigint"].includes(typeof value)) text = String(value);
-  else if (value && typeof value === "object") {
+  let text = typeof value === "string" ? value
+    : ["number", "boolean", "bigint"].includes(typeof value) ? String(value) : "";
+  if (!text && value && typeof value === "object") {
     try { text = JSON.stringify(value) ?? ""; } catch { text = ""; }
   }
   return text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function clipFeedbackText(text: string, maxChars: number): string {
-  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 3).trimEnd()}...`;
-}
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 3).trimEnd()}...`; }
 
 function formatFailingCheck(check: unknown): string | null {
   const record = feedbackRecord(check);
@@ -128,17 +124,12 @@ function readMechanicalQaToolFailingChecks(metadata: unknown): string | null {
   const data = feedbackRecord(feedbackRecord(feedbackRecord(metadata)?.toolResult)?.data);
   const checks = data?.checks;
   if (!Array.isArray(checks)) return null;
-  const formatted = checks
-    .filter((check) => feedbackRecord(check)?.ok === false)
-    .map(formatFailingCheck)
-    .filter((check): check is string => check !== null);
+  const formatted = checks.filter((check) => feedbackRecord(check)?.ok === false)
+    .map(formatFailingCheck).filter((check): check is string => check !== null);
   if (formatted.length === 0) return null;
 
-  const selected = formatted.slice(0, MAX_FAILING_CHECKS);
-  const rendered: string[] = [];
-  let used = 0;
-  let omittedCount = formatted.length - selected.length;
-  let truncated = omittedCount > 0;
+  const selected = formatted.slice(0, MAX_FAILING_CHECKS), rendered: string[] = [];
+  let used = 0, omittedCount = formatted.length - selected.length, truncated = omittedCount > 0;
   for (const [index, item] of selected.entries()) {
     const separator = rendered.length > 0 ? 2 : 0;
     if (used + separator + item.length > MAX_FAILING_CHECK_CHARS) {
@@ -154,20 +145,33 @@ function readMechanicalQaToolFailingChecks(metadata: unknown): string | null {
   }
   const body = rendered.join("; ");
   if (!truncated) return body;
-  const suffix = omittedCount > 0 ? ` ... (+${omittedCount} more)` : " ...";
-  const bodyBudget = Math.max(0, MAX_FAILING_CHECK_CHARS - suffix.length);
+  const suffix = omittedCount > 0 ? ` ... (+${omittedCount} more)` : " ...",
+    bodyBudget = Math.max(0, MAX_FAILING_CHECK_CHARS - suffix.length);
   return `${body.length > bodyBudget ? body.slice(0, bodyBudget).trimEnd() : body}${suffix}`;
 }
 
+/** Structured evidence only: result inputDigest plus receipt input; never a verdict/control-flow input. */
+function readMechanicalQaInputDigest(metadata: unknown): string | null {
+  const root = feedbackRecord(metadata), result = feedbackRecord(root?.toolResult);
+  const digestRecord = feedbackRecord(feedbackRecord(result?.data)?.inputDigest);
+  const receiptInput = feedbackRecord(feedbackRecord(root?.toolArtifactReceipt)?.input);
+  const pick = <T,>(values: unknown[], test: (value: unknown) => value is T) => values.find(test);
+  const sha256 = pick([digestRecord?.sha256, receiptInput?.sha256],
+    (value): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
+  const workProductId = pick([digestRecord?.workProductId, receiptInput?.workProductId],
+    (value): value is string => typeof value === "string" && value.length > 0);
+  const byteSize = pick([digestRecord?.byteSize, receiptInput?.byteSize],
+    (value): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0);
+  if (!sha256 || !workProductId || byteSize === undefined) return null;
+  const mode = (digestRecord?.mode ?? receiptInput?.mode) === "html" ? "html" : "content";
+  return `Input digest: sha256=${sha256} mode=${mode} workProduct=${workProductId} bytes=${byteSize}`; }
+
 /** 기계 QA 재작업 피드백 렌더 — 총 2000자, 실패 체크 상세는 1500자까지 보존. */
-function renderMechanicalQaFeedback(stepId: string, failingChecks: string): string {
+function renderMechanicalQaFeedback(stepId: string, failingChecks: string, inputDigestLine: string | null = null): string {
   const checks = clipFeedbackText(sanitizeFeedbackText(failingChecks) || "tool checks failed", MAX_FAILING_CHECK_CHARS);
-  return [
-    `### Mechanical QA gate feedback: ${stepId}`,
-    `Verdict: REQUEST_CHANGES (mechanical content rules)`,
-    `Failing checks: ${checks}`,
-    `Fix the flagged content-rule violations in the registered work product and re-register it.`,
-  ].join("\n").slice(0, 2000);
+  return [`### Mechanical QA gate feedback: ${stepId}`, `Verdict: REQUEST_CHANGES (mechanical content rules)`,
+    `Failing checks: ${checks}`, ...(inputDigestLine ? [inputDigestLine] : []),
+    `Fix the flagged content-rule violations in the registered work product and re-register it.`].join("\n").slice(0, 2000);
 }
 
 export interface ApplyBackEdgeReworkInput {
@@ -234,7 +238,8 @@ async function loadQaReworkFeedback(input: {
   const failingChecks = summary === "qa_artifact_verdict_failed"
     ? readMechanicalQaToolFailingChecks(qaStepRun.metadata) ?? "tool checks failed"
     : summary.slice("qa_artifact_runtime_checks_failed:".length);
-  return renderMechanicalQaFeedback(qaStepRun.stepId, failingChecks || "tool checks failed");
+  return renderMechanicalQaFeedback(qaStepRun.stepId, failingChecks || "tool checks failed",
+    readMechanicalQaInputDigest(qaStepRun.metadata));
 }
 
 interface RejectedQaWithFindings {
@@ -423,23 +428,10 @@ export async function applyBackEdgeReworkPass(
       const findingsByQaStepId = new Map<string, readonly WorkflowVerdictFinding[] | null>(
         rejectedWithFindings.map((r) => [r.qaStepId, r.effectiveFindings]),
       );
-      const remediation = await tryQaRemediationPass({
-        db,
-        run,
-        steps,
-        producerStep: step,
-        producerRun: stepRun,
-        rejectedQas,
-        findingsByQaStepId,
-        refireQaStep: input.refireQaStep,
-      });
-      if (remediation.outcome === "applied") {
-        remediatedCount += 1;
-        continue;
-      }
-      if (remediation.outcome === "waiting") {
-        continue;
-      }
+      const remediation = await tryQaRemediationPass({ db, run, steps, producerStep: step,
+        producerRun: stepRun, rejectedQas, findingsByQaStepId, refireQaStep: input.refireQaStep });
+      if (remediation.outcome === "applied") { remediatedCount += 1; continue; }
+      if (remediation.outcome === "waiting") continue;
     }
 
     const attempt: StepIterationAttempt = {
@@ -461,40 +453,21 @@ export async function applyBackEdgeReworkPass(
       const hasSourceScopeItems = !!layered?.findings?.some(
         (finding) => finding.layer === "source_data" || promotedIds.has(finding.id),
       );
-      const baseFeedback = await loadQaReworkFeedback({
-        db,
-        companyId: run.companyId,
-        qaIssueId: q.qaRun?.issueId ?? null,
-        workflowRunId: q.qaRun?.workflowRunId ?? null,
-        workflowStepRunId: q.qaRun?.id ?? null,
-      });
+      const baseFeedback = await loadQaReworkFeedback({ db, companyId: run.companyId,
+        qaIssueId: q.qaRun?.issueId ?? null, workflowRunId: q.qaRun?.workflowRunId ?? null,
+        workflowStepRunId: q.qaRun?.id ?? null });
       const feedback = hasSourceScopeItems && layered?.findings
         ? [baseFeedback, renderSourceScopeTag(layered.findings, promotedIds)].filter((part) => part !== null).join("\n\n")
         : baseFeedback;
-      qaFeedbacks.push({
-        qaStepId: q.edge.stepId,
-        qaIssueId: q.qaRun?.issueId ?? null,
-        feedback,
-      });
+      qaFeedbacks.push({ qaStepId: q.edge.stepId, qaIssueId: q.qaRun?.issueId ?? null, feedback });
     }
-    const reworkContract = buildWorkflowReworkContract({
-      producerStepId: step.id,
-      qaFeedbacks,
-      currentIteration,
-      maxIterations,
-      dependencyArtifacts,
+    const reworkContract = buildWorkflowReworkContract({ producerStepId: step.id, qaFeedbacks,
+      currentIteration, maxIterations, dependencyArtifacts,
       producerIssueInstruction: producerOwnContext.instruction,
-      producerWorkProducts: producerOwnContext.workProducts,
-    });
+      producerWorkProducts: producerOwnContext.workProducts });
 
-    await resetStepRunForRework({
-      db,
-      stepRun,
-      companyId: run.companyId,
-      attempt,
-      reworkContract,
-      reason: `qa_request_changes(merged back-edge ${step.id}←[${rejectedQas.map((q) => q.edge.stepId).join(",")}], iteration ${currentIteration}/${maxIterations})`,
-    });
+    await resetStepRunForRework({ db, stepRun, companyId: run.companyId, attempt, reworkContract,
+      reason: `qa_request_changes(merged back-edge ${step.id}←[${rejectedQas.map((q) => q.edge.stepId).join(",")}], iteration ${currentIteration}/${maxIterations})` });
     // Phase 5 (plan 8.1 delivery verification): 각 반려 QA 마다 best-effort company-scoped quality
     //   review item. Narrow dedupe by QA issue id; carry run/step context in triggerMetadata +
     //   evidence `expected` so the collector knows what to probe.
@@ -526,13 +499,9 @@ export async function applyBackEdgeReworkPass(
         }
       }
     }
-    if (stepRun.issueId) {
-      await db.insert(issueComments).values({
-        companyId: run.companyId,
-        issueId: stepRun.issueId,
-        body: renderWorkflowReworkComment(reworkContract, normalizeSystemLanguage(producerOwnContext.defaultLanguage)),
-      });
-    }
+    if (stepRun.issueId) await db.insert(issueComments).values({ companyId: run.companyId,
+      issueId: stepRun.issueId,
+      body: renderWorkflowReworkComment(reworkContract, normalizeSystemLanguage(producerOwnContext.defaultLanguage)) });
     reworkedCount += 1;
 
     // [mechanical QA requeue — 2026-10-17] 백엔지 재작업이 생산자를 리셋하면, 반려된 이슈 없는

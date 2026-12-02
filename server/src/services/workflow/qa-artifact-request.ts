@@ -170,8 +170,25 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
       || !isDeepStrictEqual(currentPaths, paths)) throw new Error("qa_artifact_request_stale");
     if (readObject(current).requestId === input.requestId) {
       const saved = current as typeof snapshot;
-      if (!isDeepStrictEqual(identity(saved), identity(snapshot))) throw new Error("qa_artifact_request_conflict");
-      return saved;
+      if (isDeepStrictEqual(identity(saved), identity(snapshot))) return saved;
+      const authority = (value: typeof snapshot) => {
+        const { input: _, ...scope } = identity(value);
+        return scope;
+      };
+      const inputChanged = saved.input.workProductId !== snapshot.input.workProductId
+        || !isDeepStrictEqual(saved.input.producer, snapshot.input.producer)
+        || saved.input.sha256 !== snapshot.input.sha256 || saved.input.byteSize !== snapshot.input.byteSize;
+      if (!inputChanged || !isDeepStrictEqual(authority(saved), authority(snapshot))) throw new Error("qa_artifact_request_conflict");
+      const replaced = await tx.update(workflowStepRuns).set({ metadata:
+        sql`${workflowStepRuns.metadata} || ${JSON.stringify({ toolArtifactRequest: snapshot })}::jsonb` }).where(and(
+          eq(workflowStepRuns.id, step.id), eq(workflowStepRuns.status, "running"),
+          eq(workflowStepRuns.executionGeneration, row.step.executionGeneration), eq(workflowStepRuns.retryCount, row.step.retryCount),
+          eq(workflowStepRuns.iterationIndex, row.step.iterationIndex), eq(workflowStepRuns.lastDispatchRequestId, input.requestId),
+          sql`${workflowStepRuns.metadata} IS NOT DISTINCT FROM ${JSON.stringify(step.metadata)}::jsonb`,
+          sql`NOT (${workflowStepRuns.metadata} ? 'toolResult') AND NOT (${workflowStepRuns.metadata} ? 'toolArtifactReceipt')`,
+        )).returning({ id: workflowStepRuns.id });
+      if (replaced.length !== 1) throw new Error("qa_artifact_request_stale");
+      return snapshot;
     }
     if (!isDeepStrictEqual(current, observed)) throw new Error("qa_artifact_request_stale");
     const updated = await tx.update(workflowStepRuns).set({ metadata:
