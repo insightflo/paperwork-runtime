@@ -10,7 +10,7 @@ import {
   updateToolDefinitionSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
-import { conflict, notFound } from "../errors.js";
+import { conflict, notFound, unprocessable } from "../errors.js";
 import { logActivity } from "../services/activity-log.js";
 import { toolService } from "../services/tools/registry.js";
 import { assertHttpArtifactAssertionFloor } from "../services/tools/response-contract-floor.js";
@@ -25,6 +25,33 @@ type ToolDefinitionRoutesOptions = {
   executeTest?: ToolTestExecutor;
   httpHandlerLifetime?: ReturnType<typeof createHttpHandlerLifetime>;
 };
+
+const REDACTED_SCAN_MAX_DEPTH = 32;
+
+export const REDACTED_PLACEHOLDER_CODE = "redacted_placeholder_not_allowed";
+
+/** Depth-bounded, cycle-safe scan for the mask sentinel at any string leaf. */
+function containsRedactedPlaceholder(value: unknown, seen: WeakSet<object>, depth = 0): boolean {
+  if (typeof value === "string") return value.includes(REDACTED_EVENT_VALUE);
+  if (depth >= REDACTED_SCAN_MAX_DEPTH) return false;
+  if (typeof value !== "object" || value === null) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  const children = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  return children.some((child) => containsRedactedPlaceholder(child, seen, depth + 1));
+}
+
+/**
+ * [purpose] Fail closed before any DB write when a caller echoes a masked GET payload back.
+ * A "***REDACTED***" leaf would otherwise overwrite the real stored secret.
+ */
+function assertNoRedactedPlaceholder(adapterConfig: unknown) {
+  if (!containsRedactedPlaceholder(adapterConfig, new WeakSet())) return;
+  throw unprocessable(
+    `adapterConfig must not contain redacted placeholder literals ('${REDACTED_EVENT_VALUE}'); omit unchanged secret fields or provide the real secretId/value`,
+    { code: REDACTED_PLACEHOLDER_CODE },
+  );
+}
 
 async function requireCompanyTool(db: Db, companyId: string, toolId: string) {
   const tool = await toolService.getDefinitionById(db, toolId);
@@ -131,6 +158,7 @@ export function toolDefinitionRoutes(db: Db, options: ToolDefinitionRoutesOption
     const companyId = req.params.companyId as string;
     const toolId = req.params.toolId as string;
     await assertCompanyAdminAccess(access, req, companyId);
+    assertNoRedactedPlaceholder(req.body.adapterConfig);
     const existing = await requireCompanyTool(db, companyId, toolId);
     const detachesSourceOwnership =
       existing.adapterConfig.source === "tool-registry"
