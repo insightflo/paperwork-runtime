@@ -338,9 +338,9 @@ export async function executeCoreWorkflowTool(input: {
   } catch (error) {
     if (invocationProvenance?.phase === "prepared") await recordToolCallProvenance(input.db, invocationProvenance, "threw");
     const typed = error as Error & { code?: string | number; exitCode?: number; stdout?: unknown; stderr?: unknown };
-    const stdout = typeof typed.stdout === "string" ? typed.stdout.trim() : "", stderr = typeof typed.stderr === "string" ? typed.stderr.trim() : "";
-    const code = typed.code === undefined ? "" : ` (exit: ${String(typed.code)})`, status = error instanceof HttpError && error.status === 409 && typed.message === "qa_artifact_consumer_receipt_required" ? 409 : (error instanceof ToolProgressError && error.status === 422) || typed.message.startsWith("artifact_contract_") ? 422 : 500;
-    const message = adapterConfig.progress !== undefined && status !== 409 && !(error instanceof ToolProgressError) && !(error instanceof QaArtifactRejectionError) && !typed.message.startsWith("artifact_contract_") ? "tool_progress_execution_failed" : typed.message;
-    return { status, body: { error: `${message}${code}`, data: { stdout, ...(typed.exitCode === undefined ? {} : { exitCode: typed.exitCode }) }, stderr, tool: input.toolName, source: "core", invocationProvenance } };
+    const stdout = typeof typed.stdout === "string" ? typed.stdout.trim() : "", stderr = typeof typed.stderr === "string" ? typed.stderr.trim() : "", code = typed.code === undefined ? "" : ` (exit: ${String(typed.code)})`;
+    const status = error instanceof HttpError && error.status === 409 && typed.message === "qa_artifact_consumer_receipt_required" ? 409 : (error instanceof ToolProgressError && error.status === 422) || typed.message.startsWith("artifact_contract_") ? 422 : 500, message = adapterConfig.progress !== undefined && status !== 409 && !(error instanceof ToolProgressError) && !(error instanceof QaArtifactRejectionError) && !typed.message.startsWith("artifact_contract_") ? "tool_progress_execution_failed" : typed.message;
+    const checks = error instanceof QaArtifactRejectionError && error.message === "qa_artifact_verdict_failed" ? error.checks : undefined;
+    return { status, body: { error: `${message}${code}`, data: { stdout, ...(typed.exitCode === undefined ? {} : { exitCode: typed.exitCode }), ...(checks === undefined ? {} : { checks }) }, stderr, tool: input.toolName, source: "core", invocationProvenance } };
   }
 }

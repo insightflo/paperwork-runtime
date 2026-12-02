@@ -4,7 +4,7 @@ import { z } from "zod";
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { adaptQaResult, toolArtifactReceiptSchema, type ToolArtifactReceipt } from "@paperclipai/shared/validators/workflow-artifact";
+import { adaptQaResult, toolArtifactReceiptSchema, type QaCheck, type ToolArtifactReceipt } from "@paperclipai/shared/validators/workflow-artifact";
 import { artifactRelativePathSchema } from "@paperclipai/shared/validators/artifact-contract";
 import { captureArtifactRoot, digest, readArtifactBytes } from "./artifact-files.js";
 import { readCompletedSourceArtifactAttempt, readFrozenArtifactAttempt, type FrozenArtifactAttempt } from "./artifact-contract-runtime.js";
@@ -22,18 +22,18 @@ type QaReceiptRequestScope = Pick<ToolArtifactReceipt,
   "companyId" | "missionId" | "workflowRunId" | "stepRunId" | "stepId" | "executionGeneration"
   | "retryCount" | "iterationIndex" | "requestId" | "outputRoot" | "outputRootHash" | "input">;
 function projectQaReceiptRequestScope(s: QaReceiptRequestScope): QaReceiptRequestScope {
-  return {
-    companyId: s.companyId, missionId: s.missionId, workflowRunId: s.workflowRunId,
-    stepRunId: s.stepRunId, stepId: s.stepId, executionGeneration: s.executionGeneration,
-    retryCount: s.retryCount, iterationIndex: s.iterationIndex, requestId: s.requestId,
-    outputRoot: s.outputRoot, outputRootHash: s.outputRootHash, input: s.input,
-  };
+  return { companyId: s.companyId, missionId: s.missionId, workflowRunId: s.workflowRunId, stepRunId: s.stepRunId, stepId: s.stepId,
+    executionGeneration: s.executionGeneration, retryCount: s.retryCount, iterationIndex: s.iterationIndex, requestId: s.requestId,
+    outputRoot: s.outputRoot, outputRootHash: s.outputRootHash, input: s.input };
 }
 /** Server-verifier rejection, distinct from child diagnostics and invalid machine results. */
+export type QaArtifactRejectionCheck = { id: string; ok: boolean; detail?: unknown };
 export class QaArtifactRejectionError extends Error {
-  constructor(message: "qa_artifact_verdict_failed" | `qa_artifact_runtime_checks_failed:${string}`) {
+  readonly checks?: readonly QaArtifactRejectionCheck[];
+  constructor(message: "qa_artifact_verdict_failed" | `qa_artifact_runtime_checks_failed:${string}`, options?: { checks?: readonly QaCheck[] }) {
     super(message);
     this.name = "QaArtifactRejectionError";
+    if (options?.checks) this.checks = options.checks.map(({ id, ok, detail }) => ({ id, ok, ...(detail === undefined ? {} : { detail }) }));
   }
 }
 /** Declared files only, relative to the configured deployment root. */
@@ -80,7 +80,7 @@ export async function verifyQaArtifact(request: { snapshot: Snapshot }, tool: { 
     toolId: tool.id, toolName: tool.name, toolDeployment,
     ...(frozen ? { contractHash: frozen.contractHash, qaConfigHash: frozen.qaConfigHash, pluginChecks: qa.checks } : {}) });
   // Only a result bound to valid request data and intact captured bytes can request content rework.
-  if (!qa.ok || qa.checks.some(c => !c.ok)) throw new QaArtifactRejectionError("qa_artifact_verdict_failed");
+  if (!qa.ok || qa.checks.some(c => !c.ok)) throw new QaArtifactRejectionError("qa_artifact_verdict_failed", { checks: qa.checks });
   let runtimeChecks;
   if (frozen) {
     const document = s.input.mode === "html" ? { html: source!.toString("utf8") }
