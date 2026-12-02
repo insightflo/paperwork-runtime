@@ -1,10 +1,12 @@
 // [purpose] Serialize exception-huddle reopen checks and convening for one
 //   (company, mission, workflow run, source step) inside one database transaction.
-// [lock-order] Mission terminal fence first, narrower convene key second; never invert.
+// [lock-order] This helper takes ONLY its dedicated convene key. It must not take the mission
+//   terminal fence: `withReplacementFirstDelivery` already holds the `missions` row FOR UPDATE
+//   before the loop-driver handoff runs, while mission-fenced issue writes take that fence before
+//   the same mission row. Taking the fence here closes an AB/BA cycle with those callers.
 
 import { sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 
 export type ExceptionHuddleTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type ExceptionHuddleDbOrTx = Db | ExceptionHuddleTx;
@@ -21,8 +23,10 @@ function isDrizzleTransaction(dbOrTx: ExceptionHuddleDbOrTx): dbOrTx is Exceptio
 }
 
 /**
- * Wake admission inside huddle creation re-takes the broader mission fence. Keeping
- * that fence ahead of the narrower convene key preserves one global lock order.
+ * The wider mission fence is deliberately absent here. Mutual exclusion for concurrent handoffs of
+ * the same huddle key is what this helper owes; the later wake admission inside convening
+ * (`assertExecutableWakeMissionAdmission` -> `resolveExecutableWakeMissionScope`) still takes the
+ * mission fence on its own, inside its existing global order, exactly as every other wake producer.
  */
 export async function withExceptionHuddleConveneTransaction<T>(
   dbOrTx: ExceptionHuddleDbOrTx,
@@ -30,7 +34,6 @@ export async function withExceptionHuddleConveneTransaction<T>(
   run: (tx: ExceptionHuddleTx) => Promise<T>,
 ): Promise<T> {
   const execute = async (tx: ExceptionHuddleTx) => {
-    await lockMissionTerminalFence(tx, identity.companyId, identity.missionId);
     const lockKey = `exception_huddle_convene:${identity.companyId}:${identity.missionId}:${identity.workflowRunId}:${identity.sourceStepId}`;
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
     return run(tx);
