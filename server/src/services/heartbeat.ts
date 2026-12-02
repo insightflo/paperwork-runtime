@@ -242,9 +242,10 @@ import { deriveTaskKey, readNonEmptyString, resolveAdapterFallbackAttempt } from
 import { enqueueAdapterFallbackRun, enqueueProcessLossRetry, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 import { handleTurnBudgetFailureRetry } from "./heartbeat-turn-budget-retry.js";
 import {
+  buildProviderBackoffContract,
   overloadBackoffEventMessage,
+  providerBackoffClaimGate,
   resolveOverloadFailureHandling,
-  scheduleOverloadCooldownRetry,
 } from "./heartbeat-overload-backoff.js";
 import { withoutWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import { assertHeartbeatRecoveryAdmission, claimQueuedRunWithRecoveryGuard, claimAvailableHeartbeatRuns,
@@ -1498,7 +1499,28 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
   //   heartbeat-retry-enqueue.ts 로 기계적 이동했다(동작 무변경). deps 는 이 팩토리 클로저를 그대로 주입.
   const retryEnqueueDeps: HeartbeatRetryEnqueueDeps = { db, resolveSessionBeforeForWakeup, appendRunEvent };
 
-
+  async function enqueueProviderBackoffRetry(
+    run: typeof heartbeatRuns.$inferSelect,
+    agent: typeof agents.$inferSelect,
+    overloadFailure: ReturnType<typeof resolveOverloadFailureHandling>,
+  ) {
+    if (!overloadFailure.retryQueued || !overloadFailure.errorClass) return null;
+    const now = new Date();
+    try {
+      return await enqueueProcessLossRetry(retryEnqueueDeps, run, agent, now, {
+        kind: "adapter_failed_transient",
+        providerBackoff: buildProviderBackoffContract({
+          parentRunId: run.id,
+          attempt: overloadFailure.attempt,
+          errorClass: overloadFailure.errorClass,
+          now,
+        }),
+      });
+    } catch (error) {
+      logger.warn({ err: error, runId: run.id }, "durable provider backoff retry enqueue failed");
+      return null;
+    }
+  }
 
   async function countRunningRunsForAgent(agentId: string) {
     const activeClause = await lifecycleActiveClause(db);
@@ -1511,6 +1533,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
   async function claimQueuedRun(run: typeof heartbeatRuns.$inferSelect,
     notificationSink?: ReplacementRootNotifications) {
+    const backoffGate = providerBackoffClaimGate(run.contextSnapshot, new Date(), run.retryOfRunId);
+    if (backoffGate === "wait" || backoffGate === "invalid") return { kind: "not_claimed" as const };
     const ownerRuntime = c5OwnerRuntime;
     if (is(db, PgTransaction) && !ownerRuntime) {
       // Validate correction ancestry before registering; a savepoint cannot own execution.
@@ -4516,39 +4540,30 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             ? Math.max(0, (finishedRef.getTime() - finalizedRun.startedAt.getTime()) / 1000)
             : Number.POSITIVE_INFINITY;
           // [s34-w1 overload] provider 429/일시 과부하는 일시 재시도 게이트(duration/1회 캡)와
-          //   폴백 체인 대신 쿨다운 백오프 재시도로 흡수한다. 예산 소진 시에도 인간 카드 없이
-          //   defer 한다(사용자 원칙 — overload ≠ 계정 한도 소진).
+          //   폴백 체인 대신 durable 백오프 child 로 흡수한다. 6회 소진 후에는 defer 없이 일반 정산한다.
           const overloadFailure = resolveOverloadFailureHandling({
             errorText: finalizedRun.error ?? adapterResult.errorMessage ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
             errorCode: failedErrorCode,
             processLossRetryCount: finalizedRun.processLossRetryCount,
           });
           if (overloadFailure.isOverload) {
-            overloadBackoffDeferred = true;
+            const backoffRetryRun = await enqueueProviderBackoffRetry(finalizedRun, agent, overloadFailure);
+            overloadBackoffDeferred = Boolean(backoffRetryRun);
             await appendRunEvent(finalizedRun, seq++, {
               eventType: "lifecycle",
               stream: "system",
               level: "warn",
-              message: overloadBackoffEventMessage(overloadFailure),
+              message: backoffRetryRun || !overloadFailure.retryQueued
+                ? overloadBackoffEventMessage(overloadFailure)
+                : "Run failed (transient server overload) — durable retry scheduling failed; ordinary settlement may proceed",
               payload: {
                 exitCode: adapterResult.exitCode ?? null,
                 errorMessage: adapterResult.errorMessage ?? null,
                 overloadAttempt: overloadFailure.attempt,
                 cooldownSec: overloadFailure.cooldownSec,
+                retryRunId: backoffRetryRun?.id ?? null,
               },
             }).catch(() => undefined);
-            if (overloadFailure.retryQueued) {
-              scheduleOverloadCooldownRetry({
-                cooldownSec: overloadFailure.cooldownSec,
-                enqueue: () => enqueueProcessLossRetry(retryEnqueueDeps, finalizedRun, agent, new Date(), {
-                  kind: "adapter_failed_transient",
-                }),
-                onError: (enqueueErr) => logger.warn(
-                  { err: enqueueErr, runId: finalizedRun.id },
-                  "overload cooldown retry enqueue failed",
-                ),
-              });
-            }
           }
           const devinLocalRoutingRecovery = resolveDevinLocalRoutingRecovery({
             context: finalizedRun.contextSnapshot,
@@ -4817,37 +4832,29 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           ? Math.max(0, ((failedRun.finishedAt ?? new Date()).getTime() - failedRun.startedAt.getTime()) / 1000)
           : Number.POSITIVE_INFINITY;
         // [s34-w1 overload] provider 429/일시 과부하는 일시 재시도 게이트(duration/1회 캡)와
-        //   폴백 체인 대신 쿨다운 백오프 재시도로 흡수한다. 예산 소진 시에도 인간 카드 없이 defer.
+        //   폴백 체인 대신 durable 백오프 child 로 흡수한다. 6회 소진 후에는 defer 없이 일반 정산한다.
         const overloadFailure = resolveOverloadFailureHandling({
           errorText: failedRun.error ?? message,
           errorCode,
           processLossRetryCount: failedRun.processLossRetryCount,
         });
         if (overloadFailure.isOverload && !c5Held) {
-          overloadBackoffDeferred = true;
+          const backoffRetryRun = await enqueueProviderBackoffRetry(failedRun, agent, overloadFailure);
+          overloadBackoffDeferred = Boolean(backoffRetryRun);
           await appendRunEvent(failedRun, seq++, {
             eventType: "lifecycle",
             stream: "system",
             level: "warn",
-            message: overloadBackoffEventMessage(overloadFailure),
+            message: backoffRetryRun || !overloadFailure.retryQueued
+              ? overloadBackoffEventMessage(overloadFailure)
+              : "Run failed (transient server overload) — durable retry scheduling failed; ordinary settlement may proceed",
             payload: {
               errorMessage: message,
               overloadAttempt: overloadFailure.attempt,
               cooldownSec: overloadFailure.cooldownSec,
+              retryRunId: backoffRetryRun?.id ?? null,
             },
           });
-          if (overloadFailure.retryQueued) {
-            scheduleOverloadCooldownRetry({
-              cooldownSec: overloadFailure.cooldownSec,
-              enqueue: () => enqueueProcessLossRetry(retryEnqueueDeps, failedRun, agent, new Date(), {
-                kind: "adapter_failed_transient",
-              }),
-              onError: (enqueueErr) => logger.warn(
-                { err: enqueueErr, runId: failedRun.id },
-                "overload cooldown retry enqueue failed",
-              ),
-            });
-          }
         }
         const devinLocalRoutingRecovery = resolveDevinLocalRoutingRecovery({
           context: failedRun.contextSnapshot,

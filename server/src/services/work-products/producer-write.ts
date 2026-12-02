@@ -9,6 +9,7 @@ import { registeredProducer } from "./producer-provenance.js";
 import { matchWorkProductContractPromotion, recordContractPromotionAudit, type ContractPromotionMatch } from "./contract-promotion.js";
 import { metadataPath, sealProducerWrite, type PinnedProducerSealFile } from "./producer-seal.js";
 import { recordWorkProductProgress } from "./progress-evidence.js";
+import { supersedeStaleQaArtifactInputsAfterRegistration } from "../workflow/qa-artifact-input-freshness.js";
 
 type IssueWorkProductRow = typeof issueWorkProducts.$inferSelect;
 
@@ -143,6 +144,7 @@ export function workProductProducerWrite(db: Db) {
         if (inserted) await recordWorkProductProgress(tx, inserted, producer, sealed.seal);
         return inserted;
       });
+      if (row) await supersedeStaleQaArtifactInputsAfterRegistration(db, row);
       return row;
     },
 
@@ -168,6 +170,7 @@ export function workProductProducerWrite(db: Db) {
         if (updated) await recordWorkProductProgress(tx, updated, producer, sealed.seal, existing);
         return updated;
       });
+      if (row) await supersedeStaleQaArtifactInputsAfterRegistration(db, row);
       return row;
     },
 
