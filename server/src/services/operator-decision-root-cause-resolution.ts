@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import { readTargetSnapshot } from "./operator-decision-currentness.js";
@@ -19,7 +19,7 @@ export async function collectRootCauseResolution(db: Db, companyId: string, snap
       const [retry] = await db.select({ id: workflowRuns.id }).from(workflowRuns).where(and(
         eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, run.missionId),
         eq(workflowRuns.workflowId, run.workflowId), eq(workflowRuns.status, "completed"),
-        sql`${workflowRuns.createdAt} > ${run.createdAt}`,
+        gt(workflowRuns.createdAt, run.createdAt),
       )).limit(1);
       if (retry) return "retry_succeeded";
     }
