@@ -136,8 +136,10 @@ export async function executeAgentArtifactTool(input: CoreInput, execute: typeof
     // Settling must not replace the call's real result; an unsettled claim is recovered at the
     // next bind once its owning heartbeat is no longer running.
     if (binding) try {
+      const settledAt = new Date().toISOString();
+      const settlement = { status: 'settled', settledAt, requestId: binding.scope.requestId };
       await input.db.update(workflowStepRuns).set({ metadata:
-        sql`${workflowStepRuns.metadata} || ${JSON.stringify({ toolQueue: { status: 'settled' } })}::jsonb` })
+        sql`case when jsonb_typeof(${workflowStepRuns.metadata}->'toolQueue') = 'object' then jsonb_set(${workflowStepRuns.metadata}, '{toolQueue}', (${workflowStepRuns.metadata}->'toolQueue') || ${JSON.stringify(settlement)}::jsonb, false) else ${workflowStepRuns.metadata} end` })
         .where(and(eq(workflowStepRuns.id, binding.scope.stepRunId), eq(workflowStepRuns.lastDispatchRequestId, binding.scope.requestId),
           eq(workflowStepRuns.executionGeneration, binding.stepRun.executionGeneration), eq(workflowStepRuns.retryCount, binding.stepRun.retryCount),
           eq(workflowStepRuns.iterationIndex, binding.stepRun.iterationIndex)));

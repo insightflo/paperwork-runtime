@@ -66,8 +66,20 @@ export async function prepareToolCompletion(
         exitCode: input.exitCode ?? null, deletedAt: now.toISOString() } }
     : { ...existingMetadata, toolResult, ...(toolArtifactReceipt ? { toolArtifactReceipt } : {}) };
   resultMetadata = settleToolQueueMetadata(resultMetadata, now.toISOString());
-  if (deleteAfterUse) { delete resultMetadata.toolInvocation; delete resultMetadata.toolResult; delete resultMetadata.cacheHit; }
   const completionPlan = planStructuralCompletion({ step, success: input.success, data: input.data });
+  if (deleteAfterUse) {
+    delete resultMetadata.toolInvocation; delete resultMetadata.toolResult; delete resultMetadata.cacheHit;
+    if (input.allowTerminalRecovery === true && completionPlan.effectiveSuccess) {
+      resultMetadata.toolInvocation = { requestId: toolRequestId };
+      resultMetadata.toolResult = {
+        requestId: toolRequestId,
+        success: true,
+        completedAt: now.toISOString(),
+        recoveredBy: "owner-action",
+        ...(artifactPath ? { artifactPath } : {}),
+      };
+    }
+  }
   if (completionPlan.effectiveSuccess) resultMetadata = stripRetryTrackingOnSuccess(resultMetadata) ?? resultMetadata;
   return { now, existingMetadata, toolRequestId, artifactCompletion, toolArtifactReceipt, resultMetadata, completionPlan };
 }
