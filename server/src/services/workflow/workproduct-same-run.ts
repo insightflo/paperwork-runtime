@@ -90,6 +90,53 @@ const LOCAL_FILE_TYPE_FALLBACK: Readonly<Record<string, string>> = {
   artifact: "document",
 };
 
+const SELECTOR_DIAGNOSTIC_SCHEMA_VERSION = "workflow.workproduct-selector-diagnostic.v1" as const;
+const WORKPRODUCT_SELECTOR_DIAGNOSTIC_KEY = "workProductSelectorDiagnostic";
+const CANDIDATE_TITLE_LIMIT = 8;
+const CANDIDATE_TITLE_LENGTH = 160;
+
+export type WorkProductSelectorDiagnostic = {
+  schemaVersion: typeof SELECTOR_DIAGNOSTIC_SCHEMA_VERSION;
+  kind: "cardinality";
+  reason: "zero_active" | "multiple_active";
+  candidateCount: number;
+  candidateTitles: string[];
+  typesProbed: string[];
+} | {
+  schemaVersion: typeof SELECTOR_DIAGNOSTIC_SCHEMA_VERSION;
+  kind: "bytes_mismatch";
+  sha256Mismatch: boolean;
+  byteSizeMismatch: boolean;
+  observedSha256: string;
+  sealedSha256: string;
+  observedByteSize: number;
+  sealedByteSize: number;
+};
+
+export function workProductSelectorCardinalityDiagnostic(products: ReadonlyArray<{ title: string }>,
+  typesProbed: readonly string[]): WorkProductSelectorDiagnostic {
+  return {
+    schemaVersion: SELECTOR_DIAGNOSTIC_SCHEMA_VERSION,
+    kind: "cardinality",
+    reason: products.length === 0 ? "zero_active" : "multiple_active",
+    candidateCount: products.length,
+    candidateTitles: products.slice(0, CANDIDATE_TITLE_LIMIT).map(product => product.title.slice(0, CANDIDATE_TITLE_LENGTH)),
+    typesProbed: [...typesProbed],
+  };
+}
+
+export function readWorkProductSelectorDiagnostic(error: unknown): WorkProductSelectorDiagnostic | null {
+  if (!error || typeof error !== "object") return null;
+  const diagnostic = (error as Record<string, unknown>)[WORKPRODUCT_SELECTOR_DIAGNOSTIC_KEY];
+  if (!diagnostic || typeof diagnostic !== "object"
+    || (diagnostic as { schemaVersion?: unknown }).schemaVersion !== SELECTOR_DIAGNOSTIC_SCHEMA_VERSION) return null;
+  return diagnostic as WorkProductSelectorDiagnostic;
+}
+
+function workProductSelectorError(message: string, diagnostic: WorkProductSelectorDiagnostic): Error {
+  return Object.assign(new Error(message), { [WORKPRODUCT_SELECTOR_DIAGNOSTIC_KEY]: diagnostic });
+}
+
 async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<CorrectionSelectedProduct> {
   const [source] = await db.select({ run: workflowRuns, step: workflowStepRuns }).from(workflowRuns)
     .innerJoin(workflowStepRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
@@ -100,15 +147,20 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
     ...(scope.pinnedId ? [eq(issueWorkProducts.id, scope.pinnedId)] : [ne(issueWorkProducts.status, "archived")]),
     eq(issueWorkProducts.title, scope.selector.title),
   ];
+  const typesProbed: string[] = [scope.selector.type];
   let products = await db.select().from(issueWorkProducts).where(and(...baseConds, eq(issueWorkProducts.type, scope.selector.type)));
   // [2026-11-28] Producers occasionally register local file artifacts (e.g. content.json) as "artifact"
   // when the workflow selector declares "document" (or vice versa). Fall back ONLY when exact type
   // yields 0 rows, while keeping strict cardinality (=== 1), exact title, and all provenance checks.
   const fallbackType = products.length === 0 ? LOCAL_FILE_TYPE_FALLBACK[scope.selector.type] : undefined;
   if (fallbackType) {
+    typesProbed.push(fallbackType);
     products = await db.select().from(issueWorkProducts).where(and(...baseConds, eq(issueWorkProducts.type, fallbackType)));
   }
-  if (products.length !== 1) throw new Error("workproduct_selector_not_exactly_one");
+  if (products.length !== 1) {
+    throw workProductSelectorError("workproduct_selector_not_exactly_one",
+      workProductSelectorCardinalityDiagnostic(products, typesProbed));
+  }
   const product = products[0];
   if (Object.hasOwn(product.metadata ?? {}, "qaCorrection")) {
     return readQaCorrectionSelectedProduct(db, scope, product);
@@ -200,7 +252,18 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
     const bytes = await readFile(file);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     if (sha256 !== authorityMarker.sha256 || bytes.byteLength !== authorityMarker.byteSize) {
-      throw new Error(promotion ? "workproduct_selector_promotion_bytes_mismatch" : "workproduct_selector_rebind_bytes_mismatch");
+      throw workProductSelectorError(
+        promotion ? "workproduct_selector_promotion_bytes_mismatch" : "workproduct_selector_rebind_bytes_mismatch",
+        {
+          schemaVersion: SELECTOR_DIAGNOSTIC_SCHEMA_VERSION,
+          kind: "bytes_mismatch",
+          sha256Mismatch: sha256 !== authorityMarker.sha256,
+          byteSizeMismatch: bytes.byteLength !== authorityMarker.byteSize,
+          observedSha256: sha256,
+          sealedSha256: authorityMarker.sha256,
+          observedByteSize: bytes.byteLength,
+          sealedByteSize: authorityMarker.byteSize,
+        });
     }
   }
   if (delegated) {

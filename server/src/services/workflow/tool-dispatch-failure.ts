@@ -9,6 +9,7 @@ import { recordWorkflowStepStatusTransition, type WorkflowSyncSource } from "./w
 import { isQaRebindConsumer, persistQaRebindCandidate } from "./qa-rebind-candidate.js";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 import { readToolStepProducerFailureFromError } from "../missions/tool-step-producer-failure.js";
+import { readWorkProductSelectorDiagnostic } from "./workproduct-same-run.js";
 
 type FailedToolDispatch = {
   db: Db; step: WorkflowStep; stepRun: typeof workflowStepRuns.$inferSelect; now: Date;
@@ -44,11 +45,13 @@ export async function persistFailedToolDispatch(input: FailedToolDispatch, baseM
   const rebindDiagnostic = input.error instanceof ProducerRebindRequired || input.error instanceof ProducerRebindIssuanceFailed
     ? input.error.diagnostic : null;
   const dispatchFailure = readToolStepProducerFailureFromError(input.error);
+  const selectorDiagnostic = readWorkProductSelectorDiagnostic(input.error);
   const metadata: Record<string, unknown> = { ...baseMetadata, toolInvocation: {
     requestId: input.requestId, toolName: input.toolName, args: input.args,
     dispatchedAt: input.now.toISOString(), dispatchError: errorSummary,
     ...(dispatchFailure ? { dispatchFailure } : {}),
     ...(rebindDiagnostic ? { producerRebindDiagnostic: rebindDiagnostic } : {}),
+    ...(selectorDiagnostic ? { workProductSelectorDiagnostic: selectorDiagnostic } : {}),
   } };
   delete metadata.concurrencyBlocked;
   // [종료 시 toolQueue 정리 — 2026-10-22] 실패로 종료할 때도 큐 기록을 settled 로 남긴다.
