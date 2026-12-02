@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, not, sql } from "drizzle-orm";
 import { issues, missions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { logger } from "../middleware/logger.js";
-import type { CadenceVerdict } from "./mission-oversight-cadence.js";
+import { OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS, type CadenceVerdict } from "./mission-oversight-cadence.js";
 import { evaluateMissionOversightForMission } from "./mission-oversight-shadow.js";
 import { decideOversightNoProgressGuard, readLatestOversightWakeClaim } from "./mission-oversight-noop-guard.js";
 
@@ -20,7 +20,7 @@ interface FailureLaneOptions {
   onMissionOversightFailureWakeRequested: MissionOversightFailureWakeRequestedHandler;
 }
 const DEFAULT_INTERVAL_MS = 30_000;
-const LOOKBACK_MS = 10 * 60_000;
+const LOOKBACK_MS = OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS;
 const PAGE_SIZE = 500;
 const WAKE_EVENT = "mission_oversight_failure_wake";
 // This lane is event-driven: after one identical claimed failure state, every repeat is redundant.

@@ -34,6 +34,19 @@ export interface TurnBudgetFailureRetryHandling {
   suppressFallback: boolean;
 }
 
+function isAdmissibleSessionCompactionRotation(
+  rotation: Awaited<ReturnType<typeof evaluateTurnBudgetContinuationRotation>>,
+  checkpoint: string,
+): boolean {
+  return rotation.rotate
+    && rotation.kind === "session_compaction"
+    && readNonEmptyString(rotation.reason) !== null
+    && readNonEmptyString(rotation.handoffMarkdown) !== null
+    && rotation.handoffArtifact?.version === 1
+    && rotation.handoffArtifact.previousSessionId === checkpoint
+    && rotation.handoffArtifact.rotationReason === rotation.reason;
+}
+
 async function recordContinuationAdmission(input: {
   deps: HeartbeatRetryEnqueueDeps;
   run: RunRow;
@@ -113,8 +126,9 @@ export async function handleTurnBudgetFailureRetry(input: {
         issueId,
         missionId,
         sessionId: checkpoint,
+        currentRunId: input.run.id,
       });
-      if (rotation.rotate) {
+      if (rotation.rotate && !isAdmissibleSessionCompactionRotation(rotation, checkpoint)) {
         blockedCause = TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE;
         rotationReason = rotation.reason;
       }

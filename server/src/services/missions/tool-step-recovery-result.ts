@@ -21,6 +21,7 @@ export type NativeToolStepRecoveryResult = {
 export type AuthorizedNativeToolStepRecovery = NativeToolStepRecoveryResult & {
   readonly decisionEventId: string;
   readonly workProductId: string;
+  readonly workProductIssueId: string;
 };
 
 type RecoveryScopeIssue = {
@@ -142,6 +143,7 @@ export async function loadAuthorizedNativeToolStepRecovery(input: {
       artifactPath: workProductArtifactPath(workProduct),
       decisionEventId: decisionRecord.eventId,
       workProductId: workProduct.id,
+      workProductIssueId: targetIssue.id,
     };
   }
 

@@ -29,6 +29,14 @@ describe("evaluateHeartbeatFailureAutoRetryPolicy", () => {
     })).toEqual({ action: "block", reason: "turn_budget_retry_exhausted" });
   });
 
+  it("blocks over-cap continuations beyond three segments", () => {
+    expect(evaluateHeartbeatFailureAutoRetryPolicy({
+      errorCode: "turn_budget_exceeded",
+      sessionIdAfter: "/tmp/pi-session.jsonl",
+      contextSnapshot: { [TURN_BUDGET_CONTINUATION_COUNT_KEY]: 3 },
+    })).toEqual({ action: "block", reason: "turn_budget_retry_exhausted" });
+  });
+
   it("always blocks blind automatic retry after no_progress_loop", () => {
     expect(evaluateHeartbeatFailureAutoRetryPolicy({
       errorCode: "no_progress_loop",

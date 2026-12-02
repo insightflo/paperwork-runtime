@@ -1,8 +1,10 @@
 import { and, eq, or, sql } from "drizzle-orm";
 import { issues, missions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { completeWorkflowToolStepFromResult, retryIssueLessToolWorkflowStep } from "../workflow/dag-engine.js";
+import { HttpError } from "../../errors.js";
 import { loadLatestMissionOwnerDecision } from "./mission-owner-recovery-ledger.js";
 import { loadAuthorizedNativeToolStepRecovery } from "./tool-step-recovery-result.js";
+import { resealVerifiedWorkProductProducerAttempt } from "../work-products/producer-reseal.js";
 import { evaluateOwnerToolRecoverySnapshot, loadBoundOwnerToolSourceState, toolRecoveryDecisionEffect } from "./owner-tool-recovery-eligibility.js";
 import type { MissionSupervisionIssue, MissionSupervisionMission, MissionSupervisionWorkflowStepRow } from "./mission-supervision-context.js";
 import type { MissionOwnerSupervisionAppliedAction } from "./supervision-types.js";
@@ -84,6 +86,19 @@ export async function applyOwnerToolRecovery(input: {
       const evidence = await loadAuthorizedNativeToolStepRecovery({ db, companyId: mission.companyId,
         missionId: mission.id, missionOwnerAgentId: mission.ownerAgentId, ownerActionIssue: issue, sourceIssue: input.sourceIssue });
       if (!evidence) return noOp("missing_artifact", "requires_decision");
+      let reseal: Awaited<ReturnType<typeof resealVerifiedWorkProductProducerAttempt>>;
+      try {
+        reseal = await resealVerifiedWorkProductProducerAttempt(db, {
+          companyId: mission.companyId, missionId: mission.id, workflowRunId: row.run.id,
+          issueId: evidence.workProductIssueId, productId: evidence.workProductId,
+          actor: { actorType: "mission_owner", actorId: mission.ownerAgentId },
+          reason: "recover_artifact", decisionEventId: evidence.decisionEventId,
+        });
+      } catch (error) {
+        if (error instanceof HttpError) return noOp(error.message, "requires_decision");
+        throw error;
+      }
+      if (reseal.status === "out_of_scope") return noOp("workproduct_recovery_reseal_out_of_scope", "requires_decision");
       const result = await completeWorkflowToolStepFromResult(db, {
         companyId: mission.companyId, stepRunId: row.stepRun.id, workflowRunId: row.run.id,
         stepId: row.stepRun.stepId, success: true, artifactPath: evidence.artifactPath,

@@ -99,7 +99,7 @@ function buildSessionPath(sessionsDir: string, agentId: string, timestamp: strin
 }
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onActivity, onMeta, onSpawn, authToken } = ctx;
 
   const executeStartedAt = process.hrtime.bigint();
   const timing: PiLocalTiming = {};
@@ -442,7 +442,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           break;
       }
     };
-    const observeTurnLoopGuard = (line: string): void => {
+    const observeTurnLoopGuard = async (line: string): Promise<void> => {
+      if (onActivity) {
+        let eventType: unknown;
+        try { eventType = (JSON.parse(line) as { type?: unknown }).type; } catch {}
+        if (eventType === "turn_start" || eventType === "turn_end"
+          || eventType === "tool_execution_start" || eventType === "tool_execution_end") {
+          await onActivity(eventType);
+        }
+      }
       if (turnLoopAbort) return;
       const action = turnLoopGuard.observeLine(line);
       if (!action) return;
@@ -480,7 +488,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           }
           releaseOnPromptRejection(line);
           releaseStdinOnSettledEvent(line);
-          observeTurnLoopGuard(line);
+          await observeTurnLoopGuard(line);
           await onLog(stream, line + "\n");
         }
       }

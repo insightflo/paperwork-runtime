@@ -1,4 +1,5 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, is } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@paperclipai/db";
 import { activityLog, agents, issues, missions, operatorDecisions } from "@paperclipai/db";
 import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
@@ -14,6 +15,7 @@ import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-f
 import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
 import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 import { resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
+import { triggerRecoveryAnalysisShadow } from "./recovery/recovery-analyst-run.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -177,6 +179,14 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         priority: validated.input.priority,
       },
     });
+    const shadowMissionId = validated.input.sourceContext.missionId;
+    if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE && shadowMissionId && !is(db, PgTransaction)) {
+      triggerRecoveryAnalysisShadow(db, {
+        companyId,
+        missionId: shadowMissionId,
+        ...(validated.input.sourceContext.workflowRunId ? { workflowRunId: validated.input.sourceContext.workflowRunId } : {}),
+      });
+    }
     return { decision: await read.getRequired(id), replayed: false };
   }
 
