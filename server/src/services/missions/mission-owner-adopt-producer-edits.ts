@@ -10,6 +10,7 @@ import { issueProducerRebind } from "../workflow/producer-rebind-issuance.js";
 import { loadAppliedPayload, projectOwnerActionResult } from "./mission-owner-execution-state.js";
 import { dispatchOwnerExactRetry, OwnerActionRefusalError, type OwnerExecutionContext } from "./mission-owner-execute.js";
 import { isAdoptProducerEditsEligible } from "./owner-action-class-cap.js";
+import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 
 export { isAdoptProducerEditsEligible };
 
@@ -29,7 +30,8 @@ export async function executeOwnerAdoptProducerEdits(context: OwnerExecutionCont
   function deny(reason: string): never { throw new OwnerActionRefusalError(409, reason); }
   return context.db.transaction(async tx => {
     const db = tx as unknown as Db;
-    // Same mission -> run -> all steps order as strict retry and promotion; hold through adoption + reset.
+    // Canonical closeout order: terminal fence first, then mission/run/step row locks.
+    await lockMissionTerminalFence(tx as unknown as Db, context.companyId, request.missionId);
     const [mission] = await tx.select().from(missions).where(and(eq(missions.id, request.missionId),
       eq(missions.companyId, context.companyId))).for("update");
     if (!mission || mission.status !== "active" || mission.ownerAgentId !== context.agentId) deny("not_mission_owner");

@@ -22,7 +22,6 @@ import {
 } from "./heartbeat-process-liveness.js";
 import { createHeartbeatQueuedStaleRecovery } from "./heartbeat-queued-stale-recovery.js";
 import { resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
-import { isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { publishLiveEvent } from "./live-events.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
@@ -30,6 +29,7 @@ import { SHUTDOWN_INTERRUPTED_ERROR_CODE } from "./shutdown-flush.js";
 import { shouldRetryProcessLostRun, sweepOrphanedLocks } from "./heartbeat-orphan-lock-sweeper.js";
 import { resolveInstructionRunStaleBudget } from "./heartbeat-instruction-stale-budget.js";
 import { discoverActiveRunsForReaper } from "./heartbeat-orphan-reaper-cutover.js";
+import { recoverExecutionStaleTimeoutRun } from "./heartbeat-stale-timeout-recovery.js";
 import { scanTerminalReleaseContinuations, type TerminalContinuationCursor } from "./heartbeat-terminal-continuation-scan.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
@@ -216,60 +216,15 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
         continue;
       }
 
-      if (trackedProcess) {
-        terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
-        runningProcesses.delete(run.id);
-      }
-
-      const timeoutMessage = `Heartbeat execution exceeded ${Math.round(staleBudget.timeoutMs / 1000)}s without reaching a terminal state${staleBudget.instruction ? `; operatorInstructionId=${staleBudget.instruction.id}` : ""}`;
-      const timedOutRun = await deps.setRunStatus(run.id, "timed_out", {
-        error: timeoutMessage,
-        errorCode: "execution_stale_timeout",
-        finishedAt: now,
-      }, { expectedStatuses: ["running"] });
-      await deps.setWakeupStatus(run.wakeupRequestId, "timed_out", {
-        finishedAt: now,
-        error: timeoutMessage,
+      const recovery = await recoverExecutionStaleTimeoutRun(deps, {
+        run,
+        now,
+        activeExecutionTimeoutMs,
+        hasActiveExecution,
+        trackedProcess,
+        staleBudget,
       });
-      if (timedOutRun) {
-        await deps.appendRunEvent(timedOutRun, await deps.nextRunEventSeq(timedOutRun.id), {
-          eventType: "lifecycle",
-          stream: "system",
-          level: "error",
-          message: timeoutMessage,
-          payload: {
-            activeExecution: hasActiveExecution,
-            trackedProcess: Boolean(trackedProcess),
-            activeExecutionTimeoutMs,
-            ...(staleBudget.instruction ? { operatorInstructionId: staleBudget.instruction.id, effectiveActiveExecutionTimeoutMs: staleBudget.timeoutMs } : {}),
-          },
-        });
-        // [recovery liveness hardening] per-run isolation: 이 run 의 terminal 처리(release,
-        // finalize, startNext) 중 어느 단계가 실패/정지해도 전체 sweep 과 recovery lane 을
-        // 중단시키지 않고 다음 run 으로 진행한다.
-        try {
-          await deps.releaseIssueExecutionAndPromote(timedOutRun, { skipLocked: true });
-          const terminalRun = await deps.getRun(timedOutRun.id);
-          if (terminalRun && isTerminalHeartbeatRunStatus(terminalRun.status)) {
-            await deps.settleHeartbeatAfterExecution(deps.db, terminalRun, now);
-          }
-          await deps.finalizeAgentStatus(run.agentId, "timed_out");
-          await deps.startNextQueuedRunForAgent(run.agentId);
-          reaped.push(run.id);
-        } catch (err) {
-          logger.warn({ err, runId: run.id }, "failed to finalize timed-out run; continuing sweep");
-        }
-      }
-      // Agent self-learning wiki (Phase 1): execution stale(hang) 패턴 기록 (non-blocking).
-      fireWikiRecord(deps.wikiSvc, {
-        companyId: run.companyId,
-        agentId: run.agentId,
-        missionId: null,
-        pattern: "execution stale (hang)",
-        cause: "어댑터 실행이 타임아웃(activeExecutionTimeout) 전에 종단 상태에 도달하지 못해 hang으로 판정됨.",
-        solution: "API_TIMEOUT(10분)과 idle 점검. 장기 실행 명령은 타임아웃/백그라운드 분리. 자식이 stdout을 닫지 않고 누수하는지 확인.",
-        errorCode: "execution_stale_timeout",
-      }, run.id);
+      if (recovery.reaped) reaped.push(run.id);
       continue;
     }
 

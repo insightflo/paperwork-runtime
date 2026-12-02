@@ -16,6 +16,7 @@ import { createReplacementRootNotifications, currentReplacementRootNotifications
   validateAndRegisterQaCorrectionRootDrain, withReplacementRootNotificationDb,
   type ReplacementRootNotifications } from "../../issue-assignment-wakeup.js";
 import { insertWorkflowWakeRequest } from "../../heartbeat-workflow-wake.js";
+import { lockMissionTerminalFence } from "../../missions/terminal-cleanup-fence.js";
 import { resolveWorkProductLocalFilePath } from "../../work-products/producer-seal.js";
 import { qaCorrectionWakeKey } from "../../work-products/qa-correction-producer-attempt.js";
 import { drainReplacementRootNotifications } from "../replacement-agent-delivery.js";
@@ -279,6 +280,7 @@ export async function acceptIssued(db: Db, p: QaCorrectionPreparation, appliedEv
   if (is(db, PgTransaction)) await queueIssued(db, p, appliedEventId);
   else {
     await db.transaction(async tx => {
+      await lockMissionTerminalFence(tx as unknown as Db, p.companyId, p.missionId);
       await tx.select().from(missions).where(eq(missions.id, p.missionId)).for("no key update");
       await tx.select().from(workflowRuns).where(eq(workflowRuns.id, p.workflowRunId)).for("no key update");
       await withReplacementRootNotificationDb(tx as unknown as Db, notifications,

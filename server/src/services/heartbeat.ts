@@ -297,7 +297,6 @@ import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 import { failWakeupForFailedHeartbeat } from "./heartbeat-wakeup-failure.js";
 
 
-
 type HeartbeatServiceOptions = {
   qaCorrectionExecution?: { ownerRuntime: QaFileOwnerRuntime };
 };
@@ -4573,7 +4572,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             appendRunEvent: (event) => appendRunEvent(finalizedRun, seq++, event),
           });
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
-          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback || isNonRetryableTypedFailureErrorCode(failedErrorCode);
+          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback || isNonRetryableTypedFailureErrorCode(failedErrorCode) || !adapterFallbackEligibility(failedErrorCode).eligible;
           const transientRetryQueued =
             !overloadFailure.isOverload &&
             !devinLocalRoutingRecovery &&
@@ -7340,6 +7339,7 @@ import { truncateDisplayId, getAdapterSessionCodec, buildMissionSessionSecretNam
 import { enrichWakeContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { normalizeLedgerBillingType, resolveLedgerBiller, normalizeBilledCostCents, missionRuntimeCostCents, resolveLedgerScopeForRun } from "./heartbeat-cost-ledger-context.js";
 import { isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback } from "./heartbeat-adapter-fallback.js";
+import { adapterFallbackEligibility } from "./heartbeat-fallback-eligibility.js";
 import { ensureManagedProjectWorkspace } from "./heartbeat-managed-workspace.js";
 import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
 import { publishQueuedRun } from "./heartbeat-queue-lifecycle.js";
