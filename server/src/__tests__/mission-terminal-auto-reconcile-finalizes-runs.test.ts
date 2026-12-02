@@ -6,10 +6,12 @@
  *   db.update(missions) leaves the run queued, locks held, runtime active.
  */
 import { randomUUID } from "node:crypto";
+import express from "express";
+import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
-  agents, companies, createDb, heartbeatRuns, issues, missionAgentRuntimes, missions,
+  agents, activityLog, companies, createDb, heartbeatRuns, issues, missionAgentRuntimes, missions,
   workflowDefinitions, workflowRuns,
 } from "@paperclipai/db";
 import {
@@ -17,6 +19,9 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
+import { cancelWorkflowRunWithCleanup } from "../services/workflow/workflow-cancellation.js";
+import { errorHandler } from "../middleware/index.js";
+import { workflowRoutes } from "../routes/workflows.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -34,7 +39,7 @@ describeEmbeddedPostgres("mission auto-reconcile finalizes runs on terminal writ
   }, 60_000);
 
   afterEach(async () => {
-    for (const table of [missionAgentRuntimes, heartbeatRuns, issues, workflowRuns, workflowDefinitions, missions, agents, companies]) {
+    for (const table of [activityLog, missionAgentRuntimes, heartbeatRuns, issues, workflowRuns, workflowDefinitions, missions, agents, companies]) {
       await db.delete(table);
     }
   });
@@ -44,7 +49,19 @@ describeEmbeddedPostgres("mission auto-reconcile finalizes runs on terminal writ
     await tempDb?.cleanup();
   });
 
-  async function seedMissionWithActiveWork(workflowRunStatus: "cancelled" | "completed", issueStatus: "in_progress" | "done" = "in_progress") {
+  function createApp() {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      (req as any).actor = { type: "board", userId: "local-board", source: "local_implicit", isInstanceAdmin: true };
+      next();
+    });
+    app.use("/api", workflowRoutes(db));
+    app.use(errorHandler);
+    return app;
+  }
+
+  async function seedMissionWithActiveWork(workflowRunStatus: "running" | "cancelled" | "completed", issueStatus: "in_progress" | "done" = "in_progress") {
     const companyId = randomUUID();
     const agentId = randomUUID();
     const missionId = randomUUID();
@@ -63,9 +80,10 @@ describeEmbeddedPostgres("mission auto-reconcile finalizes runs on terminal writ
     });
     const wfId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: wfId, companyId, name: "WF-RC", stepsJson: [] });
+    const workflowRunId = randomUUID();
     await db.insert(workflowRuns).values({
-      id: randomUUID(), companyId, workflowId: wfId, missionId, status: workflowRunStatus, triggeredBy: "test",
-      completedAt: new Date(),
+      id: workflowRunId, companyId, workflowId: wfId, missionId, status: workflowRunStatus, triggeredBy: "test",
+      completedAt: workflowRunStatus === "running" ? null : new Date(),
     });
 
     const issueId = randomUUID();
@@ -82,33 +100,55 @@ describeEmbeddedPostgres("mission auto-reconcile finalizes runs on terminal writ
       companyId, missionId, agentId, adapterType: "codex_local",
       runtimeKey: `test-${randomUUID().slice(0, 8)}`, status: "busy", queueDepth: 1,
     });
-    return { companyId, missionId, runId, issueId };
+    return { companyId, missionId, runId, issueId, workflowRunId, workflowId: wfId };
   }
 
-  it("cancels the queued run, clears locks, and stops the runtime when reconciling to cancelled", async () => {
-    const seeded = await seedMissionWithActiveWork("cancelled");
+  it("keeps the mission active when a cancelled workflow run is reconciled", async () => {
+    const seeded = await seedMissionWithActiveWork("running");
+    expect(await cancelWorkflowRunWithCleanup(db, seeded.workflowRunId, seeded.companyId)).toBe(true);
     const [mission] = await db.select().from(missions).where(eq(missions.id, seeded.missionId)).then((rows) => rows);
     expect(mission.status).toBe("active");
 
     const ownerActions = createOwnerActions({ db, deps: {} });
     const reconciled = await ownerActions.reconcileMissionStatusFromWorkflowRuns(mission);
 
-    expect(reconciled.status).toBe("cancelled");
+    expect(reconciled.status).toBe("active");
+    const [storedMission] = await db.select().from(missions).where(eq(missions.id, seeded.missionId)).then((rows) => rows);
+    expect(storedMission.status).toBe("active");
+    expect(storedMission.completedAt).toBeNull();
+  });
 
-    const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, seeded.runId)).then((rows) => rows);
-    expect(run.status).toBe("cancelled");
-    expect(run.error ?? "").toContain("Cancelled because mission was cancelled");
+  it("POST cancel leaves the mission active by default even after reconciliation", async () => {
+    const seeded = await seedMissionWithActiveWork("running");
 
-    const [issue] = await db.select().from(issues).where(eq(issues.id, seeded.issueId)).then((rows) => rows);
-    expect(issue.checkoutRunId).toBeNull();
-    expect(issue.executionRunId).toBeNull();
+    const res = await request(createApp()).post(`/api/workflow-runs/${seeded.workflowRunId}/cancel`).send({ reason: "operator" });
 
-    const runtimes = await db.select().from(missionAgentRuntimes).where(eq(missionAgentRuntimes.missionId, seeded.missionId));
-    expect(runtimes.length).toBeGreaterThan(0);
-    for (const runtime of runtimes) {
-      expect(runtime.status).toBe("stopped");
-      expect(runtime.stopReason).toBe("mission.cancelled");
-    }
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ runId: seeded.workflowRunId, status: "cancelled", cancelled: true, missionId: seeded.missionId });
+    expect(res.body.missionStatus).toBeUndefined();
+    const [mission] = await db.select().from(missions).where(eq(missions.id, seeded.missionId)).then((rows) => rows);
+    expect(mission.status).toBe("active");
+    const reconciled = await createOwnerActions({ db, deps: {} }).reconcileMissionStatusFromWorkflowRuns(mission);
+    expect(reconciled.status).toBe("active");
+  });
+
+  it("POST cancel with cancelMission true explicitly cancels the mission and sibling runs", async () => {
+    const seeded = await seedMissionWithActiveWork("running");
+    const siblingWorkflowRunId = randomUUID();
+    await db.insert(workflowRuns).values({
+      id: siblingWorkflowRunId, companyId: seeded.companyId, workflowId: seeded.workflowId, missionId: seeded.missionId,
+      status: "running", triggeredBy: "test",
+    });
+
+    const res = await request(createApp()).post(`/api/workflow-runs/${seeded.workflowRunId}/cancel`).send({ reason: "operator", cancelMission: true });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ runId: seeded.workflowRunId, status: "cancelled", cancelled: true, missionId: seeded.missionId, missionStatus: "cancelled" });
+    const [mission] = await db.select().from(missions).where(eq(missions.id, seeded.missionId)).then((rows) => rows);
+    expect(mission.status).toBe("cancelled");
+    expect(mission.completedAt).not.toBeNull();
+    const [siblingRun] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, siblingWorkflowRunId)).then((rows) => rows);
+    expect(siblingRun.status).toBe("cancelled");
   });
 
   it("cancels the running run and stops the runtime when reconciling to completed", async () => {

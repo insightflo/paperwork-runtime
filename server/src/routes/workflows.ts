@@ -27,9 +27,11 @@ import {
   type ConfigHygieneWarning,
 } from "../services/config-hygiene-warnings.js";
 import { issueService } from "../services/issues.js";
+import { missionService } from "../services/missions.js";
 import { safeMarkerForWorkflowRun } from "../services/operator-approval-wait.js";
 import { workProductService } from "../services/work-products.js";
 import { retryIssueLessToolWorkflowStep, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
+import { cancelMissionWorkflowRuns } from "../services/workflow/workflow-cancellation.js";
 import { type WorkflowDefinitionStepWarning } from "../services/workflow/definition-step-validation.js";
 import {
   findWorkflowDefinitionStepWarningsWithNodeFallback,
@@ -925,6 +927,13 @@ export function workflowRoutes(db: Db) {
     }
     await assertCompanyWriteAccess(access, req, run.companyId);
     const cancelled = await workflowService.cancelRun(db, { runId, companyId: run.companyId });
+    const cancelMission = req.body.cancelMission === true;
+    let missionStatus: string | undefined;
+    if (cancelMission && run.missionId) {
+      await cancelMissionWorkflowRuns(db, { companyId: run.companyId, missionId: run.missionId });
+      const mission = await missionService(db).update(run.missionId, { status: "cancelled" });
+      missionStatus = mission.status;
+    }
     const actor = actorForActivity(req);
     await logActivity(db, {
       companyId: run.companyId,
@@ -935,9 +944,16 @@ export function workflowRoutes(db: Db) {
       action: "workflow_run.cancelled",
       entityType: "workflow_run",
       entityId: runId,
-      details: { workflowId: run.workflowId, reason: req.body.reason ?? null },
+      details: { workflowId: run.workflowId, reason: req.body.reason ?? null, cancelMission },
     });
-    res.json({ id: runId, runId, status: cancelled ? "cancelled" : run.status, cancelled });
+    res.json({
+      id: runId,
+      runId,
+      status: cancelled ? "cancelled" : run.status,
+      cancelled,
+      ...(run.missionId ? { missionId: run.missionId } : {}),
+      ...(missionStatus ? { missionStatus } : {}),
+    });
   });
 
   router.post("/issues/:issueId/workflow/manual-complete", hermesOpsMutationGuard("workflow.manual-complete"), validate(manualCompleteWorkflowIssueSchema), async (req, res) => {

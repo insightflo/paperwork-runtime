@@ -162,7 +162,7 @@ export function createMissionWorkflowReconciliation({
       return rightTime - leftTime;
     })[0] ?? null;
     const latestStatus = latestRun?.status.trim().toLowerCase() ?? null;
-    if (latestStatus && (completedWorkflowRunStatuses.has(latestStatus) || cancelledWorkflowRunStatuses.has(latestStatus))) {
+    if (latestStatus && completedWorkflowRunStatuses.has(latestStatus)) {
       if (mission.status === "planning") return mission;
       if (completedWorkflowRunStatuses.has(latestStatus)) {
         const openWork = await findOpenMissionWork(mission.companyId, mission.id);
@@ -254,9 +254,8 @@ export function createMissionWorkflowReconciliation({
       return mission;
     }
 
-    const nextStatus: MissionStatus = normalizedStatuses.some((status) => cancelledWorkflowRunStatuses.has(status))
-      ? "cancelled"
-      : "completed";
+    if (normalizedStatuses.some((status) => cancelledWorkflowRunStatuses.has(status))) return mission;
+    const nextStatus: MissionStatus = "completed";
     // [Q4] latestRun 분기와 동일하게 활성 계획 차단 단위가 남아 있으면 자동 완료만 보류한다.
     if (nextStatus === "completed" && await hasActivePlanBlockedRevisionUnits(db, mission.companyId, mission.id)) return mission;
     const completedAt = linkedRuns
