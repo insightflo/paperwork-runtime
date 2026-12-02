@@ -25,10 +25,12 @@ type Reader = Pick<Db, "select">;
 const reject = (): never => { throw conflict("heartbeat_pause_child_unproven_or_changed"); };
 const sorted = (ids: string[]) => [...new Set(ids)].sort();
 type Proof = PauseDeliveryOriginal & { wake: Wake };
-type LiveWorkflowStep = Pick<typeof workflowStepRuns.$inferSelect, "executionGeneration"|"retryCount"|"iterationIndex">|null|undefined;
+type LiveWorkflowStep = Pick<typeof workflowStepRuns.$inferSelect, "status"|"executionGeneration"|"retryCount"|"iterationIndex">|null|undefined;
 type LiveWorkflowRun = Pick<typeof workflowRuns.$inferSelect, "dispatchAuthorityVersion"|"status">|null|undefined;
 export function pauseWorkflowIdentityDiverged(f: NonNullable<PauseReceipt["identity"]["workflow"]>, step: LiveWorkflowStep, workflow: LiveWorkflowRun) {
-  return !step || !workflow || workflow.status === "cancelled" || workflow.dispatchAuthorityVersion !== f.observedAuthorityVersion
+  // An independently cancelled step can never deliver, so it retires once as stale_generation.
+  return !step || !workflow || workflow.status === "cancelled" || step.status === "cancelled" || step.status === "canceled"
+    || workflow.dispatchAuthorityVersion !== f.observedAuthorityVersion
     || step.executionGeneration !== f.executionGeneration || step.retryCount !== f.retryCount || step.iterationIndex !== f.iterationIndex;
 }
 

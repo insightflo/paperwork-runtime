@@ -49,7 +49,8 @@ async function receiptGenerationIsStale(db: Pick<Db, "select">, receiptId: strin
   const [workflow] = await db.select({ dispatchAuthorityVersion: workflowRuns.dispatchAuthorityVersion,
     status: workflowRuns.status }).from(workflowRuns).where(and(
     eq(workflowRuns.id, f.runId), eq(workflowRuns.companyId, control.identity.companyId)));
-  const [step] = workflow ? await db.select({ executionGeneration: workflowStepRuns.executionGeneration,
+  const [step] = workflow ? await db.select({ status: workflowStepRuns.status,
+    executionGeneration: workflowStepRuns.executionGeneration,
     retryCount: workflowStepRuns.retryCount, iterationIndex: workflowStepRuns.iterationIndex })
     .from(workflowStepRuns).where(and(eq(workflowStepRuns.id, f.stepRunId),
     eq(workflowStepRuns.workflowRunId, f.runId))) : [];
@@ -101,7 +102,8 @@ async function settleStaleGenerationReceipt(db: Db, receiptId: string): Promise<
       const [workflow] = await t.select({ dispatchAuthorityVersion: workflowRuns.dispatchAuthorityVersion,
         status: workflowRuns.status }).from(workflowRuns).where(and(
         eq(workflowRuns.id, f.runId), eq(workflowRuns.companyId, receipt.identity.companyId))).for("no key update");
-      const [step] = workflow ? await t.select({ executionGeneration: workflowStepRuns.executionGeneration,
+      const [step] = workflow ? await t.select({ status: workflowStepRuns.status,
+        executionGeneration: workflowStepRuns.executionGeneration,
         retryCount: workflowStepRuns.retryCount, iterationIndex: workflowStepRuns.iterationIndex })
         .from(workflowStepRuns).where(and(eq(workflowStepRuns.id, f.stepRunId),
         eq(workflowStepRuns.workflowRunId, f.runId))).for("no key update") : [];

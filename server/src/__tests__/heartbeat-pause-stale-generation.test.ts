@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
   workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
@@ -71,6 +71,32 @@ it.each(["executionGeneration", "observedAuthorityVersion"] as const)("stale %s 
   } else {
     await db.update(workflowRuns).set({ dispatchAuthorityVersion: 5 }).where(eq(workflowRuns.id, w.runId));
   }
+  await attemptPauseResumeDelivery(db, w.agentId, w.receipt.id);
+  const [saved] = await receipts(w.agentId);
+  expect(saved.invalidated?.cause).toBe("stale_generation");
+  expect(saved.invalidated?.at).toEqual(expect.any(String));
+  expect(saved.delivery).toBeNull();
+  expect(await delivery.selectPauseResumeCandidates(peer, w.agentId)).toHaveLength(0);
+  await attemptPauseResumeDelivery(db, w.agentId, w.receipt.id);
+  expect(await receipts(w.agentId)).toEqual([saved]);
+  expect(await peer.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, w.agentId))).toHaveLength(1);
+}, 30_000);
+
+// Requirement: an independently cancelled step can never accept delivery even while the parent
+// workflow, authority version and frozen counters still match. It must retire once, not loop on 409.
+it("an independently cancelled step retires once as stale_generation", async () => {
+  const w = await retainedWorkflowReceipt();
+  // The legacy 0046 inline CHECK on workflow_step_runs.status predates the cancelled step domain that
+  // live delivery (heartbeat-pause-delivery.ts) and cancellation readers already treat as terminal, so
+  // this test drops it in the isolated test database only to reproduce that reachable state.
+  await db.execute(sql`ALTER TABLE workflow_step_runs DROP CONSTRAINT IF EXISTS workflow_step_runs_status_check`);
+  await db.update(workflowStepRuns).set({ status: "cancelled" }).where(eq(workflowStepRuns.id, w.stepRunId));
+  await db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, w.runId));
+  const [workflow] = await peer.select().from(workflowRuns).where(eq(workflowRuns.id, w.runId));
+  const [step] = await peer.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, w.stepRunId));
+  expect(workflow.status).toBe("running"); expect(step.status).toBe("cancelled");
+  expect(workflow.dispatchAuthorityVersion).toBe(4);
+  expect(step).toMatchObject({ executionGeneration: 7, retryCount: 2, iterationIndex: 3 });
   await attemptPauseResumeDelivery(db, w.agentId, w.receipt.id);
   const [saved] = await receipts(w.agentId);
   expect(saved.invalidated?.cause).toBe("stale_generation");
