@@ -5,8 +5,8 @@ import type { ExactProducer } from "./exact-artifact-validation.js";
 import type { Db } from "@paperclipai/db";
 import { workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowArtifactRegister } from "@paperclipai/shared/validators/workflow-agent-api";
-import { desc, eq } from "drizzle-orm";
-import { unprocessable } from "../../errors.js";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { conflict, unprocessable } from "../../errors.js";
 import { createCompanyWorkProductStorageService } from "../company-work-product-storage.js";
 import { secretService } from "../secrets.js";
 import { workProductService } from "../work-products.js";
@@ -39,8 +39,32 @@ export async function registerWorkflowArtifactWithStorage(input: {
   if (!path.isAbsolute(artifactPath)) {
     throw unprocessable("Workflow artifact path must be an absolute local path");
   }
+  let registrationInput = input;
+  if (!input.actor.runId && input.actor.actorType === "user") {
+    const activeStep = await input.db
+      .select({ dispatchOwnerHeartbeatRunId: workflowStepRuns.dispatchOwnerHeartbeatRunId })
+      .from(workflowStepRuns)
+      .where(and(
+        eq(workflowStepRuns.issueId, input.issue.id),
+        inArray(workflowStepRuns.status, ["pending", "running"]),
+      ))
+      .orderBy(desc(workflowStepRuns.startedAt))
+      .limit(1)
+      .then((rows) => rows[0] ?? null);
+    const checkoutRunId = (input.issue as WorkflowApiIssue & { checkoutRunId?: string | null }).checkoutRunId ?? null;
+    const producerRunId = activeStep?.dispatchOwnerHeartbeatRunId ?? checkoutRunId;
+    if (!activeStep || !producerRunId || (activeStep.dispatchOwnerHeartbeatRunId
+      && checkoutRunId && activeStep.dispatchOwnerHeartbeatRunId !== checkoutRunId)) {
+      throw conflict("workproduct_board_producer_unavailable", { issueId: input.issue.id });
+    }
+    registrationInput = {
+      ...input,
+      actor: { ...input.actor, runId: producerRunId },
+    };
+  }
+
   const storage = await createCompanyWorkProductStorageService(input.db).get(input.issue.companyId);
-  if (storage.provider === "local_disk") return registerWorkflowArtifact(input);
+  if (storage.provider === "local_disk") return registerWorkflowArtifact(registrationInput);
 
   const artifactStat = await stat(artifactPath).catch(() => null);
   if (!artifactStat?.isFile()) {
@@ -70,7 +94,7 @@ export async function registerWorkflowArtifactWithStorage(input: {
     input.artifactMirrorDeps ?? { resolveSecretValue: secretService(input.db).resolveSecretValue },
   );
 
-  const product = await registerWorkflowArtifact(input);
+  const product = await registerWorkflowArtifact(registrationInput);
   if (!storageMirror) return product;
   return await workProductService(input.db).update(product.id, {
     metadata: { ...(product.metadata ?? {}), storageMirror },

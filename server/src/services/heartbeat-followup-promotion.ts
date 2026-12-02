@@ -4,6 +4,7 @@ import { activityLog, agents, agentWakeupRequests, heartbeatRuns, issues, type D
 import { parseObject } from "../adapters/utils.js";
 import { logger } from "../middleware/logger.js";
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";
+import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { normalizeAgentNameKey, readNonEmptyString } from "./heartbeat-run-context.js";
 import {
   buildQualityWakeAcceptancePatch,
@@ -172,7 +173,7 @@ export async function promoteQueuedWakeupRequest(
 export async function promoteDeferredWakeupRequest(
   deps: HeartbeatFollowupPromotionDeps,
   tx: FollowupTx,
-  input: { deferred: WakeRow; deferredAgent: AgentRow; issue: Pick<IssueRow, "id"> },
+  input: { deferred: WakeRow; deferredAgent: AgentRow; issue: Pick<IssueRow, "id" | "companyId" | "status"> },
 ) {
   const { deferredWakeContextKey: DEFERRED_WAKE_CONTEXT_KEY, enrichWakeContextSnapshot, resolveSessionBeforeForWakeup } = deps;
   const { deferred, deferredAgent, issue } = input;
@@ -228,15 +229,31 @@ export async function promoteDeferredWakeupRequest(
     })
     .where(eq(agentWakeupRequests.id, deferred.id));
 
-  await tx
-    .update(issues)
-    .set({
-      executionRunId: newRun.id,
-      executionAgentNameKey: normalizeAgentNameKey(deferredAgent.name),
-      executionLockedAt: now,
-      updatedAt: now,
-    })
-    .where(eq(issues.id, issue.id));
+  if (deferred.workflowStepRunId && deferred.workflowExecutionGeneration !== null) {
+    await startLinkedIssue(deps, tx, {
+      agent: deferredAgent,
+      issue,
+      run: newRun,
+      now,
+      allowDone: isWorkflowStepResumeWake({
+        requestKind: deferred.requestKind,
+        reason: promotedReason,
+        payload: promotedPayload,
+        contextSnapshot: promotedContextSnapshot,
+      }),
+      reason: "queued_wakeup_promoted",
+    });
+  } else {
+    await tx
+      .update(issues)
+      .set({
+        executionRunId: newRun.id,
+        executionAgentNameKey: normalizeAgentNameKey(deferredAgent.name),
+        executionLockedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(issues.id, issue.id));
+  }
 
   return newRun;
 }

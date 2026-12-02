@@ -22,6 +22,7 @@ import { selectPauseResumeCandidates } from "./heartbeat-pause-delivery.js";
 import { attemptPauseResumeDelivery } from "./heartbeat-pause-terminal-mission.js";
 import { writeSkippedWakeupRequest } from "./quality/heartbeat-admission.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
+import { isCheckpointModelEnabledForMission, selectCheckpointBlockingMissionRun } from "./workflow/checkpoint-model-flag.js";
 export { selectDeferredWakeupRequest } from "./quality/native-wake.js";
 type SkippedInput = Parameters<typeof writeSkippedWakeupRequest>[1];
 /** Assemble the unchanged skipped-wake record outside heartbeat.ts. */
@@ -241,18 +242,19 @@ async function promoteQueuedWakeupRequest(
       null;
     if (missionIdForWake) {
       const inFlightClause = await lifecycleInFlightClause(tx as unknown as Parameters<typeof lifecycleInFlightClause>[0]);
-      const existingMissionRun = await tx
-        .select({ id: heartbeatRuns.id })
-        .from(heartbeatRuns)
-        .where(and(
-          eq(heartbeatRuns.agentId, agent.id),
-          inFlightClause,
+      const existingMissionRun = isCheckpointModelEnabledForMission(missionIdForWake)
+        ? await selectCheckpointBlockingMissionRun(tx as unknown as Db, {
+          agentId: agent.id, missionId: missionIdForWake, inFlightClause,
+          wakeup: { issueId: promotedIssueId ?? request.issueId, workflowStepRunId: request.workflowStepRunId,
+            contextSnapshot: promotedContextSnapshot, payload: promotedPayload },
+        })
+        : await tx.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
+          eq(heartbeatRuns.agentId, agent.id), inFlightClause,
           uuidAwareTextEqualitySql(sql`heartbeat_runs.context_snapshot ->> 'missionId'`, missionIdForWake),
           // [oversight exemption] 정기 점검(리뷰) 실행은 같은 미션 단계 실행의 승격을 막지 않는다.
           missionDedupExemptOversightReviewClause,
-        ))
-        .limit(1);
-      if (existingMissionRun.length > 0) {
+        )).limit(1).then((rows) => rows[0] ?? null);
+      if (existingMissionRun) {
         // [B3] Previously this branch dropped the promotion silently: the request stayed
         // `queued` with runId=NULL and no state change, so it was invisible until B1's
         // stale-queued reap eventually fired. Record each block: bump coalescedCount (durable,
@@ -263,7 +265,7 @@ async function promoteQueuedWakeupRequest(
           .set({ coalescedCount: sql`${agentWakeupRequests.coalescedCount} + 1`, updatedAt: new Date() })
           .where(eq(agentWakeupRequests.id, request.id));
         logger.warn(
-          { agentId: agent.id, wakeupRequestId: request.id, missionId: missionIdForWake, blockingRunId: existingMissionRun[0]?.id },
+          { agentId: agent.id, wakeupRequestId: request.id, missionId: missionIdForWake, blockingRunId: existingMissionRun.id },
           "queue_promotion_blocked_by_mission_dedup",
         );
         return null;

@@ -31,7 +31,7 @@ describe("explicit mission reconciliation", () => {
   afterAll(async () => { await testDb?.cleanup(); });
   beforeEach(() => { reconciliationCalls.length = 0; });
 
-  it.each(["completed", "cancelled"] as const)("durably settles native %s without a preceding GET/list and repeats without writes", async (status) => {
+  it.each(["completed"] as const)("durably settles native %s without a preceding GET/list and repeats without writes", async (status) => {
     const { db } = testDb;
     const f = await seedTerminalTransaction(db, true);
     await db.update(workflowRuns).set({ status }).where(eq(workflowRuns.missionId, f.missionId));
@@ -58,6 +58,22 @@ describe("explicit mission reconciliation", () => {
     expect(reconciliationCalls).toEqual([{ id: f.missionId, status: "active" }, { id: f.missionId, status }]);
     expect(get).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it("keeps a native cancelled run active instead of auto-cancelling the mission", async () => {
+    const { db } = testDb;
+    const f = await seedTerminalTransaction(db, true);
+    await db.update(workflowRuns).set({ status: "cancelled" }).where(eq(workflowRuns.missionId, f.missionId));
+    const svc = missionService(db);
+    const get = vi.spyOn(svc, "getById").mockRejectedValue(new Error("public GET must not be used"));
+    const before = await terminalState(db, f);
+
+    const result = await svc.reconcileById(f.missionId);
+
+    expect(result).toMatchObject({ id: f.missionId, status: "active", completedAt: null, ownerAgentName: "Runner" });
+    expect(await terminalState(db, f)).toEqual(before);
+    expect(reconciliationCalls).toEqual([{ id: f.missionId, status: "active" }]);
+    expect(get).not.toHaveBeenCalled();
   });
 
   it("returns the existing full detail projection for an active no-op without writing", async () => {

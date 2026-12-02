@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { assertRunNotReplaced } from "./run-replacement-guard.js";
+import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import { validateQaRebindCardApproval } from "./qa-rebind-card-contract.js";
 import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { isRunReopenGuardEnabled, isRunRecoveryServiceEnabled } from "./run-reopen-guard-flag.js";
@@ -61,6 +62,7 @@ export async function retryIssueLessToolWorkflowStepInternal<TStep>(input: {
     // Same lock order as mission cancellation/resume. A cancelled mission is never revived here.
     let ownerAgentId: string | null = null;
     if (scope.missionId) {
+      await lockMissionTerminalFence(tx as unknown as Db, input.companyId, scope.missionId);
       const [mission] = await tx.select().from(missions).where(and(eq(missions.id, scope.missionId), eq(missions.companyId, input.companyId))).for("update");
       if (!mission || mission.status !== "active") return null;
       ownerAgentId = mission.ownerAgentId;

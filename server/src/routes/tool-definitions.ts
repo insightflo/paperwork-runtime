@@ -10,7 +10,7 @@ import {
   updateToolDefinitionSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
-import { conflict, notFound } from "../errors.js";
+import { conflict, notFound, unprocessable } from "../errors.js";
 import { logActivity } from "../services/activity-log.js";
 import { toolService } from "../services/tools/registry.js";
 import { assertHttpArtifactAssertionFloor } from "../services/tools/response-contract-floor.js";
@@ -25,6 +25,43 @@ type ToolDefinitionRoutesOptions = {
   executeTest?: ToolTestExecutor;
   httpHandlerLifetime?: ReturnType<typeof createHttpHandlerLifetime>;
 };
+
+export const REDACTED_PLACEHOLDER_CODE = "redacted_placeholder_not_allowed";
+
+/**
+ * Complete, cycle-safe scan for the mask sentinel at any string leaf.
+ * Explicit stack (no recursion-depth cap) so deep adapter configs are always walked in full
+ * and can never fail open.
+ */
+function containsRedactedPlaceholder(value: unknown): boolean {
+  const seen = new WeakSet<object>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current === "string") {
+      if (current.includes(REDACTED_EVENT_VALUE)) return true;
+      continue;
+    }
+    if (typeof current !== "object" || current === null) continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const children = Array.isArray(current) ? current : Object.values(current as Record<string, unknown>);
+    for (const child of children) stack.push(child);
+  }
+  return false;
+}
+
+/**
+ * [purpose] Fail closed before any DB write when a caller echoes a masked GET payload back.
+ * A "***REDACTED***" leaf would otherwise overwrite the real stored secret.
+ */
+function assertNoRedactedPlaceholder(adapterConfig: unknown) {
+  if (!containsRedactedPlaceholder(adapterConfig)) return;
+  throw unprocessable(
+    `adapterConfig must not contain redacted placeholder literals ('${REDACTED_EVENT_VALUE}'); omit unchanged secret fields or provide the real secretId/value`,
+    { code: REDACTED_PLACEHOLDER_CODE },
+  );
+}
 
 async function requireCompanyTool(db: Db, companyId: string, toolId: string) {
   const tool = await toolService.getDefinitionById(db, toolId);
@@ -131,6 +168,7 @@ export function toolDefinitionRoutes(db: Db, options: ToolDefinitionRoutesOption
     const companyId = req.params.companyId as string;
     const toolId = req.params.toolId as string;
     await assertCompanyAdminAccess(access, req, companyId);
+    assertNoRedactedPlaceholder(req.body.adapterConfig);
     const existing = await requireCompanyTool(db, companyId, toolId);
     const detachesSourceOwnership =
       existing.adapterConfig.source === "tool-registry"

@@ -67,6 +67,8 @@ it.each([false, true])("valid current negative results remain content rejections
   await f.writeResult();
   const error = await failure(f.verify());
   expect(error.message).toBe("qa_artifact_verdict_failed");
+  expect(error).toBeInstanceOf(QaArtifactRejectionError);
+  expect((error as QaArtifactRejectionError).checks).toEqual([{ id: "plugin", ok: false }]);
   expect(reworkFor(error.message)).toBe(true);
 });
 

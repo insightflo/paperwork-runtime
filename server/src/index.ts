@@ -29,7 +29,8 @@ import { toPublicSocialAuthProviders, type PublicSocialAuthProvider } from "./au
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
 import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
-import { heartbeatService, reconcilePersistedAgentStatusOnStartup, reconcilePersistedRuntimeServicesOnStartup } from "./services/index.js";
+import { heartbeatService, reconcilePersistedAgentStatusOnStartup, reconcilePersistedRuntimeServicesOnStartup, workflowService } from "./services/index.js";
+import { scheduleStaggeredCheckpointBootResume } from "./services/workflow/checkpoint-boot-resume.js";
 import { createHeartbeatScheduler } from "./services/heartbeat-scheduler.js";
 import { runExceptionHuddleTimeoutSweep } from "./services/missions/exception-huddle-timeout-db.js";
 import { closeSharedPaperworkEngineClient, runOrderedShutdownSteps } from "./services/paperwork-engine-runtime.js";
@@ -717,6 +718,10 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
         }
       })
       .catch((err) => logger.error({ err }, "startup reconciliation of persisted agent status failed")));
+    trackStartup(context, scheduleStaggeredCheckpointBootResume({
+      db,
+      continueRun: (runId, options) => workflowService.resumeRun(db, { runId, companyId: options.companyId }),
+    }).catch((err) => logger.error({ err }, "checkpoint boot resume scheduling failed")));
   }
   
   if (config.databaseBackupEnabled && !runtimeExecutionLifecycle.shutdownState()) {

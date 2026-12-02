@@ -289,5 +289,27 @@ export async function commitIssueUpdate<T extends IssueRow>({
     }
   }
 
+  if (
+    updatedIssue &&
+    issueData.status &&
+    issueData.status !== existing.status &&
+    (issueData.status === "done" || issueData.status === "cancelled")
+  ) {
+    try {
+      const { heartbeatService } = await import("./heartbeat.js");
+      await heartbeatService(db).finalizeLinkedRunsForIssueStatus({
+        issueId: updatedIssue.id,
+        companyId: updatedIssue.companyId,
+        status: issueData.status,
+        linkedRunIds: [existing.checkoutRunId, existing.executionRunId],
+      });
+    } catch (err) {
+      logger.warn(
+        { err, issueId: updatedIssue.id, status: issueData.status },
+        "failed to finalize linked heartbeat runs after terminal issue update",
+      );
+    }
+  }
+
   return updatedIssue;
 }

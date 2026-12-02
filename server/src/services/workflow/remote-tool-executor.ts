@@ -1,4 +1,5 @@
-import type { Db } from "@paperclipai/db";
+import { and, eq } from "drizzle-orm";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { createCompanyWorkProductStorageService } from "../company-work-product-storage.js";
 import { secretService } from "../secrets.js";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
@@ -11,6 +12,13 @@ import { executeMcpWorkflowTool } from "./mcp-tool-adapter.js";
 import { resolveWorkflowRunStepOutputDir } from "./remote-tool-context.js";
 import { isPathInsideOrEqual } from "../work-products/output-paths.js";
 import type { RuntimeExecutionLifecycle, RuntimeExecutionScope } from "../runtime-execution-lifecycle.js";
+import {
+  buildCheckpointEvidenceEnvelope,
+  redactEvidenceString,
+} from "./checkpoint-evidence.js";
+import { readCollectTargetContract } from "./collect-target-fallback.js";
+import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
+import { validateCollectTargetUrl } from "./decision-gate-plugin.js";
 
 export type CoreWorkflowToolRemoteDeps = {
   fetchImpl?: typeof fetch;
@@ -41,6 +49,56 @@ function artifactPathFromResult(
     : "";
   const artifactPath = field ? readObject(result.body.data)[field] : null;
   return typeof artifactPath === "string" && artifactPath.trim() ? artifactPath.trim() : null;
+}
+
+function httpTargetUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function collectPrecheckTarget(parameters: unknown): { url: string; inputField: string } | null {
+  const contract = readCollectTargetContract(parameters);
+  if (contract) return { url: contract.primaryUrl, inputField: contract.inputField };
+  const object = readObject(parameters);
+  for (const key of ["url", "targetUrl", "target_url", "serviceUrl", "service_url"]) {
+    const url = httpTargetUrl(object[key]);
+    if (url) return { url, inputField: key };
+  }
+  return null;
+}
+
+async function loadGateBExecutionState(
+  db: Db,
+  companyId: string,
+  workflowRunId: string | null | undefined,
+  stepId: string | null | undefined,
+) {
+  if (!workflowRunId) return null;
+  const [run] = await db.select({
+    missionId: workflowRuns.missionId,
+    status: workflowRuns.status,
+  }).from(workflowRuns).where(and(
+    eq(workflowRuns.id, workflowRunId),
+    eq(workflowRuns.companyId, companyId),
+  )).limit(1);
+  if (!run?.missionId || !isCheckpointModelEnabledForMission(run.missionId)) return null;
+  const [stepRun] = stepId
+    ? await db.select({
+      id: workflowStepRuns.id,
+      status: workflowStepRuns.status,
+      executionGeneration: workflowStepRuns.executionGeneration,
+      retryCount: workflowStepRuns.retryCount,
+    }).from(workflowStepRuns).where(and(
+      eq(workflowStepRuns.workflowRunId, workflowRunId),
+      eq(workflowStepRuns.stepId, stepId),
+    )).limit(1)
+    : [null];
+  return { run, stepRun: stepRun ?? null };
 }
 
 export async function executeRemoteWorkflowTool(input: {
@@ -77,6 +135,79 @@ export async function executeRemoteWorkflowTool(input: {
     progress: { db: input.db, toolId: input.toolId, workflowRunId: input.workflowRunId,
       stepId: input.stepId, callbackBaseUrl: input.remoteDeps?.callbackBaseUrl },
   };
+
+  if (input.adapterType === "http") {
+    const gateBState = await loadGateBExecutionState(
+      input.db,
+      input.companyId,
+      input.workflowRunId,
+      input.stepId,
+    );
+    const target = gateBState ? collectPrecheckTarget(input.parameters) : null;
+    if (gateBState && target) {
+      const precheck = await validateCollectTargetUrl({
+        url: target.url,
+        ...(input.remoteDeps?.fetchImpl ? { fetchFn: input.remoteDeps.fetchImpl } : {}),
+      });
+      if (!precheck.ok) {
+        const reasonCode = "collect_url_precheck_failed";
+        const evidence = buildCheckpointEvidenceEnvelope({
+          toolResult: { data: { checks: [{
+            id: "gate-b-collect-url",
+            ok: false,
+            detail: `${precheck.method}:${precheck.reason}${precheck.status === null ? "" : `:${precheck.status}`}`,
+          }] } },
+          error: {
+            code: reasonCode,
+            message: `Gate B collect target precheck failed for input "${target.inputField}": ${precheck.reason}`,
+            category: "collect_source",
+          },
+          state: {
+            companyId: input.companyId,
+            missionId: gateBState.run.missionId,
+            workflowRunId: input.workflowRunId ?? "",
+            workflowStepRunId: gateBState.stepRun?.id ?? "",
+            stepId: input.stepId ?? "",
+            runStatus: gateBState.run.status,
+            stepStatus: gateBState.stepRun?.status ?? "unknown",
+            executionGeneration: gateBState.stepRun?.executionGeneration ?? null,
+          },
+          attempts: {
+            retryCount: gateBState.stepRun?.retryCount ?? 0,
+            priorOutcomes: [],
+          },
+          actions: {
+            continue: { eligible: false, reason: "collect target URL failed deterministic pre-validation" },
+            rerun_step: { eligible: false, reason: "rerun requires an operator-approved corrected target" },
+          },
+        });
+        return {
+          status: 422,
+          body: {
+            tool: input.toolName,
+            source: "core",
+            error: `${reasonCode}: ${precheck.reason}`,
+            data: {
+              reasonCode,
+              checkpointPause: {
+                schemaVersion: "workflow.checkpoint-pause.v1",
+                reasonCode,
+                requestedRunStatus: "checkpoint_paused",
+                reviewGate: "A",
+                targetUrl: redactEvidenceString(target.url),
+                inputField: target.inputField,
+                precheck: {
+                  ...precheck,
+                  ...(precheck.finalUrl ? { finalUrl: redactEvidenceString(precheck.finalUrl) } : {}),
+                },
+                evidence,
+              },
+            },
+          },
+        };
+      }
+    }
+  }
 
   const result = input.adapterType === "http"
     ? (input.remoteDeps?.executeHttp ?? executeHttpWorkflowTool)(adapterInput, {

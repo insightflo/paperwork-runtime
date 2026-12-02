@@ -100,7 +100,7 @@ export type HeartbeatOrphanReaperDeps = {
   ) => Promise<{ kind: "complete" } | { kind: "held"; reason: string }>;
   readonly retryEnqueueDeps: HeartbeatRetryEnqueueDeps;
   readonly wikiSvc: ReturnType<typeof agentWikiService>;
-  readonly activeRunExecutions: ReadonlySet<string>;
+  readonly activeRunExecutions: Set<string>;
   readonly terminalContinuationInflight: ReadonlySet<string>;
   readonly getTerminalContinuationScanCursor: () => TerminalContinuationCursor | null;
   readonly setTerminalContinuationScanCursor: (cursor: TerminalContinuationCursor | null) => void;
@@ -153,13 +153,30 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
         const [issueRow] = await deps.db.select({ status: issues.status }).from(issues)
           .where(eq(issues.id, run.issueId)).limit(1);
         if (issueRow && (issueRow.status === "done" || issueRow.status === "cancelled")) {
+          const terminalStatus = issueRow.status === "done" ? "succeeded" as const : "cancelled" as const;
+          const terminalError = `Issue ${issueRow.status} but adapter child did not exit; terminated`;
           terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
           runningProcesses.delete(run.id);
-          await deps.setRunStatus(run.id, issueRow.status === "done" ? "succeeded" : "cancelled", {
-            error: `Issue ${issueRow.status} but adapter child did not exit; terminated`,
+          deps.activeRunExecutions.delete(run.id);
+          const finalizedRun = await deps.setRunStatus(run.id, terminalStatus, {
+            error: terminalError,
             errorCode: "issue_done_child_not_exited",
             finishedAt: now,
           }, { expectedStatuses: ["running"] });
+          if (finalizedRun) {
+            await deps.setWakeupStatus(run.wakeupRequestId, terminalStatus === "succeeded" ? "completed" : terminalStatus, {
+              finishedAt: now,
+              error: terminalError,
+            });
+            try {
+              await deps.releaseIssueExecutionAndPromote(finalizedRun, { skipLocked: true });
+              await deps.finalizeAgentStatus(run.agentId, terminalStatus);
+              await deps.startNextQueuedRunForAgent(run.agentId);
+              reaped.push(run.id);
+            } catch (err) {
+              logger.warn({ err, runId: run.id }, "failed to release terminal-issue run capacity; continuing sweep");
+            }
+          }
           // Agent self-learning wiki (Phase 1): adapter 자식 미종료 패턴 기록 (non-blocking).
           fireWikiRecord(deps.wikiSvc, {
             companyId: run.companyId,

@@ -70,6 +70,7 @@ import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-loca
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
+import { issueTerminalChildGraceMs, scheduleIssueTerminalChildTermination, sharedActiveRunExecutions } from "./heartbeat-execution-state.js";
 import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
 import {
   makeTurnBudgetContinuationCheckpoint,
@@ -505,7 +506,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     { wakeup: (agentId, opts) => enqueueWakeup(agentId, opts) },
     { requestedByActorId: "heartbeat-plan-rework", contextSource: "heartbeat_plan_rework" },
   );
-  const activeRunExecutions = new Set<string>();
+  const activeRunExecutions = sharedActiveRunExecutions(db);
   const terminalContinuationInflight = new Set<string>();
   let terminalContinuationScanCursor: import("./heartbeat-terminal-continuation-scan.js").TerminalContinuationCursor | null = null;
   const budgetHooks = {
@@ -1819,6 +1820,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       ));
 
     const finalizedRunIds: string[] = [];
+    const deferredIssueTerminalTerminations: Array<() => void> = [];
     const now = new Date();
     // [self-block 가드] 에이전트가 자기 이슈를 blocked 로 보고하는 것은 깨끗한 종료 보고인데,
     //   연결 run 전부를 절단하면 호출 중인 자기 run 에 SIGTERM 이 가고 cancelled/
@@ -1833,13 +1835,32 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     for (const run of runs) {
       if (selfExcludedRunId !== null && run.id === selfExcludedRunId) continue;
       const trackedProcess = runningProcesses.get(run.id) ?? null;
+      const terminalIssueClose = input.status === "done" || input.status === "cancelled";
       if (trackedProcess) {
-        terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
-        runningProcesses.delete(run.id);
-      } else if (terminateRecordedProcess(run.processPid, "SIGTERM")) {
-        setTimeout(() => {
-          terminateRecordedProcess(run.processPid, "SIGKILL");
-        }, 5_000);
+        if (terminalIssueClose) {
+          deferredIssueTerminalTerminations.push(() => {
+            scheduleIssueTerminalChildTermination(trackedProcess.child, trackedProcess.graceSec);
+          });
+        } else {
+          terminateChildProcessWithEscalation(trackedProcess.child, trackedProcess.graceSec);
+          runningProcesses.delete(run.id);
+        }
+      } else {
+        const terminateRecorded = () => {
+          if (!terminateRecordedProcess(run.processPid, "SIGTERM")) return;
+          const escalation = setTimeout(() => {
+            terminateRecordedProcess(run.processPid, "SIGKILL");
+          }, 5_000);
+          escalation.unref();
+        };
+        if (terminalIssueClose) {
+          deferredIssueTerminalTerminations.push(() => {
+            const termination = setTimeout(terminateRecorded, issueTerminalChildGraceMs());
+            termination.unref();
+          });
+        } else {
+          terminateRecorded();
+        }
       }
 
       const errorCode = input.status === "done"
@@ -1894,6 +1915,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       await finalizeAgentStatus(updated.agentId, issueTerminalStatus);
       await startNextQueuedRunForAgent(updated.agentId);
       finalizedRunIds.push(updated.id);
+    }
+
+    for (const scheduleTermination of deferredIssueTerminalTerminations) {
+      scheduleTermination();
     }
 
     if (finalizedRunIds.length > 0) {

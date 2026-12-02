@@ -350,10 +350,13 @@ export function missionRoutes(db: Db) { const router = Router();
     const { companyId } = req.params;
     await assertCompanyWriteAccess(access, req, companyId);
 
-    const { ownerAgentId, title, description, goalId, projectId, status, agentIds, source, sourceMissionId, sourceWorkflowRunId } = req.body;
+    const { ownerAgentId, title, description, goalId, projectId, status, agentIds, source, sourceMissionId, sourceWorkflowRunId, idempotencyKey } = req.body;
 
     if (!ownerAgentId || !title) {
       throw badRequest("ownerAgentId and title are required");
+    }
+    if (idempotencyKey !== undefined && typeof idempotencyKey !== "string") {
+      throw badRequest("idempotencyKey must be a string");
     }
 
     const mission = await svc.create({
@@ -366,23 +369,26 @@ export function missionRoutes(db: Db) { const router = Router();
       status,
       agentIds,
       source, sourceMissionId, sourceWorkflowRunId,
+      idempotencyKey,
     });
 
-    const actor = getActorInfo(req);
-    await logActivity(db, {
-      companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      runId: actor.runId,
-      action: "mission.created",
-      entityType: "mission",
-      entityId: mission.id,
-      details: { title, ownerAgentId, status: mission.status,
-        sourceMissionId: mission.sourceMissionId, sourceWorkflowRunId: mission.sourceWorkflowRunId },
-    });
+    if (!mission.replayed) {
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        action: "mission.created",
+        entityType: "mission",
+        entityId: mission.id,
+        details: { title, ownerAgentId, status: mission.status,
+          sourceMissionId: mission.sourceMissionId, sourceWorkflowRunId: mission.sourceWorkflowRunId },
+      });
+    }
 
-    res.status(201).json(mission);
+    res.status(mission.replayed ? 200 : 201).json(mission);
   });
 
   /**

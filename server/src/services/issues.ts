@@ -1896,7 +1896,7 @@ export function issueService(db: Db) {
       return comment ? redactIssueComment(comment, censorUsernameInLogs) : null;
     },
 
-    addComment: async (issueId: string, body: string, actor: { agentId?: string; userId?: string; enqueuePlanQaWakeup?: PlanQaWakeupHandler }) => {
+    addComment: async (issueId: string, body: string, actor: { agentId?: string; userId?: string; enqueuePlanQaWakeup?: PlanQaWakeupHandler; allowTerminalClose?: boolean }) => {
       const generalPromise = instanceSettings.getGeneral();
       void generalPromise.catch(() => undefined);
       const issue = await db
@@ -1916,7 +1916,7 @@ export function issueService(db: Db) {
       const redactedBody = redactCurrentUserText(body, currentUserRedactionOptions);
       // Comment insertion and recency touch share one fence-serialized transaction.
       const comment = await insertMissionFencedIssueComment(db, {
-        issue, body: redactedBody, authorAgentId: actor.agentId ?? null, authorUserId: actor.userId ?? null,
+        issue, body: redactedBody, authorAgentId: actor.agentId ?? null, authorUserId: actor.userId ?? null, allowTerminalClose: actor.allowTerminalClose === true,
       });
 
       try {

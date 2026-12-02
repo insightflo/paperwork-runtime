@@ -5,6 +5,7 @@ import { conflict } from "../../errors.js";
 import { validReplacementStart } from "./replacement-start-evidence.js";
 import { runInsideDbTransaction } from "./workflow-core-tx-guard.js";
 import { drainReplacementRootNotifications, withReplacementAgentQueue } from "./replacement-agent-delivery.js";
+import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import {
   createReplacementRootNotifications,
   currentReplacementRootNotifications,
@@ -27,6 +28,7 @@ export async function withReplacementFirstDelivery<T>(db: Db, runId: string, del
     const work = async () => {
       const [observed] = await tx.select().from(workflowRuns).where(eq(workflowRuns.id, runId));
       if (!observed?.missionId) throw conflict("replacement_start_ineligible");
+      await lockMissionTerminalFence(tx, authority.companyId, observed.missionId);
       const [mission] = await tx.select().from(missions).where(and(eq(missions.id, observed.missionId), eq(missions.companyId, authority.companyId))).for("update");
       await tx.select().from(workflowRuns).where(eq(workflowRuns.id, authority.workflowRunId)).for("update");
       const [run] = await tx.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).for("update");

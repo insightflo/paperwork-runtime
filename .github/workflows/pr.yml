@@ -16,6 +16,10 @@ on:
 
 permissions: { contents: read }
 
+# [F3] 샤드 수 단일 출처 — matrix 는 env 를 못 읽어 리터럴이지만, verify-tests 드리프트 가드·full-gate 검증기(EXP)·형제 잡 목록이 이 값을 읽는다.
+env:
+  SHARD_TOTAL: "8"
+
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}-${{ ((github.event_name == 'pull_request' && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full')) && format('full-{0}-{1}', github.event.pull_request.head.sha || github.sha, github.event.pull_request.base.sha || 'dispatch') || 'fast' }}
   cancel-in-progress: true
@@ -119,8 +123,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - { env: { REASON: "${{ needs.policy.outputs.reason }}" }, run: 'echo "documentation-only change: full suite intentionally skipped (reason=$REASON)"' }
-  # 아래 다섯 잡+게이트는 전체 스위트 — policy.outputs.full 또는 fork PR 의 full 트리거 이벤트에서만 실행(fork 의 ci-scope.sh 는 신뢰할 수 없어 이벤트 자체로도 켠다).
-  verify:
+  # 아래 일곱 잡+게이트는 전체 스위트 — policy.outputs.full 또는 fork PR 의 full 트리거 이벤트에서만 실행(fork 의 ci-scope.sh 는 신뢰할 수 없어 이벤트 자체로도 켠다).
+  # [F3] 기존 verify(15m31s)를 node(설치+build+canary ≈5m40s)와 rust(clippy+release cargo test ≈10m40s)로 분리 — 명령 집합 동일, 샤드·rust-build 와 병렬.
+  verify-node:
     needs: [policy]
     if: needs.policy.outputs.full == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full')))
     runs-on: ubuntu-latest
@@ -130,6 +135,13 @@ jobs:
       - uses: ./.github/actions/ci-install
       - { name: Build, run: pnpm build }
       - { name: Release canary dry run, run: 'git checkout -B master HEAD && git checkout -- pnpm-lock.yaml && ./scripts/release.sh canary --skip-verify --dry-run' }
+  verify-rust:
+    needs: [policy]
+    if: needs.policy.outputs.full == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - { uses: actions/checkout@v4, with: { ref: "${{ github.sha }}" } }
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
@@ -150,14 +162,16 @@ jobs:
     if: needs.policy.outputs.full == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8] } }
     steps:
       - { uses: actions/checkout@v4, with: { ref: "${{ github.sha }}" } }
       - uses: ./.github/actions/ci-install
       - { uses: actions/download-artifact@v4, with: { name: "rust-workspace-bins", path: crates/ } }
       - { name: Restore staged Rust binaries, run: 'chmod +x crates/*/target/release/* && [ -n "$(find crates -type f -path "*/target/release/*" -print -quit)" ]' }
       # [F2] LPT 가중 샤드 + 매니페스트 — scripts/ci-vitest-shard.mjs 가 발견·배정·선택·실행을 전부 증명한다.
-      - { name: "Run tests (shard ${{ matrix.shard }}/3)", env: { PAPERCLIP_CI_EXCLUDE_SERIAL_SUITES: "1" }, run: 'node scripts/ci-vitest-shard.mjs --run-shard ${{ matrix.shard }}/3 --manifest-out "$RUNNER_TEMP/shard-${{ matrix.shard }}.json"' }
+      # [F3] matrix 크기와 SHARD_TOTAL 드리프트 가드 — 어긋나면 조용한 병합 차단 대신 여기서 크게 실패한다.
+      - { name: Check shard total, run: '[ "${{ strategy.job-total }}" = "$SHARD_TOTAL" ] || { echo "::error::matrix shard count (${{ strategy.job-total }}) != SHARD_TOTAL ($SHARD_TOTAL)"; exit 1; }' }
+      - { name: "Run tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})", env: { PAPERCLIP_CI_EXCLUDE_SERIAL_SUITES: "1" }, run: 'node scripts/ci-vitest-shard.mjs --run-shard ${{ matrix.shard }}/${{ strategy.job-total }} --manifest-out "$RUNNER_TEMP/shard-${{ matrix.shard }}.json"' }
       - { uses: actions/upload-artifact@v4, with: { name: "vitest-shard-manifest-${{ matrix.shard }}", path: "${{ runner.temp }}/shard-${{ matrix.shard }}.json", overwrite: true, retention-days: 1, if-no-files-found: error } }
   # 중량 통합 5종 전용 직렬 잡 — verify-tests 접두사 유지로 병합 가드가 자동 감시한다.
   verify-tests-serial:
@@ -195,7 +209,7 @@ jobs:
       - { uses: actions/upload-artifact@v4, if: "always()", with: { name: playwright-report, path: "tests/e2e/playwright-report/\ntests/e2e/test-results/", retention-days: 14 } }
   # 전체 스위트 검문소 — 성공한 이 run 을 head/base 에 묶어 attestation 으로 남긴다(PR 코드 미실행). fork 는 bypass 면제 없이 통과 강제.
   verify-tests-full-gate:
-    needs: [policy, rust-build, verify, verify-tests, verify-tests-serial, e2e]
+    needs: [policy, rust-build, verify-node, verify-rust, verify-tests, verify-tests-serial, e2e]
     if: always() && (needs.policy.outputs.full == 'true' || (((github.event_name == 'pull_request' && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full')) && !(needs.policy.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.policy.outputs.full_bypass == '1')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -208,8 +222,9 @@ jobs:
       - name: Verify shard manifest coverage
         run: |
           cat > "$RUNNER_TEMP/mv.cjs" <<'EOF'
-          const fs=require("fs"),path=require("path"),[,,dir,SHA]=process.argv,EXP=3;
+          const fs=require("fs"),path=require("path"),[,,dir,SHA]=process.argv,EXP=Number(process.env.SHARD_TOTAL);
           const die=m=>{console.log("::error::"+m);process.exit(1)},eq=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+          if(!Number.isInteger(EXP)||EXP<1)die(`SHARD_TOTAL invalid: ${process.env.SHARD_TOTAL}`);
           const ms=fs.readdirSync(dir).filter(f=>f.endsWith(".json")).map(f=>{try{return JSON.parse(fs.readFileSync(path.join(dir,f),"utf8"))}catch(e){die("manifest "+f+" unreadable: "+e.message)}});
           if(ms.length!==EXP)die(`expected ${EXP} shard manifests, found ${ms.length}`);
           ms.forEach((m,i)=>{
@@ -242,7 +257,9 @@ jobs:
           const par=(api(`repos/${G}/commits/${S}`).parents||[]).map(p=>p.sha);
           if(par.length!==2||par[0]!==B||par[1]!==H){console.log("::error::merge parents mismatch");process.exit(1)}
           const jobs=api(`repos/${G}/actions/runs/${I}/attempts/${A}/jobs?per_page=100`).jobs||[];
-          const miss=["policy","rust-build","verify","verify-tests (1)","verify-tests (2)","verify-tests (3)","verify-tests-serial","e2e"].filter(n=>!jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success"));
+          const SH=Number(process.env.SHARD_TOTAL);
+          if(!Number.isInteger(SH)||SH<1){console.log("::error::SHARD_TOTAL invalid: "+process.env.SHARD_TOTAL);process.exit(1)}
+          const miss=["policy","rust-build","verify-node","verify-rust",...Array.from({length:SH},(_,i)=>`verify-tests (${i+1})`),"verify-tests-serial","e2e"].filter(n=>!jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success"));
           if(miss.length){console.log("::error::missing successful jobs in this attempt: "+miss.join(", "));process.exit(1)}
           EOF
           printf '{"schema_version":1,"run_id":"%s","attempt":"%s","head_sha":"%s","base_sha":"%s"}\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$HEAD_SHA" "$BASE_SHA" > /tmp/ci-full-attest.json
