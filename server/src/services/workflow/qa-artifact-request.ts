@@ -1,4 +1,5 @@
 import path from "node:path";
+import { lstat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { selectArtifactValues, artifactRelativePathSchema } from "@paperclipai/shared/validators/artifact-contract";
@@ -93,7 +94,7 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
   const html = mode === "html" ? await readHtmlBundle(inputRoot, selected.file, bytes,
     names.manifest ? parameters[names.manifest] : undefined, artifact.bundleManifest) : undefined;
   const assets = html?.assets ?? await readDraftAssets(inputRoot, bytes, assetsRoot, artifact.assetDiscovery ?? []);
-  const ancillary = html?.ancillary ?? [];
+  const ancillary = html?.ancillary ?? (mode === "content" ? await readContentAncillary(inputRoot, assetsRoot, selected.file) : []);
   const manifestBytes = correction && html ? await readArtifactBytes(inputRoot,
     path.relative(inputRoot.path, html.manifest.path), 1024 * 1024) : undefined;
   if (correction) assertQaCorrectionRequestFiles(correction.selected.correction, selected.file,
@@ -214,7 +215,9 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
   await dispatch.assertCurrent();
   const inputFile = path.join(chosen.outputRoot, "input", path.basename(chosen.input.path));
   return { snapshot: chosen, dispatch,
-    inputBytes: encodeQaInput(capturedBytes, capturedAssets, null, capturedHtml, artifact.inputEnvelopeVersion),
+    inputBytes: encodeQaInput(capturedBytes, capturedAssets, null,
+      capturedHtml ?? (capturedAncillary.length ? { ancillary: capturedAncillary, mode: "content" as const } : undefined),
+      artifact.inputEnvelopeVersion),
     parameters: { ...parameters, [sourceArg]: inputFile,
       ...(html && manifestBytes && names.manifest
         ? { [names.manifest]: path.join(chosen.outputRoot, "input", path.basename(html.manifest.path)) } : {}),
@@ -234,6 +237,22 @@ export function resolveSiblingAssetsDir(declared: string): string {
   let root = path.normalize(declared);
   while (path.basename(root) === "assets" && path.basename(path.dirname(root)) === "assets") root = path.dirname(root);
   return root;
+}
+
+const contentAncillaryFiles = [["imagegenResult", "imagegen_result.json"], ["cardProvenance", "provenance.json"]] as const;
+
+async function readContentAncillary(root: ArtifactRoot, assetsRoot: string, sourceFile: string) {
+  const base = assetsRoot ? path.dirname(assetsRoot) : path.dirname(sourceFile), ancillary = [];
+  for (const [fileName, sourceName] of contentAncillaryFiles) {
+    const source = path.join(base, sourceName);
+    try { await lstat(source); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    const bytes = await readArtifactBytes(root, path.relative(root.path, source), 1024 * 1024);
+    ancillary.push({ fileName, bytes, sha256: digest(bytes), byteSize: bytes.length });
+  }
+  return ancillary;
 }
 
 async function readDraftAssets(root: ArtifactRoot, bytes: Buffer, assetsRoot: string, pointers: string[]) {
