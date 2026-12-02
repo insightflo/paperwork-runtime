@@ -7,12 +7,17 @@
 
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { isPlainObject, shortStableHash, toNonEmptyString } from "./paqo-workflow-step-helpers.js";
+import {
+  COMPLEXITY_AUTO_SPLIT_FILE_THRESHOLD, COMPLEXITY_AUTO_SPLIT_MAX_PARALLELISM,
+  COMPLEXITY_AUTO_SPLIT_MAX_SLICES, COMPLEXITY_AUTO_SPLIT_SUBTASK_THRESHOLD,
+  buildComplexityAutoSplitDiagnostic, measureComplexityAutoSplitUnit, stampComplexityAutoSplitDiagnostic,
+} from "./complexity-auto-split-diagnostics.js";
 
 export const COMPLEXITY_AUTO_SPLIT_ENV = "PAPERWORK_COMPLEXITY_AUTO_SPLIT";
-export const COMPLEXITY_AUTO_SPLIT_MAX_SLICES = 6;
-export const COMPLEXITY_AUTO_SPLIT_MAX_PARALLELISM = 3;
-export const COMPLEXITY_AUTO_SPLIT_SUBTASK_THRESHOLD = 4;
-export const COMPLEXITY_AUTO_SPLIT_FILE_THRESHOLD = 8;
+export {
+  COMPLEXITY_AUTO_SPLIT_FILE_THRESHOLD, COMPLEXITY_AUTO_SPLIT_MAX_PARALLELISM,
+  COMPLEXITY_AUTO_SPLIT_MAX_SLICES, COMPLEXITY_AUTO_SPLIT_SUBTASK_THRESHOLD,
+};
 
 type PlanUnit = Record<string, unknown>;
 
@@ -220,8 +225,9 @@ export function applyComplexityAutoSplitExpansion(input: {
     const decision = input.copiedStepIds?.has(step.id) || !canSplitStep(step)
       ? { shouldSplit: false, reason: "not_split_eligible_step", slices: [], maxParallelism: 1 }
       : evaluateComplexityAutoSplit(unit, { enabled });
+    const diagnostic = buildComplexityAutoSplitDiagnostic({ decision, measured: measureComplexityAutoSplitUnit(unit) });
     if (!decision.shouldSplit) {
-      expanded.push(step);
+      expanded.push(stampComplexityAutoSplitDiagnostic(step, diagnostic));
       continue;
     }
     decisions.push({ stepId: step.id, decision });
@@ -284,7 +290,7 @@ export function applyComplexityAutoSplitExpansion(input: {
         step.description?.trim() ? `Original parent instructions as synthesis context, not as a request to redo completed slices:\n${step.description.trim()}` : null,
       ].filter((line): line is string => typeof line === "string").join("\n"),
     };
-    expanded.push(...sliceSteps, synthesisStep);
+    expanded.push(...sliceSteps, stampComplexityAutoSplitDiagnostic(synthesisStep, diagnostic));
   }
 
   return { steps: expanded, decisions };
