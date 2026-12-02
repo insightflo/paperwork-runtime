@@ -13,10 +13,11 @@
 //   (errorCode="c5_held_not_invoked" — C5 증명으로 시작이 보류된 run)은 실행 실패가 아니므로
 //   boxed 작업 보존 계약(스텝 pending·이슈 상태 유지)에 따라 정산하지 않는다.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   activityLog,
+  agentWakeupRequests,
   heartbeatRuns,
   issueComments,
   issues,
@@ -73,7 +74,7 @@ export async function settleDispatchBoundTerminalFailure(input: {
   run: HeartbeatRun;
 }): Promise<void> {
   const { db, run } = input;
-  if (run.status !== "failed" || !run.issueId || !run.workflowStepRunId) return;
+  if (run.status !== "failed" || !run.issueId) return;
   if (
     run.errorCode === "c5_held_not_invoked"
     || run.errorCode === "process_lost"
@@ -83,15 +84,35 @@ export async function settleDispatchBoundTerminalFailure(input: {
     return;
   }
 
+  const wakeBinding = !run.workflowStepRunId && run.wakeupRequestId
+    ? await db
+      .select({
+        workflowStepRunId: agentWakeupRequests.workflowStepRunId,
+        workflowExecutionGeneration: agentWakeupRequests.workflowExecutionGeneration,
+      })
+      .from(agentWakeupRequests)
+      .where(and(
+        eq(agentWakeupRequests.id, run.wakeupRequestId),
+        eq(agentWakeupRequests.companyId, run.companyId),
+        eq(agentWakeupRequests.agentId, run.agentId),
+        eq(agentWakeupRequests.issueId, run.issueId),
+        eq(agentWakeupRequests.runId, run.id),
+      ))
+      .limit(1)
+      .then((rows) => rows[0] ?? null)
+    : null;
+  const workflowStepRunId = run.workflowStepRunId ?? wakeBinding?.workflowStepRunId ?? null;
+  if (!workflowStepRunId) return;
+
   const stepRun = await db
     .select()
     .from(workflowStepRuns)
-    .where(eq(workflowStepRuns.id, run.workflowStepRunId))
+    .where(eq(workflowStepRuns.id, workflowStepRunId))
     .limit(1)
     .then((rows) => rows[0] ?? null);
   if (!stepRun) {
     logger.warn(
-      { runId: run.id, stepRunId: run.workflowStepRunId },
+      { runId: run.id, stepRunId: workflowStepRunId },
       "dispatch-bound terminal failure could not find linked step run",
     );
     return;
@@ -102,6 +123,11 @@ export async function settleDispatchBoundTerminalFailure(input: {
 
   // 1. 스텝 failed 종말 전이 — 디스패치 오너 참조는 전이 기록에 남기고 필드는 비운다
   //    (남은 live 참조가 없어야 resume preview 의 hasOwner/active_work 가드가 열린다).
+  const generationMismatch = wakeBinding
+    ? wakeBinding.workflowExecutionGeneration !== stepRun.executionGeneration
+    : run.workflowExecutionGeneration !== null && run.workflowExecutionGeneration !== stepRun.executionGeneration;
+  if (generationMismatch) return;
+
   if (stepRun.status === "running" || stepRun.status === "pending") {
     const updated = await setWorkflowStepRunStatus(db, {
       stepRunId: stepRun.id,
@@ -135,6 +161,18 @@ export async function settleDispatchBoundTerminalFailure(input: {
           : null,
       });
     }
+  } else if (stepRun.status === "failed" && !stepRun.lastDispatchErrorSummary) {
+    // A terminal issue-status sync may already have moved the step to failed before this
+    // run settles. Backfill only the empty diagnostic fields for the same generation; do
+    // not rewrite a newer retry generation or a second terminal failure's summary.
+    await db.update(workflowStepRuns).set({
+      lastDispatchErrorAt: stepRun.lastDispatchErrorAt ?? finishedAt,
+      lastDispatchErrorSummary: errorSummary,
+    }).where(and(
+      eq(workflowStepRuns.id, stepRun.id),
+      eq(workflowStepRuns.status, "failed"),
+      sql`coalesce(${workflowStepRuns.lastDispatchErrorSummary}, '') = ''`,
+    ));
   }
 
   // 2. 이슈 blocked 정산 — in_progress 만 CAS(in_review·done 같은 사람 검토 상태는 건드리지 않는다).
