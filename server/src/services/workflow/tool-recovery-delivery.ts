@@ -7,6 +7,7 @@ import type { WorkflowExecutionResult } from "./types.js";
 import { assertRunNotReplaced } from "./run-replacement-guard.js";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";
 import { recordAcceptedToolRecoveryOutcome } from "./tool-recovery-outcome.js";
+import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 
 /** Canonical non-transactional sync envelope: one outside-transaction issuance, then one fail-closed retry. */
 export async function withDeferredProducerRebindRecovery<T>(input: {
@@ -74,6 +75,7 @@ async function deliverOnce(db: Db, stepRunId: string,
   return db.transaction(async (tx) => {
     let ownerAgentId: string | null = null;
     if (scope.run.missionId) {
+      await lockMissionTerminalFence(tx, scope.run.companyId, scope.run.missionId);
       const [mission] = await tx.select().from(missions).where(and(eq(missions.id, scope.run.missionId), eq(missions.companyId, scope.run.companyId))).for("update");
       if (!mission || mission.status !== "active") return null;
       ownerAgentId = mission.ownerAgentId;
