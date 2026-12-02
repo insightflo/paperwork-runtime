@@ -1,5 +1,6 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { z } from "zod";
 import { conflict, HttpError } from "../../errors.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";
 import { canonicalUuidText } from "./mission-identity.js";
@@ -84,38 +85,55 @@ export async function loadMissionLatestCompletedRunProof(
   };
 }
 
-function directSupersededExecutionIssue(proof: MissionLatestCompletedRunProof, issue: MissionIssueLineageRow) {
-  if (issue.originKind !== "workflow_execution") return false;
+function executionIssueRunId(issue: Pick<MissionIssueLineageRow, "originId" | "originRunId">) {
   const links = [issue.originRunId, issue.originId].filter((value): value is string => Boolean(value));
-  return links.length > 0 && links.every((value) => value === links[0]) && proof.supersededFailedRunIds.has(links[0]!);
+  return links.length > 0 && links.every((value) => value === links[0]) ? links[0]! : null;
 }
 
-function objectPayload(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+function directSupersededExecutionIssue(proof: MissionLatestCompletedRunProof, issue: MissionIssueLineageRow) {
+  if (issue.originKind !== "workflow_execution") return false;
+  const runId = executionIssueRunId(issue);
+  return !!runId && proof.supersededFailedRunIds.has(runId);
 }
-function exactKeys(payload: Record<string, unknown>, keys: string[]) {
-  const actual = Object.keys(payload).sort();
-  return actual.length === keys.length && keys.every((key, index) => actual[index] === key);
-}
-function exactToolRecoveryLink(row: typeof workflowTransitionEvents.$inferSelect,
-  issue: MissionIssueLineageRow, companyId: string, missionId: string, proof: MissionLatestCompletedRunProof) {
-  const payload = objectPayload(row.payload);
-  if (!payload || row.companyId !== companyId || row.missionId !== missionId || row.issueId !== issue.id
+
+const toolLinkV1 = z.object({ schemaVersion: z.literal(1), kind: z.literal("tool_step"),
+  workflowRunId: z.string().uuid(), stepRunId: z.string().uuid() }).strict();
+const toolLinkSchema = z.union([toolLinkV1, toolLinkV1.extend({ schemaVersion: z.literal(2),
+  companyId: z.string().uuid(), missionId: z.string().uuid(), anchorIssueId: z.string().uuid(),
+  sourceIssueId: z.string().uuid() }).strict()]);
+type ToolLink = z.infer<typeof toolLinkSchema>;
+type ToolLinkBatch = {
+  stepRunPairs: ReadonlySet<string>;
+  sourceIssues: ReadonlyMap<string, MissionIssueLineageRow>;
+};
+const pairKey = (runId: string, stepRunId: string) => `${runId}:${stepRunId}`;
+const uuidKey = (value: string) => canonicalUuidText(value) ?? value;
+
+function toolLinkIdentity(row: typeof workflowTransitionEvents.$inferSelect,
+  issue: MissionIssueLineageRow, companyId: string, missionId: string, proof: MissionLatestCompletedRunProof): ToolLink | null {
+  const parsed = toolLinkSchema.safeParse(row.payload);
+  if (!parsed.success) return null;
+  const value = parsed.data;
+  if (row.companyId !== companyId || row.missionId !== missionId || row.issueId !== issue.id
     || row.eventType !== "owner_tool_recovery_target_v1" || row.layer !== OWNER_HUMAN_LAYER
-    || !row.workflowRunId || !proof.supersededFailedRunIds.has(row.workflowRunId)
-    || payload.kind !== "tool_step" || payload.workflowRunId !== row.workflowRunId
-    || payload.stepRunId !== row.workflowStepRunId) return false;
-  if (payload.schemaVersion === 1) {
-    return exactKeys(payload, ["kind", "schemaVersion", "stepRunId", "workflowRunId"])
-      && row.idempotencyKey === `owner-tool-card:${row.workflowStepRunId}`;
+    || row.workflowRunId !== value.workflowRunId || row.workflowStepRunId !== value.stepRunId
+    || !proof.supersededFailedRunIds.has(value.workflowRunId)) return null;
+  if (value.schemaVersion === 1) {
+    return row.idempotencyKey === `owner-tool-card:${value.stepRunId}` ? value : null;
   }
-  if (payload.schemaVersion === 2) {
-    return exactKeys(payload, ["anchorIssueId", "companyId", "kind", "missionId", "schemaVersion", "sourceIssueId", "stepRunId", "workflowRunId"])
-      && payload.companyId === companyId && payload.missionId === missionId && payload.anchorIssueId === issue.id
-      && payload.sourceIssueId === issue.originId
-      && row.idempotencyKey === `owner-tool-card:v2:${row.workflowStepRunId}:${issue.id}`;
-  }
-  return false;
+  if (!z.string().uuid().safeParse(issue.originId).success || issue.originId !== value.sourceIssueId) return null;
+  return value.companyId === companyId && value.missionId === missionId && value.anchorIssueId === issue.id
+    && row.idempotencyKey === `owner-tool-card:v2:${value.stepRunId}:${issue.id}` ? value : null;
+}
+
+function exactToolRecoveryLink(row: typeof workflowTransitionEvents.$inferSelect,
+  issue: MissionIssueLineageRow, companyId: string, missionId: string, proof: MissionLatestCompletedRunProof,
+  batch: ToolLinkBatch) {
+  const link = toolLinkIdentity(row, issue, companyId, missionId, proof);
+  if (!link || !batch.stepRunPairs.has(pairKey(link.workflowRunId, link.stepRunId))) return false;
+  if (link.schemaVersion === 1) return true;
+  const source = batch.sourceIssues.get(uuidKey(link.sourceIssueId));
+  return source?.originKind === "workflow_execution" && executionIssueRunId(source) === link.workflowRunId;
 }
 
 /** Batch structured-lineage classifier; malformed or multiple tool links fail closed by remaining unsettled work. */
@@ -154,9 +172,27 @@ export async function classifySupersededFailedRunMissionIssueIds(
     if (!row.issueId) continue;
     rowsByIssue.set(row.issueId, [...(rowsByIssue.get(row.issueId) ?? []), row]);
   }
+  const candidates: { row: typeof rows[number]; issue: MissionIssueLineageRow; link: ToolLink }[] = [];
   for (const issue of unblockIssues) {
     const links = rowsByIssue.get(issue.id) ?? [];
-    if (links.length === 1 && exactToolRecoveryLink(links[0]!, issue, companyId, missionId, proof)) superseded.add(issue.id);
+    if (links.length !== 1) continue;
+    const link = toolLinkIdentity(links[0]!, issue, companyId, missionId, proof);
+    if (link) candidates.push({ row: links[0]!, issue, link });
+  }
+  if (candidates.length === 0) return superseded;
+  const stepIds = [...new Set(candidates.map(({ link }) => link.stepRunId))];
+  const stepRows = await db.select({ id: workflowStepRuns.id, workflowRunId: workflowStepRuns.workflowRunId })
+    .from(workflowStepRuns).where(inArray(workflowStepRuns.id, stepIds));
+  const stepRunPairs = new Set(stepRows.map((step) => pairKey(step.workflowRunId, step.id)));
+  const sourceIds = [...new Set(candidates.flatMap(({ link }) => link.schemaVersion === 2 ? [link.sourceIssueId] : []))];
+  const sourceRows = sourceIds.length === 0 ? [] : await db.select({
+    id: issues.id, originKind: issues.originKind, originId: issues.originId, originRunId: issues.originRunId,
+  }).from(issues).where(and(
+    eq(issues.companyId, companyId), eq(issues.missionId, missionId), inArray(issues.id, sourceIds),
+  ));
+  const batch = { stepRunPairs, sourceIssues: new Map(sourceRows.map((source) => [uuidKey(source.id), source])) };
+  for (const { row, issue } of candidates) {
+    if (exactToolRecoveryLink(row, issue, companyId, missionId, proof, batch)) superseded.add(issue.id);
   }
   return superseded;
 }

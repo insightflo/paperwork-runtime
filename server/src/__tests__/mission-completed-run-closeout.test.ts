@@ -88,6 +88,7 @@ async function proofSeed() {
   return { ...base, failed, completed };
 }
 const openWork = (base: Base) => createMissionWorkSettlement(db)(base.companyId, base.missionId);
+const hideIssue = async (id: string) => { await db.update(issues).set({ hiddenAt: new Date() }).where(eq(issues.id, id)); };
 const missionRow = (missionId: string) => db.select().from(missions).where(eq(missions.id, missionId)).then((rows) => rows[0]!);
 
 async function seedA1Residue(base: Awaited<ReturnType<typeof proofSeed>>) {
@@ -102,15 +103,17 @@ async function seedA1Residue(base: Awaited<ReturnType<typeof proofSeed>>) {
 }
 
 async function addToolUnblock(base: Awaited<ReturnType<typeof proofSeed>>, correct: boolean, extraMalformed = false) {
-  const oversightIssueId = await addIssue(base, {
-    title: "[OVERSIGHT] closeout", status: "todo", originKind: "mission_main_executor_oversight",
+  const sourceIssueId = await addIssue(base, {
+    title: "Tool execution source", status: "blocked", originKind: "workflow_execution",
+    originId: base.failed.runId, originRunId: base.failed.runId,
   });
+  await hideIssue(sourceIssueId);
   const unblockIssueId = await addIssue(base, {
-    title: "[Owner Action] tool step", status: "todo", originKind: "mission_main_executor_unblock", originId: oversightIssueId,
+    title: "[Owner Action] tool step", status: "todo", originKind: "mission_main_executor_unblock", originId: sourceIssueId,
   });
   const payload = {
     schemaVersion: 2 as const, kind: "tool_step" as const, companyId: base.companyId, missionId: base.missionId,
-    anchorIssueId: unblockIssueId, sourceIssueId: oversightIssueId,
+    anchorIssueId: unblockIssueId, sourceIssueId,
     workflowRunId: correct ? base.failed.runId : randomUUID(), stepRunId: base.failed.stepRunId,
   };
   await db.insert(workflowTransitionEvents).values({
@@ -125,7 +128,30 @@ async function addToolUnblock(base: Awaited<ReturnType<typeof proofSeed>>, corre
     layer: OWNER_HUMAN_LAYER, eventType: "owner_tool_recovery_target_v1",
     idempotencyKey: `owner-tool-card:malformed:${base.failed.stepRunId}`, payload: { kind: "tool_step" },
   });
-  return { oversightIssueId, unblockIssueId };
+  return { sourceIssueId, unblockIssueId };
+}
+
+async function addRawToolLink(base: Awaited<ReturnType<typeof proofSeed>>, input: {
+  schemaVersion: 1 | 2; stepRunId: unknown; rowStepRunId: string | null; sourceIssueId?: unknown;
+}) {
+  const workflowRunId = base.failed.runId;
+  const unblockIssueId = await addIssue(base, {
+    title: "[Owner Action] raw tool step", status: "in_progress", originKind: "mission_main_executor_unblock",
+    originId: typeof input.sourceIssueId === "string" ? input.sourceIssueId : null,
+  });
+  const shared = { kind: "tool_step" as const, workflowRunId, stepRunId: input.stepRunId };
+  const payload = input.schemaVersion === 1 ? { schemaVersion: 1 as const, ...shared } : {
+    schemaVersion: 2 as const, ...shared, companyId: base.companyId, missionId: base.missionId,
+    anchorIssueId: unblockIssueId, sourceIssueId: input.sourceIssueId,
+  };
+  await db.insert(workflowTransitionEvents).values({
+    companyId: base.companyId, missionId: base.missionId, issueId: unblockIssueId, workflowRunId,
+    workflowStepRunId: input.rowStepRunId, layer: OWNER_HUMAN_LAYER, eventType: "owner_tool_recovery_target_v1",
+    idempotencyKey: input.schemaVersion === 1 ? `owner-tool-card:${String(input.stepRunId)}`
+      : `owner-tool-card:v2:${String(input.stepRunId)}:${unblockIssueId}`,
+    payload,
+  });
+  return unblockIssueId;
 }
 
 describeEP("mission completed-run closeout", () => {
@@ -182,6 +208,55 @@ describeEP("mission completed-run closeout", () => {
     await seedA1Residue(base);
     await addToolUnblock(base, true);
     expect(await openWork(base)).toBeNull();
+  });
+
+  it("exactly linked v1 tool recovery residue is ignored", async () => {
+    const base = await proofSeed();
+    const sourceIssueId = await addIssue(base, {
+      title: "V1 execution source", status: "blocked", originKind: "workflow_execution",
+      originId: base.failed.runId, originRunId: base.failed.runId,
+    });
+    await hideIssue(sourceIssueId);
+    await addRawToolLink(base, {
+      schemaVersion: 1, stepRunId: base.failed.stepRunId, rowStepRunId: base.failed.stepRunId, sourceIssueId,
+    });
+    expect(await openWork(base)).toBeNull();
+  });
+
+  it("null, non-UUID, and unverifiable v1 tool identities remain blocking", async () => {
+    for (const stepRunId of [null, "not-a-uuid"] as const) {
+      const base = await proofSeed();
+      const unblockIssueId = await addRawToolLink(base, { schemaVersion: 1, stepRunId, rowStepRunId: null });
+      expect(await openWork(base)).toEqual({ id: unblockIssueId, status: "in_progress" });
+    }
+    const pairBase = await proofSeed();
+    const pairIssueId = await addRawToolLink(pairBase, {
+      schemaVersion: 1, stepRunId: pairBase.completed.stepRunId, rowStepRunId: pairBase.completed.stepRunId,
+    });
+    expect(await openWork(pairBase)).toEqual({ id: pairIssueId, status: "in_progress" });
+  });
+
+  it("null, non-UUID, missing, or wrong-source v2 identities remain blocking", async () => {
+    for (const sourceIssueId of [null, "not-a-uuid", randomUUID()] as const) {
+      const base = await proofSeed();
+      const unblockIssueId = await addRawToolLink(base, {
+        schemaVersion: 2, sourceIssueId, stepRunId: base.failed.stepRunId, rowStepRunId: base.failed.stepRunId,
+      });
+      expect(await openWork(base)).toEqual({ id: unblockIssueId, status: "in_progress" });
+    }
+    for (const originKind of ["manual", "workflow_execution"] as const) {
+      const base = await proofSeed();
+      const wrongRun = originKind === "workflow_execution";
+      const sourceIssueId = await addIssue(base, {
+        title: "Wrong source", status: "blocked", originKind,
+        originId: wrongRun ? base.completed.runId : null, originRunId: wrongRun ? base.completed.runId : null,
+      });
+      await hideIssue(sourceIssueId);
+      const unblockIssueId = await addRawToolLink(base, {
+        schemaVersion: 2, sourceIssueId, stepRunId: base.failed.stepRunId, rowStepRunId: base.failed.stepRunId,
+      });
+      expect(await openWork(base)).toEqual({ id: unblockIssueId, status: "in_progress" });
+    }
   });
 
   it("malformed or ambiguous tool linkage and missing workflow runs preserve blocking behavior", async () => {
