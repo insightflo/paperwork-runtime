@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, issues, missions } from "@paperclipai/db";
+import { agents, companies, createDb, issueComments, issues, missions } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { issueRoutes } from "../routes/issues.js";
@@ -178,5 +178,61 @@ describeDb("P0-33 terminal mission close regression", () => {
     const stored = await readIssue(seed.oversightIssueId);
     expect(stored.status).toBe("todo");
     expect(stored.title).toBe("[OVERSIGHT] leftover");
+  });
+
+  it("still allows a close with a companion comment on a non-terminal mission", async () => {
+    const seed = await seedTerminalMission("completed");
+    await db.update(missions).set({ status: "active", completedAt: null }).where(eq(missions.id, seed.missionId));
+    const plainIssueId = randomUUID();
+    await db.insert(issues).values({
+      id: plainIssueId,
+      companyId: seed.companyId,
+      missionId: seed.missionId,
+      title: "plain mission issue",
+      status: "todo",
+      assigneeAgentId: seed.ownerAgentId,
+    });
+
+    const res = await request(createRouteApp(db, boardActor(seed.companyId)))
+      .patch(`/api/issues/${plainIssueId}`)
+      .send({ status: "done", comment: "closing note" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.status).toBe("done");
+
+    const stored = await readIssue(plainIssueId);
+    expect(stored.status).toBe("done");
+
+    const comments = await db
+      .select({ id: issueComments.id })
+      .from(issueComments)
+      .where(eq(issueComments.issueId, plainIssueId));
+    expect(comments.length).toBe(1);
+  });
+
+  it("rejects a terminal close that carries a companion comment before committing either write", async () => {
+    const seed = await seedTerminalMission("completed");
+    const commentsBefore = await db
+      .select({ id: issueComments.id })
+      .from(issueComments)
+      .where(eq(issueComments.issueId, seed.oversightIssueId));
+
+    const res = await request(createRouteApp(db, boardActor(seed.companyId)))
+      .patch(`/api/issues/${seed.oversightIssueId}`)
+      .send({ status: "done", comment: "closing note" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toBe("mission_terminal_issue_write_rejected");
+
+    const stored = await readIssue(seed.oversightIssueId);
+    expect(stored.status).toBe("todo");
+    expect(stored.completedAt).toBeNull();
+
+    const commentsAfter = await db
+      .select({ id: issueComments.id })
+      .from(issueComments)
+      .where(eq(issueComments.issueId, seed.oversightIssueId));
+    expect(commentsAfter.length).toBe(commentsBefore.length);
+    expect(commentsAfter.length).toBe(0);
   });
 });
