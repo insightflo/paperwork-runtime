@@ -4,9 +4,10 @@
 //   부작용(working.md provisioning·이벤트)이 없어 정식 생성 트랜잭션 안에서 쓸 수 있다.
 //   기존 missionService.create() 는 같은 함수를 재사용한다(의미 불변 — fs 준비는 커밋 후).
 
-import { and, asc, eq, ne } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { agents, missionAgents, missions } from "@paperclipai/db";
+import { agents, missionAgents, missions, workflowTransitionEvents } from "@paperclipai/db";
 import type { WorkflowDefinition } from "../workflow/types.js";
 import type { MissionRevisionSourceInput } from "@paperclipai/shared/types/mission-revision";
 import { resolveMissionRevisionSource } from "./mission-revision-source.js";
@@ -41,6 +42,88 @@ export async function createMissionRecord(
     })
     .returning();
   return mission!;
+}
+
+const ACTIVE_MISSION_IDEMPOTENCY_STATUSES = new Set(["planning", "active", "paused"]);
+
+function missionIdempotencyKeyHash(idempotencyKey: string): string {
+  return createHash("sha256").update(idempotencyKey).digest("hex");
+}
+
+function missionIdempotencyLedgerPrefix(keyHash: string): string {
+  return `mission-create:${keyHash}:`;
+}
+
+function missionIdempotencySequence(idempotencyKey: string | null, ledgerPrefix: string): number {
+  if (!idempotencyKey?.startsWith(ledgerPrefix)) return 0;
+  const sequence = Number(idempotencyKey.slice(ledgerPrefix.length));
+  return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : 0;
+}
+
+export async function createMissionRecordWithIdempotency(
+  db: Db,
+  input: Parameters<typeof createMissionRecord>[1] & { idempotencyKey?: string | null },
+): Promise<{ mission: typeof missions.$inferSelect; replayed: boolean }> {
+  const idempotencyKey = typeof input.idempotencyKey === "string" && input.idempotencyKey.trim()
+    ? input.idempotencyKey.trim()
+    : null;
+  if (!idempotencyKey) {
+    return { mission: await createMissionRecord(db, input), replayed: false };
+  }
+  const keyHash = missionIdempotencyKeyHash(idempotencyKey);
+  const ledgerPrefix = missionIdempotencyLedgerPrefix(keyHash);
+  return db.transaction(async (tx) => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const claims = await tx.select({
+        id: workflowTransitionEvents.id,
+        missionId: workflowTransitionEvents.missionId,
+        idempotencyKey: workflowTransitionEvents.idempotencyKey,
+      })
+        .from(workflowTransitionEvents)
+        .where(and(
+          eq(workflowTransitionEvents.companyId, input.companyId),
+          eq(workflowTransitionEvents.eventType, "mission_create_idempotency"),
+          sql`${workflowTransitionEvents.idempotencyKey} like ${ledgerPrefix + "%"}`,
+        ))
+        .for("update");
+      const missionIds = claims.map((claim) => claim.missionId).filter((id): id is string => Boolean(id));
+      const existingMissions = missionIds.length > 0
+        ? await tx.select().from(missions).where(and(
+          eq(missions.companyId, input.companyId),
+          inArray(missions.id, missionIds),
+        ))
+        : [];
+      const activeMissionIds = new Set(existingMissions
+        .filter((mission) => ACTIVE_MISSION_IDEMPOTENCY_STATUSES.has(mission.status))
+        .map((mission) => mission.id));
+      const activeClaim = claims.find((claim) => claim.missionId && activeMissionIds.has(claim.missionId));
+      if (activeClaim?.missionId) {
+        const existing = existingMissions.find((mission) => mission.id === activeClaim.missionId);
+        if (existing) return { mission: existing, replayed: true };
+      }
+
+      const sequence = Math.max(0, ...claims.map((claim) => missionIdempotencySequence(claim.idempotencyKey, ledgerPrefix))) + 1;
+      const [claim] = await tx.insert(workflowTransitionEvents).values({
+        companyId: input.companyId,
+        eventType: "mission_create_idempotency",
+        layer: "mission",
+        reasonCode: "mission_create_idempotency_claim",
+        idempotencyKey: `${ledgerPrefix}${sequence}`,
+        payload: { idempotencyKeySha256: keyHash, sequence },
+      }).onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
+      if (!claim) continue;
+
+      const mission = await createMissionRecord(tx, input);
+      await tx.update(workflowTransitionEvents)
+        .set({
+          missionId: mission.id,
+          payload: { idempotencyKeySha256: keyHash, sequence, missionId: mission.id },
+        })
+        .where(eq(workflowTransitionEvents.id, claim.id));
+      return { mission, replayed: false };
+    }
+    throw new Error("Mission idempotency claim could not be acquired");
+  });
 }
 
 /** mission_agents 행 추가. role 제약(executor/reviewer/observer)은 DB 가 강제한다. */

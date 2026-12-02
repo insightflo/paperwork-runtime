@@ -57,7 +57,7 @@ import { runMissionTerminalCleanup } from "./missions/terminal-cleanup-fence.js"
 import { captureMissionTerminalAuthority } from "./missions/terminal-cleanup-authority.js";
 import { createOwnerActions } from "./missions/owner-actions.js";
 import { createSupervision } from "./missions/supervision.js";
-import { addMissionAgentRecord, createMissionRecord } from "./missions/mission-create-records.js";
+import { addMissionAgentRecord, createMissionRecordWithIdempotency } from "./missions/mission-create-records.js";
 import type { PlanQaWakeupHandler } from "./mission-owner-plan-decisions.js";
 // [목적] mission 생성 시점에 working.md를 미리 provisioning 하기 위해 import.
 // [외부 연결] create()에서 호출 → 첫 PLAN 런이 working.md를 발견하지 못해 실패하던 gap을 닫는다.
@@ -122,6 +122,7 @@ export type MissionDetail = MissionRow & {
   }>;
   activeMissionPlan: MissionPlanRuntimeSummary;
   ownerActionExplanations: MissionOwnerActionExplanation[];
+  replayed?: boolean;
 };
 
 /**
@@ -183,6 +184,7 @@ export interface CreateMissionInput extends MissionRevisionSourceInput {
   projectId?: string;
   status?: MissionStatus;
   source?: "manual" | "workflow";
+  idempotencyKey?: string;
   agentIds?: Array<{ agentId: string; role: MissionAgentRole }>;
 }
 
@@ -415,7 +417,7 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
     //   the day's still-active mission and interleaving their issues. Every
     //   workflow trigger now gets its own mission.
 
-    const mission = await createMissionRecord(db, {
+    const creation = await createMissionRecordWithIdempotency(db, {
       sourceMissionId: input.sourceMissionId, sourceWorkflowRunId: input.sourceWorkflowRunId,
       companyId: input.companyId,
       ownerAgentId: input.ownerAgentId,
@@ -424,7 +426,10 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
       goalId: input.goalId ?? null,
       projectId: input.projectId ?? null,
       status: input.status ?? "planning",
+      idempotencyKey: input.idempotencyKey,
     });
+    if (creation.replayed) return { ...await getById(creation.mission.id), replayed: true };
+    const mission = creation.mission;
 
     // Add owner as the initial executor in mission_agents. Mission ownership is
     // tracked on missions.ownerAgentId; mission_agents.role is constrained to
