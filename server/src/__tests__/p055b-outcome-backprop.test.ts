@@ -268,4 +268,24 @@ describe("P0-55b Step 3: embedded-PG store enforcement, idempotency, savepoint i
     expect(outcomes[0]!.reasonCode).toBe("cancelled");
     expect(v.id).toBeTruthy();
   });
+
+  it("ignores stale R=0 process_lost heartbeat before reopenEvidence.at so real R=1 failures are not falsely isolated", async () => {
+    const t0 = new Date("2026-12-01T13:00:00Z"), t1 = new Date("2026-12-01T13:01:00Z");
+    const w = await seedStep({ stepStatus: "failed", gen: 1, retry: 1, metadata: { checkpointReopen: { schemaVersion: 1, action: "rerun_step", at: t1.toISOString() } } });
+    await db.insert(heartbeatRuns).values({
+      companyId: w.companyId, agentId: w.agentId, status: "failed", errorCode: "process_lost",
+      workflowStepRunId: w.stepRunId, workflowExecutionGeneration: 1, createdAt: t0,
+    });
+    await insertDecisionGateVerdict(db, {
+      gate: "C", signatureKey: SIG, evidenceHash: HASH, action: "rerun_step", decisionSource: "tier2", providerId: "t2", sharpMode: "shadow", createdAt: t0,
+      attempt: { companyId: w.companyId, missionId: w.missionId, workflowRunId: w.workflowRunId, stepRunId: w.stepRunId, executionGeneration: 1, iterationIndex: 0, retryCount: 0 },
+    });
+    expect(await recordDecisionGateOutcome(db, { companyId: w.companyId, workflowRunId: w.workflowRunId, stepRunId: w.stepRunId })).toBe(1);
+    const [outcome] = await db.select().from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, w.companyId), eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER), eq(workflowTransitionEvents.eventType, DECISION_GATE_OUTCOME_EVENT_TYPE),
+    ));
+    expect(outcome?.reasonCode).toBe("failure");
+    expect(outcome?.payload).toMatchObject({ outcomeClass: "failure" });
+    expect((outcome?.payload as Record<string, unknown>)?.isolatedReason).toBeUndefined();
+  });
 });

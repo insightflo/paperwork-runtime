@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { logger } from "../../middleware/logger.js";
@@ -199,14 +199,15 @@ export async function recordDecisionGateOutcome(
     ]);
     if (!run || !stepRun) return 0;
 
+    const reopenEvidence = extractReopenEvidenceFromMetadata(stepRun.metadata)
+      ?? await resolveDurableReopenFallback(tx, input.companyId, input.workflowRunId, input.stepRunId);
+
     const [hb] = await tx.select({ errorCode: heartbeatRuns.errorCode }).from(heartbeatRuns).where(and(
       eq(heartbeatRuns.companyId, input.companyId),
       eq(heartbeatRuns.workflowStepRunId, stepRun.id),
       eq(heartbeatRuns.workflowExecutionGeneration, stepRun.executionGeneration),
+      ...(reopenEvidence ? [gte(heartbeatRuns.createdAt, reopenEvidence.at)] : []),
     )).orderBy(desc(heartbeatRuns.createdAt), desc(heartbeatRuns.id)).limit(1);
-
-    const reopenEvidence = extractReopenEvidenceFromMetadata(stepRun.metadata)
-      ?? await resolveDurableReopenFallback(tx, input.companyId, input.workflowRunId, input.stepRunId);
     const errorCode = extractStepMachineErrorCode(stepRun.metadata, hb?.errorCode ?? null);
 
     let settled = 0;

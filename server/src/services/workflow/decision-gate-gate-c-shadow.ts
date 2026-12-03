@@ -18,7 +18,10 @@ import {
 import type { DecisionGateProvider } from "./decision-gate-plugin.js";
 import { resolveConfiguredDecisionGateProvider } from "./decision-gate-provider.js";
 import { evaluateDecisionGateWithSharpPromotion, verdictIdempotencyKey } from "./decision-gate-store.js";
-import type { DecisionGateWorkflowMode } from "./decision-gate-signature.js";
+import {
+  extractDecisionGateSignatureFromEnvelope,
+  type DecisionGateWorkflowMode,
+} from "./decision-gate-signature.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { kindOf } from "./resume/preview-graph.js";
 import { stepCheckpointAttemptFromRunStep } from "./step-checkpoint-identity.js";
@@ -233,6 +236,8 @@ export async function observeGateCShadowForRun(
       const stepDef = stepsById.get(stepRun.stepId);
       const stepKind = stepDef ? kindOf(stepDef) : null;
       const evidence = await buildGateCEvidenceForStep(db, { run, stepRun, stepDef, now });
+      const sig = extractDecisionGateSignatureFromEnvelope({ gate: "C", evidence, stepKind, workflowMode });
+      if (!sig.promotable) continue;
 
       await evaluateDecisionGateWithSharpPromotion({
         db, gate: "C", evidence, provider: resolved.provider, maxAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS,

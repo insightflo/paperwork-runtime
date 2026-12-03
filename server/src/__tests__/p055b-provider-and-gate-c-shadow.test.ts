@@ -43,7 +43,7 @@ const okChatResponse = (verdict: Record<string, unknown>) =>
     status: 200, headers: { "Content-Type": "application/json" },
   });
 
-async function seedDeferredRun() {
+async function seedDeferredRun(failedMetadata?: Record<string, unknown>) {
   const companyId = randomUUID(), agentId = randomUUID(), missionId = randomUUID();
   const workflowId = randomUUID(), workflowRunId = randomUUID(), failedStepId = randomUUID(), pendingStepId = randomUUID();
   const now = new Date();
@@ -65,7 +65,9 @@ async function seedDeferredRun() {
     {
       id: failedStepId, workflowRunId, stepId: "collect", status: "failed",
       executionGeneration: 1, retryCount: 0, iterationIndex: 0, completedAt: now,
-      metadata: { toolResult: { failure: { code: "COLLECT_HTTP_404", category: "collect_source" }, data: { checks: [{ id: "schema", ok: false }] } } },
+      metadata: failedMetadata ?? {
+        toolResult: { failure: { code: "COLLECT_HTTP_404", category: "collect_source" }, data: { checks: [{ id: "schema", ok: false }] } },
+      },
     },
     { id: pendingStepId, workflowRunId, stepId: "summarize", status: "pending", executionGeneration: 1, retryCount: 0, iterationIndex: 0 },
   ]);
@@ -76,6 +78,17 @@ async function seedDeferredRun() {
     companyId, missionId, workflowRunId, failedStepId, pendingStepId, now, run: run!,
     failedStep: steps.find((s) => s.id === failedStepId)!, pendingStep: steps.find((s) => s.id === pendingStepId)!, steps,
   };
+}
+
+function stubGateCEnv(missionId: string, mode?: "shadow" | "on") {
+  vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", missionId);
+  if (mode) {
+    vi.stubEnv("PAPERCLIP_DECISION_GATE_PLUGIN_MODE", mode);
+    vi.stubEnv("PAPERCLIP_DECISION_GATE_SHARP_MODE", mode);
+  }
+  vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_BASE_URL", "https://llm.example.test/v1");
+  vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_API_KEY", "unit-test-key");
+  vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_MODEL", "m1");
 }
 
 describe("P0-55b Step 2: model-agnostic DecisionGateProvider", () => {
@@ -137,29 +150,54 @@ describe("P0-55b Step 2: model-agnostic DecisionGateProvider", () => {
     });
     expect((await evaluateDecisionGate({ gate: "C", evidence: mkEvidence(), provider: reflected, maxAttempts: 5, mode: "shadow" })).action).toBe("escalate");
   });
+
+  it("emits OpenAI strict:true schema with all properties required and normalizes nullable/empty optional fields", async () => {
+    const cfg = { baseUrl: "https://llm.example.test/v1", apiKey: "strict-key", model: "m1", timeoutMs: 5_000, providerId: "openai-compat:m1" };
+    let capturedBody: Record<string, unknown> | null = null;
+    const runWith = (verdict: Record<string, unknown>) => evaluateDecisionGate({
+      gate: "C", evidence: mkEvidence(), maxAttempts: 5, mode: "shadow",
+      provider: createHttpDecisionGateProvider(cfg, {
+        fetchImpl: vi.fn(async (_u, init) => {
+          capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          return okChatResponse(verdict);
+        }),
+      }),
+    });
+
+    const resNull = await runWith({ action: "rerun_step", reason: "nullable ok", confidence: null, backoffMinutes: null, proposedActionSummary: null });
+    expect(resNull).toMatchObject({ action: "rerun_step", reason: "nullable ok", shadow: true });
+    expect([resNull.confidence, resNull.backoffMinutes, resNull.proposedActionSummary]).toEqual([undefined, undefined, undefined]);
+
+    const js = (capturedBody as { response_format?: { json_schema?: { strict?: boolean; schema?: { required?: string[]; properties?: Record<string, Record<string, unknown>> } } } } | null)?.response_format?.json_schema;
+    expect(js?.strict).toBe(true);
+    const propKeys = Object.keys(js?.schema?.properties ?? {});
+    expect(js?.schema?.required).toEqual(expect.arrayContaining(propKeys));
+    expect(js?.schema?.required).toHaveLength(propKeys.length);
+    for (const k of ["confidence", "backoffMinutes", "proposedActionSummary"]) expect(Object.keys(js?.schema?.properties?.[k] ?? {})).toEqual(["type"]);
+
+    for (const blank of ["", "   "]) {
+      const r = await runWith({ action: "continue", reason: "blank summary ok", confidence: null, backoffMinutes: null, proposedActionSummary: blank });
+      expect(r).toMatchObject({ action: "continue", reason: "blank summary ok" });
+      expect(r.proposedActionSummary).toBeUndefined();
+    }
+    expect((await runWith({ action: "continue", reason: "too long", confidence: null, backoffMinutes: null, proposedActionSummary: "x".repeat(241) })).action).toBe("escalate");
+  });
 });
 
 describe("P0-55b Step 2: Gate C shadow call-site on failure-cascade deferral", () => {
   it("marks non-v1 actions ineligible and runs 0 provider calls when mode is off", async () => {
     const w = await seedDeferredRun();
-    vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", w.missionId);
+    stubGateCEnv(w.missionId);
     const fetchMock = vi.fn(async () => okChatResponse({ action: "rerun_step", reason: "retry" }));
     vi.stubGlobal("fetch", fetchMock);
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_BASE_URL", "https://llm.example.test/v1");
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_API_KEY", "unit-test-key");
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_MODEL", "m1");
 
     const evidence = await buildGateCEvidenceForStep(db, {
       run: w.run, stepRun: w.failedStep,
       stepDef: { id: "collect", name: "Collect", type: "tool", toolName: "http_fetch" }, now: w.now,
     });
     const byAction = new Map(evidence.availableActions.map((a) => [a.action, a]));
-    expect(byAction.get("continue")?.eligible).toBe(true);
-    expect(byAction.get("rerun_step")?.eligible).toBe(true);
-    expect(byAction.get("escalate")?.eligible).toBe(true);
-    for (const disabled of ["wait", "reopen_issue", "adopt_artifacts", "close"] as const) {
-      expect(byAction.get(disabled)?.eligible).toBe(false);
-    }
+    for (const enabled of ["continue", "rerun_step", "escalate"] as const) expect(byAction.get(enabled)?.eligible).toBe(true);
+    for (const disabled of ["wait", "reopen_issue", "adopt_artifacts", "close"] as const) expect(byAction.get(disabled)?.eligible).toBe(false);
 
     const res = await settleDeadlockFailureCascade(db, {
       run: w.run, stepsToSkip: [w.pendingStep], runSteps: w.steps, boundaryEnabled: true, now: w.now, mayFinalize: true,
@@ -170,12 +208,7 @@ describe("P0-55b Step 2: Gate C shadow call-site on failure-cascade deferral", (
 
   it("observes Gate C shadow with promoted agreement, deduplicates across ticks, leaves DB state intact, and clamps on->shadow", async () => {
     const w = await seedDeferredRun();
-    vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", w.missionId);
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PLUGIN_MODE", "on");
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_SHARP_MODE", "on");
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_BASE_URL", "https://llm.example.test/v1");
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_API_KEY", "unit-test-key");
-    vi.stubEnv("PAPERCLIP_DECISION_GATE_PROVIDER_MODEL", "m1");
+    stubGateCEnv(w.missionId, "on");
 
     const evidence = await buildGateCEvidenceForStep(db, {
       run: w.run, stepRun: w.failedStep,
@@ -238,8 +271,17 @@ describe("P0-55b Step 2: Gate C shadow call-site on failure-cascade deferral", (
 
     const [runAfter] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, w.workflowRunId));
     const [stepAfter] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, w.failedStepId));
-    expect(runAfter?.status).toBe("running");
-    expect(stepAfter?.status).toBe("failed");
-    expect(stepAfter?.retryCount).toBe(0);
+    expect([runAfter?.status, stepAfter?.status, stepAfter?.retryCount]).toEqual(["running", "failed", 0]);
+  });
+
+  it("skips Tier-2 fetch across repeated reconciler ticks when Gate C signature is non-promotable (unclassified_failure)", async () => {
+    const w = await seedDeferredRun({});
+    stubGateCEnv(w.missionId, "shadow");
+    const fetchMock = vi.fn(async () => okChatResponse({ action: "rerun_step", reason: "unused", confidence: null, backoffMinutes: null, proposedActionSummary: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r1 = await observeGateCShadowForRun(db, { companyId: w.companyId, missionId: w.missionId, workflowRunId: w.workflowRunId, trigger: "deadlock" });
+    const r2 = await observeGateCShadowForRun(db, { companyId: w.companyId, missionId: w.missionId, workflowRunId: w.workflowRunId, trigger: "stuck" });
+    expect([r1.observed, r2.observed]).toEqual([0, 0]);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
   });
 });

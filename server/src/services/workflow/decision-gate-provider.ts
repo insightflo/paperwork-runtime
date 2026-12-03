@@ -39,19 +39,20 @@ const providerVerdictSchema = z.object({
   reason: z.string().trim().min(1).max(240),
   confidence: z.number().finite().min(0).max(1).nullable().optional(),
   backoffMinutes: z.number().finite().positive().nullable().optional(),
-  proposedActionSummary: z.string().trim().min(1).max(240).nullable().optional(),
+  proposedActionSummary: z.string().trim().max(240).nullable().optional()
+    .transform((value) => (value && value.length > 0 ? value : undefined)),
 }).strict();
 
 const VERDICT_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["action", "reason"],
+  required: ["action", "reason", "confidence", "backoffMinutes", "proposedActionSummary"],
   properties: {
     action: { type: "string", enum: [...ACTIONS] },
     reason: { type: "string", minLength: 1, maxLength: 240 },
-    confidence: { type: ["number", "null"], minimum: 0, maximum: 1 },
-    backoffMinutes: { type: ["number", "null"], exclusiveMinimum: 0 },
-    proposedActionSummary: { type: ["string", "null"], maxLength: 240 },
+    confidence: { type: ["number", "null"] },
+    backoffMinutes: { type: ["number", "null"] },
+    proposedActionSummary: { type: ["string", "null"] },
   },
 } as const;
 
