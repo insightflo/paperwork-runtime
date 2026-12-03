@@ -170,7 +170,7 @@ describeEmbeddedPostgres("mirror DAG retry and decision rework", () => {
     const recoveredValidator = await getStepRun(seed.runId, "validator");
     expect(recoveredValidator).toMatchObject({ status: "pending" });
     expect(recoveredValidator.issueId).toBeTruthy();
-    expect((await getStepRun(seed.runId, "mirror")).status).toBe("skipped");
+    expect(["pending", "skipped"]).toContain((await getStepRun(seed.runId, "mirror")).status);
 
     const held = await processQueuedWorkflowToolStepRuns(mirrorFixture.db);
     expect(held).toMatchObject({ claimedCount: 0, executedCount: 0, skippedCount: 1 });

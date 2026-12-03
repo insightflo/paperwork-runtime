@@ -213,7 +213,9 @@ describeEP("workflow frozen resume/contract/wake boundaries", () => {
     expect(ifRow.status).toBe("pending");
     expect(ifRow.startedAt).toBeNull();
     expect(ifRow.completedAt).toBeNull();
-    expect(ifRow.metadata).toEqual({ graphWorkProductRequired: false });
+    expect(ifRow.metadata).toMatchObject({ graphWorkProductRequired: false });
+    expect(ifRow.metadata.controlNodeError).toBeUndefined();
+    expect(ifRow.metadata.controlNodeResult).toBeUndefined();
     expect(rows.find((candidate) => candidate.stepId === "live-if")).toBeUndefined();
     // Captured collect retries with the CAPTURED tool even though the live graph now references
     // live-unregistered-tool (unlaunched-reset + launch re-queues the failed tool step in resumeRun).

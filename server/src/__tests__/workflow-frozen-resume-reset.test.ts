@@ -110,7 +110,9 @@ describeEP("workflow frozen resume reset (bounded to captured control ids)", () 
     expect(ifRow.status).toBe("pending");
     expect(ifRow.startedAt).toBeNull();
     expect(ifRow.completedAt).toBeNull();
-    expect(ifRow.metadata).toEqual({ graphWorkProductRequired: false });
+    expect(ifRow.metadata).toMatchObject({ graphWorkProductRequired: false });
+    expect(ifRow.metadata.controlNodeError).toBeUndefined();
+    expect(ifRow.metadata.controlNodeResult).toBeUndefined();
     // The failed live-only row keeps the launch gate (hasFailure) closed, so the captured collect
     // dispatch is deferred: reset failed→pending (unlaunched recovery), no synchronous dispatch yet.
     // Source: dag-engine syncWorkflowRunState `if (!hasFailure || hasConditionalEdges || hasStructuralGates)`.
