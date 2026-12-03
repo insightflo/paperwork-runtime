@@ -13,7 +13,7 @@ import { finalizeRunTerminal } from "../services/workflow/run-terminal-boundary.
 import { recoverTerminalRun } from "../services/workflow/run-recovery-authority.js";
 import { continueCheckpointRun, rerunCheckpointStep } from "../services/workflow/checkpoint-coarse-recovery.js";
 import { sweepTerminalAnchorDeadCards } from "../services/operator-decision-dead-card-sweep.js";
-import { cancelRunFailureEscalationCardsForResumedRun } from "../services/operator-decision-run-resume-cancel.js";
+import { cancelRunFailureEscalationCardsForResumedRun, sweepRunFailureEscalationCardsAfterResume } from "../services/operator-decision-run-resume-cancel.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { markRunStatus } from "./helpers/workflow-frozen-execution-fixture.js";
 import { withResumeSerialization } from "../services/workflow/resume/serialization.js";
@@ -155,6 +155,32 @@ describeEP("operator decision run-resume failure escalation cancellation", () =>
     await db.update(workflowRuns).set({ completedAt: null }).where(eq(workflowRuns.id, world.runId));
     await expect(sweepTerminalAnchorDeadCards(db, now())).resolves.toEqual({ checked: 1, cancelled: 1 });
     await expectCancelled(cardId, world.runId, "dead_card_sweep");
+  });
+
+  it("terminal-report event with no corroborating run id is preserved as pending", async () => {
+    const world = await seedFailed();
+    const eventId = await addEvent(world, { type: REPORT, runId: null, payload: { status: "reported" } });
+    const cardId = await addCard(world, eventId);
+    expect((await recoverTerminalRun(db, recoverInput(world))).kind).toBe("recovered");
+    await expect(sweepRunFailureEscalationCardsAfterResume(db, { now: now(), batchLimit: 25 })).resolves.toMatchObject({ checked: 0, cancelled: 0, errors: 0 });
+    expect((await cardRow(cardId)).status).toBe("pending");
+    expect(await audits(cardId)).toHaveLength(0);
+  });
+
+  it("sweep keyset-pages past 26 non-eligible moi1 cards to cancel a later stale escalation", async () => {
+    const world = await seedFailed();
+    const preserved: string[] = [];
+    for (let i = 1; i <= 26; i += 1) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      preserved.push(await addCard(world, randomUUID(), { id }));
+    }
+    const staleId = await addCard(world, await addEvent(world), { id: "ffffffff-ffff-4fff-bfff-ffffffffffff" });
+    await markRunStatus(db, world.runId, "running");
+    await db.update(workflowRuns).set({ completedAt: null }).where(eq(workflowRuns.id, world.runId));
+    const result = await sweepRunFailureEscalationCardsAfterResume(db, { now: now(), batchLimit: 25 });
+    expect(result).toMatchObject({ checked: 1, cancelled: 1, cancelledIds: [staleId], errors: 0 });
+    for (const id of preserved) expect((await cardRow(id)).status).toBe("pending");
+    await expectCancelled(staleId, world.runId, "dead_card_sweep");
   });
 
   it("fails closed for non-escalation events, malformed provenance, natural-language-only run ids, and sibling bindings", async () => {
