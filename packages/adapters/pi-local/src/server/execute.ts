@@ -92,6 +92,7 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   const maxTurns = guardPolicy?.maxTurns ?? resolvePiMaxTurns(config);
   const turnLoopGuard = new PiTurnLoopGuard({
     maxTurns,
+    ...(guardPolicy?.wrapUpTurn !== undefined ? { wrapUpTurn: guardPolicy.wrapUpTurn } : {}),
     ...(guardPolicy?.repeatLimit !== undefined ? { repeatLimit: guardPolicy.repeatLimit } : {}),
     timeFuse: fuseConfig,
   });
