@@ -248,4 +248,20 @@ describe("P0-62 stale completed consumer re-evaluation & safe reopen", () => {
     expect(byStep.prescreen).toMatchObject({ status: "completed", retryCount: 0 });
     expect(byStep.validate).toMatchObject({ status: "skipped" });
   }, 30000);
+
+  it("T9: generic workflow.external_effect intent protects completed non-publication step from stale reopen", async () => {
+    const w = await seedSwitchWorld(owned.db, { buildAt: T2, prescreenAt: T1 });
+    setCanary(w.missionId);
+    await owned.db.update(workflowStepRuns).set({ lastDispatchRequestId: "ext-attempt-1" }).where(eq(workflowStepRuns.id, w.stepRunIds.prescreen!));
+    await owned.db.insert(effectIntents).values({
+      companyId: w.companyId, effectKind: "workflow.external_effect", effectId: `eff-${randomUUID()}`,
+      anchorKey: "ext-1", generationKey: "gen-1", paramsHash: "hash-ext-1", status: "applied", attemptRunId: "ext-attempt-1",
+    });
+    await syncWorkflowRunState(owned.db, w.runId);
+    await continueCheckpointRun(owned.db, { runId: w.runId, companyId: w.companyId, steps: w.steps as any });
+    const r = await request(makeApp(owned.db, w.companyId, "board")).post(`/api/workflow-step-runs/${w.stepRunIds.prescreen}/rerun`).send({ allowCompletedRerun: true });
+    expect(r.status).toBe(422);
+    expect(r.body.error).toContain("checkpoint_rerun_published_step_not_reopenable");
+    expect((await stepRows(owned.db, w.runId)).find((x: any) => x.stepId === "prescreen")).toMatchObject({ status: "completed", retryCount: 0 });
+  }, 30000);
 });

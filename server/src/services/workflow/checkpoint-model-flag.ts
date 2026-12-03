@@ -179,6 +179,29 @@ export function getEffectiveDecisionGateLiveMode(missionId: string | null | unde
   return "shadow";
 }
 
+export type DecisionGateAMode = "off" | "shadow" | "on";
+
+/** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
+export function getDecisionGateAMode(missionId: string | null | undefined): DecisionGateAMode {
+  if (!isCheckpointModelEnabledForMission(missionId)) return "off";
+  const raw = process.env.PAPERCLIP_DECISION_GATE_A_MODE?.trim().toLowerCase();
+  return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
+}
+
+/** Secondary double-lock env flag required before Gate A can execute live mutations ("on"). */
+export function isDecisionGateAExecuteUnlocked(): boolean {
+  const raw = process.env.PAPERCLIP_DECISION_GATE_A_EXECUTE_ENABLED?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+/** Effective Gate A mode: requires sharp != off (anti-spam ledger persistence) and double-lock for "on". */
+export function getEffectiveDecisionGateAMode(missionId: string | null | undefined): DecisionGateAMode {
+  const mode = getDecisionGateAMode(missionId);
+  if (mode === "off" || getDecisionGateSharpMode(missionId) === "off") return "off";
+  if (mode === "on" && !isDecisionGateAExecuteUnlocked()) return "shadow";
+  return mode;
+}
+
 function clampedIntEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;

@@ -20,6 +20,7 @@ import { settleStuckFailureCascade } from "./failure-cascade-finalization.js";
 import { liveStepRunClause } from "./step-run-liveness.js";
 import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js";
 import { settleTerminalToolQueueClaims } from "./tool-queue-terminal-settlement.js";
+import { reconcileGateACheckpointStalls } from "./decision-gate-a-evaluator.js";
 import { reconcilePendingDecisionGateOutcomes } from "./decision-gate-outcome-backprop.js";
 
 const DEFAULT_ORPHAN_STEP_RECONCILE_INTERVAL_MS = 3_600_000;
@@ -241,6 +242,7 @@ export async function reconcileWorkflow(
     terminalToolQueueClaimsSettled: number;
     graceWaitingControlNodesReevaluated: number;
     workflowChildWaitsReconciled: number;
+    gateAStallsEvaluated: number;
     decisionGateOutcomesSettled: number;
   }> {
   const timeoutMinutes = options.timeoutMinutes ?? 60;
@@ -262,6 +264,10 @@ export async function reconcileWorkflow(
   }
   const terminalToolQueueClaimsSettled = await settleTerminalToolQueueClaims(db);
   const graceWaitResults = await reconcileGraceWaitingControlNodes(db);
+  let gateAStallsEvaluated = 0;
+  try {
+    gateAStallsEvaluated = (await reconcileGateACheckpointStalls(db)).evaluated;
+  } catch { /* best-effort Gate A stall sweep */ }
   let decisionGateOutcomesSettled = 0;
   try {
     decisionGateOutcomesSettled = await reconcilePendingDecisionGateOutcomes(db);
@@ -275,6 +281,7 @@ export async function reconcileWorkflow(
     orphanStepsCleaned, terminalToolQueueClaimsSettled,
     graceWaitingControlNodesReevaluated: graceWaitResults.filter((r) => r.action === "recovered").length,
     workflowChildWaitsReconciled: workflowChildWaitResults.filter((r) => r.action === "recovered").length,
+    gateAStallsEvaluated,
     decisionGateOutcomesSettled,
   };
 }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { logger } from "../../middleware/logger.js";
@@ -11,6 +11,7 @@ import {
 } from "./decision-gate-store.js";
 
 const CHECKPOINT_REOPEN_EVENTS = ["workflow_checkpoint_rerun_step", "workflow_checkpoint_continue"] as const;
+const WORKFLOW_RETRY_SCHEDULED_EVENT = "workflow_step_retry_scheduled" as const;
 const IN_FLIGHT_STATUSES = new Set(["pending", "running", "queued"]);
 const PROVIDER_THROTTLE_CODES = new Set([
   "provider_throttle", "provider_throttled", "rate_limit", "provider_overloaded", "provider_quota_exhausted",
@@ -23,7 +24,7 @@ const checkpointReopenMetadataSchema = z.object({
   at: z.string().datetime(),
 }).strict();
 
-export interface DecisionGateReopenEvidence { action: "continue" | "rerun_step"; at: Date }
+export interface DecisionGateReopenEvidence { action: "continue" | "rerun_step" | "wait"; at: Date }
 export type DecisionGateOutcomeClassification =
   | { kind: "pending" }
   | { kind: "settle"; outcomeClass: DecisionGateOutcomeClass; isolatedReason?: IsolatedOutcomeReason; verification: DecisionGateOutcomeVerification };
@@ -144,16 +145,22 @@ async function resolveDurableReopenFallback(
   tx: TxLike, companyId: string, workflowRunId: string, stepRunId: string,
 ): Promise<DecisionGateReopenEvidence | null> {
   const rows = await tx.select({
-    eventType: workflowTransitionEvents.eventType, workflowStepRunId: workflowTransitionEvents.workflowStepRunId,
+    layer: workflowTransitionEvents.layer, eventType: workflowTransitionEvents.eventType,
+    workflowStepRunId: workflowTransitionEvents.workflowStepRunId,
     payload: workflowTransitionEvents.payload, createdAt: workflowTransitionEvents.createdAt,
   }).from(workflowTransitionEvents).where(and(
     eq(workflowTransitionEvents.companyId, companyId),
     eq(workflowTransitionEvents.workflowRunId, workflowRunId),
-    eq(workflowTransitionEvents.layer, "checkpoint_model"),
-    inArray(workflowTransitionEvents.eventType, [...CHECKPOINT_REOPEN_EVENTS]),
+    or(
+      and(eq(workflowTransitionEvents.layer, "checkpoint_model"), inArray(workflowTransitionEvents.eventType, [...CHECKPOINT_REOPEN_EVENTS])),
+      and(eq(workflowTransitionEvents.layer, "workflow_retry"), eq(workflowTransitionEvents.eventType, WORKFLOW_RETRY_SCHEDULED_EVENT)),
+    ),
   )).orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id)).limit(20);
 
   for (const row of rows) {
+    if (row.layer === "workflow_retry" && row.eventType === WORKFLOW_RETRY_SCHEDULED_EVENT && row.workflowStepRunId === stepRunId) {
+      return { action: "wait", at: row.createdAt };
+    }
     if (row.eventType === "workflow_checkpoint_rerun_step" && row.workflowStepRunId === stepRunId) {
       return { action: "rerun_step", at: row.createdAt };
     }
@@ -163,6 +170,15 @@ async function resolveDurableReopenFallback(
     }
   }
   return null;
+}
+
+function selectLatestReopenEvidence(
+  meta: DecisionGateReopenEvidence | null,
+  durable: DecisionGateReopenEvidence | null,
+): DecisionGateReopenEvidence | null {
+  if (!meta) return durable;
+  if (!durable) return meta;
+  return durable.at.getTime() > meta.at.getTime() ? durable : meta;
 }
 
 const pendingOutcomeNotExistsSql = sql`NOT EXISTS (
@@ -199,8 +215,10 @@ export async function recordDecisionGateOutcome(
     ]);
     if (!run || !stepRun) return 0;
 
-    const reopenEvidence = extractReopenEvidenceFromMetadata(stepRun.metadata)
-      ?? await resolveDurableReopenFallback(tx, input.companyId, input.workflowRunId, input.stepRunId);
+    const reopenEvidence = selectLatestReopenEvidence(
+      extractReopenEvidenceFromMetadata(stepRun.metadata),
+      await resolveDurableReopenFallback(tx, input.companyId, input.workflowRunId, input.stepRunId),
+    );
 
     const [hb] = await tx.select({ errorCode: heartbeatRuns.errorCode }).from(heartbeatRuns).where(and(
       eq(heartbeatRuns.companyId, input.companyId),

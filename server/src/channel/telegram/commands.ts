@@ -151,7 +151,7 @@ async function cmdOpsConversation(
   const text = message.text?.trim();
   if (!text) return;
 
-  const agent = await findOperationsAgent(db, companyId, "inflo_research_bot");
+  const agent = await findOperationsAgent(db, companyId, process.env.PAPERCLIP_TELEGRAM_OPS_BOT_USERNAME?.trim() || null);
   if (!agent) {
     await sender(chatId, formatError("Operations Manager is not configured for this company."));
     return;

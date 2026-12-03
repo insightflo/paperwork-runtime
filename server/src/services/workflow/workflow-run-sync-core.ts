@@ -358,7 +358,7 @@ async function syncWorkflowRunStateCore(
   //   경로로만 pending 으로 되돌린다. resetUnlaunchedTerminalStepRuns 은 sentinel row 를 제외하므로
   //   이 pass 가 유일한 정확한 부활 경로(무조건 skipped→pending flap 없음)다.
   if (!TERMINAL_WORKFLOW_STATUSES.has(context.run.status) && isCheckpointModelEnabledForMission(context.run.missionId)) {
-    stepRuns = (await invalidateStaleCheckpointConsumers(db, { run: context.run, steps: context.steps, stepRuns })).stepRuns;
+    stepRuns = (await invalidateStaleCheckpointConsumers(db, { run: context.run, steps: context.steps, stepRuns, readiness: { validationVerdictsByIssueId, v1EnforcementEnabled: v1Enforcement, issueStatusByIssueId } })).stepRuns;
   }
   let revivalProofLost = false;
   if (context.run.status !== "cancelled") {
