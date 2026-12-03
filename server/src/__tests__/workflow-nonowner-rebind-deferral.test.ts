@@ -12,12 +12,9 @@ import { admitReplacement } from "../services/workflow/replacement-admission.js"
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { workProductService } from "../services/work-products.js";
 import { setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
-import * as automatic from "../services/workflow/automatic-producer-rebind.js";
-import { ProducerRebindRequired } from "../services/workflow/automatic-producer-rebind.js";
-import { DeferredProducerRebindDispatch } from "../services/workflow/tool-dispatch-failure.js";
+import * as issuance from "../services/workflow/producer-rebind-issuance.js";
 import { buildExecutionDefinitionPayload, hashExecutionDefinitionPayload,
   type ExecutionDefinitionProvenance } from "../services/workflow/execution-definition-codec.js";
-import type { Db } from "@paperclipai/db";
 
 let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
 let db: ReturnType<typeof createDb>;
@@ -99,7 +96,7 @@ async function fixture() {
 
 it("non-owner resumed replacement adopts stale producer on first pass via checkpoint adoption with zero rebind calls", async () => {
   const f = await fixture();
-  const issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind");
+  const issuer = vi.spyOn(issuance, "issueProducerRebind");
   await syncWorkflowRunState(db, f.target.id);
   const after = await f.read();
   expect(issuer).toHaveBeenCalledTimes(0);
@@ -120,7 +117,7 @@ it("non-owner resumed replacement adopts stale producer on first pass via checkp
 it("non-owner mutated bytes fails closed once with checkpoint adoption bytes-mismatch diagnostic", async () => {
   const f = await fixture();
   await writeFile(f.file, "changed bytes");
-  const issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind");
+  const issuer = vi.spyOn(issuance, "issueProducerRebind");
   await syncWorkflowRunState(db, f.target.id);
   const after = await f.read();
   expect(issuer).toHaveBeenCalledTimes(0);
@@ -135,19 +132,3 @@ it("non-owner mutated bytes fails closed once with checkpoint adoption bytes-mis
   expect(after.events).toHaveLength(0);
   expect(f.executor).not.toHaveBeenCalled();
 }, 30_000);
-
-it("matchesStep fences stale generation/request drift and issuer remains forbidden inside a transaction", async () => {
-  const scope = { companyId: randomUUID(), workflowRunId: randomUUID(), producerStepId: "write", productId: randomUUID(),
-    selector: { type: "document" as const, title: "content.json" } };
-  const request = new ProducerRebindRequired(scope);
-  const stepRun = { id: randomUUID(), executionGeneration: 4, lastDispatchRequestId: null, metadata: {} };
-  const deferred = new DeferredProducerRebindDispatch(request, { db: db as Db, step: {} as never,
-    stepRun: stepRun as never, now: new Date(), requestId: "request", toolName: "tool", args: {}, error: request }, {});
-  expect(deferred.matchesStep(stepRun as never)).toBe(true);
-  expect(deferred.matchesStep({ ...stepRun, executionGeneration: 5 } as never)).toBe(false);
-  expect(deferred.matchesStep({ ...stepRun, lastDispatchRequestId: "other" } as never)).toBe(false);
-  expect(deferred.diagnostic.outcome).toBe("deferred-for-issuance");
-  await db.transaction(async tx => {
-    await expect(automatic.issueAutomaticProducerRebind(tx as unknown as Db, request)).rejects.toBe(request);
-  });
-});

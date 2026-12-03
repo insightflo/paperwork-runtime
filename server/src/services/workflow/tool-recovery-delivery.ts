@@ -1,7 +1,4 @@
-import { and, eq, is } from "drizzle-orm";
-import { PgTransaction } from "drizzle-orm/pg-core";
-import { issueAutomaticProducerRebind, ProducerRebindIssuanceFailed, ProducerRebindRequired } from "./automatic-producer-rebind.js";
-import { DeferredProducerRebindDispatch, withProducerRebindDeferral, withoutProducerRebindDeferral } from "./tool-dispatch-failure.js";
+import { and, eq } from "drizzle-orm";
 import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import type { WorkflowExecutionResult } from "./types.js";
 import { assertRunNotReplaced } from "./run-replacement-guard.js";
@@ -9,66 +6,9 @@ import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replac
 import { recordAcceptedToolRecoveryOutcome } from "./tool-recovery-outcome.js";
 import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 
-/** Canonical non-transactional sync envelope: one outside-transaction issuance, then one fail-closed retry. */
-export async function withDeferredProducerRebindRecovery<T>(input: {
-  db: Db;
-  syncOnce: () => Promise<T>;
-  staleSnapshot: () => Promise<T | null>;
-}): Promise<T> {
-  if (is(input.db, PgTransaction)) return input.syncOnce();
-  return withProducerRebindDeferral(async () => {
-    try { return await input.syncOnce(); }
-    catch (error) {
-      if (!(error instanceof DeferredProducerRebindDispatch)) throw error;
-      const [step] = await input.db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, error.stepRunId));
-      if (!step || !error.matchesStep(step)) {
-        const snapshot = await input.staleSnapshot();
-        if (!snapshot) throw error;
-        return snapshot;
-      }
-      let issuanceFailure: ProducerRebindIssuanceFailed | undefined;
-      try { await issueAutomaticProducerRebind(input.db, error); }
-      catch (issuanceError) {
-        if (!(issuanceError instanceof ProducerRebindIssuanceFailed)) throw issuanceError;
-        issuanceFailure = issuanceError;
-      }
-      if (issuanceFailure) await error.persist(input.db, issuanceFailure);
-      return withoutProducerRebindDeferral(input.syncOnce);
-    }
-  });
-}
-
 /** Delivery of one accepted reset, never a new authorization or reset. */
 export async function deliverAcceptedToolRecovery(db: Db, stepRunId: string,
   sync: (db: Db, runId: string) => Promise<WorkflowExecutionResult>): Promise<WorkflowExecutionResult | null> {
-  try { return await deliverOnce(db, stepRunId, sync); }
-  catch (request) {
-    if (!(request instanceof DeferredProducerRebindDispatch) || request.stepRunId !== stepRunId
-      || is(db, PgTransaction)) throw request;
-    // The failed delivery has rolled back; the re-arm/authority receipt remains committed.
-    let issuanceFailure: ProducerRebindIssuanceFailed | undefined;
-    try { await issueAutomaticProducerRebind(db, request); }
-    catch (error) {
-      if (!(error instanceof ProducerRebindIssuanceFailed)) throw error;
-      issuanceFailure = error;
-    }
-    // Exactly one new delivery transaction, with the same receipt and all original guards.
-    return deliverOnce(db, stepRunId, async (tx, runId) => {
-      if (issuanceFailure) await request.persist(tx, issuanceFailure);
-      try { return await sync(tx, runId); }
-      catch (error) {
-        if (!(error instanceof DeferredProducerRebindDispatch) || error.stepRunId !== stepRunId) throw error;
-        // No second issuance: a new/still-stale input fails visibly under the existing dispatch contract.
-        await error.persist(tx, new ProducerRebindRequired(error.scope));
-        return sync(tx, runId);
-      }
-    }, request);
-  }
-}
-
-async function deliverOnce(db: Db, stepRunId: string,
-  sync: (db: Db, runId: string) => Promise<WorkflowExecutionResult>,
-  expectedDispatch?: DeferredProducerRebindDispatch): Promise<WorkflowExecutionResult | null> {
   const [scope] = await db.select({ run: workflowRuns }).from(workflowStepRuns)
     .innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId)).where(eq(workflowStepRuns.id, stepRunId));
   if (!scope) return null;
@@ -96,7 +36,7 @@ async function deliverOnce(db: Db, stepRunId: string,
       eq(workflowRecoveryAuthorities.workflowRunId, run.id), eq(workflowRecoveryAuthorities.status, "consumed"),
       eq(workflowRecoveryAuthorities.recoveryKind, "supervision_tool_retry"),
       eq(workflowRecoveryAuthorities.resultingAuthorityVersion, run.dispatchAuthorityVersion)));
-    if (!authority || (expectedDispatch && !expectedDispatch.matchesStep(step))) return null;
+    if (!authority) return null;
     // Native queue write and cancellation serialize on the same mission/run locks.
     // The executor is not called here: sync materializes the durable toolInvocation/toolQueue.
     const result = await sync(tx as unknown as Db, run.id);
