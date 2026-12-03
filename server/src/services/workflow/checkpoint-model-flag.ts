@@ -155,12 +155,28 @@ export async function selectCheckpointBlockingMissionRun(
 }
 
 export type DecisionGateSharpMode = "off" | "shadow" | "on";
+export type DecisionGatePluginMode = "off" | "shadow" | "on";
 
 /** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
 export function getDecisionGateSharpMode(missionId: string | null | undefined): DecisionGateSharpMode {
   if (!isCheckpointModelEnabledForMission(missionId)) return "off";
   const raw = process.env.PAPERCLIP_DECISION_GATE_SHARP_MODE?.trim().toLowerCase();
   return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
+}
+
+/** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
+export function getDecisionGatePluginMode(missionId: string | null | undefined): DecisionGatePluginMode {
+  if (!isCheckpointModelEnabledForMission(missionId)) return "off";
+  const raw = process.env.PAPERCLIP_DECISION_GATE_PLUGIN_MODE?.trim().toLowerCase();
+  return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
+}
+
+/** P0-55b live mode guard: requires BOTH plugin & sharp modes non-off, and structurally clamps "on" -> "shadow". */
+export function getEffectiveDecisionGateLiveMode(missionId: string | null | undefined): "off" | "shadow" {
+  if (getDecisionGatePluginMode(missionId) === "off" || getDecisionGateSharpMode(missionId) === "off") {
+    return "off";
+  }
+  return "shadow";
 }
 
 function clampedIntEnv(name: string, fallback: number, min: number, max: number): number {

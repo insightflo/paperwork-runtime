@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { activityLog, agentWakeupRequests, approvals, heartbeatRuns, issueApprovals, issues, missions,
   operatorDecisions, toolExecutionHeartbeats, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { toolProgressPolicySchema } from "@paperclipai/shared";
@@ -11,6 +11,7 @@ import { readWorkflowRetryMetadata } from "./workflow/retry-metadata.js";
 import { readControlNodeGraceWait } from "./workflow/control-flow/gate-work-product-grace.js";
 import { resolveQaStepActiveExecutionTimeoutMs, resolveStepAwareActiveExecutionTimeoutMs } from "./heartbeat-stability.js";
 import { loadRevisionBoardWait } from "./missions/revision-board-wait.js";
+import { DECISION_GATE_LAYER } from "./workflow/decision-gate-store.js";
 import { logger } from "../middleware/logger.js";
 
 export const OVERSIGHT_SHADOW_ACTION = "mission.oversight_cadence_shadow_v1";
@@ -46,6 +47,7 @@ export async function readMissionCadenceSnapshot(db: Db, companyId: string, miss
       fromStatus: workflowTransitionEvents.fromStatus, toStatus: workflowTransitionEvents.toStatus,
       stepId: workflowTransitionEvents.workflowStepRunId, transitionVersion: sql<number | null>`${workflowTransitionEvents.payload}->>'transitionVersion'` })
       .from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, companyId),
+        ne(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
         or(eq(workflowTransitionEvents.missionId, missionId), ...(runIds.length ? [inArray(workflowTransitionEvents.workflowRunId, runIds)] : []))))
       .orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id));
     s.events = events.map(({ stepId: _step, transitionVersion: _version, ...event }) => event);
