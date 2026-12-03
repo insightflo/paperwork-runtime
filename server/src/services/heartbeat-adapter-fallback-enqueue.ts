@@ -37,6 +37,7 @@ import {
   readNonEmptyString,
   resolveAdapterFallbackAttempt,
 } from "./heartbeat-run-context.js";
+import { EXECUTION_TARGET_CONTEXT_KEY } from "./heartbeat-fallback-eligibility.js";
 
 import type { HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 
@@ -66,8 +67,10 @@ export async function enqueueAdapterFallbackRun(
     await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
 
   const fallbackAttempt = resolveAdapterFallbackAttempt(contextSnapshot) + 1;
+  const inheritedContextSnapshot = { ...contextSnapshot };
+  delete inheritedContextSnapshot[EXECUTION_TARGET_CONTEXT_KEY];
   const fallbackContextSnapshot = {
-    ...contextSnapshot,
+    ...inheritedContextSnapshot,
     ...(issueId ? { issueId } : {}),
     ...(fallbackMissionId ? { missionId: fallbackMissionId } : {}),
     ...(fallbackWorkflowRunId ? { workflowRunId: fallbackWorkflowRunId } : {}),
