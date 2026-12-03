@@ -5,8 +5,10 @@
 
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
+import type { Db } from "@paperclipai/db";
 import { validate } from "../middleware/validate.js";
-import { assertCompanyAccess } from "./authz.js";
+import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess } from "./authz.js";
+import { accessService, logActivity } from "../services/index.js";
 import { globalMemoryReviewStore } from "../services/agent-memory-review.js";
 import { globalLocalSkillLearnerStore } from "../services/local-skill-learner.js";
 
@@ -20,7 +22,6 @@ const memoryReviewCreateSchema = z.object({
 
 const memoryReviewDecideSchema = z.object({
   decision: z.enum(["approve", "reject", "hold"]),
-  userId: z.string().min(1),
   note: z.string().optional(),
   holdMs: z.number().int().positive().optional(),
 });
@@ -33,15 +34,15 @@ const skillDraftCreateSchema = z.object({
   sourceRunId: z.string().min(1),
 });
 
-// 동기 서비스 호출용 래퍼. 서비스가 던진 HttpError를 errorHandler로 전달한다.
-function handle(fn: (req: Request, res: Response) => void) {
+// 서비스가 던진 HttpError(동기·비동기 모두)를 errorHandler로 전달한다.
+function handle(fn: (req: Request, res: Response) => void | Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
-    try {
-      fn(req, res);
-    } catch (err) {
-      next(err);
-    }
+    Promise.resolve().then(() => fn(req, res)).catch(next);
   };
+}
+
+function boardActorId(req: Request): string {
+  return (req.actor.type === "board" ? req.actor.userId : undefined) ?? "local-board";
 }
 
 // Express 5는 반복 파라미터를 위해 params를 string | string[]로 타핑한다.
@@ -52,8 +53,19 @@ function param(params: Request["params"], name: string): string {
   return Array.isArray(value) ? value[0] : value;
 }
 
-export function agentGovernanceLearningRoutes() {
+export function agentGovernanceLearningRoutes(db?: Db) {
   const router = Router();
+  const access = db ? accessService(db) : null;
+  const requireWrite = async (req: Request, companyId: string) =>
+    access ? assertCompanyWriteAccess(access, req, companyId) : assertCompanyAccess(req, companyId);
+  const requireAdmin = async (req: Request, companyId: string) => {
+    if (access) return assertCompanyAdminAccess(access, req, companyId);
+    assertBoard(req);
+    assertCompanyAccess(req, companyId);
+  };
+  const recordAudit = async (companyId: string, actorId: string, action: string, entityType: string, entityId: string, details: Record<string, unknown>) => {
+    if (db) await logActivity(db, { companyId, actorType: "user", actorId, action, entityType, entityId, details });
+  };
 
   router.get(
     "/companies/:companyId/memory-reviews",
@@ -67,9 +79,9 @@ export function agentGovernanceLearningRoutes() {
   router.post(
     "/companies/:companyId/memory-reviews",
     validate(memoryReviewCreateSchema),
-    handle((req, res) => {
+    handle(async (req, res) => {
       const companyId = param(req.params, "companyId");
-      assertCompanyAccess(req, companyId);
+      await requireWrite(req, companyId);
       const proposal = globalMemoryReviewStore.propose({ companyId, ...req.body });
       res.status(201).json(proposal);
     }),
@@ -78,10 +90,15 @@ export function agentGovernanceLearningRoutes() {
   router.post(
     "/companies/:companyId/memory-reviews/:id/decide",
     validate(memoryReviewDecideSchema),
-    handle((req, res) => {
+    handle(async (req, res) => {
       const companyId = param(req.params, "companyId");
-      assertCompanyAccess(req, companyId);
-      res.json(globalMemoryReviewStore.decide(companyId, param(req.params, "id"), req.body));
+      await requireAdmin(req, companyId);
+      const actorId = boardActorId(req);
+      const result = globalMemoryReviewStore.decide(companyId, param(req.params, "id"), { ...req.body, userId: actorId });
+      await recordAudit(companyId, actorId, `memory_review.${result.status}`, "memory_review", result.id, {
+        decision: req.body.decision, targetAgentId: result.agentId, targetPath: result.targetPath,
+      });
+      res.json(result);
     }),
   );
 
@@ -97,9 +114,9 @@ export function agentGovernanceLearningRoutes() {
   router.post(
     "/companies/:companyId/skill-drafts",
     validate(skillDraftCreateSchema),
-    handle((req, res) => {
+    handle(async (req, res) => {
       const companyId = param(req.params, "companyId");
-      assertCompanyAccess(req, companyId);
+      await requireWrite(req, companyId);
       const draft = globalLocalSkillLearnerStore.extractDraft({ companyId, ...req.body });
       res.status(201).json(draft);
     }),
@@ -107,19 +124,29 @@ export function agentGovernanceLearningRoutes() {
 
   router.post(
     "/companies/:companyId/skill-drafts/:id/promote",
-    handle((req, res) => {
+    handle(async (req, res) => {
       const companyId = param(req.params, "companyId");
-      assertCompanyAccess(req, companyId);
-      res.json(globalLocalSkillLearnerStore.promote(companyId, param(req.params, "id")));
+      await requireAdmin(req, companyId);
+      const actorId = boardActorId(req);
+      const draft = globalLocalSkillLearnerStore.promote(companyId, param(req.params, "id"));
+      await recordAudit(companyId, actorId, "skill_draft.promoted", "skill_draft", draft.id, {
+        slug: draft.slug, revision: draft.revision,
+      });
+      res.json(draft);
     }),
   );
 
   router.post(
     "/companies/:companyId/skill-drafts/:id/discard",
-    handle((req, res) => {
+    handle(async (req, res) => {
       const companyId = param(req.params, "companyId");
-      assertCompanyAccess(req, companyId);
-      res.json(globalLocalSkillLearnerStore.discard(companyId, param(req.params, "id")));
+      await requireAdmin(req, companyId);
+      const actorId = boardActorId(req);
+      const draft = globalLocalSkillLearnerStore.discard(companyId, param(req.params, "id"));
+      await recordAudit(companyId, actorId, "skill_draft.discarded", "skill_draft", draft.id, {
+        slug: draft.slug, revision: draft.revision,
+      });
+      res.json(draft);
     }),
   );
 

@@ -700,7 +700,7 @@ export async function createApp(
   api.use(qualityActionsRoutes(db));
   api.use(qualityEvaluationRoutes(db));
   api.use(harnessRsiRoutes(db));
-  api.use(agentGovernanceLearningRoutes());
+  api.use(agentGovernanceLearningRoutes(db));
   api.use(agentWorkspacePrimitivesRoutes(db));
   api.use(endpointBotRoutes(undefined, undefined, db));
   api.use(sidebarBadgeRoutes(db));

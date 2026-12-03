@@ -5,16 +5,11 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import { collabChannels, collabMessages, collabThreads, type Db } from "@paperclipai/db";
 import { exceptionHuddleDecisionSchema, exceptionHuddleStatusSchema } from "@paperclipai/shared/validators/exception-huddle";
-import { assertCompanyAccess, getActorInfo } from "./authz.js";
+import { assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";
 import { badRequest, forbidden } from "../errors.js";
-import { logActivity } from "../services/index.js";
+import { accessService, logActivity } from "../services/index.js";
 import { collabChannelsService } from "../services/collab-channels.js";
-import {
-  conveneExceptionHuddle,
-  decideExceptionHuddle,
-  getExceptionHuddle,
-  postExceptionHuddleTurn,
-} from "../services/missions/exception-huddle-service.js";
+import { conveneExceptionHuddle, decideExceptionHuddle, getExceptionHuddle, postExceptionHuddleTurn } from "../services/missions/exception-huddle-service.js";
 import { listMissionExceptionHuddles } from "../services/missions/exception-huddle-queries.js";
 import { getExceptionHuddleTelemetrySummary } from "../services/missions/exception-huddle-summary-service.js";
 import { listExceptionHuddleAuditEntries } from "../services/missions/exception-huddle-audit-query.js";
@@ -105,6 +100,7 @@ const positiveIntegerQueryParam = (value: unknown, name: string) => {
 export function collabChannelsRoutes(db: Db) {
   const router = Router();
   const svc = collabChannelsService(db);
+  const access = accessService(db);
 
   /** [활동 기록] 변이 라우트 공통 — actor 정보를 구조화 활동 로그로 남긴다. */
   function logMutation(req: Request, action: string, entityType: string, entityId: string, details: Record<string, unknown>) {
@@ -135,7 +131,7 @@ export function collabChannelsRoutes(db: Db) {
 
   router.post("/companies/:companyId/collab-channels", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const parsed = createChannelSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });
@@ -159,7 +155,7 @@ export function collabChannelsRoutes(db: Db) {
   router.post("/companies/:companyId/collab-channels/:channelId/threads", async (req, res) => {
     const companyId = req.params.companyId as string;
     const channelId = req.params.channelId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const parsed = createThreadSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });
@@ -184,7 +180,7 @@ export function collabChannelsRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     const channelId = req.params.channelId as string;
     const threadId = req.params.threadId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const parsed = postMessageSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });
@@ -202,7 +198,7 @@ export function collabChannelsRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     const channelId = req.params.channelId as string;
     const threadId = req.params.threadId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const actor = getActorInfo(req);
     const thread = await svc.resumeThread(companyId, channelId, threadId, actor.actorType === "user" ? actor.actorId : null);
     await logMutation(req, "collab.thread.resumed", "collab_thread", thread.id, { channelId });
@@ -231,7 +227,7 @@ export function collabChannelsRoutes(db: Db) {
 
   router.post("/companies/:companyId/collab-channels/huddles", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const parsed = conveneHuddleSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });
@@ -293,7 +289,7 @@ export function collabChannelsRoutes(db: Db) {
   router.post("/companies/:companyId/collab-channels/huddles/:threadId/turns", async (req, res) => {
     const companyId = req.params.companyId as string;
     const threadId = req.params.threadId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const parsed = huddleTurnSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });
@@ -314,7 +310,7 @@ export function collabChannelsRoutes(db: Db) {
   router.post("/companies/:companyId/collab-channels/huddles/:threadId/decide", async (req, res) => {
     const companyId = req.params.companyId as string;
     const threadId = req.params.threadId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyAdminAccess(access, req, companyId);
     const parsed = huddleDecisionSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });

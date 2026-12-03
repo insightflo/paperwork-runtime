@@ -130,7 +130,7 @@ const LEGACY_FIELDS: [&str; 11] = ["ok", "command", "mode", "section", "id", "da
 fn publication_ok(v: &Value) -> bool {
     let Some(m) = strict(v, &[
         "identity", "bindings", "command", "commandKeySeparator",
-        "audience", "legacyMapping", "publishedAt",
+        "audience", "legacyMapping", "publishedAt", "effectKind",
     ]) else { return false };
     opt(m.get("identity"), |i| {
         strict(i, &["param", "sourcePathParam", "sourceFieldParam", "format", "dateParam"]).is_some_and(|im| {
@@ -171,6 +171,7 @@ fn publication_ok(v: &Value) -> bool {
                     && str_len(need_v(pm, "suffix"), 0, 64)
             })
         })
+        && opt(m.get("effectKind"), |e| str_len(e, 1, 120))
 }
 
 fn legacy_fields_ok(v: &Value) -> bool {
@@ -224,9 +225,9 @@ fn publication_refine(m: &Map<String, Value>) -> bool {
         })
 }
 
-const TOP_KEYS: [&str; 14] = ["role", "resultFileName", "resultSchemaVersion", "resultAdapter",
+const TOP_KEYS: [&str; 15] = ["role", "resultFileName", "resultSchemaVersion", "resultAdapter",
     "inputParams", "consumerParams", "deploymentFiles", "bundleManifest", "assetDiscovery",
-    "inputEnvelopeVersion", "defaultRules", "publication", "readback", "previewProvider"];
+    "contentAncillaryFiles", "inputEnvelopeVersion", "defaultRules", "publication", "readback", "previewProvider"];
 
 /// `artifactContractSchema.safeParse(v).success` for JSON-representable input.
 pub fn artifact_contract_ok(v: Option<&Value>) -> bool {
@@ -265,6 +266,13 @@ pub fn artifact_contract_ok(v: Option<&Value>) -> bool {
         })
         && opt(m.get("assetDiscovery"), |a| {
             a.as_array().is_some_and(|ar| ar.len() <= 100 && ar.iter().all(is_pointer))
+        })
+        && opt(m.get("contentAncillaryFiles"), |a| {
+            a.as_array().is_some_and(|ar| ar.len() <= 20 && ar.iter().all(|e| {
+                strict(e, &["name", "sourceFileName"]).is_some_and(|em| {
+                    is_file_name(need_v(em, "name")) && is_file_name(need_v(em, "sourceFileName"))
+                })
+            }))
         })
         && need(m, "inputEnvelopeVersion", is_version)
         && opt(m.get("defaultRules"), qa_config_ok)
