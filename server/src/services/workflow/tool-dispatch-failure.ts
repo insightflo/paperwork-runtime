@@ -1,7 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { and, eq, is } from "drizzle-orm";
-import { PgTransaction } from "drizzle-orm/pg-core";
-import { ProducerRebindRequired, ProducerRebindIssuanceFailed } from "./producer-rebind-errors.js";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowStep } from "./dag-engine.js";
@@ -18,52 +15,15 @@ type FailedToolDispatch = {
   provenance?: { run: Pick<typeof workflowRuns.$inferSelect, "id" | "companyId" | "missionId">; source: WorkflowSyncSource };
 };
 
-const producerRebindDeferral = new AsyncLocalStorage<boolean>();
-/** Mark only the outer non-transactional sync attempt whose caller owns the one-shot recovery envelope. */
-export function withProducerRebindDeferral<T>(work: () => T): T {
-  return producerRebindDeferral.run(true, work);
-}
-/** The single post-issuance retry must fail closed in-place rather than deferring a second issuance. */
-export function withoutProducerRebindDeferral<T>(work: () => T): T {
-  return producerRebindDeferral.run(false, work);
-}
-
-/** Typed rollback request carries the original failed dispatch, never reconstructed from error prose. */
-export class DeferredProducerRebindDispatch extends ProducerRebindRequired {
-  constructor(request: ProducerRebindRequired, private readonly input: FailedToolDispatch,
-    private readonly baseMetadata: Record<string, unknown>) { super(request.scope, "deferred-for-issuance"); }
-  get stepRunId() { return this.input.stepRun.id; }
-  matchesStep(step: typeof workflowStepRuns.$inferSelect): boolean {
-    const prior = this.input.stepRun.metadata?.ownerToolRetry as Record<string, unknown> | undefined;
-    const current = step.metadata?.ownerToolRetry as Record<string, unknown> | undefined;
-    if (step.id !== this.stepRunId || step.executionGeneration !== this.input.stepRun.executionGeneration
-      || step.lastDispatchRequestId !== this.input.stepRun.lastDispatchRequestId) return false;
-    if (!prior && !current) return true;
-    return !!prior && !!current && prior.authorityId === current.authorityId
-      && prior.authorityVersion === current.authorityVersion && prior.executionGeneration === current.executionGeneration;
-  }
-  async persist(db: Db, error: ProducerRebindRequired | ProducerRebindIssuanceFailed): Promise<void> {
-    await persistFailedToolDispatch({ ...this.input, db, error }, this.baseMetadata, false);
-  }
-}
-
 /** Preserve the existing failure CAS/provenance, atomically append an observation after CAS wins. */
-export async function persistFailedToolDispatch(input: FailedToolDispatch, baseMetadata: Record<string, unknown>,
-  deferRebind = true): Promise<void> {
-  if (deferRebind && input.error instanceof ProducerRebindRequired && is(input.db, PgTransaction)
-    && (input.stepRun.metadata?.ownerToolRetry || producerRebindDeferral.getStore() === true)) {
-    throw new DeferredProducerRebindDispatch(input.error, input, baseMetadata);
-  }
+export async function persistFailedToolDispatch(input: FailedToolDispatch, baseMetadata: Record<string, unknown>): Promise<void> {
   const errorSummary = input.error instanceof Error ? input.error.message : String(input.error);
-  const rebindDiagnostic = input.error instanceof ProducerRebindRequired || input.error instanceof ProducerRebindIssuanceFailed
-    ? input.error.diagnostic : null;
   const dispatchFailure = readToolStepProducerFailureFromError(input.error);
   const selectorDiagnostic = readWorkProductSelectorDiagnostic(input.error);
   const metadata: Record<string, unknown> = { ...baseMetadata, toolInvocation: {
     requestId: input.requestId, toolName: input.toolName, args: input.args,
     dispatchedAt: input.now.toISOString(), dispatchError: errorSummary,
     ...(dispatchFailure ? { dispatchFailure } : {}),
-    ...(rebindDiagnostic ? { producerRebindDiagnostic: rebindDiagnostic } : {}),
     ...(selectorDiagnostic ? { workProductSelectorDiagnostic: selectorDiagnostic } : {}),
   } };
   delete metadata.concurrencyBlocked;
