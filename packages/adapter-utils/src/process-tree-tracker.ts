@@ -6,38 +6,44 @@ import {
   type ProcessIdentity,
 } from "./process-tree-ownership.js";
 
-export interface PiProcessOwnershipSnapshotEntry extends OwnedProcessIdentity {
+export interface ProcessOwnershipSnapshotEntry extends OwnedProcessIdentity {
   firstSeenAtMs: number;
   lastSeenAtMs: number;
 }
 
-export interface PiProcessOwnershipSnapshot {
-  members: PiProcessOwnershipSnapshotEntry[];
+export interface ProcessOwnershipSnapshot {
+  members: ProcessOwnershipSnapshotEntry[];
   scanCount: number;
   lastScanAtMs: number | null;
   errors: string[];
 }
 
-export interface PiProcessOwnershipTracker {
+export interface ProcessOwnershipTracker {
   start(): void;
   scanNow(): Promise<void>;
   stop(): void;
-  snapshot(): PiProcessOwnershipSnapshot;
+  snapshot(): ProcessOwnershipSnapshot;
 }
 
-export interface PiProcessOwnershipTrackerInput {
+export interface ProcessOwnershipTrackerInput {
   pid: number;
   rootStartedAtMs: number | null;
   rootPgid: number | null;
   pollIntervalMs?: number;
 }
 
-export interface PiProcessOwnershipTrackerDeps {
+export interface ProcessOwnershipTrackerDeps {
   listProcesses?: () => Promise<ProcessTableEntry[]>;
   now?: () => number;
   setInterval?: typeof globalThis.setInterval;
   clearInterval?: typeof globalThis.clearInterval;
 }
+
+export type PiProcessOwnershipSnapshotEntry = ProcessOwnershipSnapshotEntry;
+export type PiProcessOwnershipSnapshot = ProcessOwnershipSnapshot;
+export type PiProcessOwnershipTracker = ProcessOwnershipTracker;
+export type PiProcessOwnershipTrackerInput = ProcessOwnershipTrackerInput;
+export type PiProcessOwnershipTrackerDeps = ProcessOwnershipTrackerDeps;
 
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const MAX_RETAINED_ERRORS = 20;
@@ -46,10 +52,10 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function createPiProcessOwnershipTracker(
-  input: PiProcessOwnershipTrackerInput,
-  deps: PiProcessOwnershipTrackerDeps = {},
-): PiProcessOwnershipTracker {
+export function createProcessOwnershipTracker(
+  input: ProcessOwnershipTrackerInput,
+  deps: ProcessOwnershipTrackerDeps = {},
+): ProcessOwnershipTracker {
   const now = deps.now ?? Date.now;
   const listProcesses = deps.listProcesses ?? (() => listUnixProcesses(250));
   const rootIdentity: ProcessIdentity = {
@@ -58,7 +64,7 @@ export function createPiProcessOwnershipTracker(
   };
   const owned = new Map<number, OwnedProcessState>();
   const burned = new Set<number>();
-  const members = new Map<number, PiProcessOwnershipSnapshotEntry>();
+  const members = new Map<number, ProcessOwnershipSnapshotEntry>();
   const errors: string[] = [];
   let scanCount = 0;
   let lastScanAtMs: number | null = null;
@@ -130,3 +136,5 @@ export function createPiProcessOwnershipTracker(
     }),
   };
 }
+
+export const createPiProcessOwnershipTracker = createProcessOwnershipTracker;

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensureCodexSkillsInjected } from "./execute.js";
+import { ensureCodexSkillsInjected } from "./skills.js";
 
 describe("ensureCodexSkillsInjected", () => {
   const cleanupDirs = new Set<string>();

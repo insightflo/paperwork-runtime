@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 
 const child = vi.hoisted(() => ({ queue: [] as unknown[], actualStarts: 0 }));
-const polling = vi.hoisted(() => ({ starts: 0, stops: 0 }));
 
 vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@paperclipai/adapter-utils/server-utils")>();
@@ -24,17 +23,7 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-vi.mock("../../../packages/adapters/pi-local/src/server/operator-interrupt.js", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("../../../packages/adapters/pi-local/src/server/operator-interrupt.js")
-  >();
-  return { ...actual, startOperatorInterruptPolling: vi.fn(() => {
-    polling.starts += 1;
-    return { stop: () => { polling.stops += 1; } };
-  }) };
-});
-
-import { execute } from "../../../packages/adapters/pi-local/src/server/execute.js";
+import { execute } from "../../../packages/adapters/pi-local/src/server/index.js";
 import { parsePiJsonl } from "../../../packages/adapters/pi-local/src/server/parse.js";
 import { resetPiModelsCacheForTests } from "../../../packages/adapters/pi-local/src/server/models.js";
 
@@ -88,7 +77,7 @@ async function executeWith(stdout: string, overrides: Partial<RunProcessResult> 
 
 describe("Pi recovered provider errors", () => {
   beforeEach(() => {
-    child.queue = []; child.actualStarts = 0; polling.starts = 0; polling.stops = 0;
+    child.queue = []; child.actualStarts = 0;
     resetPiModelsCacheForTests();
   });
   afterEach(async () => { await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true }))); roots.length = 0; });
@@ -167,7 +156,6 @@ describe("Pi recovered provider errors", () => {
   it("reports the real execution recovered with exit 0 and preserves raw output, usage, summary, and tool evidence", async () => {
     const result = await executeWith(recoveredStdout);
     expect(child.actualStarts).toBe(1);
-    expect(polling).toEqual({ starts: 1, stops: 1 });
     expect(result).toMatchObject({ exitCode: 0, signal: null, timedOut: false, errorMessage: null,
       usage: { inputTokens: 38, outputTokens: 5, cachedInputTokens: 4 }, costUsd: 0.055,
       resultJson: { stdout: recoveredStdout }, summary: "recovered answer" });

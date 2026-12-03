@@ -26,7 +26,9 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-import { execute } from "../../../packages/adapters/codex-local/src/server/execute.js";
+import { execute, sessionCodec } from "../../../packages/adapters/codex-local/src/server/index.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
+import type { ServerAdapterModule } from "../adapters/types.js";
 
 function processResult(
   events: Record<string, unknown>[],
@@ -63,7 +65,15 @@ const freshResult = processResult([
 ]);
 
 function executeCodex() {
-  return execute({
+  const adapter: ServerAdapterModule = {
+    type: "codex_local",
+    execute,
+    sessionCodec,
+    testEnvironment: async () => ({ adapterType: "codex_local", status: "pass", checks: [], testedAt: "" }),
+  };
+  return executeHeartbeatAdapter({
+    adapter,
+    adapterType: "codex_local",
     runId: "codex-boundary-run",
     agent: {
       id: "agent-1",

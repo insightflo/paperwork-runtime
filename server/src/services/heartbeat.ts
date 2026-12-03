@@ -53,6 +53,7 @@ import { getServerAdapter, runningProcesses } from "../adapters/index.js";
 import { createHeartbeatAgentCancellation, publishHeartbeatRunStatus } from "./heartbeat-agent-cancellation.js";
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec, AdapterSessionUpdate } from "../adapters/index.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
+import { executeHeartbeatAdapter } from "./heartbeat-execute-adapter.js";
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
@@ -1503,27 +1504,48 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
   //   heartbeat-retry-enqueue.ts 로 기계적 이동했다(동작 무변경). deps 는 이 팩토리 클로저를 그대로 주입.
   const retryEnqueueDeps: HeartbeatRetryEnqueueDeps = { db, resolveSessionBeforeForWakeup, appendRunEvent };
 
-  async function enqueueProviderBackoffRetry(
-    run: typeof heartbeatRuns.$inferSelect,
-    agent: typeof agents.$inferSelect,
-    overloadFailure: ReturnType<typeof resolveOverloadFailureHandling>,
-  ) {
-    if (!overloadFailure.retryQueued || !overloadFailure.errorClass) return null;
-    const now = new Date();
-    try {
-      return await enqueueProcessLossRetry(retryEnqueueDeps, run, agent, now, {
-        kind: "adapter_failed_transient",
-        providerBackoff: buildProviderBackoffContract({
-          parentRunId: run.id,
-          attempt: overloadFailure.attempt,
-          errorClass: overloadFailure.errorClass,
-          now,
-        }),
-      });
-    } catch (error) {
-      logger.warn({ err: error, runId: run.id }, "durable provider backoff retry enqueue failed");
-      return null;
+  async function recordOverloadBackoffRetry(input: {
+    targetRun: typeof heartbeatRuns.$inferSelect;
+    agent: typeof agents.$inferSelect;
+    overloadFailure: ReturnType<typeof resolveOverloadFailureHandling>;
+    eventSeq: number;
+    payload: Record<string, unknown>;
+    swallowEventError?: boolean;
+  }): Promise<boolean> {
+    let backoffRetryRun: typeof heartbeatRuns.$inferSelect | null = null;
+    if (input.overloadFailure.retryQueued && input.overloadFailure.errorClass) {
+      const now = new Date();
+      try {
+        backoffRetryRun = await enqueueProcessLossRetry(retryEnqueueDeps, input.targetRun, input.agent, now, {
+          kind: "adapter_failed_transient",
+          providerBackoff: buildProviderBackoffContract({
+            parentRunId: input.targetRun.id,
+            attempt: input.overloadFailure.attempt,
+            errorClass: input.overloadFailure.errorClass,
+            now,
+            cooldownSec: input.overloadFailure.cooldownSec,
+          }),
+        });
+      } catch (error) {
+        logger.warn({ err: error, runId: input.targetRun.id }, "durable provider backoff retry enqueue failed");
+      }
     }
+    const eventPromise = appendRunEvent(input.targetRun, input.eventSeq, {
+      eventType: "lifecycle",
+      stream: "system",
+      level: "warn",
+      message: backoffRetryRun || !input.overloadFailure.retryQueued
+        ? overloadBackoffEventMessage(input.overloadFailure)
+        : "Run failed (transient server overload) — durable retry scheduling failed; ordinary settlement may proceed",
+      payload: {
+        ...input.payload,
+        overloadAttempt: input.overloadFailure.attempt,
+        cooldownSec: input.overloadFailure.cooldownSec,
+        retryRunId: backoffRetryRun?.id ?? null,
+      },
+    });
+    await (input.swallowEventError ? eventPromise.catch(() => undefined) : eventPromise);
+    return Boolean(backoffRetryRun);
   }
 
   async function countRunningRunsForAgent(agentId: string) {
@@ -4050,22 +4072,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           const executeActual = () => pauseExecution.execute(run, () => {
           assertHeartbeatAdapterMayStart(adapterStartScope!, runtimeExecutionLifecycle);
           executionFrame.adapterInvocationAttempted = true;
-          const actualPromise = actualObservation.invoke(() => runWithinHeartbeatAdapterScope(adapterStartScope!, () => adapter.execute({
-            runId: run.id,
-            agent: { ...agent, adapterConfig: runtimeConfig },
-            runtime: runtimeForAdapter,
-            config: runtimeConfig,
-            context,
-            onLog,
-            onActivity,
-            onMeta: onAdapterMeta,
-            onSessionUpdate: onAdapterSessionUpdate,
-            onSpawn: async (meta) => {
-              adapterProcessStarted = true;
-              await persistRunProcessMetadata(run.id, meta);
-            },
-            authToken: authToken ?? undefined,
-          })));
+          const actualPromise = actualObservation.invoke(() => runWithinHeartbeatAdapterScope(adapterStartScope!, () =>
+            executeHeartbeatAdapter({
+              adapter, adapterType: effectiveAdapterType, runId: run.id,
+              agent: { ...agent, adapterConfig: runtimeConfig }, runtime: runtimeForAdapter,
+              config: runtimeConfig, context, onLog, onActivity, onMeta: onAdapterMeta,
+              onSessionUpdate: onAdapterSessionUpdate, sessionCodec, authToken: authToken ?? undefined,
+              onSpawn: async (meta) => { adapterProcessStarted = true; await persistRunProcessMetadata(run.id, meta); },
+            })));
           executionFrame.actualCaptured = actualObservation.wasInvoked();
           return actualPromise;
           });
@@ -4557,25 +4571,17 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             errorText: finalizedRun.error ?? adapterResult.errorMessage ?? finalizedRun.stderrExcerpt ?? finalizedRun.stdoutExcerpt,
             errorCode: failedErrorCode,
             processLossRetryCount: finalizedRun.processLossRetryCount,
+            errorMeta: adapterResult.errorMeta,
           });
           if (overloadFailure.isOverload) {
-            const backoffRetryRun = await enqueueProviderBackoffRetry(finalizedRun, agent, overloadFailure);
-            overloadBackoffDeferred = Boolean(backoffRetryRun);
-            await appendRunEvent(finalizedRun, seq++, {
-              eventType: "lifecycle",
-              stream: "system",
-              level: "warn",
-              message: backoffRetryRun || !overloadFailure.retryQueued
-                ? overloadBackoffEventMessage(overloadFailure)
-                : "Run failed (transient server overload) — durable retry scheduling failed; ordinary settlement may proceed",
-              payload: {
-                exitCode: adapterResult.exitCode ?? null,
-                errorMessage: adapterResult.errorMessage ?? null,
-                overloadAttempt: overloadFailure.attempt,
-                cooldownSec: overloadFailure.cooldownSec,
-                retryRunId: backoffRetryRun?.id ?? null,
-              },
-            }).catch(() => undefined);
+            overloadBackoffDeferred = await recordOverloadBackoffRetry({
+              targetRun: finalizedRun,
+              agent,
+              overloadFailure,
+              eventSeq: seq++,
+              payload: { exitCode: adapterResult.exitCode ?? null, errorMessage: adapterResult.errorMessage ?? null },
+              swallowEventError: true,
+            });
           }
           const devinLocalRoutingRecovery = resolveDevinLocalRoutingRecovery({
             context: finalizedRun.contextSnapshot,
@@ -4782,21 +4788,12 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           processLossRetryCount: failedRun.processLossRetryCount,
         });
         if (overloadFailure.isOverload && !c5Held) {
-          const backoffRetryRun = await enqueueProviderBackoffRetry(failedRun, agent, overloadFailure);
-          overloadBackoffDeferred = Boolean(backoffRetryRun);
-          await appendRunEvent(failedRun, seq++, {
-            eventType: "lifecycle",
-            stream: "system",
-            level: "warn",
-            message: backoffRetryRun || !overloadFailure.retryQueued
-              ? overloadBackoffEventMessage(overloadFailure)
-              : "Run failed (transient server overload) — durable retry scheduling failed; ordinary settlement may proceed",
-            payload: {
-              errorMessage: message,
-              overloadAttempt: overloadFailure.attempt,
-              cooldownSec: overloadFailure.cooldownSec,
-              retryRunId: backoffRetryRun?.id ?? null,
-            },
+          overloadBackoffDeferred = await recordOverloadBackoffRetry({
+            targetRun: failedRun,
+            agent,
+            overloadFailure,
+            eventSeq: seq++,
+            payload: { errorMessage: message },
           });
         }
         const devinLocalRoutingRecovery = resolveDevinLocalRoutingRecovery({

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
 
 const child = vi.hoisted(() => ({ queue: [] as unknown[], executionStarts: 0 }));
-const polling = vi.hoisted(() => ({ starts: 0, stops: 0 }));
 
 vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@paperclipai/adapter-utils/server-utils")>();
@@ -32,21 +31,10 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-vi.mock("../../../packages/adapters/pi-local/src/server/operator-interrupt.js", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("../../../packages/adapters/pi-local/src/server/operator-interrupt.js")
-  >();
-  return {
-    ...actual,
-    startOperatorInterruptPolling: vi.fn(() => {
-      polling.starts += 1;
-      return { stop: () => { polling.stops += 1; } };
-    }),
-  };
-});
-
-import { execute } from "../../../packages/adapters/pi-local/src/server/execute.js";
+import { execute, sessionCodec } from "../../../packages/adapters/pi-local/src/server/index.js";
 import { resetPiModelsCacheForTests } from "../../../packages/adapters/pi-local/src/server/models.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
+import type { ServerAdapterModule } from "../adapters/types.js";
 
 function processResult(
   stdout: string,
@@ -95,7 +83,16 @@ async function executePi() {
   await fs.writeFile(stalePath, "", "utf8");
   const timingLogs: string[] = [];
 
-  const result = await execute({
+  const adapter: ServerAdapterModule = {
+    type: "pi_local",
+    execute,
+    sessionCodec,
+    testEnvironment: async () => ({ adapterType: "pi_local", status: "pass", checks: [], testedAt: "" }),
+  };
+
+  const result = await executeHeartbeatAdapter({
+    adapter,
+    adapterType: "pi_local",
     runId: "pi-boundary-run",
     agent: {
       id: "agent-1",
@@ -120,6 +117,7 @@ async function executePi() {
     onLog: async (stream, chunk) => {
       if (stream === "stderr" && chunk.includes("pi-local-timing")) timingLogs.push(chunk);
     },
+    listModels: async () => [{ id: "test/model", label: "test/model" }],
   });
 
   return { result, stalePath, timingLogs };
@@ -129,8 +127,6 @@ describe("pi retry child-start boundary", () => {
   beforeEach(() => {
     child.queue = [];
     child.executionStarts = 0;
-    polling.starts = 0;
-    polling.stops = 0;
     resetPiModelsCacheForTests();
   });
 
@@ -146,7 +142,6 @@ describe("pi retry child-start boundary", () => {
 
     expect(child.executionStarts).toBe(1);
     expect(child.queue).toHaveLength(0);
-    expect(polling).toEqual({ starts: 2, stops: 2 });
     expect(timingLogs).toHaveLength(1);
     expect(result).toMatchObject({
       exitCode: 1,
@@ -165,8 +160,7 @@ describe("pi retry child-start boundary", () => {
     const { result, stalePath, timingLogs } = await executePi();
 
     expect(child.executionStarts).toBe(2);
-    expect(polling).toEqual({ starts: 2, stops: 2 });
-    expect(timingLogs).toHaveLength(1);
+    expect(timingLogs).toHaveLength(2);
     expect(result).toMatchObject({
       exitCode: 0,
       clearSession: false,
@@ -176,11 +170,10 @@ describe("pi retry child-start boundary", () => {
     expect(result.sessionId).not.toBe(stalePath);
   });
 
-  it("does not swallow a genuine fresh-session failure and still stops both pollers", async () => {
+  it("does not swallow a genuine fresh-session failure", async () => {
     child.queue.push(staleSession, new Error("real spawn failure"));
 
     await expect(executePi()).rejects.toThrow("real spawn failure");
     expect(child.executionStarts).toBe(1);
-    expect(polling).toEqual({ starts: 2, stops: 2 });
   });
 });

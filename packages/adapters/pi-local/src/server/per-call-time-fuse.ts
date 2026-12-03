@@ -1,4 +1,6 @@
-import { shutdownProcessTree, type ProcessTreeShutdownInput, type ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
+import type { PreparedAdapterPerCallTimeFusePolicy } from "@paperclipai/adapter-utils";
+import type { ProcessTreeShutdownResult } from "@paperclipai/adapter-utils/process-tree-shutdown";
+import { parseObject } from "@paperclipai/adapter-utils/server-utils";
 
 export const PI_PER_CALL_TIME_FUSE_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;
@@ -10,122 +12,69 @@ export interface PiPerCallClock {
   clearTimeout(handle: unknown): void;
 }
 
-export interface PiPerCallTimeFuseConfig {
-  defaultBudgetMs: number;
-  profileBudgetMs: number | null;
-  toolBudgetsMs: Record<string, number>;
-  shutdownHardBoundMs: number;
-  ownershipPollMs: number;
-}
+export type PiPerCallTimeFuseConfig = PreparedAdapterPerCallTimeFusePolicy;
+export type PiPerCallTimeFuseOptions = PiPerCallTimeFuseConfig & { clock?: PiPerCallClock };
+export interface PiPerCallTimeFuseAbort { errorCode: typeof PI_PER_CALL_TIME_FUSE_ERROR_CODE; message: string; toolName: string }
 
-export type PiPerCallTimeFuseOptions = PiPerCallTimeFuseConfig & {
-  clock?: PiPerCallClock;
-};
-
-export interface PiPerCallTimeFuseAbort {
-  errorCode: typeof PI_PER_CALL_TIME_FUSE_ERROR_CODE;
-  message: string;
-  toolName: string;
-}
-
-type JsonObject = Record<string, unknown>;
-
-function asRecord(value: unknown): JsonObject | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as JsonObject
+function positiveMs(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.min(2_147_483_647, Math.max(1, Math.floor(value)))
     : null;
 }
 
-function readString(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function positiveMs(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
-  return Math.min(2_147_483_647, Math.max(1, Math.floor(value)));
-}
-
-export function resolvePiPerCallTimeFuseConfig(config: Record<string, unknown>): PiPerCallTimeFuseConfig {
-  const fuse = asRecord(config.perCallTimeFuse) ?? {};
-  const defaultBudgetMs = positiveMs(fuse.defaultBudgetMs) ?? DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS;
+/** Consume runtime-resolved fuse policy or fall back to `config.perCallTimeFuse` in standalone tests. */
+export function resolvePiPerCallTimeFuseConfig(
+  config: Record<string, unknown>,
+  prepared?: PreparedAdapterPerCallTimeFusePolicy | null,
+): PiPerCallTimeFuseConfig {
+  if (prepared) return { ...prepared, toolBudgetsMs: { ...prepared.toolBudgetsMs } };
+  const fuse = parseObject(config.perCallTimeFuse);
   const profiles: Record<string, number> = {};
-  for (const [rawName, rawBudget] of Object.entries(asRecord(fuse.profiles) ?? {})) {
-    const name = rawName.trim();
+  for (const [rawName, rawBudget] of Object.entries(parseObject(fuse.profiles))) {
     const budgetMs = positiveMs(rawBudget);
-    if (name && budgetMs !== null) profiles[name] = budgetMs;
+    if (rawName.trim() && budgetMs !== null) profiles[rawName.trim()] = budgetMs;
   }
-  const profileName = readString(fuse.profile).trim();
-  const profileBudgetMs = profileName ? profiles[profileName] ?? null : null;
+  const profileName = typeof fuse.profile === "string" ? fuse.profile.trim() : "";
   const toolBudgetsMs: Record<string, number> = {};
-  for (const [rawToolName, rawProfile] of Object.entries(asRecord(fuse.toolProfiles) ?? {})) {
-    const toolName = rawToolName.trim().toLowerCase();
-    const budgetMs = profiles[readString(rawProfile).trim()];
-    if (toolName && budgetMs !== undefined) toolBudgetsMs[toolName] = budgetMs;
+  for (const [rawTool, rawProfile] of Object.entries(parseObject(fuse.toolProfiles))) {
+    const budgetMs = profiles[typeof rawProfile === "string" ? rawProfile.trim() : ""];
+    if (rawTool.trim() && budgetMs !== undefined) toolBudgetsMs[rawTool.trim().toLowerCase()] = budgetMs;
   }
-  const shutdownHardBoundMs = positiveMs(fuse.shutdownHardBoundMs) ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS;
-  const ownershipPollMs = positiveMs(fuse.ownershipPollMs) ?? 1_000;
-  return { defaultBudgetMs, profileBudgetMs, toolBudgetsMs, shutdownHardBoundMs, ownershipPollMs };
+  return {
+    defaultBudgetMs: positiveMs(fuse.defaultBudgetMs) ?? DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS,
+    profileBudgetMs: profileName ? profiles[profileName] ?? null : null,
+    toolBudgetsMs,
+    shutdownHardBoundMs: positiveMs(fuse.shutdownHardBoundMs) ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS,
+    ownershipPollMs: positiveMs(fuse.ownershipPollMs) ?? 1_000,
+  };
 }
 
 export function buildPiPerCallTimeFuseMessage(toolName: string, budgetMs: number): string {
   return `Pi aborted because tool "${toolName}" exceeded the per-call time fuse of ${budgetMs}ms`;
 }
 
-export function terminatePiProcessTree(input: {
-  pid: number;
-  graceSec: number;
-  rootStartedAtMs?: number | null;
-  rootPgid?: number | null;
-  hardBoundMs?: number;
-  ownedProcesses?: ProcessTreeShutdownInput["ownedProcesses"];
-  ownershipErrors?: string[];
-}): Promise<ProcessTreeShutdownResult> {
-  const graceMs = Math.max(0, input.graceSec) * 1_000;
-  return shutdownProcessTree({
-    pid: input.pid,
-    graceMs,
-    hardBoundMs: input.hardBoundMs ?? DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS,
-    rootStartedAtMs: input.rootStartedAtMs ?? null,
-    rootPgid: input.rootPgid ?? null,
-    ownedProcesses: input.ownedProcesses,
-    ownershipErrors: input.ownershipErrors,
-  });
-}
-
 export function buildPiPerCallTimeFuseErrorMeta(result: ProcessTreeShutdownResult): Record<string, unknown> {
-  return {
-    shutdown: {
-      complete: result.complete,
-      bounded: result.bounded,
-      survivors: result.survivors,
-    },
-  };
+  return { shutdown: { complete: result.complete, bounded: result.bounded, survivors: result.survivors } };
 }
 
-const systemPiPerCallClock: PiPerCallClock = {
+const systemClock: PiPerCallClock = {
   now: () => performance.now(),
-  setTimeout: (callback, ms) => {
-    const timer = setTimeout(callback, ms);
-    timer.unref?.();
-    return timer;
-  },
+  setTimeout: (callback, ms) => { const t = setTimeout(callback, ms); t.unref?.(); return t; },
   clearTimeout: (timer) => clearTimeout(timer as NodeJS.Timeout),
 };
-
-type CallTimer = { toolName: string; budgetMs: number; expiresAt: number; timer: unknown };
 
 export class PiPerCallTimeFuse {
   private readonly config: PiPerCallTimeFuseConfig;
   private readonly clock: PiPerCallClock;
   private attemptId = "attempt-0";
   private onAbort: ((abort: PiPerCallTimeFuseAbort) => void) | null = null;
-  private readonly timers = new Map<string, CallTimer>();
+  private readonly timers = new Map<string, { toolName: string; budgetMs: number; expiresAt: number; timer: unknown }>();
   private aborted = false;
 
   constructor(options: PiPerCallTimeFuseOptions) {
     const { clock, ...config } = options;
     this.config = config;
-    this.clock = clock ?? systemPiPerCallClock;
+    this.clock = clock ?? systemClock;
   }
 
   beginAttempt(attemptId: string, onAbort: ((abort: PiPerCallTimeFuseAbort) => void) | null = null): void {
@@ -142,36 +91,30 @@ export class PiPerCallTimeFuse {
 
   start(callKey: string, toolName: string): void {
     if (this.aborted) return;
-    const normalizedTool = toolName.trim().toLowerCase();
-    const budgetMs = this.config.toolBudgetsMs[normalizedTool]
-      ?? this.config.profileBudgetMs
-      ?? this.config.defaultBudgetMs;
+    const budgetMs = this.config.toolBudgetsMs[toolName.trim().toLowerCase()]
+      ?? this.config.profileBudgetMs ?? this.config.defaultBudgetMs;
     if (!Number.isFinite(budgetMs) || budgetMs <= 0) return;
-    const scopedKey = this.scopedKey(callKey);
+    const scopedKey = `${this.attemptId}\n${callKey}`;
     if (this.timers.has(scopedKey)) return;
-    const expiresAt = this.clock.now() + budgetMs;
-    const timer = this.clock.setTimeout(() => this.expire(scopedKey), budgetMs);
-    this.timers.set(scopedKey, { toolName, budgetMs, expiresAt, timer });
+    this.timers.set(scopedKey, {
+      toolName,
+      budgetMs,
+      expiresAt: this.clock.now() + budgetMs,
+      timer: this.clock.setTimeout(() => this.expire(scopedKey), budgetMs),
+    });
   }
 
   end(callKey: string): void {
-    this.clear(this.scopedKey(callKey));
+    const scopedKey = `${this.attemptId}\n${callKey}`;
+    const pending = this.timers.get(scopedKey);
+    if (!pending) return;
+    this.clock.clearTimeout(pending.timer);
+    this.timers.delete(scopedKey);
   }
 
   cancelAll(): void {
     for (const pending of this.timers.values()) this.clock.clearTimeout(pending.timer);
     this.timers.clear();
-  }
-
-  private scopedKey(callKey: string): string {
-    return `${this.attemptId}\n${callKey}`;
-  }
-
-  private clear(scopedKey: string): void {
-    const pending = this.timers.get(scopedKey);
-    if (!pending) return;
-    this.clock.clearTimeout(pending.timer);
-    this.timers.delete(scopedKey);
   }
 
   private expire(scopedKey: string): void {
