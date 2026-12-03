@@ -9,14 +9,29 @@ export const EXECUTABLE_SHARP_ACTIONS_V1 = ["continue", "rerun_step"] as const;
 export type ExecutableSharpActionV1 = (typeof EXECUTABLE_SHARP_ACTIONS_V1)[number];
 export type DecisionGateSource = "tier2" | "sharp";
 export type DecisionGateOutcomeClass = "success" | "failure" | "isolated";
-export type IsolatedOutcomeReason = "shutdown_interrupted" | "config_error" | "cancelled" | "skipped";
+export type IsolatedOutcomeReason =
+  | "shutdown_interrupted"
+  | "process_lost"
+  | "provider_throttle"
+  | "config_error"
+  | "cancelled"
+  | "skipped"
+  | "shadow_action_mismatch"
+  | "shadow_unexecuted";
 
 export const decisionGateActionSchema = z.enum([
   "continue", "rerun_step", "reopen_issue", "adopt_artifacts", "close", "wait", "escalate",
 ]);
 export const decisionGateSourceSchema = z.enum(["tier2", "sharp"]);
 export const isolatedOutcomeReasonSchema = z.enum([
-  "shutdown_interrupted", "config_error", "cancelled", "skipped",
+  "shutdown_interrupted",
+  "process_lost",
+  "provider_throttle",
+  "config_error",
+  "cancelled",
+  "skipped",
+  "shadow_action_mismatch",
+  "shadow_unexecuted",
 ]);
 
 const safeNonNegInt = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -103,6 +118,17 @@ function sameCheckpoint(a: StepCheckpointAttempt, b: StepCheckpointAttempt): boo
     && a.iterationIndex === b.iterationIndex && a.retryCount === b.retryCount;
 }
 
+export function isOutcomeVerificationConsistentWithCheckpoint(
+  checkpoint: StepCheckpointAttempt,
+  verification: DecisionGateOutcomeVerification,
+): boolean {
+  return verification.observedIterationIndex === checkpoint.iterationIndex
+    && verification.observedExecutionGeneration >= checkpoint.executionGeneration
+    && verification.observedExecutionGeneration <= checkpoint.executionGeneration + 1
+    && verification.observedRetryCount >= checkpoint.retryCount
+    && verification.observedRetryCount <= checkpoint.retryCount + 1;
+}
+
 function evaluateEligibility(p: {
   gate: DecisionGate | null; samples: number; ewma: number; consecutiveErrors: number;
   pendingCount: number; invalidCount: number; cooldownRemaining: number;
@@ -159,6 +185,7 @@ export function foldDecisionGateHistory(
     if (!verdict || resolvedVerdicts.has(outcome.verdictEventId) || verdict.gate !== outcome.gate
       || verdict.signatureKey !== outcome.signatureKey || verdict.action !== outcome.action
       || verdict.decisionSource !== outcome.decisionSource || !sameCheckpoint(verdict.checkpoint, outcome.checkpoint)
+      || !isOutcomeVerificationConsistentWithCheckpoint(verdict.checkpoint, outcome.verification)
       || (gate !== null && gate !== outcome.gate)) {
       invalidCount += 1; continue;
     }
