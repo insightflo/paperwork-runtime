@@ -4,7 +4,8 @@ import { activityLog, issues, type Db } from "@paperclipai/db";
 import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { validate } from "../middleware/validate.js";
 import { activityService } from "../services/activity.js";
-import { assertBoard, assertCompanyAccess } from "./authz.js";
+import { assertBoard, assertCompanyAccess, assertCompanyWriteAccess } from "./authz.js";
+import { accessService } from "../services/access.js";
 import { issueService } from "../services/index.js";
 import { sanitizeRecord } from "../redaction.js";
 import { operatorDecisionRoutes } from "./operator-decisions.js";
@@ -41,6 +42,7 @@ function parseActivityOffset(value: unknown): number {
 export function activityRoutes(db: Db) {
   const router = Router();
   const svc = activityService(db);
+  const access = accessService(db);
   const issueSvc = issueService(db);
   router.use(operatorDecisionRoutes(db));
   router.use(ownerChoiceCardRoutes(db));
@@ -88,6 +90,8 @@ export function activityRoutes(db: Db) {
   router.post("/companies/:companyId/activity", validate(createActivitySchema), async (req, res) => {
     assertBoard(req);
     const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const event = await svc.create({
       companyId,
       ...req.body,
