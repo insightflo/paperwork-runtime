@@ -42,7 +42,8 @@ vi.mock("@paperclipai/db", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withTxTimeout: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => fn(enqueueMocks.fakeTx),
 }));
-vi.mock("../services/heartbeat-retry-context.js", () => ({
+vi.mock("../services/heartbeat-retry-context.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/heartbeat-retry-context.js")>()),
   retryContext: async () => ({ missionId: null, workflowRunId: null, stepId: null }),
 }));
 vi.mock("../services/heartbeat-finalization/producer-identity.js", () => ({
