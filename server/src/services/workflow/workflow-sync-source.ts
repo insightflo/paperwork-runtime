@@ -3,6 +3,8 @@ import type { Db } from "@paperclipai/db";
 import { logger } from "../../middleware/logger.js";
 import { issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
+import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
+import { recordDecisionGateOutcome } from "./decision-gate-outcome-backprop.js";
 
 export const WORKFLOW_SYNC_SOURCES = [
   "workflow_sync",
@@ -87,6 +89,13 @@ export async function recordWorkflowStepStatusTransition(
         },
       }).onConflictDoNothing();
     });
+    if (isCheckpointModelEnabledForMission(input.missionId) && typeof (db as Partial<Db>).select === "function") {
+      await recordDecisionGateOutcome(db as unknown as Db, {
+        companyId: input.companyId,
+        workflowRunId: input.workflowRunId,
+        stepRunId: input.workflowStepRunId,
+      });
+    }
   } catch (err) {
     logger.warn(
       { err, workflowStepRunId: input.workflowStepRunId, transitionVersion },
