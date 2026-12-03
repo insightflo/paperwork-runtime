@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { ProducerRebindRequired, ProducerRebindIssuanceFailed } from "./automatic-producer-rebind.js";
+import { ProducerRebindRequired, ProducerRebindIssuanceFailed } from "./producer-rebind-errors.js";
 import type { Db } from "@paperclipai/db";
 import { missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
 import type { WorkflowStep } from "./dag-engine.js";
