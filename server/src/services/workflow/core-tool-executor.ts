@@ -7,7 +7,7 @@ import { executeDataGraphQueryTool } from "../data-graph/data-graph-tool.js";
 import { captureToolCallProvenance, recordToolCallProvenance, type ToolCallProvenance } from "./tool-call-provenance.js";
 import { prepareQaConsumer } from "./qa-artifact-consumer.js";
 import { adaptPublication, expectedPublicationId, verifyPublicationResult } from "./publication-result.js";
-import { buildCmsPublishPayload, completeCmsPublishIntent, prepareCmsPublishIntent } from "./cms-publish-intent.js";
+import { buildCmsPublishPayload, completeCmsPublishIntent, prepareCmsPublishIntent, resolvePublicationEffectKind } from "./cms-publish-intent.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { executeQaByteTool } from "./qa-byte-transport.js";
 import { writeArtifactFile } from "./artifact-writer.js";
@@ -242,7 +242,7 @@ export async function executeCoreWorkflowTool(input: {
       runPaths = await resolveMissionWorkProductPaths(input.db, { companyId: publicationScope.companyId, missionId: publicationScope.missionId, workflowRunId: publicationScope.workflowRunId });
       const contentId = await expectedPublicationId(readObject(input.parameters), runPaths?.runOutputDir, artifactExecution.contract.publication?.identity);
       if (contentId) {
-        cmsIntent = await prepareCmsPublishIntent(input.db, { companyId: input.companyId, contentId, attemptRunId: input.requestId, publicationScope,
+        cmsIntent = await prepareCmsPublishIntent(input.db, { companyId: input.companyId, contentId, attemptRunId: input.requestId, effectKind: resolvePublicationEffectKind(artifactExecution.contract), publicationScope,
           payload: buildCmsPublishPayload({ toolName: input.toolName, contractHash: artifactExecution.contractHash, inputBytes: prepared.inputBytes, parameters: readObject(input.parameters), contract: artifactExecution.contract }) });
         if (cmsIntent.kind === "conflict" || cmsIntent.kind === "busy") return { status: 409, body: { error: cmsIntent.kind === "conflict" ? "cms_publish_intent_conflict" : "cms_publish_intent_busy",
           details: { contentId, storedIntent: cmsIntent.storedIntent }, tool: input.toolName, source: "core", invocationProvenance: null } };
