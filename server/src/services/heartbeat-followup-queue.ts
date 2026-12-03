@@ -174,7 +174,8 @@ async function promoteQueuedWakeupRequest(
       payload: promotedPayload,
       contextSnapshot: promotedContextSnapshot,
     });
-    const promotedIssueId = readNonEmptyString(promotedContextSnapshot.issueId) ?? issueIdFromPayload;
+    const promotedIssueId = readNonEmptyString(promotedContextSnapshot.issueId) ?? issueIdFromPayload ?? readNonEmptyString(request.issueId);
+    if (promotedIssueId && !readNonEmptyString(promotedContextSnapshot.issueId)) promotedContextSnapshot.issueId = promotedIssueId;
     const admission = await lockQueuedIssueAdmission(tx, {
       request, issueId: promotedIssueId, contextSnapshot: promotedContextSnapshot,
     });
@@ -183,6 +184,7 @@ async function promoteQueuedWakeupRequest(
     const isPlanReworkPromotion =
       promotedReason === "mission_owner_plan_rework_requested" &&
       promotedIssue?.originKind === "mission_main_executor_plan";
+    const isExceptionHuddleWake = promotedReason === "exception_huddle_convened" || promotedReason === "exception_huddle_timeout_chair_decision_required";
     if (promotedIssueId && !promotedIssue) {
       return failFollowupWake(tx, request.id, "Queued wakeup could not be promoted: issue not found");
     }
@@ -191,7 +193,8 @@ async function promoteQueuedWakeupRequest(
       promotedIssue &&
       PROMOTED_REJECT_ISSUE_STATUSES.has(promotedIssue.status) &&
       !(isWorkflowStepResume && promotedIssue.status === "done") &&
-      !(isPlanReworkPromotion && promotedIssue.status === "done")
+      !(isPlanReworkPromotion && promotedIssue.status === "done") &&
+      !(isExceptionHuddleWake && promotedIssue.status === "done")
     ) {
       return failFollowupWake(tx, request.id, `Queued wakeup rejected: issue terminal (status=${promotedIssue.status})`);
     }
@@ -286,7 +289,7 @@ async function promoteQueuedWakeupRequest(
     if (budgetBlock) {
       return failFollowupWake(tx, request.id, budgetBlock.reason);
     }
-    if (promotedIssue && await queuedIssueExecutionIsBusy(tx, promotedIssue)) return null;
+    if (promotedIssue && !isExceptionHuddleWake && await queuedIssueExecutionIsBusy(tx, promotedIssue)) return null;
     return deps.promote(tx, {
       agent, request, promotedContextSnapshot, promotedSource, promotedTriggerDetail,
       promotedIssueId, promotedTaskKey, missionIdForWake, promotedIssue,

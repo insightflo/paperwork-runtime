@@ -42,6 +42,7 @@ import {
   terminalRestartPathAvailable,
 } from "./terminal-recovery-card-options.js";
 import { deriveResumeStartStep } from "./terminal-resume-from-decision.js";
+import { classifyNonRestartableFailure } from "./human-card-options-contract.js";
 import { collectTargetErrorSuffix, loadLatestCollectTargetNotFound } from "../workflow/collect-target-fallback.js";
 export {
   hasEnoughActionableOptions,
@@ -344,8 +345,7 @@ async function recordTerminalHumanInputCardFailure(
   logger.warn({ decisionEventId: context.decisionEventId, stage: failure.stage, error: failure.error }, "terminal-mission human input decision card not created");
 }
 
-// [Admission v2 2026-11-21] 정책 스킵(자동 복구 소유)은 실패가 아니다 — failure activity 가
-//   아니라 별도 suppressed activity 로 남겨 억제 근거(원인 클래스·복구 소유자)를 감사한다.
+// [Admission v2 2026-11-21] 정책 스킵(자동 복구 소유)은 failure 가 아니라 suppressed activity 로 감사한다.
 async function recordTerminalHumanInputCardSuppression(
   db: Db,
   context: Pick<TerminalHumanInputCardContext, "companyId" | "issue" | "decisionEventId">,
@@ -406,9 +406,12 @@ export async function isWorkflowRunSupersededByNewerActiveRun(
   return newerActiveRuns.length > 0;
 }
 
-// [시스템 경로 카드 보증] 결정 이벤트 1건 = 카드 1건(moi1:{decisionEventId} 멱등). 기존 카드가
-//   있으면 재사용하고, 없으면 기존 카드 빌더(mission-owner-human-input-card)로 생성한다.
-//   실패는 throw 하지 않고 activity 에 기록한다 — 발신(이슈·인박스·알림)은 이미 커밋된 상태다.
+const resumeBlockedByFailure = (text: string) => {
+  const c = classifyNonRestartableFailure(text);
+  return c === "dead_target_404" || c === "invalid_url";
+};
+
+// [시스템 경로 카드 보증] 결정 이벤트 1건 = 카드 1건(moi1:{decisionEventId} 멱등). 실패는 activity 에만 기록.
 export async function ensureTerminalHumanInputDecisionCard(
   db: Db,
   context: TerminalHumanInputCardContext,
@@ -427,20 +430,17 @@ export async function ensureTerminalHumanInputDecisionCard(
     .where(and(eq(operatorDecisions.companyId, context.companyId), eq(operatorDecisions.requestKey, requestKey)))
     .limit(1);
   if (existing.length > 0) return { ensured: true, reason: "card-exists" };
+  const effectiveResumeAvailable = context.resumeAvailable
+    && !resumeBlockedByFailure([context.reason, context.evidence, context.collectTargetNotice].filter(Boolean).join("\n"));
   const cardOptions = terminalCardStructuredOptions(
-    context.resumeAvailable,
+    effectiveResumeAvailable,
     context.restartAvailable,
     context.resumeStartStepId,
   );
   if (!hasEnoughActionableOptions(cardOptions.structuredOptions)) {
     return { ensured: false, reason: "insufficient-actionable-options" };
   }
-  // [Admission v2 2026-11-21] terminal report 카드도 원천(source) admission 게이트를 지킨다.
-  //   원천의 마지막 terminal 런이 자동 복구 소유(provider_transient/auth_refreshable)이면
-  //   재시도·갱신이 회수하므로 사람 결정 카드를 만들지 않는다 — terminal report(이벤트·
-  //   코멘트·인박스)는 이미 기록됐고 여기서 억제되는 것은 카드뿐이다. internal_bug/unknown
-  //   은 fail-closed 로 계속 카드를 연다. 이 경로는 시스템 에스컬레이션(명시적 사람 결정
-  //   요청이 아님)이므로 auto-recoverable 억제가 항상 적용된다.
+  // [Admission v2 2026-11-21] 시스템 에스컬레이션 카드도 원천 admission 게이트(자동 복구 억제, unknown 은 fail-closed)를 따른다.
   if (context.issue.originId) {
     const admission = await admitHumanCardForSource(db, context.companyId, context.issue.originId);
     if (!admission.admit) {
@@ -510,8 +510,9 @@ export async function emitTerminalMissionHumanOperatorReport(
   const snapshotKey = buildTerminalMissionSnapshotKey({ companyId: input.expectedCompanyId, missionId: input.expectedMissionId,
     workflowRunId: input.workflowRunId, failedRuns: terminalFailedRuns });
   const resumeCandidateRunId = terminalResumeCandidateRunId(input.workflowRunId, terminalFailedRuns);
-  const resumePathAvailable = await terminalResumePathAvailable(db, input.expectedCompanyId,
-    input.expectedMissionId, resumeCandidateRunId);
+  const resumeBlocked = collectNotFound !== null || terminalFailedRuns.some((r) => resumeBlockedByFailure(r.errorCode ?? ""));
+  const resumePathAvailable = !resumeBlocked
+    && await terminalResumePathAvailable(db, input.expectedCompanyId, input.expectedMissionId, resumeCandidateRunId);
   const restartPathAvailable = await terminalRestartPathAvailable(
     db, input.expectedCompanyId, input.expectedMissionId, input.workflowRunId,
   );
@@ -556,8 +557,7 @@ export async function emitTerminalMissionHumanOperatorReport(
       throw new Error("terminal-mission-human-operator-scope-mismatch");
     }
 
-    // [카드 맥락 수집] 같은 tx 에서 실제 값만 — 미션 오너(requestedByAgentId), 이슈 상태(D5 앵커),
-    //   실제 workflowRuns 행이 확인된 run id(엉큻은 값은 스냅샷에 넣지 않는다, D5).
+    // [카드 맥락 수집] 같은 tx 에서 실제 값(미션 오너·이슈 상태·실제 확인된 run id)만 담는다.
     const [missionRow] = await tx.select({ ownerAgentId: missions.ownerAgentId }).from(missions)
       .where(and(eq(missions.id, input.expectedMissionId), eq(missions.companyId, input.expectedCompanyId)))
       .limit(1);
@@ -635,8 +635,7 @@ export async function emitTerminalMissionHumanOperatorReport(
       .onConflictDoNothing()
       .returning({ id: workflowTransitionEvents.id });
     if (claimed.length === 0) {
-      // [자가치유] 이미 보고된 스냅샷 — 기존 결정 이벤트 id 를 돌려줘 카드가 없으면 같은 requestKey
-      //   로 재생성하게 한다(카드 브리지 없던 배포에서 발신된 라이브 스냅샷 복구).
+      // [자가치유] 이미 보고된 스냅샷은 기존 결정 이벤트 id 를 반환해 누락 카드를 같은 requestKey 로 복구한다.
       const [existingClaim] = await tx.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
         .where(and(eq(workflowTransitionEvents.companyId, input.expectedCompanyId), eq(workflowTransitionEvents.idempotencyKey, snapshotKey)))
         .limit(1);
@@ -659,10 +658,7 @@ export async function emitTerminalMissionHumanOperatorReport(
       })
       .returning();
     void comment;
-    // [structured system authority] comment 를 parse 하지 않는다. claimed terminal transition event 의
-    //   id 를 decisionEventId 로 사용해 bounded system payload(escalate, actorType=system)를 구성하고,
-    //   공통 materialize-by-payload primitive 로 같은 tx 에서 dedupe+activity insert 한다. owner-decision
-    //   builder 는 agent 전용이라 terminal system 경로는 직접 payload 를 구성한다(fail-closed 회피).
+    // [structured system authority] comment 를 parse 하지 않고 claimed event id 로 system payload 를 구성·기록한다.
     const terminalPayload: HumanOperatorRequestPayload = {
       missionId: input.expectedMissionId,
       issueId: input.issue.id,
@@ -692,8 +688,7 @@ export async function emitTerminalMissionHumanOperatorReport(
     // live-event 는 commit 후 발행(tx rollback 시 spurious event 방지).
     publishHumanOperatorRequestEvent(input.expectedCompanyId, txResult.payload);
   }
-  // [시스템 경로 카드] 발신(신규/기존 스냅샷)마다 카드를 보증한다. 카드 생성은 write.create 자체
-  //   트랜잭션을 쓰므로 발신 tx 밖에서 호출하고, 실패는 activity+로그 로 기록한다(fail-loud).
+  // [시스템 경로 카드] 발신마다 tx 밖에서 카드를 보증하고 실패는 activity+로그 로 남긴다(fail-loud).
   const decisionEventId = txResult.cardContext?.decisionEventId;
   const card = decisionEventId
     ? await ensureTerminalHumanInputDecisionCard(db, { ...txResult.cardContext!, decisionEventId })

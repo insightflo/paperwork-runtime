@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, is, sql } from "drizzle-orm";
+import { and, eq, inArray, is, isNotNull, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@paperclipai/db";
 import { activityLog, agents, issueWorkProducts, issues, missions, operatorDecisions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
@@ -99,8 +99,8 @@ async function detectNonRestartableFailure(db: GuardDb, companyId: string, input
   if (!runId) return null;
   const [step] = await db.select({ err: workflowStepRuns.lastDispatchErrorSummary }).from(workflowStepRuns)
     .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
-    .where(and(eq(workflowRuns.companyId, companyId), eq(workflowStepRuns.workflowRunId, runId), eq(workflowStepRuns.status, "failed")))
-    .orderBy(desc(workflowStepRuns.lastDispatchErrorAt), desc(workflowStepRuns.completedAt)).limit(1);
+    .where(and(eq(workflowRuns.companyId, companyId), eq(workflowStepRuns.workflowRunId, runId), eq(workflowStepRuns.status, "failed"), isNotNull(workflowStepRuns.lastDispatchErrorSummary)))
+    .orderBy(sql`${workflowStepRuns.lastDispatchErrorAt} desc nulls last`, sql`${workflowStepRuns.completedAt} desc nulls last`).limit(1);
   return classifyNonRestartableFailure(step?.err);
 }
 async function hasProducedArtifact(db: GuardDb, companyId: string, input: CreateOperatorDecisionInput) {
