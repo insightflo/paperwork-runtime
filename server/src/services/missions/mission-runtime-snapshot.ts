@@ -3,8 +3,9 @@
 // Unified mission runtime snapshot for Ops/Hermes/oversight readback.
 // Comments are display-only; structured runtime records remain the control source.
 
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
+import { DECISION_GATE_LAYER } from "../workflow/decision-gate-store.js";
 import { operatorGuidanceSignals } from "./resume-signals.js";
 import {
   MISSION_RUNTIME_SNAPSHOT_LIMITS,
@@ -96,6 +97,7 @@ export async function loadMissionRuntimeSnapshot(
       and(
         eq(workflowTransitionEvents.companyId, companyId),
         eq(workflowTransitionEvents.missionId, missionId),
+        ne(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
       ),
     )
     .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))

@@ -34,6 +34,30 @@ export interface TurnBudgetFailureRetryHandling {
   suppressFallback: boolean;
 }
 
+const TURN_BUDGET_ENQUEUE_REFUSAL_MESSAGES = new Set([
+  "heartbeat_workflow_attempt_unproven",
+  "heartbeat_workflow_identity_mismatch",
+  "heartbeat_workflow_parent_identity_mismatch",
+  "workproduct_producer_attempt_unproven",
+  "mission_terminal_wakeup_rejected",
+  "mission_scope_wakeup_conflict",
+  "turn_budget_continuation_retry_exhausted",
+  "turn_budget_continuation_missing_session_checkpoint",
+]);
+
+function isTurnBudgetEnqueueRefusal(error: unknown): boolean {
+  return error instanceof Error && TURN_BUDGET_ENQUEUE_REFUSAL_MESSAGES.has(error.message);
+}
+
+function safeEnqueueError(error: unknown): { code: string | null; message: string; status: number | null } {
+  const rec = error && typeof error === "object" ? error as Record<string, unknown> : null;
+  const code = readNonEmptyString(rec?.code);
+  const status = typeof rec?.status === "number" && Number.isInteger(rec.status) ? rec.status : null;
+  const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const cleaned = rawMessage.replace(/[\r\n]+/g, " ").trim().slice(0, 240);
+  return { code, message: cleaned.length > 0 ? cleaned : "turn_budget_continuation_enqueue_failed", status };
+}
+
 function isAdmissibleSessionCompactionRotation(
   rotation: Awaited<ReturnType<typeof evaluateTurnBudgetContinuationRotation>>,
   checkpoint: string,
@@ -162,10 +186,28 @@ export async function handleTurnBudgetFailureRetry(input: {
       return { continuationQueued: false, suppressFallback };
     }
 
-    const retryRun = await enqueueProcessLossRetry(input.deps, input.run, input.agent, new Date(), {
-      kind: "turn_budget_continuation",
-      checkpoint: checkpointSnapshot,
-    });
+    let retryRun: RunRow | null;
+    try {
+      retryRun = await enqueueProcessLossRetry(input.deps, input.run, input.agent, new Date(), {
+        kind: "turn_budget_continuation",
+        checkpoint: checkpointSnapshot,
+      });
+    } catch (error) {
+      if (!isTurnBudgetEnqueueRefusal(error)) throw error;
+      await input.appendRunEvent({
+        eventType: "lifecycle",
+        stream: "system",
+        level: "warn",
+        message: "Run failed - turn budget continuation enqueue failed",
+        payload: {
+          exitCode: input.exitCode,
+          errorMessage: input.errorMessage,
+          errorCode: input.errorCode,
+          enqueueError: safeEnqueueError(error),
+        },
+      }).catch(() => undefined);
+      return { continuationQueued: false, suppressFallback };
+    }
     if (retryRun) {
       await input.appendRunEvent({
         eventType: "lifecycle",

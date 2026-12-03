@@ -7,10 +7,10 @@ import {
 } from "./decision-gate-plugin.js";
 import {
   DECISION_GATE_EVENT_SCHEMA_VERSION, decisionGateOutcomePayloadSchema, decisionGateVerdictPayloadSchema,
-  foldDecisionGateHistory, isExecutableSharpActionV1, type DecisionGateOutcomeClass,
-  type DecisionGateOutcomePayload, type DecisionGateOutcomeVerification, type DecisionGatePromotionConfig,
-  type DecisionGatePromotionState, type DecisionGateSource, type DecisionGateVerdictPayload,
-  type ExecutableSharpActionV1, type IsolatedOutcomeReason,
+  foldDecisionGateHistory, isExecutableSharpActionV1, isOutcomeVerificationConsistentWithCheckpoint,
+  type DecisionGateOutcomeClass, type DecisionGateOutcomePayload, type DecisionGateOutcomeVerification,
+  type DecisionGatePromotionConfig, type DecisionGatePromotionState, type DecisionGateSource,
+  type DecisionGateVerdictPayload, type ExecutableSharpActionV1, type IsolatedOutcomeReason,
 } from "./decision-gate-promotion.js";
 import {
   extractDecisionGateSignatureFromEnvelope, type DecisionGate, type DecisionGateStepKind,
@@ -132,6 +132,7 @@ export async function insertDecisionGateOutcome(
     if (!parsedVerdict.success) return null;
     const verdict = parsedVerdict.data;
     if (verdict.checkpoint.companyId !== input.companyId || verdict.signatureKey !== verdictRow.correlationId) return null;
+    if (!isOutcomeVerificationConsistentWithCheckpoint(verdict.checkpoint, input.verification)) return null;
     const payload = decisionGateOutcomePayloadSchema.parse({
       schemaVersion: DECISION_GATE_EVENT_SCHEMA_VERSION,
       gate: verdict.gate, signatureKey: verdict.signatureKey, verdictEventId: verdictRow.id,
