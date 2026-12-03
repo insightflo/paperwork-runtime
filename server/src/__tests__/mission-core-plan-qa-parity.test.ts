@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { reviewPlanAgainstIntentViaRust } from "../services/missions/mission-core-client-s9.js";
+import { reviewQaToolInputContract } from "../services/missions/mission-plan-publication-contract.js";
 import { publicationContract } from "./helpers/mission-publication-fixture.js";
 import {
   buildClarificationRequest,
@@ -108,6 +109,13 @@ const cases: Array<{ sub: Sub; name: string; payload: unknown; exact?: boolean }
   { sub: E, name: "blank toolName filtered before match", payload: { unit: { toolName: "  " }, tools } },
   { sub: E, name: "invalid contract role grants nothing", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, role: "bogus" } } }] } },
   { sub: E, name: "unknown contract key rejected by strict schema", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, extra: 1 } } }] } },
+  { sub: E, name: "publication.effectKind valid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, publication: { ...PUB_CONTRACT.publication, effectKind: "workflow.external_effect" } } } }] } },
+  { sub: E, name: "publication.effectKind empty invalid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, publication: { ...PUB_CONTRACT.publication, effectKind: "" } } } }] } },
+  { sub: E, name: "publication.effectKind >120 chars invalid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, publication: { ...PUB_CONTRACT.publication, effectKind: "k".repeat(121) } } } }] } },
+  { sub: E, name: "contentAncillaryFiles valid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, contentAncillaryFiles: [{ name: "meta.json", sourceFileName: "raw.json" }] } } }] } },
+  { sub: E, name: "contentAncillaryFiles unknown key invalid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, contentAncillaryFiles: [{ name: "meta.json", sourceFileName: "raw.json", extra: 1 }] } } }] } },
+  { sub: E, name: "contentAncillaryFiles path traversal invalid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, contentAncillaryFiles: [{ name: "../escape.json", sourceFileName: "raw.json" }] } } }] } },
+  { sub: E, name: "contentAncillaryFiles >20 items invalid", payload: { unit: { toolName: "deploy" }, tools: [{ ...PUB, adapterConfig: { artifactContract: { ...PUB_CONTRACT, contentAncillaryFiles: Array.from({ length: 21 }, (_, i) => ({ name: `f${i}.json`, sourceFileName: `s${i}.json` })) } } }] } },
   { sub: E, name: "non-object unit reads null", payload: { unit: "x", tools: [] } },
   { sub: E, name: "absent tools defaults to []", payload: { unit: { toolName: "deploy" } } },
   { sub: E, name: "matched tool missing adapterConfig throws V8 text", payload: { unit: { toolName: "deploy" }, tools: [{ name: "deploy", enabled: true }] }, exact: true },
@@ -154,6 +162,14 @@ const receiptCases = [
     { id: "qa", toolName: "qatool" }, { ...pubU, dependsOn: ["qa"] }, { ...pubU, id: "pub2" },
     { ...verU("{$steps.pub2.workProductPath}"), id: "ver2", dependsOn: ["pub2"] }]) },
 ];
+const qaArgsPlan = (toolArgs: Record<string, unknown>, withAssets = true) => ({
+  intent: intent(),
+  tools: [{ name: "custom-qa", enabled: true, adapterConfig: { artifactContract: {
+    ...QA_CONTRACT, bundleManifest: { fileName: "b.json", ancillaryRoles: [] },
+    inputParams: { content: "payload", html: "page", manifest: "bundle", ...(withAssets ? { assetsDir: "mediaDir" } : {}) },
+  } } }],
+  selectedExecutionUnits: [{ id: "qa", toolName: "custom-qa", toolArgs }],
+});
 const reviewCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: boolean }> = [
   { sub: R, name: "empty units and no intent yields no diagnostics", payload: { intent: intent(), selectedExecutionUnits: [] } },
   { sub: R, name: "full happy path producer→qa→publish→verify", payload: happy },
@@ -190,6 +206,12 @@ const reviewCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: boo
   { sub: R, name: "object audiences length 0 uses fallback noun", payload: { intent: intent({ audienceSplit: true, audiences: { length: 0 } }), selectedExecutionUnits: [] } },
   { sub: R, name: "mixed undefined+null signal tokens both join", payload: { intent: intent({ publish: true, matchedSignals: [{ category: "publish" }, { category: "publish", token: null }] }), selectedExecutionUnits: [] } },
   { sub: R, name: "dependency cycle throws normalizer error", payload: { intent: intent(), selectedExecutionUnits: [{ id: "a", dependsOn: ["b"] }, { id: "b", dependsOn: ["a"] }] } },
+  { sub: R, name: "qa input contract custom params: both content & html", payload: qaArgsPlan({ payload: "a.json", page: "a.html" }) },
+  { sub: R, name: "qa input contract custom params: html without manifest", payload: qaArgsPlan({ page: "a.html" }) },
+  { sub: R, name: "qa input contract custom params: content without assetsDir", payload: qaArgsPlan({ payload: "a.json" }) },
+  { sub: R, name: "qa input contract absent assetsDir: both omits +", payload: qaArgsPlan({ payload: "a.json", page: "a.html" }, false) },
+  { sub: R, name: "qa input contract absent assetsDir: html without manifest omits +", payload: qaArgsPlan({ page: "a.html" }, false) },
+  { sub: R, name: "qa input contract absent assetsDir: content-only valid", payload: qaArgsPlan({ payload: "a.json" }, false) },
 ];
 
 const B = "build-clarification-request";
@@ -222,6 +244,12 @@ describe("mission-plan-qa: TS vs paperclip-mission-core", () => {
   }
   for (const c of receiptCases) {
     it(`receipt topology parity: ${c.name}`, () => parity(R, c.payload));
+  }
+  for (const c of reviewCases.slice(-6)) {
+    it(`TS reviewQaToolInputContract parity: ${c.name}`, () => {
+      const p = c.payload as { selectedExecutionUnits: Record<string, unknown>[]; tools: never };
+      expectParity(ts(() => reviewQaToolInputContract(p.selectedExecutionUnits, p.tools)), rust(R, p));
+    });
   }
   it("accepts the new diagnostic through the real Rust bridge without fallback", () => {
     const payload = receiptCases[0]!.payload;
