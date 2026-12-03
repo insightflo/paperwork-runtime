@@ -1,5 +1,7 @@
 # Automatic producer-generation rebind
 
+> Status (P0-65e Waves 5b-3/5b-4): Automatic generation-only rebind (`automatic-producer-rebind.ts`, `ProducerRebindRequired`, `withAutomaticProducerRebind`) is retired; same-run generation drift is now handled unconditionally by unified checkpoint adoption (`checkpoint-artifact-adoption.ts` / `checkpoint-adoption-authority.ts`). Explicit board rebind and mission-owner `adopt_producer_edits` remain live via `producer-rebind-issuance.ts`.
+
 Audience: runtime maintainers and operators. Purpose: explain consumption-time authority, byte seals, and rollback boundaries.
 
 The ordinary same-run work-product selector now repairs generation-only drift without a role, step type, or step ID allowlist. The system replaces the human approval for this case; it does not request or perform a workflow restart.
