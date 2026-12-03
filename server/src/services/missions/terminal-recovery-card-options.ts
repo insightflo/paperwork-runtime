@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { workflowRuns, type Db } from "@paperclipai/db";
+import type { ServerExecutableCardAction } from "./human-card-options-contract.js";
 import {
   TERMINAL_RESUME_OPTION_DESCRIPTION,
   TERMINAL_RESUME_OPTION_ID,
@@ -40,28 +41,40 @@ export type RecoveryCardStructuredOption = {
   readonly id: string;
   readonly label: string;
   readonly description?: string;
+  readonly action?: ServerExecutableCardAction;
+  readonly outcomeSummary?: string;
+  readonly recommended?: boolean;
+  readonly recommendationReason?: string;
 };
 
 export const TERMINAL_RECOVERY_ACTION_OPTIONS: readonly RecoveryCardStructuredOption[] = [
   {
     id: "retry-revised-input",
+    action: "revise_input_retry",
     label: "입력 수정 후 재시도",
     description: "실패 원인을 반영해 입력·조건을 수정한 뒤 해당 단계부터 다시 시도하도록 오너에게 지시합니다.",
+    outcomeSummary: "수정된 입력·조건을 반영해 실패 단계부터 다시 시도하도록 오너에게 지시합니다.",
   },
   {
     id: "replan-mission",
+    action: "replan_mission",
     label: "재계획",
     description: "현재 실행 경로 대신 미션 계획을 다시 수립해 우회·재구성하도록 오너에게 지시합니다.",
+    outcomeSummary: "기존 경로 대신 새 계획으로 미션을 재구성하도록 오너에게 지시합니다.",
   },
   {
     id: "reassign-owner",
+    action: "reassign_owner",
     label: "담당 재배정",
     description: "담당 에이전트나 실행 구성을 변경해 다시 진행하도록 오너에게 지시합니다.",
+    outcomeSummary: "담당 에이전트·실행 구성을 변경해 미션을 이어서 진행하도록 지시합니다.",
   },
   {
     id: "cancel-mission",
+    action: "cancel_mission",
     label: "취소",
     description: "추가 복구를 중단하고 미션 또는 해당 복구 요청을 종료하도록 오너에게 지시합니다.",
+    outcomeSummary: "추가 복구를 중단하고 미션을 종결합니다.",
   },
 ];
 
@@ -91,7 +104,7 @@ export function terminalCardStructuredOptions(
   _restartAvailable: boolean,
   resumeStartStepId?: string | null,
 ): {
-  structuredOptions: { id: string; label: string; description?: string }[];
+  structuredOptions: RecoveryCardStructuredOption[];
   recommendedOptionId: string | null;
   recommendationReason: string | null;
   prerequisiteNotice: string | null;
@@ -112,10 +125,14 @@ export function terminalCardStructuredOptions(
     structuredOptions: [
       {
         id: TERMINAL_RESUME_OPTION_ID,
+        action: "resume_run",
         label: stepId ? `이 실행 이어서 진행(재개 · ${stepId})` : TERMINAL_RESUME_OPTION_LABEL,
         description: stepId
           ? `실패한 ${stepId} 단계부터 이 실행을 이어서 실행합니다. 이미 완료된 단계와 산출물은 그대로 보존됩니다.`
           : TERMINAL_RESUME_OPTION_DESCRIPTION,
+        outcomeSummary: stepId
+          ? `완료된 단계와 산출물을 보존한 채 ${stepId} 단계부터 이 실행을 재개합니다.`
+          : "완료된 단계와 산출물을 보존한 채 실패한 단계부터 이 실행을 이어서 재개합니다.",
       },
       ...TERMINAL_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
     ],
