@@ -17,6 +17,7 @@ import {
   type Db,
 } from "@paperclipai/db";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";
+import { admittedProducer } from "./helpers/admitted-producer.js";
 import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";
 import {
   CHECKPOINT_PAUSE_METADATA_KEY,
@@ -43,6 +44,7 @@ beforeEach(() => vi.unstubAllEnvs());
 afterEach(() => vi.useRealTimers());
 
 const SELECTOR = { type: "document" as const, title: "content.json" };
+const CONTENT_SEAL = { sha256: "e5f1eb4d806641698a35efe20e098efd20d7d57a9b90ee69079d5bb650920726", byteSize: 12 } as const;
 const hour = 60 * 60 * 1000;
 
 async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
@@ -56,6 +58,7 @@ async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
   const producerStepRunId = randomUUID();
   const upstreamStepRunId = randomUUID();
   const heartbeatId = randomUUID();
+  const generationOneHeartbeatId = randomUUID();
   await db.insert(companies).values({ id: companyId, name: "P044 step4", issuePrefix: `S${companyId.slice(0, 6)}` });
   await db.insert(agents).values({ id: agentId, companyId, name: "producer", status: "active" });
   await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "canary", status: "active" });
@@ -78,17 +81,11 @@ async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
     { id: upstreamStepRunId, workflowRunId: runId, stepId: "upstream", status: "completed",
       completedAt: options.upstreamCompletedAt ?? new Date(Date.now() - 2 * hour) },
     { id: producerStepRunId, workflowRunId: runId, stepId: "produce", issueId: currentIssueId, status: "completed",
-      executionGeneration: 3, dispatchOwnerHeartbeatRunId: heartbeatId, completedAt: new Date(Date.now() - hour) },
+      executionGeneration: 1, dispatchOwnerHeartbeatRunId: heartbeatId, completedAt: new Date(Date.now() - hour) },
   ]);
-  await db.insert(heartbeatRuns).values({
-    id: heartbeatId,
-    companyId,
-    agentId,
-    issueId: currentIssueId,
-    workflowStepRunId: producerStepRunId,
-    workflowExecutionGeneration: 3,
-    status: "succeeded",
-  });
+  await admittedProducer(db, { companyId, agentId, issueId: currentIssueId, stepRunId: producerStepRunId, heartbeatId: generationOneHeartbeatId });
+  await db.update(workflowStepRuns).set({ executionGeneration: 3 }).where(eq(workflowStepRuns.id, producerStepRunId));
+  await admittedProducer(db, { companyId, agentId, issueId: currentIssueId, stepRunId: producerStepRunId, heartbeatId });
   const file = path.join(files, `${randomUUID()}-content.json`);
   await writeFile(file, "{\"ok\":true}\n");
   const select = () => selectSameRunWorkProduct(db, {
@@ -102,6 +99,7 @@ async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
     companyId?: string;
     provenance?: Record<string, unknown> | null;
     createdByRunId?: string | null;
+    sourceExecutionGeneration?: number;
     updatedAt?: Date;
   } = {}) => {
     const metadata: Record<string, unknown> = { path: file };
@@ -114,6 +112,7 @@ async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
       provider: "local_file",
       status: "active",
       createdByRunId: input.createdByRunId ?? null,
+      sourceExecutionGeneration: input.sourceExecutionGeneration ?? null,
       ...(input.updatedAt ? { updatedAt: input.updatedAt } : {}),
       metadata,
     }).returning();
@@ -130,9 +129,10 @@ async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
     retryCount: 0,
     iterationIndex: 0,
     heartbeatRunId: heartbeatId,
+    ...CONTENT_SEAL,
   });
   return { companyId, agentId, missionId, workflowId, runId, currentIssueId, oldIssueId,
-    producerStepRunId, heartbeatId, file, select, addProduct, provenance };
+    producerStepRunId, heartbeatId, generationOneHeartbeatId, file, select, addProduct, provenance };
 }
 
 describe("P0-44 step-owned adopt_artifacts", () => {
@@ -151,24 +151,31 @@ describe("P0-44 step-owned adopt_artifacts", () => {
     expect(selected.producer.stepId).toBe("produce");
     const [stored] = await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, product.id));
     expect(stored?.metadata?.checkpointArtifactAdoption).toMatchObject({
-      schemaVersion: "workflow.checkpoint-artifact-adoption.v1",
+      schemaVersion: "workflow.checkpoint-artifact-adoption.v2",
       adoptedByCheckpointModel: true,
       artifactUpdatedAt: product.updatedAt.toISOString(),
       producerStepId: "produce",
+      companyId: world.companyId, missionId: world.missionId, workflowRunId: world.runId, stepRunId: world.producerStepRunId,
+      executionGeneration: 3, retryCount: 0, iterationIndex: 0, adoptingExecutionGeneration: 3,
+      ...CONTENT_SEAL,
     });
   });
 
   it("canary tolerates generation drift and a reopened issue checkout inside the same step", async () => {
     const world = await seedWorld();
     vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", world.missionId);
-    const product = await world.addProduct({
-      issueId: world.oldIssueId,
-      createdByRunId: world.heartbeatId,
-      provenance: world.provenance(1),
-    });
+    const product = await world.addProduct({ issueId: world.oldIssueId, createdByRunId: world.generationOneHeartbeatId, sourceExecutionGeneration: 1,
+      provenance: { ...world.provenance(1), heartbeatRunId: world.generationOneHeartbeatId } });
     const selected = await world.select();
     expect(selected.product.id).toBe(product.id);
     expect(selected.producer.executionGeneration).toBe(1);
+    const [heartbeat] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, world.generationOneHeartbeatId));
+    const [step] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, world.producerStepRunId));
+    expect(heartbeat).toMatchObject({ workflowStepRunId: world.producerStepRunId, workflowExecutionGeneration: 1 });
+    expect(step?.executionGeneration).toBe(3);
+    const [stored] = await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, product.id));
+    expect(stored?.metadata?.checkpointArtifactAdoption).toMatchObject({ schemaVersion: "workflow.checkpoint-artifact-adoption.v2",
+      executionGeneration: 1, adoptingExecutionGeneration: 3 });
   });
 
   it("canary rejects when an upstream predecessor completed after artifact updatedAt", async () => {
