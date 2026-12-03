@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { execute, resetPiSkillsInjectCacheForTests } from "./execute.js";
+import { execute } from "./execute.js";
 import { resetPiModelsCacheForTests } from "./models.js";
 import { PI_PER_CALL_TIME_FUSE_ERROR_CODE } from "./turn-loop-guard.js";
 
@@ -137,12 +137,10 @@ function killIfAlive(pid: number | null): void {
 describe("pi_local per-call time fuse integration", () => {
   beforeEach(() => {
     resetPiModelsCacheForTests();
-    resetPiSkillsInjectCacheForTests();
   });
 
   afterEach(() => {
     resetPiModelsCacheForTests();
-    resetPiSkillsInjectCacheForTests();
   });
 
   it("aborts a silent hung call once and synchronously shuts down a setsid process tree in a bounded time", async () => {

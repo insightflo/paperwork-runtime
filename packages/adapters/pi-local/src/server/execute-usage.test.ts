@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { execute } from "./execute.js";
 import { resetPiModelsCacheForTests } from "./models.js";
-import { resetPiSkillsInjectCacheForTests } from "./execute.js";
 
 async function writeUsageFakePi(commandPath: string): Promise<void> {
   const script = `#!/usr/bin/env node
@@ -41,7 +40,6 @@ process.stdin.on("data", () => {
 describe("pi_local execute usage mapping", () => {
   afterEach(() => {
     resetPiModelsCacheForTests();
-    resetPiSkillsInjectCacheForTests();
   });
 
   it("forwards per-turn context tokens without changing cumulative billing usage", async () => {
