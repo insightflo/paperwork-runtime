@@ -10,11 +10,12 @@ import { missions } from "@paperclipai/db";
 import { workProductProducerMismatches } from "../services/workflow/workproduct-producer-comparison.js";
 
 it("a currently matching producer becomes stale under the prospective all-step generation bump", () => {
-  const p = { schemaVersion: "workflow.work-product-producer.v1" as const, companyId: "company", missionId: "mission",
-    workflowRunId: "run", stepRunId: "step", stepId: "producer", executionGeneration: 3, retryCount: 2, iterationIndex: 1, heartbeatRunId: "heartbeat" };
-  const scope = { companyId: "company", workflowRunId: "run", run: { missionId: "mission" },
-    step: { id: "step", stepId: "producer", executionGeneration: 3, retryCount: 2, iterationIndex: 1 },
-    product: { sourceExecutionGeneration: 3, createdByRunId: "heartbeat" } };
+  const companyId = randomUUID(), missionId = randomUUID(), workflowRunId = randomUUID(), stepRunId = randomUUID(), heartbeatRunId = randomUUID();
+  const p = { schemaVersion: "workflow.work-product-producer.v1" as const, companyId, missionId,
+    workflowRunId, stepRunId, stepId: "producer", executionGeneration: 3, retryCount: 2, iterationIndex: 1, heartbeatRunId };
+  const scope = { companyId, workflowRunId, run: { missionId },
+    step: { id: stepRunId, stepId: "producer", executionGeneration: 3, retryCount: 2, iterationIndex: 1 },
+    product: { sourceExecutionGeneration: 3, createdByRunId: heartbeatRunId } };
   expect(workProductProducerMismatches(p, scope)).toEqual([]);
   expect(workProductProducerMismatches(p, { ...scope, step: { ...scope.step, executionGeneration: 4 } }))
     .toEqual(["executionGeneration", "sourceExecutionGeneration"]);
