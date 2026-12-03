@@ -11,8 +11,9 @@ import { agents, agentWakeupRequests, companies, createDb, issues, issueWorkProd
   workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { errorHandler } from "../middleware/index.js";
 import { workflowRoutes } from "../routes/workflows.js";
-import { processQueuedWorkflowToolStepRuns, setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
+import { processQueuedWorkflowToolStepRuns, retryIssueLessToolWorkflowStep, setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import * as automatic from "../services/workflow/automatic-producer-rebind.js";
+import * as issuance from "../services/workflow/producer-rebind-issuance.js";
 import { workProductService } from "../services/work-products.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -112,7 +113,7 @@ async function fixture() {
 }
 
 it("native issue-less rerun automatically rebinds recovery-bumped producer provenance before queueing", async () => {
-  const f = await fixture(), issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind");
+  const f = await fixture(), issuer = vi.spyOn(issuance, "issueProducerRebind");
   expect((await f.rerun()).status).toBe(200);
   const after = await f.read();
   expect(after.authorities).toHaveLength(1);
@@ -139,7 +140,7 @@ it("native issue-less rerun automatically rebinds recovery-bumped producer prove
 });
 
 it("issuance failure preserves the eligible error string and records the underlying conflict", async () => {
-  const f = await fixture(), issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind");
+  const f = await fixture(), issuer = vi.spyOn(issuance, "issueProducerRebind");
   await writeFile(f.file, "changed bytes");
   expect((await f.rerun()).status).toBe(200);
   const after = await f.read();
@@ -189,13 +190,14 @@ it("repeated native reruns preserve the original marker and unique authority eve
 });
 
 it("a second typed request consumes no second issuance and fails with structured diagnostics", async () => {
-  const f = await fixture(), issue = automatic.issueAutomaticProducerRebind;
-  const issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind").mockImplementation(async (writer, required) => {
-    await issue(writer, required);
+  const f = await fixture(), issue = issuance.issueProducerRebind;
+  const issuer = vi.spyOn(issuance, "issueProducerRebind").mockImplementation(async (writer, actorScope, auto) => {
+    const res = await issue(writer, actorScope, auto);
     // Deterministic interleaving: remove only this fixture's marker before the bounded delivery retry.
     const { product } = await f.read(), metadata = { ...product.metadata };
     delete metadata.workflowProducerRebind;
     await db.update(issueWorkProducts).set({ metadata }).where(eq(issueWorkProducts.id, f.product.id));
+    return res;
   });
   expect((await f.rerun()).status).toBe(200);
   const after = await f.read();
@@ -218,7 +220,7 @@ it.each(["cancel", "new_receipt"])("%s between issuance and retry fences deliver
         .where(eq(workflowStepRuns.id, f.consumer.id));
     }
   });
-  expect((await f.rerun()).status).toBe(422);
+  expect(await retryIssueLessToolWorkflowStep(db, { companyId: f.companyId, runId: f.run.id, stepId: f.consumer.stepId })).toBeNull();
   const after = await f.read();
   expect(after.step.status).toBe("pending"); expect(after.step.lastDispatchRequestId).toBeNull();
   expect(after.authorities).toHaveLength(1); expect(after.events).toHaveLength(1);

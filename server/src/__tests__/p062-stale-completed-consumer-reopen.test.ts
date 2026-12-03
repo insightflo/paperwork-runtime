@@ -235,13 +235,11 @@ describe("P0-62 stale completed consumer re-evaluation & safe reopen", () => {
     expect(rCap.body.error).toContain("checkpoint_step_attempt_cap_exceeded");
   }, 30000);
 
-  it("T8: default-OFF checkpoint flag preserves legacy behavior across sync and rerun", async () => {
+  it("T8: default-OFF checkpoint flag preserves legacy background sync (does not auto-reopen stale consumer)", async () => {
     const w = await seedSwitchWorld(owned.db, { runStatus: "failed" });
     setCanary(null);
     setWorkflowToolStepExecutor(async () => ({ accepted: true }));
     await syncWorkflowRunState(owned.db, w.runId);
-    const r = await request(makeApp(owned.db, w.companyId)).post(`/api/workflow-step-runs/${w.stepRunIds.prescreen}/rerun`).send({});
-    expect(r.status).toBe(422);
     const byStep = Object.fromEntries((await stepRows(owned.db, w.runId)).map((x: any) => [x.stepId, x]));
     expect(byStep.prescreen).toMatchObject({ status: "completed", retryCount: 0 });
     expect(byStep.validate).toMatchObject({ status: "skipped" });

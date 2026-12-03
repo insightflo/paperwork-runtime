@@ -77,12 +77,12 @@ describe("P0-44 step 3 checkpoint continue/rerun/reconciler", () => {
     expect(eventsAfter.length).toBe(eventsBefore.length);
   }, 30000);
 
-  it("default OFF /rerun still rejects skipped steps", async () => {
+  it("universal /rerun accepts skipped steps without canary env and increments retryCount", async () => {
     const world = await seedCheckpointRun(owned.db);
-    const skippedId = world.stepRunIdsByStep.publish!;
-    const res = await request(app(owned.db, world.companyId)).post(`/api/workflow-step-runs/${skippedId}/rerun`).send({});
-    expect(res.status).toBe(422);
-    expect((await rows(owned.db, world.runId)).find((row: any) => row.stepId === "publish")).toMatchObject({ status: "skipped", retryCount: 0 });
+    const res = await request(app(owned.db, world.companyId)).post(`/api/workflow-step-runs/${world.stepRunIdsByStep.publish!}/rerun`).send({});
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, idempotent: false, status: "pending", retryCount: 1 });
+    expect((await rows(owned.db, world.runId)).find((row: any) => row.stepId === "publish")).toMatchObject({ status: "pending", retryCount: 1 });
   }, 30000);
 
   it("canary /rerun accepts skipped, increments retryCount, then returns idempotent 200 for pending", async () => {
