@@ -1,5 +1,5 @@
+import type { PiProcessTreeShutdown } from "@paperclipai/adapter-utils/process-tree-terminator";
 import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
-import type { PiProcessTreeShutdown } from "./process-tree-terminator.js";
 
 export async function awaitPiChildProcessOrFuseSettlement(input: {
   childPromise: Promise<RunProcessResult>;
