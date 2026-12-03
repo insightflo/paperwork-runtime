@@ -137,8 +137,11 @@ async function assertUpstreamFreshness(db: Db, input: { run: MissionRun; step: S
   if (!producerDefinition) throw new Error("workproduct_selector_stale_producer");
   const upstreamIds = [...new Set([
     ...(producerDefinition.dependencies ?? []),
-    ...(producerDefinition.conditionalDependencies ?? []).map((edge) => edge.stepId),
-  ])];
+    ...(producerDefinition.dependsOn ?? []),
+    ...(producerDefinition.conditionalDependencies ?? [])
+      .filter((edge) => edge.isBackEdge !== true)
+      .map((edge) => edge.stepId),
+  ].filter((id): id is string => typeof id === "string"))];
   if (upstreamIds.length === 0) return;
   const upstreamRows = await db.select().from(workflowStepRuns)
     .where(and(eq(workflowStepRuns.workflowRunId, input.run.id), inArray(workflowStepRuns.stepId, upstreamIds)));
