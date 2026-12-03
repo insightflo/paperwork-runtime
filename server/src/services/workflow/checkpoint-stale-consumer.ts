@@ -10,13 +10,21 @@ import { normalizeRecord } from "./dag-metadata-helpers.js";
 import { isDeliveryRelevantStep } from "./delivery-verification-gate.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { workflowChildStepIds } from "./workflow-step-run-maintenance.js";
+import {
+  findStaleRunnableSkippedRoots, forwardConsumerPredecessorIds, hasAnyStaleCompletedCandidate, hasAnyStaleSkippedCandidate,
+  type StaleConsumerReadinessInput, type StaleSkippedRootEntry,
+} from "./checkpoint-stale-skip.js";
+export { forwardConsumerPredecessorIds, type StaleConsumerReadinessInput, type StaleSkippedRootEntry };
 
 export type StepRun = typeof workflowStepRuns.$inferSelect;
 export type WorkflowRun = typeof workflowRuns.$inferSelect;
 export type CheckpointTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type CheckpointReopenAction = "auto_sync_stale" | "continue" | "rerun_step";
 export type StaleConsumerEntry = { row: StepRun; staleUpstreamStepIds: string[]; triggerCompletedAt: Date };
-export type StaleConsumerAnalysis = { staleConsumers: StaleConsumerEntry[]; skippedDownstream: StepRun[]; cappedStepRunIds: string[] };
+export type StaleConsumerAnalysis = {
+  staleConsumers: StaleConsumerEntry[]; staleSkippedRoots: StaleSkippedRootEntry[];
+  skippedDownstream: StepRun[]; cappedStepRunIds: string[];
+};
 export type InvalidateStaleConsumersOutcome = { stepRuns: StepRun[]; reopenedStepRunIds: string[]; clearedSkippedStepRunIds: string[]; cappedStepRunIds: string[] };
 
 export const CHECKPOINT_REOPEN_CLEAR_KEYS = [
@@ -27,33 +35,21 @@ export const CHECKPOINT_REOPEN_CLEAR_KEYS = [
   "structuralGateVerdict", "structuralGateProducerToken", "semanticQaVerdict",
 ] as const;
 
-export function forwardConsumerPredecessorIds(step: WorkflowStep): string[] {
-  return [...new Set([...(step.dependencies ?? []), ...(step.dependsOn ?? []), ...(step.conditionalDependencies ?? [])
-    .filter((e) => e.isBackEdge !== true && e.when !== "failure" && e.when !== "qa_request_changes")
-    .map((e) => e.stepId)].filter((id): id is string => typeof id === "string"))];
-}
-
 export function forwardDownstreamStepIds(
-  steps: WorkflowStep[],
-  roots: ReadonlySet<string>,
-  stopAtStepIds?: ReadonlySet<string>,
+  steps: WorkflowStep[], roots: ReadonlySet<string>, stopAtStepIds?: ReadonlySet<string>,
 ): Set<string> {
   const children = new Map<string, string[]>();
   for (const step of steps) {
-    const parents = [...new Set([
-      ...(step.dependencies ?? []), ...(step.dependsOn ?? []),
-      ...(step.conditionalDependencies ?? []).filter((edge) => edge.isBackEdge !== true).map((edge) => edge.stepId),
+    const parents = [...new Set([...(step.dependencies ?? []), ...(step.dependsOn ?? []),
+      ...(step.conditionalDependencies ?? []).filter((e) => e.isBackEdge !== true).map((e) => e.stepId),
     ].filter((id): id is string => typeof id === "string"))];
     for (const parent of parents) children.set(parent, [...children.get(parent) ?? [], step.id]);
   }
-  const seen = new Set<string>();
-  const queue = [...roots];
+  const seen = new Set<string>(), queue = [...roots];
   while (queue.length > 0) {
-    const id = queue.shift()!;
-    for (const child of children.get(id) ?? []) {
+    for (const child of children.get(queue.shift()!) ?? []) {
       if (seen.has(child) || stopAtStepIds?.has(child)) continue;
-      seen.add(child);
-      queue.push(child);
+      seen.add(child); queue.push(child);
     }
   }
   return seen;
@@ -105,9 +101,7 @@ export async function loadProtectedPublishedStepIds(tx: CheckpointTx, input: { c
 }
 
 export function findStaleCompletedConsumers(input: {
-  steps: WorkflowStep[];
-  rows: readonly StepRun[];
-  protectedStepIds: ReadonlySet<string>;
+  steps: WorkflowStep[]; rows: readonly StepRun[]; protectedStepIds: ReadonlySet<string>; readiness?: StaleConsumerReadinessInput;
 }): StaleConsumerAnalysis {
   const stepById = new Map(input.steps.map((step) => [step.id, step]));
   const rowByStepId = new Map(input.rows.map((row) => [row.stepId, row]));
@@ -159,16 +153,29 @@ export function findStaleCompletedConsumers(input: {
       staleConsumers.push(entry); reopenedIds.add(childStepId); queue.push(entry);
     }
   }
-  if (reopenedIds.size === 0) return { staleConsumers, skippedDownstream: [], cappedStepRunIds };
-  const stopAt = new Set([...input.protectedStepIds, ...workflowChildIds, ...cappedStepIds]);
-  const downstream = forwardDownstreamStepIds(input.steps, reopenedIds, stopAt);
-  const skippedDownstream = input.rows.filter((row) => {
-    if (!downstream.has(row.stepId) || row.status !== "skipped") return false;
-    if (input.protectedStepIds.has(row.stepId) || workflowChildIds.has(row.stepId)) return false;
-    const meta = normalizeRecord(row.metadata);
-    return meta.controlFlowSkipped === true || meta.failureCascadeSkipped === true;
+  const staleSkipped = findStaleRunnableSkippedRoots({
+    steps: input.steps, rows: input.rows, protectedStepIds: input.protectedStepIds, workflowChildIds,
+    excludedStepIds: new Set([...reopenedIds, ...cappedStepIds]), readiness: input.readiness,
   });
-  return { staleConsumers, skippedDownstream, cappedStepRunIds };
+  for (const id of staleSkipped.cappedStepIds) cappedStepIds.add(id);
+  cappedStepRunIds.push(...staleSkipped.cappedStepRunIds);
+  if (reopenedIds.size === 0 && staleSkipped.roots.length === 0) {
+    return { staleConsumers, staleSkippedRoots: [], skippedDownstream: [], cappedStepRunIds };
+  }
+  const skipClearRoots = new Set([...reopenedIds, ...staleSkipped.roots.map((e) => e.row.stepId)]);
+  const stopAt = new Set([...input.protectedStepIds, ...workflowChildIds, ...cappedStepIds]);
+  const downstream = forwardDownstreamStepIds(input.steps, skipClearRoots, stopAt);
+  const rootSkippedIds = new Set(staleSkipped.roots.map((e) => e.row.id));
+  const skippedDownstream = [
+    ...staleSkipped.roots.map((e) => e.row),
+    ...input.rows.filter((row) => {
+      if (rootSkippedIds.has(row.id) || !downstream.has(row.stepId) || row.status !== "skipped") return false;
+      if (input.protectedStepIds.has(row.stepId) || workflowChildIds.has(row.stepId)) return false;
+      const meta = normalizeRecord(row.metadata);
+      return meta.controlFlowSkipped === true || meta.failureCascadeSkipped === true;
+    }),
+  ];
+  return { staleConsumers, staleSkippedRoots: staleSkipped.roots, skippedDownstream, cappedStepRunIds };
 }
 
 export async function insertCheckpointTransitionEvent(
@@ -216,28 +223,11 @@ export async function reopenCheckpointRow(
   return true;
 }
 
-function hasAnyStaleCompletedCandidate(steps: WorkflowStep[], stepRuns: readonly StepRun[]): boolean {
-  const completedByStepId = new Map<string, StepRun>();
-  for (const row of stepRuns) if (row.status === "completed" && row.completedAt !== null) completedByStepId.set(row.stepId, row);
-  if (completedByStepId.size < 2) return false;
-  for (const step of steps) {
-    if (step.type === "workflow") continue;
-    const consumer = completedByStepId.get(step.id);
-    if (!consumer || consumer.completedAt === null) continue;
-    const consumerMs = consumer.completedAt.getTime();
-    if (forwardConsumerPredecessorIds(step).some((id) => {
-      const pred = completedByStepId.get(id);
-      return pred && pred.completedAt !== null && pred.completedAt.getTime() > consumerMs;
-    })) return true;
-  }
-  return false;
-}
-
 export async function invalidateStaleCheckpointConsumers(
-  db: Db, input: { run: WorkflowRun; steps: WorkflowStep[]; stepRuns: StepRun[]; now?: Date },
+  db: Db, input: { run: WorkflowRun; steps: WorkflowStep[]; stepRuns: StepRun[]; readiness?: StaleConsumerReadinessInput; now?: Date },
 ): Promise<InvalidateStaleConsumersOutcome> {
   const empty = (): InvalidateStaleConsumersOutcome => ({ stepRuns: input.stepRuns, reopenedStepRunIds: [], clearedSkippedStepRunIds: [], cappedStepRunIds: [] });
-  if (!hasAnyStaleCompletedCandidate(input.steps, input.stepRuns)) return empty();
+  if (!hasAnyStaleCompletedCandidate(input.steps, input.stepRuns) && !hasAnyStaleSkippedCandidate(input.steps, input.stepRuns)) return empty();
   const now = input.now ?? new Date(), stepById = new Map(input.steps.map((step) => [step.id, step]));
   return db.transaction(async (tx) => {
     let locked: WorkflowRun | null;
@@ -251,7 +241,7 @@ export async function invalidateStaleCheckpointConsumers(
     }
     const rows = await tx.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, locked.id)).orderBy(workflowStepRuns.id).for("update");
     const protectedStepIds = await loadProtectedPublishedStepIds(tx, { companyId: locked.companyId, steps: input.steps, rows });
-    const analysis = findStaleCompletedConsumers({ steps: input.steps, rows, protectedStepIds });
+    const analysis = findStaleCompletedConsumers({ steps: input.steps, rows, protectedStepIds, readiness: input.readiness });
     if (analysis.staleConsumers.length === 0 && analysis.skippedDownstream.length === 0) {
       if (analysis.cappedStepRunIds.length > 0) {
         const capId = analysis.cappedStepRunIds[0]!, capRow = rows.find((r) => r.id === capId);
@@ -280,6 +270,17 @@ export async function invalidateStaleCheckpointConsumers(
         payload: { schemaVersion: 1, stepId: entry.row.stepId, staleUpstreamStepIds: entry.staleUpstreamStepIds,
           triggerCompletedAt: entry.triggerCompletedAt.toISOString(), clearedSkippedStepRunIds, cappedStepRunIds,
           retryCount: (entry.row.retryCount ?? 0) + 1, executionGeneration: entry.row.executionGeneration + 1 },
+      });
+    }
+    const firstRoot = analysis.staleSkippedRoots[0];
+    if (clearedSkippedStepRunIds.length > 0 && reopenedStepRunIds.length === 0 && firstRoot) {
+      await insertCheckpointTransitionEvent(tx, {
+        run: locked, stepRunId: firstRoot.row.id, eventType: "workflow_checkpoint_stale_skip_cleared",
+        idempotencyKey: `checkpoint-stale-skip-clear:${locked.id}:${firstRoot.row.id}:${firstRoot.row.executionGeneration + 1}:${firstRoot.triggerCompletedAt.toISOString()}`,
+        payload: {
+          schemaVersion: 1, staleSkippedStepIds: analysis.staleSkippedRoots.map((e) => e.row.stepId),
+          clearedSkippedStepRunIds, cappedStepRunIds, triggerCompletedAt: firstRoot.triggerCompletedAt.toISOString(),
+        },
       });
     }
     const reloaded = await tx.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, locked.id)).orderBy(workflowStepRuns.id);
