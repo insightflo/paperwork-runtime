@@ -7,8 +7,14 @@ import { heartbeatRunEvents } from "@paperclipai/db";
 import type { DeploymentMode, LiveEvent } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
-import { subscribeCompanyLiveEvents } from "../services/live-events.js";
+import { subscribeCompanyLiveEvents, subscribeGlobalLiveEvents } from "../services/live-events.js";
 import { sendLiveEventToSocket } from "./live-events-broadcast.js";
+import {
+  extractRevocationTargetFromLiveEvent,
+  globalLiveSocketRevocationRegistry,
+  revokeCompanyUserSockets,
+  WS_CLOSE_MEMBERSHIP_REVOKED,
+} from "./live-events-revocation.js";
 import {
   authorizeUpgrade,
   parseHeartbeatReplayCursors,
@@ -18,6 +24,7 @@ import {
 
 export { authorizeUpgrade, parseHeartbeatReplayCursors } from "./live-events-auth.js";
 export type { HeartbeatReplayCursor, UpgradeContext } from "./live-events-auth.js";
+export { revokeCompanyUserSockets, WS_CLOSE_MEMBERSHIP_REVOKED } from "./live-events-revocation.js";
 
 interface WsSocket {
   readyState: number;
@@ -158,6 +165,10 @@ export function setupLiveEventsWebSocketServer(
   const wss = new WebSocketServer({ noServer: true });
   const cleanupByClient = new Map<WsSocket, () => void>();
   const aliveByClient = new Map<WsSocket, boolean>();
+  const unsubscribeRevocation = subscribeGlobalLiveEvents((event) => {
+    const target = extractRevocationTargetFromLiveEvent(event);
+    if (target) globalLiveSocketRevocationRegistry.revokeCompanyUserSockets(target.companyId, target.userId, target.reason);
+  });
 
   const pingInterval = setInterval(() => {
     for (const socket of wss.clients) {
@@ -195,7 +206,13 @@ export function setupLiveEventsWebSocketServer(
       });
     }
 
-    cleanupByClient.set(socket, unsubscribe);
+    const unregisterRevocation = globalLiveSocketRevocationRegistry.register(
+      context.companyId, context.actorType, context.actorId, socket,
+    );
+    cleanupByClient.set(socket, () => {
+      unsubscribe();
+      unregisterRevocation();
+    });
     aliveByClient.set(socket, true);
 
     socket.on("pong", () => {
@@ -216,6 +233,7 @@ export function setupLiveEventsWebSocketServer(
 
   wss.on("close", () => {
     clearInterval(pingInterval);
+    unsubscribeRevocation();
   });
 
   server.on("upgrade", (req, socket, head) => {

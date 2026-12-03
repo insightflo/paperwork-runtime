@@ -1,6 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { unprocessable } from "../errors.js";
+import { conflict, unprocessable } from "../errors.js";
 import { resolvePaperclipInstanceRoot } from "../home-paths.js";
 
 const IGNORED_FILE_NAMES = new Set([".DS_Store", "Thumbs.db", "Desktop.ini"]);
@@ -20,11 +21,49 @@ function isMarkdown(relativePath: string) {
 }
 
 function normalizeRelativeFilePath(candidatePath: string): string {
+  if (candidatePath.includes("\0")) {
+    throw unprocessable("Company instruction file path must stay within the company instructions root");
+  }
   const normalized = path.posix.normalize(candidatePath.replaceAll("\\", "/")).replace(/^\/+/, "");
   if (!normalized || normalized === "." || normalized === ".." || normalized.startsWith("../")) {
     throw unprocessable("Company instruction file path must stay within the company instructions root");
   }
   return normalized;
+}
+
+export function normalizeCompanyInstructionPath(candidatePath: string): string {
+  return normalizeRelativeFilePath(candidatePath);
+}
+
+export function computeInstructionSha256(content: string | null | undefined): string {
+  return createHash("sha256").update(content ?? "", "utf8").digest("hex");
+}
+
+const instructionFileLocks = new Map<string, Promise<void>>();
+
+export async function withInstructionFileLock<T>(
+  companyId: string,
+  relativePath: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const normalizedPath = normalizeCompanyInstructionPath(relativePath);
+  const key = `${companyId}\0${normalizedPath}`;
+  const prev = instructionFileLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  instructionFileLocks.set(key, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (instructionFileLocks.get(key) === chained) {
+      instructionFileLocks.delete(key);
+    }
+  }
 }
 
 function resolvePathWithinRoot(rootPath: string, relativePath: string): string {
@@ -108,18 +147,45 @@ export function companyInstructionsService() {
       markdown: isMarkdown(normalizedPath),
       editable: true,
       content,
+      sha256: computeInstructionSha256(content),
     };
   }
 
-  async function writeFile(companyId: string, relativePath: string, content: string) {
-    const rootPath = resolveCompanyInstructionsRoot(companyId);
-    const normalizedPath = normalizeRelativeFilePath(relativePath);
-    const absolutePath = resolvePathWithinRoot(rootPath, normalizedPath);
-    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
-    await fs.writeFile(absolutePath, content, "utf8");
-    const file = await readFile(companyId, normalizedPath);
-    if (!file) throw unprocessable("Company instruction file could not be written");
-    return file;
+  async function writeFile(
+    companyId: string,
+    relativePath: string,
+    content: string,
+    opts?: { expectedSha256?: string | null; skipLock?: boolean },
+  ) {
+    const run = async () => {
+      const rootPath = resolveCompanyInstructionsRoot(companyId);
+      const normalizedPath = normalizeCompanyInstructionPath(relativePath);
+      const absolutePath = resolvePathWithinRoot(rootPath, normalizedPath);
+      if (opts?.expectedSha256 !== undefined && opts.expectedSha256 !== null) {
+        const currentContent = await fs.readFile(absolutePath, "utf8").catch(() => null);
+        const currentSha256 = computeInstructionSha256(currentContent);
+        if (currentSha256 !== opts.expectedSha256.toLowerCase()) {
+          throw conflict("org_memory_base_conflict", {
+            path: normalizedPath,
+            expectedSha256: opts.expectedSha256,
+            currentSha256,
+          });
+        }
+      }
+      await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+      const tmpPath = `${absolutePath}.tmp-${randomUUID()}`;
+      try {
+        await fs.writeFile(tmpPath, content, "utf8");
+        await fs.rename(tmpPath, absolutePath);
+      } catch (err) {
+        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+        throw err;
+      }
+      const file = await readFile(companyId, normalizedPath);
+      if (!file) throw unprocessable("Company instruction file could not be written");
+      return file;
+    };
+    return opts?.skipLock ? run() : withInstructionFileLock(companyId, relativePath, run);
   }
 
   async function deleteFile(companyId: string, relativePath: string) {
