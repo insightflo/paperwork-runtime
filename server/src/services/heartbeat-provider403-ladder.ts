@@ -24,8 +24,8 @@ import { and, desc, eq, gt, gte, like } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues, missions } from "@paperclipai/db";
 import { assertExecutableWakeMissionAdmission } from "./heartbeat-workflow-wake.js";
-import { classifyHeartbeatRunFailure } from "./heartbeat.js";
-import { DEFERRED_WAKE_CONTEXT_KEY } from "./heartbeat.js";
+import { classifyHeartbeatRunFailure, DEFERRED_WAKE_CONTEXT_KEY } from "./heartbeat.js";
+import { stripTurnBudgetContinuationContext } from "./heartbeat-retry-context.js";
 import { logActivity } from "./activity-log.js";
 import {
   resolveProvider403LadderReasonCodes,
@@ -259,7 +259,7 @@ export async function reconcileProvider403LadderWakeups(
             ...ladderPayload,
             // 표준 promotion이 이슈/미션 맥락을 보존하도록 deferred context 로 실은다.
             [DEFERRED_WAKE_CONTEXT_KEY]: {
-              ...anchorCtx,
+              ...stripTurnBudgetContinuationContext(anchorCtx, { preserveCount: true }),
               issueId: group.issueId,
               ...(missionId ? { missionId } : {}),
               ...(group.workflowRunId ? { workflowRunId: group.workflowRunId } : {}),

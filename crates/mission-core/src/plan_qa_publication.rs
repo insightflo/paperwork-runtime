@@ -139,25 +139,32 @@ pub(super) fn review_qa_tool_input_contract(
             let html_key = names.get("html").and_then(Value::as_str);
             let manifest_key = names.get("manifest").and_then(Value::as_str);
             let assets_dir_key = names.get("assetsDir").and_then(Value::as_str);
+            let content_name = content_key.unwrap_or("content");
+            let html_name = html_key.unwrap_or("html");
+            let manifest_name = manifest_key.unwrap_or("manifest");
+            let assets_name = assets_dir_key.filter(|k| !k.is_empty());
+            let content_spec = match assets_name {
+                Some(a) => format!("{content_name} + {a}"),
+                None => content_name.to_string(),
+            };
             let has_content = non_empty_string_arg(args, content_key);
             let has_html = non_empty_string_arg(args, html_key);
             if has_content && has_html {
                 return Ok(vec![diag("invalid_qa_tool_input_contract", "invalid",
-                    "QA tool unit cannot pass both html and content inputs; pass content (content.json) + assetsDir (preferred) or html + declared bundleManifest.".into())]);
+                    format!("QA tool unit cannot pass both {html_name} and {content_name} inputs; pass {content_spec} (preferred) or {html_name} + declared {manifest_name}."))]);
             }
             if has_html {
                 let has_manifest = c.get("bundleManifest").is_some_and(js_truthy)
                     && non_empty_string_arg(args, manifest_key);
                 if !has_manifest {
                     return Ok(vec![diag("invalid_qa_tool_input_contract", "invalid",
-                        "QA tool unit passed html input without its declared bundleManifest argument; pass content (content.json) + assetsDir (preferred) or bind both html and the declared manifest argument.".into())]);
+                        format!("QA tool unit passed {html_name} input without its declared {manifest_name} argument; pass {content_spec} (preferred) or bind both {html_name} and {manifest_name}."))]);
                 }
-            } else if has_content
-                && assets_dir_key.is_some_and(|k| !k.is_empty())
-                && !non_empty_string_arg(args, assets_dir_key)
-            {
-                return Ok(vec![diag("invalid_qa_tool_input_contract", "invalid",
-                    "QA tool unit passed content input without its required assetsDir argument.".into())]);
+            } else if has_content {
+                if let Some(assets_name) = assets_name.filter(|a| !non_empty_string_arg(args, Some(a))) {
+                    return Ok(vec![diag("invalid_qa_tool_input_contract", "invalid",
+                        format!("QA tool unit passed {content_name} input without its required {assets_name} argument."))]);
+                }
             }
         }
     }
