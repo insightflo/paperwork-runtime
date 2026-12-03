@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "@paperclipai/db";
 import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
+import { ownerHumanStructuredOptionsSchema } from "@paperclipai/shared/validators/owner-human-request";
 import { z } from "zod";
 export { MISSION_OWNER_RECOVERY_LAYER as OWNER_HUMAN_LAYER } from "./mission-owner-decision-contract.js";
 
@@ -23,6 +24,7 @@ export const ownerHumanSubmissionSchema = z.object({
   evidence: z.string().max(4000).optional(),
   recommendedOptionId: z.string().min(1).max(80).optional(),
   recommendationReason: z.string().min(1).max(2000).optional(),
+  structuredOptions: ownerHumanStructuredOptionsSchema.optional(),
 }).strict();
 export type OwnerHumanSubmission = z.infer<typeof ownerHumanSubmissionSchema>;
 
@@ -44,6 +46,7 @@ const cardInputSchema = z.object({
   ownerActionIssueId: uuid, ownerActionIssueStatus: z.string().min(1), requestedByAgentId: uuid,
   reason: z.string().optional(), nextAction: z.string().optional(), evidence: z.string().optional(),
   recommendedOptionId: z.string().optional(), recommendationReason: z.string().optional(),
+  structuredOptions: ownerHumanStructuredOptionsSchema.optional(),
   issueTitle: z.string().nullable(), issueIdentifier: z.string().nullable(),
   sourceIssueId: uuid.nullable(), workflowRunId: uuid.nullable(),
 }).strict();

@@ -13,10 +13,7 @@
 // interpretation 필드만 바꾸는 후처리이며, 대조 후보에는 원인 적용본과 바이트-동일 원본을 함께
 // 둔다 — 패턴에 맞는 사유를 가진 구형 pending 카드가 해시 불일치로 409 되지 않게 한다.
 // 입력 스펙에 이후 추가되는 필드(예: prerequisiteNotice)는 당시 없던 값이므로 본체는 읽지 않는다.
-import type {
-  CreateOperatorDecisionInput,
-  OperatorDecisionDefinition,
-} from "@paperclipai/shared/types/operator-decision";
+import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
 import { z } from "zod";
 import { unprocessable } from "../../errors.js";
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";
@@ -410,13 +407,14 @@ function buildStage1CompactCardBody(input: MissionOwnerHumanInputCardSpec): Crea
   };
 }
 
-/** C08 대조 후보 재구성 — 최신순(원인 해석 도입 직전 현행 형식 → Stage-1 축소 → pre-#703 구조화).
- *  저장된 cardInput 으로 발행 당시 형식을 그대로 되살려 반환하며, 변조된 카드는 어떤 후보와도
- *  일치하지 않는다. 원인 해석 적용본은 나란한 후보일 뿐이고, 바이트-동일 원본 본체 출력이
- *  실제 저장 형식을 커버한다. 각 형식의 기본 정의(재시작 추천) 변형도 시대별로 후보에 둔다. */
+/** C08 대조 후보 재구성 — 저장된 cardInput 으로 구형(현행 직전 → Stage-1 → pre-#703) 형식을 되살린다. */
 export function buildLegacyMissionOwnerHumanInputDecisionCardVariants(
   input: MissionOwnerHumanInputCardSpec,
 ): CreateOperatorDecisionInput[] {
+  if (input.structuredOptions !== undefined
+    && !z.array(structuredOptionSchema).min(1).max(50).safeParse(input.structuredOptions).success) {
+    return [];
+  }
   const variants = [
     buildPreFailureCauseMissionOwnerHumanInputDecisionCard(input),
     buildStage1CompactMissionOwnerHumanInputDecisionCard(input),
