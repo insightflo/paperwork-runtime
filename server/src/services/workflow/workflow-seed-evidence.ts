@@ -7,7 +7,7 @@ import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { captureArtifactRoot, readArtifactBytes, digest } from "./artifact-files.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
-import { selectSameRunWorkProduct } from "./workproduct-same-run.js";
+import { readWorkProductSelectorDiagnostic, selectSameRunWorkProduct } from "./workproduct-same-run.js";
 import { revisionStepHash } from "./revision-step-config.js";
 import { parseToolSeedEvidence, verifyToolSeedEvidence } from "./workflow-seed-tool-output.js";
 import { verifySeedInterpretedInputs } from "./seed-interpreted-inputs.js";
@@ -15,6 +15,22 @@ import { verifySeedInterpretedInputs } from "./seed-interpreted-inputs.js";
 export const seedError = (reason: string, details: Record<string, unknown> = {}) =>
   unprocessable(`workflow_seed_${reason}`, { code: `workflow_seed_${reason}`, ...details });
 export const seedStepHash = revisionStepHash;
+
+export function classifySeedSelectionError(
+  error: unknown,
+  fallback: "source_provenance_invalid" | "source_attempt_changed",
+  details: Record<string, unknown> = {},
+) {
+  if (readWorkProductSelectorDiagnostic(error)?.kind === "bytes_mismatch"
+    || (error instanceof Error && error.message.endsWith("_bytes_mismatch"))) {
+    return seedError("sha_mismatch", details);
+  }
+  const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+  if (typeof code === "string" && ["ENOENT", "EACCES", "EPERM", "EISDIR", "ENOTDIR"].includes(code)) {
+    return seedError("artifact_unreadable", details);
+  }
+  return seedError(fallback, details);
+}
 
 export async function requireSeedSource(db: Db, companyId: string, targetMissionId: string | null | undefined, sourceRunId: string) {
   if (!targetMissionId) throw seedError("linked_mission_required");
@@ -89,7 +105,7 @@ export async function verifySeedEvidence(db: Db, seed: typeof workflowRunSeeds.$
       try {
         selected = await selectSameRunWorkProduct(db, { companyId: seed.companyId, workflowRunId: seed.sourceRunId,
           stepId: seed.sourceStepId, selector: { type: saved.type, title: saved.title }, pinnedId: saved.id });
-      } catch { throw seedError("source_attempt_changed"); }
+      } catch (error) { throw classifySeedSelectionError(error, "source_attempt_changed"); }
       if (selected.product.status === "archived" || selected.producer.stepRunId !== seed.sourceStepRunId
         || hashStructuredValue(selected.producer) !== hashStructuredValue(saved.producer) || selected.file !== saved.path) throw seedError("provenance_changed");
       const verified = await verifySeedProductBytes(db, selected);

@@ -8,7 +8,7 @@ import { createWorkflowRun } from "./workflow-store.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";
 import { selectSameRunWorkProduct } from "./workproduct-same-run.js";
-import { readSeededStepProducts, requireSeedSource, seedError, seedStepHash, verifySeedProductBytes } from "./workflow-seed-evidence.js";
+import { classifySeedSelectionError, readSeededStepProducts, requireSeedSource, seedError, seedStepHash, verifySeedProductBytes } from "./workflow-seed-evidence.js";
 import { bindSeedInterpretedInputs, hasSeedInterpretedInputTokens } from "./seed-interpreted-inputs.js";
 import { isNativeToolStep, readToolStepSeedArtifact } from "./workflow-seed-tool-output.js";
 import type { TriggerActor } from "./replacement-admission.js";
@@ -92,7 +92,7 @@ export async function createSeededWorkflowRun(db: Db, input: CreateWorkflowRunIn
           try {
             selected = await selectSameRunWorkProduct(t, { companyId: input.companyId, workflowRunId: source.id, stepId: sourceId,
               selector: { type: product.type as "document", title: product.title }, pinnedId: product.id });
-          } catch { throw seedError("source_provenance_invalid", { stepId: id }); }
+          } catch (error) { throw classifySeedSelectionError(error, "source_provenance_invalid", { stepId: id }); }
           const { sha256 } = await verifySeedProductBytes(t, selected);
           products.push({ id: product.id, type: product.type, title: product.title, sha256, path: selected.file, producer: selected.producer });
         }
