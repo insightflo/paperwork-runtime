@@ -15,17 +15,7 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { withTxTimeout } from "@paperclipai/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperclipai/db";
-import {
-  TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
-  type TurnBudgetContinuationCheckpoint,
-} from "@paperclipai/adapter-utils";
-import {
-  TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
-  TURN_BUDGET_CONTINUATION_COUNT_KEY,
-  TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
-  retryContext,
-  turnBudgetContinuationCount,
-} from "./heartbeat-retry-context.js";
+import { retryContext, stripTurnBudgetContinuationContext } from "./heartbeat-retry-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { parseObject } from "../adapters/utils.js";
@@ -68,12 +58,8 @@ export async function enqueueAdapterFallbackRun(
     await retryContext(deps.db, run.companyId, issueId, contextSnapshot);
 
   const fallbackAttempt = resolveAdapterFallbackAttempt(contextSnapshot) + 1;
-  const inheritedContextSnapshot = { ...contextSnapshot };
+  const inheritedContextSnapshot = stripTurnBudgetContinuationContext(contextSnapshot);
   delete inheritedContextSnapshot[EXECUTION_TARGET_CONTEXT_KEY];
-  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY];
-  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY];
-  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_COUNT_KEY];
-  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_ADMISSION_KEY];
   const fallbackContextSnapshot = {
     ...inheritedContextSnapshot,
     ...(issueId ? { issueId } : {}),

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { agents, heartbeatRuns, issues, workflowStepRuns, type Db } from "@paperclipai/db";
-import { countSessionFileMessages, hasSessionCompactionThresholds } from "@paperclipai/adapter-utils";
+import { countSessionFileMessages, hasSessionCompactionThresholds, TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperclipai/adapter-utils";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
 import { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";
@@ -60,6 +60,18 @@ export function turnBudgetContinuationCount(context: Record<string, unknown> | n
 
 export function isTurnBudgetContinuationContext(context: Record<string, unknown> | null | undefined): boolean {
   return readNonEmptyString(context?.[TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY]) !== null;
+}
+
+export function stripTurnBudgetContinuationContext(
+  context: Record<string, unknown>,
+  opts?: { readonly preserveCount?: boolean },
+): Record<string, unknown> {
+  const copy = { ...context };
+  delete copy[TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY];
+  delete copy[TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY];
+  delete copy[TURN_BUDGET_CONTINUATION_ADMISSION_KEY];
+  if (!opts?.preserveCount) delete copy[TURN_BUDGET_CONTINUATION_COUNT_KEY];
+  return copy;
 }
 
 export function evaluateHeartbeatFailureAutoRetryPolicy(input: {
