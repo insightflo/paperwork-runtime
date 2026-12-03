@@ -9,7 +9,12 @@ import {
   type AdapterExecutionContext,
 } from "@paperclipai/adapter-utils";
 import { createManagedProviderDriver } from "@paperclipai/adapter-utils/server-utils";
-import { execute as executeCommandCode } from "../../../packages/adapters/commandcode-local/src/server/execute.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
+import {
+  execute as executeCommandCode,
+  sessionCodec as commandcodeSessionCodec,
+  testEnvironment as testCommandCodeEnvironment,
+} from "../../../packages/adapters/commandcode-local/src/server/index.js";
 
 const BOOTSTRAP = "BOOTSTRAP_ONCE_MARKER_0123456789ABCDEF";
 const BOOTSTRAP_SECTION_BYTES = Buffer.byteLength(`${BOOTSTRAP}\n\n`, "utf8");
@@ -181,30 +186,34 @@ console.log(${JSON.stringify(resultFrame)});
 `, "utf8");
     await fs.chmod(commandPath, 0o755);
     const prompts: string[] = [];
-    const base: Omit<AdapterExecutionContext, "runtime"> = {
-      runId: "prompt-dedup-run",
-      agent: { id: "agent-1", companyId: "company-1", name: "Command Code", adapterType: "commandcode_local", adapterConfig: {} },
-      config: {
-        command: commandPath,
-        cwd: workspace,
-        promptTemplate: "do the heartbeat work",
-        bootstrapPromptTemplate: BOOTSTRAP,
-      },
-      context: {},
-      onLog: async () => {},
-      onMeta: async (meta) => {
-        if (meta.prompt) prompts.push(meta.prompt);
-      },
-    };
 
     try {
-      const result = await executeCommandCode({
-        ...base,
+      const result = await executeHeartbeatAdapter({
+        adapter: {
+          type: "commandcode_local",
+          execute: executeCommandCode,
+          testEnvironment: testCommandCodeEnvironment,
+          sessionCodec: commandcodeSessionCodec,
+        },
+        adapterType: "commandcode_local",
+        runId: "prompt-dedup-run",
+        agent: { id: "agent-1", companyId: "company-1", name: "Command Code", adapterType: "commandcode_local", adapterConfig: {} },
         runtime: {
           sessionId: "sess-old",
           sessionParams: { sessionId: "sess-old", cwd: workspace },
           sessionDisplayId: "sess-old",
           taskKey: null,
+        },
+        config: {
+          command: commandPath,
+          cwd: workspace,
+          promptTemplate: "do the heartbeat work",
+          bootstrapPromptTemplate: BOOTSTRAP,
+        },
+        context: {},
+        onLog: async () => {},
+        onMeta: async (meta) => {
+          if (meta.prompt) prompts.push(meta.prompt);
         },
       });
 

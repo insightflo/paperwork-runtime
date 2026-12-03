@@ -34,7 +34,7 @@ export type MissionLatestCompletedRunProof = {
 };
 
 type MissionRunProofRow = {
-  id: string;
+  id: string; parentRunId: string | null;
   status: string;
   createdAt: Date | null;
   startedAt: Date | null;
@@ -84,11 +84,11 @@ export async function loadMissionLatestCompletedRunProof(
   missionId: string,
 ): Promise<MissionLatestCompletedRunProof | null> {
   const runs = await db.select({
-    id: workflowRuns.id, status: workflowRuns.status, createdAt: workflowRuns.createdAt,
+    id: workflowRuns.id, parentRunId: workflowRuns.parentRunId, status: workflowRuns.status, createdAt: workflowRuns.createdAt,
     startedAt: workflowRuns.startedAt, completedAt: workflowRuns.completedAt,
   }).from(workflowRuns).where(and(eq(workflowRuns.companyId, companyId), eq(workflowRuns.missionId, missionId)));
   if (runs.length === 0 || runs.some((run) => !RUN_TERMINAL.has(normalizeStatus(run.status)))) return null;
-  const latest = latestRunByMissionOrder(runs);
+  const latest = latestRunByMissionOrder(runs.filter((run) => !run.parentRunId));
   if (!latest || !RUN_SUCCESS.has(normalizeStatus(latest.status)) || !latest.completedAt) return null;
   const steps = await db.select({ status: workflowStepRuns.status }).from(workflowStepRuns)
     .where(eq(workflowStepRuns.workflowRunId, latest.id));

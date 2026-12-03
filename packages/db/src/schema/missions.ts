@@ -6,6 +6,7 @@ import {
   index,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { companies } from "./companies.js";
 import { agents } from "./agents.js";
 import { goals } from "./goals.js";
@@ -29,6 +30,7 @@ export const missions = pgTable(
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
     sourceMissionId: uuid("source_mission_id").references((): AnyPgColumn => missions.id, { onDelete: "set null" }),
     sourceWorkflowRunId: uuid("source_workflow_run_id").references((): AnyPgColumn => workflowRuns.id, { onDelete: "set null" }),
+    createdByUserId: text("created_by_user_id"),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -40,5 +42,8 @@ export const missions = pgTable(
     statusIdx: index("idx_missions_status").on(table.status),
     goalIdIdx: index("idx_missions_goal_id").on(table.goalId),
     projectIdIdx: index("idx_missions_project_id").on(table.projectId),
+    companyCreatedByUserIdIdx: index("idx_missions_company_created_by_user_id")
+      .on(table.companyId, table.createdByUserId)
+      .where(sql`${table.createdByUserId} IS NOT NULL`),
   }),
 );

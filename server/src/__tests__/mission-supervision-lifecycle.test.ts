@@ -81,13 +81,13 @@ describe("existing supervision owns canonical mission lifecycle", () => {
     } finally { release(); await pending; spy.mockRestore(); }
   });
 
-  it.each(["completed", "cancelled"])("direct supervision settles %s before creating any oversight/plan and is idempotent", async (status) => {
-    const f = await seedSupervisionLifecycle(testDb.db, "active", status);
+  it("direct supervision settles completed before creating any oversight/plan and is idempotent", async () => {
+    const f = await seedSupervisionLifecycle(testDb.db, "active", "completed");
     const first = await service().runMainExecutorSupervision({ missionId: f.missionId, applySafeActions: true });
-    expect((await f.stored()).status).toBe(status);
+    expect((await f.stored()).status).toBe("completed");
     expect(await f.work()).toEqual([]);
     expect(first.oversightIssueId).toBeNull();
-    expect(first.appliedActions).toEqual([{ type: "mission_settled_from_workflow_runs", missionId: f.missionId, resultStatus: status }]);
+    expect(first.appliedActions).toEqual([{ type: "mission_settled_from_workflow_runs", missionId: f.missionId, resultStatus: "completed" }]);
     const before = await f.stored();
     await testDb.db.$client.unsafe("truncate terminal_test_writes");
     await service().runMainExecutorSupervision({ missionId: f.missionId, applySafeActions: true });
@@ -96,12 +96,17 @@ describe("existing supervision owns canonical mission lifecycle", () => {
     expect(await testDb.db.$client.unsafe("select * from terminal_test_writes")).toEqual([]);
   });
 
-  it("sweep selects all-cancelled native runs without any other supervision trigger", async () => {
-    const f = await seedSupervisionLifecycle(testDb.db, "active", "cancelled");
-    const result = await sweep(f.companyId);
-    expect(result.missionIds).toContain(f.missionId);
-    expect((await f.stored()).status).toBe("cancelled");
-    expect(await f.work()).toEqual([]);
+  it("P0-42: cancelled native workflow runs are selected by sweep without auto-cancelling active mission", async () => {
+    const direct = await seedSupervisionLifecycle(testDb.db, "active", "cancelled");
+    const directResult = await service().runMainExecutorSupervision({ missionId: direct.missionId, applySafeActions: true });
+    expect((await direct.stored()).status).toBe("active");
+    expect(directResult.appliedActions.some(action => action.type === "mission_settled_from_workflow_runs")).toBe(false);
+
+    const swept = await seedSupervisionLifecycle(testDb.db, "active", "cancelled");
+    const result = await sweep(swept.companyId);
+    expect(result.missionIds).toContain(swept.missionId);
+    expect((await swept.stored()).status).toBe("active");
+    expect(result.missions[0]?.appliedActions ?? []).toEqual([]);
   });
 
   it("sweep reaches legacy-only no-work cancellation without promoting plugin completion authority", async () => {

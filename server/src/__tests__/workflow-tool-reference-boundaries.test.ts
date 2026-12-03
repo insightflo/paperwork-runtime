@@ -96,6 +96,7 @@ describeDb("workflow tool reference write/runtime boundaries", () => {
   ] as const)("returns HTTP 422 on %s for %s (%s) without writing steps", async (method, reference, reason) => {
     const steps = await world();
     const definition = await createWorkflowDefinition(db, { companyId, name: "radar", steps });
+    const initial = await db.select({ id: workflowDefinitions.id, steps: workflowDefinitions.stepsJson }).from(workflowDefinitions);
     const badSteps = steps.map(s => s.id === "publish" ? { ...s, toolArgs: {
       files: [`{$steps.${reference}.workProductPath}`],
     } } : s);
@@ -107,7 +108,7 @@ describeDb("workflow tool reference write/runtime boundaries", () => {
       { stepId: "publish", referencedStepId: reference, reason },
     ] });
     const stored = await db.select({ id: workflowDefinitions.id, steps: workflowDefinitions.stepsJson }).from(workflowDefinitions);
-    expect(stored).toEqual([{ id: definition.id, steps }]);
+    expect(stored).toEqual(initial);
   });
 
   it("accepts POST and PATCH with forward branch references and no extra dependsOn", async () => {
@@ -122,6 +123,7 @@ describeDb("workflow tool reference write/runtime boundaries", () => {
   it("protects direct store create/update as well as normalized HTTP writes", async () => {
     const steps = await world();
     const definition = await createWorkflowDefinition(db, { companyId, name: "radar", steps });
+    const [{ stepsJson: initialSteps }] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, definition.id));
     const invalid = [{ id: "bad", name: "Bad", agentId, dependencies: [], toolArgs: { file: "{$steps.bad.workProductPath}" } }];
     for (const save of [() => createWorkflowDefinition(db, { companyId, name: "bad", steps: invalid }),
       () => updateWorkflowDefinition(db, definition.id, { steps: invalid })]) {
@@ -132,7 +134,7 @@ describeDb("workflow tool reference write/runtime boundaries", () => {
     await expect(findOrCreateImmutableQualityWorkflowDefinition(db, { companyId, missionId: randomUUID(), steps: invalid }))
       .rejects.toMatchObject({ status: 422 });
     const [stored] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, definition.id));
-    expect(stored!.stepsJson).toEqual(steps);
+    expect(stored!.stepsJson).toEqual(initialSteps);
     expect(await db.select({ id: workflowDefinitions.id }).from(workflowDefinitions)).toEqual([{ id: definition.id }]);
   });
 

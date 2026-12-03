@@ -127,7 +127,9 @@ export async function supersedeStaleQaArtifactInputsAfterRegistration(db: Db, pr
   const [observedRun] = await db.select().from(workflowRuns).where(and(
     eq(workflowRuns.id, producer.workflowRunId), eq(workflowRuns.companyId, product.companyId)));
   if (!observedRun) return { supersededCount: 0 };
-  const execution = await loadExecutionDefinition(db, producer.workflowRunId, { requireHistorical: false });
+  let execution: Awaited<ReturnType<typeof loadExecutionDefinition>>;
+  try { execution = await loadExecutionDefinition(db, producer.workflowRunId, { requireHistorical: false }); }
+  catch { return { supersededCount: 0 }; }
   const fallback: Record<string, string> = { document: "artifact", artifact: "document" };
   const qaDefinitions = execution.steps.filter(step => {
     const persisted = step as unknown as Record<string, unknown>;

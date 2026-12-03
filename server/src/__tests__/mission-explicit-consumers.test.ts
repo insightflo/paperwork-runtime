@@ -110,6 +110,10 @@ describe("explicit mission reconciliation in mutation consumers", () => {
       sourceCompanyId: source.companyId, sourceMissionId: source.missionId, sourceIssueId: tracker.id,
       externalKey: "existing-unit", targetCompanyId: target.companyId, targetMissionId: target.missionId, status: "active",
     }).returning();
+    // P0-42: workflow run cancellation no longer auto-cancels an active mission; cancel the target mission explicitly.
+    if (status === "cancelled") {
+      await missionService(db).update(target.missionId, { status: "cancelled", completedAt: target.completedAt });
+    }
     const input = { sourceMissionId: source.missionId, externalKey: " existing-unit ", targetCompanyId: target.companyId, targetOwnerAgentId: target.mission.ownerAgentId };
     const service = missionDelegationService(db);
 

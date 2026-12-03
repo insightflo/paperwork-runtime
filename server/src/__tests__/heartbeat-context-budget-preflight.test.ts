@@ -815,7 +815,7 @@ describe("heartbeat context budget preflight", () => {
       expect.objectContaining({
         taskKey,
         allowedContextKeys: Object.keys(persistedContext)
-          .filter((key) => key !== "paperclipStepInputManifest")
+          .filter((key) => key !== "paperclipStepInputManifest" && key !== "paperclipExecutionTarget")
           .sort(),
         inputs: expect.objectContaining({
           runtimeServices: {

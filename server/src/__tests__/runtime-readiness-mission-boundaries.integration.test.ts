@@ -25,17 +25,19 @@ describe("runtime readiness mission boundaries", () => {
     expect(oversight).toHaveLength(1);
   });
 
-  it("settles a cancelled workflow as cancelled without starting replacement work", async () => {
+  it("keeps a cancelled workflow mission active without starting replacement work (P0-42)", async () => {
     const seeded = await seedSupervisionLifecycle(fixture.db, "active", "cancelled");
     const originalRuns = await fixture.missionRuns(seeded.missionId);
 
     const settled = await fixture.sweep(seeded.companyId, [seeded.missionId]);
     expect(settled.missionIds).toEqual([seeded.missionId]);
-    expect(await fixture.mission(seeded.missionId)).toMatchObject({ status: "cancelled" });
+    expect(settled.missions[0]).toMatchObject({ missionId: seeded.missionId, appliedActions: [] });
+    expect(await fixture.mission(seeded.missionId)).toMatchObject({ status: "active", completedAt: null });
     expect(await fixture.missionRuns(seeded.missionId)).toEqual(originalRuns);
 
     const replay = await fixture.sweep(seeded.companyId, [seeded.missionId]);
-    expect(replay).toMatchObject({ missionIds: [], missions: [] });
+    expect(replay.missions[0]).toMatchObject({ missionId: seeded.missionId, appliedActions: [] });
+    expect(await fixture.mission(seeded.missionId)).toMatchObject({ status: "active", completedAt: null });
     expect(await fixture.missionRuns(seeded.missionId)).toEqual(originalRuns);
   });
 

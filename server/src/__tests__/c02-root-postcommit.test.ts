@@ -19,8 +19,8 @@ import {
 // C02/C12 mechanism checks: only resume observation is doubled, never DBs, scopes or transactions.
 // Public correction delivery, native claim and adapter execution remain later-stage obligations.
 const boundary = vi.hoisted(() => ({ service: vi.fn(), resume: vi.fn<(id: string) => Promise<void>>() }));
-vi.mock("../services/heartbeat.js", async (original) => ({
-  ...await original<typeof import("../services/heartbeat.js")>(),
+vi.mock("../services/heartbeat.js", () => ({
+  DEFERRED_WAKE_CONTEXT_KEY: "_paperclipWakeContext",
   heartbeatService: (db: unknown) => {
     boundary.service(db);
     return { resumeQueuedRuns: boundary.resume };

@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { companyMemberships, permissionGroupMembers, principalPermissionGrants } from "@paperclipai/db";
 import { PERMISSION_KEYS, type PermissionKey } from "@paperclipai/shared";
-import { badRequest, conflict } from "../errors.js";
+import { badRequest, conflict, forbidden } from "../errors.js";
 
 export const INVITE_HUMAN_ROLES = ["admin", "member", "viewer"] as const;
 export type InviteHumanRole = (typeof INVITE_HUMAN_ROLES)[number];
@@ -196,4 +196,59 @@ export async function removeCompanyMemberWithOwnerLock(
       .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId)));
     return member;
   });
+}
+
+export function normalizeInviteTargetEmail(
+  targetEmail: string | null | undefined,
+  allowedJoinTypes: "human" | "agent" | "both",
+): string | null {
+  if (targetEmail == null) return null;
+  const normalized = targetEmail.trim().toLowerCase();
+  if (!normalized) return null;
+  if (allowedJoinTypes === "agent") {
+    throw badRequest("targetEmail is only supported for human invites");
+  }
+  return normalized;
+}
+
+export function assertInviteTargetEmailMatch(
+  inviteTargetEmail: string | null | undefined,
+  requestType: "human" | "agent",
+  actorEmail: string | null | undefined,
+): void {
+  if (!inviteTargetEmail) return;
+  if (requestType !== "human") {
+    throw forbidden("Email-targeted invite only allows human joins");
+  }
+  const expected = inviteTargetEmail.trim().toLowerCase();
+  const actual = (actorEmail ?? "").trim().toLowerCase();
+  if (!actual || actual !== expected) {
+    throw forbidden("Invite is restricted to a different email address");
+  }
+}
+
+export function isInviteTokenHashCollisionError(error: unknown): boolean {
+  const candidates = [
+    error,
+    (error as { cause?: unknown } | null)?.cause ?? null,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const code =
+      "code" in candidate && typeof candidate.code === "string"
+        ? candidate.code
+        : null;
+    const message =
+      "message" in candidate && typeof candidate.message === "string"
+        ? candidate.message
+        : "";
+    const constraint =
+      "constraint" in candidate && typeof candidate.constraint === "string"
+        ? candidate.constraint
+        : null;
+    if (code !== "23505") continue;
+    if (constraint === "invites_token_hash_unique_idx") return true;
+    if (message.includes("invites_token_hash_unique_idx")) return true;
+  }
+  return false;
 }
