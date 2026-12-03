@@ -73,7 +73,7 @@ function buildExecutionResult(
   }
   const resolvedSessionId = opts.clearSession ? null : (parsed.sessionId ?? (opts.resumeId || null));
   const rawExitCode = proc.exitCode;
-  const reportedExitCode = outcome.isFailure && (rawExitCode === null || rawExitCode === 0) ? 1 : rawExitCode;
+  const reportedExitCode = outcome.isFailure && !proc.signal && (rawExitCode === null || rawExitCode === 0) ? 1 : rawExitCode;
   const outputDiagnostics = outcome.kind === "missing_result" ? (parsed.diagnostics ?? null) : null;
   return {
     exitCode: reportedExitCode, signal: proc.signal, timedOut: false,
