@@ -261,6 +261,11 @@ export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: { scop
     if (product.createdByRunId !== parsed.data.heartbeatRunId || proof.heartbeat.workflowStepRunId !== parsed.data.stepRunId
       || proof.heartbeat.workflowExecutionGeneration !== parsed.data.executionGeneration) throw new Error("workproduct_selector_heartbeat_mismatch");
     if (product.sourceExecutionGeneration !== parsed.data.executionGeneration) throw new Error("workproduct_selector_stale_producer");
+    if (parsed.data.executionGeneration > input.step.executionGeneration) throw new Error("workproduct_selector_stale_producer");
+    if (parsed.data.executionGeneration === input.step.executionGeneration
+      && (parsed.data.retryCount !== input.step.retryCount || parsed.data.iterationIndex !== input.step.iterationIndex)) {
+      throw new Error("workproduct_selector_stale_producer");
+    }
     if (parsed.data.sha256 !== undefined && (parsed.data.sha256 !== sha256 || parsed.data.byteSize !== bytes.byteLength)) {
       throw new Error("workproduct_selector_checkpoint_adoption_bytes_mismatch");
     }

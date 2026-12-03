@@ -23,6 +23,7 @@ import {
   assertCompanyAdminAccess,
   getActorInfo,
 } from "./authz.js";
+import { workspaceCapabilitiesRoutes } from "./workspace-capabilities.js";
 
 function normalizeTeamRole(role: unknown): TeamRole | null {
   return typeof role === "string" && (TEAM_ROLES as readonly string[]).includes(role)
@@ -103,6 +104,7 @@ export function companyRoutes(db: Db, _storage?: StorageService) {
       error: "Missing companyId in path. Use /api/companies/{companyId}/issues.",
     });
   });
+  router.use(workspaceCapabilitiesRoutes(db));
 
   router.get("/:companyId", async (req, res) => {
     const companyId = req.params.companyId as string;
