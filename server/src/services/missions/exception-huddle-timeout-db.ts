@@ -14,6 +14,8 @@ import {
   type ExceptionHuddleTimeoutChairWakeup,
 } from "./exception-huddle-timeout.js";
 import { assertExecutableWakeMissionAdmission } from "../heartbeat-workflow-wake.js";
+import { logger } from "../../middleware/logger.js";
+import { sweepPendingExceptionHuddleDecisions } from "./exception-huddle-decision-executor.js";
 
 interface HuddleMessageRecord {
   companyId: string;
@@ -176,9 +178,16 @@ export async function runExceptionHuddleTimeoutSweep(
     });
   }
 
-  return sweepTimedOutExceptionHuddles({
+  const timeoutResult = await sweepTimedOutExceptionHuddles({
     listOpenHuddles,
     markTimedOut,
     enqueueChairWakeup,
   }, now);
+  let executedDecisions = 0;
+  try {
+    executedDecisions = await sweepPendingExceptionHuddleDecisions(db, scope, now);
+  } catch (err) {
+    logger.warn({ err, companyId: scope.companyId }, "exception huddle pending decision sweep failed");
+  }
+  return executedDecisions > 0 ? { ...timeoutResult, executedDecisions } : timeoutResult;
 }

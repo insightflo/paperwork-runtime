@@ -1,6 +1,4 @@
-// [파일 목적] Stage 29 W2 — collab-channels REST 라우트. ui/src/api/collabChannels.ts
-//   계약과 1:1 로 대응하며 회사 경계(assertCompanyAccess)·zod 검증·변경 활동 기록을 적용한다.
-//   실행 권한 판정은 서비스의 상태머신 결과에 위임한다(자연어 파싱 금지).
+// collab-channels REST routes: company-scoped channel/thread/huddle APIs.
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { collabChannels, collabMessages, collabThreads, type Db } from "@paperclipai/db";
@@ -13,6 +11,7 @@ import { conveneExceptionHuddle, decideExceptionHuddle, getExceptionHuddle, post
 import { listMissionExceptionHuddles } from "../services/missions/exception-huddle-queries.js";
 import { getExceptionHuddleTelemetrySummary } from "../services/missions/exception-huddle-summary-service.js";
 import { listExceptionHuddleAuditEntries } from "../services/missions/exception-huddle-audit-query.js";
+import { executePlannedExceptionHuddleDecision } from "../services/missions/exception-huddle-decision-executor.js";
 
 type ChannelRow = typeof collabChannels.$inferSelect;
 type ThreadRow = typeof collabThreads.$inferSelect;
@@ -248,10 +247,7 @@ export function collabChannelsRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     const rawMissionId = req.query.missionId;
-    if (rawMissionId !== undefined && typeof rawMissionId !== "string") {
-      res.status(400).json({ error: "missionId must be a string" });
-      return;
-    }
+    if (rawMissionId !== undefined && typeof rawMissionId !== "string") { res.status(400).json({ error: "missionId must be a string" }); return; }
     const trimmedMissionId = typeof rawMissionId === "string" ? rawMissionId.trim() : "";
     const missionId = trimmedMissionId.length > 0 ? trimmedMissionId : undefined;
     const summary = await getExceptionHuddleTelemetrySummary(db, {
@@ -310,7 +306,8 @@ export function collabChannelsRoutes(db: Db) {
   router.post("/companies/:companyId/collab-channels/huddles/:threadId/decide", async (req, res) => {
     const companyId = req.params.companyId as string;
     const threadId = req.params.threadId as string;
-    await assertCompanyAdminAccess(access, req, companyId);
+    if (req.actor.type === "agent") assertCompanyAccess(req, companyId);
+    else await assertCompanyAdminAccess(access, req, companyId);
     const parsed = huddleDecisionSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Validation error", details: parsed.error.errors });
@@ -324,10 +321,9 @@ export function collabChannelsRoutes(db: Db) {
     const result = await decideExceptionHuddle(db, {
       companyId, threadId, actorAgentId, decision: parsed.data.decision,
     });
-    await logMutation(req, "collab.huddle.decided", "collab_thread", threadId, {
-      actorAgentId, decisionKind: result.nextAction,
-    });
-    res.json(result);
+    const execution = result.executionPlan ? await executePlannedExceptionHuddleDecision(db, { companyId, threadId, plan: result.executionPlan }) : null;
+    await logMutation(req, "collab.huddle.decided", "collab_thread", threadId, { actorAgentId, decisionKind: result.nextAction });
+    res.json({ ...result, execution });
   });
 
   return router;
