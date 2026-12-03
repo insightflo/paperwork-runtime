@@ -25,7 +25,6 @@ vi.mock("../services/issue-assignment-wakeup.js", async importOriginal => {
 const progressPolicy = { version: 1 as const, idleTimeoutMs: 5000, maxDurationMs: 15000,
   stages: [{ key: "qa", unit: "items" as const }] };
 
-
 it("progress-enabled QA uses stdin bytes and FD4 while FD3 remains progress-only", async () => {
   const f = await fixture();
   const [tool] = await database().select().from(toolDefinitions).where(eq(toolDefinitions.companyId, f.companyId));
@@ -96,7 +95,7 @@ async function invokeCase(progress: boolean, kind: Kind, boundary = "direct") {
   const script = path.join(f.adapterConfig.workingDirectory, f.adapterConfig.artifactContract.deploymentFiles[0]);
   if (kind.startsWith("runtime-pass-")) {
     const content = JSON.parse(await readFile(f.content, "utf8"));
-    await writeFile(f.content, JSON.stringify({ ...content, summary: "see http://example.com/insecure" }));
+    await f.rewriteContent(JSON.stringify({ ...content, summary: "see http://example.com/insecure" }));
   }
   const original = await readFile(script, "utf8");
   const emission = `

@@ -6,7 +6,7 @@ import {
   workProductProducerRebindMarkerSchema,
   workProductProducerSchema,
 } from "@paperclipai/shared/validators/workflow-artifact";
-import { producerAttemptDetail } from "../work-products/producer-attempt.js";
+import { producerAttempt } from "../work-products/producer-attempt.js";
 
 type Product = typeof issueWorkProducts.$inferSelect;
 type Step = typeof workflowStepRuns.$inferSelect;
@@ -60,9 +60,16 @@ export function validCheckpointPromotionMarker(
   return marker;
 }
 
-async function assertProducerAttempt(db: Db, heartbeat: Heartbeat, producer: Producer, executionGeneration: number): Promise<void> {
+async function assertProducerAttempt(
+  db: Db,
+  heartbeat: Heartbeat,
+  producer: Producer,
+  step: Step,
+  executionGeneration: number,
+): Promise<void> {
   try {
-    const attempt = await producerAttemptDetail(db, heartbeat, {
+    const attempt = await producerAttempt(db, heartbeat, {
+      ...step,
       id: producer.stepRunId, workflowRunId: producer.workflowRunId, stepId: producer.stepId,
       issueId: heartbeat.issueId, executionGeneration,
       retryCount: producer.retryCount, iterationIndex: producer.iterationIndex,
@@ -78,17 +85,26 @@ async function assertOrdinaryStepAuthority(db: Db, { product, producer, heartbea
     || heartbeat.workflowExecutionGeneration !== producer.executionGeneration) {
     throw new Error("workproduct_selector_heartbeat_mismatch");
   }
+  if (product.status === "archived" && producer.executionGeneration < step.executionGeneration) {
+    throw new Error("workproduct_selector_stale_producer");
+  }
   if (product.sourceExecutionGeneration !== producer.executionGeneration || producer.executionGeneration > step.executionGeneration) {
     throw new Error("workproduct_selector_stale_producer");
   }
-  if (producer.executionGeneration === step.executionGeneration
-    && (producer.retryCount !== step.retryCount || producer.iterationIndex !== step.iterationIndex)) {
+  if (producer.retryCount !== step.retryCount
+    || (producer.executionGeneration === step.executionGeneration && producer.iterationIndex !== step.iterationIndex)) {
     throw new Error("workproduct_selector_stale_producer");
   }
   if (producer.sha256 !== undefined && (producer.sha256 !== sha256 || producer.byteSize !== byteSize)) {
-    throw new Error("workproduct_selector_checkpoint_adoption_bytes_mismatch");
+    throw bytesMismatchError(
+      "workproduct_selector_checkpoint_adoption_bytes_mismatch",
+      sha256,
+      byteSize,
+      producer.sha256,
+      producer.byteSize ?? -1,
+    );
   }
-  await assertProducerAttempt(db, heartbeat, producer, producer.executionGeneration);
+  await assertProducerAttempt(db, heartbeat, producer, step, producer.executionGeneration);
 }
 
 export async function validateCheckpointProducerAuthority(db: Db, input: AuthorityInput): Promise<void> {
@@ -107,8 +123,8 @@ export async function validateCheckpointProducerAuthority(db: Db, input: Authori
         throw new Error("workproduct_selector_provenance_missing");
       }
       if (product.sourceExecutionGeneration !== producer.executionGeneration || producer.executionGeneration > step.executionGeneration
-        || (producer.executionGeneration === step.executionGeneration
-          && (producer.retryCount !== step.retryCount || producer.iterationIndex !== step.iterationIndex))) {
+        || producer.retryCount !== step.retryCount
+        || (producer.executionGeneration === step.executionGeneration && producer.iterationIndex !== step.iterationIndex)) {
         throw new Error("workproduct_selector_stale_producer");
       }
       if (producer.sha256 === undefined || producer.byteSize === undefined) throw new Error("workproduct_selector_provenance_missing");
@@ -132,7 +148,7 @@ export async function validateCheckpointProducerAuthority(db: Db, input: Authori
       || heartbeat.workflowStepRunId !== producer.stepRunId || heartbeat.workflowExecutionGeneration !== rebind.fromGeneration) {
       throw new Error("workproduct_selector_heartbeat_mismatch");
     }
-    await assertProducerAttempt(db, heartbeat, producer, rebind.fromGeneration);
+    await assertProducerAttempt(db, heartbeat, producer, step, rebind.fromGeneration);
     if (sha256 !== rebind.sha256 || byteSize !== rebind.byteSize) {
       throw bytesMismatchError("workproduct_selector_rebind_bytes_mismatch", sha256, byteSize, rebind.sha256, rebind.byteSize);
     }

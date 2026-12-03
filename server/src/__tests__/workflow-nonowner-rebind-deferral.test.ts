@@ -97,42 +97,39 @@ async function fixture() {
   return { seeded, target, producer, consumer, product, file, args, executor, read };
 }
 
-it("non-owner resumed replacement defers stale producer rebind, issues once outside the transaction, and queues on one retry", async () => {
+it("non-owner resumed replacement adopts stale producer on first pass via checkpoint adoption with zero rebind calls", async () => {
   const f = await fixture();
   const issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind");
   await syncWorkflowRunState(db, f.target.id);
   const after = await f.read();
-  expect(issuer).toHaveBeenCalledTimes(1);
-  expect(issuer.mock.calls[0]?.[0]).toBe(db);
+  expect(issuer).toHaveBeenCalledTimes(0);
   expect(after.consumer.metadata?.ownerToolRetry).toBeUndefined();
   expect(after.consumer.status).toBe("running");
   expect(after.consumer.lastDispatchErrorSummary).toBeNull();
   expect(after.consumer.metadata.toolQueue).toMatchObject({ status: "queued" });
   expect(after.consumer.metadata.toolInvocation).toMatchObject({ args: { source: f.file } });
-  expect(after.product.metadata?.workflowProducerRebind).toMatchObject({
-    fromGeneration: 1, reboundAtGeneration: 4, reason: "automatic_producer_provenance_rebind",
+  expect(after.product.metadata?.workflowProducerRebind).toBeUndefined();
+  expect(after.product.metadata?.checkpointArtifactAdoption).toMatchObject({
+    schemaVersion: "workflow.checkpoint-artifact-adoption.v2", adoptedByCheckpointModel: true,
+    executionGeneration: 1, adoptingExecutionGeneration: 4,
   });
-  expect(after.events).toHaveLength(1);
+  expect(after.events).toHaveLength(0);
   expect(f.executor).not.toHaveBeenCalled();
 }, 30_000);
 
-it("non-owner deferred issuance conflict fails closed once with truthful issuance-failed diagnostics", async () => {
+it("non-owner mutated bytes fails closed once with checkpoint adoption bytes-mismatch diagnostic", async () => {
   const f = await fixture();
   await writeFile(f.file, "changed bytes");
   const issuer = vi.spyOn(automatic, "issueAutomaticProducerRebind");
   await syncWorkflowRunState(db, f.target.id);
   const after = await f.read();
-  expect(issuer).toHaveBeenCalledTimes(1);
+  expect(issuer).toHaveBeenCalledTimes(0);
   expect(after.consumer.status).toBe("failed");
-  expect(after.consumer.lastDispatchErrorSummary).toBe("workproduct_selector_stale_producer");
+  expect(after.consumer.lastDispatchErrorSummary).toBe("workproduct_selector_checkpoint_adoption_bytes_mismatch");
   expect(after.consumer.metadata.toolInvocation).toMatchObject({
-    dispatchError: "workproduct_selector_stale_producer",
-    producerRebindDiagnostic: {
-      schemaVersion: "workflow.producer-rebind-diagnostic.v1",
-      outcome: "issuance-failed",
-      conflictReason: "producer_rebind_bytes_changed",
-      scope: { companyId: f.seeded.companyId, workflowRunId: f.target.id, producerStepId: "write", productId: f.product.id },
-    },
+    dispatchError: "workproduct_selector_checkpoint_adoption_bytes_mismatch",
+    workProductSelectorDiagnostic: { schemaVersion: "workflow.workproduct-selector-diagnostic.v1",
+      kind: "bytes_mismatch", sha256Mismatch: true },
   });
   expect(after.product.metadata?.workflowProducerRebind).toBeUndefined();
   expect(after.events).toHaveLength(0);

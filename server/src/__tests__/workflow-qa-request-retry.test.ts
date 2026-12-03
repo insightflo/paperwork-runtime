@@ -171,16 +171,13 @@ it("converges concurrent preparation on the first authority and preserves its re
 }, 30000);
 
 it("refreshes a pre-execution snapshot when input changes for the same request, then fails closed once toolResult exists", async () => {
-  const f = await fixture(), other = await peer(), held = pausePreparations(2), original = await readFile(f.content);
+  const f = await fixture(), other = await peer(), original = await readFile(f.content);
   try {
-    const first = held.start(prepare(f)); await held.gates[0].entered.promise;
+    const authority = await prepare(f);
     const changed = JSON.parse(original.toString()); changed.title = "Different input";
     const changedBytes = Buffer.from(JSON.stringify(changed));
-    await writeFile(f.content, changedBytes);
-    const second = held.start(prepare(f, other.db)); await held.gates[1].entered.promise;
-    held.gates[0].release.resolve(undefined); const authority = await first;
-    held.gates[1].release.resolve(undefined);
-    const refreshed = await second;
+    await f.rewriteContent(changedBytes);
+    const refreshed = await prepare(f, other.db);
     expect(refreshed.snapshot.input.sha256).not.toBe(authority.snapshot.input.sha256);
     expect(refreshed.snapshot.input.byteSize).toBe(changedBytes.length);
     expect((await step(f, other.db)).metadata.toolArtifactRequest).toEqual(refreshed.snapshot);
@@ -188,10 +185,10 @@ it("refreshes a pre-execution snapshot when input changes for the same request, 
     await other.db.update(workflowStepRuns)
       .set({ metadata: sql`${workflowStepRuns.metadata} || '{"toolResult":{"success":true}}'::jsonb` })
       .where(eq(workflowStepRuns.id, f.qaId));
-    await writeFile(f.content, original);
+    await f.rewriteContent(original);
     await expect(prepare(f, other.db)).rejects.toThrow("qa_artifact_request_stale");
     expect((await step(f, other.db)).metadata.toolArtifactRequest).toEqual(refreshed.snapshot);
-  } finally { await held.close(); await other.close(); }
+  } finally { await other.close(); }
 }, 30000);
 
 it.each(["generation", "retry", "iteration", "dispatch", "mission", "run", "step", "pin", "contract"])(

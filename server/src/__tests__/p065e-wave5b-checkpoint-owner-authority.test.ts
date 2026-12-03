@@ -14,6 +14,7 @@ import { selectCheckpointStepOwnedWorkProduct } from "../services/workflow/check
 import { promoteDelegatedProducerProvenance } from "../services/workflow/producer-provenance-rebind.js";
 import { issueProducerRebind } from "../services/workflow/producer-rebind-issuance.js";
 import { readWorkProductSelectorDiagnostic } from "../services/workflow/workproduct-same-run.js";
+import { isAdoptProducerEditsEligible } from "../services/missions/owner-action-class-cap.js";
 import { workProductService } from "../services/work-products.js";
 
 let embedded: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
@@ -63,11 +64,11 @@ async function seedRun(opts: { gen?: number; retry?: number; iter?: number; unbl
     id: stepRunId, workflowRunId: runId, stepId: "report", issueId: sourceIssueId, status: "completed",
     executionGeneration: opts.gen ?? 0, retryCount: opts.retry ?? 0, iterationIndex: opts.iter ?? 0,
   });
-  const select = async () => {
+  const select = async (selectOpts?: { pinnedId?: string }) => {
     const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, runId));
     const [step] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, stepRunId));
     return selectCheckpointStepOwnedWorkProduct(db, {
-      scope: { companyId, workflowRunId: runId, stepId: "report", selector },
+      scope: { companyId, workflowRunId: runId, stepId: "report", selector, ...(selectOpts?.pinnedId ? { pinnedId: selectOpts.pinnedId } : {}) },
       run: run!,
       step: step!,
     });
@@ -210,5 +211,53 @@ describe("P0-65e Wave 5b-1 checkpoint adoption owner authority parity", () => {
 
     await db.update(workflowStepRuns).set({ retryCount: 0, iterationIndex: 1 }).where(eq(workflowStepRuns.id, w.stepRunId));
     await expect(w.select()).rejects.toThrow("workproduct_selector_stale_producer");
+  });
+
+  it("5. R1: cross-generation retryCount advance rejects stale prior retry artifact", async () => {
+    const w = await seedRun({ gen: 0, retry: 0, iter: 0 });
+    const hb0 = randomUUID();
+    await admittedProducer(db, { companyId: w.companyId, agentId: w.agentId, issueId: w.sourceIssueId, stepRunId: w.stepRunId, heartbeatId: hb0 });
+    const file = path.join(root, `${randomUUID()}-r1.json`);
+    await writeFile(file, '{"v":"retry0"}');
+    await workProductService(db).createForIssue(w.sourceIssueId, w.companyId, {
+      provider: "local_file", type: selector.type, title: selector.title, status: "active", createdByRunId: hb0, metadata: { path: file },
+    });
+    await db.update(workflowStepRuns).set({ executionGeneration: 1, retryCount: 1 }).where(eq(workflowStepRuns.id, w.stepRunId));
+    await expect(w.select()).rejects.toThrow("workproduct_selector_stale_producer");
+  });
+
+  it("6. R3: archived pinned product rejects across generation advance", async () => {
+    const w = await seedRun({ gen: 0 });
+    const hb0 = randomUUID();
+    await admittedProducer(db, { companyId: w.companyId, agentId: w.agentId, issueId: w.sourceIssueId, stepRunId: w.stepRunId, heartbeatId: hb0 });
+    const file = path.join(root, `${randomUUID()}-r3.json`);
+    await writeFile(file, '{"v":0}');
+    const created = await workProductService(db).createForIssue(w.sourceIssueId, w.companyId, {
+      provider: "local_file", type: selector.type, title: selector.title, status: "active", createdByRunId: hb0, metadata: { path: file },
+    });
+    await db.update(issueWorkProducts).set({ status: "archived" }).where(eq(issueWorkProducts.id, created!.id));
+    await db.update(workflowStepRuns).set({ executionGeneration: 2 }).where(eq(workflowStepRuns.id, w.stepRunId));
+    await expect(w.select({ pinnedId: created!.id })).rejects.toThrow("workproduct_selector_stale_producer");
+  });
+
+  it("7. R2: ordinary sealed disk tamper attaches diagnostic and is eligible for adopt_producer_edits", async () => {
+    const w = await seedRun({ gen: 0 });
+    const hb0 = randomUUID();
+    await admittedProducer(db, { companyId: w.companyId, agentId: w.agentId, issueId: w.sourceIssueId, stepRunId: w.stepRunId, heartbeatId: hb0 });
+    const file = path.join(root, `${randomUUID()}-r2.json`);
+    const original = '{"v":"sealed"}';
+    await writeFile(file, original);
+    await workProductService(db).createForIssue(w.sourceIssueId, w.companyId, {
+      provider: "local_file", type: selector.type, title: selector.title, status: "active", createdByRunId: hb0, metadata: { path: file },
+    });
+    await writeFile(file, '{"v":"edited"}');
+    let err: unknown;
+    try { await w.select(); } catch (caught) { err = caught; }
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe("workproduct_selector_checkpoint_adoption_bytes_mismatch");
+    expect(readWorkProductSelectorDiagnostic(err)).toMatchObject({
+      kind: "bytes_mismatch", sha256Mismatch: true, sealedSha256: sha(original),
+    });
+    expect(isAdoptProducerEditsEligible({ dispatchError: "workproduct_selector_checkpoint_adoption_bytes_mismatch" })).toBe(true);
   });
 });

@@ -4,10 +4,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
-import { agentToolGrants, heartbeatRuns, issues, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from '@paperclipai/db';
+import { agentToolGrants, heartbeatRuns, issues, issueWorkProducts, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from '@paperclipai/db';
 import { agentArtifactFixture } from './helpers/agent-artifact-tool-fixture.js';
 import { readQaReceiptBytes } from '../services/workflow/qa-artifact-receipt.js';
 import { executeCoreWorkflowTool } from '../services/workflow/core-tool-executor.js';
+import { workProductService } from '../services/work-products.js';
 
 // Real DB admission + child processes + executable byte hashing, not mocked unit work.
 vi.setConfig({ testTimeout: 30_000 });
@@ -33,17 +34,23 @@ it('agent QA stores its verified receipt; agent publication and verification con
   expect(verified.body.data.scope).toMatchObject({ stepRunId: f.verifyId, requestId: (await f.step('inspector')).lastDispatchRequestId });
 });
 
-it.each(['retry', 'iteration', 'request', 'producer'])('publication rejects stale QA %s identity', async kind => {
+it.each(['retry', 'iteration', 'request', 'producer', 'producer-replaced'])('publication rejects stale QA %s identity', async kind => {
   const f = await agentArtifactFixture(), qa = await f.call('qa');
   expect(qa.status, JSON.stringify(qa.body)).toBe(200);
   await f.finish('qa');
   if (kind === 'producer') {
     const [producer] = await f.db.select().from(workflowStepRuns).where(and(eq(workflowStepRuns.workflowRunId, f.runId), eq(workflowStepRuns.stepId, 'write')));
-    await f.db.update(workflowStepRuns).set({ executionGeneration: 2 }).where(eq(workflowStepRuns.id, producer.id));
+    await f.db.update(workflowStepRuns).set({ retryCount: 1 }).where(eq(workflowStepRuns.id, producer.id));
+  } else if (kind === 'producer-replaced') {
+    const [product] = await f.db.select().from(issueWorkProducts).where(eq(issueWorkProducts.companyId, f.companyId));
+    const heartbeatRunId = (product.metadata?.workflowProducer as { heartbeatRunId: string }).heartbeatRunId;
+    await writeFile(f.content, JSON.stringify({ title: 'Replaced', summary: 'Changed', tags: ['tag1', 'tag2', 'tag3'], blocks: [{ type: 'image', assetFile: 'hero.png', alt: 'Hero' }] }));
+    await workProductService(f.db).restampProducer(product.id, heartbeatRunId, { path: f.content });
   } else await f.db.update(workflowStepRuns).set(kind === 'retry' ? { retryCount: 1 } : kind === 'iteration' ? { iterationIndex: 1 } : { lastDispatchRequestId: 'reworked' })
     .where(eq(workflowStepRuns.id, f.qaId));
   const published = await f.call('publisher', f.publishArgs(qa.body.data.artifactPath));
   expect(published.status).not.toBe(200);
+  if (kind === 'producer-replaced') expect(published.body.error).toBe('qa_artifact_consumer_producer_changed');
   expect((await f.step('publisher')).metadata.toolResult).not.toMatchObject({ success: true });
 });
 
@@ -54,6 +61,8 @@ it('publication consumes the completed QA source across recovery generation bump
   const f = await agentArtifactFixture(), qa = await f.call('qa');
   expect(qa.status, JSON.stringify(qa.body)).toBe(200);
   await f.finish('qa');
+  const [producer] = await f.db.select().from(workflowStepRuns).where(and(eq(workflowStepRuns.workflowRunId, f.runId), eq(workflowStepRuns.stepId, 'write')));
+  await f.db.update(workflowStepRuns).set({ executionGeneration: 2 }).where(eq(workflowStepRuns.id, producer.id));
   await f.db.update(workflowStepRuns).set({ executionGeneration: 3 }).where(eq(workflowStepRuns.id, f.qaId));
   const published = await f.call('publisher', f.publishArgs(qa.body.data.artifactPath));
   expect(published.status, JSON.stringify(published.body)).toBe(200);

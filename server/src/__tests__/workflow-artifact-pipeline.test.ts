@@ -23,7 +23,7 @@ it('routes arbitrary parameter names, result filename, envelope and pointer asse
   const artifactContract = { ...f.adapterConfig.artifactContract, resultFileName: 'verdict.data.json',
     inputParams: { content: 'payload', assetsDir: 'attachments', out: 'destination' },
     assetDiscovery: ['/resources/*/file'], inputEnvelopeVersion: 'example.byte-input.v9' };
-  await writeFile(f.content, JSON.stringify({ resources: [{ file: 'hero.png' }] }));
+  await f.rewriteContent(JSON.stringify({ resources: [{ file: 'hero.png' }] }));
   const script = path.join(f.adapterConfig.workingDirectory, artifactContract.deploymentFiles[0]);
   await writeFile(script, `import {readFileSync,writeFileSync} from 'node:fs';
 const input=JSON.parse(readFileSync(0,'utf8'));const a=Object.fromEntries(process.argv.slice(3).reduce((r,v,i,all)=>i%2?r:[...r,[v.slice(2),all[i+1]]],[]));
@@ -50,7 +50,7 @@ it('fails closed rather than executing an artifact step without its frozen contr
 });
 it('rejects independent mandatory engine checks even when the plugin reports pass', async () => {
   const f = await fixture();
-  await writeFile(f.content, JSON.stringify({ html: '<script src="https://example.org/evil.js"></script>',
+  await f.rewriteContent(JSON.stringify({ html: '<script src="https://example.org/evil.js"></script>',
     blocks: [{ type: 'image', assetFile: 'hero.png' }] }));
   const result = await f.invoke();
   expect(result.status).not.toBe(200);

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { activityLog, companies, createDb, instanceSettings, issueWorkProducts, issues, workflowDefinitions,
@@ -11,14 +14,19 @@ import { admittedProducer } from "./helpers/admitted-producer.js";
 describe("typed official work product selector", () => {
   let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
   let db: ReturnType<typeof createDb>;
-  beforeAll(async () => { temp = await startEmbeddedPostgresTestDatabase("selector-v31-"); db = createDb(temp.connectionString); }, 60000);
-  afterAll(async () => { await temp?.cleanup(); });
+  let dir: string;
+  beforeAll(async () => {
+    temp = await startEmbeddedPostgresTestDatabase("selector-v31-"); db = createDb(temp.connectionString);
+    dir = await mkdtemp(path.join(os.tmpdir(), "selector-"));
+  }, 60000);
+  afterAll(async () => { await temp?.cleanup(); await rm(dir, { recursive: true, force: true }); });
   async function fixture() {
     const companyId = randomUUID(), runId = randomUUID(), workflowId = randomUUID(), issueId = randomUUID();
     const producerId = randomUUID(), consumerId = randomUUID(), agentId = randomUUID(), heartbeatId = randomUUID();
     await db.insert(companies).values({ id: companyId, name: "Selector", issuePrefix: companyId.slice(0, 8) });
     await db.insert(agents).values({ id: agentId, companyId, name: "Writer" });
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Selector", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Selector",
+      stepsJson: [{ id: "write", name: "Write", type: "agent", agentId, dependencies: [] }] });
     await db.insert(workflowRuns).values({ id: runId, companyId, workflowId, status: "running", triggeredBy: "board" });
     await db.insert(issues).values({ id: issueId, companyId, title: "Write" });
     await db.insert(workflowStepRuns).values([
@@ -29,24 +37,26 @@ describe("typed official work product selector", () => {
     const provenance = { schemaVersion: "workflow.work-product-producer.v1", companyId, missionId: null,
       workflowRunId: runId, stepRunId: producerId, stepId: "write", executionGeneration: 3, retryCount: 0, iterationIndex: 0, heartbeatRunId: heartbeatId };
     const product = async (type: string, title: string, extra: Record<string, unknown> = {}) => {
+      const filePath = path.join(dir, `${issueId}-${title}`);
+      await writeFile(filePath, "{}");
       const [p] = await db.insert(issueWorkProducts).values({ companyId, issueId, type, title, provider: "local_file",
         status: "active", isPrimary: true, createdByRunId: heartbeatId, sourceExecutionGeneration: 3,
-        metadata: { path: `/tmp/${title}`, workflowProducer: provenance }, ...extra }).returning(); return p;
+        metadata: { path: filePath, workflowProducer: provenance }, ...extra }).returning(); return p!;
     };
     const steps = [{ id: "write" }, { id: "qa", dependencies: ["write"], toolArgs: { content: "{$steps.write.workProductPath}" },
       workProductSelectors: { write: { type: "document" as const, title: "content.json" } } }];
     const resolve = () => resolveWorkflowToolStepArgs({ db, run: { id: runId, companyId }, step: steps[1], workflowSteps: steps, consumerStepRunId: consumerId });
-    return { product, resolve, provenance, consumerId };
+    return { product, resolve, provenance, consumerId, filePath: (title: string) => path.join(dir, `${issueId}-${title}`) };
   }
   it("selects document despite a newer primary PNG", async () => {
-    const f = await fixture(); await f.product("document", "content.json"); await f.product("artifact", "cover.png");
-    expect(await f.resolve()).toEqual({ content: "/tmp/content.json" });
+    const f = await fixture(); const p = await f.product("document", "content.json"); await f.product("artifact", "cover.png");
+    expect(await f.resolve()).toEqual({ content: p.metadata!.path });
   });
   it.each(["missing", "duplicate", "old-generation", "old-attempt"])("rejects %s before pin writes", async reason => {
     const f = await fixture();
     if (reason !== "missing") await f.product("document", "content.json", reason === "old-generation"
       ? { sourceExecutionGeneration: 2 } : reason === "old-attempt"
-      ? { metadata: { path: "/tmp/content.json", workflowProducer: { ...f.provenance, retryCount: 9 } } } : {});
+      ? { metadata: { path: f.filePath("content.json"), workflowProducer: { ...f.provenance, retryCount: 9 } } } : {});
     if (reason === "duplicate") await f.product("document", "content.json", { isPrimary: false });
     await expect(f.resolve()).rejects.toThrow(/workproduct_selector/);
     expect((await db.select().from(workflowStepOutputBindings)).filter(p => p.consumerStepRunId === f.consumerId)).toEqual([]);
@@ -60,9 +70,13 @@ describe("typed official work product selector", () => {
 describe("selector-less fallback pin audit + flag-gated rejection", () => {
   let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
   let db: ReturnType<typeof createDb>;
-  beforeAll(async () => { temp = await startEmbeddedPostgresTestDatabase("selector-stage4-"); db = createDb(temp.connectionString); }, 60000);
+  let dir: string;
+  beforeAll(async () => {
+    temp = await startEmbeddedPostgresTestDatabase("selector-stage4-"); db = createDb(temp.connectionString);
+    dir = await mkdtemp(path.join(os.tmpdir(), "selector-"));
+  }, 60000);
   afterEach(async () => { await db.delete(instanceSettings); });
-  afterAll(async () => { await temp?.cleanup(); });
+  afterAll(async () => { await temp?.cleanup(); await rm(dir, { recursive: true, force: true }); });
 
   async function setFlags(experimental: Record<string, unknown>) {
     await db.insert(instanceSettings).values({ singletonKey: "default", general: {}, experimental })
@@ -74,7 +88,8 @@ describe("selector-less fallback pin audit + flag-gated rejection", () => {
     const producerRunId = randomUUID(), consumerRunId = randomUUID(), agentId = randomUUID(), heartbeatId = randomUUID();
     await db.insert(companies).values({ id: companyId, name: "Stage4", issuePrefix: companyId.slice(0, 8) });
     await db.insert(agents).values({ id: agentId, companyId, name: "Writer" });
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Stage4", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Stage4",
+      stepsJson: [{ id: "write", name: "Write", type: "agent", agentId, dependencies: [] }] });
     await db.insert(workflowRuns).values({ id: runId, companyId, workflowId, status: "running", triggeredBy: "board" });
     await db.insert(issues).values({ id: issueId, companyId, title: "Write" });
     await db.insert(workflowStepRuns).values([
@@ -85,9 +100,11 @@ describe("selector-less fallback pin audit + flag-gated rejection", () => {
     const provenance = { schemaVersion: "workflow.work-product-producer.v1", companyId, missionId: null,
       workflowRunId: runId, stepRunId: producerRunId, stepId: "write", executionGeneration: 3, retryCount: 0, iterationIndex: 0, heartbeatRunId: heartbeatId };
     const product = async (type = "document", title = "content.json") => {
+      const filePath = path.join(dir, `${issueId}-${title}`);
+      await writeFile(filePath, "{}");
       const [p] = await db.insert(issueWorkProducts).values({ companyId, issueId, type, title, provider: "local_file",
         status: "active", isPrimary: true, createdByRunId: heartbeatId, sourceExecutionGeneration: 3,
-        metadata: { path: `/tmp/${title}`, workflowProducer: provenance } }).returning();
+        metadata: { path: filePath, workflowProducer: provenance } }).returning();
       return p!;
     };
     const steps = (selectors?: Record<string, unknown>) => {
@@ -108,7 +125,7 @@ describe("selector-less fallback pin audit + flag-gated rejection", () => {
   it("flag off: a new fallback pin writes exactly one audit row", async () => {
     await setFlags({ enableWorkProductBindingV1: true });
     const f = await world(); const p = await f.product();
-    expect(await f.resolve()).toEqual({ content: "/tmp/content.json" });
+    expect(await f.resolve()).toEqual({ content: p.metadata!.path });
     const pins = await consumerPins(f.consumerRunId);
     expect(pins).toHaveLength(1);
     const audits = await fallbackAudits(f.companyId);
@@ -151,9 +168,9 @@ describe("selector-less fallback pin audit + flag-gated rejection", () => {
 
   it("flag on: selector-present resolution is untouched", async () => {
     await setFlags({ enableWorkProductBindingV1: true, enableWorkProductSelectorRejectV1: true });
-    const f = await world(); await f.product("document", "content.json");
+    const f = await world(); const p = await f.product("document", "content.json");
     await expect(f.resolve(f.steps({ write: { type: "document", title: "content.json" } })))
-      .resolves.toEqual({ content: "/tmp/content.json" });
+      .resolves.toEqual({ content: p.metadata!.path });
   });
 
   it("flag on: a tool-output-seeded reference is not a rejection target", async () => {
@@ -165,17 +182,17 @@ describe("selector-less fallback pin audit + flag-gated rejection", () => {
       approvedByUserId: "local-board",
       evidence: { schemaVersion: "workflow.seed.tool-output.v1", sourceDefinitionHash: hex, targetDefinitionHash: hex,
         stepConfigHash: hex, stepConfigHashVersion: 2,
-        artifact: { stepRunId: randomUUID(), requestId: "seeded", path: `/tmp/${p.title}`, sha256: hex,
+        artifact: { stepRunId: randomUUID(), requestId: "seeded", path: String(p.metadata!.path), sha256: hex,
           byteSize: 2, executionGeneration: 0, retryCount: 0, iterationIndex: 0 } } });
-    await expect(f.resolve()).resolves.toEqual({ content: "/tmp/content.json" });
+    await expect(f.resolve()).resolves.toEqual({ content: p.metadata!.path });
   });
 
   it("absent or malformed flag values behave as off", async () => {
-    const f = await world(); await f.product(); // no instance_settings row at all
-    await expect(f.resolve()).resolves.toEqual({ content: "/tmp/content.json" });
+    const f = await world(); const fp = await f.product(); // no instance_settings row at all
+    await expect(f.resolve()).resolves.toEqual({ content: fp.metadata!.path });
     await setFlags({ enableWorkProductBindingV1: true, enableWorkProductSelectorRejectV1: "yes" }); // malformed value
-    const g = await world(); await g.product();
-    await expect(g.resolve()).resolves.toEqual({ content: "/tmp/content.json" });
+    const g = await world(); const gp = await g.product();
+    await expect(g.resolve()).resolves.toEqual({ content: gp.metadata!.path });
     expect(await consumerPins(g.consumerRunId)).toHaveLength(1);
   });
 
@@ -185,7 +202,7 @@ describe("selector-less fallback pin audit + flag-gated rejection", () => {
     await f.product();
     await expect(f.resolve()).rejects.toThrow(/workproduct_selector_required/);
     const g = await world(); // not allowlisted
-    await g.product();
-    await expect(g.resolve()).resolves.toEqual({ content: "/tmp/content.json" });
+    const gp = await g.product();
+    await expect(g.resolve()).resolves.toEqual({ content: gp.metadata!.path });
   });
 });

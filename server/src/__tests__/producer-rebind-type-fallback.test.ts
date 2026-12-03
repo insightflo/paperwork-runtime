@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { PgSelectBase } from "drizzle-orm/pg-core";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { createDb, issueWorkProducts } from "@paperclipai/db";
 import { genericProducerFixture } from "./helpers/generic-producer-rebind-fixture.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -17,7 +16,6 @@ beforeAll(async () => {
   db = createDb(temp.connectionString);
   dir = await mkdtemp(path.join(os.tmpdir(), "rebind-type-fallback-"));
 }, 60000);
-afterEach(() => vi.restoreAllMocks());
 afterAll(async () => {
   await db?.$client.end({ timeout: 5 }); await temp?.cleanup();
   if (dir) await rm(dir, { recursive: true, force: true });
@@ -33,21 +31,21 @@ async function fixture(type: "document" | "artifact" = "document") {
   return { ...f, scope, issue };
 }
 
-it.each(["document", "artifact"] as const)("automatically rebinds a %s selector after generation advancement", async type => {
+it.each(["document", "artifact"] as const)("adopts a %s selector fallback product after generation advancement", async type => {
   const f = await fixture(type);
-  const locks = vi.spyOn(PgSelectBase.prototype, "for");
   const selected = await selectSameRunWorkProduct(db, f.scope);
   expect(selected).toMatchObject({ product: { id: f.product.id }, file: f.file,
     producer: { executionGeneration: 1 } });
-  expect((await f.read()).metadata?.workflowProducerRebind).toMatchObject({ fromGeneration: 1,
-    reboundAtGeneration: 3, reason: "automatic_producer_provenance_rebind" });
-  expect((await f.read()).sourceExecutionGeneration).toBe(1);
-  expect(await f.events()).toHaveLength(1);
-  const queries = locks.mock.contexts.map(q => (q as unknown as { toSQL(): { sql: string; params: unknown[] } }).toSQL())
-    .filter(q => q.sql.includes('"issue_work_products"."title" ='));
-  expect(queries).toHaveLength(2);
-  expect(queries.every(q => q.sql.endsWith("for update"))).toBe(true);
-  expect(queries.map(q => q.params[2])).toEqual([type, type === "document" ? "artifact" : "document"]);
+  const row = await f.read();
+  expect(row.metadata?.workflowProducerRebind).toBeUndefined();
+  expect(row.metadata?.checkpointArtifactAdoption).toMatchObject({
+    schemaVersion: "workflow.checkpoint-artifact-adoption.v2",
+    adoptedByCheckpointModel: true,
+    executionGeneration: 1,
+    adoptingExecutionGeneration: 3,
+  });
+  expect(row.sourceExecutionGeneration).toBe(1);
+  expect(await f.events()).toEqual([]);
 });
 
 it.each(["missing", "duplicate", "wrong-title", "archived"])("rejects %s fallback selection without issuing authority", async fault => {

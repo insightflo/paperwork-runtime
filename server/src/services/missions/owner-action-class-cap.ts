@@ -30,6 +30,7 @@ type AdoptProducerEditsInvocation = {
 export function isAdoptProducerEditsEligible(invocation: AdoptProducerEditsInvocation | null | undefined): boolean {
   const conflictReason = invocation?.producerRebindDiagnostic?.conflictReason;
   return invocation?.dispatchError === "workproduct_selector_rebind_bytes_mismatch"
+    || invocation?.dispatchError === "workproduct_selector_checkpoint_adoption_bytes_mismatch"
     || (invocation?.dispatchError === "workproduct_selector_stale_producer"
       && (conflictReason === "producer_rebind_bytes_changed" || conflictReason === "producer_rebind_iteration_mismatch"));
 }

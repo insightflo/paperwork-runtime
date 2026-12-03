@@ -8,6 +8,22 @@ function errorMessage(error: unknown): string {
   return message.split("\n")[0] || "unknown error";
 }
 
+let exitCodeBridgeInstalled = false;
+
+function installEmbeddedPostgresExitCodeBridge(): void {
+  if (exitCodeBridgeInstalled) return;
+  exitCodeBridgeInstalled = true;
+  let beforeExitCode: number | undefined;
+  process.on("beforeExit", () => {
+    beforeExitCode = typeof process.exitCode === "number" ? process.exitCode : undefined;
+  });
+  process.on("exit", () => {
+    if (typeof beforeExitCode === "number" && beforeExitCode !== 0) {
+      process.exitCode = beforeExitCode;
+    }
+  });
+}
+
 export async function setup(): Promise<(() => Promise<void>) | undefined> {
   if (process.env.PAPERCLIP_TEST_DISABLE_SHARED_PG === "1") return undefined;
 
@@ -19,6 +35,8 @@ export async function setup(): Promise<(() => Promise<void>) | undefined> {
       `[embedded-postgres] shared test instance unavailable; using per-test fallback: ${errorMessage(error)}`,
     );
     return undefined;
+  } finally {
+    installEmbeddedPostgresExitCodeBridge();
   }
 
   const previous = new Map(

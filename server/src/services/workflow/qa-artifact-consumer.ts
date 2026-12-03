@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { preparePublicationVerifyConsumer } from './publication-verify-consumer.js';
 import { loadArtifactAttempt, type FrozenArtifactAttempt } from "./artifact-contract-runtime.js";
 import type { PublicationScope } from "./publication-result.js";
@@ -63,7 +64,12 @@ export async function prepareQaConsumer(input: QaDispatchScope & { parameters: u
     if (bindings.length !== 1) throw new Error("qa_artifact_consumer_binding_required");
     const producer = await selectOfficialWorkProduct(input.db, { companyId: input.companyId, workflowRunId: run.id,
       stepId: bindings[0].referencedStepId, selector: { type: "document", title: path.basename(receipt.input.path) }, pinnedId: receipt.input.workProductId });
-    if (producer.file !== receipt.input.path) throw new Error("qa_artifact_consumer_producer_changed");
+    if (producer.file !== receipt.input.path
+      || !isDeepStrictEqual(producer.producer, receipt.input.producer)
+      || (producer.producer.sha256 !== undefined && producer.producer.sha256 !== receipt.input.sha256)
+      || (producer.producer.byteSize !== undefined && producer.producer.byteSize !== receipt.input.byteSize)) {
+      throw new Error("qa_artifact_consumer_producer_changed");
+    }
     if (reused) {
       // A path from another run is not authority. The current consumer must pin the
       // exact product through the existing approval/seed reader, which rechecks bytes.

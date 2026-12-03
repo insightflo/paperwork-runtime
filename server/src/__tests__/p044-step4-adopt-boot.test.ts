@@ -136,34 +136,34 @@ async function seedWorld(options: { upstreamCompletedAt?: Date } = {}) {
 }
 
 describe("P0-44 step-owned adopt_artifacts", () => {
-  it("default OFF keeps missing-provenance board artifacts rejected", async () => {
+  it("default ON adopts a missing-provenance board artifact in the same step without canary env, while still rejecting unlinked createdByRunId", async () => {
     const world = await seedWorld();
-    await world.addProduct();
-    await expect(world.select()).rejects.toThrow("workproduct_selector_provenance_missing");
+    const product = await world.addProduct();
+    expect((await world.select()).product.id).toBe(product.id);
+    const [stored] = await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, product.id));
+    expect(stored?.metadata?.checkpointArtifactAdoption).toMatchObject({ schemaVersion: "workflow.checkpoint-artifact-adoption.v2", adoptedByCheckpointModel: true });
+    const unlinked = await seedWorld();
+    await unlinked.addProduct({ createdByRunId: unlinked.generationOneHeartbeatId });
+    await expect(unlinked.select()).rejects.toThrow("workproduct_selector_provenance_missing");
   });
 
   it("canary adopts a board/operator artifact in the same company+mission+step and records audit metadata", async () => {
     const world = await seedWorld();
-    vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", world.missionId);
     const product = await world.addProduct();
     const selected = await world.select();
     expect(selected.product.id).toBe(product.id);
     expect(selected.producer.stepId).toBe("produce");
     const [stored] = await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, product.id));
     expect(stored?.metadata?.checkpointArtifactAdoption).toMatchObject({
-      schemaVersion: "workflow.checkpoint-artifact-adoption.v2",
-      adoptedByCheckpointModel: true,
-      artifactUpdatedAt: product.updatedAt.toISOString(),
-      producerStepId: "produce",
+      schemaVersion: "workflow.checkpoint-artifact-adoption.v2", adoptedByCheckpointModel: true,
+      artifactUpdatedAt: product.updatedAt.toISOString(), producerStepId: "produce",
       companyId: world.companyId, missionId: world.missionId, workflowRunId: world.runId, stepRunId: world.producerStepRunId,
-      executionGeneration: 3, retryCount: 0, iterationIndex: 0, adoptingExecutionGeneration: 3,
-      ...CONTENT_SEAL,
+      executionGeneration: 3, retryCount: 0, iterationIndex: 0, adoptingExecutionGeneration: 3, ...CONTENT_SEAL,
     });
   });
 
   it("canary tolerates generation drift and a reopened issue checkout inside the same step", async () => {
     const world = await seedWorld();
-    vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", world.missionId);
     const product = await world.addProduct({ issueId: world.oldIssueId, createdByRunId: world.generationOneHeartbeatId, sourceExecutionGeneration: 1,
       provenance: { ...world.provenance(1), heartbeatRunId: world.generationOneHeartbeatId } });
     const selected = await world.select();
@@ -177,19 +177,15 @@ describe("P0-44 step-owned adopt_artifacts", () => {
     expect(stored?.metadata?.checkpointArtifactAdoption).toMatchObject({ schemaVersion: "workflow.checkpoint-artifact-adoption.v2",
       executionGeneration: 1, adoptingExecutionGeneration: 3 });
   });
-
   it("canary rejects when an upstream predecessor completed after artifact updatedAt", async () => {
     const artifactTime = new Date(Date.now() - 3 * hour);
     const world = await seedWorld({ upstreamCompletedAt: new Date(Date.now() - hour) });
-    vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", world.missionId);
     await world.addProduct({ provenance: world.provenance(3), updatedAt: artifactTime });
     await expect(world.select()).rejects.toThrow("upstream_predecessor_newer_than_artifact");
   });
-
   it("canary rejects cross-company and cross-mission provenance instead of adopting it", async () => {
     for (const kind of ["company", "mission"] as const) {
       const world = await seedWorld();
-      vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", world.missionId);
       const alienCompany = randomUUID();
       if (kind === "company") {
         await db.insert(companies).values({ id: alienCompany, name: "alien", issuePrefix: `A${alienCompany.slice(0, 6)}` });
@@ -199,7 +195,6 @@ describe("P0-44 step-owned adopt_artifacts", () => {
         : { ...world.provenance(3), missionId: randomUUID() };
       await world.addProduct({ provenance });
       await expect(world.select()).rejects.toThrow(/workproduct_selector/);
-      vi.unstubAllEnvs();
     }
   });
 });

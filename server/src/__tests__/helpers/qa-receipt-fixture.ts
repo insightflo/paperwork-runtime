@@ -43,8 +43,12 @@ export async function fixture(producerScript?: string) {
   const content = path.join(dir, "content.json"), assetsDir = path.join(dir, "assets");
   await writeFile(content, JSON.stringify({ title: "Title", summary: "Summary", tags: ["tag1", "tag2", "tag3"], blocks: [{ type: "image", assetFile: "hero.png", alt: "Hero" }] }));
   await writeFile(path.join(assetsDir, "hero.png"), Buffer.from("89504e470d0a1a0a00000000", "hex"));
-  await workProductService(db).createForIssue(issueId, companyId, { provider: "local_file", type: "document", title: "content.json", status: "active",
+  const product = await workProductService(db).createForIssue(issueId, companyId, { provider: "local_file", type: "document", title: "content.json", status: "active",
     createdByRunId: heartbeatId, metadata: { path: content } });
+  const rewriteContent = async (body: string | Buffer) => {
+    await writeFile(content, body);
+    await workProductService(db).restampProducer(product!.id, heartbeatId, { path: content });
+  };
   let script = producerScript;
   if (!script) {
     script = path.join(root, `${toolId}.mjs`);
@@ -65,6 +69,6 @@ writeFileSync(4,JSON.stringify(q)); console.log('not JSON; stdout is diagnostic 
     step: { ...steps[1], toolArgs: { content: "{$steps.write.workProductPath}" } }, workflowSteps: steps });
   const invoke = () => executeCoreWorkflowTool({ db, companyId, toolName: "local-qa", workflowRunId: runId, stepRunId: qaId, stepId: "qa",
     requestId, parameters: { content, assetsDir, section: "tech-blog" } });
-  return { companyId, runId, qaId, missionId, content, assetsDir, requestId, invoke, toolId, adapterConfig };
+  return { companyId, runId, qaId, missionId, content, assetsDir, requestId, invoke, rewriteContent, toolId, adapterConfig };
 }
 
