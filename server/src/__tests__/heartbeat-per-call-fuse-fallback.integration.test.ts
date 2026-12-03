@@ -189,13 +189,19 @@ describeEmbeddedPostgres("P0-59 per_call_time_fuse_exceeded 2x consecutive fallb
     expect(await successorsOf(db, onIssueB.run.id)).toHaveLength(0);
   });
 
-  it("6. keeps turn_budget_exceeded unconditionally excluded from adapter fallback", async () => {
+  it("6. keeps single-hit turn_budget_exceeded and 2x permanently excluded classes out of adapter fallback", async () => {
     const f = await seed(db);
-    const tbFail = () => ({ ...successfulAdapterResult(), exitCode: 1, errorCode: "turn_budget_exceeded", errorMessage: "turn budget reached", provider: "openai", model: "model-primary" });
-    executeSpy.mockImplementationOnce(async () => tbFail()).mockImplementationOnce(async () => tbFail());
+    const fail = (errorCode: string, errorMessage: string) =>
+      ({ ...successfulAdapterResult(), exitCode: 1, errorCode, errorMessage, provider: "openai", model: "model-primary" });
+    executeSpy
+      .mockImplementationOnce(async () => fail("turn_budget_exceeded", "turn budget reached"))
+      .mockImplementationOnce(async () => fail("no_progress_loop", "no progress"))
+      .mockImplementationOnce(async () => fail("no_progress_loop", "no progress"));
+    const first = await invokeAndSettle(db, f);
+    expect(await successorsOf(db, first.run.id)).toHaveLength(0);
     await invokeAndSettle(db, f);
-    const second = await invokeAndSettle(db, f);
-    expect(await successorsOf(db, second.run.id)).toHaveLength(0);
+    const third = await invokeAndSettle(db, f);
+    expect(await successorsOf(db, third.run.id)).toHaveLength(0);
     const wakes = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.agentId, f.agentId));
     expect(wakes.filter((w) => w.reason === "adapter_fallback")).toHaveLength(0);
   });

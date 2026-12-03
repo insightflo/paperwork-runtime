@@ -12,7 +12,7 @@ import {
   shouldBlockDevinLocalFallbackCandidate,
 } from "./heartbeat-adapter-routing.js";
 import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-local-recovery.js";
-import { EXECUTION_TARGET_CONTEXT_KEY, adapterFallbackEligibility } from "./heartbeat-fallback-eligibility.js";
+import { CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD, EXECUTION_TARGET_CONTEXT_KEY, adapterFallbackEligibility, isConsecutiveNonExecutableFailureCode } from "./heartbeat-fallback-eligibility.js";
 import { PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE, isNonRetryableTypedFailureErrorCode } from "./heartbeat-retry-context.js";
 import { enqueueAdapterFallbackRun, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
@@ -85,11 +85,9 @@ export function resolvePersistedExecutionTargetKey(run: PersistedExecutionTarget
   return JSON.stringify([adapterType.toLowerCase(), target.provider?.toLowerCase() ?? null, target.model.toLowerCase()]);
 }
 
-export function countConsecutivePerCallTimeFuseRows(input: {
-  currentTargetKey: string;
-  priorRows: ReadonlyArray<ConsecutiveFuseScanRow>;
-  defaultAdapterType: string;
-}): number {
+export type ConsecutiveNonExecutableFailureStreak = { readonly count: number; readonly errorCodes: readonly string[]; readonly allPerCallTimeFuse: boolean };
+
+export function countConsecutivePerCallTimeFuseRows(input: { currentTargetKey: string; priorRows: ReadonlyArray<ConsecutiveFuseScanRow>; defaultAdapterType: string }): number {
   let consecutiveCount = 1;
   for (const row of input.priorRows) {
     if (row.status !== "failed" || row.errorCode !== PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE) break;
@@ -99,87 +97,110 @@ export function countConsecutivePerCallTimeFuseRows(input: {
   return consecutiveCount;
 }
 
-export async function countConsecutivePerCallTimeFuse(db: Db, finalizedRun: HeartbeatRunRow, agent: Pick<AgentRow, "adapterType">): Promise<number> {
-  if (finalizedRun.status !== "failed" || finalizedRun.errorCode !== PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE || finalizedRun.issueId === null) {
-    return 0;
+export function countConsecutiveNonExecutableFailureRows(input: {
+  currentTargetKey: string; currentErrorCode: string | null | undefined;
+  priorRows: ReadonlyArray<ConsecutiveFuseScanRow>; defaultAdapterType: string;
+}): ConsecutiveNonExecutableFailureStreak {
+  if (!isConsecutiveNonExecutableFailureCode(input.currentErrorCode)) return { count: 0, errorCodes: [], allPerCallTimeFuse: false };
+  const errorCodes: string[] = [input.currentErrorCode];
+  for (const row of input.priorRows) {
+    if (row.status !== "failed" || !isConsecutiveNonExecutableFailureCode(row.errorCode)) break;
+    if (resolvePersistedExecutionTargetKey(row, input.defaultAdapterType) !== input.currentTargetKey) break;
+    errorCodes.push(row.errorCode);
   }
-  const currentTargetKey = resolvePersistedExecutionTargetKey(finalizedRun, agent.adapterType);
-  if (!currentTargetKey) return 0;
+  return { count: errorCodes.length, errorCodes, allPerCallTimeFuse: errorCodes.every((code) => code === PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE) };
+}
 
+async function fetchPriorTerminalRunsForStreak(db: Db, finalizedRun: HeartbeatRunRow): Promise<ConsecutiveFuseScanRow[]> {
+  if (finalizedRun.issueId === null) return [];
   const workflowConditions = finalizedRun.workflowStepRunId !== null
-    ? [
-        eq(heartbeatRuns.workflowStepRunId, finalizedRun.workflowStepRunId),
-        ...(finalizedRun.workflowExecutionGeneration !== null
-          ? [eq(heartbeatRuns.workflowExecutionGeneration, finalizedRun.workflowExecutionGeneration)]
-          : []),
-      ]
+    ? [eq(heartbeatRuns.workflowStepRunId, finalizedRun.workflowStepRunId), ...(finalizedRun.workflowExecutionGeneration !== null ? [eq(heartbeatRuns.workflowExecutionGeneration, finalizedRun.workflowExecutionGeneration)] : [])]
     : [isNull(heartbeatRuns.workflowStepRunId)];
 
-  const priorRows = await db
+  return db
     .select({
       id: heartbeatRuns.id, status: heartbeatRuns.status, errorCode: heartbeatRuns.errorCode,
       retryOfRunId: heartbeatRuns.retryOfRunId, contextSnapshot: heartbeatRuns.contextSnapshot, usageJson: heartbeatRuns.usageJson,
     })
     .from(heartbeatRuns)
     .where(and(
-      eq(heartbeatRuns.companyId, finalizedRun.companyId),
-      eq(heartbeatRuns.issueId, finalizedRun.issueId),
-      eq(heartbeatRuns.agentId, finalizedRun.agentId),
-      ...workflowConditions,
-      inArray(heartbeatRuns.status, [...TERMINAL_RUN_STATUSES]),
-      ne(heartbeatRuns.id, finalizedRun.id),
-      or(
-        lt(heartbeatRuns.createdAt, finalizedRun.createdAt),
-        and(eq(heartbeatRuns.createdAt, finalizedRun.createdAt), lt(heartbeatRuns.id, finalizedRun.id)),
-      ),
+      eq(heartbeatRuns.companyId, finalizedRun.companyId), eq(heartbeatRuns.issueId, finalizedRun.issueId), eq(heartbeatRuns.agentId, finalizedRun.agentId),
+      ...workflowConditions, inArray(heartbeatRuns.status, [...TERMINAL_RUN_STATUSES]), ne(heartbeatRuns.id, finalizedRun.id),
+      or(lt(heartbeatRuns.createdAt, finalizedRun.createdAt), and(eq(heartbeatRuns.createdAt, finalizedRun.createdAt), lt(heartbeatRuns.id, finalizedRun.id))),
     ))
     .orderBy(desc(heartbeatRuns.createdAt), desc(heartbeatRuns.id))
     .limit(CONSECUTIVE_FUSE_SCAN_LIMIT);
+}
 
-  return countConsecutivePerCallTimeFuseRows({ currentTargetKey, priorRows, defaultAdapterType: agent.adapterType });
+export async function countConsecutivePerCallTimeFuse(db: Db, finalizedRun: HeartbeatRunRow, agent: Pick<AgentRow, "adapterType">): Promise<number> {
+  if (finalizedRun.status !== "failed" || finalizedRun.errorCode !== PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE || finalizedRun.issueId === null) return 0;
+  const currentTargetKey = resolvePersistedExecutionTargetKey(finalizedRun, agent.adapterType);
+  if (!currentTargetKey) return 0;
+  return countConsecutivePerCallTimeFuseRows({ currentTargetKey, priorRows: await fetchPriorTerminalRunsForStreak(db, finalizedRun), defaultAdapterType: agent.adapterType });
+}
+
+export async function countConsecutiveNonExecutableFailures(
+  db: Db, finalizedRun: HeartbeatRunRow, agent: Pick<AgentRow, "adapterType">, failedErrorCode?: string | null,
+): Promise<ConsecutiveNonExecutableFailureStreak> {
+  const currentErrorCode = finalizedRun.errorCode ?? failedErrorCode ?? null;
+  if (finalizedRun.status !== "failed" || !isConsecutiveNonExecutableFailureCode(currentErrorCode) || finalizedRun.issueId === null) {
+    return { count: 0, errorCodes: [], allPerCallTimeFuse: false };
+  }
+  const currentTargetKey = resolvePersistedExecutionTargetKey(finalizedRun, agent.adapterType);
+  if (!currentTargetKey) return { count: 0, errorCodes: [], allPerCallTimeFuse: false };
+  const priorRows = await fetchPriorTerminalRunsForStreak(db, finalizedRun);
+  return countConsecutiveNonExecutableFailureRows({ currentTargetKey, currentErrorCode, priorRows, defaultAdapterType: agent.adapterType });
+}
+
+function resolveFailureAdapterFallbackPlan(finalizedRun: HeartbeatRunRow, agent: AgentRow) {
+  const fb = resolveAdapterFallbackConfig(agent.adapterConfig);
+  const currentFallbackAttempt = resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot);
+  const selectedFallback = fb
+    ? selectNextAdapterFallbackEntry({
+        fallback: fb, currentAttempt: currentFallbackAttempt, defaultAdapterType: agent.adapterType,
+        defaultCommand: readNonEmptyString(parseObject(agent.adapterConfig).command) ?? undefined,
+        isCandidateBlocked: (candidate) =>
+          globalUsageLimitGate.isBlocked(candidate).blocked
+          || (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE && shouldBlockDevinLocalFallbackCandidate(finalizedRun.contextSnapshot)),
+      })
+    : null;
+  const canQueue = Boolean(fb && fb.automatic && shouldQueueRunFailureAdapterFallback({ run: finalizedRun, fallback: fb }) && selectedFallback);
+  return { fb, currentFallbackAttempt, selectedFallback, canQueue };
+}
+
+export async function resolveConsecutiveNonExecutableFallbackPrecheck(input: {
+  db: Db; finalizedRun: HeartbeatRunRow; agent: AgentRow; failedErrorCode: string | null;
+  overload: boolean; devinLocalRoutingRecovery: DevinLocalRoutingRecovery | null;
+}): Promise<{ skipSameModelRetries: boolean; streak: ConsecutiveNonExecutableFailureStreak | null }> {
+  if (input.overload || input.devinLocalRoutingRecovery || !isConsecutiveNonExecutableFailureCode(input.failedErrorCode)) {
+    return { skipSameModelRetries: false, streak: null };
+  }
+  const streak = await countConsecutiveNonExecutableFailures(input.db, input.finalizedRun, input.agent, input.failedErrorCode);
+  const canQueue = streak.count >= CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD
+    && resolveFailureAdapterFallbackPlan(input.finalizedRun, input.agent).canQueue;
+  return { skipSameModelRetries: canQueue, streak };
 }
 
 export async function maybeEnqueueFailureAdapterFallback(input: {
-  deps: HeartbeatRetryEnqueueDeps;
-  finalizedRun: HeartbeatRunRow;
-  agent: AgentRow;
-  failedErrorCode: string | null;
-  exitCode: number | null;
-  errorMessage: string | null;
-  transientRetryQueued: boolean;
-  overload: boolean;
-  turnBudgetContinuationQueued: boolean;
-  turnBudgetSuppressFallback: boolean;
-  devinLocalRoutingRecovery: DevinLocalRoutingRecovery | null;
-  nextSeq: () => number;
+  deps: HeartbeatRetryEnqueueDeps; finalizedRun: HeartbeatRunRow; agent: AgentRow;
+  failedErrorCode: string | null; exitCode: number | null; errorMessage: string | null;
+  transientRetryQueued: boolean; overload: boolean; turnBudgetContinuationQueued: boolean;
+  turnBudgetSuppressFallback: boolean; devinLocalRoutingRecovery: DevinLocalRoutingRecovery | null;
+  consecutiveStreak?: ConsecutiveNonExecutableFailureStreak | null; nextSeq: () => number;
 }): Promise<HeartbeatRunRow | null> {
-  if (input.transientRetryQueued || input.overload || input.turnBudgetContinuationQueued || input.turnBudgetSuppressFallback) {
-    return null;
-  }
-  const consecutivePerCallTimeFuseCount = input.failedErrorCode === PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE
-    ? await countConsecutivePerCallTimeFuse(input.deps.db, input.finalizedRun, input.agent)
-    : undefined;
-  const eligibility = adapterFallbackEligibility(input.failedErrorCode, { consecutivePerCallTimeFuseCount });
-  const promotedPerCallFuse = eligibility.eligible && eligibility.failureClass === PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE;
-  if (!eligibility.eligible || (isNonRetryableTypedFailureErrorCode(input.failedErrorCode) && !promotedPerCallFuse)) {
-    return null;
-  }
-
-  const fb = resolveAdapterFallbackConfig(input.agent.adapterConfig);
-  const currentFallbackAttempt = resolveAdapterFallbackAttempt(input.finalizedRun.contextSnapshot);
-  const selectedFallback = fb
-    ? selectNextAdapterFallbackEntry({
-        fallback: fb,
-        currentAttempt: currentFallbackAttempt,
-        defaultAdapterType: input.agent.adapterType,
-        defaultCommand: readNonEmptyString(parseObject(input.agent.adapterConfig).command) ?? undefined,
-        isCandidateBlocked: (candidate) =>
-          globalUsageLimitGate.isBlocked(candidate).blocked
-          || (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE
-            && shouldBlockDevinLocalFallbackCandidate(input.finalizedRun.contextSnapshot)),
-      })
+  if (input.transientRetryQueued || input.overload || input.turnBudgetContinuationQueued || input.turnBudgetSuppressFallback) return null;
+  const streak = isConsecutiveNonExecutableFailureCode(input.failedErrorCode)
+    ? (input.consecutiveStreak ?? await countConsecutiveNonExecutableFailures(input.deps.db, input.finalizedRun, input.agent, input.failedErrorCode))
     : null;
+  const eligibility = adapterFallbackEligibility(input.failedErrorCode, {
+    consecutiveNonExecutableFailureCount: streak?.count,
+    consecutivePerCallTimeFuseCount: streak?.allPerCallTimeFuse ? streak.count : undefined,
+  });
+  const promotedConsecutiveNonExec = eligibility.eligible && Boolean(streak && streak.count >= CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD);
+  const promotedPerCallFuse = eligibility.eligible && eligibility.failureClass === PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE;
+  if (!eligibility.eligible || (isNonRetryableTypedFailureErrorCode(input.failedErrorCode) && !promotedPerCallFuse)) return null;
 
+  const { fb, currentFallbackAttempt, selectedFallback, canQueue } = resolveFailureAdapterFallbackPlan(input.finalizedRun, input.agent);
   if (input.devinLocalRoutingRecovery) {
     return enqueueDevinLocalRoutingRecoveryFallback({
       deps: input.deps, run: input.finalizedRun, agent: input.agent, seq: input.nextSeq(),
@@ -187,38 +208,36 @@ export async function maybeEnqueueFailureAdapterFallback(input: {
     });
   }
 
-  const fuseMeta = promotedPerCallFuse ? { consecutiveFuseCount: consecutivePerCallTimeFuseCount } : {};
+  const streakMeta = promotedConsecutiveNonExec && streak
+    ? { consecutiveFailureCount: streak.count, consecutiveErrorCodes: streak.errorCodes, ...(promotedPerCallFuse && streak.allPerCallTimeFuse ? { consecutiveFuseCount: streak.count } : {}) }
+    : {};
   const emitWarn = (message: string, payload: Record<string, unknown>) =>
     input.deps.appendRunEvent(input.finalizedRun, input.nextSeq(), {
       eventType: "lifecycle", stream: "system", level: "warn", message,
-      payload: { exitCode: input.exitCode, errorMessage: input.errorMessage, ...payload, ...fuseMeta },
+      payload: { exitCode: input.exitCode, errorMessage: input.errorMessage, ...payload, ...streakMeta },
     });
 
   if (fb && !fb.automatic) {
-    await emitWarn("Run failed - adapter fallback automatic disabled", {
-      fallbackAttempt: currentFallbackAttempt, reason: "fallback_automatic_disabled",
-    });
+    await emitWarn("Run failed - adapter fallback automatic disabled", { fallbackAttempt: currentFallbackAttempt, reason: "fallback_automatic_disabled" });
     return null;
   }
-  if (fb && shouldQueueRunFailureAdapterFallback({ run: input.finalizedRun, fallback: fb }) && selectedFallback) {
+  if (fb && canQueue && selectedFallback) {
+    const fallbackReason = promotedPerCallFuse && streak?.allPerCallTimeFuse
+      ? PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE
+      : promotedConsecutiveNonExec ? "consecutive_non_executable_failure" : "run_failed";
     const fallbackRun = await enqueueAdapterFallbackRun(input.deps, input.finalizedRun, input.agent, new Date(), {
-      fallbackCommand: selectedFallback.resolvedCommand,
-      fallbackProvider: selectedFallback.entry.provider,
-      fallbackModel: selectedFallback.entry.model,
+      fallbackCommand: selectedFallback.resolvedCommand, fallbackProvider: selectedFallback.entry.provider, fallbackModel: selectedFallback.entry.model,
       fallbackThinking: selectedFallback.entry.thinking ?? resolveAdapterFallbackThinking(fb, currentFallbackAttempt + 1),
       ...(selectedFallback.resolvedAdapterType !== input.agent.adapterType ? { fallbackAdapterType: selectedFallback.resolvedAdapterType } : {}),
-      fallbackCandidateIndex: selectedFallback.candidateIndex,
-      fallbackReason: promotedPerCallFuse ? PER_CALL_TIME_FUSE_EXCEEDED_ERROR_CODE : "run_failed",
+      fallbackCandidateIndex: selectedFallback.candidateIndex, fallbackReason,
     });
     await emitWarn(`Run failed — queued fallback ${fallbackRun?.id ?? ""}`.trim(), { fallbackRunId: fallbackRun?.id ?? null });
     return fallbackRun;
   }
   if (fb) {
     await emitWarn("Run failed - adapter fallback suppressed", {
-      fallbackCommand: fb.command,
-      fallbackAttempt: currentFallbackAttempt,
-      reason: isTerminalAdapterFallbackConfigurationFailure(input.finalizedRun)
-        ? "terminal_fallback_configuration_failure" : "fallback_attempt_limit_reached",
+      fallbackCommand: fb.command, fallbackAttempt: currentFallbackAttempt,
+      reason: isTerminalAdapterFallbackConfigurationFailure(input.finalizedRun) ? "terminal_fallback_configuration_failure" : "fallback_attempt_limit_reached",
     });
   }
   return null;

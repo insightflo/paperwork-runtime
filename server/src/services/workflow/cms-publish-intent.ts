@@ -5,6 +5,10 @@ import { activityLog, effectIntents, workflowRuns, workflowStepRuns, type Db, ty
 import type { ArtifactContract } from "@paperclipai/shared";
 
 export const CMS_PUBLISH_EFFECT_KIND = "workflow.cms_publish";
+export const DEFAULT_PUBLICATION_EFFECT_KIND = "workflow.external_effect";
+export function resolvePublicationEffectKind(contract?: Pick<ArtifactContract, "resultAdapter" | "publication"> | null): string {
+  return contract?.publication?.effectKind ?? (contract?.resultAdapter === "legacy-publication" ? CMS_PUBLISH_EFFECT_KIND : DEFAULT_PUBLICATION_EFFECT_KIND);
+}
 const INTENT_SNAPSHOT_VERSION = "cms-publish-intent.v1";
 
 function canonicalize(value: unknown): unknown {
@@ -110,25 +114,20 @@ async function audit(db: Db, row: EffectIntent, action: string, details: Record<
   });
 }
 
-function keys(input: { companyId: string; contentId: string; payload: unknown }, generationKey = canonicalJson({ schemaVersion: 1 })) {
-  const anchorKey = canonicalJson({ contentId: input.contentId });
-  const paramsHash = sha256(canonicalJson(input.payload));
+function keys(input: { companyId: string; contentId: string; payload: unknown; effectKind?: string }, generationKey = canonicalJson({ schemaVersion: 1 })) {
+  const anchorKey = canonicalJson({ contentId: input.contentId }), paramsHash = sha256(canonicalJson(input.payload));
   const effectId = sha256(canonicalJson({
-    companyId: input.companyId,
-    effectKind: CMS_PUBLISH_EFFECT_KIND,
-    anchorKey,
-    generationKey,
-    paramsHash,
+    companyId: input.companyId, effectKind: input.effectKind ?? CMS_PUBLISH_EFFECT_KIND, anchorKey, generationKey, paramsHash,
   }));
   return { anchorKey, generationKey, paramsHash, effectId };
 }
 
-async function expireStale(db: Db, companyId: string, ttlHours: number, now: Date) {
+async function expireStale(db: Db, companyId: string, ttlHours: number, now: Date, effectKind = CMS_PUBLISH_EFFECT_KIND) {
   if (ttlHours <= 0) return;
   const cutoff = now.getTime() - ttlHours * 60 * 60 * 1000;
   const rows = await db.select().from(effectIntents).where(and(
     eq(effectIntents.companyId, companyId),
-    eq(effectIntents.effectKind, CMS_PUBLISH_EFFECT_KIND),
+    eq(effectIntents.effectKind, effectKind),
     eq(effectIntents.status, "intent"),
   ));
   for (const row of rows) {
@@ -178,28 +177,29 @@ export async function prepareCmsPublishIntent(db: Db, input: {
   contentId: string;
   payload: unknown;
   attemptRunId: string;
+  effectKind?: string;
   publicationScope?: unknown;
   ttlHours?: number;
   now?: Date;
 }): Promise<CmsPublishIntentClaim> {
-  const now = input.now ?? new Date();
-  await expireStale(db, input.companyId, input.ttlHours ?? cmsPublishIntentTtlHours(), now);
+  const now = input.now ?? new Date(), effectKind = input.effectKind ?? CMS_PUBLISH_EFFECT_KIND;
+  await expireStale(db, input.companyId, input.ttlHours ?? cmsPublishIntentTtlHours(), now, effectKind);
   const anchorKey = canonicalJson({ contentId: input.contentId }), payloadHash = sha256(canonicalJson(input.payload));
   for (let round = 0; round < 2; round += 1) {
     const rows = (await db.select().from(effectIntents).where(and(
       eq(effectIntents.companyId, input.companyId),
-      eq(effectIntents.effectKind, CMS_PUBLISH_EFFECT_KIND),
+      eq(effectIntents.effectKind, effectKind),
       eq(effectIntents.anchorKey, anchorKey),
     ))).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     const expiredReplacements = rows.filter(row => row.paramsHash === payloadHash && row.status === "expired").length;
-    const key = keys(input, expiredReplacements ? canonicalJson({ schemaVersion: 1, expiredReplacements }) : undefined);
+    const key = keys({ ...input, effectKind }, expiredReplacements ? canonicalJson({ schemaVersion: 1, expiredReplacements }) : undefined);
     const exact = rows.find(row => row.paramsHash === key.paramsHash && (row.status === "intent" || row.status === "applied"));
     if (!exact) {
       const blocking = rows.find(row => row.status === "intent" && row.paramsHash !== key.paramsHash);
       if (blocking) return { kind: "conflict", storedIntent: snapshotOf(blocking) };
       const values = {
         companyId: input.companyId,
-        effectKind: CMS_PUBLISH_EFFECT_KIND,
+        effectKind,
         effectId: key.effectId,
         anchorKey: key.anchorKey,
         generationKey: key.generationKey,

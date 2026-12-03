@@ -144,10 +144,10 @@ async function readSameRunWorkProduct(db: Db, scope: SameRunScope): Promise<Corr
     .innerJoin(workflowStepRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
     .where(and(eq(workflowRuns.id, scope.workflowRunId), eq(workflowRuns.companyId, scope.companyId), eq(workflowStepRuns.stepId, scope.stepId)));
   if (!source?.step.issueId || source.step.status !== "completed") throw new Error("workproduct_selector_producer_unavailable");
-  if (source.run.missionId && isCheckpointModelEnabledForMission(source.run.missionId)) {
+  if (isCheckpointModelEnabledForMission(source.run.missionId)) {
     return selectCheckpointStepOwnedWorkProduct(db, {
       scope,
-      run: source.run as typeof source.run & { missionId: string },
+      run: source.run,
       step: source.step,
     });
   }
