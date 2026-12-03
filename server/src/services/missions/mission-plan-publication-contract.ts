@@ -69,21 +69,23 @@ export function reviewQaToolInputContract(units: ReadonlyArray<Record<string, un
     for (const contract of selectedArtifactContracts(unit, tools)) {
       if (contract.role !== "qa") continue;
       const names = contract.inputParams;
+      const contentName = names.content ?? "content", htmlName = names.html ?? "html", manifestName = names.manifest ?? "manifest", assetsName = names.assetsDir;
+      const contentSpec = assetsName ? `${contentName} + ${assetsName}` : contentName;
       const hasContent = nonEmptyStringArg(args, names.content);
       const hasHtml = nonEmptyStringArg(args, names.html);
       if (hasContent && hasHtml) {
         return [{ code: "invalid_qa_tool_input_contract", severity: "invalid",
-          message: "QA tool unit cannot pass both html and content inputs; pass content (content.json) + assetsDir (preferred) or html + declared bundleManifest." }];
+          message: `QA tool unit cannot pass both ${htmlName} and ${contentName} inputs; pass ${contentSpec} (preferred) or ${htmlName} + declared ${manifestName}.` }];
       }
       if (hasHtml) {
         const hasManifest = Boolean(contract.bundleManifest) && nonEmptyStringArg(args, names.manifest);
         if (!hasManifest) {
           return [{ code: "invalid_qa_tool_input_contract", severity: "invalid",
-            message: "QA tool unit passed html input without its declared bundleManifest argument; pass content (content.json) + assetsDir (preferred) or bind both html and the declared manifest argument." }];
+            message: `QA tool unit passed ${htmlName} input without its declared ${manifestName} argument; pass ${contentSpec} (preferred) or bind both ${htmlName} and ${manifestName}.` }];
         }
       } else if (hasContent && names.assetsDir && !nonEmptyStringArg(args, names.assetsDir)) {
         return [{ code: "invalid_qa_tool_input_contract", severity: "invalid",
-          message: "QA tool unit passed content input without its required assetsDir argument." }];
+          message: `QA tool unit passed ${contentName} input without its required ${assetsName} argument.` }];
       }
     }
   }

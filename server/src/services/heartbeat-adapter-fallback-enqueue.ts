@@ -20,6 +20,7 @@ import {
   type TurnBudgetContinuationCheckpoint,
 } from "@paperclipai/adapter-utils";
 import {
+  TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
   TURN_BUDGET_CONTINUATION_COUNT_KEY,
   TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
   retryContext,
@@ -69,6 +70,10 @@ export async function enqueueAdapterFallbackRun(
   const fallbackAttempt = resolveAdapterFallbackAttempt(contextSnapshot) + 1;
   const inheritedContextSnapshot = { ...contextSnapshot };
   delete inheritedContextSnapshot[EXECUTION_TARGET_CONTEXT_KEY];
+  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY];
+  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY];
+  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_COUNT_KEY];
+  delete inheritedContextSnapshot[TURN_BUDGET_CONTINUATION_ADMISSION_KEY];
   const fallbackContextSnapshot = {
     ...inheritedContextSnapshot,
     ...(issueId ? { issueId } : {}),

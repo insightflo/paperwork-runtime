@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { heartbeatRuns, issues, issueWorkProducts, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { workProductProducerSchema, type WorkProductSelectors } from "@paperclipai/shared/validators/workflow-artifact";
@@ -12,7 +12,6 @@ import { stepCheckpointAttemptSchema, stepCheckpointIdentityFromRunStep, stepChe
 
 type Product = typeof issueWorkProducts.$inferSelect;
 type Run = typeof workflowRuns.$inferSelect;
-type MissionRun = Run & { missionId: string };
 type Step = typeof workflowStepRuns.$inferSelect;
 type Producer = z.infer<typeof workProductProducerSchema>;
 type Scope = { companyId: string; workflowRunId: string; stepId: string; selector: WorkProductSelectors[string]; pinnedId?: string };
@@ -42,8 +41,8 @@ const adoptionSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/), byteSize: z.number().int().nonnegative(),
 }).strict();
 
-type AdoptionInput = { product: Product; scope: Scope; step: Step; producer: Producer; sha256: string; byteSize: number };
-type SelectorInput = { run: MissionRun; scope: Scope; step: Step };
+type AdoptionInput = { product: Product; scope: Scope; step: Step; producer: Producer; sha256: string; byteSize: number; producerSealed: boolean };
+type SelectorInput = { run: Run; scope: Scope; step: Step };
 
 function producerCheckpoint(producer: Producer) {
   return { companyId: producer.companyId, missionId: producer.missionId, workflowRunId: producer.workflowRunId,
@@ -62,8 +61,7 @@ function sameOwnedStep(producer: Producer, input: SelectorInput): boolean {
 function selectorCardinalityError(products: ReadonlyArray<Pick<Product, "title">>, typesProbed: readonly string[]): Error {
   return Object.assign(new Error("workproduct_selector_not_exactly_one"), {
     [SELECTOR_DIAGNOSTIC_KEY]: {
-      schemaVersion: SELECTOR_DIAGNOSTIC_SCHEMA_VERSION,
-      kind: "cardinality",
+      schemaVersion: SELECTOR_DIAGNOSTIC_SCHEMA_VERSION, kind: "cardinality",
       reason: products.length === 0 ? "zero_active" : "multiple_active",
       candidateCount: products.length,
       candidateTitles: products.slice(0, 8).map((product) => product.title.slice(0, 160)),
@@ -77,11 +75,11 @@ function candidateInStepScope(product: Product, input: SelectorInput): boolean {
   return parsed.success ? sameOwnedStep(parsed.data, input) : product.issueId === input.step.issueId;
 }
 
-async function selectTypeCandidates(db: Db, input: { scope: Scope; run: MissionRun; step: Step }, type: string): Promise<Product[]> {
+async function selectTypeCandidates(db: Db, input: { scope: Scope; run: Run; step: Step }, type: string): Promise<Product[]> {
   const conditions = [
     eq(issueWorkProducts.companyId, input.scope.companyId),
     eq(issues.companyId, input.scope.companyId),
-    eq(issues.missionId, input.run.missionId),
+    input.run.missionId !== null ? eq(issues.missionId, input.run.missionId) : isNull(issues.missionId),
     input.scope.pinnedId ? eq(issueWorkProducts.id, input.scope.pinnedId) : ne(issueWorkProducts.status, "archived"),
     eq(issueWorkProducts.title, input.scope.selector.title),
     eq(issueWorkProducts.type, type),
@@ -131,7 +129,7 @@ async function heartbeatForAdoption(db: Db, product: Product, step: Step, compan
   return latest;
 }
 
-async function assertUpstreamFreshness(db: Db, input: { run: MissionRun; step: Step; artifactUpdatedAt: Date }): Promise<void> {
+async function assertUpstreamFreshness(db: Db, input: { run: Run; step: Step; artifactUpdatedAt: Date }): Promise<void> {
   const definition = await loadExecutionDefinition(db, input.run.id, { requireHistorical: false });
   const producerDefinition = definition.steps.find((step) => step.id === input.step.stepId);
   if (!producerDefinition) throw new Error("workproduct_selector_stale_producer");
@@ -177,6 +175,24 @@ function adoptionIdentityMatches(stored: NonNullable<ReturnType<typeof parseStor
     && value.adoptingExecutionGeneration <= input.step.executionGeneration;
 }
 
+function canSupersedeStaleAdoption(stored: NonNullable<ReturnType<typeof parseStoredAdoption>>, input: AdoptionInput): boolean {
+  if (!input.producerSealed) return false;
+  if (stored.kind === "v1") {
+    return stored.value.workflowRunId === input.scope.workflowRunId && stored.value.stepRunId === input.step.id
+      && stored.value.producerStepId === input.scope.stepId
+      && Date.parse(stored.value.artifactUpdatedAt) < input.product.updatedAt.getTime();
+  }
+  const v = stored.value, p = input.producer;
+  if (v.companyId !== p.companyId || v.missionId !== p.missionId
+    || v.workflowRunId !== p.workflowRunId || v.stepRunId !== p.stepRunId
+    || v.producerStepId !== input.scope.stepId || v.adoptingExecutionGeneration > input.step.executionGeneration) return false;
+  if (v.executionGeneration < p.executionGeneration) return true;
+  return v.executionGeneration === p.executionGeneration
+    && v.iterationIndex <= p.iterationIndex && v.retryCount <= p.retryCount
+    && (v.iterationIndex < p.iterationIndex || v.retryCount < p.retryCount
+      || Date.parse(v.artifactUpdatedAt) < input.product.updatedAt.getTime());
+}
+
 function assertReusableAdoption(raw: unknown, input: AdoptionInput) {
   const stored = parseStoredAdoption(raw);
   if (!stored) throw new Error("workproduct_selector_provenance_missing");
@@ -187,8 +203,12 @@ function assertReusableAdoption(raw: unknown, input: AdoptionInput) {
 async function recordAdoption(db: Db, input: AdoptionInput): Promise<Product> {
   const existingRaw = input.product.metadata?.[ADOPTION_KEY];
   if (existingRaw !== undefined) {
-    assertReusableAdoption(existingRaw, input);
-    return input.product;
+    const stored = parseStoredAdoption(existingRaw);
+    if (!stored) throw new Error("workproduct_selector_provenance_missing");
+    if (!canSupersedeStaleAdoption(stored, input)) {
+      assertReusableAdoption(existingRaw, input);
+      return input.product;
+    }
   }
   const adoption = {
     schemaVersion: ADOPTION_SCHEMA_VERSION,
@@ -200,15 +220,12 @@ async function recordAdoption(db: Db, input: AdoptionInput): Promise<Product> {
     iterationIndex: input.producer.iterationIndex, adoptingExecutionGeneration: input.step.executionGeneration,
     sha256: input.sha256, byteSize: input.byteSize,
   } satisfies z.infer<typeof adoptionSchema>;
-  const inserted = await db.update(issueWorkProducts)
-    .set({
-      metadata: sql<Record<string, unknown>>`jsonb_set(coalesce(${issueWorkProducts.metadata}, '{}'::jsonb), '{checkpointArtifactAdoption}', ${JSON.stringify(adoption)}::jsonb, true)`,
-    })
-    .where(and(
-      eq(issueWorkProducts.id, input.product.id),
-      sql`not (coalesce(${issueWorkProducts.metadata}, '{}'::jsonb) ? 'checkpointArtifactAdoption')`,
-    ))
-    .returning({ id: issueWorkProducts.id });
+  const casCondition = existingRaw !== undefined
+    ? sql`coalesce(${issueWorkProducts.metadata}, '{}'::jsonb) -> 'checkpointArtifactAdoption' = ${JSON.stringify(existingRaw)}::jsonb`
+    : sql`not (coalesce(${issueWorkProducts.metadata}, '{}'::jsonb) ? 'checkpointArtifactAdoption')`;
+  const inserted = await db.update(issueWorkProducts).set({
+    metadata: sql<Record<string, unknown>>`jsonb_set(coalesce(${issueWorkProducts.metadata}, '{}'::jsonb), '{checkpointArtifactAdoption}', ${JSON.stringify(adoption)}::jsonb, true)`,
+  }).where(and(eq(issueWorkProducts.id, input.product.id), casCondition)).returning({ id: issueWorkProducts.id });
   const [stored] = await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, input.product.id)).limit(1);
   if (!stored) throw new Error("workproduct_selector_provenance_missing");
   if (inserted.length === 0) assertReusableAdoption(stored.metadata?.[ADOPTION_KEY], input);
@@ -216,9 +233,7 @@ async function recordAdoption(db: Db, input: AdoptionInput): Promise<Product> {
 }
 
 /** Canary-only step-owned selector. Legacy default-OFF selection remains in workproduct-same-run.ts. */
-export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: {
-  scope: Scope; run: MissionRun; step: Step;
-}): Promise<CorrectionSelectedProduct> {
+export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: { scope: Scope; run: Run; step: Step }): Promise<CorrectionSelectedProduct> {
   const typesProbed: string[] = [input.scope.selector.type];
   let products = await selectTypeCandidates(db, input, input.scope.selector.type);
   const fallbackType = products.length === 0 ? LOCAL_FILE_TYPE_FALLBACK[input.scope.selector.type] : undefined;
@@ -243,14 +258,10 @@ export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: {
   if (parsed.success) {
     if (!sameOwnedStep(parsed.data, input)) throw new Error("workproduct_selector_stale_producer");
     const proof = await validateProducerStep(db, parsed.data, input);
-    if (product.createdByRunId !== parsed.data.heartbeatRunId
-      || proof.heartbeat.workflowStepRunId !== parsed.data.stepRunId
-      || proof.heartbeat.workflowExecutionGeneration !== parsed.data.executionGeneration) {
-      throw new Error("workproduct_selector_heartbeat_mismatch");
-    }
+    if (product.createdByRunId !== parsed.data.heartbeatRunId || proof.heartbeat.workflowStepRunId !== parsed.data.stepRunId
+      || proof.heartbeat.workflowExecutionGeneration !== parsed.data.executionGeneration) throw new Error("workproduct_selector_heartbeat_mismatch");
     if (product.sourceExecutionGeneration !== parsed.data.executionGeneration) throw new Error("workproduct_selector_stale_producer");
-    if (parsed.data.sha256 !== undefined
-      && (parsed.data.sha256 !== sha256 || parsed.data.byteSize !== bytes.byteLength)) {
+    if (parsed.data.sha256 !== undefined && (parsed.data.sha256 !== sha256 || parsed.data.byteSize !== bytes.byteLength)) {
       throw new Error("workproduct_selector_checkpoint_adoption_bytes_mismatch");
     }
     try {
@@ -260,9 +271,7 @@ export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: {
         retryCount: parsed.data.retryCount, iterationIndex: parsed.data.iterationIndex,
       });
       if (attempt.retryCount !== parsed.data.retryCount || attempt.iterationIndex !== parsed.data.iterationIndex) throw new Error("attempt mismatch");
-    } catch {
-      throw new Error("workproduct_selector_stale_producer");
-    }
+    } catch { throw new Error("workproduct_selector_stale_producer"); }
     producer = parsed.data;
   } else {
     const heartbeat = await heartbeatForAdoption(db, product, input.step, input.scope.companyId);
@@ -277,6 +286,7 @@ export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: {
       heartbeatRunId: heartbeat.id, sha256, byteSize: bytes.byteLength,
     };
   }
-  product = await recordAdoption(db, { product, scope: input.scope, step: input.step, producer, sha256, byteSize: bytes.byteLength });
+  const producerSealed = parsed.success && parsed.data.sha256 !== undefined;
+  product = await recordAdoption(db, { product, scope: input.scope, step: input.step, producer, sha256, byteSize: bytes.byteLength, producerSealed });
   return { product, producer, file };
 }

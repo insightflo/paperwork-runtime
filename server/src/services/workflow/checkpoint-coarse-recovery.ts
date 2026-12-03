@@ -9,6 +9,7 @@ import { normalizeRecord } from "./dag-metadata-helpers.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { ReconciliationResult } from "./reconciler.js";
 import { workflowChildStepIds } from "./workflow-step-run-maintenance.js";
+import { resetStaleIfControlNodesForResume } from "./control-flow/control-node-executor.js";
 import {
   assertMissionOpenForCheckpointReopen,
   findStaleCompletedConsumers,
@@ -58,6 +59,7 @@ export type CheckpointContinueOutcome = {
   idempotent: boolean;
   reopenedStepRunIds: string[];
   cappedStepRunIds: string[];
+  staleIfResetCount: number;
 };
 
 /** Canary-only coarse continue: reopens failed/skipped remainder and stale completed consumers, never fresh/published checkpoints. */
@@ -85,7 +87,7 @@ export async function continueCheckpointRun(
     const protectedStepIds = await loadProtectedPublishedStepIds(tx, { companyId: input.companyId, steps: input.steps, rows });
     const workflowChildIds = workflowChildStepIds(input.steps);
     const stopAt = new Set([...protectedStepIds, ...workflowChildIds]);
-    const failedRoots = new Set(rows.filter((row) => row.status === "failed" && (row.retryCount ?? 0) < CHECKPOINT_MAX_STEP_ATTEMPTS).map((row) => row.stepId));
+    const failedRoots = new Set(rows.filter((row) => stepById.has(row.stepId) && row.status === "failed" && (row.retryCount ?? 0) < CHECKPOINT_MAX_STEP_ATTEMPTS).map((row) => row.stepId));
     const failedDownstream = forwardDownstreamStepIds(input.steps, failedRoots, stopAt);
     const staleAnalysis = findStaleCompletedConsumers({ steps: input.steps, rows, protectedStepIds });
     const staleConsumerIds = new Set(staleAnalysis.staleConsumers.map((entry) => entry.row.id));
@@ -94,6 +96,7 @@ export async function continueCheckpointRun(
     const reopenedStepRunIds: string[] = [];
     const cappedStepRunIds: string[] = [];
     for (const row of rows) {
+      if (!stepById.has(row.stepId)) continue;
       let incrementRetry = false;
       let reason: string | undefined;
       if (row.status === "failed") {
@@ -125,18 +128,25 @@ export async function continueCheckpointRun(
       if (reopened) reopenedStepRunIds.push(row.id);
       else cappedStepRunIds.push(row.id);
     }
+    const staleIfResetCount = await resetStaleIfControlNodesForResume({
+      db: tx as unknown as Db, companyId: input.companyId, workflowRunId: locked.id, steps: input.steps,
+    });
     const allCapped = [...new Set([...cappedStepRunIds, ...staleAnalysis.cappedStepRunIds])];
-    const shouldSync = resumed.resumed || reopenedStepRunIds.length > 0;
-    const idempotent = wasRunning && reopenedStepRunIds.length === 0;
+    const shouldSync = resumed.resumed || reopenedStepRunIds.length > 0 || staleIfResetCount > 0;
+    const idempotent = wasRunning && reopenedStepRunIds.length === 0 && staleIfResetCount === 0;
     if (!idempotent || allCapped.length > 0) {
+      const staleSuffix = staleIfResetCount > 0 ? `:${staleIfResetCount}:${now.getTime()}` : "";
       await insertCheckpointTransitionEvent(tx, {
         run: locked,
         eventType: "workflow_checkpoint_continue",
-        idempotencyKey: `checkpoint-continue:${locked.id}:${locked.dispatchAuthorityVersion}:${reopenedStepRunIds.length}:${allCapped.length}`,
-        payload: { schemaVersion: 1, reopenedStepRunIds, cappedStepRunIds: allCapped, maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, generationBumped: resumed.generationBumped, idempotent },
+        idempotencyKey: `checkpoint-continue:${locked.id}:${locked.dispatchAuthorityVersion}:${reopenedStepRunIds.length}:${allCapped.length}${staleSuffix}`,
+        payload: {
+          schemaVersion: 1, reopenedStepRunIds, cappedStepRunIds: allCapped, staleIfResetCount,
+          maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, generationBumped: resumed.generationBumped, idempotent,
+        },
       });
     }
-    return { runId: locked.id, shouldSync, idempotent, reopenedStepRunIds, cappedStepRunIds: allCapped };
+    return { runId: locked.id, shouldSync, idempotent, reopenedStepRunIds, cappedStepRunIds: allCapped, staleIfResetCount };
   });
 }
 

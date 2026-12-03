@@ -21,6 +21,7 @@ export const artifactPublicationConfigSchema = z.object({
     contentMode: z.string(), htmlMode: z.string(), contentDigest: jsonPointerSchema, htmlDigest: jsonPointerSchema,
     qaDigest: jsonPointerSchema, assets: jsonPointerSchema, ancillary: jsonPointerSchema }).strict().optional(),
   publishedAt: z.object({ resultPointer: jsonPointerSchema, dateParam: param, suffix: z.string().max(64) }).strict().optional(),
+  effectKind: z.string().min(1).max(120).optional(),
 }).strict();
 export const artifactContractSchema = z.object({
   role: artifactRoleSchema,
