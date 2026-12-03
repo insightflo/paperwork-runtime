@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ownerHumanRequestSchema } from "./owner-human-request.js";
+import { ownerHumanRequestSchema, ownerHumanStructuredOptionsSchema } from "./owner-human-request.js";
 
 const workflowLocalArtifactTypeSchema = z.enum(["artifact", "document"]);
 
@@ -270,9 +270,13 @@ export const missionOwnerDecisionSubmitSchema = z.object({
   //   카드에 반영되고, 일치하지 않으면 무시된다(fail-open) — 사람 판단을 대체하지 않는 비구속 추천.
   recommendedOptionId: z.string().trim().min(1).max(80).optional().nullable(),
   recommendationReason: z.string().trim().min(1).max(2000).optional().nullable(),
+  structuredOptions: ownerHumanStructuredOptionsSchema.optional(),
 }).superRefine((value, ctx) => {
   if (value.humanRequest !== undefined && value.decision !== "request_input" && value.decision !== "escalate") {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["humanRequest"], message: "humanRequest requires decision=request_input or escalate" });
+  }
+  if (value.structuredOptions !== undefined && value.decision !== "request_input" && value.decision !== "escalate") {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["structuredOptions"], message: "structuredOptions requires decision=request_input or escalate" });
   }
   if (value.decision === "cancel_human_card" && value.recoveryTarget?.kind !== "human_card") {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recoveryTarget"], message: "human_card recoveryTarget is required when decision is cancel_human_card" });
