@@ -127,6 +127,12 @@ export function enrichWakeContextSnapshot(input: {
   if (!readNonEmptyString(contextSnapshot["wakeTriggerDetail"]) && triggerDetail) {
     contextSnapshot.wakeTriggerDetail = triggerDetail;
   }
+  for (const key of ["channelId", "threadId", "messageId", "workflowRunId", "sourceStepId", "sourceIssueId"] as const) {
+    const value = readNonEmptyString(payload?.[key]);
+    if (!readNonEmptyString(contextSnapshot[key]) && value) {
+      contextSnapshot[key] = value;
+    }
+  }
 
   return {
     contextSnapshot,

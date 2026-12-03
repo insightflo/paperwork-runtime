@@ -32,6 +32,7 @@ export type OwnerHumanSubmissionInput = MissionOwnerDecisionSubmission & {
   readonly humanRequest?: NonNullable<MissionOwnerDecisionSubmit["humanRequest"]>;
   readonly recommendedOptionId?: string;
   readonly recommendationReason?: string;
+  readonly structuredOptions?: MissionOwnerDecisionSubmit["structuredOptions"];
 };
 
 // Human submission adds no quality-prefix lock of its own. Acquire the complete native

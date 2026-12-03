@@ -18,9 +18,10 @@ import {
 } from "./run-terminal-boundary-cause.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { readWorkflowRetryMetadata } from "./retry-metadata.js";
+import { findActiveExceptionHuddlesForRun } from "../missions/exception-huddle-liveness.js";
 
 export interface RecoveryChannelEvidence {
-  channel: "unblock_owner_action" | "retry_reservation" | "active_heartbeat";
+  channel: "unblock_owner_action" | "retry_reservation" | "active_heartbeat" | "exception_huddle";
   targetId: string;
   detail: Record<string, unknown>;
 }
@@ -38,6 +39,8 @@ export interface RecoveryGateInput {
   /** 이 결정을 만든 실패 실행(알면 게이트/캡처에서 자기 자신을 제외). */
   triggerHeartbeatRunId?: string | null;
   now: Date;
+  /** true only for terminal deferral callers (never positive recovery authorization). */
+  includeExceptionHuddle?: boolean;
 }
 
 /** 관측만으로 버려질 수 있는 재시도 예약의 최대 연령 — 이보다 오래된 waiting 은 방기된 것으로 본다. */
@@ -143,6 +146,25 @@ export async function evaluateRecoveryChannels(
         targetId: heartbeat.id,
         detail: { issueId: heartbeat.issueId, status: heartbeat.status },
       });
+    }
+
+    if (input.includeExceptionHuddle === true) {
+      const activeHuddles = await findActiveExceptionHuddlesForRun(db, {
+        companyId: input.companyId,
+        workflowRunId: input.runId,
+        now: input.now,
+      });
+      for (const huddle of activeHuddles) {
+        evidence.push({
+          channel: "exception_huddle",
+          targetId: huddle.threadId,
+          detail: {
+            status: huddle.status,
+            sourceStepId: huddle.sourceStepId,
+            deadlineAt: huddle.deadlineAt,
+          },
+        });
+      }
     }
 
     if (evidence.length > 0) return { kind: "open", evidence };

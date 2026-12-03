@@ -2,6 +2,7 @@ export const queryKeys = {
   companies: {
     all: ["companies"] as const,
     detail: (id: string) => ["companies", id] as const,
+    capabilities: (companyId: string) => ["companies", companyId, "capabilities"] as const,
     stats: ["companies", "stats"] as const,
   },
   companySkills: {
@@ -22,6 +23,15 @@ export const queryKeys = {
     bundle: (companyId: string) => ["company-instructions", companyId] as const,
     file: (companyId: string, relativePath: string) =>
       ["company-instructions", companyId, "file", relativePath] as const,
+  },
+  orgMemoryProposals: {
+    root: (companyId: string) => ["org-memory-proposals", companyId] as const,
+    list: (companyId: string, status?: string) =>
+      status
+        ? (["org-memory-proposals", companyId, "list", status] as const)
+        : (["org-memory-proposals", companyId, "list"] as const),
+    detail: (companyId: string, proposalId: string) =>
+      ["org-memory-proposals", companyId, "detail", proposalId] as const,
   },
   missionPlanTemplates: {
     list: (companyId: string) => ["mission-plan-templates", companyId] as const,

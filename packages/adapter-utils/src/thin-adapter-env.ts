@@ -135,6 +135,10 @@ export function buildThinAdapterBaseEnv(input: BuildThinAdapterBaseEnvInput): Th
     ["PAPERCLIP_RUNTIME_SERVICE_INTENTS_JSON", runtimeServiceIntents.length > 0 ? JSON.stringify(runtimeServiceIntents) : null],
     ["PAPERCLIP_RUNTIME_SERVICES_JSON", runtimeServices.length > 0 ? JSON.stringify(runtimeServices) : null],
     ["PAPERCLIP_RUNTIME_PRIMARY_URL", nonEmptyString(input.context.paperclipRuntimePrimaryUrl)],
+    ["PAPERCLIP_HUDDLE_CHANNEL_ID", nonEmptyString(input.context.channelId)],
+    ["PAPERCLIP_HUDDLE_THREAD_ID", nonEmptyString(input.context.threadId)],
+    ["PAPERCLIP_WORKFLOW_RUN_ID", nonEmptyString(input.context.workflowRunId)],
+    ["PAPERCLIP_HUDDLE_SOURCE_STEP_ID", nonEmptyString(input.context.sourceStepId)],
   ];
   for (const [key, value] of optionalEntries) {
     if (value) paperclipEnv[key] = value;

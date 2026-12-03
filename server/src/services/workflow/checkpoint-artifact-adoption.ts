@@ -7,8 +7,9 @@ import { workProductProducerSchema, type WorkProductSelectors } from "@paperclip
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { readQaCorrectionSelectedProduct, type CorrectionSelectedProduct } from "./control-flow/qa-correction-selection.js";
-import { producerAttempt, producerAttemptDetail } from "../work-products/producer-attempt.js";
+import { producerAttempt } from "../work-products/producer-attempt.js";
 import { stepCheckpointAttemptSchema, stepCheckpointIdentityFromRunStep, stepCheckpointMismatches } from "./step-checkpoint-identity.js";
+import { validateCheckpointProducerAuthority } from "./checkpoint-adoption-authority.js";
 
 type Product = typeof issueWorkProducts.$inferSelect;
 type Run = typeof workflowRuns.$inferSelect;
@@ -258,25 +259,9 @@ export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: { scop
   if (parsed.success) {
     if (!sameOwnedStep(parsed.data, input)) throw new Error("workproduct_selector_stale_producer");
     const proof = await validateProducerStep(db, parsed.data, input);
-    if (product.createdByRunId !== parsed.data.heartbeatRunId || proof.heartbeat.workflowStepRunId !== parsed.data.stepRunId
-      || proof.heartbeat.workflowExecutionGeneration !== parsed.data.executionGeneration) throw new Error("workproduct_selector_heartbeat_mismatch");
-    if (product.sourceExecutionGeneration !== parsed.data.executionGeneration) throw new Error("workproduct_selector_stale_producer");
-    if (parsed.data.executionGeneration > input.step.executionGeneration) throw new Error("workproduct_selector_stale_producer");
-    if (parsed.data.executionGeneration === input.step.executionGeneration
-      && (parsed.data.retryCount !== input.step.retryCount || parsed.data.iterationIndex !== input.step.iterationIndex)) {
-      throw new Error("workproduct_selector_stale_producer");
-    }
-    if (parsed.data.sha256 !== undefined && (parsed.data.sha256 !== sha256 || parsed.data.byteSize !== bytes.byteLength)) {
-      throw new Error("workproduct_selector_checkpoint_adoption_bytes_mismatch");
-    }
-    try {
-      const attempt = await producerAttemptDetail(db, proof.heartbeat, {
-        id: parsed.data.stepRunId, workflowRunId: parsed.data.workflowRunId, stepId: parsed.data.stepId,
-        issueId: proof.heartbeat.issueId, executionGeneration: parsed.data.executionGeneration,
-        retryCount: parsed.data.retryCount, iterationIndex: parsed.data.iterationIndex,
-      });
-      if (attempt.retryCount !== parsed.data.retryCount || attempt.iterationIndex !== parsed.data.iterationIndex) throw new Error("attempt mismatch");
-    } catch { throw new Error("workproduct_selector_stale_producer"); }
+    await validateCheckpointProducerAuthority(db, {
+      product, producer: parsed.data, heartbeat: proof.heartbeat, step: input.step, sha256, byteSize: bytes.byteLength,
+    });
     producer = parsed.data;
   } else {
     const heartbeat = await heartbeatForAdoption(db, product, input.step, input.scope.companyId);

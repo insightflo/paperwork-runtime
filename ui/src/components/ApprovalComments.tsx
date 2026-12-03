@@ -6,8 +6,25 @@ import { MarkdownBody } from "./MarkdownBody";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 
-export function ApprovalComments({ comments, agentNameById, commentBody, setCommentBody, isPending, onPost }: {
-  comments: ApprovalComment[]; agentNameById: Map<string, string>;
+export type ApprovalCommentWithAuthor = ApprovalComment & {
+  authorName?: string | null;
+  authorUserName?: string | null;
+};
+
+export function resolveApprovalCommentAuthorName(
+  comment: ApprovalCommentWithAuthor,
+  userNameById?: ReadonlyMap<string, string>,
+): string {
+  const direct = comment.authorName?.trim() || comment.authorUserName?.trim();
+  if (direct) return direct;
+  const mapped = comment.authorUserId && comment.authorUserId !== "local-board"
+    ? userNameById?.get(comment.authorUserId)?.trim()
+    : null;
+  return mapped || "Board";
+}
+
+export function ApprovalComments({ comments, agentNameById, userNameById, commentBody, setCommentBody, isPending, onPost }: {
+  comments: ApprovalCommentWithAuthor[]; agentNameById: Map<string, string>; userNameById?: ReadonlyMap<string, string>;
   commentBody: string; setCommentBody: (value: string) => void; isPending: boolean; onPost: () => void;
 }) {
   const lang = useCompanyLanguage();
@@ -18,7 +35,7 @@ export function ApprovalComments({ comments, agentNameById, commentBody, setComm
         <div className="flex items-center justify-between mb-1">
           {comment.authorAgentId ? <Link to={`/agents/${comment.authorAgentId}`} className="hover:underline">
             <Identity name={agentNameById.get(comment.authorAgentId) ?? comment.authorAgentId.slice(0, 8)} size="sm" />
-          </Link> : <Identity name="Board" size="sm" />}
+          </Link> : <Identity name={resolveApprovalCommentAuthorName(comment, userNameById)} size="sm" />}
           <span className="text-xs text-muted-foreground">{new Date(comment.createdAt).toLocaleString()}</span>
         </div>
         <MarkdownBody className="text-sm">{comment.body}</MarkdownBody>

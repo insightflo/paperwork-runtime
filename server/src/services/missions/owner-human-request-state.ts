@@ -7,16 +7,13 @@ import type { z } from "zod";
 import { conflict } from "../../errors.js";
 import { assertOwnerHumanOriginalDecision, type OwnerHumanAuthority } from "./owner-human-request-authority.js";
 import {
-  OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanCurrentKey, ownerHumanCurrentSchema,
-  ownerHumanEndKey, ownerHumanEndSchema, ownerHumanLifetimeKey, ownerHumanLifetimeSchema,
-  ownerHumanSubmissionSchema, sameOwnerHumanValue,
+  OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanCurrentKey, ownerHumanCurrentSchema, ownerHumanEndKey,
+  ownerHumanEndSchema, ownerHumanLifetimeKey, ownerHumanLifetimeSchema, ownerHumanSubmissionSchema, sameOwnerHumanValue,
   type OwnerHumanCurrent, type OwnerHumanEnd, type OwnerHumanLifetime, type OwnerHumanScope, type OwnerHumanTx,
 } from "./owner-human-request-contract.js";
 
 type Event = typeof workflowTransitionEvents.$inferSelect;
-export type OwnerHumanCurrentRecord = {
-  pointerEventId: string; pointer: OwnerHumanCurrent; lifetime: OwnerHumanLifetime;
-};
+export type OwnerHumanCurrentRecord = { pointerEventId: string; pointer: OwnerHumanCurrent; lifetime: OwnerHumanLifetime; };
 const fail = (reason: string): never => { throw conflict("Owner human request state conflict", { reason }); };
 function decode<T>(schema: z.ZodType<T>, raw: unknown): T {
   const parsed = schema.safeParse(raw);
@@ -49,6 +46,7 @@ async function lifetimeFromRow(tx: OwnerHumanTx, row: Event): Promise<OwnerHuman
     || card.nextAction !== lifetime.submission.nextAction || card.evidence !== lifetime.submission.evidence
     || card.recommendedOptionId !== lifetime.submission.recommendedOptionId
     || card.recommendationReason !== lifetime.submission.recommendationReason
+    || !sameOwnerHumanValue(card.structuredOptions, lifetime.submission.structuredOptions)
     || (lifetime.scope.target.kind === "tool_step" && card.workflowRunId !== lifetime.scope.target.workflowRunId)) {
     fail("owner_human_request_corrupt");
   }
@@ -193,6 +191,7 @@ export async function saveOwnerHumanRequest(auth: OwnerHumanAuthority, input: {
       requestedByAgentId: auth.agentId, reason: submission.reason, nextAction: submission.nextAction,
       evidence: submission.evidence, recommendedOptionId: submission.recommendedOptionId,
       recommendationReason: submission.recommendationReason,
+      ...(submission.structuredOptions ? { structuredOptions: submission.structuredOptions } : {}),
       issueTitle: auth.anchor.title, issueIdentifier: auth.anchor.identifier,
       sourceIssueId: auth.source?.id ?? null, workflowRunId: auth.run?.id ?? null },
   });
@@ -216,8 +215,7 @@ export async function saveOwnerHumanRequest(auth: OwnerHumanAuthority, input: {
   }, lifetime);
 }
 
-// Stage 13A primitive only: the caller owns creation in this transaction and acquired the
-// complete authority prefix (including both anchors) before reading the current pointer.
+// Stage 13A primitive: caller owns the tx and acquired the full authority prefix before reading current.
 // Notifications/cards and producer integration stay with the following original stages.
 export async function renewOwnerHumanRequest(auth: OwnerHumanAuthority, input: {
   requestKey: string; expectedCurrentLifetimeId: string;
@@ -277,7 +275,7 @@ export async function closeOwnerHumanRequest(auth: OwnerHumanAuthority, expected
   if (!current.pointer.recoveryNeeded) return current;
   const [mission] = await auth.tx.select().from(missions).where(and(
     eq(missions.id, auth.scope.missionId), eq(missions.companyId, auth.scope.companyId)));
-  let reason: OwnerHumanCurrent["closure"] extends infer _T ? "source_settled" | "mission_cancelled" | "mission_completed" | null : never = null;
+  let reason: "source_settled" | "mission_cancelled" | "mission_completed" | null = null;
   if (mission?.status === "cancelled") reason = "mission_cancelled";
   else if (mission?.status === "completed") reason = "mission_completed";
   else if (auth.scope.target.kind === "source_issue") {
@@ -293,9 +291,7 @@ export async function closeOwnerHumanRequest(auth: OwnerHumanAuthority, expected
   }
   if (!reason) return fail("owner_human_request_recovery_still_needed");
   const eventId = await appendEnd(auth, current.lifetime, reason, null);
-  // [R2/R3 2026-11-08] 요청 종결 시 남아 있는 pending 카드를 같은 사유로 회수한다.
-  // stale sweep 의 앵커-종결 회수 트리거를 폐지한 대신, 요청 상태가 닫히는 이 지점이
-  // 카드의 정상 수명 종점이다(사람이 답하기 전에 카드가 사라지는 남발 경로와 무관).
+  // [R2/R3 2026-11-08] 요청 종결 시 남은 pending 카드를 같은 사유로 회수한다(정상 수명 종점).
   await withdrawLifetimeCard(auth, current.lifetime, `owner_human_request_${reason}`,
     "system:owner-human-request-close");
   return writePointer(auth, current, { ...current.pointer, revision: current.pointer.revision + 1,

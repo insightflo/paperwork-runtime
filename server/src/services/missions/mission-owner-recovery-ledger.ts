@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import { workflowTransitionEvents } from "@paperclipai/db";
 import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { ownerHumanRequestSchema } from "@paperclipai/shared/validators/owner-human-request";
+import { ownerHumanRequestSchema, type OwnerHumanStructuredOption } from "@paperclipai/shared/validators/owner-human-request";
 import { conflict } from "../../errors.js";
 import { ownerHumanLifetimeKey, sameOwnerHumanValue } from "./owner-human-request-contract.js";
 import {
@@ -52,6 +52,7 @@ export async function recordMissionOwnerDecision(input: {
   readonly submission: MissionOwnerDecisionSubmission & {
     readonly recommendedOptionId?: string;
     readonly recommendationReason?: string;
+    readonly structuredOptions?: readonly OwnerHumanStructuredOption[];
   };
   readonly sourceIssueId?: string | null;
   readonly heartbeatRunId?: string | null;
@@ -82,6 +83,8 @@ export async function recordMissionOwnerDecision(input: {
       ? { recommendedOptionId: input.submission.recommendedOptionId } : {}),
     ...(input.submission.recommendationReason
       ? { recommendationReason: input.submission.recommendationReason } : {}),
+    ...(input.submission.structuredOptions
+      ? { structuredOptions: input.submission.structuredOptions } : {}),
   };
   const idempotencyKey = human
     ? `mission-owner-decision:${ownerHumanLifetimeKey(human.requestKey)}`
