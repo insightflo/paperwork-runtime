@@ -11,6 +11,21 @@ import { readPauseChildProof } from "../heartbeat-pause-admission.js";
 const activeAttempts = new AsyncLocalStorage<ReadonlySet<string>>();
 
 type FullStep = typeof workflowStepRuns.$inferSelect;
+
+function externallyAttributed(wake: typeof agentWakeupRequests.$inferSelect) {
+  return wake.requestedByActorType === "agent" || wake.requestedByActorType === "user";
+}
+
+function canonicalServerWorkflowResumeWake(wake: typeof agentWakeupRequests.$inferSelect) {
+  return wake.source === "assignment"
+    && wake.triggerDetail === "system"
+    && wake.reason === "workflow_step_runnable"
+    && wake.requestKind === "workflow_resume"
+    && wake.requestedByActorType === "system"
+    && typeof wake.requestedByActorId === "string"
+    && wake.requestedByActorId.startsWith("workflow:");
+}
+
 export type ProducerAttemptIdentity = Pick<FullStep,
   "id" | "workflowRunId" | "stepId" | "issueId" | "executionGeneration" | "retryCount" | "iterationIndex">;
 export type ProducerAttemptDetail = {
@@ -106,12 +121,15 @@ async function readProducerAttempt(db: Pick<Db, "select">, heartbeat: typeof hea
       root = { rootHeartbeatRunId: correction.rootHeartbeatRunId, rootWakeupRequestId: correction.rootWakeupRequestId };
     // This exact key format is emitted by retry-launch-dispatch, not agent-authored prose or JSON.
     } else if (wake.idempotencyKey?.startsWith("workflow-step-retry:")) {
+      if (externallyAttributed(wake) || (wake.requestedByActorType !== "system" && wake.requestedByActorType !== null)) return reject();
       retryCount = Number(wake.idempotencyKey.split(":")[2]);
       if (!Number.isSafeInteger(retryCount) || retryCount < 1
         || wake.idempotencyKey !== `workflow-step-retry:${step.id}:${retryCount}`) return reject();
     } else if (wake.idempotencyKey?.startsWith("quality-action-wake:")) {
       if (!input.qualityStep) return reject();
       retryCount = await qualityProducerRetryCount(db, wake, heartbeat, input.qualityStep);
+    } else if (canonicalServerWorkflowResumeWake(wake)) {
+      retryCount = proof.retryCount;
     } else {
       retryCount = 0;
     }
