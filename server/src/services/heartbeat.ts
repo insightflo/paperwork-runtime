@@ -70,7 +70,7 @@ import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-loca
 import {
   EXECUTION_TARGET_CONTEXT_KEY,
   buildHeartbeatExecutionTarget,
-  maybeEnqueueFailureAdapterFallback,
+  maybeEnqueueFailureAdapterFallback, resolveConsecutiveNonExecutableFallbackPrecheck,
 } from "./heartbeat-failure-fallback.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
@@ -4587,7 +4587,12 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             context: finalizedRun.contextSnapshot,
             retryOfRunId: finalizedRun.retryOfRunId,
           });
-          const turnBudgetFailureRetry = await handleTurnBudgetFailureRetry({
+          const consecutiveFallback = await resolveConsecutiveNonExecutableFallbackPrecheck({
+            db, finalizedRun, agent, failedErrorCode, overload: overloadFailure.isOverload, devinLocalRoutingRecovery,
+          });
+          const turnBudgetFailureRetry = consecutiveFallback.skipSameModelRetries
+            ? { continuationQueued: false, suppressFallback: false }
+            : await handleTurnBudgetFailureRetry({
             deps: retryEnqueueDeps,
             run: finalizedRun,
             agent,
@@ -4606,7 +4611,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           });
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
           const transientRetryQueued =
-            !overloadFailure.isOverload &&
+            !consecutiveFallback.skipSameModelRetries && !overloadFailure.isOverload &&
             !devinLocalRoutingRecovery &&
             failedErrorCode === "adapter_failed" &&
             transientRetryMaxSec > 0 &&
@@ -4621,16 +4626,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                 }).then(
                   (retryRun) => {
                     appendRunEvent(finalizedRun, seq++, {
-                      eventType: "lifecycle",
-                      stream: "system",
-                      level: "warn",
+                      eventType: "lifecycle", stream: "system", level: "warn",
                       message: `Run failed (transient adapter failure) — queued automatic retry ${retryRun?.id ?? ""}`.trim(),
-                      payload: {
-                        exitCode: adapterResult.exitCode ?? null,
-                        errorMessage: adapterResult.errorMessage ?? null,
-                        retryRunId: retryRun?.id ?? null,
-                        runDurationSec: Number.isFinite(runDurationSec) ? Math.round(runDurationSec) : null,
-                      },
+                      payload: { exitCode: adapterResult.exitCode ?? null, errorMessage: adapterResult.errorMessage ?? null, retryRunId: retryRun?.id ?? null, runDurationSec: Number.isFinite(runDurationSec) ? Math.round(runDurationSec) : null },
                     }).catch(() => undefined);
                     return Boolean(retryRun);
                   },
@@ -4651,6 +4649,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             turnBudgetContinuationQueued,
             turnBudgetSuppressFallback: turnBudgetFailureRetry.suppressFallback,
             devinLocalRoutingRecovery,
+            consecutiveStreak: consecutiveFallback.streak,
             nextSeq: () => seq++,
           });
         }
