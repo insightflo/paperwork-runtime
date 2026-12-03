@@ -121,12 +121,9 @@ export async function finalizeRunTerminal(db: TerminalBoundaryDb, input: Finaliz
     let recoveryGate: Record<string, unknown>;
     if (input.decision === "failed" && input.gatePolicy === "defer_on_open_recovery") {
       const gate = await evaluateRecoveryChannels(tx, {
-        runId: input.runId,
-        companyId: input.companyId,
-        missionId: locked.missionId,
-        stepRuns: input.stepRuns,
-        triggerHeartbeatRunId: input.triggerHeartbeatRunId ?? null,
-        now: input.now,
+        runId: input.runId, companyId: input.companyId, missionId: locked.missionId,
+        stepRuns: input.stepRuns, triggerHeartbeatRunId: input.triggerHeartbeatRunId ?? null,
+        now: input.now, includeExceptionHuddle: true,
       });
       if (gate.kind === "open") return { kind: "deferred", gateKind: "open", evidence: gate.evidence, run: locked };
       if (gate.kind === "unknown") return { kind: "deferred", gateKind: "unknown", gateError: gate.error, run: locked };

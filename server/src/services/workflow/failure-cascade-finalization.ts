@@ -124,6 +124,7 @@ export async function settleStuckFailureCascade(
         missionId: run.missionId,
         stepRuns: boundaryStepRuns,
         now: new Date(),
+        includeExceptionHuddle: true,
       });
       if (precheck.kind !== "clear") {
         const evidenceSummary = precheck.kind === "open"
