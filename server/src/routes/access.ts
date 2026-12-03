@@ -30,7 +30,6 @@ import {
   updatePermissionGroupSchema,
   updatePermissionGroupMembersSchema,
   updatePermissionGroupGrantsSchema,
-  PERMISSION_KEYS
 } from "@paperclipai/shared";
 import {
   addCompanyMemberSchema,
@@ -66,6 +65,15 @@ import {
 import { requestBaseUrl, toInviteSummaryResponse, buildInviteOnboardingManifest, type JoinDiagnostic } from "./access-onboarding-manifest.js";
 import { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
 export { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
+import {
+  agentJoinGrantsFromDefaults,
+  companyInviteExpiresAt,
+  extractRequestedHumanInviteRole,
+  grantsFromDefaults,
+  mergeInviteDefaults,
+  type InviteHumanRole,
+} from "../services/access-membership-guards.js";
+export { agentJoinGrantsFromDefaults, companyInviteExpiresAt };
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -75,7 +83,6 @@ const INVITE_TOKEN_PREFIX = "pcp_invite_";
 const INVITE_TOKEN_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const INVITE_TOKEN_SUFFIX_LENGTH = 8;
 const INVITE_TOKEN_MAX_RETRIES = 5;
-const COMPANY_INVITE_TTL_MS = 10 * 60 * 1000;
 
 function createInviteToken() {
   const bytes = randomBytes(INVITE_TOKEN_SUFFIX_LENGTH);
@@ -88,10 +95,6 @@ function createInviteToken() {
 
 function createClaimSecret() {
   return `pcp_claim_${randomBytes(24).toString("hex")}`;
-}
-
-export function companyInviteExpiresAt(nowMs: number = Date.now()) {
-  return new Date(nowMs + COMPANY_INVITE_TTL_MS);
 }
 
 function tokenHashesMatch(left: string, right: string) {
@@ -253,20 +256,6 @@ export function normalizeAgentDefaultsForJoin(input: {
   };
 }
 
-function mergeInviteDefaults(
-  defaultsPayload: Record<string, unknown> | null | undefined,
-  agentMessage: string | null
-): Record<string, unknown> | null {
-  const merged =
-    defaultsPayload && typeof defaultsPayload === "object"
-      ? { ...defaultsPayload }
-      : {};
-  if (agentMessage) {
-    merged.agentMessage = agentMessage;
-  }
-  return Object.keys(merged).length ? merged : null;
-}
-
 function requestIp(req: Request) {
   const forwarded = req.header("x-forwarded-for");
   if (forwarded) {
@@ -294,57 +283,6 @@ async function resolveActorEmail(db: Db, req: Request): Promise<string | null> {
     .where(eq(authUsers.id, userId))
     .then((rows) => rows[0] ?? null);
   return user?.email ?? null;
-}
-
-function grantsFromDefaults(
-  defaultsPayload: Record<string, unknown> | null | undefined,
-  key: "human" | "agent"
-): Array<{
-  permissionKey: (typeof PERMISSION_KEYS)[number];
-  scope: Record<string, unknown> | null;
-}> {
-  if (!defaultsPayload || typeof defaultsPayload !== "object") return [];
-  const scoped = defaultsPayload[key];
-  if (!scoped || typeof scoped !== "object") return [];
-  const grants = (scoped as Record<string, unknown>).grants;
-  if (!Array.isArray(grants)) return [];
-  const validPermissionKeys = new Set<string>(PERMISSION_KEYS);
-  const result: Array<{
-    permissionKey: (typeof PERMISSION_KEYS)[number];
-    scope: Record<string, unknown> | null;
-  }> = [];
-  for (const item of grants) {
-    if (!item || typeof item !== "object") continue;
-    const record = item as Record<string, unknown>;
-    if (typeof record.permissionKey !== "string") continue;
-    if (!validPermissionKeys.has(record.permissionKey)) continue;
-    result.push({
-      permissionKey: record.permissionKey as (typeof PERMISSION_KEYS)[number],
-      scope:
-        record.scope &&
-        typeof record.scope === "object" &&
-        !Array.isArray(record.scope)
-          ? (record.scope as Record<string, unknown>)
-          : null
-    });
-  }
-  return result;
-}
-
-export function agentJoinGrantsFromDefaults(
-  defaultsPayload: Record<string, unknown> | null | undefined,
-) {
-  const grants = grantsFromDefaults(defaultsPayload, "agent");
-  if (grants.some((grant) => grant.permissionKey === "tasks:assign")) {
-    return grants;
-  }
-  return [
-    ...grants,
-    {
-      permissionKey: "tasks:assign" as (typeof PERMISSION_KEYS)[number],
-      scope: null,
-    },
-  ];
 }
 
 type JoinRequestManagerCandidate = {
@@ -736,7 +674,16 @@ export function accessRoutes(
     allowedJoinTypes: "human" | "agent" | "both";
     defaultsPayload?: Record<string, unknown> | null;
     agentMessage?: string | null;
+    expiresInHours?: number;
+    humanRole?: InviteHumanRole;
   }) {
+    const requestedRole = extractRequestedHumanInviteRole({
+      humanRole: input.humanRole,
+      defaultsPayload: input.defaultsPayload ?? null,
+    });
+    if (requestedRole.role === "admin") {
+      await assertCanManageTargetMemberRole(input.req, input.companyId, "admin");
+    }
     const normalizedAgentMessage =
       typeof input.agentMessage === "string"
         ? input.agentMessage.trim() || null
@@ -747,9 +694,13 @@ export function accessRoutes(
       allowedJoinTypes: input.allowedJoinTypes,
       defaultsPayload: mergeInviteDefaults(
         input.defaultsPayload ?? null,
-        normalizedAgentMessage
+        normalizedAgentMessage,
+        requestedRole.explicit ? requestedRole.role : undefined,
       ),
-      expiresAt: companyInviteExpiresAt(),
+      expiresAt: companyInviteExpiresAt(Date.now(), {
+        allowedJoinTypes: input.allowedJoinTypes,
+        expiresInHours: input.expiresInHours,
+      }),
       invitedByUserId: input.req.actor.userId ?? null
     };
 
@@ -834,7 +785,9 @@ export function accessRoutes(
           companyId,
           allowedJoinTypes: req.body.allowedJoinTypes,
           defaultsPayload: req.body.defaultsPayload ?? null,
-          agentMessage: req.body.agentMessage ?? null
+          agentMessage: req.body.agentMessage ?? null,
+          expiresInHours: req.body.expiresInHours,
+          humanRole: req.body.humanRole,
         });
 
       await logActivity(db, {
@@ -1248,11 +1201,30 @@ export function accessRoutes(
       if (existing.requestType === "human") {
         if (!existing.requestingUserId)
           throw conflict("Join request missing user identity");
+        const { role: targetRole } = extractRequestedHumanInviteRole({
+          defaultsPayload: invite.defaultsPayload as Record<string, unknown> | null,
+        });
+        if (targetRole === "admin") {
+          await assertCanManageTargetMemberRole(req, companyId, "admin");
+        }
+        const existingMember = await access.getMembership(
+          companyId,
+          "user",
+          existing.requestingUserId
+        );
+        if (existingMember) {
+          await assertCanManageTargetMemberRole(
+            req,
+            companyId,
+            existingMember.membershipRole,
+            targetRole
+          );
+        }
         await access.ensureMembership(
           companyId,
           "user",
           existing.requestingUserId,
-          "member",
+          targetRole,
           "active"
         );
         const grants = grantsFromDefaults(
@@ -1661,6 +1633,9 @@ export function accessRoutes(
       const companyId = req.params.companyId as string;
       const memberId = req.params.memberId as string;
       await assertCompanyPermission(req, companyId, "users:manage_permissions");
+      const target = await access.getMemberById(companyId, memberId);
+      if (!target) throw notFound("Member not found");
+      await assertCanManageTargetMemberRole(req, companyId, target.membershipRole);
       const updated = await access.setMemberPermissions(
         companyId,
         memberId,

@@ -940,11 +940,10 @@ export type {
   StrategyPlaybookChannel,
   StrategyPlaybookStatus,
   StrategyPlaybookEntry,
-} from "./types/index.js";
-export type {
   QualityActionDisplayState,
   QualityActionView,
 } from "./types/index.js";
+export * from "./workspace-capabilities.js";
 export * from "./validators/quality-plan-qa.js";
 
 export {
