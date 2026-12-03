@@ -273,7 +273,7 @@ export function approvalRoutes(db: Db) {
     const actor = getApprovalDecisionActor(req);
     const { approval, applied } = await svc.approve(
       id,
-      actor.actorType === "agent" ? actor.decisionId : req.body.decidedByUserId,
+      actor.decisionId,
       req.body.decisionNote,
     );
 
@@ -376,7 +376,7 @@ export function approvalRoutes(db: Db) {
     const actor = getApprovalDecisionActor(req);
     const { approval, applied } = await svc.reject(
       id,
-      actor.actorType === "agent" ? actor.decisionId : req.body.decidedByUserId,
+      actor.decisionId,
       req.body.decisionNote,
     );
 
@@ -409,7 +409,7 @@ export function approvalRoutes(db: Db) {
       const actor = getApprovalDecisionActor(req);
       const approval = await svc.requestRevision(
         id,
-        actor.actorType === "agent" ? actor.decisionId : req.body.decidedByUserId,
+        actor.decisionId,
         req.body.decisionNote,
       );
 

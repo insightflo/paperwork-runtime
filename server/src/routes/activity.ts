@@ -4,6 +4,7 @@ import { activityLog, issues, type Db } from "@paperclipai/db";
 import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { validate } from "../middleware/validate.js";
 import { activityService } from "../services/activity.js";
+import { resolveCompanyUserDisplayNames } from "../services/activity-log.js";
 import { assertBoard, assertCompanyAccess, assertCompanyWriteAccess } from "./authz.js";
 import { accessService } from "../services/access.js";
 import { issueService } from "../services/index.js";
@@ -48,6 +49,18 @@ export function activityRoutes(db: Db) {
   router.use(ownerChoiceCardRoutes(db));
   if (process.env.NODE_ENV !== "test") startOperatorDecisionRuntime(db);
 
+  async function enrichActivityWithActorNames<T extends { actorType: string; actorId: string }>(
+    companyId: string,
+    rows: T[],
+  ): Promise<Array<T & { actorName?: string | null }>> {
+    const userIds = rows.filter((row) => row.actorType === "user").map((row) => row.actorId);
+    if (userIds.length === 0) return rows;
+    const names = await resolveCompanyUserDisplayNames(db, companyId, userIds);
+    return rows.map((row) =>
+      row.actorType === "user" ? { ...row, actorName: names.get(row.actorId) ?? null } : row,
+    );
+  }
+
   async function resolveIssueByRef(rawId: string) {
     if (/^[A-Z]+-\d+$/i.test(rawId)) {
       return issueSvc.getByIdentifier(rawId);
@@ -67,7 +80,7 @@ export function activityRoutes(db: Db) {
     const canUseBoundedQuery = typeof (db as { execute?: unknown }).execute === "function";
     if (!canUseBoundedQuery) {
       const result = await svc.list({ companyId, agentId, entityType, entityId });
-      res.json(result);
+      res.json(await enrichActivityWithActorNames(companyId, result));
       return;
     }
     const issueIdAsUuid = sql`case when ${activityLog.entityType} = 'issue' and ${activityLog.entityId} ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then ${activityLog.entityId}::uuid else null end`;
@@ -84,7 +97,7 @@ export function activityRoutes(db: Db) {
       .orderBy(desc(activityLog.createdAt), desc(activityLog.id))
       .limit(limit)
       .offset(offset);
-    res.json(rows.map((row) => row.activityLog));
+    res.json(await enrichActivityWithActorNames(companyId, rows.map((row) => row.activityLog)));
   });
 
   router.post("/companies/:companyId/activity", validate(createActivitySchema), async (req, res) => {
@@ -109,7 +122,7 @@ export function activityRoutes(db: Db) {
     }
     assertCompanyAccess(req, issue.companyId);
     const result = await svc.forIssue(issue.id);
-    res.json(result);
+    res.json(await enrichActivityWithActorNames(issue.companyId, result));
   });
 
   router.get("/issues/:id/runs", async (req, res) => {
