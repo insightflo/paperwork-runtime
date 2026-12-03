@@ -2,6 +2,7 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { heartbeatRuns, type Db } from "@paperclipai/db";
 import { missionDedupExemptOversightReviewClause } from "../heartbeat-mission-dedup.js";
 import { canonicalUuidText, uuidAwareTextEqualitySql } from "../missions/mission-identity.js";
+import type { DecisionGatePromotionConfig } from "./decision-gate-promotion.js";
 
 function positiveIntegerEnv(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -151,4 +152,58 @@ export async function selectCheckpointBlockingMissionRun(
   const wakeupScope = checkpointScopeFrom(input.wakeup);
   const blocking = rows.find((run) => checkpointRunBlocksWakeup(wakeupScope, checkpointScopeFrom(run)));
   return blocking ? { id: blocking.id } : null;
+}
+
+export type DecisionGateSharpMode = "off" | "shadow" | "on";
+
+/** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
+export function getDecisionGateSharpMode(missionId: string | null | undefined): DecisionGateSharpMode {
+  if (!isCheckpointModelEnabledForMission(missionId)) return "off";
+  const raw = process.env.PAPERCLIP_DECISION_GATE_SHARP_MODE?.trim().toLowerCase();
+  return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
+}
+
+function clampedIntEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function unitIntervalEnv(
+  name: string,
+  fallback: number,
+  bounds: { min: number; max: number; minInclusive: boolean; maxInclusive: boolean; clampHigh?: boolean },
+): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  if (bounds.minInclusive ? parsed < bounds.min : parsed <= bounds.min) return fallback;
+  if (bounds.maxInclusive ? parsed > bounds.max : parsed >= bounds.max) {
+    return bounds.clampHigh && bounds.maxInclusive ? bounds.max : fallback;
+  }
+  return parsed;
+}
+
+/** Dynamic env read with fail-closed bounds for Tier-3 sharp promotion thresholds. */
+export function getDecisionGateSharpPromotionConfig(): DecisionGatePromotionConfig {
+  const promoteEwma = unitIntervalEnv("PAPERCLIP_DECISION_GATE_SHARP_PROMOTE_EWMA", 0.85, {
+    min: 0, max: 1, minInclusive: false, maxInclusive: true, clampHigh: true,
+  });
+  let demoteEwma = unitIntervalEnv("PAPERCLIP_DECISION_GATE_SHARP_DEMOTE_EWMA", 0.70, {
+    min: 0, max: 1, minInclusive: true, maxInclusive: false,
+  });
+  if (demoteEwma >= promoteEwma) demoteEwma = Math.min(0.70, promoteEwma * 0.85);
+  return {
+    minSamples: clampedIntEnv("PAPERCLIP_DECISION_GATE_SHARP_MIN_SAMPLES", 5, 1, 100),
+    promoteEwma,
+    demoteEwma,
+    alpha: unitIntervalEnv("PAPERCLIP_DECISION_GATE_SHARP_ALPHA", 0.20, {
+      min: 0, max: 1, minInclusive: false, maxInclusive: true, clampHigh: true,
+    }),
+    cooldownTier2Wins: clampedIntEnv("PAPERCLIP_DECISION_GATE_SHARP_COOLDOWN_WINS", 3, 1, 20),
+    trailingWindow: clampedIntEnv("PAPERCLIP_DECISION_GATE_SHARP_TRAILING_WINDOW", 5, 1, 100),
+  };
 }
