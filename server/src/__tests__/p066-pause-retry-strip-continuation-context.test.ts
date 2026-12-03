@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperclipai/adapter-utils";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
 import { parseObject } from "../adapters/utils.js";
 import { commitAgentResume } from "../services/heartbeat-agent-resume.js";
+import { DEFERRED_WAKE_CONTEXT_KEY } from "../services/heartbeat.js";
+import {
+  PROVIDER_403_LADDER_WAKEUP_REASON,
+  reconcileProvider403LadderWakeups,
+} from "../services/heartbeat-provider403-ladder.js";
 import { pauseControlSchema, readPauseControl, type PauseReceipt } from "../services/heartbeat-pause-contract.js";
 import { deliverPauseResume } from "../services/heartbeat-pause-delivery.js";
 import { lockPauseFacts, recordPauseScope } from "../services/heartbeat-pause-intents.js";
@@ -203,5 +208,42 @@ describeEmbeddedPostgres("P0-66 strip leaked turnBudgetContinuation* context on 
     expect(ctx[TURN_BUDGET_CONTINUATION_COUNT_KEY]).toBeUndefined();
     expect(isTurnBudgetContinuationContext(ctx)).toBe(false);
     expect(ctx.fallbackOfRunId).toBe(contRun.id);
+  });
+
+  it("reconcileProvider403LadderWakeups strips OfRunId/Checkpoint/Admission, preserves Count=1, and clears continuation flag", async () => {
+    const { companyId, contRun } = await seedContinuationParent("sess-403-1", "sess-403-2");
+    expect(isTurnBudgetContinuationContext(parseObject(contRun.contextSnapshot))).toBe(true);
+    const baseAt = new Date();
+    await db.update(heartbeatRuns).set({
+      status: "failed",
+      errorCode: "adapter_failed",
+      error: "HTTP 403 Forbidden",
+      stderrExcerpt: "HTTP 403 Forbidden",
+      finishedAt: baseAt,
+    }).where(eq(heartbeatRuns.id, contRun.id));
+
+    const result = await reconcileProvider403LadderWakeups(db, {
+      now: new Date(baseAt.getTime() + 6 * 60_000),
+    });
+    expect(result.scheduled).toBe(1);
+
+    const [wake] = await db.select().from(agentWakeupRequests).where(and(
+      eq(agentWakeupRequests.companyId, companyId),
+      eq(agentWakeupRequests.reason, PROVIDER_403_LADDER_WAKEUP_REASON),
+    ));
+    expect(wake).toBeDefined();
+    const deferredCtx = parseObject(parseObject(wake!.payload)[DEFERRED_WAKE_CONTEXT_KEY]);
+    expect(deferredCtx[TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY]).toBeUndefined();
+    expect(deferredCtx[TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY]).toBeUndefined();
+    expect(deferredCtx[TURN_BUDGET_CONTINUATION_ADMISSION_KEY]).toBeUndefined();
+    expect(deferredCtx[TURN_BUDGET_CONTINUATION_COUNT_KEY]).toBe(1);
+    expect(isTurnBudgetContinuationContext(deferredCtx)).toBe(false);
+    expect(deferredCtx.retryOfRunId).toBe(contRun.id);
+    expect(deferredCtx.wakeReason).toBe(PROVIDER_403_LADDER_WAKEUP_REASON);
+    expect(evaluateHeartbeatFailureAutoRetryPolicy({
+      errorCode: "turn_budget_exceeded",
+      sessionIdAfter: "sess-403-2",
+      contextSnapshot: deferredCtx,
+    })).toEqual({ action: "block", reason: "turn_budget_retry_exhausted" });
   });
 });
