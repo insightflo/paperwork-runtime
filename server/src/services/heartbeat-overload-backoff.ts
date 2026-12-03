@@ -42,47 +42,20 @@ function hasAnyPhrase(text: string, phrases: readonly string[]): boolean {
 
 const PERMANENT_PROVIDER_STATUS_CODES = ["400", "401", "403", "404", "409", "422"] as const;
 const PERMANENT_PROVIDER_PHRASES = [
-  "invalid api key",
-  "invalid grant",
-  "unauthenticated",
-  "unauthorized",
-  "authentication error",
-  "authentication failed",
-  "authentication required",
-  "authorization error",
-  "authorization required",
-  "access denied",
-  "permission denied",
-  "token expired",
-  "session expired",
-  "forbidden",
-  "permission",
-  "model not found",
-  "invalid model",
-  "unknown model",
-  "invalid config",
-  "missing config",
-  "configuration error",
-  "insufficient quota",
-  "quota exceeded",
-  "billing limit",
-  "credits exhausted",
+  "invalid api key", "invalid grant", "unauthenticated", "unauthorized",
+  "authentication error", "authentication failed", "authentication required",
+  "authorization error", "authorization required", "access denied", "permission denied",
+  "token expired", "session expired", "forbidden", "permission",
+  "model not found", "invalid model", "unknown model",
+  "invalid config", "missing config", "configuration error",
+  "insufficient quota", "quota exceeded", "billing limit", "credits exhausted",
 ] as const;
 const RATE_LIMIT_PHRASES = [
-  "rate limit",
-  "rate-limit",
-  "rate_limit",
-  "too many requests",
-  "provider throttle",
-  "provider_throttle",
-  "throttled",
+  "rate limit", "rate-limit", "rate_limit", "too many requests",
+  "provider throttle", "provider_throttle", "throttled",
 ] as const;
 const OVERLOAD_PHRASES = [
-  "overloaded",
-  "service unavailable",
-  "temporarily unavailable",
-  "provider busy",
-  "server busy",
+  "overloaded", "service unavailable", "temporarily unavailable", "provider busy", "server busy",
 ] as const;
 
 /** 영구 인증/설정/모델/쿼터 실패 신호 — transient congestion 판정보다 항상 먼저 거부한다. */
@@ -112,10 +85,42 @@ export function isTransientServerOverloadError(text: string | null | undefined):
   return classifyTransientProviderError(text) !== null;
 }
 
-/** 시도 1..6 의 고정 백오프(초): 2m,5m,10m,20m,20m,20m. */
-export function computeOverloadCooldownSec(attempt: number): number {
+/** Typed transient provider failure codes emitted by thin adapters. */
+export function classifyTypedTransientProviderError(
+  errorCode: string | null | undefined,
+): ProviderBackoffErrorClass | null {
+  if (errorCode === "provider_rate_limited") return "rate_limit";
+  if (errorCode === "provider_overloaded") return "overloaded";
+  return null;
+}
+
+function resolveRetryAfterMs(
+  retryAfterMs?: number | null,
+  errorMeta?: Record<string, unknown> | null,
+): number | null {
+  const metaMs = errorMeta?.retryAfterMs;
+  const metaSec = errorMeta?.retryAfterSec;
+  const candidate =
+    typeof retryAfterMs === "number"
+      ? retryAfterMs
+      : typeof metaMs === "number"
+        ? metaMs
+        : typeof metaSec === "number"
+          ? metaSec * 1000
+          : null;
+  return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 ? candidate : null;
+}
+
+/** 시도 1..6 의 고정 백오프(초): 2m,5m,10m,20m,20m,20m (retryAfterMs 가 있으면 하한으로 반영). */
+export function computeOverloadCooldownSec(
+  attempt: number,
+  options?: { retryAfterMs?: number | null },
+): number {
   const safeAttempt = Number.isFinite(attempt) ? Math.max(1, Math.floor(attempt)) : 1;
-  return PROVIDER_BACKOFF_DELAYS_SEC[Math.min(safeAttempt, PROVIDER_BACKOFF_DELAYS_SEC.length) - 1] ?? 120;
+  const scheduleSec = PROVIDER_BACKOFF_DELAYS_SEC[Math.min(safeAttempt, PROVIDER_BACKOFF_DELAYS_SEC.length) - 1] ?? 120;
+  const retryAfterMs = typeof options === "object" && options !== null ? options.retryAfterMs : null;
+  if (typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs <= 0) return scheduleSec;
+  return Math.max(scheduleSec, Math.min(1200, Math.ceil(retryAfterMs / 1000)));
 }
 
 /** [인간 카드 가드] 과부하 재시도가 남았을 때만 인간 승격을 미루고, 소진 후에는 허용한다. */
@@ -147,13 +152,15 @@ export function resolveOverloadFailureHandling(input: {
   errorText: string | null | undefined;
   errorCode?: string | null;
   processLossRetryCount?: number | null;
+  retryAfterMs?: number | null;
+  errorMeta?: Record<string, unknown> | null;
 }): OverloadFailureHandling {
   // [typed-code supremacy] fuse/strict-continuation typed failures 는 텍스트가 과부하 신호와
   //   일치해도 절대 overload 재실행으로 분류하지 않는다 — 자동 복구는 typed code 로만 결정한다.
   const classificationText = input.errorCode ? `${input.errorCode}\n${input.errorText ?? ""}` : input.errorText;
   const errorClass = input.errorCode != null && isNonRetryableTypedFailureErrorCode(input.errorCode)
     ? null
-    : classifyTransientProviderError(classificationText);
+    : classifyTypedTransientProviderError(input.errorCode) ?? classifyTransientProviderError(classificationText);
   if (!errorClass) {
     return { isOverload: false, retryQueued: false, cooldownSec: 0, attempt: 0, errorClass: null, escalateToHuman: true };
   }
@@ -161,10 +168,11 @@ export function resolveOverloadFailureHandling(input: {
   if (attempt > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS) {
     return { isOverload: true, retryQueued: false, cooldownSec: 0, attempt, errorClass, escalateToHuman: true };
   }
+  const retryAfterMs = resolveRetryAfterMs(input.retryAfterMs, input.errorMeta);
   return {
     isOverload: true,
     retryQueued: true,
-    cooldownSec: computeOverloadCooldownSec(attempt),
+    cooldownSec: computeOverloadCooldownSec(attempt, { retryAfterMs }),
     attempt,
     errorClass,
     escalateToHuman: false,
@@ -184,15 +192,21 @@ export function buildProviderBackoffContract(input: {
   attempt: number;
   errorClass: ProviderBackoffErrorClass;
   now: Date;
+  retryAfterMs?: number | null;
+  cooldownSec?: number | null;
 }): ProviderBackoffContract {
   if (!input.parentRunId) throw new Error("provider_backoff_parent_run_required");
   if (!Number.isInteger(input.attempt) || input.attempt < 1 || input.attempt > PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS) {
     throw new Error("provider_backoff_attempt_out_of_range");
   }
+  const cooldownSec =
+    typeof input.cooldownSec === "number" && Number.isFinite(input.cooldownSec) && input.cooldownSec > 0
+      ? Math.floor(input.cooldownSec)
+      : computeOverloadCooldownSec(input.attempt, { retryAfterMs: input.retryAfterMs });
   return {
     schemaVersion: PROVIDER_BACKOFF_SCHEMA_VERSION,
     kind: PROVIDER_BACKOFF_CONTRACT_KIND,
-    notBefore: new Date(input.now.getTime() + computeOverloadCooldownSec(input.attempt) * 1000).toISOString(),
+    notBefore: new Date(input.now.getTime() + cooldownSec * 1000).toISOString(),
     attempt: input.attempt,
     maxAttempts: PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS,
     errorClass: input.errorClass,
