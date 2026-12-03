@@ -68,9 +68,9 @@ async function seedWorld() {
   await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId, stepId: "collect", status: "failed", executionGeneration: 1, retryCount: 0, iterationIndex: 0 });
   return { companyId, agentId, missionId, workflowId, workflowRunId, stepRunId };
 }
-async function seedPairs(w: Awaited<ReturnType<typeof seedWorld>>, signatureKey: string, specs: Array<{ outcomeClass?: DecisionGateOutcomeClass; baseTimeMs?: number }>) {
+async function seedPairs(w: Awaited<ReturnType<typeof seedWorld>>, signatureKey: string, specs: Array<{ outcomeClass?: DecisionGateOutcomeClass; baseTimeMs?: number }>, gen = 1) {
   for (let i = 0; i < specs.length; i += 1) {
-    const s = specs[i]!, a: DecisionGateCheckpointAttempt = { companyId: w.companyId, missionId: w.missionId, workflowRunId: w.workflowRunId, stepRunId: w.stepRunId, executionGeneration: 1, iterationIndex: i, retryCount: 0 };
+    const s = specs[i]!, a: DecisionGateCheckpointAttempt = { companyId: w.companyId, missionId: w.missionId, workflowRunId: w.workflowRunId, stepRunId: w.stepRunId, executionGeneration: gen, iterationIndex: i, retryCount: 0 };
     const t0 = s.baseTimeMs !== undefined ? new Date(s.baseTimeMs + i * 2000) : undefined;
     const t1 = s.baseTimeMs !== undefined ? new Date(s.baseTimeMs + i * 2000 + 1000) : undefined;
     const v = await insertDecisionGateVerdict(db, { gate: "C", signatureKey, evidenceHash: HASH_A, attempt: a, action: "continue", decisionSource: "tier2", providerId: "tier2-provider", sharpMode: "on", createdAt: t0 });
@@ -185,65 +185,63 @@ describe("P0-55a DB ledger & orchestrator (#16–#25)", () => {
     if (!sig.promotable) throw new Error("expected promotable");
     await seedPairs(w, sig.signatureKey, Array.from({ length: 5 }, () => ({})));
     vi.stubEnv("PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS", w.missionId);
-    const run = (o: { db?: DecisionGateLedgerDb; evidence?: typeof ev; provider: DecisionGateProvider; retry: number }) =>
-      evaluateDecisionGateWithSharpPromotion({ db: o.db ?? db, gate: "C", evidence: o.evidence ?? ev, provider: o.provider, maxAttempts: 3, attempt: { ...baseA, retryCount: o.retry }, stepKind: "tool", workflowMode: "static_dag" });
-    const closeRetry = async (retry: number, outcomeClass: DecisionGateOutcomeClass = "isolated") => {
-      const [row] = await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, w.companyId), eq(workflowTransitionEvents.idempotencyKey, `dg:v1:verdict:C:${w.stepRunId}:2:0:${retry}`)));
-      await insertDecisionGateOutcome(db, { companyId: w.companyId, verdictEventId: row!.id, outcomeClass, ...(outcomeClass === "isolated" ? { isolatedReason: "skipped" as const } : {}), verification: mkVer({ ...baseA, retryCount: retry }, outcomeClass === "success" ? "completed" : "skipped") });
+    const run = (o: { db?: DecisionGateLedgerDb; evidence?: typeof ev; provider: DecisionGateProvider; iter: number; retry?: number; pluginMode?: "off" | "shadow" | "on" }) =>
+      evaluateDecisionGateWithSharpPromotion({ db: o.db ?? db, gate: "C", evidence: o.evidence ?? ev, provider: o.provider, maxAttempts: 3, attempt: { ...baseA, iterationIndex: o.iter, retryCount: o.retry ?? 0 }, stepKind: "tool", workflowMode: "static_dag", pluginMode: o.pluginMode });
+    const closeIter = async (iter: number, outcomeClass: DecisionGateOutcomeClass = "isolated") => {
+      const [row] = await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, w.companyId), eq(workflowTransitionEvents.idempotencyKey, `dg:v1:verdict:C:${w.stepRunId}:2:${iter}:0`)));
+      await insertDecisionGateOutcome(db, { companyId: w.companyId, verdictEventId: row!.id, outcomeClass, ...(outcomeClass === "isolated" ? { isolatedReason: "skipped" as const } : {}), verification: mkVer({ ...baseA, iterationIndex: iter }, outcomeClass === "success" ? "completed" : "skipped") });
       return row!;
     };
+    const countRows = async () => (await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, w.companyId), eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER)))).length;
 
     // #18 off mode: Tier 2 called, zero new ledger rows
     vi.stubEnv("PAPERCLIP_DECISION_GATE_SHARP_MODE", "off");
     const pOff = mkProvider("rerun_step");
-    expect((await run({ provider: pOff, retry: 0 })).action).toBe("rerun_step");
+    expect((await run({ provider: pOff, iter: 0 })).action).toBe("rerun_step");
     expect(pOff.decide).toHaveBeenCalledTimes(1);
-    expect(await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, w.companyId), eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER)))).toHaveLength(10);
+    expect(await countRows()).toBe(10);
 
     // #19 shadow mode: Tier 2 + shadowSharpCandidate & agreement (false & true), never bypasses
     vi.stubEnv("PAPERCLIP_DECISION_GATE_SHARP_MODE", "shadow");
-    const pShadowDisagree = mkProvider("rerun_step"), pShadowAgree = mkProvider("continue");
-    expect((await run({ provider: pShadowDisagree, retry: 1 })).action).toBe("rerun_step");
-    expect(pShadowDisagree.decide).toHaveBeenCalledTimes(1);
-    expect((await closeRetry(1)).payload).toMatchObject({ decisionSource: "tier2", sharpMode: "shadow", shadowSharpCandidate: { action: "continue", samples: 5, ewma: 1, agreement: false } });
-    expect((await run({ provider: pShadowAgree, retry: 7 })).action).toBe("continue");
-    expect(pShadowAgree.decide).toHaveBeenCalledTimes(1);
-    expect((await closeRetry(7)).payload).toMatchObject({ shadowSharpCandidate: { action: "continue", agreement: true } });
+    const pShD = mkProvider("rerun_step"), pShA = mkProvider("continue");
+    expect((await run({ provider: pShD, iter: 1 })).action).toBe("rerun_step");
+    expect((await closeIter(1)).payload).toMatchObject({ decisionSource: "tier2", sharpMode: "shadow", shadowSharpCandidate: { action: "continue", samples: 5, ewma: 1, agreement: false } });
+    expect((await run({ provider: pShA, iter: 7 })).action).toBe("continue");
+    expect((await closeIter(7)).payload).toMatchObject({ shadowSharpCandidate: { action: "continue", agreement: true } });
+    expect(pShD.decide).toHaveBeenCalledTimes(1);
+    expect(pShA.decide).toHaveBeenCalledTimes(1);
 
-    // #16 retry fuse before bypass & #17 availableActions array lookup (ineligible prevents bypass)
+    // pluginMode="off" & pluginMode="shadow" with sharpMode="on": honor pluginMode (no bypass!)
     vi.stubEnv("PAPERCLIP_DECISION_GATE_SHARP_MODE", "on");
-    const pFuse = mkProvider("continue");
-    expect((await run({ evidence: mkEvidence(baseA, { attempts: { retryCount: 3 } }), provider: pFuse, retry: 2 })).action).toBe("escalate");
-    expect(pFuse.decide).toHaveBeenCalledTimes(1);
-    const pInelig = mkProvider("rerun_step");
-    expect((await run({ evidence: mkEvidence(baseA, { actions: { continue: { eligible: false } } }), provider: pInelig, retry: 3 })).action).toBe("rerun_step");
-    expect(pInelig.decide).toHaveBeenCalledTimes(1);
-    await closeRetry(3);
-    const pMissing = mkProvider("rerun_step");
-    const missingEv = { ...ev, availableActions: ev.availableActions.filter((a) => a.action !== "continue") };
-    expect((await run({ evidence: missingEv, provider: pMissing, retry: 8 })).action).toBe("rerun_step");
-    expect(pMissing.decide).toHaveBeenCalledTimes(1);
-    await closeRetry(8);
+    const rowsBeforeOff = await countRows(), pPluginOff = mkProvider("continue"), pPluginShadow = mkProvider("rerun_step");
+    expect(await run({ provider: pPluginOff, iter: 9, pluginMode: "off" })).toMatchObject({ action: "escalate", shadow: false });
+    expect(pPluginOff.decide).not.toHaveBeenCalled();
+    expect(await countRows()).toBe(rowsBeforeOff);
+    expect(await run({ provider: pPluginShadow, iter: 10, pluginMode: "shadow" })).toMatchObject({ action: "rerun_step", shadow: true });
+    expect(pPluginShadow.decide).toHaveBeenCalledTimes(1);
+    expect((await closeIter(10)).payload).toMatchObject({ decisionSource: "tier2", sharpMode: "shadow", shadowSharpCandidate: { action: "continue", agreement: false } });
 
-    // #20 on mode writes sharp verdict first & bypasses (0 calls); pre-existing Tier-2 row & DB write/read (#21) fail closed
-    const pSharp = mkProvider("rerun_step");
-    expect(await run({ provider: pSharp, retry: 4 })).toEqual({ action: "continue", reason: DECISION_GATE_SHARP_REASON, providerId: DECISION_GATE_SHARP_PROVIDER_ID, latencyMs: 0, shadow: false });
+    // #16 retry fuse (evidence & attempt) & #17 availableActions array lookup (ineligible/missing)
+    const pFuse = mkProvider("continue"), pAttFuse = mkProvider("rerun_step"), pInelig = mkProvider("rerun_step"), pMissing = mkProvider("rerun_step");
+    expect((await run({ evidence: mkEvidence(baseA, { attempts: { retryCount: 3 } }), provider: pFuse, iter: 2 })).action).toBe("escalate");
+    expect((await run({ provider: pAttFuse, iter: 11, retry: 3 })).action).toBe("rerun_step");
+    expect((await run({ evidence: mkEvidence(baseA, { actions: { continue: { eligible: false } } }), provider: pInelig, iter: 3 })).action).toBe("rerun_step");
+    await closeIter(3);
+    expect((await run({ evidence: { ...ev, availableActions: ev.availableActions.filter((a) => a.action !== "continue") }, provider: pMissing, iter: 8 })).action).toBe("rerun_step");
+    await closeIter(8);
+    expect([pFuse, pAttFuse, pInelig, pMissing].every((p) => vi.mocked(p.decide).mock.calls.length === 1)).toBe(true);
+
+    // #20 on mode writes sharp verdict first & bypasses (0 calls); conflict & DB write/read (#21) fail closed
+    const pSharp = mkProvider("rerun_step"), pConflict = mkProvider("rerun_step"), pWriteFail = mkProvider("rerun_step"), pReadFail = mkProvider("rerun_step");
+    expect(await run({ provider: pSharp, iter: 4 })).toEqual({ action: "continue", reason: DECISION_GATE_SHARP_REASON, providerId: DECISION_GATE_SHARP_PROVIDER_ID, latencyMs: 0, shadow: false });
     expect(pSharp.decide).not.toHaveBeenCalled();
-    expect((await closeRetry(4, "success")).payload).toMatchObject({ decisionSource: "sharp", action: "continue" });
-
-    const pConflict = mkProvider("rerun_step");
-    expect((await run({ provider: pConflict, retry: 1 })).action).toBe("rerun_step");
-    expect(pConflict.decide).toHaveBeenCalledTimes(1);
-
-    const pWriteFail = mkProvider("rerun_step");
+    expect((await closeIter(4, "success")).payload).toMatchObject({ decisionSource: "sharp", action: "continue" });
+    expect((await run({ provider: pConflict, iter: 1 })).action).toBe("rerun_step");
     const writeFailDb: DecisionGateLedgerDb = { select: db.select.bind(db), insert: (() => { throw new Error("w"); }) as never };
-    expect((await run({ db: writeFailDb, provider: pWriteFail, retry: 5 })).action).toBe("rerun_step");
-    expect(pWriteFail.decide).toHaveBeenCalledTimes(1);
-
-    const pReadFail = mkProvider("rerun_step");
     const readFailDb: DecisionGateLedgerDb = { select: (() => { throw new Error("r"); }) as never, insert: db.insert.bind(db) };
-    expect((await run({ db: readFailDb, provider: pReadFail, retry: 6 })).action).toBe("rerun_step");
-    expect(pReadFail.decide).toHaveBeenCalledTimes(1);
+    expect((await run({ db: writeFailDb, provider: pWriteFail, iter: 5 })).action).toBe("rerun_step");
+    expect((await run({ db: readFailDb, provider: pReadFail, iter: 6 })).action).toBe("rerun_step");
+    expect([pConflict, pWriteFail, pReadFail].every((p) => vi.mocked(p.decide).mock.calls.length === 1)).toBe(true);
   });
 
   it("#22–#25 concurrent verdict idempotency, outcome idempotency, company isolation, and >200 bounded query", async () => {
@@ -271,11 +269,21 @@ describe("P0-55a DB ledger & orchestrator (#16–#25)", () => {
     expect((await loadDecisionGatePromotionState(db, { companyId: wB.companyId, signatureKey: isoSig })).promotable).toBe(false);
 
     const bigSig = "dg.sig.v1:C:222222222222222222222222", baseMs = Date.parse("2026-12-01T00:00:00.000Z");
-    await seedPairs(wA, bigSig, [
-      ...Array.from({ length: 5 }, () => ({ outcomeClass: "failure" as const, baseTimeMs: baseMs })),
-      ...Array.from({ length: 100 }, () => ({ outcomeClass: "success" as const, baseTimeMs: baseMs })),
-    ]);
-    expect(await loadDecisionGatePromotionState(db, { companyId: wA.companyId, signatureKey: bigSig }))
-      .toMatchObject({ samples: 100, successes: 100, ewma: 1, demoted: false, promotable: true, promotedAction: "continue" });
+    await seedPairs(wA, bigSig, [...Array.from({ length: 5 }, () => ({ outcomeClass: "failure" as const, baseTimeMs: baseMs })), ...Array.from({ length: 100 }, () => ({ outcomeClass: "success" as const, baseTimeMs: baseMs }))], 2);
+    expect(await loadDecisionGatePromotionState(db, { companyId: wA.companyId, signatureKey: bigSig })).toMatchObject({ samples: 100, successes: 100, ewma: 1, demoted: false, promotable: true, promotedAction: "continue" });
+
+    // Boundary hydration: V1, V2, O2, O1 + 99 pairs (= 202 rows) hydrates V1/V2; genuine orphan still fails closed
+    const ovSig = "dg.sig.v1:C:333333333333333333333333";
+    const mkOvA = (iter: number): DecisionGateCheckpointAttempt => ({ companyId: wA.companyId, missionId: wA.missionId, workflowRunId: wA.workflowRunId, stepRunId: wA.stepRunId, executionGeneration: 3, iterationIndex: iter, retryCount: 0 });
+    const v1 = await insertDecisionGateVerdict(db, { gate: "C", signatureKey: ovSig, evidenceHash: HASH_A, attempt: mkOvA(0), action: "continue", decisionSource: "tier2", providerId: "p", sharpMode: "on", createdAt: new Date(baseMs) });
+    const v2 = await insertDecisionGateVerdict(db, { gate: "C", signatureKey: ovSig, evidenceHash: HASH_A, attempt: mkOvA(1), action: "continue", decisionSource: "tier2", providerId: "p", sharpMode: "on", createdAt: new Date(baseMs + 1000) });
+    await insertDecisionGateOutcome(db, { companyId: wA.companyId, verdictEventId: v2.id, outcomeClass: "success", verification: mkVer(mkOvA(1)), createdAt: new Date(baseMs + 2000) });
+    await insertDecisionGateOutcome(db, { companyId: wA.companyId, verdictEventId: v1.id, outcomeClass: "success", verification: mkVer(mkOvA(0)), createdAt: new Date(baseMs + 3000) });
+    await seedPairs(wA, ovSig, Array.from({ length: 99 }, () => ({ outcomeClass: "success" as const, baseTimeMs: baseMs + 4000 })), 4);
+    expect((await db.select().from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.companyId, wA.companyId), eq(workflowTransitionEvents.correlationId, ovSig)))).length).toBe(202);
+    expect(await loadDecisionGatePromotionState(db, { companyId: wA.companyId, signatureKey: ovSig })).toMatchObject({ samples: 101, invalidCount: 0, pendingCount: 0, promotable: true, promotedAction: "continue" });
+    const orphanA = mkOvA(500);
+    await db.insert(workflowTransitionEvents).values({ companyId: wA.companyId, missionId: wA.missionId, workflowRunId: wA.workflowRunId, workflowStepRunId: wA.stepRunId, executionGeneration: 3, eventType: "decision_gate_outcome", layer: DECISION_GATE_LAYER, correlationId: ovSig, idempotencyKey: `dg:v1:outcome:${randomUUID()}`, createdAt: new Date(baseMs + 500_000), payload: { schemaVersion: DECISION_GATE_EVENT_SCHEMA_VERSION, gate: "C", signatureKey: ovSig, verdictEventId: randomUUID(), checkpoint: orphanA, action: "continue", decisionSource: "tier2", outcomeClass: "success", verification: mkVer(orphanA) } });
+    expect(await loadDecisionGatePromotionState(db, { companyId: wA.companyId, signatureKey: ovSig })).toMatchObject({ invalidCount: 1, promotable: false });
   });
 });

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { workflowTransitionEvents, type Db } from "@paperclipai/db";
 import type { CheckpointEvidenceEnvelope } from "./checkpoint-evidence.js";
 import { getDecisionGateSharpMode, getDecisionGateSharpPromotionConfig } from "./checkpoint-model-flag.js";
@@ -120,19 +120,18 @@ export async function insertDecisionGateOutcome(
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.verdictEventId)) return null;
   return withLedgerTx(db, async (exec) => {
     const [verdictRow] = await exec
-      .select({ id: workflowTransitionEvents.id, payload: workflowTransitionEvents.payload })
+      .select({ id: workflowTransitionEvents.id, correlationId: workflowTransitionEvents.correlationId, payload: workflowTransitionEvents.payload })
       .from(workflowTransitionEvents)
       .where(and(
-        eq(workflowTransitionEvents.companyId, input.companyId),
-        eq(workflowTransitionEvents.id, input.verdictEventId),
-        eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
-        eq(workflowTransitionEvents.eventType, DECISION_GATE_VERDICT_EVENT_TYPE),
+        eq(workflowTransitionEvents.companyId, input.companyId), eq(workflowTransitionEvents.id, input.verdictEventId),
+        eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER), eq(workflowTransitionEvents.eventType, DECISION_GATE_VERDICT_EVENT_TYPE),
       )).limit(1);
     if (!verdictRow) return null;
 
     const parsedVerdict = decisionGateVerdictPayloadSchema.safeParse(verdictRow.payload);
     if (!parsedVerdict.success) return null;
     const verdict = parsedVerdict.data;
+    if (verdict.checkpoint.companyId !== input.companyId || verdict.signatureKey !== verdictRow.correlationId) return null;
     const payload = decisionGateOutcomePayloadSchema.parse({
       schemaVersion: DECISION_GATE_EVENT_SCHEMA_VERSION,
       gate: verdict.gate, signatureKey: verdict.signatureKey, verdictEventId: verdictRow.id,
@@ -167,23 +166,33 @@ export async function loadDecisionGatePromotionState(
   db: Pick<Db, "select">,
   input: { companyId: string; signatureKey: string; config?: DecisionGatePromotionConfig },
 ): Promise<DecisionGatePromotionState> {
-  const rows = await db
-    .select({
-      id: workflowTransitionEvents.id,
-      eventType: workflowTransitionEvents.eventType,
-      createdAt: workflowTransitionEvents.createdAt,
-      payload: workflowTransitionEvents.payload,
-    })
-    .from(workflowTransitionEvents)
-    .where(and(
-      eq(workflowTransitionEvents.companyId, input.companyId),
-      eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
-      eq(workflowTransitionEvents.correlationId, input.signatureKey),
-    ))
+  const cols = { id: workflowTransitionEvents.id, eventType: workflowTransitionEvents.eventType, createdAt: workflowTransitionEvents.createdAt, payload: workflowTransitionEvents.payload };
+  const rows = await db.select(cols).from(workflowTransitionEvents)
+    .where(and(eq(workflowTransitionEvents.companyId, input.companyId), eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER), eq(workflowTransitionEvents.correlationId, input.signatureKey)))
     .orderBy(desc(workflowTransitionEvents.createdAt), desc(workflowTransitionEvents.id))
     .limit(DECISION_GATE_HISTORY_LIMIT);
 
-  return foldDecisionGateHistory(rows.reverse(), input.config ?? getDecisionGateSharpPromotionConfig());
+  let ordered = rows.reverse();
+  if (ordered.length === DECISION_GATE_HISTORY_LIMIT) {
+    const verdictIds = new Set(ordered.filter((r) => r.eventType === DECISION_GATE_VERDICT_EVENT_TYPE).map((r) => r.id));
+    const missingIds = new Set<string>();
+    for (const r of ordered) {
+      if (r.eventType !== DECISION_GATE_OUTCOME_EVENT_TYPE) continue;
+      const parsed = decisionGateOutcomePayloadSchema.safeParse(r.payload);
+      if (parsed.success && !verdictIds.has(parsed.data.verdictEventId)) missingIds.add(parsed.data.verdictEventId);
+    }
+    if (missingIds.size > 0) {
+      const parents = await db.select(cols).from(workflowTransitionEvents)
+        .where(and(
+          eq(workflowTransitionEvents.companyId, input.companyId), eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
+          eq(workflowTransitionEvents.correlationId, input.signatureKey), eq(workflowTransitionEvents.eventType, DECISION_GATE_VERDICT_EVENT_TYPE),
+          inArray(workflowTransitionEvents.id, [...missingIds]),
+        ))
+        .orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id));
+      ordered = [...parents, ...ordered];
+    }
+  }
+  return foldDecisionGateHistory(ordered, input.config ?? getDecisionGateSharpPromotionConfig());
 }
 
 async function persistBestEffort(db: DecisionGateLedgerDb, input: InsertDecisionGateVerdictInput): Promise<void> {
@@ -193,13 +202,16 @@ async function persistBestEffort(db: DecisionGateLedgerDb, input: InsertDecision
 export async function evaluateDecisionGateWithSharpPromotion(
   input: EvaluateDecisionGateWithSharpInput,
 ): Promise<DecisionGateVerdict> {
+  const pluginMode = input.pluginMode ?? "on";
   const runTier2 = () => evaluateDecisionGate({
     gate: input.gate, evidence: input.evidence, provider: input.provider, maxAttempts: input.maxAttempts,
-    mode: input.pluginMode ?? "on", timeoutMs: input.timeoutMs, signal: input.signal,
+    mode: pluginMode, timeoutMs: input.timeoutMs, signal: input.signal,
   });
+  if (pluginMode === "off") return runTier2();
 
-  const sharpMode = getDecisionGateSharpMode(input.attempt.missionId);
-  if (sharpMode === "off" || input.evidence.attempts.retryCount >= input.maxAttempts
+  const rawSharpMode = getDecisionGateSharpMode(input.attempt.missionId);
+  const sharpMode = pluginMode === "shadow" && rawSharpMode === "on" ? "shadow" : rawSharpMode;
+  if (sharpMode === "off" || Math.max(input.evidence.attempts.retryCount, input.attempt.retryCount) >= input.maxAttempts
     || input.attempt.companyId !== input.evidence.state.companyId) return runTier2();
 
   const sig = extractDecisionGateSignatureFromEnvelope({
