@@ -36,6 +36,8 @@ import { isRunTerminalBoundaryV1Enabled } from "./run-terminal-boundary-flag.js"
 import { isRunReopenGuardEnabled } from "./run-reopen-guard-flag.js";
 import { applyStructuralGatePass, requeueStaleStructuralGatesForBlockedQa } from "./control-flow/structural-gate-rework.js";
 import { reviveRunnableControlFlowSkippedSteps } from "./conditional-skip-revival.js";
+import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
+import { invalidateStaleCheckpointConsumers } from "./checkpoint-stale-consumer.js";
 import { stepRunNeedsWorkflowResume } from "./dag-rework-observation.js";
 import { reloadWorkflowStepRunsForSameRun } from "./workproduct-dependency-gate.js";
 import { isStructuralGateStep } from "./control-flow/structural-gate.js";
@@ -355,15 +357,13 @@ async function syncWorkflowRunStateCore(
   // ④ revive pass — 회복된 선행 아래의 stale controlFlowSkipped row 는 generation-CAS 부활
   //   경로로만 pending 으로 되돌린다. resetUnlaunchedTerminalStepRuns 은 sentinel row 를 제외하므로
   //   이 pass 가 유일한 정확한 부활 경로(무조건 skipped→pending flap 없음)다.
+  if (!TERMINAL_WORKFLOW_STATUSES.has(context.run.status) && isCheckpointModelEnabledForMission(context.run.missionId)) {
+    stepRuns = (await invalidateStaleCheckpointConsumers(db, { run: context.run, steps: context.steps, stepRuns })).stepRuns;
+  }
   let revivalProofLost = false;
   if (context.run.status !== "cancelled") {
     const revival = await reviveRunnableControlFlowSkippedSteps({
-      db,
-      context,
-      stepRuns,
-      validationVerdictsByIssueId,
-      v1EnforcementEnabled: v1Enforcement,
-      issueStatusByIssueId,
+      db, context, stepRuns, validationVerdictsByIssueId, v1EnforcementEnabled: v1Enforcement, issueStatusByIssueId,
     });
     stepRuns = revival.stepRuns;
     revivalProofLost = revival.proofLost;
@@ -379,13 +379,7 @@ async function syncWorkflowRunStateCore(
   }
   if (!revivalProofLost) {
     const skipPropagation = await applyConditionalSkipPropagation({
-      db,
-      context,
-      stepRuns,
-      dynamicLaunchStepIds,
-      validationVerdictsByIssueId,
-      v1EnforcementEnabled: v1Enforcement,
-      issueStatusByIssueId,
+      db, context, stepRuns, dynamicLaunchStepIds, validationVerdictsByIssueId, v1EnforcementEnabled: v1Enforcement, issueStatusByIssueId,
     });
     stepRuns = skipPropagation.stepRuns;
     if (skipPropagation.cancelled) {

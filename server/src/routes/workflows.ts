@@ -686,24 +686,14 @@ export function workflowRoutes(db: Db) {
 
     if (isCheckpointModelEnabledForMission(run.missionId)) {
       const execution = await loadExecutionDefinition(db, run.id, { requireHistorical: false });
+      const allowCompletedRerun = req.actor.type === "board"
+        && (req.body as Record<string, unknown> | undefined)?.allowCompletedRerun === true;
       const checkpointRerun = await rerunCheckpointStep(db, {
-        companyId: run.companyId,
-        runId: run.id,
-        stepRunId,
-        stepId: stepRun.stepId,
-        steps: execution.steps,
+        companyId: run.companyId, runId: run.id, stepRunId, stepId: stepRun.stepId, steps: execution.steps, allowCompletedRerun,
       });
       if (!checkpointRerun) throw notFound("Workflow step run not found");
       if (checkpointRerun.idempotent) {
-        res.json({
-          ok: true,
-          idempotent: true,
-          status: checkpointRerun.status,
-          runId: run.id,
-          stepId: stepRun.stepId,
-          stepRunId,
-          retryCount: checkpointRerun.retryCount,
-        });
+        res.json({ ok: true, idempotent: true, status: checkpointRerun.status, runId: run.id, stepId: stepRun.stepId, stepRunId, retryCount: checkpointRerun.retryCount });
         return;
       }
       const result = await syncWorkflowRunState(db, run.id, "workflow_retry");
