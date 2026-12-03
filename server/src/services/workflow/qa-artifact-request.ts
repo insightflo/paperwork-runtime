@@ -23,6 +23,7 @@ import { assertQaCorrectionRequestFiles, assertQaCorrectionSelectionUnchanged,
 import { observeQaCorrectionFollowup, QaCorrectionFollowupReadError,
   readCurrentQaCorrectionFollowup } from "./control-flow/qa-correction-followup.js";
 import { readIssuedQaCorrection } from "./control-flow/qa-correction-reader.js";
+import { stepCheckpointAttemptFromRunStep, stepCheckpointMismatches } from "./step-checkpoint-identity.js";
 
 class QaRequestReobservationRequired extends Error {}
 
@@ -112,9 +113,9 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
     ...(html && manifestBytes ? [{ relative: `input/${path.basename(html.manifest.path)}`, bytes: manifestBytes }] : []),
   ], [...directories].sort((a,b) => b.split("/").length - a.split("/").length));
   await dispatch.assertCurrent();
-  const snapshot = { artifactExecution: frozen, companyId: input.companyId, missionId: row.run.missionId, workflowRunId: row.run.id,
-    stepRunId: row.step.id, stepId: row.step.stepId, executionGeneration: row.step.executionGeneration,
-    retryCount: row.step.retryCount, iterationIndex: row.step.iterationIndex, requestId: input.requestId,
+  const checkpointAttempt = { ...stepCheckpointAttemptFromRunStep(row.run, row.step), missionId: row.run.missionId! };
+  const snapshot = { artifactExecution: frozen, ...checkpointAttempt,
+    stepId: row.step.stepId, requestId: input.requestId,
     outputRoot: root.path, outputRootHash: digest(JSON.stringify(root)), root,
     ...(correction ? { qaCorrectionFollowup: correction.consumer.candidate.ref } : {}),
     internalPathRoots: await resolveQaInternalPathRoots([paths.workProductRoot, paths.missionOutputDir,
@@ -148,11 +149,15 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
     }
     const [mission] = await tx.select().from(missions).where(and(
       eq(missions.id, row.run.missionId!), eq(missions.companyId, input.companyId)));
+    let currentCheckpoint: typeof checkpointAttempt | null = null;
+    try {
+      currentCheckpoint = run && step
+        ? { ...stepCheckpointAttemptFromRunStep(run, step), missionId: run.missionId! } : null;
+    } catch { currentCheckpoint = null; }
     if (!mission || !["planning", "active"].includes(mission.status) || !run || run.status !== "running"
       || run.missionId !== row.run.missionId || run.workflowId !== row.run.workflowId || !step || step.status !== "running"
       || step.stepId !== row.step.stepId || step.lastDispatchRequestId !== input.requestId
-      || step.executionGeneration !== row.step.executionGeneration || step.retryCount !== row.step.retryCount
-      || step.iterationIndex !== row.step.iterationIndex
+      || !currentCheckpoint || stepCheckpointMismatches(currentCheckpoint, checkpointAttempt, "exact_attempt").length > 0
       || !isDeepStrictEqual(locked.steps.find(s => s.id === producer.id), producer)) throw new Error("qa_artifact_request_stale");
     if (!isDeepStrictEqual(readFrozenArtifactAttempt(step.metadata.artifactExecution,
       { executionGeneration: step.executionGeneration, requestId: input.requestId }), frozen)) throw new Error("artifact_contract_snapshot_stale");

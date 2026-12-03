@@ -10,6 +10,7 @@ import {
 import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { parseQaCorrectionEventPayload } from "./control-flow/qa-correction-contract.js";
+import { stepCheckpointMismatches } from "./step-checkpoint-identity.js";
 
 type ProductRow = typeof issueWorkProducts.$inferSelect;
 type StepRow = typeof workflowStepRuns.$inferSelect;
@@ -29,6 +30,15 @@ function record(value: unknown): Record<string, unknown> | null {
 function readProducer(value: unknown) {
   const parsed = workProductProducerSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+type Producer = NonNullable<ReturnType<typeof readProducer>>;
+
+function producerCheckpoint(producer: Producer) {
+  return { companyId: producer.companyId, missionId: producer.missionId, workflowRunId: producer.workflowRunId,
+    stepRunId: producer.stepRunId, executionGeneration: producer.executionGeneration };
+}
+function producerAttemptCheckpoint(producer: Producer) {
+  return { ...producerCheckpoint(producer), retryCount: producer.retryCount, iterationIndex: producer.iterationIndex };
 }
 
 /** Narrow display/selection fact reader; malformed or absent input never confers authority. */
@@ -58,8 +68,9 @@ function digestDiffers(value: { sha256: string; byteSize: number }, producer: { 
   return value.sha256 !== producer.sha256 || value.byteSize !== producer.byteSize;
 }
 
-function sameProducer(left: { stepRunId: string; stepId: string }, right: { stepRunId: string; stepId: string }) {
-  return left.stepRunId === right.stepRunId && left.stepId === right.stepId;
+function sameProducer(left: Producer, right: Producer) {
+  return stepCheckpointMismatches(producerCheckpoint(left), producerCheckpoint(right), "step_owned").length === 0
+    && left.stepId === right.stepId;
 }
 
 function correctionPointer(product: ProductRow | undefined) {
@@ -185,10 +196,10 @@ export async function supersedeStaleQaArtifactInputsAfterRegistration(db: Db, pr
       .orderBy(asc(workflowStepOutputBindings.id)).for("update");
     const sealedNew = products.get(product.id);
     const newProducer = readProducer(sealedNew?.metadata?.workflowProducer);
+    const exactNewAttempt = !!newProducer
+      && stepCheckpointMismatches(producerAttemptCheckpoint(newProducer), producerAttemptCheckpoint(producer), "exact_attempt").length === 0;
     if (!sealedNew || sealedNew.issueId !== product.issueId || !newProducer?.sha256 || newProducer.byteSize === undefined
-      || newProducer.workflowRunId !== producer.workflowRunId || newProducer.stepRunId !== producer.stepRunId
-      || newProducer.stepId !== producer.stepId || newProducer.companyId !== product.companyId
-      || newProducer.missionId !== run.missionId || newProducer.sha256 !== producer.sha256
+      || !exactNewAttempt || newProducer.stepId !== producer.stepId || newProducer.sha256 !== producer.sha256
       || newProducer.byteSize !== producer.byteSize) return { supersededCount: 0 };
 
     let supersededCount = 0;
