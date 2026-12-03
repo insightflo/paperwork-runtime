@@ -82,8 +82,13 @@ async function ensureRunRunning(
   return { generationBumped: false, resumed: true };
 }
 function dependencyStepIds(step: WorkflowStep): string[] {
-  return [...new Set([...(step.dependencies ?? []), ...(step.dependsOn ?? []), ...(step.conditionalDependencies ?? []).map((edge) => edge.stepId)]
-    .filter((id): id is string => typeof id === "string"))];
+  return [...new Set([
+    ...(step.dependencies ?? []),
+    ...(step.dependsOn ?? []),
+    ...(step.conditionalDependencies ?? [])
+      .filter((edge) => edge.isBackEdge !== true)
+      .map((edge) => edge.stepId),
+  ].filter((id): id is string => typeof id === "string"))];
 }
 function downstreamStepIds(steps: WorkflowStep[], roots: ReadonlySet<string>): Set<string> {
   const children = new Map<string, string[]>();
