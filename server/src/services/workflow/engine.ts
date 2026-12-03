@@ -6,9 +6,8 @@
  */
 
 import type { Db } from "@paperclipai/db";
-import { activityLog, companies, heartbeatRuns, issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
-import { and, desc, eq, gt, lt, ne } from "drizzle-orm";
-import { issueService } from "../issues.js";
+import { companies } from "@paperclipai/db";
+import { eq } from "drizzle-orm";
 import { executeWorkflowRun, syncWorkflowRunState, getWorkflowExecutionResultSnapshot, syncWorkflowRunForIssue, cancelWorkflowRunWithCleanup } from "./dag-engine.js";
 import { QaRemediationWorkflowHoldError } from "./control-flow/qa-correction-followup-reconcile.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
@@ -73,143 +72,6 @@ async function assertWorkflowToolReadiness(
   //   resume 검사(:272/:313/:353/:500 호출점)와 시작 승인(생성) 시점 재검사가 같은 순서·같은
   //   오류로 하나의 구현을 공유한다(동작 변경 없음, 호출부 서명 불변).
   await assertWorkflowToolReadinessForSteps(db, { companyId, steps });
-}
-
-/**
- * [stale-run auto-block guard, 2026-10-07 CMP-328] 이슈를 막은 마지막 기록이 heartbeat 자동 차단
- * (issue.run_failure_auto_blocked, reason=terminal_run_failure)이고, 그 run 이 (a) 취소됐거나
- * (b) 차단 전에 같은 이슈의 더 새 run 이 이미 시작돼 소유자가 아니었으며, 스텝 현재 세대의
- * 산출물이 장부(issue_work_products)에 등록돼 있을 때만 재무장 근거를 돌려준다.
- * 코멘트·stdout 등 자연어는 읽지 않는다. 산출물 완료/증거 검사는 이후 기존 경로가 그대로 수행한다.
- */
-async function findStaleRunBlockWithCurrentWorkProduct(
-  db: Db,
-  input: { companyId: string; issueId: string; executionGeneration: number },
-): Promise<{ blockActivityId: string; blockingRunId: string; reason: "cancelled" | "not_owner"; workProductId: string } | null> {
-  const [block] = await db
-    .select({ id: activityLog.id, runId: activityLog.runId, details: activityLog.details, createdAt: activityLog.createdAt })
-    .from(activityLog)
-    .where(and(
-      eq(activityLog.companyId, input.companyId),
-      eq(activityLog.entityType, "issue"),
-      eq(activityLog.entityId, input.issueId),
-      eq(activityLog.action, "issue.run_failure_auto_blocked"),
-    ))
-    .orderBy(desc(activityLog.createdAt))
-    .limit(1);
-  if (!block?.runId || (block.details as Record<string, unknown> | null)?.reason !== "terminal_run_failure") return null;
-  const [blockingRun] = await db
-    .select({ id: heartbeatRuns.id, status: heartbeatRuns.status, createdAt: heartbeatRuns.createdAt })
-    .from(heartbeatRuns)
-    .where(and(eq(heartbeatRuns.id, block.runId), eq(heartbeatRuns.companyId, input.companyId)))
-    .limit(1);
-  if (!blockingRun) return null;
-  let reason: "cancelled" | "not_owner" | null = blockingRun.status === "cancelled" ? "cancelled" : null;
-  if (!reason) {
-    const [newerRun] = await db
-      .select({ id: heartbeatRuns.id })
-      .from(heartbeatRuns)
-      .where(and(
-        eq(heartbeatRuns.companyId, input.companyId),
-        eq(heartbeatRuns.issueId, input.issueId),
-        ne(heartbeatRuns.id, blockingRun.id),
-        gt(heartbeatRuns.createdAt, blockingRun.createdAt),
-        lt(heartbeatRuns.createdAt, block.createdAt),
-      ))
-      .limit(1);
-    if (newerRun) reason = "not_owner";
-  }
-  if (!reason) return null;
-  const [workProduct] = await db
-    .select({ id: issueWorkProducts.id })
-    .from(issueWorkProducts)
-    .where(and(
-      eq(issueWorkProducts.companyId, input.companyId),
-      eq(issueWorkProducts.issueId, input.issueId),
-      ne(issueWorkProducts.status, "archived"),
-      eq(issueWorkProducts.sourceExecutionGeneration, input.executionGeneration),
-    ))
-    .limit(1);
-  if (!workProduct) return null;
-  return { blockActivityId: block.id, blockingRunId: blockingRun.id, reason, workProductId: workProduct.id };
-}
-
-/**
- * [QA rework re-arm] 공식 resume 에서 "failed 스텝 + blocked 이슈" 조합을 재무장한다.
- *
- * 배경(2026-09-25 락 순환 사고, mission 90605444 run b7728a08): 게이트 반려(request_changes
- * verdict) 후 운영자/에이전트 재작업 대기 상태에서는 run failed → 툴 스코프 잠금
- * (tool_progress_scope_replaced) → 에이전트가 계약대로 이슈 blocked 유지 → sync 가
- * blocked→failed 재판정 → resume 이 즉시 재실패하는 순환이 생긴다. 수동 탈출은
- * "wake → in_progress 전환 틈 → resume" 레이스였고, 이를 resume CAS 로 흡수한다.
- *
- * 재무장 조건(좁게 유지): failed 스텝의 linked issue 가 blocked 이고, 그 step run 에
- * 현재 세대 workflow_validation_verdict(event_type=workflow_validation_verdict,
- * verdict=request_changes) 가 장부에 기록돼 있을 때만 blocked → in_progress 로 되돌린다.
- * verdict 없는 blocked 는 운영자/에이전트 판단 영역이므로 건드리지 않는다.
- */
-export async function rearmBlockedQaIssuesForResume(
-  db: Db,
-  input: { companyId: string; runId: string },
-): Promise<Array<{ issueId: string; stepRunId: string }>> {
-  const failedStepRuns = await db
-    .select({ id: workflowStepRuns.id, issueId: workflowStepRuns.issueId, executionGeneration: workflowStepRuns.executionGeneration })
-    .from(workflowStepRuns)
-    .where(and(
-      eq(workflowStepRuns.workflowRunId, input.runId),
-      eq(workflowStepRuns.status, "failed"),
-    ));
-  const rearmed: Array<{ issueId: string; stepRunId: string }> = [];
-  for (const stepRun of failedStepRuns) {
-    if (!stepRun.issueId) continue;
-    const [issue] = await db
-      .select({ id: issues.id, companyId: issues.companyId, status: issues.status, identifier: issues.identifier })
-      .from(issues)
-      .where(and(eq(issues.id, stepRun.issueId), eq(issues.companyId, input.companyId)))
-      .limit(1);
-    if (!issue || issue.status !== "blocked") continue;
-    const [verdictEvent] = await db
-      .select({ id: workflowTransitionEvents.id })
-      .from(workflowTransitionEvents)
-      .where(and(
-        eq(workflowTransitionEvents.workflowStepRunId, stepRun.id),
-        eq(workflowTransitionEvents.eventType, "workflow_validation_verdict"),
-        eq(workflowTransitionEvents.verdict, "request_changes"),
-      ))
-      .limit(1);
-    const staleRunBlock = verdictEvent
-      ? null
-      : await findStaleRunBlockWithCurrentWorkProduct(db, {
-        companyId: input.companyId,
-        issueId: issue.id,
-        executionGeneration: stepRun.executionGeneration,
-      });
-    if (!verdictEvent && !staleRunBlock) continue;
-    await issueService(db).update(issue.id, {
-      status: "in_progress",
-      workflowSyncSource: "workflow_resume_qa_rearm",
-    });
-    await db.insert(activityLog).values({
-      companyId: input.companyId,
-      actorType: "system",
-      actorId: "workflow-resume",
-      action: "workflow_run.qa_rework_rearmed",
-      entityType: "issue",
-      entityId: issue.id,
-      details: {
-        schemaVersion: 1,
-        workflowRunId: input.runId,
-        workflowStepRunId: stepRun.id,
-        verdictEventId: verdictEvent?.id ?? null,
-        staleRunBlock,
-        issueIdentifier: issue.identifier ?? null,
-        previousStatus: "blocked",
-        nextStatus: "in_progress",
-      },
-    });
-    rearmed.push({ issueId: issue.id, stepRunId: stepRun.id });
-  }
-  return rearmed;
 }
 
 export const workflowService = {
@@ -439,9 +301,6 @@ async resumeRun(
     const run = await resumeWorkflowRun(db, input.runId, input.companyId);
     if (!run) {
       throw new Error(`Workflow run not found: ${input.runId}`);
-    }
-    if (existingRun.status === "failed") {
-      await rearmBlockedQaIssuesForResume(db, { companyId: input.companyId, runId: run.id });
     }
     await resetFailedControlNodesForResume({
       db,
