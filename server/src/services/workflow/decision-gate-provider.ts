@@ -49,7 +49,7 @@ const VERDICT_JSON_SCHEMA = {
   required: ["action", "reason", "confidence", "backoffMinutes", "proposedActionSummary"],
   properties: {
     action: { type: "string", enum: [...ACTIONS] },
-    reason: { type: "string", minLength: 1, maxLength: 240 },
+    reason: { type: "string" },
     confidence: { type: ["number", "null"] },
     backoffMinutes: { type: ["number", "null"] },
     proposedActionSummary: { type: ["string", "null"] },

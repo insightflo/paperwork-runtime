@@ -173,7 +173,7 @@ describe("P0-55b Step 2: model-agnostic DecisionGateProvider", () => {
     const propKeys = Object.keys(js?.schema?.properties ?? {});
     expect(js?.schema?.required).toEqual(expect.arrayContaining(propKeys));
     expect(js?.schema?.required).toHaveLength(propKeys.length);
-    for (const k of ["confidence", "backoffMinutes", "proposedActionSummary"]) expect(Object.keys(js?.schema?.properties?.[k] ?? {})).toEqual(["type"]);
+    for (const k of ["reason", "confidence", "backoffMinutes", "proposedActionSummary"]) expect(Object.keys(js?.schema?.properties?.[k] ?? {})).toEqual(["type"]);
 
     for (const blank of ["", "   "]) {
       const r = await runWith({ action: "continue", reason: "blank summary ok", confidence: null, backoffMinutes: null, proposedActionSummary: blank });
