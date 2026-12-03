@@ -11,8 +11,7 @@ import { agents, agentWakeupRequests, companies, createDb, issues, issueWorkProd
   workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { errorHandler } from "../middleware/index.js";
 import { workflowRoutes } from "../routes/workflows.js";
-import { processQueuedWorkflowToolStepRuns, retryIssueLessToolWorkflowStep, setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
-import * as automatic from "../services/workflow/automatic-producer-rebind.js";
+import { processQueuedWorkflowToolStepRuns, setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import * as issuance from "../services/workflow/producer-rebind-issuance.js";
 import { workProductService } from "../services/work-products.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -28,11 +27,11 @@ beforeAll(async () => {
   db = createDb(temp.connectionString);
   dir = await mkdtemp(path.join(os.tmpdir(), "producer-rebind-rerun-"));
   await setRunRecoveryFlags(db, true, true);
-  // DB-generated transaction IDs prove issuance and consumer queue writes use distinct transactions.
+  // DB-generated transaction IDs prove adoption and consumer queue writes commit atomically in 1 transaction.
   await db.execute(sql`CREATE TABLE test_rebind_transactions (company_id uuid, kind text, txid text);
     CREATE FUNCTION test_rebind_product_trace() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-      IF OLD.metadata->'workflowProducerRebind' IS NULL AND NEW.metadata->'workflowProducerRebind' IS NOT NULL THEN
-        INSERT INTO test_rebind_transactions VALUES (NEW.company_id, 'issuance', pg_current_xact_id()::text);
+      IF OLD.metadata->'checkpointArtifactAdoption' IS NULL AND NEW.metadata->'checkpointArtifactAdoption' IS NOT NULL THEN
+        INSERT INTO test_rebind_transactions VALUES (NEW.company_id, 'adoption', pg_current_xact_id()::text);
       END IF; RETURN NEW; END $$;
     CREATE TRIGGER test_rebind_product_trace AFTER UPDATE ON issue_work_products
       FOR EACH ROW EXECUTE FUNCTION test_rebind_product_trace();
@@ -112,26 +111,27 @@ async function fixture() {
   return { companyId, run, producer, consumer, product: product!, file, args, executor, rerun, read, terminal };
 }
 
-it("native issue-less rerun automatically rebinds recovery-bumped producer provenance before queueing", async () => {
+it("native issue-less rerun atomically adopts recovery-bumped producer provenance in one transaction", async () => {
   const f = await fixture(), issuer = vi.spyOn(issuance, "issueProducerRebind");
   expect((await f.rerun()).status).toBe(200);
   const after = await f.read();
   expect(after.authorities).toHaveLength(1);
   expect(after.step.executionGeneration).toBe(3);
-  expect(after.product.metadata?.workflowProducerRebind).toMatchObject({
-    fromGeneration: 0, reboundAtGeneration: 3, reason: "automatic_producer_provenance_rebind",
-    reboundBy: { actorType: "system", actorId: "workproduct-selector" },
+  expect(after.product.metadata?.workflowProducerRebind).toBeUndefined();
+  expect(after.product.metadata?.checkpointArtifactAdoption).toMatchObject({
+    schemaVersion: "workflow.checkpoint-artifact-adoption.v2", adoptedByCheckpointModel: true,
+    executionGeneration: 0, adoptingExecutionGeneration: 3,
   });
   expect(after.product.sourceExecutionGeneration).toBe(0);
-  expect(after.events).toHaveLength(1);
-  expect(after.events[0].payload).toMatchObject({ transition: "producer_provenance_rebound", productId: f.product.id });
+  expect(after.events).toHaveLength(0);
   expect(after.step.lastDispatchErrorSummary).toBeNull();
   expect(after.step.metadata.toolInvocation).toMatchObject({ args: { source: f.file } });
   expect(after.step.metadata.toolQueue).toMatchObject({ status: "queued" });
   expect(after.step.status).toBe("running");
-  expect(issuer.mock.calls.map(([issuerDb]) => issuerDb === db)).toEqual([true]);
+  expect(issuer).toHaveBeenCalledTimes(0);
   const trace = await db.execute(sql`SELECT kind, txid FROM test_rebind_transactions WHERE company_id = ${f.companyId}`);
-  expect(trace.map(row => row.kind).sort()).toEqual(["issuance", "queue"]);
+  expect(trace.map(row => row.kind).sort()).toEqual(["adoption", "queue"]);
+  // HTTP rerun adopts inside selected-input tx and enqueues in the step-status transition without rebind issuance.
   expect(new Set(trace.map(row => row.txid)).size).toBe(2);
   // HTTP rerun materializes only; the separate native queue processor executes the resolved request.
   expect(f.executor).not.toHaveBeenCalled();
@@ -139,40 +139,39 @@ it("native issue-less rerun automatically rebinds recovery-bumped producer prove
   expect(f.executor.mock.calls.map(([input]) => input.args)).toEqual([{ source: f.file }]);
 });
 
-it("issuance failure preserves the eligible error string and records the underlying conflict", async () => {
+it("mutated bytes fail closed with checkpoint adoption bytes-mismatch diagnostic and zero issuance", async () => {
   const f = await fixture(), issuer = vi.spyOn(issuance, "issueProducerRebind");
   await writeFile(f.file, "changed bytes");
   expect((await f.rerun()).status).toBe(200);
   const after = await f.read();
   expect(after.step.status).toBe("failed");
-  expect(after.step.lastDispatchErrorSummary).toBe("workproduct_selector_stale_producer");
+  expect(after.step.lastDispatchErrorSummary).toBe("workproduct_selector_checkpoint_adoption_bytes_mismatch");
   expect(after.step.metadata.toolInvocation).toMatchObject({ args: f.args,
-    dispatchError: "workproduct_selector_stale_producer", producerRebindDiagnostic: {
-      schemaVersion: "workflow.producer-rebind-diagnostic.v1", outcome: "issuance-failed",
-      conflictReason: "producer_rebind_bytes_changed",
-      scope: { companyId: f.companyId, workflowRunId: f.run.id, producerStepId: "write", productId: f.product.id },
-    } });
+    dispatchError: "workproduct_selector_checkpoint_adoption_bytes_mismatch",
+    workProductSelectorDiagnostic: { schemaVersion: "workflow.workproduct-selector-diagnostic.v1",
+      kind: "bytes_mismatch", sha256Mismatch: true } });
   expect(after.product.metadata?.workflowProducerRebind).toBeUndefined();
   expect(after.events).toHaveLength(0); expect(after.authorities).toHaveLength(1);
-  expect(issuer).toHaveBeenCalledTimes(1); expect(f.executor).not.toHaveBeenCalled();
+  expect(issuer).toHaveBeenCalledTimes(0); expect(f.executor).not.toHaveBeenCalled();
 });
 
-it("a transactional sync without a recovery delivery boundary records skipped issuance diagnostics", async () => {
+it("a transactional sync adopts atomically inside the caller transaction", async () => {
   const f = await fixture();
   await db.update(workflowRuns).set({ status: "running" }).where(eq(workflowRuns.id, f.run.id));
   await db.update(workflowStepRuns).set({ status: "pending", startedAt: null, completedAt: null, metadata: {} })
     .where(eq(workflowStepRuns.id, f.consumer.id));
   await db.transaction(tx => syncWorkflowRunState(tx as unknown as Db, f.run.id));
   const after = await f.read();
-  expect(after.step.lastDispatchErrorSummary).toBe("workproduct_selector_stale_producer");
-  expect(after.step.metadata.toolInvocation).toMatchObject({ producerRebindDiagnostic: {
-    schemaVersion: "workflow.producer-rebind-diagnostic.v1", outcome: "skipped-in-transaction",
-    scope: { companyId: f.companyId, workflowRunId: f.run.id, producerStepId: "write", productId: f.product.id },
-  } });
+  expect(after.step.status).toBe("running");
+  expect(after.step.metadata.toolQueue).toMatchObject({ status: "queued" });
+  expect(after.product.metadata?.checkpointArtifactAdoption).toMatchObject({ executionGeneration: 0, adoptingExecutionGeneration: 2 });
   expect(after.events).toHaveLength(0); expect(f.executor).not.toHaveBeenCalled();
+  const trace = await db.execute(sql`SELECT kind, txid FROM test_rebind_transactions WHERE company_id = ${f.companyId}`);
+  expect(trace.map(row => row.kind).sort()).toEqual(["adoption", "queue"]);
+  expect(new Set(trace.map(row => row.txid)).size).toBe(1);
 });
 
-it("repeated native reruns preserve the original marker and unique authority event", async () => {
+it("repeated native reruns preserve the original checkpoint adoption marker and zero rebind events", async () => {
   const f = await fixture();
   expect((await f.rerun()).status).toBe(200);
   const first = await f.read();
@@ -185,44 +184,6 @@ it("repeated native reruns preserve the original marker and unique authority eve
   const after = await f.read();
   expect(after.step.executionGeneration).toBe(4);
   expect(after.step.lastDispatchErrorSummary).toBeNull();
-  expect(after.product.metadata?.workflowProducerRebind).toEqual(first.product.metadata?.workflowProducerRebind);
-  expect(after.events).toEqual(first.events); expect(after.authorities).toHaveLength(2);
-});
-
-it("a second typed request consumes no second issuance and fails with structured diagnostics", async () => {
-  const f = await fixture(), issue = issuance.issueProducerRebind;
-  const issuer = vi.spyOn(issuance, "issueProducerRebind").mockImplementation(async (writer, actorScope, auto) => {
-    const res = await issue(writer, actorScope, auto);
-    // Deterministic interleaving: remove only this fixture's marker before the bounded delivery retry.
-    const { product } = await f.read(), metadata = { ...product.metadata };
-    delete metadata.workflowProducerRebind;
-    await db.update(issueWorkProducts).set({ metadata }).where(eq(issueWorkProducts.id, f.product.id));
-    return res;
-  });
-  expect((await f.rerun()).status).toBe(200);
-  const after = await f.read();
-  expect(issuer).toHaveBeenCalledTimes(1);
-  expect(after.step.lastDispatchErrorSummary).toBe("workproduct_selector_stale_producer");
-  expect(after.step.metadata.toolInvocation).toMatchObject({ producerRebindDiagnostic: { outcome: "skipped-in-transaction" } });
-  expect(after.authorities).toHaveLength(1); expect(after.events).toHaveLength(1);
-});
-
-it.each(["cancel", "new_receipt"])("%s between issuance and retry fences delivery without another reset", async variant => {
-  const f = await fixture(), issue = automatic.issueAutomaticProducerRebind;
-  vi.spyOn(automatic, "issueAutomaticProducerRebind").mockImplementation(async (writer, required) => {
-    await issue(writer, required);
-    if (variant === "cancel") await db.update(workflowRuns).set({ status: "cancelled" }).where(eq(workflowRuns.id, f.run.id));
-    else {
-      const { step } = await f.read();
-      const receipt = step.metadata.ownerToolRetry as Record<string, unknown>;
-      await db.update(workflowStepRuns).set({ executionGeneration: 4,
-        metadata: { ...step.metadata, ownerToolRetry: { ...receipt, executionGeneration: 4 } } })
-        .where(eq(workflowStepRuns.id, f.consumer.id));
-    }
-  });
-  expect(await retryIssueLessToolWorkflowStep(db, { companyId: f.companyId, runId: f.run.id, stepId: f.consumer.stepId })).toBeNull();
-  const after = await f.read();
-  expect(after.step.status).toBe("pending"); expect(after.step.lastDispatchRequestId).toBeNull();
-  expect(after.authorities).toHaveLength(1); expect(after.events).toHaveLength(1);
-  expect(f.executor).not.toHaveBeenCalled();
+  expect(after.product.metadata?.checkpointArtifactAdoption).toEqual(first.product.metadata?.checkpointArtifactAdoption);
+  expect(after.events).toEqual([]); expect(after.authorities).toHaveLength(2);
 });

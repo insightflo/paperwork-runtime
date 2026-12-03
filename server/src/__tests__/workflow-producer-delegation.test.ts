@@ -29,7 +29,8 @@ async function fixture(options: { bindStep?: boolean } = {}) {
   ]);
   if (options.bindStep !== false) {
     const workflowId = randomUUID();
-    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Recovery", stepsJson: [] });
+    await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Recovery",
+      stepsJson: [{ id: "write", name: "Write", type: "agent", agentId, dependencies: [] }] });
     await db.insert(workflowRuns).values({ id: workflowRunId, companyId, missionId, workflowId, triggeredBy: "board" });
     await db.insert(workflowStepRuns).values({ workflowRunId, stepId: "write", issueId, status: "completed",
       executionGeneration: 2, retryCount: 1, iterationIndex: 0 });

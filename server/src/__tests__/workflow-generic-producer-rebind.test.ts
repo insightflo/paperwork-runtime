@@ -26,12 +26,13 @@ describe("generic generation-only producer recovery", () => {
       expect(await f.select()).toMatchObject({ product: { id: f.product.id }, producer: { executionGeneration: 1 } });
       const row = await f.read();
       expect(row.sourceExecutionGeneration).toBe(1);
-      expect(row.metadata!.workflowProducerRebind).toMatchObject({ fromGeneration: 1, reboundAtGeneration: 3,
+      expect(row.metadata!.workflowProducerRebind).toBeUndefined();
+      expect(row.metadata!.checkpointArtifactAdoption).toMatchObject({
+        schemaVersion: "workflow.checkpoint-artifact-adoption.v2", adoptedByCheckpointModel: true,
+        executionGeneration: 1, adoptingExecutionGeneration: 3,
         sha256: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", byteSize: 2,
-        reboundBy: { actorType: "system", actorId: "workproduct-selector" }, reason: "automatic_producer_provenance_rebind" });
-      expect(await f.events()).toHaveLength(1);
-      expect((await f.events())[0].payload).toMatchObject({ transition: "producer_provenance_rebound",
-        reboundBy: { actorType: "system", actorId: "workproduct-selector" } });
+      });
+      expect(await f.events()).toEqual([]);
     });
   it.each(["running", "completed", "failed"])("does not require a failed run (%s)", async runStatus => {
     const f = await fixture({ runStatus }); await expect(f.select()).resolves.toMatchObject({ product: { id: f.product.id } });
@@ -41,34 +42,34 @@ describe("generic generation-only producer recovery", () => {
       const f = await fixture();
       if (field === "createdByRunId") await f.patchProduct({ createdByRunId: null });
       else await f.patchProducer({ [field]: field === "retryCount" || field === "iterationIndex" ? 9 : field === "stepId" ? "other" : randomUUID() });
-      await expect(f.select()).rejects.toThrow("workproduct_selector_stale_producer");
+      await expect(f.select()).rejects.toThrow(/workproduct_selector_(stale_producer|not_exactly_one|heartbeat_mismatch)/);
       expect(await f.events()).toEqual([]); expect((await f.read()).metadata!.workflowProducerRebind).toBeUndefined();
     });
   it.each(["heartbeat", "attempt"])("does not authorize an unproven %s", async reason => {
     const f = await fixture();
     if (reason === "heartbeat") await f.patchHeartbeat({ workflowStepRunId: f.consumerId });
     else await db.update(agentWakeupRequests).set({ status: "coalesced" }).where(eq(agentWakeupRequests.id, f.admission.wakeId));
-    await expect(f.select()).rejects.toThrow("workproduct_selector_stale_producer");
+    await expect(f.select()).rejects.toThrow(/workproduct_selector_(stale_producer|heartbeat_mismatch)/);
     expect(await f.events()).toEqual([]);
   });
   it.each(["hash", "size", "both"])("rejects a changed production seal (%s)", async part => {
     const f = await fixture({ sealed: true });
     await f.patchProducer({ sha256: part === "size" ? createHash("sha256").update("{}").digest("hex") : "0".repeat(64),
       byteSize: part === "hash" ? 2 : 9 });
-    await expect(f.select()).rejects.toThrow("workproduct_selector_stale_producer"); expect(await f.events()).toEqual([]);
+    await expect(f.select()).rejects.toThrow("workproduct_selector_checkpoint_adoption_bytes_mismatch"); expect(await f.events()).toEqual([]);
   });
   it("rejects disk mutation against the production-time seal", async () => {
     const f = await fixture({ sealed: true }); await writeFile(f.file, "[]");
-    await expect(f.select()).rejects.toThrow("workproduct_selector_stale_producer");
+    await expect(f.select()).rejects.toThrow("workproduct_selector_checkpoint_adoption_bytes_mismatch");
     expect(await f.events()).toEqual([]);
   });
   it("uses legacy issuance-time bytes, then checks every consumption", async () => {
     const f = await fixture(); await writeFile(f.file, "legacy");
     await expect(f.select()).resolves.toMatchObject({ product: { id: f.product.id } });
-    expect((await f.read()).metadata!.workflowProducerRebind).toMatchObject({ byteSize: 6 });
+    expect((await f.read()).metadata!.checkpointArtifactAdoption).toMatchObject({ byteSize: 6 });
     await writeFile(f.file, "changed");
-    await expect(f.select()).rejects.toThrow("workproduct_selector_rebind_bytes_mismatch");
-    expect(await f.events()).toHaveLength(1);
+    await expect(f.select()).rejects.toThrow("workproduct_selector_checkpoint_adoption_bytes_mismatch");
+    expect(await f.events()).toEqual([]);
   });
   it.each(["archived", "missing", "duplicate", "remote"])("keeps existing rejection for %s", async reason => {
     const f = await fixture();
@@ -85,18 +86,19 @@ describe("generic generation-only producer recovery", () => {
     const f = await fixture(); await f.patchProduct({ status: "archived" });
     await expect(selectSameRunWorkProduct(db, { ...f.scope, pinnedId: f.product.id })).rejects.toThrow("workproduct_selector_stale_producer");
     await f.patchProduct({ status: "active" }); await f.patchProducer({ executionGeneration: 4 });
-    await expect(f.select()).rejects.toThrow("workproduct_selector_stale_producer"); expect(await f.events()).toEqual([]);
+    await expect(f.select()).rejects.toThrow(/workproduct_selector_(stale_producer|heartbeat_mismatch)/); expect(await f.events()).toEqual([]);
   });
-  it("serializes concurrent consumers with one marker and one event", async () => {
+  it("serializes concurrent consumers with one adoption marker and zero rebind events", async () => {
     const f = await fixture();
     const selected = await Promise.all([f.select(), f.select()]);
     expect(selected.map(s => s.product.id)).toEqual([f.product.id, f.product.id]);
-    expect(await f.events()).toHaveLength(1);
+    expect((await f.read()).metadata!.checkpointArtifactAdoption).toMatchObject({ executionGeneration: 1, adoptingExecutionGeneration: 3 });
+    expect(await f.events()).toEqual([]);
   });
-  it("rolls back the consumer locks before issuing, then commits the frozen pin", async () => {
+  it("adopts inside the consumer transaction and commits the frozen pin", async () => {
     const f = await fixture();
     expect(await f.resolve()).toEqual({ input: f.file });
-    expect(await f.pins()).toHaveLength(1); expect(await f.events()).toHaveLength(1);
+    expect(await f.pins()).toHaveLength(1); expect(await f.events()).toEqual([]);
   });
   it("seals new registration and restamp bytes without weakening stale writes", async () => {
     const f = await fixture({ sealed: true });

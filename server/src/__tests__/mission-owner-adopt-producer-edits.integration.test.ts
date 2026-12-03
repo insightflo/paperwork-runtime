@@ -124,9 +124,11 @@ describeEP("mission owner adopt_producer_edits", () => {
     if (options.existingMarker) {
       expect(failed.metadata.toolInvocation).toMatchObject({ dispatchError: "workproduct_selector_rebind_bytes_mismatch" });
     } else {
-      expect(failed.metadata.toolInvocation).toMatchObject({ dispatchError: "workproduct_selector_stale_producer" });
-      expect((failed.metadata.toolInvocation as { producerRebindDiagnostic?: { conflictReason?: string } }).producerRebindDiagnostic)
-        .toMatchObject({ conflictReason: "producer_rebind_bytes_changed" });
+      expect(failed.metadata.toolInvocation).toMatchObject({
+        dispatchError: "workproduct_selector_checkpoint_adoption_bytes_mismatch",
+        workProductSelectorDiagnostic: { kind: "bytes_mismatch", sha256Mismatch: true,
+          observedSha256: sha256(FIXED), sealedSha256: sha256(ORIGINAL) },
+      });
     }
     await db.update(workflowRuns).set({ status: "failed" }).where(eq(workflowRuns.id, run.id));
     const [failedRun] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, run.id));
@@ -235,7 +237,10 @@ describeEP("mission owner adopt_producer_edits", () => {
         delete invocation.producerRebindDiagnostic;
         invocation.dispatchError = "workproduct_selector_provenance_missing";
       }
-      if (variant === "not_bytes_changed") invocation.producerRebindDiagnostic = { schemaVersion: "workflow.producer-rebind-diagnostic.v1", outcome: "issuance-failed" };
+      if (variant === "not_bytes_changed") {
+        invocation.dispatchError = "workproduct_selector_stale_producer";
+        invocation.producerRebindDiagnostic = { schemaVersion: "workflow.producer-rebind-diagnostic.v1", outcome: "issuance-failed" };
+      }
       await db.update(workflowStepRuns).set({ metadata: { ...row.metadata,
         ...(variant === "retry_exhausted" ? { workflowRetryExhaustion: {} } : { toolInvocation: invocation }),
       } }).where(eq(workflowStepRuns.id, s.consumer.id));

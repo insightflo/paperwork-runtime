@@ -28,7 +28,10 @@ async function fixture(withMission = true) {
   await db.insert(companies).values({ id: companyId, name: "Selector race", issuePrefix: companyId.slice(0, 8) });
   await db.insert(agents).values({ id: agentId, companyId, name: "Writer" });
   if (missionId) await db.insert(missions).values({ id: missionId, companyId, ownerAgentId: agentId, title: "Race", status: "active" });
-  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Race", stepsJson: [] });
+  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Race", stepsJson: [
+    { id: "write", name: "Write", type: "agent", agentId, dependencies: [] },
+    { id: "second", name: "Second", type: "agent", agentId, dependencies: [] },
+  ] });
   await db.insert(workflowRuns).values({ id: runId, companyId, missionId, workflowId, status: "running", triggeredBy: "board" });
   await db.insert(issues).values({ id: issueId, companyId, missionId, title: "Write" });
   await db.insert(workflowStepRuns).values([
