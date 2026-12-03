@@ -21,6 +21,7 @@ import {
 } from "@paperclipai/db";
 import { isTerminalRunStatus } from "./run-terminal-boundary-cause.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
+import { cancelRunFailureEscalationCardsForResumedRun } from "../operator-decision-run-resume-cancel.js";
 
 export type RunRecoveryKind =
   | "manual_resume"
@@ -178,6 +179,16 @@ export async function recoverTerminalRun(
       .update(workflowStepRuns)
       .set({ executionGeneration: sql`${workflowStepRuns.executionGeneration} + 1` })
       .where(eq(workflowStepRuns.workflowRunId, input.runId));
+
+    // 공식 재개와 같은 커밋에서만 실패 에스컬레이션 카드를 회수한다. 이 호출은 mission/run
+    // 잠금과 step 세대 갱신 뒤에 오며, 카드는 id 오름차순 pending CAS 로만 닫는다.
+    if (updatedRun.missionId) await cancelRunFailureEscalationCardsForResumedRun(tx, {
+      companyId: input.companyId,
+      missionId: updatedRun.missionId,
+      workflowRunId: updatedRun.id,
+      trigger: "recoverTerminalRun",
+      now: input.now,
+    });
 
     return { kind: "recovered", authority, run: runStateOf(updatedRun) };
   });

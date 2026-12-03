@@ -6,11 +6,14 @@ import { qualityProducerRetryCount } from "./quality-producer-attempt.js";
 import { readWorkflowAttemptProof } from "../heartbeat-finalization/workflow-attempt-proof.js";
 import { readQaCorrectionProducerAttempt } from "./qa-correction-producer-attempt.js";
 import { readPauseChildProof } from "../heartbeat-pause-admission.js";
+import { canonicalServerWorkflowResumeWake, externallyAttributedWorkflowWake, parseWorkflowStepRetryKey,
+  stepCheckpointMismatches, type StepCheckpointAttempt } from "../workflow/step-checkpoint-identity.js";
 
 // Separate from technical ancestry: history readers can reenter through a verdict on the same heartbeat.
 const activeAttempts = new AsyncLocalStorage<ReadonlySet<string>>();
 
 type FullStep = typeof workflowStepRuns.$inferSelect;
+
 export type ProducerAttemptIdentity = Pick<FullStep,
   "id" | "workflowRunId" | "stepId" | "issueId" | "executionGeneration" | "retryCount" | "iterationIndex">;
 export type ProducerAttemptDetail = {
@@ -23,6 +26,17 @@ type ProducerAttemptInput = {
   identity: ProducerAttemptIdentity;
   qualityStep: FullStep | null;
 };
+
+function canonicalAttempt(value: StepCheckpointAttempt): StepCheckpointAttempt {
+  return { companyId: value.companyId, missionId: value.missionId, workflowRunId: value.workflowRunId,
+    stepRunId: value.stepRunId, executionGeneration: value.executionGeneration,
+    retryCount: value.retryCount, iterationIndex: value.iterationIndex };
+}
+
+function stepAttempt(step: ProducerAttemptIdentity, companyId: string, missionId: string | null): StepCheckpointAttempt {
+  return canonicalAttempt({ companyId, missionId, workflowRunId: step.workflowRunId, stepRunId: step.id,
+    executionGeneration: step.executionGeneration, retryCount: step.retryCount, iterationIndex: step.iterationIndex });
+}
 
 /** Read retry identity from the heartbeat's original server wake, never a later coalesced wake or step metadata. */
 export async function producerAttempt(db: Pick<Db, "select">, heartbeat: typeof heartbeatRuns.$inferSelect,
@@ -61,8 +75,8 @@ async function readProducerAttempt(db: Pick<Db, "select">, heartbeat: typeof hea
       || wake.workflowStepRunId !== step.id || wake.workflowExecutionGeneration !== heartbeat.workflowExecutionGeneration
       || wake.runId !== heartbeat.id || wake.status === "coalesced") return reject();
     const proof = readWorkflowAttemptProof(wake);
-    if (proof.parentHeartbeatRunId !== heartbeat.retryOfRunId || proof.retryCount !== step.retryCount
-      || proof.iterationIndex !== step.iterationIndex || proof.executionGeneration !== step.executionGeneration
+    if (proof.parentHeartbeatRunId !== heartbeat.retryOfRunId
+      || stepCheckpointMismatches(canonicalAttempt(proof), stepAttempt(step, heartbeat.companyId, wake.missionId), "exact_attempt").length > 0
       || (heartbeat.startedAt && heartbeat.startedAt < wake.requestedAt)) return reject();
     const correction = await readQaCorrectionProducerAttempt(db, wake, heartbeat, step, proof, async (connection, ref) => {
       // Keep module initialization acyclic; the exported bridge is looked up on every correction read.
@@ -74,9 +88,11 @@ async function readProducerAttempt(db: Pick<Db, "select">, heartbeat: typeof hea
     const pause = await readPauseChildProof(db, heartbeat, true);
     if (pause) {
       const frozen = pause.receipt.identity.workflow;
-      if (!frozen || frozen.stepRunId !== step.id || frozen.runId !== step.workflowRunId
-        || frozen.stepId !== step.stepId || frozen.executionGeneration !== step.executionGeneration
-        || frozen.retryCount !== step.retryCount || frozen.iterationIndex !== step.iterationIndex) return reject();
+      if (!frozen || frozen.stepId !== step.stepId) return reject();
+      const frozenAttempt = canonicalAttempt({ companyId: pause.receipt.identity.companyId,
+        missionId: pause.receipt.identity.missionId, workflowRunId: frozen.runId, stepRunId: frozen.stepRunId,
+        executionGeneration: frozen.executionGeneration, retryCount: frozen.retryCount, iterationIndex: frozen.iterationIndex });
+      if (stepCheckpointMismatches(frozenAttempt, stepAttempt(step, heartbeat.companyId, wake.missionId), "exact_attempt").length > 0) return reject();
       // Only this exact stopped/delivered receipt permits a never-started original.
       // Older pause scopes remain history; the recovery guard separately proves current permission.
       const parent = pause.parent;
@@ -106,12 +122,15 @@ async function readProducerAttempt(db: Pick<Db, "select">, heartbeat: typeof hea
       root = { rootHeartbeatRunId: correction.rootHeartbeatRunId, rootWakeupRequestId: correction.rootWakeupRequestId };
     // This exact key format is emitted by retry-launch-dispatch, not agent-authored prose or JSON.
     } else if (wake.idempotencyKey?.startsWith("workflow-step-retry:")) {
-      retryCount = Number(wake.idempotencyKey.split(":")[2]);
-      if (!Number.isSafeInteger(retryCount) || retryCount < 1
-        || wake.idempotencyKey !== `workflow-step-retry:${step.id}:${retryCount}`) return reject();
+      if (externallyAttributedWorkflowWake(wake) || (wake.requestedByActorType !== "system" && wake.requestedByActorType !== null)) return reject();
+      const parsedRetry = parseWorkflowStepRetryKey(wake.idempotencyKey, step.id);
+      if (parsedRetry === null) return reject();
+      retryCount = parsedRetry;
     } else if (wake.idempotencyKey?.startsWith("quality-action-wake:")) {
       if (!input.qualityStep) return reject();
       retryCount = await qualityProducerRetryCount(db, wake, heartbeat, input.qualityStep);
+    } else if (canonicalServerWorkflowResumeWake(wake)) {
+      retryCount = proof.retryCount;
     } else {
       retryCount = 0;
     }

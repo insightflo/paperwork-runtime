@@ -1,5 +1,6 @@
 import type { Db } from "@paperclipai/db";
 import { reconcileStaleMissionHumanCards } from "./operator-decision-stale-card-reconciler.js";
+import { sweepRunFailureEscalationCardsAfterResume } from "./operator-decision-run-resume-cancel.js";
 
 /**
  * [purpose] mission_owner_human_input 카드의 두 번째 정리 경로.
@@ -30,10 +31,22 @@ export async function sweepTerminalAnchorDeadCards(
   now = new Date(),
   _safetyWindowMs = DEFAULT_SAFETY_WINDOW_MS,
 ): Promise<OperatorDecisionDeadCardSweepResult> {
+  // Legacy/direct resume writers were already committed before this periodic path runs. The
+  // resume backfill therefore uses only structured event+run reads followed by pending CAS;
+  // it never takes mission/run row locks after card locks.
+  const resumed = await sweepRunFailureEscalationCardsAfterResume(db, {
+    now,
+    batchLimit: SWEEP_BATCH_LIMIT,
+    actorId: DEAD_CARD_SWEEP_ACTOR_ID,
+    trigger: "dead_card_sweep",
+  });
   const reconciled = await reconcileStaleMissionHumanCards(db, {
     now,
     batchLimit: SWEEP_BATCH_LIMIT,
     actorId: DEAD_CARD_SWEEP_ACTOR_ID,
   });
-  return { checked: reconciled.checked, cancelled: reconciled.cancelled };
+  return {
+    checked: resumed.checked + reconciled.checked,
+    cancelled: resumed.cancelled + reconciled.cancelled,
+  };
 }
