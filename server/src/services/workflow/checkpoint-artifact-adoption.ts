@@ -72,9 +72,9 @@ function selectorCardinalityError(products: ReadonlyArray<Pick<Product, "title">
   });
 }
 
-function provenanceMatchesStep(product: Product, input: SelectorInput): boolean {
+function candidateInStepScope(product: Product, input: SelectorInput): boolean {
   const parsed = workProductProducerSchema.safeParse(product.metadata?.workflowProducer);
-  return parsed.success && sameOwnedStep(parsed.data, input);
+  return parsed.success ? sameOwnedStep(parsed.data, input) : product.issueId === input.step.issueId;
 }
 
 async function selectTypeCandidates(db: Db, input: { scope: Scope; run: MissionRun; step: Step }, type: string): Promise<Product[]> {
@@ -89,8 +89,7 @@ async function selectTypeCandidates(db: Db, input: { scope: Scope; run: MissionR
   const rows = await db.select({ product: issueWorkProducts }).from(issueWorkProducts)
     .innerJoin(issues, eq(issues.id, issueWorkProducts.issueId))
     .where(and(...conditions));
-  return rows.map((row) => row.product).filter((product) => product.issueId === input.step.issueId
-    || provenanceMatchesStep(product, input));
+  return rows.map((row) => row.product).filter((product) => candidateInStepScope(product, input));
 }
 
 async function validateProducerStep(db: Db, producer: Producer, input: SelectorInput) {

@@ -95,6 +95,15 @@ async function insertQaProduct(w: Awaited<ReturnType<typeof seed>>, producer: Re
   return { ...row, producer };
 }
 
+async function foreignProduceStep(w: Awaited<ReturnType<typeof seed>>, issueId: string) {
+  const runId = randomUUID(), stepRunId = randomUUID();
+  await db.insert(workflowRuns).values({ id: runId, companyId: w.companyId, missionId: w.missionId,
+    workflowId: w.workflowId, status: "running", input: {}, triggeredBy: w.agentId });
+  await db.insert(workflowStepRuns).values({ id: stepRunId, workflowRunId: runId, stepId: "produce", issueId,
+    status: "completed", executionGeneration: 1, retryCount: 0, iterationIndex: 0 });
+  return { runId, stepRunId };
+}
+
 async function qaPair(crossRun = false, freshBytes = true) {
   const w = await seed();
   const oldBytes = Buffer.from("old"), newBytes = freshBytes ? Buffer.from("new") : oldBytes;
@@ -140,13 +149,10 @@ describe("checkpoint artifact adoption identity", () => {
 
   it("rejects cross-run same-step provenance before cardinality and wrong adoption identity despite equal bytes", async () => {
     const w = await seed();
-    const crossRunId = randomUUID(), crossStepId = randomUUID(), otherIssueId = randomUUID();
+    const otherIssueId = randomUUID();
     await db.insert(issues).values({ id: otherIssueId, companyId: w.companyId, missionId: w.missionId,
       assigneeAgentId: w.agentId, title: "Other", status: "in_progress" });
-    await db.insert(workflowRuns).values({ id: crossRunId, companyId: w.companyId, missionId: w.missionId,
-      workflowId: w.workflowId, status: "running", input: {}, triggeredBy: w.agentId });
-    await db.insert(workflowStepRuns).values({ id: crossStepId, workflowRunId: crossRunId, stepId: "produce",
-      issueId: otherIssueId, status: "completed", executionGeneration: 1, retryCount: 0, iterationIndex: 0 });
+    const { runId: crossRunId, stepRunId: crossStepId } = await foreignProduceStep(w, otherIssueId);
     const bytes = Buffer.from("cross");
     const producer = provenance(w, { generation: 1, bytes, runId: crossRunId, stepRunId: crossStepId });
     await insertQaProduct({ ...w, issueId: otherIssueId }, producer);
@@ -161,6 +167,23 @@ describe("checkpoint artifact adoption identity", () => {
       workflowRunId: randomUUID() } };
     await db.update(issueWorkProducts).set({ metadata }).where(eq(issueWorkProducts.id, good.productId));
     await expect(good.select()).rejects.toThrow("workproduct_selector_checkpoint_adoption_identity_mismatch");
+  });
+
+  it("excludes foreign-run shared-issue artifacts before cardinality selection", async () => {
+    const mixed = await sealedAdoptionWorld(true);
+    const foreign = await foreignProduceStep(mixed, mixed.issueId);
+    await insertQaProduct(mixed, provenance(mixed, { generation: 1, bytes: Buffer.from("foreign"),
+      runId: foreign.runId, stepRunId: foreign.stepRunId }));
+    await expect(mixed.select()).resolves.toMatchObject({ product: { id: mixed.productId } });
+
+    const lonely = await seed();
+    const foreignOnly = await foreignProduceStep(lonely, lonely.issueId);
+    await insertQaProduct(lonely, provenance(lonely, { generation: 1, bytes: Buffer.from("foreign-only"),
+      runId: foreignOnly.runId, stepRunId: foreignOnly.stepRunId }));
+    const [step] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, lonely.produceId));
+    await expect(selectCheckpointStepOwnedWorkProduct(db, { scope: { companyId: lonely.companyId, workflowRunId: lonely.runId,
+      stepId: "produce", selector }, run: { ...lonely.run, missionId: lonely.missionId }, step })).rejects.toMatchObject({
+      workProductSelectorDiagnostic: expect.objectContaining({ reason: "zero_active", candidateCount: 0 }) });
   });
 
   it("rejects unsealed drifted heartbeat provenance without fabricating counters", async () => {
