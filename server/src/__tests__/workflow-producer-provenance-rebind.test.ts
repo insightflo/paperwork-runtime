@@ -29,7 +29,8 @@ async function fixture() {
   await db.insert(companies).values({ id: companyId, name: "Rebind", issuePrefix: companyId.slice(0, 8) });
   await db.insert(agents).values({ id: agentId, companyId, name: "Writer" });
   await db.insert(issues).values({ id: issueId, companyId, title: "Write" });
-  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Rebind", stepsJson: [] });
+  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Rebind",
+    stepsJson: [{ id: "write", name: "Write", type: "agent", agentId, dependencies: [] }] });
   await db.insert(workflowRuns).values({ id: runId, companyId, workflowId, triggeredBy: "board" });
   await db.insert(workflowStepRuns).values({ id: stepId, workflowRunId: runId, stepId: "write", issueId,
     status: "completed", executionGeneration: 1, startedAt: new Date("2026-01-01") });
@@ -54,8 +55,11 @@ async function fixture() {
 it("selector automatically proves generation-only drift before consumption", async () => {
   const f = await fixture();
   await expect(f.select()).resolves.toMatchObject({ product: { id: f.product!.id }, producer: { executionGeneration: 1 } });
-  expect((await f.readProduct()).metadata!.workflowProducerRebind).toMatchObject({
-    reason: "automatic_producer_provenance_rebind", reboundBy: { actorType: "system" },
+  const metadata = (await f.readProduct()).metadata!;
+  expect(metadata.workflowProducerRebind).toBeUndefined();
+  expect(metadata.checkpointArtifactAdoption).toMatchObject({
+    schemaVersion: "workflow.checkpoint-artifact-adoption.v2", adoptedByCheckpointModel: true,
+    executionGeneration: 1, adoptingExecutionGeneration: 3,
   });
 });
 
