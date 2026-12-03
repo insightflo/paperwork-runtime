@@ -12,8 +12,10 @@ const STEP_ID = "publish-result";
 
 const mocks = vi.hoisted(() => ({
   getRun: vi.fn(),
+  loadExecutionDefinition: vi.fn(),
   logActivity: vi.fn(),
-  retryIssueLessToolWorkflowStep: vi.fn(),
+  rerunCheckpointStep: vi.fn(),
+  syncWorkflowRunState: vi.fn(),
 }));
 
 vi.mock("../services/workflow/engine.js", () => ({
@@ -33,9 +35,17 @@ vi.mock("../services/workflow/engine.js", () => ({
   },
 }));
 
+vi.mock("../services/workflow/execution-definition.js", () => ({
+  loadExecutionDefinition: mocks.loadExecutionDefinition,
+}));
+
+vi.mock("../services/workflow/checkpoint-coarse-recovery.js", () => ({
+  rerunCheckpointStep: mocks.rerunCheckpointStep,
+}));
+
 vi.mock("../services/workflow/dag-engine.js", async (original) => ({
   ...await original<typeof import("../services/workflow/dag-engine.js")>(),
-  retryIssueLessToolWorkflowStep: mocks.retryIssueLessToolWorkflowStep,
+  syncWorkflowRunState: mocks.syncWorkflowRunState,
 }));
 
 vi.mock("../services/activity-log.js", () => ({
@@ -89,12 +99,9 @@ function postRerun() {
 describe("workflow step rerun conflict status mapping", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getRun.mockResolvedValue({
-      id: RUN_ID,
-      workflowId: WORKFLOW_ID,
-      companyId: COMPANY_ID,
-      status: "failed",
-    });
+    mocks.getRun.mockResolvedValue({ id: RUN_ID, workflowId: WORKFLOW_ID, companyId: COMPANY_ID, status: "failed" });
+    mocks.loadExecutionDefinition.mockResolvedValue({ steps: [] });
+    mocks.rerunCheckpointStep.mockResolvedValue({ stepRunId: STEP_RUN_ID, retryCount: 1, runResumed: true, idempotent: false });
   });
 
   it("maps workproduct selector conflicts to a deterministic 409 with diagnostic details", async () => {
@@ -103,7 +110,7 @@ describe("workflow step rerun conflict status mapping", () => {
       producerStepId: "write-report",
       productId: "77777777-7777-4777-8777-777777777777",
     };
-    mocks.retryIssueLessToolWorkflowStep.mockRejectedValue(
+    mocks.syncWorkflowRunState.mockRejectedValue(
       Object.assign(new Error("workproduct_selector_stale_producer"), { diagnostic }),
     );
 
@@ -117,16 +124,15 @@ describe("workflow step rerun conflict status mapping", () => {
         diagnostic,
       },
     });
-    expect(mocks.retryIssueLessToolWorkflowStep).toHaveBeenCalledWith(expect.anything(), {
-      companyId: COMPANY_ID,
-      runId: RUN_ID,
-      stepId: STEP_ID,
+    expect(mocks.rerunCheckpointStep).toHaveBeenCalledWith(expect.anything(), {
+      companyId: COMPANY_ID, runId: RUN_ID, stepRunId: STEP_RUN_ID, stepId: STEP_ID, steps: [], allowCompletedRerun: false,
     });
+    expect(mocks.syncWorkflowRunState).toHaveBeenCalledWith(expect.anything(), RUN_ID, "workflow_retry");
     expect(mocks.logActivity).not.toHaveBeenCalled();
   });
 
   it("maps QA artifact consumer receipt conflicts to 409", async () => {
-    mocks.retryIssueLessToolWorkflowStep.mockRejectedValue(
+    mocks.syncWorkflowRunState.mockRejectedValue(
       new Error("qa_artifact_consumer_receipt_required"),
     );
 
@@ -141,7 +147,7 @@ describe("workflow step rerun conflict status mapping", () => {
   });
 
   it("keeps unexpected internal errors as 500", async () => {
-    mocks.retryIssueLessToolWorkflowStep.mockRejectedValue(new Error("db connection lost"));
+    mocks.syncWorkflowRunState.mockRejectedValue(new Error("db connection lost"));
 
     const res = await postRerun();
 

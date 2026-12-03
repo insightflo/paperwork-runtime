@@ -10,6 +10,7 @@ import { readWorkflowAttemptProof, WORKFLOW_ATTEMPT_PROOF_KEY, workflowAttemptPr
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";
 import { deriveTaskKey, normalizeAgentNameKey } from "./heartbeat-run-context.js";
+import { stripTurnBudgetContinuationContext } from "./heartbeat-retry-context.js";
 import { readWorkflowRetryMetadata } from "./workflow/retry-policy.js";
 import { assertExecutableWakeMissionAdmission } from "./heartbeat-workflow-wake.js";
 import { uuidAwareTextEqualitySql } from "./missions/mission-identity.js";
@@ -192,7 +193,9 @@ export async function deliverPauseResume(db: Db, receiptId: string): Promise<Run
       const now = new Date(), wakeId = randomUUID(), childId = randomUUID();
       const proof = f ? workflowAttemptProofSchema.parse({ ...readWorkflowAttemptProof(current.originalWake),
         wakeupRequestId: wakeId, parentHeartbeatRunId: parent.id }) : null;
-      const context = { ...parseObject(parent.contextSnapshot), issueId: i.issueId,
+      const context = {
+        ...stripTurnBudgetContinuationContext(parseObject(parent.contextSnapshot), { preserveCount: true }),
+        issueId: i.issueId,
         missionId: i.missionId, workflowRunId: f?.runId ?? null, workflowStepRunId: f?.stepRunId ?? null,
         ...(f ? { workflowStepId: f.stepId, stepId: f.stepId } : {}),
         retryOfRunId: parent.id, wakeReason: "agent_pause_resume", wakeSource: "automation",

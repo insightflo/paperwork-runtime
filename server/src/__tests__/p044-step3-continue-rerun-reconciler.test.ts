@@ -51,13 +51,13 @@ describe("P0-44 step 3 checkpoint continue/rerun/reconciler", () => {
   afterAll(async () => { canary(null); await owned?.close(); }, 60000);
   beforeEach(() => canary(null));
 
-  it("default OFF keeps coarse continue closed over settled failed/skipped steps", async () => {
+  it("universal resumeRun runs continueCheckpointRun without canary env, reopening failed/skipped while keeping completed checkpoint", async () => {
     const world = await seedCheckpointRun(owned.db);
     await workflowService.resumeRun(owned.db, { runId: world.runId, companyId: world.companyId });
     const after = await rows(owned.db, world.runId);
     expect(after.find((row: any) => row.stepId === "checkpoint")).toMatchObject({ status: "completed" });
-    expect(after.find((row: any) => row.stepId === "produce")).toMatchObject({ status: "failed", retryCount: 0 });
-    expect(after.find((row: any) => row.stepId === "publish")).toMatchObject({ status: "skipped", retryCount: 0 });
+    expect(after.find((row: any) => row.stepId === "produce")).toMatchObject({ status: "pending", retryCount: 1 });
+    expect(after.find((row: any) => row.stepId === "publish")).toMatchObject({ status: "pending", retryCount: 0 });
   }, 30000);
 
   it("canary continue reopens failed and skipped remainder, preserves completed checkpoint, and is idempotent", async () => {
@@ -77,12 +77,12 @@ describe("P0-44 step 3 checkpoint continue/rerun/reconciler", () => {
     expect(eventsAfter.length).toBe(eventsBefore.length);
   }, 30000);
 
-  it("default OFF /rerun still rejects skipped steps", async () => {
+  it("universal /rerun accepts skipped steps without canary env and increments retryCount", async () => {
     const world = await seedCheckpointRun(owned.db);
-    const skippedId = world.stepRunIdsByStep.publish!;
-    const res = await request(app(owned.db, world.companyId)).post(`/api/workflow-step-runs/${skippedId}/rerun`).send({});
-    expect(res.status).toBe(422);
-    expect((await rows(owned.db, world.runId)).find((row: any) => row.stepId === "publish")).toMatchObject({ status: "skipped", retryCount: 0 });
+    const res = await request(app(owned.db, world.companyId)).post(`/api/workflow-step-runs/${world.stepRunIdsByStep.publish!}/rerun`).send({});
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, idempotent: false, status: "pending", retryCount: 1 });
+    expect((await rows(owned.db, world.runId)).find((row: any) => row.stepId === "publish")).toMatchObject({ status: "pending", retryCount: 1 });
   }, 30000);
 
   it("canary /rerun accepts skipped, increments retryCount, then returns idempotent 200 for pending", async () => {

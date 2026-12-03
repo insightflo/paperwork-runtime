@@ -45,8 +45,7 @@ export async function checkCmsPublishIntentScope(db: Tx, input: {
 }): Promise<CmsCheck> {
   const { target } = input;
   const [row] = await db.select().from(effectIntents).where(and(
-    eq(effectIntents.companyId, input.companyId), eq(effectIntents.effectKind, CMS_PUBLISH_EFFECT_KIND),
-    eq(effectIntents.effectId, target.publishIntentEffectId),
+    eq(effectIntents.companyId, input.companyId), eq(effectIntents.effectId, target.publishIntentEffectId),
   )).limit(1);
   if (!row) return reject(404, "cms_publish_intent_not_found");
   if (target.expectedParamsHash && target.expectedParamsHash !== row.paramsHash) return reject(409, "cms_publish_intent_payload_mismatch");

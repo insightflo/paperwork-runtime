@@ -10,12 +10,10 @@ import { companies } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
 import { executeWorkflowRun, syncWorkflowRunState, getWorkflowExecutionResultSnapshot, syncWorkflowRunForIssue, cancelWorkflowRunWithCleanup } from "./dag-engine.js";
 import { QaRemediationWorkflowHoldError } from "./control-flow/qa-correction-followup-reconcile.js";
-import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { assertWorkflowToolReadinessForSteps } from "./admission-tool-readiness.js";
 import { validateRunInputDeclarations } from "./run-input-derivations.js";
 import type { WorkflowRunInputPolicy } from "./run-input-normalization.js";
 import { formatDateKeyInTimezone } from "./workflow-run-date.js";
-import { resetFailedControlNodesForResume, resetStaleIfControlNodesForResume } from "./control-flow/control-node-executor.js";
 import { listCompanyPlanningArtifactTools } from "../missions/mission-plan-publication-contract.js";
 import { assertDefinitionNotQualityOwned } from "../quality/native-definition.js";
 import {
@@ -31,7 +29,6 @@ import {
   listWorkflowStepRuns,
   getWorkflowStepExecutionContractForIssue,
   updateWorkflowRunStatus,
-  resumeWorkflowRun,
   markWorkflowRunSlotFailed,
   recordWorkflowScheduleClaimed,
   recordWorkflowScheduleFailure,
@@ -54,7 +51,6 @@ import type { WorkflowRunListFilters } from "./workflow-run-list-pagination.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { normalizeWorkflowSteps } from "./normalize-definition-steps.js";
 import { findActiveScheduledWorkflowMissionRun, prepareWorkflowTrigger } from "./trigger-preparation.js";
-import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
 import { continueCheckpointRun } from "./checkpoint-coarse-recovery.js";
 
 import { assertWorkflowChildDefinitionCycles } from "./workflow-child-execution.js";
@@ -290,40 +286,18 @@ async resumeRun(
     //   missing/corrupt snapshot 은 run 상태/startedAt/reset 이 전혀 없이 422 로 거절된다.
     const execution = await loadExecutionDefinition(db, existingRun.id, { requireHistorical: false });
     await assertWorkflowToolReadiness(db, input.companyId, execution.steps);
-    const checkpointEnabled = isCheckpointModelEnabledForMission(existingRun.missionId);
-    const resumed = await db.transaction(async (tx) => {
-    const db = tx as unknown as Db;
-    if (checkpointEnabled) {
-      const outcome = await continueCheckpointRun(db, { runId: input.runId, companyId: input.companyId, steps: execution.steps });
-      return { id: outcome.runId, shouldSync: outcome.shouldSync };
-    }
-    await lockUnreplacedRun(db, input.runId, input.companyId);
-    const run = await resumeWorkflowRun(db, input.runId, input.companyId);
-    if (!run) {
-      throw new Error(`Workflow run not found: ${input.runId}`);
-    }
-    await resetFailedControlNodesForResume({
-      db,
-      workflowRunId: run.id,
-      steps: execution.steps,
+    const outcome = await continueCheckpointRun(db, { runId: input.runId, companyId: input.companyId, steps: execution.steps });
+    const hasPendingReeval = !outcome.shouldSync && (await listWorkflowStepRuns(db, outcome.runId)).some((sr) => {
+      if (sr.status !== "pending") return false;
+      const m = sr.metadata as Record<string, unknown> | null;
+      return m?.controlNodeReevaluation !== undefined && m?.controlNodeGraceWait === undefined;
     });
-    // [run9 RCA] 완료된 IF 노드도 verdict 입력(소스 work product)이 평가 시점보다 새로 갱신됐으면
-    //   stale 로 보고 pending 리셋 후 재평가한다 — producer 수정 후에도 skip 스티키가 영구화되지 않게.
-    //   정산(failed/completed)된 workflow S 는 리셋/재오픈되지 않는다(D2 — 재실행은 새 최상위 run).
-    await resetStaleIfControlNodesForResume({
-      db,
-      companyId: input.companyId,
-      workflowRunId: run.id,
-      steps: execution.steps,
-    });
-    return { id: run.id, shouldSync: true };
-    });
-    if (!resumed.shouldSync) {
-      const snapshot = await getWorkflowExecutionResultSnapshot(db, resumed.id);
+    if (!outcome.shouldSync && !hasPendingReeval) {
+      const snapshot = await getWorkflowExecutionResultSnapshot(db, outcome.runId);
       if (!snapshot) throw new Error(`Workflow run not found: ${input.runId}`);
       return snapshot;
     }
-    const resumedId = resumed.id;
+    const resumedId = outcome.runId;
     // [C5 hold] 공개 resume 의 sync 가 qa-remediation 정착 보류(예: publication io 오류)를
     //   QaRemediationWorkflowHoldError 로 알리는 것은 실패가 아니라 "이번 시도 양보"다. 보류는 이미
     //   내구 preparation 으로 남아 후속 정산 주체가 소유하고, sync 는 그 지점에서 중단되므로 이후

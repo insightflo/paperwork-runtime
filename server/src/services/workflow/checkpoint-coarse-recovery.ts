@@ -10,6 +10,7 @@ import type { WorkflowStep } from "./dag-engine.js";
 import type { ReconciliationResult } from "./reconciler.js";
 import { workflowChildStepIds } from "./workflow-step-run-maintenance.js";
 import { resetStaleIfControlNodesForResume } from "./control-flow/control-node-executor.js";
+import { loadBackEdgeRejectedQaStepRunIds } from "./checkpoint-recovery-guards.js";
 import {
   assertMissionOpenForCheckpointReopen,
   findStaleCompletedConsumers,
@@ -85,9 +86,10 @@ export async function continueCheckpointRun(
       .orderBy(workflowStepRuns.id)
       .for("update");
     const protectedStepIds = await loadProtectedPublishedStepIds(tx, { companyId: input.companyId, steps: input.steps, rows });
+    const backEdgeRejectedQaStepRunIds = await loadBackEdgeRejectedQaStepRunIds(tx, { companyId: input.companyId, runId: locked.id, steps: input.steps, rows });
     const workflowChildIds = workflowChildStepIds(input.steps);
     const stopAt = new Set([...protectedStepIds, ...workflowChildIds]);
-    const failedRoots = new Set(rows.filter((row) => stepById.has(row.stepId) && row.status === "failed" && (row.retryCount ?? 0) < CHECKPOINT_MAX_STEP_ATTEMPTS).map((row) => row.stepId));
+    const failedRoots = new Set(rows.filter((row) => stepById.has(row.stepId) && row.status === "failed" && !backEdgeRejectedQaStepRunIds.has(row.id) && (row.retryCount ?? 0) < CHECKPOINT_MAX_STEP_ATTEMPTS).map((row) => row.stepId));
     const failedDownstream = forwardDownstreamStepIds(input.steps, failedRoots, stopAt);
     const staleAnalysis = findStaleCompletedConsumers({ steps: input.steps, rows, protectedStepIds });
     const staleConsumerIds = new Set(staleAnalysis.staleConsumers.map((entry) => entry.row.id));
@@ -99,7 +101,7 @@ export async function continueCheckpointRun(
       if (!stepById.has(row.stepId)) continue;
       let incrementRetry = false;
       let reason: string | undefined;
-      if (row.status === "failed") {
+      if (row.status === "failed" && !backEdgeRejectedQaStepRunIds.has(row.id)) {
         incrementRetry = true;
       } else if (staleConsumerIds.has(row.id)) {
         incrementRetry = true;
@@ -122,7 +124,7 @@ export async function continueCheckpointRun(
           action: "continue",
           reason,
           incrementRetry,
-          bumpGeneration: true,
+          bumpGeneration: !resumed.generationBumped,
           now,
         });
       if (reopened) reopenedStepRunIds.push(row.id);
@@ -219,7 +221,7 @@ export async function rerunCheckpointStep(
       ? await tx.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, locked.id)).orderBy(workflowStepRuns.id).for("update")
       : rows;
     const effectiveRow = activeRows.find((candidate) => candidate.id === row.id)!;
-    await reopenCheckpointRow(tx, { row: effectiveRow, step, action: "rerun_step", reason: reopenReason, incrementRetry: true, bumpGeneration: true, now });
+    await reopenCheckpointRow(tx, { row: effectiveRow, step, action: "rerun_step", reason: reopenReason, incrementRetry: true, bumpGeneration: !resumed.generationBumped, now });
 
     const workflowChildIds = workflowChildStepIds(input.steps);
     const stopAt = new Set([...protectedStepIds, ...workflowChildIds]);
@@ -231,7 +233,7 @@ export async function rerunCheckpointStep(
       if (meta.controlFlowSkipped !== true && meta.failureCascadeSkipped !== true) continue;
       const cleared = await reopenCheckpointRow(tx, {
         row: candidate, step: input.steps.find((s) => s.id === candidate.stepId),
-        action: "rerun_step", reason: "rerun_downstream_skip_clear", incrementRetry: false, bumpGeneration: true, now,
+        action: "rerun_step", reason: "rerun_downstream_skip_clear", incrementRetry: false, bumpGeneration: !resumed.generationBumped, now,
       });
       if (cleared) clearedDownstreamStepRunIds.push(candidate.id);
     }
@@ -240,7 +242,7 @@ export async function rerunCheckpointStep(
       run: locked,
       stepRunId: row.id,
       eventType: "workflow_checkpoint_rerun_step",
-      idempotencyKey: `checkpoint-rerun:${row.id}:${effectiveRow.executionGeneration + 1}:${retryCount + 1}`,
+      idempotencyKey: `checkpoint-rerun:${row.id}:${effectiveRow.executionGeneration + (resumed.generationBumped ? 0 : 1)}:${retryCount + 1}`,
       payload: {
         schemaVersion: 1, stepId: row.stepId, priorStatus: row.status, reopenReason, staleUpstreamStepIds,
         clearedDownstreamStepRunIds, retryCount: retryCount + 1, maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, generationBumped: resumed.generationBumped,
