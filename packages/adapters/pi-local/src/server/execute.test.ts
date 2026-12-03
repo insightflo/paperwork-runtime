@@ -33,16 +33,9 @@ const proceed = () => {
     try { attempt = Number(fs.readFileSync(attemptPath, "utf8")) + 1; } catch {}
     fs.writeFileSync(attemptPath, String(attempt));
   }
-  if (process.env.PI_TEST_UNKNOWN_SESSION === "1") {
-    process.stderr.write("unknown session id\\n");
-    process.exit(1);
-  }
+  if (process.env.PI_TEST_UNKNOWN_SESSION === "1") { process.stderr.write("unknown session id\\n"); process.exit(1); }
   if (process.env.PI_TEST_RATE_LIMIT === "1") {
-    process.stdout.write(JSON.stringify({
-      type: "auto_retry_end",
-      success: false,
-      finalError: "429: {\\"code\\":\\"1302\\",\\"message\\":\\"Rate limit reached for requests\\"}",
-    }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "auto_retry_end", success: false, finalError: "429: {\\"code\\":\\"1302\\",\\"message\\":\\"Rate limit reached for requests\\"}" }) + "\\n");
     process.exit(1);
   }
   if (process.env.PI_TEST_OVERLOADED === "1") {
@@ -50,18 +43,11 @@ const proceed = () => {
     process.exit(1);
   }
   if (process.env.PI_TEST_STRUCTURED_ERROR === "1") {
-    process.stdout.write(JSON.stringify({
-      type: "turn_end",
-      message: { role: "assistant", status: "error", stopReason: "error", errorMessage: "structured provider failure" },
-    }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "turn_end", message: { role: "assistant", status: "error", stopReason: "error", errorMessage: "structured provider failure" } }) + "\\n");
     process.exit(0);
   }
-  if (process.env.PI_TEST_NOOP_EOF === "1") {
-    process.exit(0);
-  }
-  if (process.env.PI_TEST_HANG === "1") {
-    return;
-  }
+  if (process.env.PI_TEST_NOOP_EOF === "1") process.exit(0);
+  if (process.env.PI_TEST_HANG === "1") return;
   process.stdout.write(JSON.stringify({ type: "turn_end", message: { role: "assistant", content: "fake pi response" } }) + "\\n");
   process.stdout.write(JSON.stringify({ type: "agent_end", willRetry: false }) + "\\n");
   process.stdout.write(JSON.stringify({ type: "agent_settled" }) + "\\n");
