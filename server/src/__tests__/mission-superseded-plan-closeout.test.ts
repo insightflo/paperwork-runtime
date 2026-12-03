@@ -206,11 +206,16 @@ describeDb("mission superseded executor-plan closeout", () => {
     const producerDb = sessionDb(tempDb!.connectionString, PRODUCER_SESSION);
     const closeoutDb = sessionDb(tempDb!.connectionString, CLOSEOUT_SESSION);
     const seed = await seedCloseoutMission(tempDb!.connectionString, false, closeoutDb);
+    await seed.db.update(workflowRuns).set({ status: "running", completedAt: null }).where(eq(workflowRuns.id, seed.runId));
     const key = `producer-${randomUUID()}`; const fenceKey = missionFenceKey(seed.companyId, seed.missionId);
     const remove = await installSleepTrigger(closeoutDb, "operator_decisions", key, 0.5);
     try {
       const write = writeCard(producerDb, seed.companyId, seed.missionId, seed.ownerAgentId, key).then(() => "created", (error) => error);
-      await waitForFenceLock(seed.db, fenceKey, isFenceHeldBy(PRODUCER_SESSION), "producer holds the mission fence");
+      await waitForFenceLock(seed.db, fenceKey,
+        (rows) => isFenceHeldBy(PRODUCER_SESSION)(rows)
+          && rows.some((row) => row.applicationName === PRODUCER_SESSION && /operator_decisions/i.test(row.query)),
+        "producer reaches the card insert holding the mission fence");
+      await seed.db.update(workflowRuns).set({ status: "completed", completedAt: OLD }).where(eq(workflowRuns.id, seed.runId));
       const closing = reconcile(seed);
       const contention = await waitForFenceLock(seed.db, fenceKey, isFenceBlockingPair(PRODUCER_SESSION, CLOSEOUT_SESSION), "closeout waits behind producer");
       expect(contention.filter((row) => !row.granted)[0]).toMatchObject({ waitEventType: "Lock", waitEvent: "advisory" });
