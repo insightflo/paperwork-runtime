@@ -33,20 +33,45 @@ export const ADAPTER_FALLBACK_INELIGIBLE_FAILURE_CLASSES = Object.freeze({
   turn_budget_continuation_would_rotate: "strict continuation safety refusal",
   turn_budget_continuation_checkpoint_invalid: "strict continuation proof failure",
   no_progress_loop: "loop prevention must not be converted into fallback churn",
-  per_call_time_fuse_exceeded: "typed fuse outcome must never start another paid run",
+  per_call_time_fuse_exceeded: "typed fuse outcome does not start another paid run on a single hit; promotes only after 2 consecutive same-issue, same-model hits",
   qa_artifact_verdict_failed: "QA verdict/remediation semantics own the next step",
   manifest_broad_scan_blocked: "guardrail rejection is deterministic and not adapter-health evidence",
   stale_queued: "queue-admission failure is not adapter execution failure",
   issue_done_child_not_exited: "issue is already terminal; no successor needed",
 } as const);
 
+export const PER_CALL_TIME_FUSE_FALLBACK_THRESHOLD = 2;
+export const EXECUTION_TARGET_CONTEXT_KEY = "paperclipExecutionTarget" as const;
+
+export type AdapterFallbackEligibilityContext = {
+  readonly consecutivePerCallTimeFuseCount?: number;
+};
+
 export type AdapterFallbackEligibleFailureClass = keyof typeof ADAPTER_FALLBACK_ELIGIBLE_FAILURE_CLASSES;
 export type AdapterFallbackIneligibleFailureClass = keyof typeof ADAPTER_FALLBACK_INELIGIBLE_FAILURE_CLASSES;
+export type AdapterFallbackPromotedFailureClass =
+  | AdapterFallbackEligibleFailureClass
+  | "per_call_time_fuse_exceeded";
 
-export function adapterFallbackEligibility(errorCode: string | null | undefined):
-  | { eligible: true; failureClass: AdapterFallbackEligibleFailureClass; recoveryOrder: string }
+export function adapterFallbackEligibility(
+  errorCode: string | null | undefined,
+  context?: AdapterFallbackEligibilityContext,
+):
+  | { eligible: true; failureClass: AdapterFallbackPromotedFailureClass; recoveryOrder: string }
   | { eligible: false; reason: string } {
   if (!errorCode) return { eligible: false, reason: "missing_failure_class" };
+  if (errorCode === "per_call_time_fuse_exceeded") {
+    const rawCount = context?.consecutivePerCallTimeFuseCount;
+    const count = typeof rawCount === "number" && Number.isFinite(rawCount) ? Math.floor(rawCount) : 0;
+    if (count >= PER_CALL_TIME_FUSE_FALLBACK_THRESHOLD) {
+      return {
+        eligible: true,
+        failureClass: "per_call_time_fuse_exceeded",
+        recoveryOrder: "consecutive_fuse_fallback",
+      };
+    }
+    return { eligible: false, reason: "ineligible_failure_class:per_call_time_fuse_exceeded" };
+  }
   if (Object.hasOwn(ADAPTER_FALLBACK_INELIGIBLE_FAILURE_CLASSES, errorCode)) {
     return { eligible: false, reason: `ineligible_failure_class:${errorCode}` };
   }
