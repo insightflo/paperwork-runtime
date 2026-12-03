@@ -165,7 +165,10 @@ describe("P0-65e Wave 5a N7 same-generation retry/iteration staleness fence", ()
         { id: sourceIssueId, companyId, missionId, title: "Build" },
         { id: unblockIssueId, companyId, missionId, title: "[Unblock] Build" },
       ]);
-      await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "promo-wf", stepsJson: [] });
+      await db.insert(workflowDefinitions).values({
+        id: workflowId, companyId, name: "promo-wf",
+        stepsJson: [{ id: "build", name: "Build", type: "agent", agentId, dependencies: [] }],
+      });
       await db.insert(workflowRuns).values({ id: runId, companyId, missionId, workflowId, status: "running", triggeredBy: "board" });
       await db.insert(workflowStepRuns).values({
         id: stepRunId, workflowRunId: runId, stepId: "build", issueId: sourceIssueId,

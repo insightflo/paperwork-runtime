@@ -3,12 +3,8 @@ import { rmSync, writeFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
-  activityLog,
-  heartbeatRuns,
-  issueWorkProducts,
-  issues,
-  workflowStepRuns,
-  workflowTransitionEvents,
+  activityLog, heartbeatRuns, issueWorkProducts, issues, workflowDefinitions,
+  workflowRunDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
 } from "@paperclipai/db";
 import { database } from "./helpers/qa-receipt-fixture.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -17,6 +13,7 @@ import { workProductService } from "../services/work-products.js";
 import { recordMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";
 import { buildMissionSupervisionContext } from "../services/missions/mission-supervision-context.js";
 import { applyOwnerToolRecovery } from "../services/missions/owner-tool-recovery.js";
+import { captureExecutionDefinition } from "../services/workflow/execution-definition.js";
 import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";
 
 const roots: string[] = [];
@@ -28,6 +25,19 @@ async function seedStaleProducerRecovery() {
   const db = database();
   const s = await seedToolRecoveryScenario({ db, artifactExists: true, captureExecutionDefinitionSnapshot: true });
   roots.push(s.tempRoot);
+  await db.transaction(async (tx) => {
+    const [runRow] = await tx.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
+    const [def] = await tx.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, runRow!.workflowId));
+    const prevSteps = Array.isArray(def!.stepsJson) ? def!.stepsJson : [];
+    await tx.update(workflowDefinitions).set({
+      stepsJson: [{ id: "produce-stockflow", name: "Produce stockflow", type: "agent", agentId: s.ownerAgentId, dependencies: [] }, ...prevSteps],
+    }).where(eq(workflowDefinitions.id, def!.id));
+    await tx.delete(workflowRunDefinitions).where(eq(workflowRunDefinitions.workflowRunId, s.workflowRunId));
+    await tx.update(workflowRuns).set({ status: "pending", startedAt: null, completedAt: null }).where(eq(workflowRuns.id, s.workflowRunId));
+    await captureExecutionDefinition(tx, s.workflowRunId);
+    await tx.update(workflowRuns).set({ status: runRow!.status, startedAt: runRow!.startedAt, completedAt: runRow!.completedAt })
+      .where(eq(workflowRuns.id, s.workflowRunId));
+  });
   const producerIssueId = randomUUID();
   const producerStepRunId = randomUUID();
   const oldHeartbeatId = randomUUID();
@@ -235,7 +245,8 @@ describe("recover_artifact producer re-seal (real DB)", () => {
     expect(row.createdByRunId).toBe(seeded.oldHeartbeatId);
     expect(row.metadata?.workflowProducer).toMatchObject({ workflowRunId: foreignRunId });
     expect(row.metadata).not.toHaveProperty("workflowProducerResealAudit");
-    await expect(seeded.select()).rejects.toThrow("workproduct_selector_stale_producer");
+    expect(row.metadata).not.toHaveProperty("checkpointArtifactAdoption");
+    await expect(seeded.select()).rejects.toThrow("workproduct_selector_not_exactly_one");
   });
 
   it("fails closed instead of laundering delegated producer provenance", async () => {

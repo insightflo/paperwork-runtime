@@ -195,29 +195,23 @@ describe("P0-63b stale-gen adoption supersede CAS & missionId:null support", () 
     expect((await unsealed.productRow()).metadata?.checkpointArtifactAdoption).toEqual(staleUnsealed);
   });
 
-  it("adopts mission-less (missionId: null) runs when PAPERCLIP_CHECKPOINT_MODEL_ENABLED=1 and stays off when unset", async () => {
+  it("unconditionally adopts mission-less (missionId: null) runs even when PAPERCLIP_CHECKPOINT_MODEL_ENABLED is unset", async () => {
     const prevFlag = process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED;
     try {
       delete process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED;
-      const off = await seedWorkflow({ gen: 0, withMission: false });
-      const offRes = await selectSameRunWorkProduct(db, { companyId: off.companyId, workflowRunId: off.runId, stepId: "build", selector });
-      expect(offRes.product.id).toBe(off.productId);
-      expect((await off.productRow()).metadata?.checkpointArtifactAdoption).toBeUndefined();
-
-      process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED = "1";
-      const on = await seedWorkflow({ gen: 0, withMission: false });
-      const onRes = await selectSameRunWorkProduct(db, { companyId: on.companyId, workflowRunId: on.runId, stepId: "build", selector });
-      expect(onRes.product.id).toBe(on.productId);
-      const adopted = (await on.productRow()).metadata?.checkpointArtifactAdoption as Record<string, unknown>;
+      const unsetRun = await seedWorkflow({ gen: 0, withMission: false });
+      const unsetRes = await selectSameRunWorkProduct(db, { companyId: unsetRun.companyId, workflowRunId: unsetRun.runId, stepId: "build", selector });
+      expect(unsetRes.product.id).toBe(unsetRun.productId);
+      const adopted = (await unsetRun.productRow()).metadata?.checkpointArtifactAdoption as Record<string, unknown>;
       expect(adopted).toMatchObject({
         schemaVersion: "workflow.checkpoint-artifact-adoption.v2",
-        missionId: null, workflowRunId: on.runId, stepRunId: on.stepRunId,
-        sha256: sha(on.bytes0), byteSize: on.bytes0.length,
+        missionId: null, workflowRunId: unsetRun.runId, stepRunId: unsetRun.stepRunId,
+        sha256: sha(unsetRun.bytes0), byteSize: unsetRun.bytes0.length,
       });
 
-      const onReuse = await selectSameRunWorkProduct(db, { companyId: on.companyId, workflowRunId: on.runId, stepId: "build", selector });
-      expect(onReuse.product.id).toBe(on.productId);
-      expect((await on.productRow()).metadata?.checkpointArtifactAdoption).toEqual(adopted);
+      const reuse = await selectSameRunWorkProduct(db, { companyId: unsetRun.companyId, workflowRunId: unsetRun.runId, stepId: "build", selector });
+      expect(reuse.product.id).toBe(unsetRun.productId);
+      expect((await unsetRun.productRow()).metadata?.checkpointArtifactAdoption).toEqual(adopted);
     } finally {
       if (prevFlag === undefined) delete process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED;
       else process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED = prevFlag;
