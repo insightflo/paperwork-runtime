@@ -173,7 +173,8 @@ function adoptionIdentityMatches(stored: NonNullable<ReturnType<typeof parseStor
     && value.workflowRunId === producer.workflowRunId && value.stepRunId === producer.stepRunId
     && value.executionGeneration === producer.executionGeneration && value.retryCount === producer.retryCount
     && value.iterationIndex === producer.iterationIndex
-    && value.adoptingExecutionGeneration === input.step.executionGeneration;
+    && value.adoptingExecutionGeneration >= producer.executionGeneration
+    && value.adoptingExecutionGeneration <= input.step.executionGeneration;
 }
 
 function assertReusableAdoption(raw: unknown, input: AdoptionInput) {
