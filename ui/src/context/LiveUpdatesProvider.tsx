@@ -52,14 +52,13 @@ function resolveActorLabel(
   companyId: string,
   actorType: string | null,
   actorId: string | null,
+  actorName?: string | null,
 ): string {
   if (actorType === "agent" && actorId) {
     return resolveAgentName(queryClient, companyId, actorId) ?? `Agent ${shortId(actorId)}`;
   }
   if (actorType === "system") return "System";
-  if (actorType === "user" && actorId) {
-    return "Board";
-  }
+  if (actorType === "user" && actorId) return actorName?.trim() || "Board";
   return "Someone";
 }
 
@@ -144,7 +143,7 @@ function buildActivityToast(
   }
 
   const issue = resolveIssueToastContext(queryClient, companyId, entityId, details);
-  const actor = resolveActorLabel(queryClient, companyId, actorType, actorId);
+  const actor = resolveActorLabel(queryClient, companyId, actorType, actorId, readString(payload.actorName));
   const isSelfActivity =
     (actorType === "user" && !!currentActor.userId && actorId === currentActor.userId) ||
     (actorType === "agent" && !!currentActor.agentId && actorId === currentActor.agentId);
@@ -390,9 +389,7 @@ function handleLiveEvent(
   }
 }
 
-export const __liveUpdatesTestUtils = {
-  invalidateActivityQueries,
-};
+export const __liveUpdatesTestUtils = { invalidateActivityQueries, resolveActorLabel, buildActivityToast };
 
 export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
   const { selectedCompanyId } = useCompany();
