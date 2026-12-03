@@ -65,6 +65,7 @@ export interface Invite {
   inviteType: InviteType;
   tokenHash: string;
   allowedJoinTypes: InviteJoinType;
+  targetEmail?: string | null;
   defaultsPayload: Record<string, unknown> | null;
   expiresAt: Date;
   invitedByUserId: string | null;
