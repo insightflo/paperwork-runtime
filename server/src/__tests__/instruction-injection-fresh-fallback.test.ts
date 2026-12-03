@@ -2,10 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { execute as executeClaude } from "@paperclipai/adapter-claude-local/server";
-import { execute as executeCodex } from "@paperclipai/adapter-codex-local/server";
-import { execute as executeCommandCode } from "@paperclipai/adapter-commandcode-local/server";
-import { execute as executePi } from "@paperclipai/adapter-pi-local/server";
+import { getServerAdapter } from "../adapters/registry.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
 import {
   hashLoadedInstructions,
   loadInstructionsWithInlinedReferences,
@@ -117,20 +115,17 @@ console.log(JSON.stringify({type:"result",subtype:"success",session_id:"${adapte
 
 async function run(adapter: Adapter, mode: "full" | "compact") {
   const f = await fixture(adapter);
-  const execute = adapter === "codex"
-    ? executeCodex
-    : adapter === "claude"
-      ? executeClaude
-      : adapter === "commandcode"
-        ? executeCommandCode
-        : executePi;
-  const result = await execute({
+  const adapterType = `${adapter}_local`;
+  const serverAdapter = getServerAdapter(adapterType);
+  const result = await executeHeartbeatAdapter({
+    adapter: serverAdapter,
+    adapterType,
     runId: `${adapter}-${mode}`,
     agent: {
       id: "agent-1",
       companyId: "company-1",
       name: "Agent",
-      adapterType: `${adapter}_local`,
+      adapterType,
       adapterConfig: {},
     },
     runtime: {
@@ -145,7 +140,6 @@ async function run(adapter: Adapter, mode: "full" | "compact") {
       instructionsFilePath: f.instructionsFilePath,
       promptTemplate: "Continue.",
       env: { ATTEMPTS_PATH: f.attemptsPath },
-      maxOverloadRetries: 0,
       provider: "openai",
       model: adapter === "pi" ? "openai/gpt-4.1-mini" : undefined,
     },

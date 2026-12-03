@@ -14,7 +14,7 @@ export interface AdapterContractSpec {
   readonly expectedUsage: UsageSummary;
   readonly expectedCostUsd: number | null;
   readonly reservedExtraArgs: readonly string[];
-  // Flip remaining adapters to true once Wave 2 branches (w2-pi, w2-codex-cc) merge.
+  // All 5 local CLI adapters pass the thin-adapter contract dimensions after Wave 2 integration.
   readonly supportsChunkActivity: boolean;
   readonly supportsSingleSpawnUnknownSession: boolean;
   readonly supportsTypedOverload: boolean;
@@ -42,22 +42,22 @@ export const LOCAL_CLI_ADAPTER_SPECS: readonly AdapterContractSpec[] = [
     type: "commandcode_local", model: "openai/gpt-4.1-mini", expectedProvider: "openai", expectedSummary: "commandcode ok",
     expectedUsage: { inputTokens: 14, outputTokens: 7, cachedInputTokens: 3 }, expectedCostUsd: null,
     reservedExtraArgs: ["--model", "evil-model", "--resume", "evil-sess", "--yolo", "--custom-ok", "1"],
-    supportsChunkActivity: false, supportsSingleSpawnUnknownSession: false, supportsTypedOverload: false,
-    supportsAbortSignal: false, stripsReservedArgs: true, supportsPreparedExecution: false,
+    supportsChunkActivity: true, supportsSingleSpawnUnknownSession: true, supportsTypedOverload: false,
+    supportsAbortSignal: true, stripsReservedArgs: true, supportsPreparedExecution: true,
   },
   {
     type: "codex_local", model: "gpt-5-codex", expectedProvider: "openai", expectedSummary: "codex ok",
     expectedUsage: { inputTokens: 16, outputTokens: 8, cachedInputTokens: 2 }, expectedCostUsd: null,
     reservedExtraArgs: ["--model", "evil-model", "--custom-ok", "1"],
-    supportsChunkActivity: false, supportsSingleSpawnUnknownSession: false, supportsTypedOverload: false,
-    supportsAbortSignal: false, stripsReservedArgs: false, supportsPreparedExecution: false,
+    supportsChunkActivity: true, supportsSingleSpawnUnknownSession: true, supportsTypedOverload: false,
+    supportsAbortSignal: true, stripsReservedArgs: false, supportsPreparedExecution: true,
   },
   {
     type: "pi_local", model: "openai/gpt-4.1-mini", expectedProvider: "openai", expectedSummary: "pi ok",
     expectedUsage: { inputTokens: 11, outputTokens: 4, cachedInputTokens: 2 }, expectedCostUsd: 0.03,
     reservedExtraArgs: ["--session", "evil-sess", "--custom-ok", "1"],
-    supportsChunkActivity: true, supportsSingleSpawnUnknownSession: false, supportsTypedOverload: false,
-    supportsAbortSignal: false, stripsReservedArgs: false, supportsPreparedExecution: false,
+    supportsChunkActivity: true, supportsSingleSpawnUnknownSession: true, supportsTypedOverload: false,
+    supportsAbortSignal: true, stripsReservedArgs: false, supportsPreparedExecution: true,
   },
 ];
 

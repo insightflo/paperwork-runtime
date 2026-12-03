@@ -26,7 +26,9 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-import { execute } from "../../../packages/adapters/commandcode-local/src/server/execute.js";
+import { execute, sessionCodec } from "../../../packages/adapters/commandcode-local/src/server/index.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
+import type { ServerAdapterModule } from "../adapters/types.js";
 
 function processResult(
   events: Record<string, unknown>[],
@@ -69,7 +71,15 @@ const freshResult = processResult([
 ]);
 
 function executeCommandCode() {
-  return execute({
+  const adapter: ServerAdapterModule = {
+    type: "commandcode_local",
+    execute,
+    sessionCodec,
+    testEnvironment: async () => ({ adapterType: "commandcode_local", status: "pass", checks: [], testedAt: "" }),
+  };
+  return executeHeartbeatAdapter({
+    adapter,
+    adapterType: "commandcode_local",
     runId: "commandcode-boundary-run",
     agent: {
       id: "agent-1",
@@ -109,7 +119,7 @@ describe("commandcode retry child-start boundary", () => {
     expect(child.queue).toHaveLength(0);
     expect(result).toMatchObject({
       exitCode: 1,
-      errorCode: null,
+      errorCode: "unknown_session",
       sessionId: null,
       sessionParams: null,
       sessionDisplayId: null,

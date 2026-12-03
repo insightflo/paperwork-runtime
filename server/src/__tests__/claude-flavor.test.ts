@@ -18,8 +18,10 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-import { execute } from "../../../packages/adapters/claude-local/src/server/execute.js";
+import { execute, sessionCodec } from "../../../packages/adapters/claude-local/src/server/index.js";
 import { claudeFlavor } from "../../../packages/adapters/claude-local/src/server/claude-flavor.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
+import type { ServerAdapterModule } from "../adapters/types.js";
 
 function proc(events: Record<string, unknown>[], exitCode = 0): RunProcessResult {
   return {
@@ -59,7 +61,15 @@ const unknownSession = (sessionId: string) => ({
 });
 
 function executeClaude(runtimeSessionId: string | null, config: Record<string, unknown> = {}) {
-  return execute({
+  const adapter: ServerAdapterModule = {
+    type: "claude_local",
+    execute,
+    sessionCodec,
+    testEnvironment: async () => ({ adapterType: "claude_local", status: "pass", checks: [], testedAt: "" }),
+  };
+  return executeHeartbeatAdapter({
+    adapter,
+    adapterType: "claude_local",
     runId: "claude-flavor-run",
     agent: {
       id: "agent-1",
@@ -78,8 +88,6 @@ function executeClaude(runtimeSessionId: string | null, config: Record<string, u
       command: process.execPath,
       cwd: os.tmpdir(),
       promptTemplate: "Continue.",
-      overloadBackoffMs: 0,
-      maxOverloadRetries: 0,
       ...config,
     },
     context: {},
@@ -137,22 +145,20 @@ describe("execute retry regression", () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
   });
 
-  it("retries a 529 overload with the same session argv", async () => {
-    child.queue.push(
-      proc([init("s-resume"), overloaded("s-resume")]),
-      proc([init("s-resume"), ok("s-resume")]),
-    );
-    const result = await executeClaude("s-resume", { maxOverloadRetries: 1 });
+  it("surfaces a 529 overload on a single spawn without in-adapter retry", async () => {
+    child.queue.push(proc([init("s-resume"), overloaded("s-resume")]));
+    const result = await executeClaude("s-resume");
 
-    expect(child.args).toHaveLength(2);
+    expect(child.args).toHaveLength(1);
     expect(child.args[0]).toContain("--resume");
-    expect(child.args[1]).toEqual(child.args[0]);
     expect(result.exitCode).toBe(0);
-    expect(result.errorMessage).toBeNull();
+    expect(result.errorCode).toBe("provider_overloaded");
+    expect(result.errorMeta).toMatchObject({ httpStatus: 529 });
+    expect(result.errorMessage).toContain("529 overloaded");
     expect(result.sessionId).toBe("s-resume");
   });
 
-  it("retries an unknown-session failure with a fresh session", async () => {
+  it("retries an unknown-session failure via runtime fresh-session fallback", async () => {
     child.queue.push(
       proc([init("stale-1"), unknownSession("stale-1")], 1),
       proc([init("s-fresh"), ok("s-fresh")]),

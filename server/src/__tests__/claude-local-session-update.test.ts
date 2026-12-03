@@ -206,14 +206,14 @@ describe("claude execute session updates", () => {
           command: commandPath,
           cwd: workspace,
           promptTemplate: "Follow the paperclip heartbeat.",
-          maxOverloadRetries: 0,
         },
         context: {},
         onLog: async () => {},
       });
 
       expect(result.exitCode).toBe(0);
-      expect(result.errorCode).toBe("claude_api_error_529");
+      expect(result.errorCode).toBe("provider_overloaded");
+      expect(result.errorMeta).toMatchObject({ httpStatus: 529 });
       expect(result.errorMessage).toContain("API Error: 529");
       expect(result.summary).toContain("API Error: 529");
       expect(result.resultJson).toMatchObject({ is_error: true, api_error_status: 529 });
