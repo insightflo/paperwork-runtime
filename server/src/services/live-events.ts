@@ -7,7 +7,39 @@ type LiveEventListener = (event: LiveEvent) => void;
 const emitter = new EventEmitter();
 emitter.setMaxListeners(0);
 
+const outboundTransports = new Set<(event: LiveEvent) => void>();
+
 let nextEventId = 0;
+
+function dispatchOutbound(event: LiveEvent) {
+  for (const hook of outboundTransports) {
+    try {
+      hook(event);
+    } catch {
+      // never fail local publish
+    }
+  }
+}
+
+export function registerLiveEventTransport(hook: (event: LiveEvent) => void): () => void {
+  outboundTransports.add(hook);
+  return () => {
+    outboundTransports.delete(hook);
+  };
+}
+
+export function deliverRemoteLiveEvent(event: LiveEvent): LiveEvent {
+  nextEventId += 1;
+  const localEvent: LiveEvent = {
+    ...event,
+    id: nextEventId,
+  };
+  emitter.emit(localEvent.companyId, localEvent);
+  if (localEvent.companyId !== "*") {
+    emitter.emit("*", localEvent);
+  }
+  return localEvent;
+}
 
 function toLiveEvent(input: {
   companyId: string;
@@ -34,6 +66,7 @@ export function publishLiveEvent(input: {
   if (input.companyId !== "*") {
     emitter.emit("*", event);
   }
+  dispatchOutbound(event);
   return event;
 }
 
@@ -43,6 +76,7 @@ export function publishGlobalLiveEvent(input: {
 }) {
   const event = toLiveEvent({ companyId: "*", type: input.type, payload: input.payload });
   emitter.emit("*", event);
+  dispatchOutbound(event);
   return event;
 }
 
