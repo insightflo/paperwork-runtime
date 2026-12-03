@@ -1,8 +1,8 @@
-import { and, eq, inArray, is, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Db } from "@paperclipai/db";
 import { activityLog, agents, issueWorkProducts, issues, missions, operatorDecisions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
+import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
 import { conflict, forbidden, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -17,6 +17,8 @@ import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppr
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./missions/terminal-cleanup-fence.js";
 import { assertMissionLatestCompletedRunRejectsOperatorDecision, assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection, resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
 import { triggerRecoveryAnalysisShadow } from "./recovery/recovery-analyst-run.js";
+import { classifyNonRestartableFailure, guardCreateDecisionOptions, type NonRestartableFailureClass } from "./missions/human-card-options-contract.js";
+import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "./missions/workflow-restart-option.js";
 
 export type OperatorDecisionActor = { type: "agent" | "user"; id: string };
 
@@ -88,13 +90,18 @@ async function pendingFailureDuplicate(db: GuardDb, companyId: string, missionId
   }
   return null;
 }
-const restartReplanOptionRe = /(?:^|[-_:.])(?:restart|replan)(?:[-_:.]|$)/i;
-function filterRestartReplanOptions(definition: OperatorDecisionDefinition, artifactExists: boolean) {
-  if (!artifactExists) return definition;
-  const options = definition.options.filter((option) => !restartReplanOptionRe.test(option.id));
-  if (options.length === 0 || options.length === definition.options.length) return definition;
-  const max = definition.selection ? Math.min(definition.selection.max, options.length) : 0;
-  return { ...definition, options, optionGroups: null, selection: definition.selection ? { min: Math.min(definition.selection.min, max), max } : definition.selection };
+async function detectNonRestartableFailure(db: GuardDb, companyId: string, input: CreateOperatorDecisionInput): Promise<NonRestartableFailureClass | null> {
+  if (!input.definition.options.some((o) => o.id === WORKFLOW_RESTART_FROM_START_OPTION_ID)) return null;
+  const ctx = asRecord(input.sourceContext), hr = input.definition.humanReview;
+  const direct = classifyNonRestartableFailure([ctx?.rootCause, ctx?.failureKey, hr?.symptom, hr?.interpretation].filter((v): v is string => typeof v === "string").join("\n"));
+  if (direct) return direct;
+  const runId = input.sourceContext.workflowRunId ?? input.sourceContext.targetSnapshot?.workflowRunId ?? null;
+  if (!runId) return null;
+  const [step] = await db.select({ err: workflowStepRuns.lastDispatchErrorSummary }).from(workflowStepRuns)
+    .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
+    .where(and(eq(workflowRuns.companyId, companyId), eq(workflowStepRuns.workflowRunId, runId), eq(workflowStepRuns.status, "failed")))
+    .orderBy(desc(workflowStepRuns.lastDispatchErrorAt), desc(workflowStepRuns.completedAt)).limit(1);
+  return classifyNonRestartableFailure(step?.err);
 }
 async function hasProducedArtifact(db: GuardDb, companyId: string, input: CreateOperatorDecisionInput) {
   const ctx = input.sourceContext, snapshot = ctx.targetSnapshot ?? null;
@@ -214,44 +221,29 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         }
         const suppressedCardId = await findOperatorDecisionSuppressionReplay(tx, { companyId, sourceContext: storedSourceContext });
         if (suppressedCardId) return { id: suppressedCardId, replayed: true };
-        const definition = filterRestartReplanOptions(validated.input.definition,
-          ownerCard ? false : await hasProducedArtifact(tx, companyId, validated.input));
+        const definition = guardCreateDecisionOptions(validated.input.definition, {
+          artifactExists: ownerCard ? false : await hasProducedArtifact(tx, companyId, validated.input),
+          nonRestartableFailure: ownerCard ? null : await detectNonRestartableFailure(tx, companyId, validated.input),
+        });
         const [created] = await tx.insert(operatorDecisions).values({
-          companyId,
-          requestKey: validated.input.requestKey,
-          requestHash: validated.requestHash,
-          schemaVersion: 1,
-          priority: validated.input.priority,
-          interactionType: validated.input.interactionType,
-          title: validated.input.title,
-          description: validated.input.description,
-          sourceType: validated.input.sourceType,
-          sourceId: validated.input.sourceId,
-          sourceContext: storedSourceContext,
+          companyId, requestKey: validated.input.requestKey, requestHash: validated.requestHash, schemaVersion: 1,
+          priority: validated.input.priority, interactionType: validated.input.interactionType,
+          title: validated.input.title, description: validated.input.description,
+          sourceType: validated.input.sourceType, sourceId: validated.input.sourceId, sourceContext: storedSourceContext,
           issueId: validated.input.issueId,
           requestedByAgentId: actor.type === "agent" ? actor.id : null,
           requestedByUserId: actor.type === "user" ? actor.id : null,
-          definition,
-          continuationMode: validated.input.continuationMode,
+          definition, continuationMode: validated.input.continuationMode,
         }).returning({ id: operatorDecisions.id });
         await tx.insert(activityLog).values({
-          companyId,
-          actorType: actor.type,
-          actorId: actor.id,
+          companyId, actorType: actor.type, actorId: actor.id,
           agentId: actor.type === "agent" ? actor.id : null,
-          action: "operator_decision.created",
-          entityType: "operator_decision",
-          entityId: created!.id,
+          action: "operator_decision.created", entityType: "operator_decision", entityId: created!.id,
           details: {
-            schemaVersion: 1,
-            operatorDecisionId: created!.id,
-            requestKey: validated.input.requestKey,
-            priority: validated.input.priority,
-            interactionType: validated.input.interactionType,
-            sourceType: validated.input.sourceType,
-            sourceId: validated.input.sourceId,
-            issueId: validated.input.issueId,
-            continuationMode: validated.input.continuationMode,
+            schemaVersion: 1, operatorDecisionId: created!.id, requestKey: validated.input.requestKey,
+            priority: validated.input.priority, interactionType: validated.input.interactionType,
+            sourceType: validated.input.sourceType, sourceId: validated.input.sourceId,
+            issueId: validated.input.issueId, continuationMode: validated.input.continuationMode,
           },
         });
         await connectOwnerHumanRequestCard(tx, ownerCard, created!.id);

@@ -1,66 +1,37 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { and, eq } from "drizzle-orm";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { conflict, unprocessable } from "../../errors.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { resumeWorkflowRun } from "./workflow-store.js";
 import { latestTerminalDecision, recoverTerminalRun } from "./run-recovery-authority.js";
 import { CHECKPOINT_MAX_STEP_ATTEMPTS, CHECKPOINT_PAUSE_TTL_HOURS, isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
+import { normalizeRecord } from "./dag-metadata-helpers.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { ReconciliationResult } from "./reconciler.js";
+import { workflowChildStepIds } from "./workflow-step-run-maintenance.js";
+import {
+  assertMissionOpenForCheckpointReopen,
+  findStaleCompletedConsumers,
+  forwardConsumerPredecessorIds,
+  forwardDownstreamStepIds,
+  insertCheckpointTransitionEvent,
+  loadProtectedPublishedStepIds,
+  reopenCheckpointRow,
+  type CheckpointTx,
+} from "./checkpoint-stale-consumer.js";
+
 type StepRun = typeof workflowStepRuns.$inferSelect;
 type Run = typeof workflowRuns.$inferSelect;
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const REOPEN_STATUSES = ["failed", "skipped"] as const;
 const IDEMPOTENT_STATUSES = new Set(["pending", "running", "queued"]);
-const CLEAR_METADATA_KEYS = [
-  "toolResult", "toolInvocation", "toolQueue", "cacheHit", "concurrencyBlocked",
-  "controlFlowSkipped", "failureCascadeSkipped", "ownerToolRetry", "retentionDeleted", "workflowRetryExhaustion",
-] as const;
-function metadataForReopen(metadata: unknown, action: "continue" | "rerun_step", now: Date, retryNumber: number): Record<string, unknown> {
-  const next = metadata && typeof metadata === "object" && !Array.isArray(metadata)
-    ? { ...(metadata as Record<string, unknown>) }
-    : {};
-  for (const key of CLEAR_METADATA_KEYS) delete next[key];
-  next.checkpointReopen = { schemaVersion: 1, action, at: now.toISOString() };
-  next.workflowRetry = {
-    state: "waiting", retryNumber, maxRetries: CHECKPOINT_MAX_STEP_ATTEMPTS,
-    nextEligibleAt: now.toISOString(), sourceRequestId: null,
-    sourceCompletedAt: null, lastErrorSummary: null,
-  };
-  return next;
-}
-async function insertCheckpointEvent(
-  db: Tx,
-  input: {
-    run: Pick<Run, "id" | "companyId" | "missionId">;
-    eventType: string;
-    idempotencyKey: string;
-    payload: Record<string, unknown>;
-    stepRunId?: string | null;
-  },
-): Promise<void> {
-  await db.insert(workflowTransitionEvents).values({
-    companyId: input.run.companyId,
-    missionId: input.run.missionId ?? null,
-    workflowRunId: input.run.id,
-    workflowStepRunId: input.stepRunId ?? null,
-    eventType: input.eventType,
-    layer: "checkpoint_model",
-    decision: input.eventType,
-    reasonCode: input.eventType,
-    idempotencyKey: input.idempotencyKey,
-    payload: input.payload,
-  }).onConflictDoNothing();
-}
+
 async function ensureRunRunning(
-  db: Tx,
+  db: CheckpointTx,
   input: { run: Run; companyId: string; requestReference: string; now: Date },
 ): Promise<{ generationBumped: boolean; resumed: boolean }> {
   const { run } = input;
   if (run.status === "running") return { generationBumped: false, resumed: false };
-  if (run.status !== "failed") {
-    throw conflict(`workflow_run_resume_not_allowed: status ${run.status} is not resumable`);
-  }
+  if (run.status !== "failed") throw conflict(`workflow_run_resume_not_allowed: status ${run.status} is not resumable`);
   const decision = await latestTerminalDecision(db as unknown as Db, run.id, input.companyId);
   if (decision && decision.decidedAuthorityVersion === run.dispatchAuthorityVersion) {
     const recovered = await recoverTerminalRun(db as unknown as Db, {
@@ -73,71 +44,33 @@ async function ensureRunRunning(
       requestedBy: "checkpoint_model",
       now: input.now,
     });
-    if (recovered.kind === "recovered") return { generationBumped: true, resumed: true };
-    if (recovered.kind === "already_consumed") return { generationBumped: true, resumed: true };
+    if (recovered.kind === "recovered" || recovered.kind === "already_consumed") return { generationBumped: true, resumed: true };
     throw conflict(`workflow_run_resume_denied: ${recovered.kind}`);
   }
   const resumedRun = await resumeWorkflowRun(db as unknown as Db, run.id, input.companyId);
   if (!resumedRun) throw conflict("workflow_run_resume_conflict");
   return { generationBumped: false, resumed: true };
 }
-function dependencyStepIds(step: WorkflowStep): string[] {
-  return [...new Set([
-    ...(step.dependencies ?? []),
-    ...(step.dependsOn ?? []),
-    ...(step.conditionalDependencies ?? [])
-      .filter((edge) => edge.isBackEdge !== true)
-      .map((edge) => edge.stepId),
-  ].filter((id): id is string => typeof id === "string"))];
-}
-function downstreamStepIds(steps: WorkflowStep[], roots: ReadonlySet<string>): Set<string> {
-  const children = new Map<string, string[]>();
-  for (const step of steps) for (const parent of dependencyStepIds(step)) children.set(parent, [...children.get(parent) ?? [], step.id]);
-  const seen = new Set<string>();
-  const visit = (id: string) => {
-    for (const child of children.get(id) ?? []) if (!seen.has(child)) { seen.add(child); visit(child); }
-  };
-  for (const root of roots) visit(root);
-  return seen;
-}
-async function reopenStepRow(
-  db: Tx,
-  input: { row: StepRun; action: "continue" | "rerun_step"; incrementRetry: boolean; now: Date },
-): Promise<boolean> {
-  const retryCount = input.row.retryCount ?? 0;
-  if (retryCount >= CHECKPOINT_MAX_STEP_ATTEMPTS) return false;
-  const patch: Partial<typeof workflowStepRuns.$inferInsert> = {
-    status: "pending",
-    startedAt: null,
-    completedAt: null,
-    lastDispatchRequestId: null,
-    lastDispatchAttemptAt: null,
-    lastDispatchAcceptedAt: null,
-    lastDispatchErrorAt: null,
-    lastDispatchErrorSummary: null,
-    metadata: metadataForReopen(input.row.metadata, input.action, input.now, retryCount + 1),
-  };
-  if (input.incrementRetry) patch.retryCount = sql`${workflowStepRuns.retryCount} + 1` as unknown as number;
-  const [changed] = await db.update(workflowStepRuns).set(patch).where(and(
-    eq(workflowStepRuns.id, input.row.id),
-    eq(workflowStepRuns.workflowRunId, input.row.workflowRunId),
-    inArray(workflowStepRuns.status, [...REOPEN_STATUSES]),
-    eq(workflowStepRuns.executionGeneration, input.row.executionGeneration),
-    eq(workflowStepRuns.retryCount, retryCount),
-  )).returning({ id: workflowStepRuns.id });
-  if (!changed) throw new Error("checkpoint_step_reopen_cas_lost");
-  return true;
-}
-export type CheckpointContinueOutcome = { runId: string; shouldSync: boolean; idempotent: boolean; reopenedStepRunIds: string[]; cappedStepRunIds: string[] };
-/** Canary-only coarse continue: reopens failed/skipped checkpoint remainder rows, never completed checkpoints. */
+
+export type CheckpointContinueOutcome = {
+  runId: string;
+  shouldSync: boolean;
+  idempotent: boolean;
+  reopenedStepRunIds: string[];
+  cappedStepRunIds: string[];
+};
+
+/** Canary-only coarse continue: reopens failed/skipped remainder and stale completed consumers, never fresh/published checkpoints. */
 export async function continueCheckpointRun(
   db: Db,
   input: { runId: string; companyId: string; steps: WorkflowStep[]; now?: Date },
 ): Promise<CheckpointContinueOutcome> {
   const now = input.now ?? new Date();
+  const stepById = new Map(input.steps.map((step) => [step.id, step]));
   return db.transaction(async (tx) => {
     const locked = await lockUnreplacedRun(tx as unknown as Db, input.runId, input.companyId);
     if (!locked) throw new Error(`Workflow run not found: ${input.runId}`);
+    await assertMissionOpenForCheckpointReopen(tx, locked);
     const wasRunning = locked.status === "running";
     const resumed = await ensureRunRunning(tx, {
       run: locked,
@@ -149,50 +82,83 @@ export async function continueCheckpointRun(
       .where(eq(workflowStepRuns.workflowRunId, locked.id))
       .orderBy(workflowStepRuns.id)
       .for("update");
+    const protectedStepIds = await loadProtectedPublishedStepIds(tx, { companyId: input.companyId, steps: input.steps, rows });
+    const workflowChildIds = workflowChildStepIds(input.steps);
+    const stopAt = new Set([...protectedStepIds, ...workflowChildIds]);
     const failedRoots = new Set(rows.filter((row) => row.status === "failed" && (row.retryCount ?? 0) < CHECKPOINT_MAX_STEP_ATTEMPTS).map((row) => row.stepId));
-    const downstream = downstreamStepIds(input.steps, failedRoots);
-    const candidates = rows.filter((row) => {
-      if (row.status === "failed") return true;
-      if (row.status !== "skipped") return false;
-      const metadata = row.metadata && typeof row.metadata === "object" ? row.metadata as Record<string, unknown> : {};
-      if (metadata.controlFlowSkipped === true && metadata.failureCascadeSkipped !== true) return false;
-      return metadata.failureCascadeSkipped === true || downstream.has(row.stepId);
-    });
+    const failedDownstream = forwardDownstreamStepIds(input.steps, failedRoots, stopAt);
+    const staleAnalysis = findStaleCompletedConsumers({ steps: input.steps, rows, protectedStepIds });
+    const staleConsumerIds = new Set(staleAnalysis.staleConsumers.map((entry) => entry.row.id));
+    const staleSkippedIds = new Set(staleAnalysis.skippedDownstream.map((row) => row.id));
+
     const reopenedStepRunIds: string[] = [];
     const cappedStepRunIds: string[] = [];
-    for (const row of candidates) {
-      const reopened = row.status === "skipped" && (row.retryCount ?? 0) >= CHECKPOINT_MAX_STEP_ATTEMPTS
+    for (const row of rows) {
+      let incrementRetry = false;
+      let reason: string | undefined;
+      if (row.status === "failed") {
+        incrementRetry = true;
+      } else if (staleConsumerIds.has(row.id)) {
+        incrementRetry = true;
+        reason = "stale_upstream";
+      } else if (row.status === "skipped") {
+        const meta = normalizeRecord(row.metadata);
+        const eligibleFromFail = !(meta.controlFlowSkipped === true && meta.failureCascadeSkipped !== true)
+          && (meta.failureCascadeSkipped === true || failedDownstream.has(row.stepId))
+          && !stopAt.has(row.stepId);
+        if (!staleSkippedIds.has(row.id) && !eligibleFromFail) continue;
+        reason = staleSkippedIds.has(row.id) ? "stale_upstream_downstream_skip_clear" : undefined;
+      } else {
+        continue;
+      }
+      const reopened = !incrementRetry && (row.retryCount ?? 0) >= CHECKPOINT_MAX_STEP_ATTEMPTS
         ? false
-        : await reopenStepRow(tx, {
+        : await reopenCheckpointRow(tx, {
           row,
+          step: stepById.get(row.stepId),
           action: "continue",
-          incrementRetry: row.status === "failed",
+          reason,
+          incrementRetry,
+          bumpGeneration: true,
           now,
         });
       if (reopened) reopenedStepRunIds.push(row.id);
       else cappedStepRunIds.push(row.id);
     }
+    const allCapped = [...new Set([...cappedStepRunIds, ...staleAnalysis.cappedStepRunIds])];
     const shouldSync = resumed.resumed || reopenedStepRunIds.length > 0;
     const idempotent = wasRunning && reopenedStepRunIds.length === 0;
-    if (!idempotent || cappedStepRunIds.length > 0) await insertCheckpointEvent(tx, {
-      run: locked,
-      eventType: "workflow_checkpoint_continue",
-      idempotencyKey: `checkpoint-continue:${locked.id}:${locked.dispatchAuthorityVersion}:${reopenedStepRunIds.length}:${cappedStepRunIds.length}`,
-      payload: { schemaVersion: 1, reopenedStepRunIds, cappedStepRunIds, maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, generationBumped: resumed.generationBumped, idempotent },
-    });
-    return { runId: locked.id, shouldSync, idempotent, reopenedStepRunIds, cappedStepRunIds };
+    if (!idempotent || allCapped.length > 0) {
+      await insertCheckpointTransitionEvent(tx, {
+        run: locked,
+        eventType: "workflow_checkpoint_continue",
+        idempotencyKey: `checkpoint-continue:${locked.id}:${locked.dispatchAuthorityVersion}:${reopenedStepRunIds.length}:${allCapped.length}`,
+        payload: { schemaVersion: 1, reopenedStepRunIds, cappedStepRunIds: allCapped, maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, generationBumped: resumed.generationBumped, idempotent },
+      });
+    }
+    return { runId: locked.id, shouldSync, idempotent, reopenedStepRunIds, cappedStepRunIds: allCapped };
   });
 }
-export type CheckpointRerunOutcome = { stepRunId: string; retryCount: number; runResumed?: boolean; status?: string; idempotent: boolean };
-/** Canary-only generalized rerun_step. Status-indiscriminate across failed/skipped, never effect-indiscriminate. */
+
+export type CheckpointRerunOutcome = {
+  stepRunId: string;
+  retryCount: number;
+  runResumed?: boolean;
+  status?: string;
+  idempotent: boolean;
+  clearedDownstreamStepRunIds?: string[];
+};
+
+/** Canary-only generalized rerun_step. Reopens failed/skipped or stale/board-overridden completed steps, never published steps. */
 export async function rerunCheckpointStep(
   db: Db,
-  input: { companyId: string; runId: string; stepRunId: string; stepId: string; steps: WorkflowStep[]; now?: Date },
+  input: { companyId: string; runId: string; stepRunId: string; stepId: string; steps: WorkflowStep[]; allowCompletedRerun?: boolean; now?: Date },
 ): Promise<CheckpointRerunOutcome | null> {
   const now = input.now ?? new Date();
   return db.transaction(async (tx) => {
     const locked = await lockUnreplacedRun(tx as unknown as Db, input.runId, input.companyId);
     if (!locked) return null;
+    await assertMissionOpenForCheckpointReopen(tx, locked);
     const rows = await tx.select().from(workflowStepRuns)
       .where(eq(workflowStepRuns.workflowRunId, locked.id))
       .orderBy(workflowStepRuns.id)
@@ -202,18 +168,36 @@ export async function rerunCheckpointStep(
     if (IDEMPOTENT_STATUSES.has(row.status)) {
       return { stepRunId: row.id, status: row.status, retryCount: row.retryCount ?? 0, idempotent: true as const };
     }
-    if (!(REOPEN_STATUSES as readonly string[]).includes(row.status)) {
-      throw unprocessable(`checkpoint_rerun_status_not_reopenable: ${row.status}`);
-    }
     const step = input.steps.find((candidate) => candidate.id === input.stepId);
     if (!step) throw unprocessable("checkpoint_rerun_step_not_in_execution_definition");
     if ((step.type ?? "") === "workflow") throw unprocessable("checkpoint_rerun_workflow_child_not_supported");
+
+    const protectedStepIds = await loadProtectedPublishedStepIds(tx, { companyId: locked.companyId, steps: input.steps, rows });
+    let reopenReason = "status_reopen";
+    const staleUpstreamStepIds: string[] = [];
+    if (row.status === "completed") {
+      if (protectedStepIds.has(row.stepId)) throw unprocessable("checkpoint_rerun_published_step_not_reopenable");
+      const rowByStepId = new Map(rows.map((candidate) => [candidate.stepId, candidate]));
+      if (row.completedAt !== null) {
+        const consumerMs = row.completedAt.getTime();
+        for (const predId of forwardConsumerPredecessorIds(step)) {
+          const pred = rowByStepId.get(predId);
+          if (pred && pred.status === "completed" && pred.completedAt !== null && pred.completedAt.getTime() > consumerMs) {
+            staleUpstreamStepIds.push(predId);
+          }
+        }
+      }
+      if (staleUpstreamStepIds.length === 0 && input.allowCompletedRerun !== true) {
+        throw unprocessable("checkpoint_rerun_status_not_reopenable: completed");
+      }
+      reopenReason = staleUpstreamStepIds.length > 0 ? "stale_upstream" : "operator_override";
+    } else if (!(REOPEN_STATUSES as readonly string[]).includes(row.status)) {
+      throw unprocessable(`checkpoint_rerun_status_not_reopenable: ${row.status}`);
+    }
+
     const retryCount = row.retryCount ?? 0;
     if (retryCount >= CHECKPOINT_MAX_STEP_ATTEMPTS) {
-      throw unprocessable("checkpoint_step_attempt_cap_exceeded", {
-        maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS,
-        retryCount,
-      });
+      throw unprocessable("checkpoint_step_attempt_cap_exceeded", { maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, retryCount });
     }
     const resumed = await ensureRunRunning(tx, {
       run: locked,
@@ -221,28 +205,41 @@ export async function rerunCheckpointStep(
       requestReference: `checkpoint-rerun:${row.id}:${locked.dispatchAuthorityVersion}:${retryCount + 1}`,
       now,
     });
-    const current = rows.find((candidate) => candidate.id === row.id)!;
-    const effectiveRow = resumed.generationBumped
-      ? { ...current, executionGeneration: current.executionGeneration + 1 }
-      : current;
-    await reopenStepRow(tx, { row: effectiveRow, action: "rerun_step", incrementRetry: true, now });
-    await insertCheckpointEvent(tx, {
+    const activeRows = resumed.generationBumped
+      ? await tx.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, locked.id)).orderBy(workflowStepRuns.id).for("update")
+      : rows;
+    const effectiveRow = activeRows.find((candidate) => candidate.id === row.id)!;
+    await reopenCheckpointRow(tx, { row: effectiveRow, step, action: "rerun_step", reason: reopenReason, incrementRetry: true, bumpGeneration: true, now });
+
+    const workflowChildIds = workflowChildStepIds(input.steps);
+    const stopAt = new Set([...protectedStepIds, ...workflowChildIds]);
+    const downstream = forwardDownstreamStepIds(input.steps, new Set([row.stepId]), stopAt);
+    const clearedDownstreamStepRunIds: string[] = [];
+    for (const candidate of activeRows) {
+      if (candidate.id === effectiveRow.id || !downstream.has(candidate.stepId) || candidate.status !== "skipped" || stopAt.has(candidate.stepId)) continue;
+      const meta = normalizeRecord(candidate.metadata);
+      if (meta.controlFlowSkipped !== true && meta.failureCascadeSkipped !== true) continue;
+      const cleared = await reopenCheckpointRow(tx, {
+        row: candidate, step: input.steps.find((s) => s.id === candidate.stepId),
+        action: "rerun_step", reason: "rerun_downstream_skip_clear", incrementRetry: false, bumpGeneration: true, now,
+      });
+      if (cleared) clearedDownstreamStepRunIds.push(candidate.id);
+    }
+
+    await insertCheckpointTransitionEvent(tx, {
       run: locked,
       stepRunId: row.id,
       eventType: "workflow_checkpoint_rerun_step",
-      idempotencyKey: `checkpoint-rerun:${row.id}:${effectiveRow.executionGeneration}:${retryCount + 1}`,
+      idempotencyKey: `checkpoint-rerun:${row.id}:${effectiveRow.executionGeneration + 1}:${retryCount + 1}`,
       payload: {
-        schemaVersion: 1,
-        stepId: row.stepId,
-        priorStatus: row.status,
-        retryCount: retryCount + 1,
-        maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS,
-        generationBumped: resumed.generationBumped,
+        schemaVersion: 1, stepId: row.stepId, priorStatus: row.status, reopenReason, staleUpstreamStepIds,
+        clearedDownstreamStepRunIds, retryCount: retryCount + 1, maxStepAttempts: CHECKPOINT_MAX_STEP_ATTEMPTS, generationBumped: resumed.generationBumped,
       },
     });
-    return { stepRunId: row.id, retryCount: retryCount + 1, runResumed: resumed.resumed, idempotent: false as const };
+    return { stepRunId: row.id, retryCount: retryCount + 1, runResumed: resumed.resumed, idempotent: false as const, clearedDownstreamStepRunIds };
   });
 }
+
 function pauseReferenceAt(run: Partial<Pick<Run, "startedAt" | "createdAt">>, rows: readonly (Pick<StepRun, "status"> & Partial<Pick<StepRun, "completedAt">>)[]): Date {
   const terminalAts = rows
     .filter((row) => (REOPEN_STATUSES as readonly string[]).includes(row.status) && row.completedAt)
@@ -250,6 +247,7 @@ function pauseReferenceAt(run: Partial<Pick<Run, "startedAt" | "createdAt">>, ro
   if (terminalAts.length > 0) return new Date(Math.min(...terminalAts));
   return run.startedAt ?? run.createdAt ?? new Date(0);
 }
+
 /** Returns a deferred result while the canary checkpoint pause is inside the outer TTL fuse. */
 export async function deferCheckpointReconcilerIfRetained(
   db: Db,
@@ -257,7 +255,8 @@ export async function deferCheckpointReconcilerIfRetained(
     run: Pick<Run, "id" | "companyId" | "missionId"> & Partial<Pick<Run, "startedAt" | "createdAt">>;
     stepRows: readonly (Pick<StepRun, "id" | "status"> & Partial<Pick<StepRun, "completedAt">>)[];
     pendingStepRows: readonly (Pick<StepRun, "id" | "status"> & Partial<Pick<StepRun, "completedAt">>)[];
-    kind: "stuck" | "deadlock"; now: Date;
+    kind: "stuck" | "deadlock";
+    now: Date;
   },
 ): Promise<ReconciliationResult | null> {
   if (!isCheckpointModelEnabledForMission(input.run.missionId)) return null;
@@ -274,7 +273,7 @@ export async function deferCheckpointReconcilerIfRetained(
     pendingStepRunIds: input.pendingStepRows.map((row) => row.id),
     reconcilerKind: input.kind,
   };
-  await insertCheckpointEvent(db as unknown as Tx, {
+  await insertCheckpointTransitionEvent(db as unknown as CheckpointTx, {
     run: input.run,
     eventType: "checkpoint_reconciler_deferred",
     idempotencyKey: `checkpoint-reconciler-deferred:${input.run.id}:${input.kind}:${pauseStartedAt.toISOString()}`,

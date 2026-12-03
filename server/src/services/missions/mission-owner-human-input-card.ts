@@ -10,7 +10,6 @@ import type {
 } from "@paperclipai/shared/types/operator-decision";
 import type { OperatorDecisionSourceContextJson } from "@paperclipai/db";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { z } from "zod";
 import { unprocessable } from "../../errors.js";
 import { operatorDecisionWriteService } from "../operator-decisions-write.js";
 import { operatorDecisionReadService } from "../operator-decisions-read.js";
@@ -19,16 +18,20 @@ import { validateAndHashOperatorDecisionCreate } from "../operator-decision-resu
 import { stripOperatorDecisionServerContext } from "../operator-decision-server-context.js";
 import { sameOwnerHumanValue } from "./owner-human-request-contract.js";
 import {
-  WORKFLOW_RESTART_FROM_START_OPTION_ID,
-  WORKFLOW_RESTART_FROM_START_SCOPE,
-} from "./workflow-restart-option.js";
-import { isPrerequisiteNoticeOption } from "./terminal-recovery-card-options.js";
+  buildStructuredCardDefinition,
+  clipAtBoundary,
+  MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED,
+  MISSION_OWNER_HUMAN_INPUT_INSUFFICIENT_OPTIONS,
+  toOneLine,
+} from "./human-card-options-contract.js";
 import { extractMissionOwnerDecisionFromText } from "./mission-owner-recovery-events.js";
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";
 
 export const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
-export const MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED = "mission_owner_human_input_card_mapping_failed";
-export const MISSION_OWNER_HUMAN_INPUT_INSUFFICIENT_OPTIONS = "mission_owner_human_input_insufficient_options";
+export {
+  MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED,
+  MISSION_OWNER_HUMAN_INPUT_INSUFFICIENT_OPTIONS,
+};
 export const PENDING_MISSION_HUMAN_INPUT_UQ = "operator_decisions_pending_mission_human_input_uq";
 
 /** [C1 2026-11-08] 미션당 pending 카드 1장 부분 고유 인덱스 위반(23505) 판정 — 충돌 시 사유 누적 분기. */
@@ -44,13 +47,6 @@ export function isPendingMissionHumanCardUniqueViolation(error: unknown): boolea
 export function buildHumanInputDecisionCardRequestKey(decisionEventId: string): string {
   return `moi1:${decisionEventId}`;
 }
-
-// Invalid structured options fail with 422; prose is never parsed into choices.
-const structuredOptionSchema = z.object({
-  id: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/),
-  label: z.string().trim().min(1).max(160),
-  description: z.string().trim().max(1_000).nullable().optional(),
-}).strict();
 
 export type MissionOwnerHumanInputCardSpec = {
   readonly companyId: string;
@@ -92,29 +88,6 @@ const present = (value: string | null | undefined) => {
   const trimmed = typeof value === "string" ? value.trim() : "";
   return trimmed ? trimmed : undefined;
 };
-
-// [사람 카드 축소 Stage 1 2026-11-11] 고정 축소 형식 헬퍼 — 문장/절 경계 우선 클립.
-// 경계 없으면 하드 클립하며, 결과는 언제나 비지 않은 1자 이상이다.
-const SENTENCE_BOUNDARY = /[.!?]/;
-const CLAUSE_BOUNDARY = /[,;:·—]/;
-
-function clipAtBoundary(value: string, max: number): string {
-  if (value.length <= max) return value;
-  const window = value.slice(0, max);
-  const floor = Math.floor(max / 2);
-  const lastBoundary = (pattern: RegExp): number => {
-    for (let index = window.length - 1; index >= floor; index -= 1) {
-      if (pattern.test(window[index]!)) return index + 1;
-    }
-    return -1;
-  };
-  const cut = Math.max(lastBoundary(SENTENCE_BOUNDARY), lastBoundary(CLAUSE_BOUNDARY));
-  return (cut > 0 ? window.slice(0, cut) : window).trim() || value.slice(0, max);
-}
-
-/** 1줄 정규화 — 개행을 공백으로 치환하고 공백 연속을 정리한 뒤 경계 클립. */
-const toOneLine = (value: string, max: number) =>
-  clipAtBoundary(value.replace(/[\r\n]+/g, " ").replace(/\s{2,}/g, " ").trim(), max);
 
 // [카드 UX 핫픽스 2026-11-13 ②] 증상은 항상 한국어 완결 문장 — 외국어 위주 줄이나 단어 중간에서
 //   잘린 줄은 원문 잘림으로 보고 제외하고, 원문 위치 안내줄로 대체한다. 제외된 원문(영어 포함)은
@@ -178,57 +151,6 @@ function mappingFailure(detail: string): never {
   );
 }
 
-function buildStructuredDefinition(
-  optionsInput: unknown,
-  actorType: MissionOwnerHumanInputCardSpec["actorType"],
-): { definition: OperatorDecisionDefinition; prerequisiteNotices: string[] } {
-  const parsed = z.array(structuredOptionSchema).min(1).max(50).safeParse(optionsInput);
-  if (!parsed.success) mappingFailure("payload 구조화 options 형식 위반");
-  // [C4a] 전제·안내 문구가 선택지 배열에 섞여 들어오면 카드 옵션에서 즉시 제거하고
-  //   안내 문구(unresolvedFacts)로 이동한다 — 선택지는 실행 가능한 행동만 담는다.
-  const extractedNotices: string[] = [];
-  const actionableRaw = parsed.data!.filter((option) => {
-    if (!isPrerequisiteNoticeOption(option)) return true;
-    extractedNotices.push(option.description
-      ? toOneLine(option.description, 300)
-      : toOneLine(option.label, 300));
-    return false;
-  });
-  // [C4a] 실옵션 <2 게이트 — 시스템 발신 카드이거나 전제 문구 분리가 일어난 경로에서
-  //   남은 실제 행동 선택지가 2개 미만이면 카드 자체를 발행하지 않는다(fail-loud 422).
-  if (actionableRaw.length === 0
-    || ((extractedNotices.length > 0 || actorType === "system") && actionableRaw.length < 2)) {
-    throw unprocessable(
-      "실제 실행 가능한 행동 선택지가 2개 미만이어서 사람 결정 카드를 발행하지 않습니다(시스템 처리 또는 대기 대상).",
-      { code: MISSION_OWNER_HUMAN_INPUT_INSUFFICIENT_OPTIONS },
-    );
-  }
-  const options = actionableRaw.map((option) => ({
-    id: option.id,
-    label: option.label,
-    // [사람 카드 축소 Stage 1] 선택지 설명은 항상 1줄 — 개행을 공백으로 치환한다.
-    description: option.description != null ? (toOneLine(option.description, 1_000) || null) : null,
-    facts: [],
-    evidenceRefs: [],
-  }));
-  return {
-    definition: {
-      options,
-      actions: [{ id: "submit", label: "선택 제출", outcome: "submit", tone: "primary", requiresSelection: true }],
-      selection: { min: 1, max: 1 },
-      comment: { mode: "optional", label: "결정 사유", placeholder: "선택 이유나 오너에게 전달할 지시를 남겨 주세요", maxLength: 2_000 },
-      approvedScope: [
-        "operator_decision.resolve",
-        ...(options.some((option) => option.id === WORKFLOW_RESTART_FROM_START_OPTION_ID)
-          ? [WORKFLOW_RESTART_FROM_START_SCOPE]
-          : []),
-      ],
-      forbiddenScope: ["agent_substitute_submission", "auto_execution"],
-    },
-    prerequisiteNotices: extractedNotices,
-  };
-}
-
 /** [C4a] 쉬운 해석 — 구조화 선택지 id 집합과 decision 만으로 '무엇이 막혔는지 +
  *  고르면 어떻게 되는지' 1문장을 만든다. 요청 산문(nextAction)은 절대 넣지 않고,
  *  '승인 여부 판단' 템플릿도 쓰지 않으며, 선택지 라벨을 나열하지 않는다(나열은
@@ -244,7 +166,7 @@ function buildOptionDerivedInterpretation(
   if (ids.has("replan-mission") || ids.has("retry-revised-input")) {
     return "자동 복구 경로가 더 이상 남아 있지 않아 멈췄으며, 아래 선택지에서 복구 방법을 고르면 미션 오너가 해당 절차를 실행합니다.";
   }
-  if (ids.has(WORKFLOW_RESTART_FROM_START_OPTION_ID)) {
+  if (ids.has("restart-workflow-from-start")) {
     return decision === "escalate"
       ? "자동 복구가 멈춘 상태라, 아래 선택지에서 진행 방향을 고르면 미션 오너가 선택한 경로로 복구를 이어갑니다."
       : "자동으로 결정할 수 없는 진행 사항이 생겨 멈췄으며, 아래 선택지에서 방향을 고르면 미션 오너가 그 지시대로 다음 단계를 실행합니다.";
@@ -318,7 +240,11 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
   // 실행 선택지는 생산자가 구조화해 전달한 options만 사용한다. nextAction은 표시·검토 문구이며
   // operation/target 권한으로 파싱하지 않는다.
   const structuredBuild = input.structuredOptions !== undefined
-    ? buildStructuredDefinition(input.structuredOptions, input.actorType)
+    ? buildStructuredCardDefinition(input.structuredOptions, {
+      actorType: input.actorType,
+      workflowRunId: input.workflowRunId ?? null,
+      failureContext: [input.reason, input.evidence].filter(Boolean).join("\n"),
+    })
     : null;
   const definition = structuredBuild?.definition
     ?? buildDefaultOwnerHumanDefinition(evidenceOptionRefs, input.workflowRunId);
@@ -336,7 +262,13 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
     : false;
   const options = recommendedId && requestedRecommendationExists
     ? definition.options.map((option) => option.id === recommendedId
-      ? { ...option, recommended: true, ...(recommendationReason ? { recommendationReason: clip(recommendationReason, 1_000) } : {}) }
+      ? {
+        ...option,
+        recommended: true,
+        ...(recommendationReason
+          ? { recommendationReason: clip(recommendationReason, 1_000) }
+          : option.recommendationReason ? { recommendationReason: option.recommendationReason } : {}),
+      }
       : { ...option, recommended: undefined, recommendationReason: undefined })
     : definition.options;
   const recommendedDefinition = { ...definition, options };
