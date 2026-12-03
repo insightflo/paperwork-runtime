@@ -56,13 +56,14 @@ console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 2, c
         cwd,
         env: { ...process.env, CAPTURE: capturePath, PREPARED_VAR: "yes" } as Record<string, string>,
         redactedEnv: { PREPARED_VAR: "yes" },
+        systemPrompt: "prepared system instructions",
         prompt: "prepared prompt body",
         resumeSessionId: "t-resume",
         skillsDir: path.join(root, "prebuilt-skills"),
       },
     });
     const captured = JSON.parse(await fs.readFile(capturePath, "utf8")) as { cwd: string; argv: string[]; prompt: string; custom: string };
-    expect(captured.prompt).toBe("prepared prompt body");
+    expect(captured.prompt).toBe("prepared system instructions\n\nprepared prompt body");
     expect(captured.custom).toBe("yes");
     expect(captured.argv).toEqual(expect.arrayContaining(["resume", "t-resume", "-"]));
     expect(activities.some((s) => s === "stdout_chunk" || s === "stderr_chunk")).toBe(true);

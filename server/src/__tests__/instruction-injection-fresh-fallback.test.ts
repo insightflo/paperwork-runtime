@@ -30,7 +30,8 @@ async function fixture(adapter: Adapter) {
     ? `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.ATTEMPTS_PATH, JSON.stringify(args) + "\\n");
+const stdin = fs.readFileSync(0, "utf8");
+fs.appendFileSync(process.env.ATTEMPTS_PATH, JSON.stringify({ args, stdin }) + "\\n");
 if (args.includes("resume")) {
   console.log(JSON.stringify({type:"thread.started",thread_id:"stale-session"}));
   console.error("unknown thread");
@@ -164,6 +165,10 @@ describe.each(["codex", "claude", "commandcode", "pi"] as const)("%s instruction
     expect(result.clearSession).toBe(false);
     if (adapter === "pi") expect(result.sessionId).not.toBe("stale-session");
     else expect(result.sessionId).toBe(`${adapter}-fresh`);
+    if (adapter === "codex") {
+      expect(JSON.parse(attempts[0]!).stdin).toContain("FULL INSTRUCTION BODY");
+      expect(JSON.parse(attempts[1]!).stdin).toContain("FULL INSTRUCTION BODY");
+    }
   });
 
   it("does not start a fresh child with compact instructions", async () => {

@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execute } from "@paperclipai/adapter-claude-local/server";
+import { getServerAdapter } from "../adapters/registry.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
 
 async function writeFakeClaudeCommand(commandPath: string): Promise<void> {
   const script = `#!/usr/bin/env node
@@ -233,26 +235,14 @@ describe("claude execute session updates", () => {
       let commandArgs: string[] = [];
       let invocationPrompt = "";
       let commandNotes: string[] = [];
-      const result = await execute({
+      const result = await executeHeartbeatAdapter({
+        adapter: getServerAdapter("claude_local"),
+        adapterType: "claude_local",
         runId: "run-claude-planning-tools",
-        agent: {
-          id: "agent-1",
-          companyId: "company-1",
-          name: "Research Director",
-          adapterType: "claude_local",
-          adapterConfig: {},
-        },
-        runtime: {
-          sessionId: null,
-          sessionParams: null,
-          sessionDisplayId: null,
-          taskKey: null,
-        },
-        config: {
-          command: commandPath,
-          cwd: workspace,
-          promptTemplate: "Follow the paperclip heartbeat.",
-        },
+        agent: { id: "agent-1", companyId: "company-1", name: "Research Director", adapterType: "claude_local", adapterConfig: {} },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: { command: commandPath, cwd: workspace, promptTemplate: "Follow the paperclip heartbeat." },
+        skillEntries: [],
         context: {
           paperclipStepInputManifest: {
             version: 1,
@@ -271,14 +261,8 @@ describe("claude execute session updates", () => {
                 selectedExecutionUnitCount: 0,
                 executionSourceUnitCount: 0,
                 planningDossierAssetCounts: {
-                  workflowCandidates: 0,
-                  tools: 0,
-                  runtimeServices: 0,
-                  ruleRefs: 0,
-                  kbRefs: 0,
-                  agentRoster: 1,
-                  fileViews: 0,
-                  executionSourceUnits: 0,
+                  workflowCandidates: 0, tools: 0, runtimeServices: 0, ruleRefs: 0,
+                  kbRefs: 0, agentRoster: 1, fileViews: 0, executionSourceUnits: 0,
                 },
                 planningDossierGapCount: 1,
                 planningDossierSevereGapCount: 1,

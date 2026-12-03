@@ -4,12 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildThinAdapterBaseEnv, stripReservedDriverArgs, type AdapterExecutionContext, type PreparedAdapterExecution } from "@paperclipai/adapter-utils";
 import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
-import { asBoolean, asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseObject, readPaperclipRuntimeSkillEntries } from "@paperclipai/adapter-utils/server-utils";
+import { asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseObject, readPaperclipRuntimeSkillEntries } from "@paperclipai/adapter-utils/server-utils";
 import { CLAUDE_RESERVED_ARGS } from "./claude-flavor.js";
 import { resolveClaudeDesiredSkillNames } from "./skills.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_PLANNING_DISALLOWED_TOOLS = ["WebSearch", "WebFetch", "Task"];
 
 export interface ClaudeExecutionInput {
   runId: string;
@@ -71,15 +70,6 @@ export async function buildSkillsDir(config: Record<string, unknown>): Promise<s
     if (desired.has(entry.key)) await fs.symlink(entry.source, path.join(target, entry.runtimeName));
   }
   return tmp;
-}
-
-export function resolveStandalonePlanningDisallowedTools(config: Record<string, unknown>, context: Record<string, unknown>): string[] {
-  if (asBoolean(config.planningRunToolRestrictions, true) !== true) return [];
-  const manifestCtx = parseObject(parseObject(parseObject(context.paperclipStepInputManifest).inputs).missionOwnerPlanningContext);
-  const directCtx = parseObject(context.paperclipMissionOwnerPlanningContext);
-  if (manifestCtx.available !== true && Object.keys(directCtx).length === 0) return [];
-  const configured = asStringArray(config.planningRunDisallowedTools).map((t) => t.trim()).filter(Boolean);
-  return Array.from(new Set(configured.length > 0 ? configured : DEFAULT_PLANNING_DISALLOWED_TOOLS));
 }
 
 export async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<ClaudeRuntimeConfig> {

@@ -21,7 +21,6 @@ import {
   clearStalePyenvShimLock,
   prepareClaudeInstructionsFile,
   resolveClaudeBillingType,
-  resolveStandalonePlanningDisallowedTools,
 } from "./runtime-config.js";
 
 const DEFAULT_PROMPT_TEMPLATE =
@@ -64,7 +63,10 @@ export async function runClaudeLogin(input: {
 }
 
 export async function execute(ctx: ThinAdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken, preparedExecution } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken, preparedExecution, signal } = ctx;
+  if (signal?.aborted) {
+    return { exitCode: null, signal: "SIGTERM", timedOut: false, errorMessage: "Execution aborted before start", clearSession: false };
+  }
   const model = asString(config.model, "");
   const effort = asString(config.effort, "");
   const chrome = asBoolean(config.chrome, false);
@@ -103,10 +105,7 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
     const commandNotes = preparedExecution?.commandNotes
       ? [...preparedExecution.commandNotes]
       : resolvedInstructionsPath ? [`Injected agent instructions via --append-system-prompt-file ${resolvedInstructionsPath} (with path directive appended)`] : [];
-    const disallowedTools = preparedExecution ? (preparedExecution.disallowedTools ?? []) : resolveStandalonePlanningDisallowedTools(config, context);
-    if (!preparedExecution && disallowedTools.length > 0) {
-      commandNotes.push(`Director/mission-owner planning run tool restriction: --disallowedTools ${disallowedTools.join(",")}`);
-    }
+    const disallowedTools = preparedExecution?.disallowedTools ?? [];
 
     let instructionsScratchDir = skillsDir;
     if (preparedExecution?.skillsDir && preparedExecution.systemPrompt) {
@@ -114,7 +113,7 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
       cleanupDirs.add(instructionsScratchDir);
     }
     const effectiveInstructionsFilePath = await prepareClaudeInstructionsFile({
-      instructionsFilePath: resolvedInstructionsPath, preparedSystemPrompt: preparedExecution?.systemPrompt,
+      instructionsFilePath: preparedExecution ? "" : resolvedInstructionsPath, preparedSystemPrompt: preparedExecution?.systemPrompt,
       context, skillsDir: instructionsScratchDir, onLog, commandNotes,
     });
     const { prompt, promptMetrics } = preparedExecution

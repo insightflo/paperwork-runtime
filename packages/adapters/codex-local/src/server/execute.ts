@@ -139,7 +139,9 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   await ensureCommandResolvable(command, cwd, runtimeEnv);
 
   const fallback = preparedExecution ? null : await buildStandalonePrompt(runId, cwd, agent, config, context, sessionId, onLog);
-  const prompt = preparedExecution ? preparedExecution.prompt : fallback!.prompt;
+  const prompt = preparedExecution
+    ? joinPromptSections([preparedExecution.systemPrompt ?? "", preparedExecution.prompt])
+    : fallback!.prompt;
   const promptMetrics = preparedExecution?.promptMetrics ?? fallback?.promptMetrics ?? { promptChars: prompt.length };
   const commandNotes = preparedExecution?.commandNotes ?? fallback?.commandNotes ?? [];
   const args = codexFlavor.buildArgs({ command, prompt, resumeSessionId: sessionId, model, extraArgs, config, effort, maxTurns: asNumber(config.maxTurns, 0) });

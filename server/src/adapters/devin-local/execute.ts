@@ -46,7 +46,10 @@ export function resolveDevinLocalBilling(model: string): {
 }
 
 export async function execute(ctx: ThinAdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onActivity, onMeta, onSpawn, authToken, preparedExecution } = ctx;
+  const { runId, agent, runtime, config, context, onLog, onActivity, onMeta, onSpawn, authToken, preparedExecution, signal } = ctx;
+  if (signal?.aborted) {
+    return { exitCode: null, signal: "SIGTERM", timedOut: false, errorMessage: "Execution aborted before start", clearSession: false };
+  }
 
   const command = asString(config.command, "devin");
   const model = asString(config.model, DEVIN_LOCAL_DEFAULT_MODEL).trim() || DEVIN_LOCAL_DEFAULT_MODEL;
