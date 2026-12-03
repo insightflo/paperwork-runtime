@@ -12,21 +12,16 @@ import {
   workflowTransitionEvents,
   type Db,
 } from "@paperclipai/db";
-import {
-  interpretFailureCause,
-  interpretTargetFailureStatusSentence,
-} from "../failure-interpretation.js";
+import { interpretFailureCause } from "../failure-interpretation.js";
 import { compactToolErrorOutput } from "../tool-error-compactor.js";
 import { truncateToolOutput } from "../tool-output-truncator.js";
 import { compactPromptFooter } from "../prompt-footer-compactor.js";
 import { isForeignDominantLine } from "./mission-owner-human-input-card.js";
-import { DEAD_TARGET_RECOVERY_ACTION_OPTIONS } from "./terminal-recovery-card-options.js";
-import { isCmsPublishIntentFailure, REPLAY_PUBLISH_INTENT_OPTION_ID, RESET_PUBLISH_INTENT_OPTION_ID } from "./cms-publish-owner-actions.js";
 import {
-  WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION,
-  WORKFLOW_RESTART_FROM_START_OPTION_ID,
-  WORKFLOW_RESTART_FROM_START_OPTION_LABEL,
-} from "./workflow-restart-option.js";
+  buildFailureContextCardOptions,
+  classifyNonRestartableFailure,
+} from "./human-card-options-contract.js";
+import type { RecoveryCardStructuredOption } from "./terminal-recovery-card-options.js";
 
 type FailedStepContext = {
   id: string;
@@ -37,7 +32,7 @@ type FailedStepContext = {
 
 export type DeadTargetCardContext = {
   workflowRunId: string | null;
-  structuredOptions: { id: string; label: string; description?: string }[];
+  structuredOptions: RecoveryCardStructuredOption[];
   recommendedOptionId: string | null;
   recommendationReason: string | null;
   prerequisiteNotice: string | null;
@@ -81,7 +76,7 @@ function buildKoreanCardReason(input: {
   loopKey: string;
   rawReason: string;
   causeSentence: string | null;
-  isPermanentNotFound: boolean;
+  reasonLine2: string;
   targetUrl: string | null;
 }): string {
   if (input.causeSentence) {
@@ -91,10 +86,7 @@ function buildKoreanCardReason(input: {
     const line1 = !isForeignDominantLine(withTarget) && withTarget.length <= 130
       ? withTarget
       : `실패 원인: ${firstSentence}`;
-    const line2 = input.isPermanentNotFound
-      ? "입력 주소 오류라 재시작해도 다시 실패하므로 아래 선택지에서 취소(권장) 또는 재계획을 선택해 주세요."
-      : "자동 복구가 중단되었으므로 아래 선택지에서 처음부터 새 실행 시작 등 복구 방향을 선택해 주세요.";
-    return `${line1}\n${line2}`;
+    return `${line1}\n${input.reasonLine2}`;
   }
   const nonEmptyLines = input.rawReason.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (nonEmptyLines.length === 0 || nonEmptyLines.every(isForeignDominantLine)) {
@@ -208,14 +200,14 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   const source = await findFailedRunContext(db, input);
   const combinedError = [source?.stepError, input.reason, input.evidence].filter(Boolean).join("\n");
   const causeSentence = interpretFailureCause(combinedError);
-  const notFoundSentence = interpretTargetFailureStatusSentence(404);
-  const isPermanentNotFound = causeSentence !== null && notFoundSentence !== null && causeSentence === notFoundSentence;
+  const failureClass = classifyNonRestartableFailure(combinedError);
+  const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: Boolean(source) });
   const targetUrl = extractTargetUrl(source?.stepError) ?? extractTargetUrl(input.evidence) ?? extractTargetUrl(input.reason);
   const cardReason = buildKoreanCardReason({
     loopKey: input.loopKey,
     rawReason: input.reason,
     causeSentence,
-    isPermanentNotFound,
+    reasonLine2: optionPack.reasonLine2,
     targetUrl,
   });
   const cardEvidence = truncateToolOutput(
@@ -228,70 +220,43 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   const effectiveSourceIssueId = input.sourceIssueId && input.sourceIssueId !== input.anchorId
     ? input.sourceIssueId
     : null;
-  const cmsIntentFailure = isCmsPublishIntentFailure(combinedError);
-  const cmsOptions = [
-    { id: REPLAY_PUBLISH_INTENT_OPTION_ID, label: "같은 발행 의도 다시 적용", description: "기록된 CMS 발행 의도와 동일 payload만 멱등 재적용합니다." },
-    { id: RESET_PUBLISH_INTENT_OPTION_ID, label: "막힌 발행 의도 정리", description: "새 실행이 진행할 수 있게 stuck 의도를 사유와 함께 reset으로 정산합니다." },
-    ...DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
-  ];
 
-  const noRunBinding: DeadTargetCardContext = {
-    workflowRunId: null,
-    structuredOptions: cmsIntentFailure ? cmsOptions : DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
-    recommendedOptionId: cmsIntentFailure ? REPLAY_PUBLISH_INTENT_OPTION_ID : isPermanentNotFound ? "cancel-mission" : null,
-    recommendationReason: cmsIntentFailure
-      ? "기록된 CMS 발행 의도가 적용되지 않은 채 멈췄으므로 새 실행이 아니라 같은 의도의 멱등 재적용을 권장합니다."
-      : isPermanentNotFound ? "수집 대상이 404(없는 페이지)로 확인되어 취소를 권장합니다." : null,
-    prerequisiteNotice: cmsIntentFailure
-      ? "CMS 발행 의도 잠금/미적용 상태입니다 — 처음부터 새 실행은 중복 발행 위험이 있으므로 replay/reset intent를 선택해 주세요."
-      : isPermanentNotFound ? "입력 주소가 없는 페이지(404)여서 재시작으로 해결되지 않습니다 — 취소를 권장합니다." : "종결된 원천은 재실행할 수 없어 아래 복구 방법 중 하나를 선택해야 합니다.",
-    cardReason,
-    cardEvidence,
-    effectiveSourceIssueId,
-  };
-  if (!source) return noRunBinding;
-
-  const [activeReplacement] = await db
-    .select({ id: workflowRuns.id })
-    .from(workflowRuns)
-    .where(and(
-      eq(workflowRuns.companyId, input.companyId),
-      eq(workflowRuns.missionId, input.missionId),
-      eq(workflowRuns.workflowId, source.workflowId),
-      isNull(workflowRuns.parentRunId),
-      ne(workflowRuns.id, source.id),
-      or(
-        inArray(workflowRuns.status, ["pending", "running"]),
-        sql`${workflowRuns.metadata}->'operatorDecisionRestart'->>'sourceWorkflowRunId' = ${source.id}`,
-      ),
-    ))
-    .limit(1);
-  if (activeReplacement) {
-    return {
-      workflowRunId: null,
-      structuredOptions: [],
-      recommendedOptionId: null,
-      recommendationReason: null,
-      prerequisiteNotice: null,
-      cardReason,
-      cardEvidence,
-      effectiveSourceIssueId,
-    };
+  if (source) {
+    const [activeReplacement] = await db
+      .select({ id: workflowRuns.id })
+      .from(workflowRuns)
+      .where(and(
+        eq(workflowRuns.companyId, input.companyId),
+        eq(workflowRuns.missionId, input.missionId),
+        eq(workflowRuns.workflowId, source.workflowId),
+        isNull(workflowRuns.parentRunId),
+        ne(workflowRuns.id, source.id),
+        or(
+          inArray(workflowRuns.status, ["pending", "running"]),
+          sql`${workflowRuns.metadata}->'operatorDecisionRestart'->>'sourceWorkflowRunId' = ${source.id}`,
+        ),
+      ))
+      .limit(1);
+    if (activeReplacement) {
+      return {
+        workflowRunId: null,
+        structuredOptions: [],
+        recommendedOptionId: null,
+        recommendationReason: null,
+        prerequisiteNotice: null,
+        cardReason,
+        cardEvidence,
+        effectiveSourceIssueId,
+      };
+    }
   }
 
   return {
-    workflowRunId: cmsIntentFailure ? null : source.id,
-    structuredOptions: cmsIntentFailure ? cmsOptions : [
-      { id: WORKFLOW_RESTART_FROM_START_OPTION_ID, label: WORKFLOW_RESTART_FROM_START_OPTION_LABEL, description: WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION },
-      ...DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option })),
-    ],
-    recommendedOptionId: cmsIntentFailure ? REPLAY_PUBLISH_INTENT_OPTION_ID : isPermanentNotFound ? "cancel-mission" : WORKFLOW_RESTART_FROM_START_OPTION_ID,
-    recommendationReason: cmsIntentFailure
-      ? "기록된 CMS 발행 의도가 적용되지 않은 채 멈췄으므로 새 실행이 아니라 같은 의도의 멱등 재적용을 권장합니다."
-      : isPermanentNotFound ? "수집 대상이 404(없는 페이지)로 확인되어 동일 조건 재시작으로는 해결되지 않으므로 취소를 권장합니다." : "종결된 원천을 다시 열지 않고 같은 미션의 새 최상위 실행을 시작합니다.",
-    prerequisiteNotice: cmsIntentFailure
-      ? "CMS 발행 의도 잠금/미적용 상태입니다 — 처음부터 새 실행은 추천하지 않습니다. stuck이면 reset 후 새 실행을 진행하세요."
-      : isPermanentNotFound ? "입력 주소가 없는 페이지(404)여서 처음부터 새 실행을 시작해도 동일하게 실패합니다 — 취소를 권장합니다." : null,
+    workflowRunId: source && failureClass !== "cms_publish_lock" ? source.id : null,
+    structuredOptions: optionPack.structuredOptions,
+    recommendedOptionId: optionPack.recommendedOptionId,
+    recommendationReason: optionPack.recommendationReason,
+    prerequisiteNotice: optionPack.prerequisiteNotice,
     cardReason,
     cardEvidence,
     effectiveSourceIssueId,
