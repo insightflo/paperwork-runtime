@@ -109,7 +109,9 @@ export async function reconcileRunnableWorkflowStepWakeups(
         if (await hasActiveHeartbeat(db, stepRun.issueId)) continue;
         if (await hasActiveWakeup(db, run.companyId, stepRun.issueId, run.id)) continue;
 
-        const queued = await wakeExistingWorkflowStepIssue({ db, run, definition, step, issueId: stepRun.issueId });
+        const queued = await wakeExistingWorkflowStepIssue({
+          db, run, definition, step, stepRunId: stepRun.id, stepRunMetadata: stepRun.metadata, issueId: stepRun.issueId,
+        });
         if (queued) {
           results.push({
             runId: run.id,

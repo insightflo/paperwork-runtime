@@ -95,6 +95,12 @@ export function externallyAttributedWorkflowWake(wake: { requestedByActorType: s
   return wake.requestedByActorType === "agent" || wake.requestedByActorType === "user";
 }
 
+const CANONICAL_SERVER_WORKFLOW_RESUME_REASONS = new Set([
+  "workflow_step_runnable",
+  "issue_execution_deferred",
+  "issue_execution_promoted",
+]);
+
 export function canonicalServerWorkflowResumeWake(wake: {
   source: string | null;
   triggerDetail: string | null;
@@ -105,11 +111,14 @@ export function canonicalServerWorkflowResumeWake(wake: {
 }): boolean {
   return wake.source === "assignment"
     && wake.triggerDetail === "system"
-    && wake.reason === "workflow_step_runnable"
+    && wake.reason !== null
+    && CANONICAL_SERVER_WORKFLOW_RESUME_REASONS.has(wake.reason)
     && wake.requestKind === "workflow_resume"
     && wake.requestedByActorType === "system"
     && typeof wake.requestedByActorId === "string"
-    && wake.requestedByActorId.startsWith("workflow:");
+    && wake.requestedByActorId.startsWith("workflow:")
+    && wake.requestedByActorId.length > "workflow:".length
+    && wake.requestedByActorId.slice("workflow:".length).trim().length > 0;
 }
 
 export function workflowStepRetryKey(stepRunId: string, retryNumber: number): string {
