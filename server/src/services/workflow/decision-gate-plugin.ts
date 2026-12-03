@@ -1,12 +1,13 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import type { CheckpointCoarseAction, CheckpointEvidenceEnvelope } from "./checkpoint-evidence.js";
 import { redactEvidenceString } from "./checkpoint-evidence.js";
+import { normalizeProposedOptions, type DecisionGateProposedOption } from "./decision-gate-a-options.js";
 
 export type DecisionGateAction = CheckpointCoarseAction;
 
 export interface DecisionGateVerdict {
   action: DecisionGateAction; reason: string; backoffMinutes?: number;
-  proposedActionSummary?: string; confidence?: number;
+  proposedActionSummary?: string; confidence?: number; proposedOptions?: DecisionGateProposedOption[];
   providerId: string; latencyMs: number; shadow: boolean;
 }
 
@@ -53,6 +54,7 @@ function normalizeProviderVerdict(raw: Omit<DecisionGateVerdict, "providerId" | 
   const confidence = typeof value.confidence === "number" && Number.isFinite(value.confidence)
     && value.confidence >= 0 && value.confidence <= 1 ? value.confidence : undefined;
   const backoffMinutes = finitePositive(value.backoffMinutes);
+  const proposedOptions = normalizeProposedOptions(value.proposedOptions);
   return {
     action: value.action as DecisionGateAction,
     reason: typeof value.reason === "string" && value.reason.trim()
@@ -61,6 +63,7 @@ function normalizeProviderVerdict(raw: Omit<DecisionGateVerdict, "providerId" | 
     ...(typeof value.proposedActionSummary === "string" && value.proposedActionSummary.trim()
       ? { proposedActionSummary: redactEvidenceString(value.proposedActionSummary) } : {}),
     ...(confidence !== undefined ? { confidence } : {}),
+    ...(proposedOptions ? { proposedOptions } : {}),
   };
 }
 

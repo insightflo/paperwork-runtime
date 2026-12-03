@@ -6,11 +6,13 @@ import {
 } from "./checkpoint-evidence.js";
 import type { DecisionGateProvider } from "./decision-gate-plugin.js";
 import { decisionGateActionSchema } from "./decision-gate-promotion.js";
+import { normalizeProposedOptions, PROPOSED_OPTIONS_JSON_SCHEMA } from "./decision-gate-a-options.js";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 30_000;
-const MAX_TOKENS = 256;
+const MAX_TOKENS_GATE_A = 640;
+const MAX_TOKENS_GATE_C = 256;
 
 const ACTIONS: readonly CheckpointCoarseAction[] = [
   "continue", "rerun_step", "reopen_issue", "adopt_artifacts", "close", "wait", "escalate",
@@ -41,18 +43,20 @@ const providerVerdictSchema = z.object({
   backoffMinutes: z.number().finite().positive().nullable().optional(),
   proposedActionSummary: z.string().trim().max(240).nullable().optional()
     .transform((value) => (value && value.length > 0 ? value : undefined)),
+  proposedOptions: z.array(z.unknown()).max(10).nullable().optional(),
 }).strict();
 
 const VERDICT_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["action", "reason", "confidence", "backoffMinutes", "proposedActionSummary"],
+  required: ["action", "reason", "confidence", "backoffMinutes", "proposedActionSummary", "proposedOptions"],
   properties: {
     action: { type: "string", enum: [...ACTIONS] },
     reason: { type: "string" },
     confidence: { type: ["number", "null"] },
     backoffMinutes: { type: ["number", "null"] },
     proposedActionSummary: { type: ["string", "null"] },
+    proposedOptions: PROPOSED_OPTIONS_JSON_SCHEMA,
   },
 } as const;
 
@@ -60,6 +64,10 @@ const SYSTEM_PROMPT =
   "You are a workflow checkpoint decision gate. Choose strictly one eligible action from availableActions "
   + "based only on the structured evidence. If uncertain or no non-escalation action is clearly safe and eligible, "
   + "choose escalate. Return strict JSON matching the provided schema.";
+
+const GATE_A_PROMPT_SUFFIX =
+  " For gate A, if you choose escalate, include 2-4 universal proposedOptions (exactly one recommended: true) "
+  + "with concise label and outcomeSummary, or null if not escalating.";
 
 const nonEmpty = (value: string | undefined): string | null =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
@@ -139,7 +147,7 @@ export function createHttpDecisionGateProvider(
         ...input.evidence,
       });
       const messages = [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: input.gate === "A" ? `${SYSTEM_PROMPT}${GATE_A_PROMPT_SUFFIX}` : SYSTEM_PROMPT },
         { role: "user", content: `${summary}\n\n${structured}` },
       ];
       if (containsKey(messages, config.apiKey)) throw new DecisionGateProviderError("unsafe_request");
@@ -148,7 +156,7 @@ export function createHttpDecisionGateProvider(
         model: config.model,
         temperature: 0,
         stream: false,
-        max_tokens: MAX_TOKENS,
+        max_tokens: input.gate === "A" ? MAX_TOKENS_GATE_A : MAX_TOKENS_GATE_C,
         messages,
         response_format: {
           type: "json_schema",
@@ -195,12 +203,14 @@ export function createHttpDecisionGateProvider(
       const parsed = providerVerdictSchema.safeParse(rawVerdict);
       if (!parsed.success) throw new DecisionGateProviderError("invalid_response", "schema_validation");
 
+      const proposedOptions = normalizeProposedOptions(parsed.data.proposedOptions);
       return {
         action: parsed.data.action,
         reason: parsed.data.reason,
         ...(parsed.data.confidence != null ? { confidence: parsed.data.confidence } : {}),
         ...(parsed.data.backoffMinutes != null ? { backoffMinutes: parsed.data.backoffMinutes } : {}),
         ...(parsed.data.proposedActionSummary != null ? { proposedActionSummary: parsed.data.proposedActionSummary } : {}),
+        ...(proposedOptions ? { proposedOptions } : {}),
       };
     },
   };
