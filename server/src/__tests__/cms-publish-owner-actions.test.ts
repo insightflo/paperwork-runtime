@@ -59,7 +59,7 @@ describe("CMS publish owner replay/reset through mission_owner_execute", () => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  async function seed(): Promise<Scenario> {
+  async function seed(effectKind: string = CMS_PUBLISH_EFFECT_KIND): Promise<Scenario> {
     const s = await seedToolRecoveryScenario({ db, artifactExists: true });
     roots.push(s.tempRoot);
     const tools = await db.insert(toolDefinitions).values([
@@ -79,7 +79,7 @@ describe("CMS publish owner replay/reset through mission_owner_execute", () => {
       lastDispatchErrorSummary: "cms-publish-locked-operator-required" }).where(eq(workflowStepRuns.id, s.stepRunId));
     const effectId = randomUUID().replaceAll("-", "");
     const paramsHash = "same-payload-hash";
-    await db.insert(effectIntents).values({ companyId: s.companyId, effectKind: CMS_PUBLISH_EFFECT_KIND,
+    await db.insert(effectIntents).values({ companyId: s.companyId, effectKind,
       effectId, anchorKey: JSON.stringify({ contentId: "article" }), generationKey: "gen-1", paramsHash,
       status: "intent", attemptRunId: originalRequestId, resultSummary: { contentId: "article" } });
     activeEffectId = effectId;
@@ -161,6 +161,41 @@ describe("CMS publish owner replay/reset through mission_owner_execute", () => {
     expect(await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, s.companyId)))
       .toEqual([]);
   }, 30_000);
+
+  it.each(["workflow.external_effect", "workflow.custom_webhook"] as const)(
+    "supports replay_publish_intent and reset_publish_intent for non-CMS effectKind %s",
+    async (effectKind) => {
+      const sReplay = await seed(effectKind);
+      publishFireCount = 0;
+      const replayReq = ownerBody(sReplay, "replay_publish_intent");
+      const replayRes = await callExecute(sReplay, replayReq);
+      expect(replayRes.status).toBe(200);
+      const replayAction = replayRes.body.data as { actionId: string; state: string };
+      expect(replayAction.state).toBe("executing");
+      await processQueuedWorkflowToolStepRuns(db);
+      const [appliedIntent] = await db.select().from(effectIntents).where(eq(effectIntents.effectId, sReplay.effectId));
+      expect(appliedIntent.effectKind).toBe(effectKind);
+      expect(appliedIntent.status).toBe("applied");
+      expect(publishFireCount).toBe(1);
+      expect((await getResult(sReplay, replayAction.actionId)).state).toBe("resolved");
+      const noopRes = await callExecute(sReplay, ownerBody(sReplay, "replay_publish_intent"));
+      expect(noopRes.status).toBe(200);
+      expect((noopRes.body.data as { state: string }).state).toBe("resolved");
+      expect(publishFireCount).toBe(1);
+
+      const sReset = await seed(effectKind);
+      const resetRes = await callExecute(sReset, ownerBody(sReset, "reset_publish_intent"));
+      expect(resetRes.status).toBe(200);
+      const resetAction = resetRes.body.data as { actionId: string; state: string };
+      expect(resetAction.state).toBe("resolved");
+      const [resetIntent] = await db.select().from(effectIntents).where(eq(effectIntents.effectId, sReset.effectId));
+      expect(resetIntent.effectKind).toBe(effectKind);
+      expect(resetIntent.status).toBe("reset");
+      expect(resetIntent.resultSummary?.reset).toMatchObject({ reason: "operator lock persisted without apply", missionId: sReset.missionId });
+      expect((await getResult(sReset, resetAction.actionId)).state).toBe("resolved");
+    },
+    30_000,
+  );
 });
 
 it("recommends replay/reset intent for a CMS lock and keeps restart for other failures", async () => {
