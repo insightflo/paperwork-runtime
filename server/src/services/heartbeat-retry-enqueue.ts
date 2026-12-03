@@ -22,7 +22,7 @@ import {
 import {
   TURN_BUDGET_CONTINUATION_COUNT_KEY,
   TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
-  retryContext,
+  retryContext, stripTurnBudgetContinuationContext,
   turnBudgetContinuationCount,
 } from "./heartbeat-retry-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
@@ -112,7 +112,9 @@ export async function enqueueProcessLossRetry(
     if (validated.kind !== "valid") throw new Error("provider_backoff_contract_invalid");
     providerBackoff = validated.contract;
   }
-  const inheritedContextSnapshot = { ...contextSnapshot };
+  const inheritedContextSnapshot = kind === "turn_budget_continuation"
+    ? { ...contextSnapshot }
+    : stripTurnBudgetContinuationContext(contextSnapshot, { preserveCount: true });
   delete inheritedContextSnapshot.providerBackoff;
   const retryContextSnapshot = {
     ...inheritedContextSnapshot,

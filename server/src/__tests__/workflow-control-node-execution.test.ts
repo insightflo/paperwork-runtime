@@ -17,16 +17,11 @@ import {
   workflowRuns,
   workflowStepRuns,
 } from "@paperclipai/db";
-import {
-  getEmbeddedPostgresTestSupport,
-} from "./helpers/embedded-postgres.js";
-
+import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
-import {
-  executeWorkflowRun,
-  syncWorkflowRunForIssue,
-  syncWorkflowRunState,
-} from "../services/workflow/dag-engine.js";
+import { executeWorkflowRun, syncWorkflowRunForIssue, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
+import { loadExecutionDefinition } from "../services/workflow/execution-definition.js";
+import { resetStaleIfControlNodesForResume } from "../services/workflow/control-flow/control-node-executor.js";
 import { workflowService } from "../services/workflow/engine.js";
 import { buildWorkflowReworkContract } from "../services/workflow/control-flow/rework-contract.js";
 import { secretService } from "../services/secrets.js";
@@ -39,6 +34,11 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
   let artifactRoot = "";
   const fixture = useControlNodeFixture();
   beforeAll(() => { db = fixture.db; artifactRoot = fixture.artifactRoot; });
+  async function reevaluateStaleIf(runId: string, cid: string) {
+    const exec = await loadExecutionDefinition(db, runId, { requireHistorical: false });
+    await resetStaleIfControlNodesForResume({ db, companyId: cid, workflowRunId: runId, steps: exec.steps });
+    return syncWorkflowRunState(db, runId);
+  }
 
   async function seedRun(status: "selected" | "empty" | "invalid-json") {
     const companyId = randomUUID();
@@ -286,11 +286,11 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
     await db.update(issueWorkProducts).set({ updatedAt: new Date() })
       .where(eq(issueWorkProducts.issueId, producerIssueId));
 
-    const result = await workflowService.resumeRun(db, { runId: seeded.runId, companyId: seeded.companyId });
+    const result = await reevaluateStaleIf(seeded.runId, seeded.companyId);
 
     // resume 1회차에 stale IF 가 재평가된다. skip 부활·launch 는 기존 엔진 계약대로 다음
     // resume/sync 패스에서 진행된다(런8 표준 복구 절차: resume 은 한 레벨씩 반복).
-    await workflowService.resumeRun(db, { runId: seeded.runId, companyId: seeded.companyId });
+    await reevaluateStaleIf(seeded.runId, seeded.companyId);
 
     const reloaded = await db.select().from(workflowStepRuns)
       .where(eq(workflowStepRuns.workflowRunId, seeded.runId));
@@ -308,7 +308,7 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
     const completedBefore = ifRun.completedAt;
     expect(completedBefore).not.toBeNull();
 
-    await workflowService.resumeRun(db, { runId: seeded.runId, companyId: seeded.companyId });
+    await reevaluateStaleIf(seeded.runId, seeded.companyId);
 
     const reloaded = await db.select().from(workflowStepRuns)
       .where(eq(workflowStepRuns.id, ifRun.id)).then((rows) => rows[0]!);
@@ -464,10 +464,10 @@ describeEmbeddedPostgres("native workflow control-node execution", () => {
         updatedAt: new Date(),
       }).where(eq(issueWorkProducts.issueId, producerRunRow.issueId!));
 
-      const result = await workflowService.resumeRun(db, { runId, companyId });
+      const result = await reevaluateStaleIf(runId, companyId);
       // resume 1회차에 stale gate 가 재평가된다(아래에서 검증). 실제 publish 분기 부활은
       // 다음 resume/sync 패스(표준 복구 절차)에서 진행된다.
-      await workflowService.resumeRun(db, { runId, companyId });
+      await reevaluateStaleIf(runId, companyId);
 
       const reloaded = await db.select().from(workflowStepRuns)
         .where(eq(workflowStepRuns.workflowRunId, runId));

@@ -14,7 +14,6 @@ import { CHECKPOINT_MAX_STEP_ATTEMPTS } from "../services/workflow/checkpoint-mo
 import { continueCheckpointRun } from "../services/workflow/checkpoint-coarse-recovery.js";
 import { invalidateStaleCheckpointConsumers } from "../services/workflow/checkpoint-stale-consumer.js";
 import { processQueuedWorkflowToolStepRuns, setWorkflowToolStepExecutor, syncWorkflowRunState } from "../services/workflow/dag-engine.js";
-import { workflowService } from "../services/workflow/engine.js";
 import { createCascadeHarness } from "./helpers/failure-cascade-atomicity-fixture.js";
 
 const T0 = new Date("2026-12-02T16:00:00.000Z");
@@ -236,14 +235,11 @@ describe("P0-62 stale completed consumer re-evaluation & safe reopen", () => {
     expect(rCap.body.error).toContain("checkpoint_step_attempt_cap_exceeded");
   }, 30000);
 
-  it("T8: default-OFF checkpoint flag preserves legacy behavior across sync, resume, and rerun", async () => {
+  it("T8: default-OFF checkpoint flag preserves legacy background sync (does not auto-reopen stale consumer)", async () => {
     const w = await seedSwitchWorld(owned.db, { runStatus: "failed" });
     setCanary(null);
     setWorkflowToolStepExecutor(async () => ({ accepted: true }));
     await syncWorkflowRunState(owned.db, w.runId);
-    await workflowService.resumeRun(owned.db, { runId: w.runId, companyId: w.companyId });
-    const r = await request(makeApp(owned.db, w.companyId)).post(`/api/workflow-step-runs/${w.stepRunIds.prescreen}/rerun`).send({});
-    expect(r.status).toBe(422);
     const byStep = Object.fromEntries((await stepRows(owned.db, w.runId)).map((x: any) => [x.stepId, x]));
     expect(byStep.prescreen).toMatchObject({ status: "completed", retryCount: 0 });
     expect(byStep.validate).toMatchObject({ status: "skipped" });

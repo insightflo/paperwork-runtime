@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  agents, companies, issues, issueWorkProducts, missions,
-  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
+  agents, companies, heartbeatRuns, issues, issueWorkProducts, missions,
+  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
 } from "@paperclipai/db";
-import { continueCheckpointRun } from "../services/workflow/checkpoint-coarse-recovery.js";
+import { continueCheckpointRun, rerunCheckpointStep } from "../services/workflow/checkpoint-coarse-recovery.js";
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";
 import { createCascadeHarness } from "./helpers/failure-cascade-atomicity-fixture.js";
 
@@ -70,7 +70,7 @@ async function seedWorld(
       metadata: { path: "/tmp/p065d-decision.json" },
     });
   }
-  return { companyId, missionId, runId, issueId, steps };
+  return { companyId, agentId, missionId, runId, issueId, steps };
 }
 
 describe("P0-65d-pre checkpoint recovery fences", () => {
@@ -168,5 +168,64 @@ describe("P0-65d-pre checkpoint recovery fences", () => {
     expect(rows.find((r) => r.stepId === "if-decision")?.status).toBe("completed");
     const events = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.workflowRunId, w.runId));
     expect(events.filter((e) => e.eventType === "workflow_checkpoint_continue")).toHaveLength(0);
+  }, 30_000);
+
+  it("preserves failed issue-backed back-edge QA step with request_changes verdict during continueCheckpointRun", async () => {
+    const { db } = await getOwned();
+    const w = await seedWorld(db, { runStatus: "failed" });
+    const qaIssueId = randomUUID(), hbId = randomUUID();
+    const steps: WorkflowStep[] = [
+      { id: "collect", name: "Collect", type: "agent", agentId: w.agentId, dependencies: [],
+        conditionalDependencies: [{ stepId: "qa", when: "qa_request_changes", isBackEdge: true, maxIterations: 2 }] },
+      { id: "qa", name: "QA", type: "agent", agentId: w.agentId, dependencies: ["collect"] },
+    ];
+    await db.insert(issues).values({
+      id: qaIssueId, companyId: w.companyId, missionId: w.missionId, identifier: `P5-${randomUUID().slice(0, 5)}`,
+      title: "[QA] check", status: "done", completedAt: T1, originKind: "workflow_execution", originRunId: w.runId,
+    });
+    await db.insert(heartbeatRuns).values({ id: hbId, companyId: w.companyId, agentId: w.agentId, issueId: qaIssueId, status: "succeeded" });
+    const [, qaRow] = await db.insert(workflowStepRuns).values([
+      { workflowRunId: w.runId, stepId: "collect", status: "completed", issueId: w.issueId, startedAt: T0, completedAt: T1, metadata: {} },
+      { workflowRunId: w.runId, stepId: "qa", status: "failed", issueId: qaIssueId, startedAt: T0, completedAt: T1, metadata: {} },
+    ]).returning();
+    await db.insert(workflowTransitionEvents).values({
+      companyId: w.companyId, missionId: w.missionId, workflowRunId: w.runId, workflowStepRunId: qaRow!.id,
+      issueId: qaIssueId, heartbeatRunId: hbId, eventType: "workflow_validation_verdict",
+      layer: "validation_verdict", reason: "workflow_api", verdict: "request_changes",
+      idempotencyKey: `verdict:${qaRow!.id}`, payload: { reason: "needs fix" },
+    });
+
+    const outcome = await continueCheckpointRun(db, { runId: w.runId, companyId: w.companyId, steps, now: T2 });
+
+    expect(outcome.shouldSync).toBe(true);
+    expect(outcome.reopenedStepRunIds).toEqual([]);
+    const rows = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId, w.runId));
+    expect(rows.find((r) => r.id === qaRow!.id)).toMatchObject({ status: "failed", retryCount: 0 });
+    expect(rows.find((r) => r.stepId === "collect")?.status).toBe("completed");
+  }, 30_000);
+
+  it("rerunCheckpointStep on terminal-decision failed run bumps executionGeneration once (+1, not +2)", async () => {
+    const { db } = await getOwned();
+    const w = await seedWorld(db, { runStatus: "failed" });
+    await db.insert(workflowTerminalDecisions).values({
+      companyId: w.companyId, workflowRunId: w.runId, decidedAuthorityVersion: 0, decision: "failed",
+      policyCause: "recovery_deadline_hard", discoveryPath: "test", origin: "reconciler", reason: "test", recoveryGate: {},
+    });
+    const [stepRow] = await db.insert(workflowStepRuns).values({
+      workflowRunId: w.runId, stepId: "collect", status: "failed", executionGeneration: 2,
+      startedAt: T0, completedAt: T1, metadata: {},
+    }).returning();
+
+    const outcome = await rerunCheckpointStep(db, {
+      companyId: w.companyId, runId: w.runId, stepRunId: stepRow!.id, stepId: "collect", steps: w.steps, now: T2,
+    });
+
+    expect(outcome).toMatchObject({ stepRunId: stepRow!.id, retryCount: 1, runResumed: true, idempotent: false });
+    const [updated] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, stepRow!.id));
+    expect(updated).toMatchObject({ status: "pending", retryCount: 1, executionGeneration: 3 });
+    const events = await db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.workflowRunId, w.runId));
+    const rerunEvent = events.find((e) => e.eventType === "workflow_checkpoint_rerun_step");
+    expect(rerunEvent?.idempotencyKey).toBe(`checkpoint-rerun:${stepRow!.id}:3:1`);
+    expect(rerunEvent?.payload).toMatchObject({ generationBumped: true });
   }, 30_000);
 });
