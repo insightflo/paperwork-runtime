@@ -10,6 +10,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { runningProcesses } from "../adapters/index.js";
 import { heartbeatService } from "../services/heartbeat.js";
+import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
 import { issueService } from "../services/issues.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
@@ -152,6 +153,10 @@ describeEmbeddedPostgres("heartbeat linked-run SIGKILL escalation", () => {
 
   afterAll(async () => {
     runningProcesses.clear();
+    if (db) {
+      await waitForHeartbeatExecutionsToDrain(db).catch(() => {});
+      await db.$client.end({ timeout: 5 }).catch(() => {});
+    }
     await tempDb?.cleanup();
   });
 

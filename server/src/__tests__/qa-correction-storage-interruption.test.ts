@@ -29,12 +29,12 @@ describe("C03/C12 storage interruption boundaries", () => {
     const id = f.preparation.companyId;
     return {
       events: await owned.db.select().from(workflowTransitionEvents).where(eq(workflowTransitionEvents.companyId, id)).orderBy(asc(workflowTransitionEvents.id)),
-      usage: await owned.db.select().from(qualityPolicyUsage).where(eq(qualityPolicyUsage.companyId, id)),
-      groups: await owned.db.select().from(qualityActionGroups).where(eq(qualityActionGroups.companyId, id)),
-      actions: await owned.db.select().from(qualityActions).where(eq(qualityActions.companyId, id)),
+      usage: await owned.db.select().from(qualityPolicyUsage).where(eq(qualityPolicyUsage.companyId, id)).orderBy(asc(qualityPolicyUsage.id)),
+      groups: await owned.db.select().from(qualityActionGroups).where(eq(qualityActionGroups.companyId, id)).orderBy(asc(qualityActionGroups.id)),
+      actions: await owned.db.select().from(qualityActions).where(eq(qualityActions.companyId, id)).orderBy(asc(qualityActions.id)),
       products: await owned.db.select().from(issueWorkProducts).where(eq(issueWorkProducts.companyId, id)).orderBy(asc(issueWorkProducts.id)),
-      bindings: await owned.db.select().from(workflowStepOutputBindings).where(eq(workflowStepOutputBindings.companyId, id)),
-      receipts: await owned.db.select().from(qualityEvidenceRefs).where(eq(qualityEvidenceRefs.companyId, id)),
+      bindings: await owned.db.select().from(workflowStepOutputBindings).where(eq(workflowStepOutputBindings.companyId, id)).orderBy(asc(workflowStepOutputBindings.id)),
+      receipts: await owned.db.select().from(qualityEvidenceRefs).where(eq(qualityEvidenceRefs.companyId, id)).orderBy(asc(qualityEvidenceRefs.id)),
       wakes: await owned.db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, id)).orderBy(asc(agentWakeupRequests.id)),
     };
   }

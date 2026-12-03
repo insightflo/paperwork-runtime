@@ -146,16 +146,15 @@ export async function startRuntimeShutdownProcessFixture(options: { parentWorkfl
         if (!response.ok) return null;
         let session: Record<string, unknown> | undefined;
         try {
-          [session] = await db.$client.unsafe(`select datname as name,
-            (select oid::text from pg_database where datname = current_database()) as oid,
+          [session] = await db.$client.unsafe(`select datname as name, datid::text as oid,
             application_name as application_name,
             inet_server_addr()::text as address, inet_server_port() as port from pg_stat_activity
-            where application_name = $1 limit 1`, [applicationName]);
+            where application_name = $1 and datname is not null and state is distinct from 'starting' limit 1`, [applicationName]);
         } catch { return null; }
         if (!session) return null;
         for (const key of ["name", "oid", "address", "port"] as const) {
           if (String(session[key]) !== String(expectedDatabase[key])) {
-            throw new Error("Server child connected to a different embedded database");
+            throw new Error(`Server child connected to a different embedded database (${key}: ${String(session[key])} !== ${String(expectedDatabase[key])}; session=${JSON.stringify(session)} expected=${JSON.stringify(expectedDatabase)})`);
           }
         }
         server.dbSession = session;

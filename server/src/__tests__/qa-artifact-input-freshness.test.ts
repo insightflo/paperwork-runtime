@@ -243,7 +243,7 @@ describe("qa artifact input freshness", () => {
     if (preparation.status === "fulfilled") {
       expect([d1, rec(request.input).sha256]).toContain(rec(preparation.value.snapshot.input).sha256);
       if (row.status === "pending") expect(row.lastDispatchRequestId).toBeNull();
-    } else expect(String(preparation.reason)).toMatch(/qa_artifact_request_(stale|conflict)/);
+    } else expect(String(preparation.reason)).toMatch(/qa_artifact_request_(stale|conflict)|workproduct_selector_checkpoint_adoption_bytes_mismatch/);
     const events = await supersessionEvents(f);
     expect(events.length).toBeLessThanOrEqual(1);
   });

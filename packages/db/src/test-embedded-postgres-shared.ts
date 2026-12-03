@@ -259,6 +259,7 @@ export async function createDatabaseFromSharedTemplate(
       const admin = createAdminSql(config.adminConnectionString);
       try {
         await withTimeout((async () => {
+          await admin.unsafe(`ALTER DATABASE "${databaseName}" WITH ALLOW_CONNECTIONS false`).catch(() => {});
           await admin`
             SELECT pg_terminate_backend(pid)
             FROM pg_stat_activity
