@@ -16,11 +16,6 @@ import { AGENT_JUDGMENT_DEFINITION_NAME } from "./agent-judgment-tool.js";
 import { AGENT_JUDGMENT_SHADOW_DEFINITION_NAME } from "./agent-judgment-shadow.js";
 import { AGENT_SHADOW_YES_FLOOR_DEFAULT, computeAgentJudgmentShadowVerdict } from "./agent-judgment-shadow-state.js";
 
-/** 정답측 validator 스텝 식별자(HTML 검증기). */
-export const JEV_VALIDATOR_STEP_ID = "validate-tech-scout-html-report";
-/** 정답측 QA 스텝 식별자(후속 품질 검사). */
-export const JEV_QA_STEP_ID = "qa-tech-scout-html";
-
 /** 정답측(같은 run 의 검증기 스텝) 판정. */
 export type AgentShadowGroundTruth = "success" | "failed" | "unknown";
 
@@ -29,9 +24,9 @@ export interface AgentShadowStatsInput {
   /** 관측 창(일). 기본 7. */
   days?: number;
   now?: Date;
-  /** 정답측 validator 스텝 식별자 오버라이드(기본 JEV_VALIDATOR_STEP_ID). */
-  validatorStepId?: string;
-  /** 정답측 QA 스텝 식별자 오버라이드(기본 JEV_QA_STEP_ID). */
+  /** 정답측 validator 스텝 식별자. */
+  validatorStepId: string;
+  /** 정답측 QA 스텝 식별자(생략 시 QA 검사는 건너뛴다). */
   qaStepId?: string;
   /** v2 verdict 계산용 noul P(yes) 바닥값 오버라이드. */
   noulYesFloor?: number;
@@ -162,13 +157,13 @@ async function latestCallsByContext(
  */
 export async function computeAgentJudgmentShadowStats(
   db: Db,
-  input: AgentShadowStatsInput = {},
+  input: AgentShadowStatsInput,
 ): Promise<AgentShadowStats> {
   const now = input.now ?? new Date();
   const days = input.days ?? 7;
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-  const validatorStepId = input.validatorStepId ?? JEV_VALIDATOR_STEP_ID;
-  const qaStepId = input.qaStepId ?? JEV_QA_STEP_ID;
+  const validatorStepId = input.validatorStepId;
+  const qaStepId = input.qaStepId;
   const noulYesFloor = input.noulYesFloor ?? AGENT_SHADOW_YES_FLOOR_DEFAULT;
 
   const v1Latest = await latestCallsByContext(db, {
@@ -195,6 +190,7 @@ export async function computeAgentJudgmentShadowStats(
   const runIds = Array.from(new Set(
     judged.map((row) => parseRunId(row.contextId)).filter((id): id is string => id !== null),
   ));
+  const stepIds = qaStepId ? [validatorStepId, qaStepId] : [validatorStepId];
   const stepRows = runIds.length === 0 ? [] : await db
     .select({
       workflowRunId: workflowStepRuns.workflowRunId,
@@ -204,13 +200,13 @@ export async function computeAgentJudgmentShadowStats(
     .from(workflowStepRuns)
     .where(and(
       inArray(workflowStepRuns.workflowRunId, runIds),
-      inArray(workflowStepRuns.stepId, [validatorStepId, qaStepId]),
+      inArray(workflowStepRuns.stepId, stepIds),
     ));
   const truthByRun = new Map<string, { validator: string | null; qa: string | null }>();
   for (const row of stepRows) {
     const entry = truthByRun.get(row.workflowRunId) ?? { validator: null, qa: null };
     if (row.stepId === validatorStepId) entry.validator = row.status;
-    else if (row.stepId === qaStepId) entry.qa = row.status;
+    else if (qaStepId && row.stepId === qaStepId) entry.qa = row.status;
     truthByRun.set(row.workflowRunId, entry);
   }
 

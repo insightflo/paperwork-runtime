@@ -95,7 +95,8 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
   const html = mode === "html" ? await readHtmlBundle(inputRoot, selected.file, bytes,
     names.manifest ? parameters[names.manifest] : undefined, artifact.bundleManifest) : undefined;
   const assets = html?.assets ?? await readDraftAssets(inputRoot, bytes, assetsRoot, artifact.assetDiscovery ?? []);
-  const ancillary = html?.ancillary ?? (mode === "content" ? await readContentAncillary(inputRoot, assetsRoot, selected.file) : []);
+  const ancillaryEntries = artifact.contentAncillaryFiles ?? (artifact.resultAdapter === "legacy-qa" ? LEGACY_QA_CONTENT_ANCILLARY : []);
+  const ancillary = html?.ancillary ?? (mode === "content" ? await readContentAncillary(inputRoot, assetsRoot, selected.file, ancillaryEntries) : []);
   const manifestBytes = correction && html ? await readArtifactBytes(inputRoot,
     path.relative(inputRoot.path, html.manifest.path), 1024 * 1024) : undefined;
   if (correction) assertQaCorrectionRequestFiles(correction.selected.correction, selected.file,
@@ -261,12 +262,13 @@ export function resolveSiblingAssetsDir(declared: string): string {
   return root;
 }
 
-const contentAncillaryFiles = [["imagegenResult", "imagegen_result.json"], ["cardProvenance", "provenance.json"]] as const;
+const LEGACY_QA_CONTENT_ANCILLARY = [{ name: "imagegenResult", sourceFileName: "imagegen_result.json" }, { name: "cardProvenance", sourceFileName: "provenance.json" }] as const;
 
-async function readContentAncillary(root: ArtifactRoot, assetsRoot: string, sourceFile: string) {
+async function readContentAncillary(root: ArtifactRoot, assetsRoot: string, sourceFile: string, entries: readonly { name: string; sourceFileName: string }[]) {
+  if (!entries.length) return [];
   const base = assetsRoot ? path.dirname(assetsRoot) : path.dirname(sourceFile), ancillary = [];
-  for (const [fileName, sourceName] of contentAncillaryFiles) {
-    const source = path.join(base, sourceName);
+  for (const { name: fileName, sourceFileName } of entries) {
+    const source = path.join(base, sourceFileName);
     try { await lstat(source); } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw error;

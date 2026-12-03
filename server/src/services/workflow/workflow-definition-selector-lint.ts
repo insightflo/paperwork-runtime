@@ -13,15 +13,12 @@
  *   - missing_dependency: ref 는 존재하지만 소비 스텝의 dependencies(직접+전이) 닫힘셋에 없다.
  *   - missing_work_product_selector: workProductPath 토큰을 참조하는데
  *     step.workProductSelectors[ref] 가 없다(siblingAssetsDir 단독 참조는 대상 아니다).
- *   - selector_type_mismatch_hint: 셀렉터가 title "content.json" 인데 type 이 "document" 가
- *     아니다. 내용 문서 셀렉터는 document 계열을 기대하는 운영 힌트다.
  */
 
 export type WorkflowSelectorLintCode =
   | "missing_upstream_step"
   | "missing_dependency"
-  | "missing_work_product_selector"
-  | "selector_type_mismatch_hint";
+  | "missing_work_product_selector";
 
 export interface WorkflowSelectorLintWarning {
   stepId: string;
@@ -152,14 +149,6 @@ export function lintWorkflowDefinitionSelectors(steps: unknown): WorkflowSelecto
           referencedStepId,
           code: "missing_work_product_selector",
           message: `Step "${step.id}" references {$steps.${referencedStepId}.workProductPath} but has no workProductSelectors entry for "${referencedStepId}".`,
-        });
-      }
-      if (selectorOk && selector.title === "content.json" && selector.type !== "document") {
-        warnings.push({
-          stepId: step.id,
-          referencedStepId,
-          code: "selector_type_mismatch_hint",
-          message: `Step "${step.id}" selects "${referencedStepId}" with title "content.json" and type "${String(selector.type)}"; content.json selectors are expected to use type "document".`,
         });
       }
     }

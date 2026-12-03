@@ -55,7 +55,7 @@ function definition(steps: unknown) {
   };
 }
 
-// 셀렉터 타입 미스매치 + 정의에 없는 step 참조를 한 번에 걸리는 fixture.
+// 정의에 없는 step 참조를 걸리는 fixture.
 const lintSteps = [
   { id: "fetch-report", title: "Fetch report", dependencies: [] },
   {
@@ -66,11 +66,10 @@ const lintSteps = [
       inputPath: "{$steps.fetch-report.workProductPath}",
       siblingDir: "{$steps.ghost-step.siblingAssetsDir}",
     },
-    workProductSelectors: { "fetch-report": { type: "artifact", title: "content.json" } },
+    workProductSelectors: { "fetch-report": { type: "document", title: "report.json" } },
   },
 ];
 
-const summarizeHint = { stepId: "summarize", referencedStepId: "fetch-report", code: "selector_type_mismatch_hint" };
 const ghostMissing = { stepId: "summarize", referencedStepId: "ghost-step", code: "missing_upstream_step" };
 
 describe("lintWorkflowDefinitionSelectors (pure helper)", () => {
@@ -110,7 +109,7 @@ describe("lintWorkflowDefinitionSelectors (pure helper)", () => {
         id: "consumer",
         dependencies: ["middle"],
         toolArgs: { list: ["{$steps.producer.workProductPath}", "{$steps.middle.siblingAssetsDir}"] },
-        workProductSelectors: { producer: { type: "document", title: "content.json" } },
+        workProductSelectors: { producer: { type: "document", title: "report.json" } },
       },
     ]);
     expect(warnings).toEqual([]);
@@ -127,27 +126,6 @@ describe("lintWorkflowDefinitionSelectors (pure helper)", () => {
     ]);
     expect(warnings).toEqual([
       expect.objectContaining({ stepId: "consumer", referencedStepId: "producer", code: "missing_work_product_selector" }),
-    ]);
-  });
-
-  it("hints selector_type_mismatch only for content.json selectors that are not type document", () => {
-    const warnings = lintWorkflowDefinitionSelectors([
-      { id: "producer", dependencies: [] },
-      {
-        id: "good", dependencies: ["producer"], toolArgs: "{$steps.producer.workProductPath}",
-        workProductSelectors: { producer: { type: "document", title: "content.json" } },
-      },
-      {
-        id: "bad", dependencies: ["producer"], toolArgs: "{$steps.producer.workProductPath}",
-        workProductSelectors: { producer: { type: "artifact", title: "content.json" } },
-      },
-      {
-        id: "other-title", dependencies: ["producer"], toolArgs: "{$steps.producer.workProductPath}",
-        workProductSelectors: { producer: { type: "artifact", title: "report.html" } },
-      },
-    ]);
-    expect(warnings).toEqual([
-      expect.objectContaining({ stepId: "bad", referencedStepId: "producer", code: "selector_type_mismatch_hint" }),
     ]);
   });
 
@@ -206,7 +184,6 @@ describe("workflow definition routes: selectorLintWarnings", () => {
 
     expect(res.status).toBe(201);
     expect(res.body.selectorLintWarnings).toEqual([
-      expect.objectContaining(summarizeHint),
       expect.objectContaining(ghostMissing),
     ]);
     expect(res.body.warnings).toEqual([]);
@@ -232,7 +209,6 @@ describe("workflow definition routes: selectorLintWarnings", () => {
 
     expect(patched.status).toBe(200);
     expect(patched.body.selectorLintWarnings).toEqual([
-      expect.objectContaining(summarizeHint),
       expect.objectContaining(ghostMissing),
     ]);
 

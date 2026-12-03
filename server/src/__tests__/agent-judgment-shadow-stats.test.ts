@@ -13,12 +13,13 @@ import type { JudgmentAnswer, JudgmentDefinitionSnapshot } from "@paperclipai/sh
 import { AGENT_JUDGMENT_DEFINITION_NAME } from "../services/judgment/agent-judgment-tool.js";
 import { AGENT_JUDGMENT_SHADOW_DEFINITION_NAME } from "../services/judgment/agent-judgment-shadow.js";
 import {
-  JEV_QA_STEP_ID,
-  JEV_VALIDATOR_STEP_ID,
   computeAgentJudgmentShadowStats,
   computeAgentShadowGroundTruth,
   normalizeStepRunStatus,
 } from "../services/judgment/agent-judgment-shadow-stats.js";
+
+const TEST_VALIDATOR_STEP_ID = "validate-report";
+const TEST_QA_STEP_ID = "qa-report";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -146,10 +147,10 @@ describeEP("computeAgentJudgmentShadowStats (embedded DB)", () => {
       await insertCall(contextId, shadowDefId, options.shadow, base.now);
     }
     if (options.validator) {
-      await db.insert(workflowStepRuns).values({ workflowRunId: runId, stepId: JEV_VALIDATOR_STEP_ID, status: options.validator });
+      await db.insert(workflowStepRuns).values({ workflowRunId: runId, stepId: TEST_VALIDATOR_STEP_ID, status: options.validator });
     }
     if (options.qa) {
-      await db.insert(workflowStepRuns).values({ workflowRunId: runId, stepId: JEV_QA_STEP_ID, status: options.qa });
+      await db.insert(workflowStepRuns).values({ workflowRunId: runId, stepId: TEST_QA_STEP_ID, status: options.qa });
     }
   }
 
@@ -165,7 +166,7 @@ describeEP("computeAgentJudgmentShadowStats (embedded DB)", () => {
     });
     const [workflow] = await db
       .insert(workflowDefinitions)
-      .values({ companyId, name: "jev-tech-scout" })
+      .values({ companyId, name: "sample-report-workflow" })
       .returning({ id: workflowDefinitions.id });
     workflowId = workflow.id;
     const [v1Def] = await db
@@ -202,7 +203,12 @@ describeEP("computeAgentJudgmentShadowStats (embedded DB)", () => {
   });
 
   it("지표 수학을 정확히 계산한다(비율·null 분모)", async () => {
-    const stats = await computeAgentJudgmentShadowStats(db, { companyId, days: 7 });
+    const stats = await computeAgentJudgmentShadowStats(db, {
+      companyId,
+      days: 7,
+      validatorStepId: TEST_VALIDATOR_STEP_ID,
+      qaStepId: TEST_QA_STEP_ID,
+    });
     expect(stats.windowDays).toBe(7);
     expect(stats.companyId).toBe(companyId);
     expect(stats.totalPrescreens).toBe(6); // c1~c6(c7 창 밖)
@@ -223,21 +229,49 @@ describeEP("computeAgentJudgmentShadowStats (embedded DB)", () => {
   });
 
   it("관측 창(days) 파라미터를 반영한다", async () => {
-    const stats = await computeAgentJudgmentShadowStats(db, { companyId, days: 45 });
+    const stats = await computeAgentJudgmentShadowStats(db, {
+      companyId,
+      days: 45,
+      validatorStepId: TEST_VALIDATOR_STEP_ID,
+      qaStepId: TEST_QA_STEP_ID,
+    });
     expect(stats.totalPrescreens).toBe(7); // c7 포함
     expect(stats.judged).toBe(5);
   });
 
   it("validatorStepId 오버라이드 시 정답측을 못 찾아 unknown 이 된다", async () => {
-    const stats = await computeAgentJudgmentShadowStats(db, { companyId, days: 7, validatorStepId: "other-validator" });
+    const stats = await computeAgentJudgmentShadowStats(db, {
+      companyId,
+      days: 7,
+      validatorStepId: "other-validator",
+      qaStepId: TEST_QA_STEP_ID,
+    });
     expect(stats.judged).toBe(4);
     expect(stats.validatorUnknown).toBe(4);
     expect(stats.validatorConfirmed).toBe(0);
     expect(stats.validatorFailed).toBe(0);
   });
 
+  it("qaStepId 생략 시 QA 검사를 건너뛰고 validator 기준으로 판정한다", async () => {
+    const stats = await computeAgentJudgmentShadowStats(db, {
+      companyId,
+      days: 7,
+      validatorStepId: TEST_VALIDATOR_STEP_ID,
+    });
+    expect(stats.judged).toBe(4);
+    expect(stats.validatorConfirmed).toBe(1);
+    expect(stats.validatorFailed).toBe(2);
+    expect(stats.validatorUnknown).toBe(1);
+  });
+
   it("noulYesFloor 상향 시 judged 0 — 비율은 null", async () => {
-    const stats = await computeAgentJudgmentShadowStats(db, { companyId, days: 7, noulYesFloor: 0.95 });
+    const stats = await computeAgentJudgmentShadowStats(db, {
+      companyId,
+      days: 7,
+      validatorStepId: TEST_VALIDATOR_STEP_ID,
+      qaStepId: TEST_QA_STEP_ID,
+      noulYesFloor: 0.95,
+    });
     expect(stats.judged).toBe(0);
     expect(stats.skipCandidates).toBe(0);
     expect(stats.skipCandidateRate).toBeNull();
@@ -245,7 +279,11 @@ describeEP("computeAgentJudgmentShadowStats (embedded DB)", () => {
   });
 
   it("데이터 없는 회사는 0 카운트·null 비율", async () => {
-    const stats = await computeAgentJudgmentShadowStats(db, { companyId: randomUUID(), days: 7 });
+    const stats = await computeAgentJudgmentShadowStats(db, {
+      companyId: randomUUID(),
+      days: 7,
+      validatorStepId: TEST_VALIDATOR_STEP_ID,
+    });
     expect(stats.totalPrescreens).toBe(0);
     expect(stats.shadowed).toBe(0);
     expect(stats.judged).toBe(0);
