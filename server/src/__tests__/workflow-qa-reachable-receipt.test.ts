@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { workflowStepRuns } from "@paperclipai/db";
@@ -11,7 +10,7 @@ import { fixture, database } from "./helpers/qa-receipt-fixture.js";
 it.each([true, false])("awaits link reachability (%s) before accepting a byte-bound receipt", async reachable => {
   const f = await fixture();
   transport.request.mockReset().mockResolvedValue({ ok: reachable, status: reachable ? 200 : 404, text: "" });
-  await writeFile(f.content, JSON.stringify({ title: "Report", source: "https://example.org/article",
+  await f.rewriteContent(JSON.stringify({ title: "Report", source: "https://example.org/article",
     blocks: [{ type: "image", assetFile: "hero.png" }] }));
   await database().update(workflowStepRuns).set({ metadata: { artifactExecution: freezeArtifactAttempt({
     adapterConfig: f.adapterConfig, step: { qaConfig: { rules: { "links-reachable": {} } } },
