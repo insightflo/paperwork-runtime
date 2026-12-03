@@ -132,17 +132,11 @@ it.each([
     const starts = await db.select().from(activityLog).where(and(
       eq(activityLog.entityId, f.issueId), eq(activityLog.action, "issue.execution_started"),
     ));
-    if (path === "queued") {
-      expect(issue).toMatchObject({ checkoutRunId: run.id, status: "in_progress", completedAt: null, cancelledAt: null });
-      expect(issue!.startedAt).toBeInstanceOf(Date);
-      expect(starts).toHaveLength(1);
-      expect(starts[0]).toMatchObject({ runId: run.id, details: { reason: "queued_wakeup_promoted" } });
-    } else {
-      // deferred writer는 queued writer의 상태·checkout·시작 시각 갱신을 가져오지 않는다.
-      expect(issue).toMatchObject({ checkoutRunId: null, status: "todo", startedAt: null });
-      expect(starts).toHaveLength(0);
-      expect(await f.readRun(busyRunId!)).toMatchObject({ status: "cancelled" });
-    }
+    expect(issue).toMatchObject({ checkoutRunId: run.id, status: "in_progress", completedAt: null, cancelledAt: null });
+    expect(issue!.startedAt).toBeInstanceOf(Date);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ runId: run.id, details: { reason: "queued_wakeup_promoted" } });
+    if (path === "deferred") expect(await f.readRun(busyRunId!)).toMatchObject({ status: "cancelled" });
   } finally {
     release();
     // 상태 관측과 실제 후처리 종료는 다르다. fixture의 DB 종료 전에 추적된 실행을 모두 기다린다.

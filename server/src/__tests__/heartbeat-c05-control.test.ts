@@ -117,7 +117,10 @@ it.each(["pause", "terminate"] as const)("route %s commits exact targets before 
   expect(response.body).toMatchObject({ id: w.agentId, status: method === "pause" ? "paused" : "terminated",
     urlKey: "worker", defaultParentIssueId: null });
   expect(kill.mock.calls).toEqual([["SIGTERM"]]);
-  expect(signalCalls()).toEqual([[recorded.pid, "SIGTERM"]]);
+  const trackedSig: unknown[] = process.platform === "win32" ? [] : [[-tracked.pid!, "SIGTERM"]];
+  expect(signalCalls()).toEqual(
+    w.attempts[0].id < w.attempts[1].id ? [...trackedSig, [recorded.pid!, "SIGTERM"]] : [[recorded.pid!, "SIGTERM"], ...trackedSig],
+  );
   for (const child of [tracked, recorded]) await vi.waitFor(() => expect(alive(child.pid!)).toBe(false), { timeout: 3000 });
   expect(alive(unrelated.pid!)).toBe(true); expect(alive(finished.pid!)).toBe(true);
   const saved = await snapshot(w), records = await controls(w);

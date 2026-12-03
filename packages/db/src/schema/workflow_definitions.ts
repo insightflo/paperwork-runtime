@@ -52,6 +52,8 @@ export const workflowDefinitions = pgTable(
     sourceKind: text("source_kind"),
     legacyPluginEntityId: uuid("legacy_plugin_entity_id"),
     legacyMetadata: jsonb("legacy_metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdByUserId: text("created_by_user_id"),
+    updatedByUserId: text("updated_by_user_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

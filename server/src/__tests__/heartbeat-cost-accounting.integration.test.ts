@@ -8,7 +8,6 @@ import { createDb, agents, companies, costEvents, heartbeatRuns, issues, mission
 import { execute } from "../../../packages/adapters/pi-local/src/server/execute.js";
 import { parsePiJsonl } from "../../../packages/adapters/pi-local/src/server/parse.js";
 import { resetPiModelsCacheForTests } from "../../../packages/adapters/pi-local/src/server/models.js";
-import { resetPiSkillsInjectCacheForTests } from "../../../packages/adapters/pi-local/src/server/execute.js";
 import { successfulAdapterResult, waitForRunTerminal } from "./heartbeat-raw-provider-session-rotation.helpers.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
@@ -91,7 +90,6 @@ setInterval(() => {}, 1000);
 describe("pi-local execute cost pricing forwarding", () => {
   afterEach(async () => {
     resetPiModelsCacheForTests();
-    resetPiSkillsInjectCacheForTests();
   });
 
   it("records usage and measured partial-run price when the per-call fuse aborts the run", async () => {

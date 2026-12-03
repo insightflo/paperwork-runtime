@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { readPaperclipRuntimeSkillEntries } from "@paperclipai/adapter-utils/server-utils";
-import { ensurePiSkillsInjected } from "../../../packages/adapters/pi-local/src/server/execute.js";
+import { materializeIsolatedSkillsDir } from "../services/heartbeat-skill-materializer.js";
 import { ensureCodexSkillsInjected } from "@paperclipai/adapter-codex-local/server";
 import { readLocalSkillImportFromDirectory } from "../services/company-skills.js";
 import { evaluateContextBudgetPreflight } from "../services/context-budget-preflight.js";
@@ -53,7 +53,7 @@ describe("bundled im-human runtime access", () => {
     try {
       const piHome = path.join(root, "pi-skills");
       const codexHome = path.join(root, "codex-skills");
-      await ensurePiSkillsInjected(async () => {}, piHome, configured, [skill.key]);
+      await materializeIsolatedSkillsDir({ skillsHome: piHome, skillEntries: configured, desiredSkillNames: [skill.key], onLog: async () => {} });
       await ensureCodexSkillsInjected(async () => {}, { skillsHome: codexHome, skillsEntries: configured });
       const source = await fs.readFile(path.join(skill.source, "SKILL.md"), "utf8");
       for (const home of [piHome, codexHome]) {

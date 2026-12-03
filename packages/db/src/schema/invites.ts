@@ -1,4 +1,5 @@
 import { pgTable, uuid, text, timestamp, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { companies } from "./companies.js";
 
 export const invites = pgTable(
@@ -9,6 +10,7 @@ export const invites = pgTable(
     inviteType: text("invite_type").notNull().default("company_join"),
     tokenHash: text("token_hash").notNull(),
     allowedJoinTypes: text("allowed_join_types").notNull().default("both"),
+    targetEmail: text("target_email"),
     defaultsPayload: jsonb("defaults_payload").$type<Record<string, unknown> | null>(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     invitedByUserId: text("invited_by_user_id"),
@@ -25,5 +27,8 @@ export const invites = pgTable(
       table.revokedAt,
       table.expiresAt,
     ),
+    companyTargetEmailIdx: index("invites_company_target_email_idx")
+      .on(table.companyId, table.targetEmail)
+      .where(sql`${table.targetEmail} IS NOT NULL`),
   }),
 );

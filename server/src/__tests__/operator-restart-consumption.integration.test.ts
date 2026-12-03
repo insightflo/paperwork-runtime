@@ -108,6 +108,7 @@ console.log(JSON.stringify({consumed:value}));`);
   }, { type: "user", id: "board-user" });
   const approval = { actionId: "approve", selectedOptionIds: [WORKFLOW_RESTART_FROM_START_OPTION_ID], comment: "approved" };
   const created = await create(`restart:${sourceRunId}`);
+  const duplicate = await create(`restart-duplicate:${sourceRunId}`);
   const replacements = () => db.select().from(workflowRuns).where(and(
     eq(workflowRuns.missionId, missionId), ne(workflowRuns.id, sourceRunId)));
   const issue = async () => (await db.select().from(issues).where(eq(issues.id, issueId)))[0]!;
@@ -200,7 +201,6 @@ console.log(JSON.stringify({consumed:value}));`);
   expect(await readFile(marker, "utf8")).toBe("revised\n");
   expect((await replacements())[0]).toMatchObject({ id: replacement!.id, status: "completed" });
 
-  const duplicate = await create(`restart-duplicate:${sourceRunId}`);
   await expect(write.resolve(duplicate.decision.id, approval, "board-user")).rejects.toMatchObject({
     status: 409, message: "workflow_restart_active_replacement_exists" });
   expect((await decision(duplicate.decision.id)).status).toBe("pending");

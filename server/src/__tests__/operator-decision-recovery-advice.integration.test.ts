@@ -278,38 +278,37 @@ describeDb("operator decision recovery advice projection (PostgreSQL)", () => {
     expect(after).toEqual(before);
   });
 
-  // [카드 표시 결함 ③] 검증메모 대상 카드의 '결정 사유'는 빈 값 허용·"." 금지 —
-  //   저장 계약(required)은 바꾸지 않고 resolve 검증에서만 완화한다.
+  // [카드 표시 결함 ③] 검증메모 대상 카드의 '결정 사유'는 빈 값 허용·"." 정규화 — 저장 계약(required)은 유지한다.
   it("accepts a blank reason and normalizes a '.' placeholder to null on restart-advice cards", async () => {
-    const blankMissionId = randomUUID(), dotMissionId = randomUUID(), requiredMissionId = randomUUID();
-    await db.insert(missions).values([
-      { id: blankMissionId, companyId, ownerAgentId: ownerId, title: "Recovery mission (blank reason)", status: "active" },
-      { id: dotMissionId, companyId, ownerAgentId: ownerId, title: "Recovery mission (dot reason)", status: "active" },
-      { id: requiredMissionId, companyId, ownerAgentId: ownerId, title: "Recovery mission (required kept)", status: "active" },
-    ]);
+    const cases: ReadonlyArray<readonly [string, string, string | null, string]> = [
+      [randomUUID(), randomUUID(), randomUUID(), "blank reason"],
+      [randomUUID(), randomUUID(), randomUUID(), "dot reason"],
+      [randomUUID(), randomUUID(), null, "required kept"],
+    ];
+    await db.insert(missions).values(cases.map(([id, , , label]) => ({
+      id, companyId, ownerAgentId: ownerId, title: `Recovery mission (${label})`, status: "active" })));
+    await db.insert(issues).values(cases.map(([mId, id]) => ({
+      id, companyId, missionId: mId, title: "Owner oversight", status: "in_progress",
+      assigneeAgentId: ownerId, originKind: "mission_main_executor_oversight" })));
+    await db.insert(workflowRuns).values(cases.flatMap(([mId, , id]) => id ? [{
+      id, companyId, missionId: mId, workflowId, status: "failed", triggeredBy: "test", runDate: "2026-10-30", completedAt: new Date() }] : []));
     const writer = operatorDecisionWriteService(db);
-    const build = (missionId: string, workflowRunId: string | null = runId) => buildMissionOwnerHumanInputDecisionCard({
-      companyId, missionId, decisionEventId: randomUUID(), decision: "request_input",
-      ownerActionIssueId: issueId, ownerActionIssueStatus: "in_progress", requestedByAgentId: ownerId,
+    const build = (mId: string, ownerActionIssueId: string, workflowRunId: string | null) => buildMissionOwnerHumanInputDecisionCard({
+      companyId, missionId: mId, decisionEventId: randomUUID(), decision: "request_input",
+      ownerActionIssueId, ownerActionIssueStatus: "in_progress", requestedByAgentId: ownerId,
       reason: "Review retained work", nextAction: "Continue the narrow review", evidence: "Existing run evidence",
       issueTitle: "Owner oversight", issueIdentifier: null, sourceIssueId: null, workflowRunId });
-    // 저장 계약은 그대로 '결정 사유' 필수 — 표시·검증 경로에서만 완화한다.
-    expect(build(blankMissionId).definition.comment.mode).toBe("required");
-    const blankId = (await writer.create(companyId, build(blankMissionId), { type: "agent", id: ownerId })).decision.id;
-    const dotId = (await writer.create(companyId, build(dotMissionId), { type: "agent", id: ownerId })).decision.id;
-    const requiredId = (await writer.create(companyId, build(requiredMissionId, null), { type: "agent", id: ownerId })).decision.id;
-    // 재시작 후보 카드 — 빈 사유도 "." 자리채움도 무사유로 기록된다.
+    expect(build(cases[0]![0], cases[0]![1], cases[0]![2]).definition.comment.mode).toBe("required");
+    const ids: string[] = [];
+    for (const [mId, iId, rId] of cases) ids.push((await writer.create(companyId, build(mId, iId, rId), { type: "agent", id: ownerId })).decision.id);
+    const [blankId, dotId, requiredId] = ids as [string, string, string];
     const blankResolved = await writer.resolve(blankId, { actionId: "hold", selectedOptionIds: ["hold"], comment: null }, "board-user");
-    expect(blankResolved.applied).toBe(true);
-    expect(blankResolved.decision.result?.comment).toBeNull();
+    expect(blankResolved.applied).toBe(true); expect(blankResolved.decision.result?.comment).toBeNull();
     const dotResolved = await writer.resolve(dotId, { actionId: "hold", selectedOptionIds: ["hold"], comment: "." }, "board-user");
-    expect(dotResolved.applied).toBe(true);
-    expect(dotResolved.decision.result?.comment).toBeNull();
-    // 재시작 옵션이 없는 비대상 카드의 필수 사유 계약은 그대로 유지된다(회귀).
+    expect(dotResolved.applied).toBe(true); expect(dotResolved.decision.result?.comment).toBeNull();
     await expect(writer.resolve(requiredId, { actionId: "hold", selectedOptionIds: ["hold"], comment: null }, "board-user"))
       .rejects.toThrow("Comment is required");
-    const [stillPending] = await db.select({ status: operatorDecisions.status })
-      .from(operatorDecisions).where(eq(operatorDecisions.id, requiredId));
+    const [stillPending] = await db.select({ status: operatorDecisions.status }).from(operatorDecisions).where(eq(operatorDecisions.id, requiredId));
     expect(stillPending!.status).toBe("pending");
   });
 });

@@ -23,6 +23,8 @@ const reconcilerMocks = vi.hoisted(() => ({
   childStartTimeout: vi.fn(async () => "native"),
   reworkActive: vi.fn(async () => false),
   settleStuck: vi.fn(async () => ({ runId: "", action: "skipped" })),
+  gateA: vi.fn(async () => ({ evaluated: 0, executed: 0, skipped: 0 })),
+  decisionGateOutcomes: vi.fn(async () => 0),
 }));
 
 vi.mock("../services/workflow/retry-reconciler.js", () => ({ reconcileDueWorkflowStepRetries: reconcilerMocks.retry }));
@@ -35,6 +37,8 @@ vi.mock("../services/workflow/run-terminal-boundary-flag.js", () => ({ isRunTerm
 vi.mock("../services/workflow/workflow-child-start-recovery-timeout.js", () => ({ reconcileUnmaterializedChildStartTimeout: reconcilerMocks.childStartTimeout }));
 vi.mock("../services/workflow/rework-liveness.js", () => ({ hasActiveWorkflowReworkIteration: reconcilerMocks.reworkActive }));
 vi.mock("../services/workflow/failure-cascade-finalization.js", () => ({ settleStuckFailureCascade: reconcilerMocks.settleStuck }));
+vi.mock("../services/workflow/decision-gate-a-evaluator.js", () => ({ reconcileGateACheckpointStalls: reconcilerMocks.gateA }));
+vi.mock("../services/workflow/decision-gate-outcome-backprop.js", () => ({ reconcilePendingDecisionGateOutcomes: reconcilerMocks.decisionGateOutcomes }));
 
 import {
   buildMissionScopedWakeupRequestQuery,

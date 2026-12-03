@@ -8,6 +8,7 @@ import type { DeploymentMode, LiveEvent } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "../middleware/logger.js";
 import { subscribeCompanyLiveEvents, subscribeGlobalLiveEvents } from "../services/live-events.js";
+import { maybeStartLiveEventsPgBus } from "../services/live-events-pg-bus.js";
 import { sendLiveEventToSocket } from "./live-events-broadcast.js";
 import {
   extractRevocationTargetFromLiveEvent,
@@ -169,6 +170,7 @@ export function setupLiveEventsWebSocketServer(
     const target = extractRevocationTargetFromLiveEvent(event);
     if (target) globalLiveSocketRevocationRegistry.revokeCompanyUserSockets(target.companyId, target.userId, target.reason);
   });
+  const stopPgBus = maybeStartLiveEventsPgBus(db);
 
   const pingInterval = setInterval(() => {
     for (const socket of wss.clients) {
@@ -234,6 +236,7 @@ export function setupLiveEventsWebSocketServer(
   wss.on("close", () => {
     clearInterval(pingInterval);
     unsubscribeRevocation();
+    void stopPgBus?.();
   });
 
   server.on("upgrade", (req, socket, head) => {
