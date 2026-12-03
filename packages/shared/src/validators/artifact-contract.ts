@@ -34,6 +34,7 @@ export const artifactContractSchema = z.object({
   bundleManifest: z.object({ fileName: artifactFileNameSchema, schemaVersion: artifactSchemaVersionSchema.optional(),
     ancillaryRoles: z.array(z.string().min(1).max(100)).max(100) }).strict().optional(),
   assetDiscovery: z.array(jsonPointerSchema).max(100).optional(),
+  contentAncillaryFiles: z.array(z.object({ name: artifactFileNameSchema, sourceFileName: artifactFileNameSchema }).strict()).max(20).optional(),
   inputEnvelopeVersion: artifactSchemaVersionSchema,
   defaultRules: qaConfigSchema.optional(),
   publication: artifactPublicationConfigSchema.optional(),

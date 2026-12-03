@@ -3,7 +3,6 @@ import { effectIntents, missions, toolDefinitions, workflowRuns, workflowStepRun
 import { conflict, HttpError } from "../../errors.js";
 import { TERMINAL_MISSION_STATUSES } from "../missions/mission-runtime-manager.js";
 import { loadMissionLatestCompletedRunProof } from "../missions/operator-decision-mission-scope.js";
-import { CMS_PUBLISH_EFFECT_KIND } from "./cms-publish-intent.js";
 import { CHECKPOINT_MAX_STEP_ATTEMPTS } from "./checkpoint-model-flag.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import { normalizeRecord } from "./dag-metadata-helpers.js";
@@ -92,8 +91,8 @@ export async function loadProtectedPublishedStepIds(tx: CheckpointTx, input: { c
   const attemptRunIds = [...new Set(completedRows.map((r) => r.lastDispatchRequestId).filter((id): id is string => typeof id === "string" && id.length > 0))];
   if (attemptRunIds.length > 0) {
     const published = await tx.select({ attemptRunId: effectIntents.attemptRunId }).from(effectIntents).where(and(
-      eq(effectIntents.companyId, input.companyId), eq(effectIntents.effectKind, CMS_PUBLISH_EFFECT_KIND),
-      inArray(effectIntents.status, ["applied", "intent"]), inArray(effectIntents.attemptRunId, attemptRunIds)));
+      eq(effectIntents.companyId, input.companyId), inArray(effectIntents.status, ["applied", "intent"]),
+      inArray(effectIntents.attemptRunId, attemptRunIds)));
     const publishedAttempts = new Set(published.map((item) => item.attemptRunId).filter(Boolean));
     for (const row of completedRows) if (row.lastDispatchRequestId && publishedAttempts.has(row.lastDispatchRequestId)) protectedIds.add(row.stepId);
   }
