@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONSECUTIVE_NON_EXECUTABLE_FALLBACK_CODES,
+  CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD,
   PER_CALL_TIME_FUSE_FALLBACK_THRESHOLD,
   adapterFallbackEligibility,
   isAdapterFallbackEligibleFailureClass,
+  isConsecutiveNonExecutableFailureCode,
 } from "../services/heartbeat-fallback-eligibility.js";
 import {
   EXECUTION_TARGET_CONTEXT_KEY,
   buildHeartbeatExecutionTarget,
+  countConsecutiveNonExecutableFailureRows,
   countConsecutivePerCallTimeFuseRows,
   normalizeKnownTargetValue,
   resolvePersistedExecutionTarget,
@@ -36,9 +40,22 @@ describe("heartbeat per_call_time_fuse_exceeded fallback eligibility", () => {
     }
   });
 
-  it("keeps turn_budget_exceeded and all other ineligible classes unconditionally ineligible", () => {
-    const excluded = [
+  it("keeps legacy turn_budget_exceeded fuse-count field isolated and 9 permanently excluded classes ineligible", () => {
+    expect(CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD).toBe(2);
+    expect([...CONSECUTIVE_NON_EXECUTABLE_FALLBACK_CODES]).toEqual([
       "turn_budget_exceeded",
+      "per_call_time_fuse_exceeded",
+      "adapter_failed",
+    ]);
+    expect(adapterFallbackEligibility("turn_budget_exceeded", { consecutivePerCallTimeFuseCount: 5 })).toEqual({
+      eligible: false,
+      reason: "ineligible_failure_class:turn_budget_exceeded",
+    });
+    expect(adapterFallbackEligibility("turn_budget_exceeded", { consecutiveNonExecutableFailureCount: 1 })).toEqual({
+      eligible: false,
+      reason: "ineligible_failure_class:turn_budget_exceeded",
+    });
+    const permanentlyExcluded = [
       "turn_budget_continuation_would_rotate",
       "turn_budget_continuation_checkpoint_invalid",
       "cancelled",
@@ -49,12 +66,38 @@ describe("heartbeat per_call_time_fuse_exceeded fallback eligibility", () => {
       "stale_queued",
       "issue_done_child_not_exited",
     ] as const;
-    for (const errorCode of excluded) {
-      expect(adapterFallbackEligibility(errorCode, { consecutivePerCallTimeFuseCount: 5 })).toEqual({
+    for (const errorCode of permanentlyExcluded) {
+      expect(adapterFallbackEligibility(errorCode, {
+        consecutivePerCallTimeFuseCount: 5,
+        consecutiveNonExecutableFailureCount: 5,
+      })).toEqual({
         eligible: false,
         reason: `ineligible_failure_class:${errorCode}`,
       });
     }
+  });
+
+  it("promotes all 3 non-executable failure classes at consecutiveNonExecutableFailureCount >= 2", () => {
+    expect(adapterFallbackEligibility("adapter_failed", { consecutiveNonExecutableFailureCount: 1 })).toEqual({
+      eligible: true,
+      failureClass: "adapter_failed",
+      recoveryOrder: "transient_retry_then_fallback",
+    });
+    expect(adapterFallbackEligibility("turn_budget_exceeded", { consecutiveNonExecutableFailureCount: 2 })).toEqual({
+      eligible: true,
+      failureClass: "turn_budget_exceeded",
+      recoveryOrder: "consecutive_non_executable_fallback",
+    });
+    expect(adapterFallbackEligibility("per_call_time_fuse_exceeded", { consecutiveNonExecutableFailureCount: 2 })).toEqual({
+      eligible: true,
+      failureClass: "per_call_time_fuse_exceeded",
+      recoveryOrder: "consecutive_fuse_fallback",
+    });
+    expect(adapterFallbackEligibility("adapter_failed", { consecutiveNonExecutableFailureCount: 2 })).toEqual({
+      eligible: true,
+      failureClass: "adapter_failed",
+      recoveryOrder: "consecutive_non_executable_fallback",
+    });
   });
 });
 
@@ -151,5 +194,40 @@ describe("execution target resolution and consecutive fuse row walk", () => {
       currentTargetKey: currentKey, defaultAdapterType: "pi_local",
       priorRows: [fuseRow("r3", null), fuseRow("r2", "gpt-5.4")],
     })).toBe(1);
+  });
+
+  it("counts 3x3 cross-code consecutive non-executable streaks and tracks allPerCallTimeFuse accurately", () => {
+    const currentKey = JSON.stringify(["pi_local", "openai", "gpt-5.4"]);
+    const codes = ["turn_budget_exceeded", "per_call_time_fuse_exceeded", "adapter_failed"] as const;
+    const makeRow = (id: string, errorCode: string, model = "gpt-5.4", status: ConsecutiveFuseScanRow["status"] = "failed"): ConsecutiveFuseScanRow => ({
+      id, status, errorCode, retryOfRunId: null,
+      contextSnapshot: { [EXECUTION_TARGET_CONTEXT_KEY]: { adapterType: "pi_local", provider: "openai", model } },
+      usageJson: null,
+    });
+
+    for (const first of codes) {
+      expect(isConsecutiveNonExecutableFailureCode(first)).toBe(true);
+      for (const second of codes) {
+        const streak = countConsecutiveNonExecutableFailureRows({
+          currentTargetKey: currentKey, currentErrorCode: second, defaultAdapterType: "pi_local",
+          priorRows: [makeRow("r1", first)],
+        });
+        expect(streak).toEqual({
+          count: 2,
+          errorCodes: [second, first],
+          allPerCallTimeFuse: first === "per_call_time_fuse_exceeded" && second === "per_call_time_fuse_exceeded",
+        });
+      }
+    }
+
+    expect(countConsecutiveNonExecutableFailureRows({
+      currentTargetKey: currentKey, currentErrorCode: "turn_budget_exceeded", defaultAdapterType: "pi_local",
+      priorRows: [makeRow("r2", "no_progress_loop"), makeRow("r1", "per_call_time_fuse_exceeded")],
+    })).toEqual({ count: 1, errorCodes: ["turn_budget_exceeded"], allPerCallTimeFuse: false });
+
+    expect(countConsecutiveNonExecutableFailureRows({
+      currentTargetKey: currentKey, currentErrorCode: "adapter_failed", defaultAdapterType: "pi_local",
+      priorRows: [makeRow("r2", "turn_budget_exceeded", "claude-sonnet"), makeRow("r1", "adapter_failed")],
+    })).toEqual({ count: 1, errorCodes: ["adapter_failed"], allPerCallTimeFuse: false });
   });
 });
