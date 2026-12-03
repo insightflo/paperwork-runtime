@@ -33,6 +33,7 @@ export function approvalService(db: Db) {
       .then((rows) => rows[0] ?? null);
     if (!existing) throw notFound("Approval not found");
     if (mutation && existing.type === "workflow_replacement") throw unprocessable("Use the board-only workflow replacement approval endpoint");
+    if (mutation && existing.type === "org_memory_proposal") throw unprocessable("Use the org memory proposal decision endpoint");
     return existing;
   }
 
@@ -94,8 +95,9 @@ export function approvalService(db: Db) {
         .where(eq(approvals.id, id))
         .then((rows) => rows[0] ?? null),
 
-    create: (companyId: string, data: Omit<typeof approvals.$inferInsert, "companyId">) => {
+    create: async (companyId: string, data: Omit<typeof approvals.$inferInsert, "companyId">) => {
       if (data.type === "workflow_replacement") throw unprocessable("Use the board-only workflow replacement proposal endpoint");
+      if (data.type === "org_memory_proposal") throw unprocessable("Use the org memory proposal endpoint");
       return db
         .insert(approvals)
         .values({ ...data, companyId })

@@ -389,17 +389,13 @@ export const HEARTBEAT_RUN_STATUSES = [
 export type HeartbeatRunStatus = (typeof HEARTBEAT_RUN_STATUSES)[number];
 
 export const LIVE_EVENT_TYPES = [
-  "heartbeat.run.queued",
-  "heartbeat.run.status",
-  "heartbeat.run.event",
-  "heartbeat.run.log",
-  "agent.status",
-  "activity.logged",
-  "mission.human_input_requested",
-  "plugin.ui.updated",
-  "plugin.worker.crashed",
-  "plugin.worker.restarted",
+  "heartbeat.run.queued", "heartbeat.run.status", "heartbeat.run.event", "heartbeat.run.log",
+  "agent.status", "activity.logged", "mission.human_input_requested",
+  "plugin.ui.updated", "plugin.worker.crashed", "plugin.worker.restarted",
   "operator_decision.created",
+  "member.role_updated", "member.revoked",
+  "org_memory.proposed", "org_memory.approved",
+  "session.turn_started", "session.turn_finished",
 ] as const;
 export type LiveEventType = (typeof LIVE_EVENT_TYPES)[number];
 
