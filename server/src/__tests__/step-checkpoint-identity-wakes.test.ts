@@ -84,6 +84,23 @@ async function wakeCall(f: Fixture, extra: Partial<Parameters<typeof wakeExistin
     allowBlockedIssue: true, forceFreshSession: true, ...extra });
 }
 
+async function admitCanonical(f: Fixture) {
+  const step = await stepNow(f);
+  const [wake] = await insertWorkflowWakeRequest(db, { companyId: f.company.id, agentId: f.agent.id,
+    issueId: f.issue.id, missionId: f.run.missionId, workflowRunId: f.run.id, workflowStepRunId: f.stepRun.id,
+    workflowExecutionGeneration: step.executionGeneration, ...canon, requestedByActorId: `workflow:${f.definition.id}`,
+    idempotencyKey: null, status: "queued", payload: { issueId: f.issue.id, mutation: "workflow_resume",
+      workflowRunId: f.run.id, workflowStepRunId: f.stepRun.id } });
+  const [run] = await db.insert(heartbeatRuns).values({ companyId: f.company.id, agentId: f.agent.id,
+    issueId: f.issue.id, status: "queued", wakeupRequestId: wake.id }).returning();
+  await db.update(agentWakeupRequests).set({ runId: run.id }).where(eq(agentWakeupRequests.id, wake.id));
+  return { wake, run };
+}
+
+async function expectRejectedClaim(run: typeof heartbeatRuns.$inferSelect) {
+  await expect(claimHeartbeatWithRecoveryGuard(db, run, new Date())).rejects.toThrow(/heartbeat_workflow/);
+}
+
 describe("step-checkpoint identity wakes (embedded PostgreSQL)", () => {
   beforeAll(async () => {
     temp = await startEmbeddedPostgresTestDatabase("step-checkpoint-identity-");
@@ -151,6 +168,42 @@ describe("step-checkpoint identity wakes (embedded PostgreSQL)", () => {
     const step = await stepNow(f);
     await assertCanonicalClaim(f, step.retryCount, step.executionGeneration, workflowStepRetryKey(f.stepRun.id, step.retryCount));
   });
+
+  it.each(["executionGeneration", "retryCount", "iterationIndex"] as const)(
+    "rejects an end-to-end claim with stale %s", async field => {
+      const f = await fixture({ retryCount: 2 });
+      const { run } = await admitCanonical(f);
+      const patch: Partial<typeof workflowStepRuns.$inferInsert> = field === "executionGeneration" ? { executionGeneration: 8 }
+        : field === "retryCount" ? { retryCount: 3 } : { iterationIndex: 1 };
+      await db.update(workflowStepRuns).set(patch).where(eq(workflowStepRuns.id, f.stepRun.id));
+      await expectRejectedClaim(run);
+    });
+
+  it.each(["coalesced", "wrong-wake-run", "detached-heartbeat"] as const)(
+    "rejects an end-to-end claim with %s wake evidence", async kind => {
+      const f = await fixture();
+      const { wake, run } = await admitCanonical(f);
+      if (kind === "coalesced") await db.update(agentWakeupRequests).set({ status: "coalesced" })
+        .where(eq(agentWakeupRequests.id, wake.id));
+      if (kind === "wrong-wake-run") await db.update(agentWakeupRequests).set({ runId: randomUUID() })
+        .where(eq(agentWakeupRequests.id, wake.id));
+      if (kind === "detached-heartbeat") await db.update(heartbeatRuns).set({ wakeupRequestId: null })
+        .where(eq(heartbeatRuns.id, run.id));
+      await expectRejectedClaim(run);
+    });
+
+  it.each(["company", "agent", "issue", "workflow-run", "step-run"] as const)(
+    "rejects cross-%s wake evidence end to end", async kind => {
+      const f = await fixture(), other = await fixture();
+      const { wake, run } = await admitCanonical(f);
+      const patch: Partial<typeof agentWakeupRequests.$inferInsert> = kind === "company" ? { companyId: other.company.id }
+        : kind === "agent" ? { agentId: other.agent.id }
+        : kind === "issue" ? { issueId: other.issue.id }
+        : kind === "workflow-run" ? { workflowRunId: other.run.id }
+        : { workflowStepRunId: other.stepRun.id };
+      await db.update(agentWakeupRequests).set(patch).where(eq(agentWakeupRequests.id, wake.id));
+      await expectRejectedClaim(run);
+    });
 
   it("rejects externally attributed or huddle wakes as canonical workflow resumes", () => {
     const base = { ...canon, requestedByActorId: "workflow:wf" };
