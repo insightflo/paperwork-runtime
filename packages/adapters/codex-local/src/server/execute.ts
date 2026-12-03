@@ -1,693 +1,224 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { buildPaperclipRuntimeBrief, inferOpenAiCompatibleBiller, joinPromptSections, renderTemplate, type AdapterExecutionContext, type AdapterExecutionResult } from "@paperclipai/adapter-utils";
 import {
-  applyInstructionInjectionPolicy,
-  clearInstructionInjectionDelivery,
-  instructionInjectionRequiresSameSession,
-  loadInstructionsWithInlinedReferences,
-} from "@paperclipai/adapter-utils/instructions";
-import {
-  asString,
-  asNumber,
-  asStringArray,
-  parseObject,
-  parseJson,
-  buildPaperclipEnv,
-  redactEnvForLogs,
-  ensureAbsoluteDirectory,
-  ensureCommandResolvable,
-  ensurePaperclipSkillSymlink,
-  ensurePathInEnv,
-  readPaperclipRuntimeSkillEntries,
-  resolvePaperclipDesiredSkillNames,
-  runChildProcess,
-} from "@paperclipai/adapter-utils/server-utils";
+  buildPaperclipRuntimeBrief, buildThinAdapterBaseEnv, createThrottledOutputActivityEmitter,
+  inferOpenAiCompatibleBiller, joinPromptSections, renderTemplate,
+  type AdapterExecutionContext, type AdapterExecutionResult, type ThinAdapterExecutionContext,
+} from "@paperclipai/adapter-utils";
+import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
+import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseJson, parseObject, runChildProcess, runningProcesses } from "@paperclipai/adapter-utils/server-utils";
 import { parseCodexJsonl, isCodexUnknownSessionError } from "./parse.js";
-import { runCodexRetryAttempt } from "./retry-start-result.js";
-import { pathExists, prepareManagedCodexHome, resolveManagedCodexHomeDir } from "./codex-home.js";
+import { prepareManagedCodexHome, resolveManagedCodexHomeDir } from "./codex-home.js";
 import { codexFlavor } from "./codex-flavor.js";
 import { sanitizeCodexLogLine, sanitizeCodexLogStream } from "../redaction.js";
-import { resolveCodexDesiredSkillNames } from "./skills.js";
+import { ensureCodexSkillsInjected, readCodexRuntimeSkillEntries, resolveCodexDesiredSkillNames } from "./skills.js";
 
-const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_PROMPT_TEMPLATE =
+  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work. Follow the Paperclip heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
 const CODEX_ROLLOUT_NOISE_RE =
   /^\d{4}-\d{2}-\d{2}T[^\s]+\s+ERROR\s+codex_core::rollout::list:\s+state db missing rollout path for thread\s+[a-z0-9-]+$/i;
 
-function stripCodexRolloutNoise(text: string): string {
-  const parts = text.split(/\r?\n/);
-  const kept: string[] = [];
-  for (const part of parts) {
-    const trimmed = part.trim();
-    if (!trimmed) {
-      kept.push(part);
-      continue;
-    }
-    if (CODEX_ROLLOUT_NOISE_RE.test(trimmed)) continue;
-    kept.push(part);
-  }
-  return kept.join("\n");
-}
+const stripCodexRolloutNoise = (text: string): string =>
+  text.split(/\r?\n/).filter((part) => !part.trim() || !CODEX_ROLLOUT_NOISE_RE.test(part.trim())).join("\n");
 
-function firstNonEmptyLine(text: string): string {
-  return (
-    text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean) ?? ""
-  );
-}
+const firstNonEmptyLine = (text: string): string =>
+  text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 
 export function resolveCodexAuthErrorCode(message: string | null | undefined): string | null {
   const normalized = (message ?? "").trim();
   if (!normalized || !/\b401\s+unauthorized\b|\bauth error:\s*401\b/i.test(normalized)) return null;
-
   const match = normalized.match(/\bauth error code:\s*([a-z0-9_]+)/i);
   if (match?.[1]) return `codex_auth_401_${match[1].toLowerCase()}`;
   return /\bauth error:\s*401\b/i.test(normalized) ? "codex_auth_401" : null;
 }
 
-function hasNonEmptyEnvValue(env: Record<string, string>, key: string): boolean {
-  const raw = env[key];
-  return typeof raw === "string" && raw.trim().length > 0;
+function resolveCodexBilling(env: Record<string, string>): { billingType: "api" | "subscription"; biller: string } {
+  const billingType = typeof env.OPENAI_API_KEY === "string" && env.OPENAI_API_KEY.trim().length > 0 ? "api" : "subscription";
+  const compat = inferOpenAiCompatibleBiller(env, "openai");
+  const biller = compat === "openrouter" ? "openrouter" : billingType === "subscription" ? "chatgpt" : compat ?? "openai";
+  return { billingType, biller };
 }
 
-function resolveCodexBillingType(env: Record<string, string>): "api" | "subscription" {
-  // Codex uses API-key auth when OPENAI_API_KEY is present; otherwise rely on local login/session auth.
-  return hasNonEmptyEnvValue(env, "OPENAI_API_KEY") ? "api" : "subscription";
+function buildSessionParams(sessionId: string, cwd: string, workspace: Record<string, unknown>) {
+  const workspaceId = asString(workspace.workspaceId, "");
+  const repoUrl = asString(workspace.repoUrl, "");
+  const repoRef = asString(workspace.repoRef, "");
+  return { sessionId, cwd, ...(workspaceId ? { workspaceId } : {}), ...(repoUrl ? { repoUrl } : {}), ...(repoRef ? { repoRef } : {}) };
 }
 
-function resolveCodexBiller(env: Record<string, string>, billingType: "api" | "subscription"): string {
-  const openAiCompatibleBiller = inferOpenAiCompatibleBiller(env, "openai");
-  if (openAiCompatibleBiller === "openrouter") return "openrouter";
-  return billingType === "subscription" ? "chatgpt" : openAiCompatibleBiller ?? "openai";
-}
-
-async function isLikelyPaperclipRepoRoot(candidate: string): Promise<boolean> {
-  const [hasWorkspace, hasPackageJson, hasServerDir, hasAdapterUtilsDir] = await Promise.all([
-    pathExists(path.join(candidate, "pnpm-workspace.yaml")),
-    pathExists(path.join(candidate, "package.json")),
-    pathExists(path.join(candidate, "server")),
-    pathExists(path.join(candidate, "packages", "adapter-utils")),
-  ]);
-
-  return hasWorkspace && hasPackageJson && hasServerDir && hasAdapterUtilsDir;
-}
-
-async function isLikelyPaperclipRuntimeSkillPath(
-  candidate: string,
-  skillName: string,
-  options: { requireSkillMarkdown?: boolean } = {},
-): Promise<boolean> {
-  if (path.basename(candidate) !== skillName) return false;
-  const skillsRoot = path.dirname(candidate);
-  if (path.basename(skillsRoot) !== "skills") return false;
-  if (options.requireSkillMarkdown !== false && !(await pathExists(path.join(candidate, "SKILL.md")))) {
-    return false;
-  }
-
-  let cursor = path.dirname(skillsRoot);
-  for (let depth = 0; depth < 6; depth += 1) {
-    if (await isLikelyPaperclipRepoRoot(cursor)) return true;
-    const parent = path.dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
-  }
-
-  return false;
-}
-
-async function pruneBrokenUnavailablePaperclipSkillSymlinks(
-  skillsHome: string,
-  allowedSkillNames: Iterable<string>,
-  onLog: AdapterExecutionContext["onLog"],
+async function buildStandalonePrompt(
+  runId: string, cwd: string, agent: AdapterExecutionContext["agent"],
+  config: Record<string, unknown>, context: Record<string, unknown>,
+  sessionId: string | null, onLog: AdapterExecutionContext["onLog"],
 ) {
-  const allowed = new Set(Array.from(allowedSkillNames));
-  const entries = await fs.readdir(skillsHome, { withFileTypes: true }).catch(() => []);
-
-  for (const entry of entries) {
-    if (allowed.has(entry.name) || !entry.isSymbolicLink()) continue;
-
-    const target = path.join(skillsHome, entry.name);
-    const linkedPath = await fs.readlink(target).catch(() => null);
-    if (!linkedPath) continue;
-
-    const resolvedLinkedPath = path.resolve(path.dirname(target), linkedPath);
-    if (await pathExists(resolvedLinkedPath)) continue;
-    if (
-      !(await isLikelyPaperclipRuntimeSkillPath(resolvedLinkedPath, entry.name, {
-        requireSkillMarkdown: false,
-      }))
-    ) {
-      continue;
-    }
-
-    await fs.unlink(target).catch(() => {});
-    await onLog(
-      "stdout",
-      `[paperclip] Removed stale Codex skill "${entry.name}" from ${skillsHome}\n`,
-    );
-  }
-}
-
-function resolveCodexWorkspaceSkillsDir(cwd: string): string {
-  return path.join(cwd, ".agents", "skills");
-}
-
-type EnsureCodexSkillsInjectedOptions = {
-  skillsHome?: string;
-  skillsEntries?: Array<{ key: string; runtimeName: string; source: string }>;
-  desiredSkillNames?: string[];
-  linkSkill?: (source: string, target: string) => Promise<void>;
-};
-
-export async function ensureCodexSkillsInjected(
-  onLog: AdapterExecutionContext["onLog"],
-  options: EnsureCodexSkillsInjectedOptions = {},
-) {
-  const allSkillsEntries = options.skillsEntries ?? await readPaperclipRuntimeSkillEntries({}, __moduleDir);
-  const desiredSkillNames =
-    options.desiredSkillNames ?? allSkillsEntries.map((entry) => entry.key);
-  const desiredSet = new Set(desiredSkillNames);
-  const skillsEntries = allSkillsEntries.filter((entry) => desiredSet.has(entry.key));
-  if (skillsEntries.length === 0) return;
-
-  const skillsHome = options.skillsHome ?? resolveCodexWorkspaceSkillsDir(process.cwd());
-  await fs.mkdir(skillsHome, { recursive: true });
-  const linkSkill = options.linkSkill;
-  const seenRuntimeNames = new Set<string>();
-  const uniqueSkillsEntries = skillsEntries.filter((entry) => {
-    if (seenRuntimeNames.has(entry.runtimeName)) return false;
-    seenRuntimeNames.add(entry.runtimeName);
-    return true;
-  });
-  const injectionLogs = await Promise.all(uniqueSkillsEntries.map(async (entry) => {
-    const target = path.join(skillsHome, entry.runtimeName);
-    const logs: Array<{ stream: "stdout" | "stderr"; chunk: string }> = [];
-
-    try {
-      const existing = await fs.lstat(target).catch(() => null);
-      if (existing?.isSymbolicLink()) {
-        const linkedPath = await fs.readlink(target).catch(() => null);
-        const resolvedLinkedPath = linkedPath ? path.resolve(path.dirname(target), linkedPath) : null;
-        if (resolvedLinkedPath === entry.source) return logs;
-        if (
-          resolvedLinkedPath &&
-          (await isLikelyPaperclipRuntimeSkillPath(resolvedLinkedPath, entry.runtimeName))
-        ) {
-          await fs.unlink(target);
-          if (linkSkill) {
-            await linkSkill(entry.source, target);
-          } else {
-            await fs.symlink(entry.source, target);
-          }
-          logs.push({ stream: "stdout", chunk: `[paperclip] Repaired Codex skill "${entry.runtimeName}" into ${skillsHome}\n` });
-          return logs;
-        }
-      }
-
-      const result = await ensurePaperclipSkillSymlink(entry.source, target, linkSkill);
-      if (result !== "skipped") {
-        logs.push({ stream: "stdout", chunk: `[paperclip] ${result === "repaired" ? "Repaired" : "Injected"} Codex skill "${entry.runtimeName}" into ${skillsHome}\n` });
-      }
-    } catch (err) {
-      logs.push({ stream: "stderr", chunk: `[paperclip] Failed to inject Codex skill "${entry.key}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n` });
-    }
-    return logs;
-  }));
-  for (const entryLogs of injectionLogs) {
-    for (const message of entryLogs) await onLog(message.stream, message.chunk);
-  }
-
-  await pruneBrokenUnavailablePaperclipSkillSymlinks(
-    skillsHome,
-    uniqueSkillsEntries.map((entry) => entry.runtimeName),
-    onLog,
-  );
-}
-
-export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
-
-  const promptTemplate = asString(
-    config.promptTemplate,
-    "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work. Follow the Paperclip heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.",
-  );
-  const command = asString(config.command, "codex");
-  const model = asString(config.model, "");
-  const modelReasoningEffort = asString(
-    config.modelReasoningEffort,
-    asString(config.reasoningEffort, ""),
-  );
-  const workspaceContext = parseObject(context.paperclipWorkspace);
-  const workspaceCwd = asString(workspaceContext.cwd, "");
-  const workspaceSource = asString(workspaceContext.source, "");
-  const workspaceStrategy = asString(workspaceContext.strategy, "");
-  const workspaceId = asString(workspaceContext.workspaceId, "");
-  const workspaceRepoUrl = asString(workspaceContext.repoUrl, "");
-  const workspaceRepoRef = asString(workspaceContext.repoRef, "");
-  const workspaceBranch = asString(workspaceContext.branchName, "");
-  const workspaceWorktreePath = asString(workspaceContext.worktreePath, "");
-  const agentHome = asString(workspaceContext.agentHome, "");
-  const workspaceHints = Array.isArray(context.paperclipWorkspaces)
-    ? context.paperclipWorkspaces.filter(
-        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
-      )
-    : [];
-  const runtimeServiceIntents = Array.isArray(context.paperclipRuntimeServiceIntents)
-    ? context.paperclipRuntimeServiceIntents.filter(
-        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
-      )
-    : [];
-  const runtimeServices = Array.isArray(context.paperclipRuntimeServices)
-    ? context.paperclipRuntimeServices.filter(
-        (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
-      )
-    : [];
-  const runtimePrimaryUrl = asString(context.paperclipRuntimePrimaryUrl, "");
-  const configuredCwd = asString(config.cwd, "");
-  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
-  const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
-  const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
-  const envConfig = parseObject(config.env);
-  const configuredCodexHome =
-    typeof envConfig.CODEX_HOME === "string" && envConfig.CODEX_HOME.trim().length > 0
-      ? path.resolve(envConfig.CODEX_HOME.trim())
-      : null;
-  const codexSkillEntries = await readPaperclipRuntimeSkillEntries(config, __moduleDir);
-  const desiredSkillNames = resolveCodexDesiredSkillNames(config, codexSkillEntries);
-  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
-  const preparedManagedCodexHome =
-    configuredCodexHome ? null : await prepareManagedCodexHome(process.env, onLog, agent.companyId);
-  const defaultCodexHome = resolveManagedCodexHomeDir(process.env, agent.companyId);
-  const effectiveCodexHome = configuredCodexHome ?? preparedManagedCodexHome ?? defaultCodexHome;
-  await fs.mkdir(effectiveCodexHome, { recursive: true });
-  const codexWorkspaceSkillsDir = resolveCodexWorkspaceSkillsDir(cwd);
-  await ensureCodexSkillsInjected(
-    onLog,
-    {
-      skillsHome: codexWorkspaceSkillsDir,
-      skillsEntries: codexSkillEntries,
-      desiredSkillNames,
-    },
-  );
-  const hasExplicitApiKey =
-    typeof envConfig.PAPERCLIP_API_KEY === "string" && envConfig.PAPERCLIP_API_KEY.trim().length > 0;
-  const env: Record<string, string> = { ...buildPaperclipEnv(agent, { context }) };
-  env.CODEX_HOME = effectiveCodexHome;
-  env.PAPERCLIP_RUN_ID = runId;
-  const wakeTaskId =
-    (typeof context.taskId === "string" && context.taskId.trim().length > 0 && context.taskId.trim()) ||
-    (typeof context.issueId === "string" && context.issueId.trim().length > 0 && context.issueId.trim()) ||
-    null;
-  const wakeReason =
-    typeof context.wakeReason === "string" && context.wakeReason.trim().length > 0
-      ? context.wakeReason.trim()
-      : null;
-  const wakeCommentId =
-    (typeof context.wakeCommentId === "string" && context.wakeCommentId.trim().length > 0 && context.wakeCommentId.trim()) ||
-    (typeof context.commentId === "string" && context.commentId.trim().length > 0 && context.commentId.trim()) ||
-    null;
-  const approvalId =
-    typeof context.approvalId === "string" && context.approvalId.trim().length > 0
-      ? context.approvalId.trim()
-      : null;
-  const approvalStatus =
-    typeof context.approvalStatus === "string" && context.approvalStatus.trim().length > 0
-      ? context.approvalStatus.trim()
-      : null;
-  const linkedIssueIds = Array.isArray(context.issueIds)
-    ? context.issueIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    : [];
-  if (wakeTaskId) {
-    env.PAPERCLIP_TASK_ID = wakeTaskId;
-  }
-  if (wakeReason) {
-    env.PAPERCLIP_WAKE_REASON = wakeReason;
-  }
-  if (wakeCommentId) {
-    env.PAPERCLIP_WAKE_COMMENT_ID = wakeCommentId;
-  }
-  if (approvalId) {
-    env.PAPERCLIP_APPROVAL_ID = approvalId;
-  }
-  if (approvalStatus) {
-    env.PAPERCLIP_APPROVAL_STATUS = approvalStatus;
-  }
-  if (linkedIssueIds.length > 0) {
-    env.PAPERCLIP_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
-  }
-  if (effectiveWorkspaceCwd) {
-    env.PAPERCLIP_WORKSPACE_CWD = effectiveWorkspaceCwd;
-  }
-  if (workspaceSource) {
-    env.PAPERCLIP_WORKSPACE_SOURCE = workspaceSource;
-  }
-  if (workspaceStrategy) {
-    env.PAPERCLIP_WORKSPACE_STRATEGY = workspaceStrategy;
-  }
-  if (workspaceId) {
-    env.PAPERCLIP_WORKSPACE_ID = workspaceId;
-  }
-  if (workspaceRepoUrl) {
-    env.PAPERCLIP_WORKSPACE_REPO_URL = workspaceRepoUrl;
-  }
-  if (workspaceRepoRef) {
-    env.PAPERCLIP_WORKSPACE_REPO_REF = workspaceRepoRef;
-  }
-  if (workspaceBranch) {
-    env.PAPERCLIP_WORKSPACE_BRANCH = workspaceBranch;
-  }
-  if (workspaceWorktreePath) {
-    env.PAPERCLIP_WORKSPACE_WORKTREE_PATH = workspaceWorktreePath;
-  }
-  if (agentHome) {
-    env.AGENT_HOME = agentHome;
-  }
-  if (workspaceHints.length > 0) {
-    env.PAPERCLIP_WORKSPACES_JSON = JSON.stringify(workspaceHints);
-  }
-  if (runtimeServiceIntents.length > 0) {
-    env.PAPERCLIP_RUNTIME_SERVICE_INTENTS_JSON = JSON.stringify(runtimeServiceIntents);
-  }
-  if (runtimeServices.length > 0) {
-    env.PAPERCLIP_RUNTIME_SERVICES_JSON = JSON.stringify(runtimeServices);
-  }
-  if (runtimePrimaryUrl) {
-    env.PAPERCLIP_RUNTIME_PRIMARY_URL = runtimePrimaryUrl;
-  }
-  for (const [k, v] of Object.entries(envConfig)) {
-    if (typeof v === "string") env[k] = v;
-  }
-  if (!hasExplicitApiKey && authToken) {
-    env.PAPERCLIP_API_KEY = authToken;
-  }
-  const effectiveEnv = Object.fromEntries(
-    Object.entries({ ...process.env, ...env }).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
-  const billingType = resolveCodexBillingType(effectiveEnv);
-  const runtimeEnv = ensurePathInEnv(effectiveEnv);
-  await ensureCommandResolvable(command, cwd, runtimeEnv);
-
-  const timeoutSec = asNumber(config.timeoutSec, 0);
-  const graceSec = asNumber(config.graceSec, 20);
-  const extraArgs = (() => {
-    const fromExtraArgs = asStringArray(config.extraArgs);
-    if (fromExtraArgs.length > 0) return fromExtraArgs;
-    return asStringArray(config.args);
-  })();
-
-  const runtimeSessionParams =
-    codexFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? parseObject(runtime.sessionParams);
-  const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
-  const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(cwd));
-  const sessionId = canResumeSession ? runtimeSessionId : null;
-  if (runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[paperclip] Codex session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${cwd}".\n`,
-    );
-  }
-  const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
-  const resolvedInstructionsFilePath = instructionsFilePath
-    ? path.resolve(cwd, instructionsFilePath)
-    : "";
-  const instructionsDir = resolvedInstructionsFilePath ? `${path.dirname(resolvedInstructionsFilePath)}/` : "";
+  const rawPath = asString(config.instructionsFilePath, "").trim();
+  const resolvedPath = rawPath ? path.resolve(cwd, rawPath) : "";
+  const instructionsDir = resolvedPath ? `${path.dirname(resolvedPath)}/` : "";
   let instructionsPrefix = "";
-  let instructionsChars = 0;
-  if (resolvedInstructionsFilePath) {
+  if (resolvedPath) {
     try {
-      const loadedInstructions = applyInstructionInjectionPolicy(
-        await loadInstructionsWithInlinedReferences(resolvedInstructionsFilePath),
-        context,
-      );
-      const instructionsContents = loadedInstructions.content;
-      instructionsPrefix =
-        `${instructionsContents}\n\n` +
-        `The above agent instructions were loaded from ${resolvedInstructionsFilePath}. ` +
-        `Resolve any relative file references from ${instructionsDir}.\n\n`;
-      instructionsChars = instructionsPrefix.length;
-      await onLog(
-        "stdout",
-        `[paperclip] Loaded agent instructions file: ${resolvedInstructionsFilePath}\n`,
-      );
-      for (const includedPath of loadedInstructions.includedPaths) {
-        await onLog("stdout", `[paperclip] Inlined referenced agent instructions file: ${includedPath}\n`);
-      }
-      for (const warning of loadedInstructions.warnings) {
-        await onLog("stdout", `[paperclip] Warning: ${warning}\n`);
-      }
+      const loaded = applyInstructionInjectionPolicy(await loadInstructionsWithInlinedReferences(resolvedPath), context);
+      instructionsPrefix = `${loaded.content}\n\nThe above agent instructions were loaded from ${resolvedPath}. Resolve any relative file references from ${instructionsDir}.\n\n`;
+      await onLog("stdout", `[paperclip] Loaded agent instructions file: ${resolvedPath}\n`);
+      for (const included of loaded.includedPaths) await onLog("stdout", `[paperclip] Inlined referenced agent instructions file: ${included}\n`);
+      for (const warning of loaded.warnings) await onLog("stdout", `[paperclip] Warning: ${warning}\n`);
     } catch (err) {
       clearInstructionInjectionDelivery(context);
-      instructionsPrefix = "";
-      instructionsChars = 0;
-      const reason = err instanceof Error ? err.message : String(err);
-      await onLog(
-        "stdout",
-        `[paperclip] Warning: could not read agent instructions file "${resolvedInstructionsFilePath}": ${reason}\n`,
-      );
+      await onLog("stdout", `[paperclip] Warning: could not read agent instructions file "${resolvedPath}": ${err instanceof Error ? err.message : String(err)}\n`);
     }
   }
-  const commandNotes = (() => {
-    if (!resolvedInstructionsFilePath) return [] as string[];
-    if (instructionsPrefix.length > 0) {
-      return [
-        `Loaded agent instructions from ${resolvedInstructionsFilePath}`,
-        `Prepended instructions + path directive to stdin prompt (relative references from ${instructionsDir}).`,
-      ];
-    }
-    return [
-      `Configured instructionsFilePath ${resolvedInstructionsFilePath}, but file could not be read; continuing without injected instructions.`,
-    ];
-  })();
-  const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
-  const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
-  };
-  const renderedPrompt = renderTemplate(promptTemplate, templateData);
-  const renderedBootstrapPrompt =
-    !sessionId && bootstrapPromptTemplate.trim().length > 0
-      ? renderTemplate(bootstrapPromptTemplate, templateData).trim()
-      : "";
+  const commandNotes = !resolvedPath ? [] : instructionsPrefix.length > 0
+    ? [`Loaded agent instructions from ${resolvedPath}`, `Prepended instructions + path directive to stdin prompt (relative references from ${instructionsDir}).`]
+    : [`Configured instructionsFilePath ${resolvedPath}, but file could not be read; continuing without injected instructions.`];
+  const data = { agentId: agent.id, companyId: agent.companyId, runId, company: { id: agent.companyId }, agent, run: { id: runId, source: "on_demand" }, context };
+  const renderedPrompt = renderTemplate(asString(config.promptTemplate, DEFAULT_PROMPT_TEMPLATE), data);
+  const bootstrapTemplate = asString(config.bootstrapPromptTemplate, "");
+  const renderedBootstrap = !sessionId && bootstrapTemplate.trim().length > 0 ? renderTemplate(bootstrapTemplate, data).trim() : "";
   const runtimeBrief = buildPaperclipRuntimeBrief(context);
-  const prompt = joinPromptSections([
-    instructionsPrefix,
-    renderedBootstrapPrompt,
-    runtimeBrief,
-    renderedPrompt,
-  ]);
-  const promptMetrics = {
-    promptChars: prompt.length,
-    instructionsChars,
-    bootstrapPromptChars: renderedBootstrapPrompt.length,
-    sessionHandoffChars: runtimeBrief.length,
-    heartbeatPromptChars: renderedPrompt.length,
+  const prompt = joinPromptSections([instructionsPrefix, renderedBootstrap, runtimeBrief, renderedPrompt]);
+  return {
+    prompt, commandNotes,
+    promptMetrics: {
+      promptChars: prompt.length, instructionsChars: instructionsPrefix.length,
+      bootstrapPromptChars: renderedBootstrap.length, sessionHandoffChars: runtimeBrief.length, heartbeatPromptChars: renderedPrompt.length,
+    },
   };
+}
 
-  const emitSessionUpdate = (() => {
-    const seen = new Set<string>();
-    return async (sessionId: string | null) => {
-      if (!sessionId || seen.has(sessionId) || !ctx.onSessionUpdate) return;
-      seen.add(sessionId);
-      await ctx.onSessionUpdate({
-        sessionId,
-        sessionParams: {
-          sessionId,
-          cwd,
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
-          ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
-        },
-        sessionDisplayId: sessionId,
-        source: "stdout",
-        confidence: "provider_reported",
-        observedAt: new Date().toISOString(),
-      });
-    };
-  })();
+export async function execute(ctx: ThinAdapterExecutionContext): Promise<AdapterExecutionResult> {
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken, preparedExecution, signal } = ctx;
+  if (signal?.aborted) {
+    return { exitCode: null, signal: "SIGTERM", timedOut: false, errorMessage: "Execution aborted before start", clearSession: false };
+  }
+  const command = asString(config.command, "codex");
+  const model = asString(config.model, "");
+  const effort = asString(config.modelReasoningEffort, asString(config.reasoningEffort, ""));
+  const timeoutSec = asNumber(config.timeoutSec, 0);
+  const graceSec = asNumber(config.graceSec, 20);
+  const extraArgs = asStringArray(config.extraArgs).length > 0 ? asStringArray(config.extraArgs) : asStringArray(config.args);
+  const workspace = parseObject(context.paperclipWorkspace);
 
-  const maybeEmitSessionUpdateFromStdoutLine = async (line: string) => {
-    const event = parseJson(line);
-    if (!event) return;
-    if (asString(event.type, "") !== "thread.started") return;
-    const reportedSessionId = asString(event.thread_id, "").trim();
-    if (!reportedSessionId) return;
-    await emitSessionUpdate(reportedSessionId);
-  };
+  const baseEnv = preparedExecution ? null : buildThinAdapterBaseEnv({ runId, agent, config, context, authToken });
+  const cwd = preparedExecution ? preparedExecution.cwd : baseEnv!.cwdInfo.cwd;
+  const runtimeEnv: Record<string, string> = preparedExecution ? { ...preparedExecution.env } : { ...baseEnv!.runtimeEnv };
+  const redactedEnv: Record<string, string> = preparedExecution ? { ...preparedExecution.redactedEnv } : { ...baseEnv!.redactedEnv };
 
-  const runAttempt = async (resumeSessionId: string | null) => {
-    const args = codexFlavor.buildArgs({
-      command, prompt, resumeSessionId, model, extraArgs, config,
-      effort: modelReasoningEffort,
-      maxTurns: asNumber(config.maxTurns, 0),
-    });
-    const sensitiveValues = [env.PAPERCLIP_API_KEY, authToken].filter(
-      (value): value is string => typeof value === "string" && value.trim().length > 0,
-    );
-    if (onMeta) {
-      await onMeta({
-        adapterType: "codex_local",
-        command,
-        cwd,
-        commandNotes,
-        commandArgs: args.map((value, idx) => {
-          if (idx === args.length - 1 && value !== "-") return `<prompt ${prompt.length} chars>`;
-          return value;
-        }),
-        env: redactEnvForLogs(env),
-        prompt,
-        promptMetrics,
-        context,
-      });
+  let sessionId = preparedExecution ? preparedExecution.resumeSessionId : null;
+  if (!preparedExecution) {
+    const stored = codexFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? parseObject(runtime.sessionParams);
+    const storedId = asString(stored.sessionId, runtime.sessionId ?? "");
+    const storedCwd = asString(stored.cwd, "");
+    const matchesCwd = storedId.length > 0 && (storedCwd.length === 0 || path.resolve(storedCwd) === path.resolve(cwd));
+    sessionId = matchesCwd ? storedId : null;
+    if (storedId && !matchesCwd) {
+      await onLog("stdout", `[paperclip] Codex session "${storedId}" was saved for cwd "${storedCwd}" and will not be resumed in "${cwd}".\n`);
     }
-
-    let stdoutBuffer = "";
-    const proc = await runChildProcess(runId, command, args, {
-      cwd,
-      env,
-      stdin: prompt,
-      timeoutSec,
-      graceSec,
-      fatalOnLogError: true,
-      onSpawn,
-      onLog: async (stream, chunk) => {
-        if (stream === "stdout") {
-          stdoutBuffer += chunk;
-          const lines = stdoutBuffer.split("\n");
-          stdoutBuffer = lines.pop() ?? "";
-          for (const line of lines) {
-            await maybeEmitSessionUpdateFromStdoutLine(line);
-            await onLog(stream, `${sanitizeCodexLogLine(line, sensitiveValues)}\n`);
-          }
-          return;
-        }
-        const cleaned = stripCodexRolloutNoise(chunk);
-        if (!cleaned.trim()) return;
-        await onLog(stream, cleaned);
-      },
-    });
-    if (stdoutBuffer) {
-      await onLog("stdout", sanitizeCodexLogLine(stdoutBuffer, sensitiveValues));
-    }
-    const cleanedStderr = stripCodexRolloutNoise(proc.stderr);
-    const sanitizedStdout = sanitizeCodexLogStream(proc.stdout, sensitiveValues);
-    return {
-      proc: {
-        ...proc,
-        stdout: sanitizedStdout,
-        stderr: cleanedStderr,
-      },
-      rawStderr: proc.stderr,
-      parsed: parseCodexJsonl(sanitizedStdout),
-    };
-  };
-
-  const toResult = (
-    attempt: { proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string }; rawStderr: string; parsed: ReturnType<typeof parseCodexJsonl> },
-    clearSessionOnMissingSession = false,
-  ): AdapterExecutionResult => {
-    if (attempt.proc.timedOut) {
-      return {
-        exitCode: attempt.proc.exitCode,
-        signal: attempt.proc.signal,
-        timedOut: true,
-        errorMessage: `Timed out after ${timeoutSec}s`,
-        clearSession: clearSessionOnMissingSession,
-      };
-    }
-
-    const resolvedSessionId = attempt.parsed.sessionId ?? (
-      clearSessionOnMissingSession ? null : runtimeSessionId ?? runtime.sessionId ?? null
-    );
-    const resolvedSessionParams = resolvedSessionId
-      ? ({
-        sessionId: resolvedSessionId,
-        cwd,
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(workspaceRepoUrl ? { repoUrl: workspaceRepoUrl } : {}),
-        ...(workspaceRepoRef ? { repoRef: workspaceRepoRef } : {}),
-      } as Record<string, unknown>)
-      : null;
-    const parsedError = typeof attempt.parsed.errorMessage === "string" ? attempt.parsed.errorMessage.trim() : "";
-    const stderrLine = firstNonEmptyLine(attempt.proc.stderr);
-    const fallbackErrorMessage =
-      parsedError ||
-      stderrLine ||
-      `Codex exited with code ${attempt.proc.exitCode ?? -1}`;
-    const isSuccess = (attempt.proc.exitCode ?? 0) === 0;
-    const codexAuthErrorCode = isSuccess ? null : resolveCodexAuthErrorCode(fallbackErrorMessage);
-
-    return {
-      exitCode: attempt.proc.exitCode,
-      signal: attempt.proc.signal,
-      timedOut: false,
-      errorMessage:
-        isSuccess
-          ? null
-          : fallbackErrorMessage,
-      errorCode: codexAuthErrorCode,
-      usage: attempt.parsed.usage,
-      sessionId: resolvedSessionId,
-      sessionParams: resolvedSessionParams,
-      sessionDisplayId: resolvedSessionId,
-      provider: "openai",
-      biller: resolveCodexBiller(effectiveEnv, billingType),
-      model,
-      billingType,
-      costUsd: null,
-      resultJson: {
-        stdout: attempt.proc.stdout,
-        stderr: attempt.proc.stderr,
-      },
-      summary: attempt.parsed.summary,
-      clearSession: Boolean(clearSessionOnMissingSession && !resolvedSessionId),
-    };
-  };
-
-  const initial = await runAttempt(sessionId);
-  if (
-    sessionId &&
-    !initial.proc.timedOut &&
-    (initial.proc.exitCode ?? 0) !== 0 &&
-    isCodexUnknownSessionError(initial.proc.stdout, initial.rawStderr)
-  ) {
-    if (instructionInjectionRequiresSameSession(context)) {
-      return {
-        ...toResult(initial, true),
-        sessionId: null,
-        sessionParams: null,
-        sessionDisplayId: null,
-        clearSession: true,
-      };
-    }
-    await onLog(
-      "stdout",
-      `[paperclip] Codex resume session "${sessionId}" is unavailable; retrying with a fresh session.\n`,
-    );
-    const retry = await runCodexRetryAttempt(initial, () => runAttempt(null));
-    if (retry.startBlocked) {
-      return {
-        ...toResult(retry.attempt, true),
-        sessionId: null,
-        sessionParams: null,
-        sessionDisplayId: null,
-        clearSession: true,
-      };
-    }
-    return toResult(retry.attempt, true);
   }
 
-  return toResult(initial);
+  await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
+  const envConfig = parseObject(config.env);
+  for (const [k, v] of Object.entries(envConfig)) {
+    if (k.startsWith("PAPERCLIP_TEST_") && typeof v === "string") runtimeEnv[k] = v;
+  }
+  const configuredCodexHome = typeof envConfig.CODEX_HOME === "string" && envConfig.CODEX_HOME.trim().length > 0 ? path.resolve(envConfig.CODEX_HOME.trim()) : null;
+  const preparedManagedCodexHome = configuredCodexHome ? null : await prepareManagedCodexHome(process.env, onLog, agent.companyId);
+  const effectiveCodexHome = configuredCodexHome ?? preparedManagedCodexHome ?? resolveManagedCodexHomeDir(process.env, agent.companyId);
+  await fs.mkdir(effectiveCodexHome, { recursive: true });
+  runtimeEnv.CODEX_HOME = effectiveCodexHome;
+  redactedEnv.CODEX_HOME = effectiveCodexHome;
+
+  if (!preparedExecution?.skillsDir) {
+    const entries = await readCodexRuntimeSkillEntries(config);
+    await ensureCodexSkillsInjected(onLog, {
+      skillsHome: path.join(cwd, ".agents", "skills"),
+      skillsEntries: entries,
+      desiredSkillNames: preparedExecution?.desiredSkills ?? resolveCodexDesiredSkillNames(config, entries),
+    });
+  }
+  await ensureCommandResolvable(command, cwd, runtimeEnv);
+
+  const fallback = preparedExecution ? null : await buildStandalonePrompt(runId, cwd, agent, config, context, sessionId, onLog);
+  const prompt = preparedExecution ? preparedExecution.prompt : fallback!.prompt;
+  const promptMetrics = preparedExecution?.promptMetrics ?? fallback?.promptMetrics ?? { promptChars: prompt.length };
+  const commandNotes = preparedExecution?.commandNotes ?? fallback?.commandNotes ?? [];
+  const args = codexFlavor.buildArgs({ command, prompt, resumeSessionId: sessionId, model, extraArgs, config, effort, maxTurns: asNumber(config.maxTurns, 0) });
+
+  if (onMeta) {
+    await onMeta({
+      adapterType: "codex_local", command, cwd, commandNotes,
+      commandArgs: args.map((v, idx) => (idx === args.length - 1 && v !== "-" ? `<prompt ${prompt.length} chars>` : v)),
+      env: redactedEnv, prompt, promptMetrics, context,
+    });
+  }
+
+  const seenSessionIds = new Set<string>();
+  const emitSessionUpdate = async (line: string) => {
+    const event = parseJson(line);
+    if (!event || asString(event.type, "") !== "thread.started" || !ctx.onSessionUpdate) return;
+    const reportedId = asString(event.thread_id, "").trim();
+    if (!reportedId || seenSessionIds.has(reportedId)) return;
+    seenSessionIds.add(reportedId);
+    await ctx.onSessionUpdate({
+      sessionId: reportedId, sessionParams: buildSessionParams(reportedId, cwd, workspace),
+      sessionDisplayId: reportedId, source: "stdout", confidence: "provider_reported", observedAt: new Date().toISOString(),
+    });
+  };
+
+  const emitActivity = createThrottledOutputActivityEmitter(ctx.onActivity);
+  const sensitiveValues = [runtimeEnv.PAPERCLIP_API_KEY, authToken].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+  let stdoutBuffer = "";
+  const proc = await runChildProcess(runId, command, args, {
+    cwd, env: runtimeEnv, stdin: prompt, timeoutSec, graceSec, fatalOnLogError: true,
+    onSpawn: onSpawn || signal ? async (meta) => {
+      if (signal) {
+        queueMicrotask(() => {
+          const tracked = runningProcesses.get(runId);
+          if (tracked) terminateChildProcessWithEscalation(tracked.child, graceSec, { signal });
+        });
+      }
+      await onSpawn?.(meta);
+    } : undefined,
+    onLog: async (stream, chunk) => {
+      if (stream === "stdout") {
+        await emitActivity("stdout").catch(() => {});
+        stdoutBuffer += chunk;
+        const lines = stdoutBuffer.split("\n");
+        stdoutBuffer = lines.pop() ?? "";
+        for (const line of lines) {
+          await emitSessionUpdate(line);
+          await onLog(stream, `${sanitizeCodexLogLine(line, sensitiveValues)}\n`);
+        }
+        return;
+      }
+      const cleaned = stripCodexRolloutNoise(chunk);
+      if (!cleaned.trim()) return;
+      await emitActivity("stderr").catch(() => {});
+      await onLog(stream, cleaned);
+    },
+  });
+  if (stdoutBuffer) await onLog("stdout", sanitizeCodexLogLine(stdoutBuffer, sensitiveValues));
+
+  const cleanedStderr = stripCodexRolloutNoise(proc.stderr);
+  const sanitizedStdout = sanitizeCodexLogStream(proc.stdout, sensitiveValues);
+  const parsed = parseCodexJsonl(sanitizedStdout);
+  if (proc.timedOut) {
+    return { exitCode: proc.exitCode, signal: proc.signal, timedOut: true, errorMessage: `Timed out after ${timeoutSec}s`, clearSession: false };
+  }
+
+  const isSuccess = (proc.exitCode ?? 0) === 0;
+  const isUnknownSession = Boolean(sessionId) && !isSuccess && isCodexUnknownSessionError(sanitizedStdout, proc.stderr);
+  const { billingType, biller } = resolveCodexBilling(runtimeEnv);
+  const resolvedSessionId = isUnknownSession ? null : (parsed.sessionId ?? sessionId ?? null);
+  const fallbackError = (typeof parsed.errorMessage === "string" ? parsed.errorMessage.trim() : "") || firstNonEmptyLine(cleanedStderr) || `Codex exited with code ${proc.exitCode ?? -1}`;
+
+  return {
+    exitCode: proc.exitCode, signal: proc.signal, timedOut: false,
+    errorMessage: isSuccess ? null : fallbackError,
+    errorCode: isSuccess ? null : isUnknownSession ? "unknown_session" : resolveCodexAuthErrorCode(fallbackError),
+    usage: parsed.usage, sessionId: resolvedSessionId,
+    sessionParams: resolvedSessionId ? buildSessionParams(resolvedSessionId, cwd, workspace) : null,
+    sessionDisplayId: resolvedSessionId, provider: "openai", biller, model, billingType, costUsd: null,
+    resultJson: { stdout: sanitizedStdout, stderr: cleanedStderr }, summary: parsed.summary, clearSession: isUnknownSession,
+  };
 }

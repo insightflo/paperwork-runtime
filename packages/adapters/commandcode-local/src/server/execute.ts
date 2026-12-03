@@ -1,71 +1,100 @@
 import path from "node:path";
 import {
-  buildPaperclipRuntimeBrief,
-  inferOpenAiCompatibleBiller,
-  joinPromptSections,
-  renderTemplate,
-  type AdapterExecutionContext,
-  type AdapterExecutionResult,
+  buildPaperclipRuntimeBrief, inferOpenAiCompatibleBiller, joinPromptSections, renderTemplate,
+  wrapOnLogWithThrottledActivity, type AdapterExecutionContext, type AdapterExecutionResult,
+  type ThinAdapterExecutionContext,
 } from "@paperclipai/adapter-utils";
-import {
-  applyInstructionInjectionPolicy,
-  clearInstructionInjectionDelivery,
-  instructionInjectionRequiresSameSession,
-  loadInstructionsWithInlinedReferences,
-} from "@paperclipai/adapter-utils/instructions";
-import {
-  asNumber,
-  asString,
-  ensureAbsoluteDirectory,
-  ensureCommandResolvable,
-  runChildProcess,
-} from "@paperclipai/adapter-utils/server-utils";
+import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
+import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { asNumber, asString, ensureAbsoluteDirectory, ensureCommandResolvable, runChildProcess, runningProcesses } from "@paperclipai/adapter-utils/server-utils";
 import { commandcodeFlavor } from "./commandcode-flavor.js";
-import type { ParsedCommandCodeOutput } from "./parse.js";
 import { ensureCommandCodeRunAdditionalDirectories } from "./settings.js";
-import { extractRunEndRecovery, extractRunTailRecovery, isCommandCodeUnknownSessionError, parseCommandCodeJsonl } from "./parse.js";
-import {
-  buildCommandCodeRunEnv,
-  resolveEffectiveCwd,
-  resolveExtraArgs,
-  sanitizeCommandCodeExtraArgs,
-} from "./env.js";
+import { isCommandCodeUnknownSessionError, parseCommandCodeJsonl, type ParsedCommandCodeOutput } from "./parse.js";
+import { extractRunEndRecovery, extractRunTailRecovery } from "./parse-recovery.js";
+import { buildCommandCodeRunEnv, resolveEffectiveCwd, resolveExtraArgs, sanitizeCommandCodeExtraArgs } from "./env.js";
 import { classifyOutcome, resolveErrorMessage, type Outcome } from "./outcome.js";
-import { runCommandCodeRetryAttempt } from "./retry-start-result.js";
 
 const DEFAULT_HEARTBEAT_PROMPT =
   "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work. Follow the Paperclip heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
 
-type RunProc = {
-  exitCode: number | null;
-  signal: string | null;
-  timedOut: boolean;
-  stdout: string;
-  stderr: string;
-};
+const firstNonEmptyLine = (text: string): string =>
+  text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 
-function firstNonEmptyLine(text: string): string {
-  return (
-    text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean) ?? ""
-  );
+const parseModelProvider = (model: string | null): string | null =>
+  model && model.includes("/") ? model.slice(0, model.indexOf("/")).trim() || null : null;
+
+async function buildStandalonePrompt(
+  runId: string, cwd: string, agent: AdapterExecutionContext["agent"],
+  config: Record<string, unknown>, context: Record<string, unknown>,
+  resumeId: string, onLog: AdapterExecutionContext["onLog"],
+) {
+  const rawPath = asString(config.instructionsFilePath, "").trim();
+  const resolvedPath = rawPath ? path.resolve(cwd, rawPath) : "";
+  const commandNotes: string[] = [];
+  let instructionsText = "";
+  if (resolvedPath) {
+    try {
+      const loaded = applyInstructionInjectionPolicy(await loadInstructionsWithInlinedReferences(resolvedPath), context);
+      instructionsText = loaded.content;
+      commandNotes.push(`Loaded agent instructions from ${resolvedPath}`);
+      await onLog("stdout", `[paperclip] Loaded agent instructions file: ${resolvedPath}\n`);
+      for (const included of loaded.includedPaths) await onLog("stdout", `[paperclip] Inlined referenced agent instructions file: ${included}\n`);
+      for (const warning of loaded.warnings) await onLog("stdout", `[paperclip] Warning: ${warning}\n`);
+    } catch (err) {
+      clearInstructionInjectionDelivery(context);
+      commandNotes.push(`Instructions file ${resolvedPath} could not be read; continuing without it.`);
+      await onLog("stdout", `[paperclip] Warning: could not read agent instructions file "${resolvedPath}": ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  }
+  const data = { agentId: agent.id, companyId: agent.companyId, runId, company: { id: agent.companyId }, agent, run: { id: runId, source: "on_demand" }, context };
+  const renderedInstructions = instructionsText ? renderTemplate(instructionsText, data) : "";
+  const bootstrapTemplate = asString(config.bootstrapPromptTemplate, "");
+  const renderedBootstrap = !resumeId && bootstrapTemplate.trim().length > 0 ? renderTemplate(bootstrapTemplate, data).trim() : "";
+  const runtimeBrief = buildPaperclipRuntimeBrief(context);
+  const renderedHeartbeat = renderTemplate(asString(config.promptTemplate, DEFAULT_HEARTBEAT_PROMPT), data);
+  const prompt = joinPromptSections([renderedInstructions, renderedBootstrap, runtimeBrief, renderedHeartbeat]);
+  return {
+    prompt, commandNotes,
+    promptMetrics: {
+      instructionsChars: renderedInstructions.length, promptChars: prompt.length,
+      bootstrapPromptChars: renderedBootstrap.length, sessionHandoffChars: runtimeBrief.length, heartbeatPromptChars: renderedHeartbeat.length,
+    },
+  };
 }
 
-function parseModelProvider(model: string | null): string | null {
-  if (!model || !model.includes("/")) return null;
-  return model.slice(0, model.indexOf("/")).trim() || null;
+function buildExecutionResult(
+  proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string },
+  parsed: ParsedCommandCodeOutput,
+  outcome: Outcome,
+  opts: { cwd: string; resumeId: string; timeoutSec: number; provider: string | null; biller: string; model: string; clearSession: boolean; unknownSession?: boolean },
+): AdapterExecutionResult {
+  if (proc.timedOut) {
+    return { exitCode: proc.exitCode, signal: proc.signal, timedOut: true, errorMessage: `Timed out after ${opts.timeoutSec}s`, clearSession: opts.clearSession };
+  }
+  const resolvedSessionId = opts.clearSession ? null : (parsed.sessionId ?? (opts.resumeId || null));
+  const rawExitCode = proc.exitCode;
+  const reportedExitCode = outcome.isFailure && !proc.signal && (rawExitCode === null || rawExitCode === 0) ? 1 : rawExitCode;
+  const outputDiagnostics = outcome.kind === "missing_result" ? (parsed.diagnostics ?? null) : null;
+  return {
+    exitCode: reportedExitCode, signal: proc.signal, timedOut: false,
+    errorMessage: resolveErrorMessage(outcome, { parsedError: parsed.errors[0] ?? null, stderrLine: firstNonEmptyLine(proc.stderr), rawExitCode }),
+    errorCode: opts.unknownSession ? "unknown_session" : outcome.errorCode,
+    errorMeta: outputDiagnostics ? { reason: "commandcode_missing_result", outputDiagnostics } : undefined,
+    usage: { inputTokens: parsed.usage.inputTokens, outputTokens: parsed.usage.outputTokens, cachedInputTokens: parsed.usage.cachedInputTokens },
+    sessionId: resolvedSessionId, sessionParams: resolvedSessionId ? { sessionId: resolvedSessionId, cwd: opts.cwd } : null,
+    sessionDisplayId: resolvedSessionId, provider: opts.provider, biller: opts.biller, model: opts.model || null, billingType: "unknown",
+    costUsd: parsed.costUsd,
+    resultJson: { stdout: proc.stdout, stderr: proc.stderr, ...(outputDiagnostics ? { outputDiagnostics } : {}) },
+    summary: parsed.finalMessage ?? (parsed.messages.join("\n\n").trim() || null),
+    clearSession: opts.clearSession,
+  };
 }
 
-function resolveCommandCodeBiller(env: Record<string, string>, provider: string | null): string {
-  return inferOpenAiCompatibleBiller(env, null) ?? provider ?? "commandcode";
-}
-
-export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
-  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken } = ctx;
-
-  const promptTemplate = asString(config.promptTemplate, DEFAULT_HEARTBEAT_PROMPT);
+export async function execute(ctx: ThinAdapterExecutionContext): Promise<AdapterExecutionResult> {
+  const { runId, agent, runtime, config, context, onLog, onMeta, onSpawn, authToken, preparedExecution, signal } = ctx;
+  if (signal?.aborted) {
+    return { exitCode: null, signal: "SIGTERM", timedOut: false, errorMessage: "Execution aborted before start", clearSession: false };
+  }
   const command = asString(config.command, "cmd");
   const model = asString(config.model, "").trim();
   const effort = asString(config.effort, asString(config.modelReasoningEffort, "")).trim();
@@ -75,245 +104,85 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const sanitized = sanitizeCommandCodeExtraArgs(resolveExtraArgs(config));
   if (sanitized.dropped.length > 0) {
-    await onLog(
-      "stderr",
-      `[paperclip] Dropped reserved Command Code flag(s) from extraArgs to protect enforced output, automation, model, max-turns, resume, and session settings: ${sanitized.dropped.join(" ")}\n`,
-    );
+    await onLog("stderr", `[paperclip] Dropped reserved Command Code flag(s) from extraArgs to protect enforced output, automation, model, max-turns, resume, and session settings: ${sanitized.dropped.join(" ")}\n`);
   }
-  const extraArgs = sanitized.args;
 
-  const workspace = resolveEffectiveCwd(config, context);
-  const cwd = workspace.cwd;
+  let cwd: string;
+  let runtimeEnv: Record<string, string>;
+  let redactedEnv: Record<string, string>;
+  let resumeId = "";
+  if (preparedExecution) {
+    cwd = preparedExecution.cwd;
+    runtimeEnv = { ...preparedExecution.env };
+    redactedEnv = { ...preparedExecution.redactedEnv };
+    resumeId = preparedExecution.resumeSessionId ?? "";
+  } else {
+    const workspace = resolveEffectiveCwd(config, context);
+    cwd = workspace.cwd;
+    ({ runtimeEnv, redactedEnv } = buildCommandCodeRunEnv({ runId, agent, config, context, authToken, workspace }));
+    const stored = commandcodeFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? {};
+    const runtimeSessionId = asString(stored.sessionId, asString(runtime.sessionId, ""));
+    const runtimeSessionCwd = asString(stored.cwd, "");
+    const matchesCwd = runtimeSessionId.length > 0 && (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(cwd));
+    resumeId = matchesCwd ? runtimeSessionId : "";
+    if (runtimeSessionId && !matchesCwd) {
+      await onLog("stdout", `[paperclip] Command Code session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${cwd}".\n`);
+    }
+  }
+
   await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
   // --add-dir is a no-op in `-p` mode: grant out-of-workspace reads via settings before spawn.
   await ensureCommandCodeRunAdditionalDirectories({ config, cwd, onLog });
-
-  const { runtimeEnv, redactedEnv } = buildCommandCodeRunEnv({
-    runId,
-    agent,
-    config,
-    context,
-    authToken,
-    workspace,
-  });
   await ensureCommandResolvable(command, cwd, runtimeEnv);
 
-  // Fold agent instructions + runtime brief into the single `-p` prompt.
-  const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
-  const resolvedInstructionsFilePath = instructionsFilePath ? path.resolve(cwd, instructionsFilePath) : "";
-  const bootstrapPromptTemplate = asString(config.bootstrapPromptTemplate, "");
-  const commandNotes: string[] = [];
+  const fallback = preparedExecution ? null : await buildStandalonePrompt(runId, cwd, agent, config, context, resumeId, onLog);
+  const prompt = preparedExecution
+    ? joinPromptSections([preparedExecution.systemPrompt ?? "", preparedExecution.prompt])
+    : fallback!.prompt;
+  const commandNotes = preparedExecution?.commandNotes ?? fallback?.commandNotes ?? [];
+  const promptMetrics = preparedExecution?.promptMetrics ?? fallback?.promptMetrics ?? { promptChars: prompt.length };
+  const args = commandcodeFlavor.buildArgs({ command, prompt, resumeSessionId: resumeId || null, model, effort, maxTurns, extraArgs: sanitized.args, config });
 
-  let instructionsText = "";
-  if (resolvedInstructionsFilePath) {
-    try {
-      const loaded = applyInstructionInjectionPolicy(
-        await loadInstructionsWithInlinedReferences(resolvedInstructionsFilePath),
-        ctx.context,
-      );
-      instructionsText = loaded.content;
-      commandNotes.push(`Loaded agent instructions from ${resolvedInstructionsFilePath}`);
-      await onLog("stdout", `[paperclip] Loaded agent instructions file: ${resolvedInstructionsFilePath}\n`);
-      for (const includedPath of loaded.includedPaths) {
-        await onLog("stdout", `[paperclip] Inlined referenced agent instructions file: ${includedPath}\n`);
-      }
-      for (const warning of loaded.warnings) {
-        await onLog("stdout", `[paperclip] Warning: ${warning}\n`);
-      }
-    } catch (err) {
-      clearInstructionInjectionDelivery(ctx.context);
-      instructionsText = "";
-      commandNotes.length = 0;
-      const reason = err instanceof Error ? err.message : String(err);
-      commandNotes.push(`Instructions file ${resolvedInstructionsFilePath} could not be read; continuing without it.`);
-      await onLog("stdout", `[paperclip] Warning: could not read agent instructions file "${resolvedInstructionsFilePath}": ${reason}\n`);
-    }
+  if (onMeta) {
+    await onMeta({ adapterType: "commandcode_local", command, cwd, commandNotes, commandArgs: args, env: redactedEnv, prompt, promptMetrics, context });
   }
 
-  const templateData = {
-    agentId: agent.id,
-    companyId: agent.companyId,
-    runId,
-    company: { id: agent.companyId },
-    agent,
-    run: { id: runId, source: "on_demand" },
-    context,
-  };
-  // Session resume: target an explicit id when the cwd still matches.
-  const storedSession = commandcodeFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? {};
-  const runtimeSessionId = asString(storedSession.sessionId, asString(runtime.sessionId, ""));
-  const runtimeSessionCwd = asString(storedSession.cwd, "");
-  const canResumeSession =
-    runtimeSessionId.length > 0 &&
-    (runtimeSessionCwd.length === 0 || path.resolve(runtimeSessionCwd) === path.resolve(cwd));
-  const resumeId = canResumeSession ? runtimeSessionId : "";
+  const proc = await runChildProcess(runId, command, args, {
+    cwd, env: runtimeEnv, timeoutSec, graceSec, fatalOnLogError: true,
+    onSpawn: onSpawn || signal ? async (meta) => {
+      if (signal) {
+        queueMicrotask(() => {
+          const tracked = runningProcesses.get(runId);
+          if (tracked) terminateChildProcessWithEscalation(tracked.child, graceSec, { signal });
+        });
+      }
+      await onSpawn?.(meta);
+    } : undefined,
+    onLog: wrapOnLogWithThrottledActivity(onLog, ctx.onActivity),
+  });
 
-  if (runtimeSessionId && !canResumeSession) {
-    await onLog(
-      "stdout",
-      `[paperclip] Command Code session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${cwd}".\n`,
-    );
-  }
-
-  const renderedInstructions = instructionsText ? renderTemplate(instructionsText, templateData) : "";
-  const renderedBootstrap = bootstrapPromptTemplate.trim().length > 0 ? renderTemplate(bootstrapPromptTemplate, templateData).trim() : "";
-  const runtimeBrief = buildPaperclipRuntimeBrief(context);
-  const renderedHeartbeat = renderTemplate(promptTemplate, templateData);
-  const buildUserPrompt = (includeBootstrap: boolean) => joinPromptSections([renderedInstructions, includeBootstrap ? renderedBootstrap : "", runtimeBrief, renderedHeartbeat]);
-
-  const provider = parseModelProvider(model || null);
-  const biller = resolveCommandCodeBiller(runtimeEnv, provider);
-
-  const runAttempt = async (sessionResumeId: string) => {
-    const userPrompt = buildUserPrompt(!canResumeSession || !sessionResumeId);
-    const args = commandcodeFlavor.buildArgs({
-      command, prompt: userPrompt, resumeSessionId: sessionResumeId || null,
-      model, effort, maxTurns, extraArgs, config,
-    });
-    if (onMeta) {
-      await onMeta({
-        adapterType: "commandcode_local",
-        command,
-        cwd,
-        commandNotes,
-        commandArgs: args,
-        env: redactedEnv,
-        prompt: userPrompt,
-        promptMetrics: {
-          instructionsChars: renderedInstructions.length,
-          promptChars: userPrompt.length,
-          bootstrapPromptChars: (!canResumeSession || !sessionResumeId) ? renderedBootstrap.length : 0,
-          sessionHandoffChars: runtimeBrief.length,
-          heartbeatPromptChars: renderedHeartbeat.length,
-        },
-        context,
-      });
-    }
-    const proc = await runChildProcess(runId, command, args, {
-      cwd,
-      env: runtimeEnv,
-      timeoutSec,
-      graceSec,
-      fatalOnLogError: true,
-      onSpawn,
-      onLog,
-    });
-    return { proc, parsed: parseCommandCodeJsonl(proc.stdout) };
-  };
-
-  const toResult = (
-    proc: RunProc,
-    parsed: ParsedCommandCodeOutput,
-    outcome: Outcome,
-    clearSession: boolean,
-  ): AdapterExecutionResult => {
-    if (proc.timedOut) {
-      return {
-        exitCode: proc.exitCode,
-        signal: proc.signal,
-        timedOut: true,
-        errorMessage: `Timed out after ${timeoutSec}s`,
-        clearSession,
-      };
-    }
-
-    const resolvedSessionId = clearSession ? null : (parsed.sessionId ?? (resumeId || null));
-    const resolvedSessionParams = resolvedSessionId ? { sessionId: resolvedSessionId, cwd } : null;
-    const stderrLine = firstNonEmptyLine(proc.stderr);
-    const rawExitCode = proc.exitCode;
-    const parsedError = parsed.errors[0] ?? null;
-    // A logical failure (error subtype, missing result, or permission denial)
-    // with OS exit 0 must not present contradictory exit metadata; synthesize
-    // exit 1 (OpenCode parity).
-    const logicalFailureNoExit = outcome.isFailure && (rawExitCode === null || rawExitCode === 0);
-    const reportedExitCode = logicalFailureNoExit ? 1 : rawExitCode;
-    const errorMessage = resolveErrorMessage(outcome, {
-      parsedError,
-      stderrLine,
-      rawExitCode,
-    });
-
-    const outputDiagnostics = outcome.kind === "missing_result" ? (parsed.diagnostics ?? null) : null;
-    return {
-      exitCode: reportedExitCode,
-      signal: proc.signal,
-      timedOut: false,
-      errorMessage,
-      errorCode: outcome.errorCode,
-      errorMeta: outputDiagnostics ? { reason: "commandcode_missing_result", outputDiagnostics } : undefined,
-      usage: {
-        inputTokens: parsed.usage.inputTokens,
-        outputTokens: parsed.usage.outputTokens,
-        cachedInputTokens: parsed.usage.cachedInputTokens,
-      },
-      sessionId: resolvedSessionId,
-      sessionParams: resolvedSessionParams,
-      sessionDisplayId: resolvedSessionId,
-      provider,
-      biller,
-      model: model || null,
-      billingType: "unknown",
-      costUsd: parsed.costUsd,
-      resultJson: { stdout: proc.stdout, stderr: proc.stderr, ...(outputDiagnostics ? { outputDiagnostics } : {}) },
-      summary: parsed.finalMessage ?? (parsed.messages.join("\n\n").trim() || null),
-      clearSession,
-    };
-  };
-
-  const initial = await runAttempt(resumeId);
-  let initialOutcome = classifyOutcome(initial.parsed, initial.proc.exitCode);
-
-  // [run_end/run-tail recovery] result 줄 부재(missing_result)지만 스트림 꼬리가 실행 완료를
-  //   증명하면 success 로 회복한다. 1차: 온전한 run_end 프레임. 2차: 마지막 turn_end(hadToolCalls
-  //   없음) + 그 직전 text-only message_end — CLI 1.26.0 이 거대 run_end 출력 중 끊기는 사례
-  //   (2026-08-19 A1 실측 10건 전부). 회복 시 finalText/usage/sessionId 를 반영해 청구·요약·
-  //   세션 연속이 정확해진다. 그 외는 기존대로 fail-closed(규칙 8).
-  if (initialOutcome.kind === "missing_result") {
-    const recovery = extractRunEndRecovery(initial.proc.stdout);
-    const tail = recovery.recovered ? recovery : extractRunTailRecovery(initial.proc.stdout);
+  const parsed = parseCommandCodeJsonl(proc.stdout);
+  let outcome = classifyOutcome(parsed, proc.exitCode);
+  if (outcome.kind === "missing_result") {
+    const recovery = extractRunEndRecovery(proc.stdout);
+    const tail = recovery.recovered ? recovery : extractRunTailRecovery(proc.stdout);
     if (tail.recovered) {
       const recoverySource = recovery.recovered ? "complete run_end frame" : "turn_end + final message_end tail";
       if (tail.finalMessage !== null) {
-        initial.parsed.finalMessage = tail.finalMessage;
-        initial.parsed.messages.push(tail.finalMessage);
+        parsed.finalMessage = tail.finalMessage;
+        parsed.messages.push(tail.finalMessage);
       }
       await onLog("stdout", `[paperclip] Command Code result line missing; recovered final outcome from the ${recoverySource} (stopReason=${tail.stopReason ?? "unknown"}).\n`);
-      initial.parsed.subtype = "success";
-      initial.parsed.stopReason = tail.stopReason;
-      if (tail.sessionId) initial.parsed.sessionId = tail.sessionId;
-      if (tail.usage) initial.parsed.usage = tail.usage;
-      initialOutcome = classifyOutcome(initial.parsed, initial.proc.exitCode);
+      parsed.subtype = "success";
+      parsed.stopReason = tail.stopReason;
+      if (tail.sessionId) parsed.sessionId = tail.sessionId;
+      if (tail.usage) parsed.usage = tail.usage;
+      outcome = classifyOutcome(parsed, proc.exitCode);
     }
   }
 
-  // Stale-session recovery: retry fresh, then preserve any new session id
-  // returned by the retry; clear only when the retry produced no new session.
-  if (
-    canResumeSession &&
-    initialOutcome.isFailure &&
-    isCommandCodeUnknownSessionError(initial.proc.stdout, initial.proc.stderr)
-  ) {
-    if (instructionInjectionRequiresSameSession(context)) {
-      return toResult(initial.proc, initial.parsed, initialOutcome, true);
-    }
-    await onLog("stdout", `[paperclip] Command Code session "${resumeId}" is unavailable; retrying with a fresh run.\n`);
-    const retry = await runCommandCodeRetryAttempt(
-      { proc: initial.proc, parsed: initial.parsed, outcome: initialOutcome },
-      async () => {
-        const attempt = await runAttempt("");
-        return {
-          proc: attempt.proc,
-          parsed: attempt.parsed,
-          outcome: classifyOutcome(attempt.parsed, attempt.proc.exitCode),
-        };
-      },
-    );
-    if (retry.startBlocked) {
-      return toResult(retry.attempt.proc, retry.attempt.parsed, retry.attempt.outcome, true);
-    }
-    const retryHasSession = Boolean(retry.attempt.parsed.sessionId);
-    return toResult(retry.attempt.proc, retry.attempt.parsed, retry.attempt.outcome, !retryHasSession);
-  }
-
-  return toResult(initial.proc, initial.parsed, initialOutcome, false);
+  const provider = parseModelProvider(model || null);
+  const biller = inferOpenAiCompatibleBiller(runtimeEnv, null) ?? provider ?? "commandcode";
+  const unknownSession = Boolean(resumeId) && !proc.timedOut && outcome.isFailure && isCommandCodeUnknownSessionError(proc.stdout, proc.stderr);
+  return buildExecutionResult(proc, parsed, outcome, { cwd, resumeId, timeoutSec, provider, biller, model, clearSession: unknownSession, unknownSession });
 }
