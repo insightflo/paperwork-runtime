@@ -1,0 +1,213 @@
+import { and, asc, eq, like, sql } from "drizzle-orm";
+import type { Db } from "@paperclipai/db";
+import { operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";
+import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Card = Pick<typeof operatorDecisions.$inferSelect, "id" | "companyId" | "requestKey" | "sourceId" | "sourceContext">;
+type Event = Pick<typeof workflowTransitionEvents.$inferSelect, "id" | "companyId" | "missionId" | "workflowRunId" | "eventType" | "payload">;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEAD_TARGET_EVENT = "mission_owner_dead_target_escalation";
+const TERMINAL_REPORT_EVENT = "terminal_mission_human_operator_report";
+const TERMINAL_REPORT_OPEN_STATUSES = new Set(["failed", "timed_out"]);
+const DEFAULT_BATCH_LIMIT = 100;
+export const RUN_RESUME_CANCEL_ACTOR_ID = "system:workflow-run-resume-cancel";
+export interface ResumeCancellationInput {
+  companyId: string; missionId: string; workflowRunId: string; trigger: string; now: Date; actorId?: string;
+}
+export interface ResumeSweepInput {
+  companyId?: string; missionId?: string; now?: Date; batchLimit?: number; actorId?: string; trigger?: string;
+}
+export interface ResumeCancellationResult {
+  checked: number; cancelled: number; cancelledIds: string[]; cancellations: { id: string; reason: string }[]; errors: number;
+}
+type Candidate = {
+  card: Card; workflowRunId: string; loopKey: string | null;
+  sourceEventType: typeof DEAD_TARGET_EVENT | typeof TERMINAL_REPORT_EVENT;
+};
+function emptyResult(): ResumeCancellationResult {
+  return { checked: 0, cancelled: 0, cancelledIds: [], cancellations: [], errors: 0 };
+}
+function uuid(value: unknown): string | null {
+  return typeof value === "string" && UUID_RE.test(value) ? value.toLowerCase() : null;
+}
+function objectRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function cardMissionId(sourceContext: unknown): string | null { return uuid(objectRecord(sourceContext).missionId); }
+function cardRunId(sourceContext: unknown): string | null {
+  const ctx = objectRecord(sourceContext);
+  const snapshot = objectRecord(ctx.targetSnapshot);
+  const values: string[] = [];
+  if (ctx.workflowRunId != null) {
+    const direct = uuid(ctx.workflowRunId);
+    if (!direct) return null;
+    values.push(direct);
+  }
+  if (snapshot.workflowRunId != null) {
+    const nested = uuid(snapshot.workflowRunId);
+    if (!nested) return null;
+    values.push(nested);
+  }
+  return values.length > 0 && new Set(values).size === 1 ? values[0]! : null;
+}
+function exactMoiKey(card: Card): boolean { return uuid(card.sourceId) !== null && card.requestKey === `moi1:${card.sourceId}`; }
+function terminalCorroborates(event: Event, payload: Record<string, unknown>, runId: string): boolean {
+  for (const value of [event.workflowRunId, payload.workflowRunId]) {
+    if (value != null && uuid(value) !== runId) return false;
+  }
+  if (!("failedRuns" in payload)) return true;
+  if (!Array.isArray(payload.failedRuns)) return false;
+  let found = false;
+  for (const row of payload.failedRuns) {
+    const id = uuid(objectRecord(row).id);
+    if (!id) return false;
+    if (id === runId) found = true;
+  }
+  return found;
+}
+function validateEvent(event: Event | null, missionId: string, runId: string): Omit<Candidate, "card"> | null {
+  if (!event || event.missionId !== missionId) return null;
+  const payload = objectRecord(event.payload);
+  if (event.eventType === DEAD_TARGET_EVENT) {
+    const loopKey = typeof payload.loopKey === "string" && payload.loopKey.trim().length > 0 ? payload.loopKey : null;
+    return payload.kind === DEAD_TARGET_EVENT && loopKey
+      ? { workflowRunId: runId, sourceEventType: DEAD_TARGET_EVENT, loopKey }
+      : null;
+  }
+  if (event.eventType === TERMINAL_REPORT_EVENT && terminalCorroborates(event, payload, runId)) {
+    return { workflowRunId: runId, sourceEventType: TERMINAL_REPORT_EVENT, loopKey: null };
+  }
+  return null;
+}
+async function evaluateCard(db: Db, card: Card, input: {
+  companyId: string; missionId: string; workflowRunId?: string;
+}): Promise<Candidate | null> {
+  if (card.companyId !== input.companyId || cardMissionId(card.sourceContext) !== input.missionId) return null;
+  if (!exactMoiKey(card)) return null;
+  const runId = cardRunId(card.sourceContext);
+  if (!runId || (input.workflowRunId && runId !== input.workflowRunId.toLowerCase())) return null;
+  const [event] = await db.select({
+    id: workflowTransitionEvents.id,
+    companyId: workflowTransitionEvents.companyId,
+    missionId: workflowTransitionEvents.missionId,
+    workflowRunId: workflowTransitionEvents.workflowRunId,
+    eventType: workflowTransitionEvents.eventType,
+    payload: workflowTransitionEvents.payload,
+  }).from(workflowTransitionEvents).where(and(
+    eq(workflowTransitionEvents.companyId, input.companyId),
+    eq(workflowTransitionEvents.id, card.sourceId),
+  )).limit(1);
+  const proven = validateEvent(event ?? null, input.missionId, runId);
+  return proven ? { card, ...proven } : null;
+}
+async function loadPendingCards(db: Db, input: { companyId?: string; missionId?: string; batchLimit: number }) {
+  return await db.select({
+    id: operatorDecisions.id,
+    companyId: operatorDecisions.companyId,
+    requestKey: operatorDecisions.requestKey,
+    sourceId: operatorDecisions.sourceId,
+    sourceContext: operatorDecisions.sourceContext,
+  }).from(operatorDecisions).where(and(
+    eq(operatorDecisions.status, "pending"),
+    eq(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
+    like(operatorDecisions.requestKey, "moi1:%"),
+    ...(input.companyId ? [eq(operatorDecisions.companyId, input.companyId)] : []),
+    ...(input.missionId ? [sql`${operatorDecisions.sourceContext}->>'missionId' = ${input.missionId}`] : []),
+  )).orderBy(asc(operatorDecisions.id)).limit(input.batchLimit);
+}
+function cancellationReason(runId: string): string { return `superseded_by_workflow_run_resumed:${runId}`; }
+async function cancelCandidate(tx: Tx, candidate: Candidate, input: {
+  workflowRunId: string; trigger: string; now: Date; actorId: string;
+}): Promise<boolean> {
+  return await cancelMissionHumanCard(tx, candidate.card, input.now, cancellationReason(input.workflowRunId), {
+    workflowRunId: input.workflowRunId,
+    sourceEventId: candidate.card.sourceId,
+    sourceEventType: candidate.sourceEventType,
+    loopKey: candidate.loopKey,
+    trigger: input.trigger,
+  }, input.actorId);
+}
+/** Canonical in-transaction cancellation for a run already proven resumed by its authority CAS. */
+export async function cancelRunFailureEscalationCardsForResumedRun(
+  tx: Tx,
+  input: ResumeCancellationInput,
+): Promise<ResumeCancellationResult> {
+  const runId = uuid(input.workflowRunId);
+  const missionId = uuid(input.missionId);
+  const result = emptyResult();
+  if (!runId || !missionId) return { ...result, errors: 1 };
+  const cards = await loadPendingCards(tx as unknown as Db, { companyId: input.companyId, missionId, batchLimit: DEFAULT_BATCH_LIMIT });
+  const candidates: Candidate[] = [];
+  for (const card of cards) {
+    const candidate = await evaluateCard(tx as unknown as Db, card, {
+      companyId: input.companyId, missionId, workflowRunId: runId,
+    });
+    if (candidate) candidates.push(candidate);
+  }
+  result.checked = candidates.length;
+  candidates.sort((a, b) => a.card.id.localeCompare(b.card.id));
+  for (const candidate of candidates) {
+    const applied = await cancelCandidate(tx, candidate, {
+      workflowRunId: runId, trigger: input.trigger, now: input.now,
+      actorId: input.actorId ?? RUN_RESUME_CANCEL_ACTOR_ID,
+    });
+    if (applied) {
+      result.cancelled += 1;
+      result.cancelledIds.push(candidate.card.id);
+      result.cancellations.push({ id: candidate.card.id, reason: cancellationReason(runId) });
+    }
+  }
+  return result;
+}
+function sweepEligible(sourceEventType: Candidate["sourceEventType"], runStatus: string): boolean {
+  return sourceEventType === DEAD_TARGET_EVENT
+    ? runStatus !== "failed"
+    : !TERMINAL_REPORT_OPEN_STATUSES.has(runStatus);
+}
+/** Periodic fail-closed backfill for legacy direct resume writers. Reads event/run facts before card CAS. */
+export async function sweepRunFailureEscalationCardsAfterResume(
+  db: Db,
+  input: ResumeSweepInput = {},
+): Promise<ResumeCancellationResult> {
+  const now = input.now ?? new Date();
+  const result = emptyResult();
+  const cards = await loadPendingCards(db, { companyId: input.companyId,
+    missionId: input.missionId ? uuid(input.missionId) ?? "__never__" : undefined,
+    batchLimit: Math.max(1, input.batchLimit ?? DEFAULT_BATCH_LIMIT) });
+  for (const card of cards) {
+    try {
+      const missionId = cardMissionId(card.sourceContext);
+      if (!missionId) continue;
+      const candidate = await evaluateCard(db, card, { companyId: card.companyId, missionId });
+      if (!candidate) continue;
+      result.checked += 1;
+      const applied = await db.transaction(async (tx) => {
+        const revalidated = await evaluateCard(tx as unknown as Db, card, { companyId: card.companyId, missionId });
+        if (!revalidated) return false;
+        const [run] = await (tx as unknown as Db).select({
+          status: workflowRuns.status,
+          missionId: workflowRuns.missionId,
+        }).from(workflowRuns).where(and(
+          eq(workflowRuns.companyId, card.companyId),
+          eq(workflowRuns.id, revalidated.workflowRunId),
+        )).limit(1);
+        if (!run || run.missionId !== missionId || !sweepEligible(revalidated.sourceEventType, run.status)) return false;
+        return await cancelCandidate(tx, revalidated, {
+          workflowRunId: revalidated.workflowRunId,
+          trigger: input.trigger ?? "dead_card_sweep",
+          now,
+          actorId: input.actorId ?? RUN_RESUME_CANCEL_ACTOR_ID,
+        });
+      });
+      if (applied) {
+        result.cancelled += 1;
+        result.cancelledIds.push(card.id);
+        result.cancellations.push({ id: card.id, reason: cancellationReason(candidate.workflowRunId) });
+      }
+    } catch {
+      result.errors += 1;
+    }
+  }
+  return result;
+}
