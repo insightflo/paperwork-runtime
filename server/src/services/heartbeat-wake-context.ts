@@ -137,6 +137,21 @@ export function enrichWakeContextSnapshot(input: {
   };
 }
 
+const COALESCED_IMMUTABLE_IDENTITY_KEYS = [
+  "workflowRunId",
+  "workflowStepRunId",
+  "workflowExecutionGeneration",
+  "issueId",
+  "missionId",
+] as const;
+
+const COALESCED_WAKE_ORIGIN_KEYS = [
+  "source",
+  "wakeReason",
+  "wakeSource",
+  "wakeTriggerDetail",
+] as const;
+
 export function mergeCoalescedContextSnapshot(
   existingRaw: unknown,
   incoming: Record<string, unknown>,
@@ -146,6 +161,14 @@ export function mergeCoalescedContextSnapshot(
     ...existing,
     ...incoming,
   };
+  for (const key of COALESCED_IMMUTABLE_IDENTITY_KEYS) {
+    if (Object.hasOwn(existing, key)) merged[key] = existing[key];
+    else delete merged[key];
+  }
+  for (const key of COALESCED_WAKE_ORIGIN_KEYS) {
+    const prev = existing[key];
+    if (typeof prev === "string" && prev.trim().length > 0) merged[key] = prev;
+  }
   const commentId = deriveCommentId(incoming, null);
   if (commentId) {
     merged.commentId = commentId;
