@@ -1,3 +1,4 @@
+import { getAdapterSessionManagement } from "@paperclipai/adapter-utils";
 import type { ServerAdapterModule } from "../types.js";
 import { execute } from "./execute.js";
 import { testEnvironment } from "./test.js";
@@ -9,6 +10,7 @@ export const devinLocalAdapter: ServerAdapterModule = {
   execute,
   testEnvironment,
   sessionCodec: devinLocalSessionCodec,
+  sessionManagement: getAdapterSessionManagement("devin_local") ?? undefined,
   models: DEVIN_LOCAL_MODELS,
   listModels: listDevinLocalModels,
   supportsLocalAgentJwt: true,
