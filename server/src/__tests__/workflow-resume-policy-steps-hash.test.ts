@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { toolDefinitions, type Db } from "@paperclipai/db";
@@ -200,12 +201,16 @@ describeEP("resume stepsHash 안정 매칭 — preview 결합", () => {
   });
 });
 
+const A1_MANIFEST_PATH = fileURLToPath(new URL("../../../config/reviewed-resume-policies.a1.json", import.meta.url));
+
 describe("실제 매니페스트 stepsHash 계약(원본 — 모의 없음)", () => {
   it("stepsHash 엔트리는 sha256 형식이고 (companyId, stepsHash) 가 유일하다", async () => {
     const actual = await vi.importActual<typeof import("../services/workflow/resume/reviewed-policy.js")>(
       "../services/workflow/resume/reviewed-policy.js",
     );
-    const withShape = actual.REVIEWED_RESUME_POLICIES.filter((policy) => policy.stepsHash !== undefined);
+    expect(actual.REVIEWED_RESUME_POLICIES).toEqual([]);
+    const policies = actual.loadReviewedResumePolicies(A1_MANIFEST_PATH);
+    const withShape = policies.filter((policy) => policy.stepsHash !== undefined);
     expect(withShape.length).toBeGreaterThanOrEqual(5); // 기존 2 + 초안 3
     const keys = withShape.map((policy) => `${policy.companyId}:${policy.stepsHash}`);
     for (const policy of withShape) expect(policy.stepsHash).toMatch(SHA256_RE);
@@ -216,7 +221,8 @@ describe("실제 매니페스트 stepsHash 계약(원본 — 모의 없음)", ()
     const actual = await vi.importActual<typeof import("../services/workflow/resume/reviewed-policy.js")>(
       "../services/workflow/resume/reviewed-policy.js",
     );
-    const drafts = new Map(actual.REVIEWED_RESUME_POLICIES
+    const policies = actual.loadReviewedResumePolicies(A1_MANIFEST_PATH);
+    const drafts = new Map(policies
       .filter((policy) => policy.stepsHash !== undefined)
       .map((policy) => [policy.stepsHash, policy] as const));
     // service-onboarding(53e4efae…) — 최근 7일 실패 8건 전부 + 현재 정의 형태.
