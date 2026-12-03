@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import type { WorkflowExecutionContext, WorkflowStep } from "./dag-engine.js";
 import { buildStepRunMap, toConditionalStepObservation } from "./dag-step-observation.js";
@@ -10,6 +10,7 @@ import { reviveConditionalSkip } from "./conditional-skip-settlement.js";
 import { reloadWorkflowStepRunsForSameRun } from "./workproduct-dependency-gate.js";
 import { buildWorkflowStepRunMetadata } from "./workflow-step-run-maintenance.js";
 import { unlaunched } from "./failure-cascade-provenance.js";
+import { DECISION_GATE_LAYER } from "./decision-gate-store.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 
@@ -26,7 +27,7 @@ export function hasNeverExecutedControlFlowSkipLineage(events: TransitionEvent[]
   if (row.status !== "skipped" || metadata.controlFlowSkipped !== true || !unlaunched(row)
     || row.lastDispatchErrorAt !== null || metadata.toolInvocation != null
     || metadata.toolQueue != null || metadata.cacheHit != null) return false;
-  const rowEvents = events.filter((event) => event.workflowStepRunId === row.id);
+  const rowEvents = events.filter((event) => event.workflowStepRunId === row.id && event.layer !== DECISION_GATE_LAYER);
   if (rowEvents.length !== 1) return false;
   const event = rowEvents[0]!;
   const payload = normalizeRecord(event.payload);
@@ -91,6 +92,7 @@ export async function reviveRunnableControlFlowSkippedSteps(input: {
     eq(workflowTransitionEvents.companyId, input.context.run.companyId),
     eq(workflowTransitionEvents.workflowRunId, input.context.run.id),
     inArray(workflowTransitionEvents.workflowStepRunId, candidateIds),
+    ne(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
   ));
 
   for (const step of input.context.steps) {

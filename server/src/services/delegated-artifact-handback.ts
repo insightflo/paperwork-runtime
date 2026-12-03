@@ -185,6 +185,8 @@ export async function handleDelegatedArtifactHandback(input: {
       workflowStepRunId: parentStepRun.id,
       stepId: parentStepRun.stepId,
       idempotencyKey,
+      ...(input.requestedByActorType ? { callerActorType: input.requestedByActorType } : {}),
+      ...(input.requestedByActorId ? { callerActorId: input.requestedByActorId } : {}),
     },
   });
 
@@ -243,8 +245,8 @@ export async function handleDelegatedArtifactHandback(input: {
       childIssueId: childIssue.id,
       childWorkProductId: childWorkProduct.id,
     },
-    requestedByActorType: input.requestedByActorType ?? "system",
-    requestedByActorId: input.requestedByActorId ?? "delegated-artifact-handback",
+    requestedByActorType: "system",
+    requestedByActorId: `workflow:${workflowContext.definition.id}`,
   });
 
   return {
