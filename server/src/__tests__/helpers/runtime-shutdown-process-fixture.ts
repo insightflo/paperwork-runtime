@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -93,7 +93,7 @@ export async function startRuntimeShutdownProcessFixture(options: { parentWorkfl
     const loader = resolveDevTsxLoaderPath();
     if (!loader) throw new Error("Existing server tsx loader is unavailable");
     const port = await detectPort();
-    const applicationName = `runtime-shutdown-${process.pid}-${nextServerId++}`;
+    const applicationName = `runtime-shutdown-${process.pid}-${randomUUID().slice(0, 8)}-${nextServerId++}`;
     const serverDatabaseUrl = new URL(embedded.connectionString);
     serverDatabaseUrl.searchParams.set("application_name", applicationName);
     const sourcePins = await pins(loader);
