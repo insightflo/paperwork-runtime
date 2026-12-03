@@ -57,17 +57,21 @@ import { executeHeartbeatAdapter } from "./heartbeat-execute-adapter.js";
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
-import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, selectNextAdapterFallbackEntry, applyAdapterFallbackRuntimeConfig, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
+import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
 import {
   HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE,
   applyHeartbeatAdapterRoutingToConfig,
   probeDevinLocalBinaryAvailability,
   resolveDevinLocalRoutingRecovery,
   resolveHeartbeatAdapterRouting,
-  shouldBlockDevinLocalFallbackCandidate,
   shouldProbeDevinLocalAvailability,
 } from "./heartbeat-adapter-routing.js";
 import { enqueueDevinLocalRoutingRecoveryFallback } from "./heartbeat-devin-local-recovery.js";
+import {
+  EXECUTION_TARGET_CONTEXT_KEY,
+  buildHeartbeatExecutionTarget,
+  maybeEnqueueFailureAdapterFallback,
+} from "./heartbeat-failure-fallback.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
@@ -4409,11 +4413,19 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       // Backfill those so externally-terminalized runs keep their evidence
       // (usage accounting, session lineage, log integrity) instead of landing
       // terminal with every evidence column null.
+      context[EXECUTION_TARGET_CONTEXT_KEY] = buildHeartbeatExecutionTarget({
+        adapterType: effectiveAdapterType,
+        adapterProvider: adapterResult.provider,
+        adapterModel: adapterResult.model,
+        runtimeConfig,
+        context,
+      });
       const terminalEvidence = canonicalEvidence.terminalEvidence;
       const finalizedRun = latestTerminalRun
         ? await backfillTerminalRunEvidence(run.id, terminalEvidence)
         : await setRunStatus(run.id, status, {
           finishedAt: new Date(),
+          contextSnapshot: context,
           error:
             outcome === "succeeded"
               ? null
@@ -4593,7 +4605,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             appendRunEvent: (event) => appendRunEvent(finalizedRun, seq++, event),
           });
           turnBudgetContinuationQueued = turnBudgetFailureRetry.continuationQueued;
-          const suppressFailureFallback = turnBudgetFailureRetry.suppressFallback || isNonRetryableTypedFailureErrorCode(failedErrorCode) || !adapterFallbackEligibility(failedErrorCode).eligible;
           const transientRetryQueued =
             !overloadFailure.isOverload &&
             !devinLocalRoutingRecovery &&
@@ -4628,88 +4639,20 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                   return queued;
                 }).catch(() => false)
               : false;
-          if (!transientRetryQueued && !overloadFailure.isOverload && !turnBudgetContinuationQueued && !suppressFailureFallback) {
-          const fb = resolveAdapterFallbackConfig(agent.adapterConfig);
-          const currentFallbackAttempt = resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot);
-          // [s27-w2 순차 폴백 체인] 게이트로 차단된 후보를 건너뛰고 다음 유효 후보를 고른다.
-          //   order 체인이 없으면 기존 레거시 단일 폴백 선택과 동일한 결과를 반환한다.
-          const selectedFallback = fb
-            ? selectNextAdapterFallbackEntry({
-                fallback: fb,
-                currentAttempt: currentFallbackAttempt,
-                defaultAdapterType: agent.adapterType,
-                defaultCommand: readNonEmptyString(parseObject(agent.adapterConfig).command) ?? undefined,
-                isCandidateBlocked: (candidate) =>
-                  globalUsageLimitGate.isBlocked(candidate).blocked ||
-                  (candidate.adapterType === HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE &&
-                    shouldBlockDevinLocalFallbackCandidate(finalizedRun.contextSnapshot)),
-              })
-            : null;
-          if (devinLocalRoutingRecovery) {
-            queuedAdapterFallbackRun = await enqueueDevinLocalRoutingRecoveryFallback({
-              deps: retryEnqueueDeps,
-              run: finalizedRun,
-              agent,
-              seq: seq++,
-              recovery: devinLocalRoutingRecovery,
-              exitCode: adapterResult.exitCode ?? null,
-              errorMessage: adapterResult.errorMessage ?? null,
-            });
-          } else if (fb && fb.order.length > 0 && !fb.automatic) {
-            await appendRunEvent(finalizedRun, seq++, {
-              eventType: "lifecycle",
-              stream: "system",
-              level: "warn",
-              message: "Run failed - adapter fallback automatic disabled",
-              payload: {
-                exitCode: adapterResult.exitCode ?? null,
-                errorMessage: adapterResult.errorMessage ?? null,
-                fallbackAttempt: currentFallbackAttempt,
-                reason: "fallback_automatic_disabled",
-              },
-            });
-          } else if (fb && shouldQueueRunFailureAdapterFallback({ run: finalizedRun, fallback: fb }) && selectedFallback) {
-            const fallbackRun = await enqueueAdapterFallbackRun(retryEnqueueDeps, finalizedRun, agent, new Date(), {
-              fallbackCommand: selectedFallback.resolvedCommand,
-              fallbackProvider: selectedFallback.entry.provider,
-              fallbackModel: selectedFallback.entry.model,
-              fallbackThinking: selectedFallback.entry.thinking ?? resolveAdapterFallbackThinking(fb, currentFallbackAttempt + 1),
-              ...(selectedFallback.resolvedAdapterType !== agent.adapterType
-                ? { fallbackAdapterType: selectedFallback.resolvedAdapterType }
-                : {}),
-              fallbackCandidateIndex: selectedFallback.candidateIndex,
-              fallbackReason: "run_failed",
-            });
-            queuedAdapterFallbackRun = fallbackRun;
-            await appendRunEvent(finalizedRun, seq++, {
-              eventType: "lifecycle",
-              stream: "system",
-              level: "warn",
-              message: `Run failed — queued fallback ${fallbackRun?.id ?? ""}`.trim(),
-              payload: {
-                exitCode: adapterResult.exitCode ?? null,
-                errorMessage: adapterResult.errorMessage ?? null,
-                fallbackRunId: fallbackRun?.id ?? null,
-              },
-            });
-          } else if (fb) {
-            await appendRunEvent(finalizedRun, seq++, {
-              eventType: "lifecycle",
-              stream: "system",
-              level: "warn",
-              message: "Run failed - adapter fallback suppressed",
-              payload: {
-                exitCode: adapterResult.exitCode ?? null,
-                errorMessage: adapterResult.errorMessage ?? null,
-                fallbackCommand: fb.command,
-                fallbackAttempt: resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot),
-                reason: isTerminalAdapterFallbackConfigurationFailure(finalizedRun)
-                  ? "terminal_fallback_configuration_failure"
-                  : "fallback_attempt_limit_reached",
-              },
-            });
-          }
-          }
+          queuedAdapterFallbackRun = await maybeEnqueueFailureAdapterFallback({
+            deps: retryEnqueueDeps,
+            finalizedRun,
+            agent,
+            failedErrorCode,
+            exitCode: adapterResult.exitCode ?? null,
+            errorMessage: adapterResult.errorMessage ?? null,
+            transientRetryQueued,
+            overload: overloadFailure.isOverload,
+            turnBudgetContinuationQueued,
+            turnBudgetSuppressFallback: turnBudgetFailureRetry.suppressFallback,
+            devinLocalRoutingRecovery,
+            nextSeq: () => seq++,
+          });
         }
         // [shutdown-interrupted exit] 이슈 처분(릴리즈/후계 이관)은 종료 플러시 계약이 소유한다 — 완료
         // 경로가 재릴리즈하면 플러시가 큐잉한 재시도와 충돌한다.
@@ -7343,7 +7286,6 @@ import { truncateDisplayId, getAdapterSessionCodec, buildMissionSessionSecretNam
 import { enrichWakeContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { normalizeLedgerBillingType, resolveLedgerBiller, normalizeBilledCostCents, missionRuntimeCostCents, resolveLedgerScopeForRun } from "./heartbeat-cost-ledger-context.js";
 import { isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback } from "./heartbeat-adapter-fallback.js";
-import { adapterFallbackEligibility } from "./heartbeat-fallback-eligibility.js";
 import { ensureManagedProjectWorkspace } from "./heartbeat-managed-workspace.js";
 import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
 import { publishQueuedRun } from "./heartbeat-queue-lifecycle.js";
@@ -7358,7 +7300,6 @@ import {
   evaluateSessionCompaction,
   evaluateTurnBudgetContinuationRotation,
   getLatestRawUsageForSession,
-  isNonRetryableTypedFailureErrorCode,
   isTurnBudgetContinuationContext,
   TURN_BUDGET_CONTINUATION_ADMISSION_KEY,
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
