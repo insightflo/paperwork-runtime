@@ -67,10 +67,13 @@ import { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
 export { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
 import {
   agentJoinGrantsFromDefaults,
+  assertInviteTargetEmailMatch,
   companyInviteExpiresAt,
   extractRequestedHumanInviteRole,
   grantsFromDefaults,
+  isInviteTokenHashCollisionError,
   mergeInviteDefaults,
+  normalizeInviteTargetEmail,
   type InviteHumanRole,
 } from "../services/access-membership-guards.js";
 export { agentJoinGrantsFromDefaults, companyInviteExpiresAt };
@@ -302,32 +305,6 @@ export function resolveJoinRequestAgentManagerId(
     (candidate) => candidate.reportsTo === null
   );
   return (rootCeo ?? ceoCandidates[0] ?? null)?.id ?? null;
-}
-
-function isInviteTokenHashCollisionError(error: unknown) {
-  const candidates = [
-    error,
-    (error as { cause?: unknown } | null)?.cause ?? null
-  ];
-  for (const candidate of candidates) {
-    if (!candidate || typeof candidate !== "object") continue;
-    const code =
-      "code" in candidate && typeof candidate.code === "string"
-        ? candidate.code
-        : null;
-    const message =
-      "message" in candidate && typeof candidate.message === "string"
-        ? candidate.message
-        : "";
-    const constraint =
-      "constraint" in candidate && typeof candidate.constraint === "string"
-        ? candidate.constraint
-        : null;
-    if (code !== "23505") continue;
-    if (constraint === "invites_token_hash_unique_idx") return true;
-    if (message.includes("invites_token_hash_unique_idx")) return true;
-  }
-  return false;
 }
 
 function isAbortError(error: unknown) {
@@ -672,6 +649,7 @@ export function accessRoutes(
     req: Request;
     companyId: string;
     allowedJoinTypes: "human" | "agent" | "both";
+    targetEmail?: string | null;
     defaultsPayload?: Record<string, unknown> | null;
     agentMessage?: string | null;
     expiresInHours?: number;
@@ -684,6 +662,10 @@ export function accessRoutes(
     if (requestedRole.role === "admin") {
       await assertCanManageTargetMemberRole(input.req, input.companyId, "admin");
     }
+    const normalizedTargetEmail = normalizeInviteTargetEmail(
+      input.targetEmail,
+      input.allowedJoinTypes,
+    );
     const normalizedAgentMessage =
       typeof input.agentMessage === "string"
         ? input.agentMessage.trim() || null
@@ -692,6 +674,7 @@ export function accessRoutes(
       companyId: input.companyId,
       inviteType: "company_join" as const,
       allowedJoinTypes: input.allowedJoinTypes,
+      targetEmail: normalizedTargetEmail,
       defaultsPayload: mergeInviteDefaults(
         input.defaultsPayload ?? null,
         normalizedAgentMessage,
@@ -784,6 +767,7 @@ export function accessRoutes(
           req,
           companyId,
           allowedJoinTypes: req.body.allowedJoinTypes,
+          targetEmail: req.body.targetEmail ?? null,
           defaultsPayload: req.body.defaultsPayload ?? null,
           agentMessage: req.body.agentMessage ?? null,
           expiresInHours: req.body.expiresInHours,
@@ -804,7 +788,8 @@ export function accessRoutes(
           inviteType: created.inviteType,
           allowedJoinTypes: created.allowedJoinTypes,
           expiresAt: created.expiresAt.toISOString(),
-          hasAgentMessage: Boolean(normalizedAgentMessage)
+          hasAgentMessage: Boolean(normalizedAgentMessage),
+          hasTargetEmail: Boolean(created.targetEmail),
         }
       });
 
@@ -1018,6 +1003,7 @@ export function accessRoutes(
 
       const actorEmail =
         requestType === "human" ? await resolveActorEmail(db, req) : null;
+      assertInviteTargetEmailMatch(invite.targetEmail, requestType, actorEmail);
       const created = await db.transaction(async (tx) => {
         await tx
           .update(invites)
