@@ -1,14 +1,15 @@
 import { z } from "zod";
 import type { agentWakeupRequests } from "@paperclipai/db";
 import { conflict } from "../../errors.js";
+import { stepCheckpointAttemptSchema, stepCheckpointMismatches } from "../workflow/step-checkpoint-identity.js";
 
 export const WORKFLOW_ATTEMPT_PROOF_KEY = "__paperclipWorkflowProducerAttempt";
-const counter = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const workflowAttemptProofSchema = z.object({
-  schemaVersion: z.literal(1), companyId: z.string().uuid(), agentId: z.string().uuid(),
-  issueId: z.string().uuid().nullable(), missionId: z.string().uuid().nullable(),
-  workflowRunId: z.string().uuid(), stepRunId: z.string().uuid(), executionGeneration: counter,
-  retryCount: counter, iterationIndex: counter, wakeupRequestId: z.string().uuid(),
+  schemaVersion: z.literal(1),
+  ...stepCheckpointAttemptSchema.shape,
+  agentId: z.string().uuid(),
+  issueId: z.string().uuid().nullable(),
+  wakeupRequestId: z.string().uuid(),
   parentHeartbeatRunId: z.string().uuid().nullable(),
 }).strict();
 
@@ -38,8 +39,16 @@ export function readWorkflowAttemptProof(wake: typeof agentWakeupRequests.$infer
   const reject = () => { throw conflict("workproduct_producer_attempt_unproven"); };
   if (!parsed.success) return reject();
   const p = parsed.data;
-  if (p.companyId !== wake.companyId || p.agentId !== wake.agentId || p.issueId !== wake.issueId
-    || p.missionId !== wake.missionId || p.workflowRunId !== wake.workflowRunId || p.stepRunId !== wake.workflowStepRunId
-    || p.executionGeneration !== wake.workflowExecutionGeneration || p.wakeupRequestId !== wake.id) return reject();
+  const proofCheckpoint = {
+    companyId: p.companyId, missionId: p.missionId, workflowRunId: p.workflowRunId,
+    stepRunId: p.stepRunId, executionGeneration: p.executionGeneration,
+  };
+  const wakeCheckpoint = {
+    companyId: wake.companyId, missionId: wake.missionId, workflowRunId: wake.workflowRunId,
+    stepRunId: wake.workflowStepRunId, executionGeneration: wake.workflowExecutionGeneration,
+  };
+  if (stepCheckpointMismatches(proofCheckpoint, wakeCheckpoint, "exact_checkpoint").length > 0
+    || p.agentId !== wake.agentId || p.issueId !== wake.issueId
+    || p.wakeupRequestId !== wake.id) return reject();
   return p;
 }

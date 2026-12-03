@@ -5,6 +5,7 @@ import { conflict } from "../../errors.js";
 import { qaCorrectionFollowupRefSchema, type QaCorrectionFollowupRef } from "../workflow/control-flow/qa-correction-contract.js";
 import type { readIssuedQaCorrectionFollowup } from "../workflow/control-flow/qa-correction-followup.js";
 import type { readWorkflowAttemptProof } from "../heartbeat-finalization/workflow-attempt-proof.js";
+import { stepCheckpointMismatches, type StepCheckpointAttempt } from "../workflow/step-checkpoint-identity.js";
 
 export const QA_CORRECTION_WAKE_PREFIX = "qa-correction-wake:";
 type ProducerAttemptIdentity = Pick<typeof workflowStepRuns.$inferSelect,
@@ -12,6 +13,19 @@ type ProducerAttemptIdentity = Pick<typeof workflowStepRuns.$inferSelect,
 type History = Awaited<ReturnType<typeof readIssuedQaCorrectionFollowup>>;
 type ReadHistory = (db: Pick<Db, "select">, ref: QaCorrectionFollowupRef) => Promise<History>;
 const reject = (): never => { throw conflict("workproduct_producer_attempt_unproven"); };
+
+function canonicalAttempt(value: StepCheckpointAttempt): StepCheckpointAttempt {
+  return { companyId: value.companyId, missionId: value.missionId, workflowRunId: value.workflowRunId,
+    stepRunId: value.stepRunId, executionGeneration: value.executionGeneration,
+    retryCount: value.retryCount, iterationIndex: value.iterationIndex };
+}
+
+function correctionTargetAttempt(p: { companyId: string; missionId: string | null; workflowRunId: string },
+  target: { stepRunId: string; executionGeneration: number; retryCount: number; iterationIndex: number }): StepCheckpointAttempt {
+  return canonicalAttempt({ companyId: p.companyId, missionId: p.missionId, workflowRunId: p.workflowRunId,
+    stepRunId: target.stepRunId, executionGeneration: target.executionGeneration,
+    retryCount: target.retryCount, iterationIndex: target.iterationIndex });
+}
 
 /** Transport identity only: this key proves neither issuance, uniqueness nor current execution permission. */
 export function qaCorrectionWakeKey(ref: QaCorrectionFollowupRef): string {
@@ -51,15 +65,13 @@ export async function readQaCorrectionProducerAttempt(db: Pick<Db, "select">,
     || heartbeat.wakeupRequestId !== wake.id || heartbeat.workflowStepRunId !== target.stepRunId
     || heartbeat.workflowExecutionGeneration !== target.executionGeneration
     || wake.workflowExecutionGeneration !== target.executionGeneration || wake.status === "coalesced"
-    || step.workflowRunId !== ref.workflowRunId || step.id !== target.stepRunId || step.stepId !== target.stepId
-    || step.issueId !== target.issueId || heartbeat.issueId !== target.issueId
-    || step.executionGeneration !== target.executionGeneration || step.retryCount !== target.retryCount
-    || step.iterationIndex !== target.iterationIndex) return reject();
-  if (proof.companyId !== ref.companyId || proof.agentId !== heartbeat.agentId || proof.issueId !== target.issueId
-    || proof.missionId !== p.missionId || proof.workflowRunId !== ref.workflowRunId
-    || proof.stepRunId !== target.stepRunId || proof.executionGeneration !== target.executionGeneration
-    || proof.retryCount !== target.retryCount || proof.iterationIndex !== target.iterationIndex
-    || proof.wakeupRequestId !== wake.id) return reject();
+    || step.stepId !== target.stepId || step.issueId !== target.issueId || heartbeat.issueId !== target.issueId) return reject();
+  const targetAttempt = correctionTargetAttempt(p, target);
+  const currentStepAttempt = canonicalAttempt({ companyId: ref.companyId, missionId: p.missionId, workflowRunId: step.workflowRunId,
+    stepRunId: step.id, executionGeneration: step.executionGeneration, retryCount: step.retryCount, iterationIndex: step.iterationIndex });
+  if (stepCheckpointMismatches(currentStepAttempt, targetAttempt, "exact_attempt").length > 0) return reject();
+  if (proof.agentId !== heartbeat.agentId || proof.issueId !== target.issueId || proof.wakeupRequestId !== wake.id
+    || stepCheckpointMismatches(canonicalAttempt(proof), targetAttempt, "exact_attempt").length > 0) return reject();
   // Compare in PostgreSQL: JavaScript Date loses sub-millisecond timestamp ordering.
   const [event] = await db.select({ id: workflowTransitionEvents.id }).from(workflowTransitionEvents)
     .innerJoin(agentWakeupRequests, eq(agentWakeupRequests.id, wake.id))
