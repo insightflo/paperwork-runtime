@@ -36,7 +36,8 @@ async function fixture() {
     { id: sourceIssueId, companyId, missionId, title: "Build" },
     { id: unblockIssueId, companyId, missionId, title: "[Unblock] Build" },
   ]);
-  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Promotion", stepsJson: [] });
+  await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Promotion",
+    stepsJson: [{ id: "build", name: "Build", type: "agent", agentId, dependencies: [] }] });
   await db.insert(workflowRuns).values({ id: runId, companyId, missionId, workflowId, triggeredBy: "board" });
   await db.insert(workflowStepRuns).values({ id: stepId, workflowRunId: runId, stepId: "build", issueId: sourceIssueId,
     status: "completed", executionGeneration: 3, startedAt: new Date("2026-01-01") });
