@@ -76,9 +76,9 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
 
   const skillsDir = preparedExecution?.skillsDir ?? (usePiIsolatedSkillsDir(config) ? resolvePiIsolatedSkillsDir(config, agent.id) : resolvePiSkillsDir(config));
   const standalonePrompt = preparedExecution ? null : buildStandalonePiPrompt({ ctx, resumeSessionId });
-  const userPrompt = preparedExecution?.prompt ?? standalonePrompt!.userPrompt;
+  const userPrompt = preparedExecution?.prompt ?? standalonePrompt?.userPrompt ?? "";
   const systemPromptExtension = preparedExecution?.systemPrompt ?? standalonePrompt?.systemPromptExtension ?? "";
-  const promptMetrics = preparedExecution?.promptMetrics ?? standalonePrompt!.promptMetrics;
+  const promptMetrics = preparedExecution?.promptMetrics ?? standalonePrompt?.promptMetrics ?? { promptChars: userPrompt.length };
   const commandNotes = preparedExecution?.commandNotes ?? [];
 
   if (signal?.aborted) {

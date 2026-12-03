@@ -133,7 +133,7 @@ describe("pi_local thin execute contract", () => {
       expect(cap1.apiKey).toBe("claimed-token");
       expect(cap1.providerKey).toBe("provider-token");
       expect((cap1.argv as string[])).toContain("--mode");
-      expect((cap1.argv as string[])).toContain("tool-output-budget-extension.ts");
+      expect((cap1.argv as string[]).some((arg) => arg.endsWith("tool-output-budget-extension.ts"))).toBe(true);
 
       await execute(buildContext({ command, cwd, home, capturePath: capture, explicitApiKey: "configured-token" }));
       const cap2 = JSON.parse(await fs.readFile(capture, "utf8")) as Record<string, unknown>;
