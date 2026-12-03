@@ -2,10 +2,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { execute as executeClaude } from "@paperclipai/adapter-claude-local/server";
-import { execute as executeCodex } from "@paperclipai/adapter-codex-local/server";
-import { execute as executeCommandCode } from "@paperclipai/adapter-commandcode-local/server";
-import { execute as executePi } from "@paperclipai/adapter-pi-local/server";
+import { getServerAdapter } from "../adapters/registry.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
 import {
   hashLoadedInstructions,
   loadInstructionsWithInlinedReferences,
@@ -32,7 +30,8 @@ async function fixture(adapter: Adapter) {
     ? `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.ATTEMPTS_PATH, JSON.stringify(args) + "\\n");
+const stdin = fs.readFileSync(0, "utf8");
+fs.appendFileSync(process.env.ATTEMPTS_PATH, JSON.stringify({ args, stdin }) + "\\n");
 if (args.includes("resume")) {
   console.log(JSON.stringify({type:"thread.started",thread_id:"stale-session"}));
   console.error("unknown thread");
@@ -117,20 +116,17 @@ console.log(JSON.stringify({type:"result",subtype:"success",session_id:"${adapte
 
 async function run(adapter: Adapter, mode: "full" | "compact") {
   const f = await fixture(adapter);
-  const execute = adapter === "codex"
-    ? executeCodex
-    : adapter === "claude"
-      ? executeClaude
-      : adapter === "commandcode"
-        ? executeCommandCode
-        : executePi;
-  const result = await execute({
+  const adapterType = `${adapter}_local`;
+  const serverAdapter = getServerAdapter(adapterType);
+  const result = await executeHeartbeatAdapter({
+    adapter: serverAdapter,
+    adapterType,
     runId: `${adapter}-${mode}`,
     agent: {
       id: "agent-1",
       companyId: "company-1",
       name: "Agent",
-      adapterType: `${adapter}_local`,
+      adapterType,
       adapterConfig: {},
     },
     runtime: {
@@ -145,7 +141,6 @@ async function run(adapter: Adapter, mode: "full" | "compact") {
       instructionsFilePath: f.instructionsFilePath,
       promptTemplate: "Continue.",
       env: { ATTEMPTS_PATH: f.attemptsPath },
-      maxOverloadRetries: 0,
       provider: "openai",
       model: adapter === "pi" ? "openai/gpt-4.1-mini" : undefined,
     },
@@ -170,6 +165,10 @@ describe.each(["codex", "claude", "commandcode", "pi"] as const)("%s instruction
     expect(result.clearSession).toBe(false);
     if (adapter === "pi") expect(result.sessionId).not.toBe("stale-session");
     else expect(result.sessionId).toBe(`${adapter}-fresh`);
+    if (adapter === "codex") {
+      expect(JSON.parse(attempts[0]!).stdin).toContain("FULL INSTRUCTION BODY");
+      expect(JSON.parse(attempts[1]!).stdin).toContain("FULL INSTRUCTION BODY");
+    }
   });
 
   it("does not start a fresh child with compact instructions", async () => {

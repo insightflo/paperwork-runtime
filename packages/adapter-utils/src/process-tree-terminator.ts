@@ -1,10 +1,36 @@
-import { terminatePiProcessTree } from "./per-call-time-fuse.js";
-import type { ProcessTreeShutdownResult } from "./process-tree-shutdown.js";
-import type { PiProcessOwnershipSnapshot } from "./process-tree-tracker.js";
+import {
+  shutdownProcessTree,
+  type ProcessTreeShutdownInput,
+  type ProcessTreeShutdownResult,
+} from "./process-tree-shutdown.js";
+import type { ProcessOwnershipSnapshot } from "./process-tree-tracker.js";
 
 type OnLog = (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
 
+export const DEFAULT_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS = 5_000;
+
 export type PiProcessTreeShutdown = ProcessTreeShutdownResult;
+
+export function terminateProcessTree(input: {
+  pid: number;
+  graceSec: number;
+  rootStartedAtMs?: number | null;
+  rootPgid?: number | null;
+  hardBoundMs?: number;
+  ownedProcesses?: ProcessTreeShutdownInput["ownedProcesses"];
+  ownershipErrors?: string[];
+}): Promise<ProcessTreeShutdownResult> {
+  const graceMs = Math.max(0, input.graceSec) * 1_000;
+  return shutdownProcessTree({
+    pid: input.pid,
+    graceMs,
+    hardBoundMs: input.hardBoundMs ?? DEFAULT_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS,
+    rootStartedAtMs: input.rootStartedAtMs ?? null,
+    rootPgid: input.rootPgid ?? null,
+    ownedProcesses: input.ownedProcesses,
+    ownershipErrors: input.ownershipErrors,
+  });
+}
 
 function unexpectedFailure(message: string): ProcessTreeShutdownResult {
   return {
@@ -17,14 +43,14 @@ function unexpectedFailure(message: string): ProcessTreeShutdownResult {
   };
 }
 
-export function createPiProcessTreeTerminator(input: {
+export function createProcessTreeTerminator(input: {
   pid: () => number | null;
   graceSec: number;
   shutdownHardBoundMs: number;
   onLog: OnLog;
   rootStartedAtMs: () => number | null;
-  ownership?: () => PiProcessOwnershipSnapshot | null;
-}): { start: () => void; settle: () => Promise<PiProcessTreeShutdown | null> } {
+  ownership?: () => ProcessOwnershipSnapshot | null;
+}): { start: () => void; settle: () => Promise<ProcessTreeShutdownResult | null> } {
   let promise: Promise<ProcessTreeShutdownResult> | null = null;
   let logged = false;
   return {
@@ -36,7 +62,7 @@ export function createPiProcessTreeTerminator(input: {
         return;
       }
       const ownership = input.ownership?.() ?? null;
-      promise = terminatePiProcessTree({
+      promise = terminateProcessTree({
         pid,
         graceSec: input.graceSec,
         rootStartedAtMs: input.rootStartedAtMs(),
@@ -59,3 +85,5 @@ export function createPiProcessTreeTerminator(input: {
     },
   };
 }
+
+export const createPiProcessTreeTerminator = createProcessTreeTerminator;

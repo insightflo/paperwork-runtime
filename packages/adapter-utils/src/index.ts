@@ -114,3 +114,30 @@ export type {
   ManagedProviderDriver,
   ManagedProviderDriverOptions,
 } from "./managed-driver.js";
+export type {
+  PreparedAdapterPerCallTimeFusePolicy,
+  PreparedAdapterGuardPolicy,
+  PreparedAdapterExecution,
+  ThinAdapterExecutionContextExtension,
+  ThinAdapterExecutionContext,
+} from "./thin-adapter-contract.js";
+export {
+  createThrottledOutputActivityEmitter,
+  wrapOnLogWithThrottledActivity,
+} from "./thin-adapter-liveness.js";
+export type {
+  ThinAdapterOutputStream,
+  ThinAdapterActivityCallback,
+  ThrottledOutputActivityOptions,
+} from "./thin-adapter-liveness.js";
+export {
+  stripNestedAdapterEnv,
+  resolveThinAdapterCwd,
+  redactAdapterEnv,
+  buildThinAdapterBaseEnv,
+} from "./thin-adapter-env.js";
+export type {
+  ThinAdapterResolvedCwd,
+  BuildThinAdapterBaseEnvInput,
+  ThinAdapterBaseEnvResult,
+} from "./thin-adapter-env.js";

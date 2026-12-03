@@ -26,7 +26,9 @@ vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
   };
 });
 
-import { execute } from "../../../packages/adapters/claude-local/src/server/execute.js";
+import { execute, sessionCodec } from "../../../packages/adapters/claude-local/src/server/index.js";
+import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
+import type { ServerAdapterModule } from "../adapters/types.js";
 
 function processResult(events: Record<string, unknown>[]): RunProcessResult {
   return {
@@ -70,7 +72,15 @@ const staleSession = {
 };
 
 function executeClaude(runtimeSessionId: string | null, config: Record<string, unknown> = {}) {
-  return execute({
+  const adapter: ServerAdapterModule = {
+    type: "claude_local",
+    execute,
+    sessionCodec,
+    testEnvironment: async () => ({ adapterType: "claude_local", status: "pass", checks: [], testedAt: "" }),
+  };
+  return executeHeartbeatAdapter({
+    adapter,
+    adapterType: "claude_local",
     runId: "claude-boundary-run",
     agent: {
       id: "agent-1",
@@ -89,7 +99,6 @@ function executeClaude(runtimeSessionId: string | null, config: Record<string, u
       command: process.execPath,
       cwd: os.tmpdir(),
       promptTemplate: "Continue.",
-      overloadBackoffMs: 0,
       ...config,
     },
     context: {},
@@ -104,27 +113,29 @@ describe("claude retry child-start boundary", () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
   });
 
-  it("returns the last overload result when shutdown blocks its retry", async () => {
-    child.queue.push(overloaded, "block");
-    const result = await executeClaude(null, { maxOverloadRetries: 1 });
+  it("returns typed provider_overloaded on a single spawn without in-adapter retry", async () => {
+    child.queue.push(overloaded);
+    const result = await executeClaude(null);
 
     expect(child.actualStarts).toBe(1);
     expect(child.queue).toHaveLength(0);
     expect(result).toMatchObject({
-      errorCode: "claude_api_error_529",
+      errorCode: "provider_overloaded",
+      errorMeta: { httpStatus: 529 },
       sessionId: "overload-session",
       usage: { inputTokens: 11, outputTokens: 7, cachedInputTokens: 3 },
       summary: "API Error: 529 overloaded",
     });
   });
 
-  it("returns the stale-session result when shutdown blocks fresh fallback", async () => {
+  it("returns the stale-session result when shutdown blocks runtime fresh fallback", async () => {
     child.queue.push(staleSession, "block");
-    const result = await executeClaude("stale-session", { maxOverloadRetries: 0 });
+    const result = await executeClaude("stale-session");
 
     expect(child.actualStarts).toBe(1);
+    expect(child.queue).toHaveLength(0);
     expect(result).toMatchObject({
-      errorCode: "claude_result_error",
+      errorCode: "unknown_session",
       sessionId: null,
       clearSession: true,
       usage: { inputTokens: 5, outputTokens: 1, cachedInputTokens: 2 },
@@ -132,9 +143,9 @@ describe("claude retry child-start boundary", () => {
     expect(result.errorMessage).toContain("No conversation found");
   });
 
-  it("does not swallow a genuine retry failure", async () => {
-    child.queue.push(overloaded, new Error("real spawn failure"));
-    await expect(executeClaude(null, { maxOverloadRetries: 1 })).rejects.toThrow("real spawn failure");
+  it("does not swallow a genuine runtime fresh-retry failure", async () => {
+    child.queue.push(staleSession, new Error("real spawn failure"));
+    await expect(executeClaude("stale-session")).rejects.toThrow("real spawn failure");
     expect(child.actualStarts).toBe(1);
   });
 });
