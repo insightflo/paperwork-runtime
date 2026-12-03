@@ -5,7 +5,6 @@ import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execute } from "./execute.js";
 import { resetPiModelsCacheForTests } from "./models.js";
-import { resetPiSkillsInjectCacheForTests } from "./execute.js";
 
 async function writeProgressFakePi(commandPath: string): Promise<void> {
   const script = `#!/usr/bin/env node
@@ -71,12 +70,10 @@ function buildActivityContext(input: {
 describe("pi_local adapter activity signals", () => {
   beforeEach(() => {
     resetPiModelsCacheForTests();
-    resetPiSkillsInjectCacheForTests();
   });
 
   afterEach(() => {
     resetPiModelsCacheForTests();
-    resetPiSkillsInjectCacheForTests();
   });
 
   it("emits activity only for real turn and tool progress events", async () => {

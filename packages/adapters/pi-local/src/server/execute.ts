@@ -204,12 +204,13 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
 
   const parseStart = process.hrtime.bigint();
   const parsed = parsePiJsonl(proc.stdout);
+  const observedTurnLoopAbort = turnLoopAbort as PiTurnLoopGuardAbort | null;
   if (promptRejection) parsed.errors.push(promptRejection);
-  if (turnLoopAbort) parsed.errors.push(turnLoopAbort.message);
+  if (observedTurnLoopAbort) parsed.errors.push(observedTurnLoopAbort.message);
   timing.parseMs = hrElapsedMs(parseStart);
   timing.totalMs = hrElapsedMs(executeStartedAt);
   await onLog("stderr", `${JSON.stringify({ type: "pi-local-timing", ...timing })}\n`).catch(() => {});
 
-  const unknownSession = Boolean(resumeSessionId) && !turnLoopAbort && !proc.timedOut && ((proc.exitCode ?? 0) !== 0 || Boolean(proc.signal) || parsed.errors.length > 0) && isPiUnknownSessionError(proc.stdout, proc.stderr);
-  return buildPiExecutionResult({ proc, parsed, turnLoopAbort, processTreeShutdown, sessionFile, cwd, timeoutSec, provider, biller: piBiller, model, unknownSession });
+  const unknownSession = Boolean(resumeSessionId) && !observedTurnLoopAbort && !proc.timedOut && ((proc.exitCode ?? 0) !== 0 || Boolean(proc.signal) || parsed.errors.length > 0) && isPiUnknownSessionError(proc.stdout, proc.stderr);
+  return buildPiExecutionResult({ proc, parsed, turnLoopAbort: observedTurnLoopAbort, processTreeShutdown, sessionFile, cwd, timeoutSec, provider, biller: piBiller, model, unknownSession });
 }
