@@ -5,7 +5,11 @@ export type DiskRetentionPolicyName =
   | "run_logs"
   | "work_clones"
   | "produced_work_media"
-  | "db_dumps";
+  | "db_dumps"
+  | "imagegen_cache"
+  | "agent_workspaces"
+  | "build_scratch"
+  | "service_log";
 
 export type DiskRetentionNumericPolicyKey =
   | "sessionLogRetentionDays"
@@ -103,6 +107,7 @@ export interface InstanceDiskRetentionSettings {
   buildScratchRetentionDays?: number;
   serviceLogRetentionDays?: number;
   serviceLogMaxMb?: number;
+  quarantineGraceDays?: number;
   pressureMonitorEnabled?: boolean;
   diskPressureWarnPercent?: number;
   diskPressureAutoSweepPercent?: number;
@@ -123,6 +128,7 @@ export interface PatchInstanceDiskRetentionSettings {
   buildScratchRetentionDays?: number | null;
   serviceLogRetentionDays?: number | null;
   serviceLogMaxMb?: number | null;
+  quarantineGraceDays?: number | null;
   pressureMonitorEnabled?: boolean | null;
   diskPressureWarnPercent?: number | null;
   diskPressureAutoSweepPercent?: number | null;
@@ -152,6 +158,7 @@ export interface EffectiveDiskRetentionPolicy {
   buildScratchRetentionDays: ResolvedRetentionField<number>;
   serviceLogRetentionDays: ResolvedRetentionField<number>;
   serviceLogMaxMb: ResolvedRetentionField<number>;
+  quarantineGraceDays?: ResolvedRetentionField<number>;
   pressureMonitorEnabled: ResolvedRetentionField<boolean>;
   diskPressureWarnPercent: ResolvedRetentionField<number>;
   diskPressureAutoSweepPercent: ResolvedRetentionField<number>;
@@ -168,6 +175,7 @@ export interface DiskRetentionPolicyReport {
   freedBytes: number;
   skippedProtected: number;
   errors: string[];
+  quarantinedFiles?: number;
   permissionDeniedCount?: number;
   errorSummary?: Partial<Record<DiskRetentionErrorCategory, number>>;
   samplePermissionDeniedPaths?: string[];
@@ -187,6 +195,7 @@ export interface DiskRetentionRunReport {
     freedBytes: number;
     skippedProtected: number;
     errorCount: number;
+    quarantinedFiles?: number;
     permissionDeniedCount?: number;
   };
 }

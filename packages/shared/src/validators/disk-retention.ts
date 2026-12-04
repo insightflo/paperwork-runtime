@@ -7,6 +7,10 @@ export const DISK_RETENTION_POLICY_NAMES: readonly DiskRetentionPolicyName[] = [
   "work_clones",
   "produced_work_media",
   "db_dumps",
+  "imagegen_cache",
+  "agent_workspaces",
+  "build_scratch",
+  "service_log",
 ] as const;
 
 export const DISK_RETENTION_DEFAULTS = {
@@ -22,6 +26,7 @@ export const DISK_RETENTION_DEFAULTS = {
   buildScratchRetentionDays: 3,
   serviceLogRetentionDays: 14,
   serviceLogMaxMb: 256,
+  quarantineGraceDays: 7,
   pressureMonitorEnabled: true,
   diskPressureWarnPercent: 75,
   diskPressureAutoSweepPercent: 80,
@@ -40,6 +45,10 @@ export const DISK_RETENTION_BOUNDS = {
   buildScratchRetentionDays: { min: 0, max: 365 },
   serviceLogRetentionDays: { min: 0, max: 3650 },
   serviceLogMaxMb: { min: 0, max: 10240 },
+} as const;
+
+export const DISK_QUARANTINE_BOUNDS = {
+  quarantineGraceDays: { min: 0, max: 90 },
 } as const;
 
 export const DISK_PRESSURE_BOUNDS = {
@@ -67,6 +76,7 @@ const agentWorkspaceRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.
 const buildScratchRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.buildScratchRetentionDays);
 const serviceLogRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.serviceLogRetentionDays);
 const serviceLogMaxMbSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.serviceLogMaxMb);
+const quarantineGraceDaysSchema = intBoundsSchema(DISK_QUARANTINE_BOUNDS.quarantineGraceDays);
 
 const diskPressureWarnPercentSchema = intBoundsSchema(DISK_PRESSURE_BOUNDS.diskPressureWarnPercent);
 const diskPressureAutoSweepPercentSchema = intBoundsSchema(DISK_PRESSURE_BOUNDS.diskPressureAutoSweepPercent);
@@ -93,6 +103,10 @@ export const diskRetentionPolicyNameSchema = z.enum([
   "work_clones",
   "produced_work_media",
   "db_dumps",
+  "imagegen_cache",
+  "agent_workspaces",
+  "build_scratch",
+  "service_log",
 ]);
 
 export const instanceDiskRetentionSettingsSchema = z
@@ -109,6 +123,7 @@ export const instanceDiskRetentionSettingsSchema = z
     buildScratchRetentionDays: buildScratchRetentionDaysSchema.optional(),
     serviceLogRetentionDays: serviceLogRetentionDaysSchema.optional(),
     serviceLogMaxMb: serviceLogMaxMbSchema.optional(),
+    quarantineGraceDays: quarantineGraceDaysSchema.optional(),
     pressureMonitorEnabled: z.boolean().optional(),
     diskPressureWarnPercent: diskPressureWarnPercentSchema.optional(),
     diskPressureAutoSweepPercent: diskPressureAutoSweepPercentSchema.optional(),
@@ -131,6 +146,7 @@ export const patchInstanceDiskRetentionSettingsSchema = z
     buildScratchRetentionDays: buildScratchRetentionDaysSchema.nullable().optional(),
     serviceLogRetentionDays: serviceLogRetentionDaysSchema.nullable().optional(),
     serviceLogMaxMb: serviceLogMaxMbSchema.nullable().optional(),
+    quarantineGraceDays: quarantineGraceDaysSchema.nullable().optional(),
     pressureMonitorEnabled: z.boolean().nullable().optional(),
     diskPressureWarnPercent: diskPressureWarnPercentSchema.nullable().optional(),
     diskPressureAutoSweepPercent: diskPressureAutoSweepPercentSchema.nullable().optional(),
