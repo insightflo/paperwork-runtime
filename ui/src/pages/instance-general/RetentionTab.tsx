@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   DiskRetentionRunReport,
   DiskRetentionValueSource,
-  EffectiveDiskRetentionPolicy,
   PatchInstanceDiskRetentionSettings,
   ResolvedRetentionField,
 } from "@paperclipai/shared/types/disk-retention";
@@ -12,6 +11,8 @@ import { instanceSettingsApi } from "@/api/instanceSettings";
 import { Input } from "@/components/ui/input";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
+import { DiskPressureThresholdsCard } from "./DiskPressureThresholdsCard";
+import { DiskStoragePanel } from "./DiskStoragePanel";
 import {
   chip, chipDanger, chipPrimary, cockpitInset, cockpitPanel,
   cockpitSectionHeader, INPUT, PILL_NEUTRAL, PILL_OK, PILL_WARN,
@@ -21,9 +22,14 @@ type NumericFieldKey = keyof typeof DISK_RETENTION_BOUNDS;
 const POLICY_META: ReadonlyArray<{ key: NumericFieldKey; label: string; unit: string; desc: string }> = [
   { key: "sessionLogRetentionDays", label: "CLI Session Logs", unit: "d", desc: "Managed .codex / .pi session .jsonl logs" },
   { key: "runLogRetentionDays", label: "Run Logs", unit: "d", desc: "Settled heartbeat run .ndjson / .ndjson.gz files" },
+  { key: "serviceLogRetentionDays", label: "Service Logs", unit: "d", desc: "Rotated server.log archive segments" },
+  { key: "serviceLogMaxMb", label: "Service Log Cap", unit: "MB", desc: "Max size per active server.log before rotation" },
   { key: "workCloneRetentionHours", label: "Work Clones", unit: "h", desc: "Closed isolated git worktrees & orphan clones" },
   { key: "producedWorkMediaRetentionDays", label: "Produced Work Media", unit: "d", desc: "Expired mission attempts/ & binary media" },
-  { key: "dbDumpKeep", label: "DB Dumps", unit: "keep", desc: "Newest valid non-empty SQL dumps to retain" },
+  { key: "imagegenCacheRetentionHours", label: "Imagegen Cache", unit: "h", desc: "Reproducible imagegen intermediate cache" },
+  { key: "agentWorkspaceRetentionDays", label: "Agent Workspaces", unit: "d", desc: "Orphaned or archived company agent sandboxes" },
+  { key: "buildScratchRetentionDays", label: "Build Scratch", unit: "d", desc: "Managed build & adapter scratch directories" },
+  { key: "dbDumpKeep", label: "DB Dumps", unit: "keep", desc: "Newest valid daily SQL dumps to retain" },
 ];
 
 export function formatRetentionBytes(bytes: number): string {
@@ -42,7 +48,8 @@ export function sourceBadgeLabel(source: DiskRetentionValueSource, envKey: strin
 
 function summarizeVal(field: ResolvedRetentionField<number>, unit: string): string {
   if (field.value === 0) return "Off";
-  return unit === "keep" ? `keep ${field.value}` : `${field.value}${unit}`;
+  if (unit === "keep") return `keep ${field.value}`;
+  return unit === "MB" ? `${field.value}MB` : `${field.value}${unit}`;
 }
 
 export function RetentionTab() {
@@ -67,11 +74,18 @@ export function RetentionTab() {
     setSharedCliDraft(eff.includeSharedCliSessions.dbOverride ?? eff.includeSharedCliSessions.value);
   }, [statusQuery.data?.effective]);
 
+  const invalidateDiskQueries = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.instance.diskRetention }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.instance.diskStorageBreakdown }),
+    ]);
+  };
+
   const patchMutation = useMutation({
     mutationFn: (patch: PatchInstanceDiskRetentionSettings) => instanceSettingsApi.updateDiskRetention(patch),
     onSuccess: async () => {
       setActionError(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.instance.diskRetention });
+      await invalidateDiskQueries();
     },
     onError: (err) => setActionError(err instanceof Error ? err.message : "Failed to save retention policy."),
   });
@@ -82,7 +96,7 @@ export function RetentionTab() {
       setActionError(null);
       setConfirmLive(false);
       setPreviewReport(report);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.instance.diskRetention });
+      await invalidateDiskQueries();
     },
     onError: (err) => {
       setConfirmLive(false);
@@ -107,10 +121,7 @@ export function RetentionTab() {
   const includeShared = sharedCliDraft ?? effective.includeSharedCliSessions.value;
 
   const saveAll = () => {
-    const patch: PatchInstanceDiskRetentionSettings = {
-      enabled: schedulerOn,
-      includeSharedCliSessions: includeShared,
-    };
+    const patch: PatchInstanceDiskRetentionSettings = { enabled: schedulerOn, includeSharedCliSessions: includeShared };
     for (const { key } of POLICY_META) {
       const parsed = Number((draft[key] ?? "").trim());
       const { min, max } = DISK_RETENTION_BOUNDS[key];
@@ -130,7 +141,7 @@ export function RetentionTab() {
           <span className="truncate uppercase tracking-wide">Scheduler</span>
           <b className={cn("ml-1", effective.enabled.value && "text-[var(--pw-lime)]")}>{effective.enabled.value ? "On" : "Off"}</b>
         </div>
-        {POLICY_META.map(({ key, label, unit }) => (
+        {POLICY_META.slice(0, 5).map(({ key, label, unit }) => (
           <div key={key} className="cockpit-cell min-w-0 flex-1 justify-center">
             <span className="truncate uppercase tracking-wide">{label.split(" ")[0]}</span>
             <b className="ml-1 font-mono">{summarizeVal(effective[key], unit)}</b>
@@ -142,11 +153,20 @@ export function RetentionTab() {
         <div role="alert" className="rounded-[10px] border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{actionError}</div>
       )}
 
+      <DiskStoragePanel effective={effective} />
+
+      <DiskPressureThresholdsCard
+        effective={effective}
+        isPending={patchMutation.isPending}
+        onSave={(patch) => patchMutation.mutate(patch)}
+        onResetField={(key) => patchMutation.mutate({ [key]: null })}
+      />
+
       <section className={cn(cockpitPanel, "space-y-3 p-4")}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className={cockpitSectionHeader}>Disk retention policy</h2>
-            <p className="mt-1 text-xs text-muted-foreground">Precedence: DB override &gt; PAPERWORK_* env &gt; PAPERCLIP_* env &gt; default. 0 = 비활성화 (삭제 안 함).</p>
+            <p className="mt-1 text-xs text-muted-foreground">Precedence: DB override &gt; PAPERWORK_* env &gt; legacy env &gt; default. 0 = 비활성화 (삭제 안 함).</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <label className={cn(cockpitInset, "flex items-center gap-2 px-2.5 py-1 text-xs")}>
@@ -198,24 +218,14 @@ export function RetentionTab() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={chipPrimary} disabled={patchMutation.isPending} onClick={saveAll}>
-            Save policy
-          </button>
-          <button type="button" className={chip} disabled={runMutation.isPending || inFlight} onClick={() => runMutation.mutate(true)}>
-            Dry Run Preview
-          </button>
+          <button type="button" className={chipPrimary} disabled={patchMutation.isPending} onClick={saveAll}>Save policy</button>
+          <button type="button" className={chip} disabled={runMutation.isPending || inFlight} onClick={() => runMutation.mutate(true)}>Dry Run Preview</button>
           {!confirmLive ? (
-            <button type="button" className={chipDanger} disabled={runMutation.isPending || inFlight} onClick={() => setConfirmLive(true)}>
-              Run Live Cleanup
-            </button>
+            <button type="button" className={chipDanger} disabled={runMutation.isPending || inFlight} onClick={() => setConfirmLive(true)}>Run Live Cleanup</button>
           ) : (
             <span className="flex items-center gap-1.5">
-              <button type="button" className={chipDanger} disabled={runMutation.isPending || inFlight} onClick={() => runMutation.mutate(false)}>
-                Confirm Live Cleanup
-              </button>
-              <button type="button" className={chip} disabled={runMutation.isPending} onClick={() => setConfirmLive(false)}>
-                Cancel
-              </button>
+              <button type="button" className={chipDanger} disabled={runMutation.isPending || inFlight} onClick={() => runMutation.mutate(false)}>Confirm Live Cleanup</button>
+              <button type="button" className={chip} disabled={runMutation.isPending} onClick={() => setConfirmLive(false)}>Cancel</button>
             </span>
           )}
         </div>
@@ -242,7 +252,12 @@ export function RetentionTab() {
                     <td className="py-1 pr-2">{row.dryRun ? row.candidateFiles : row.deletedFiles}</td>
                     <td className="py-1 pr-2">{formatRetentionBytes(row.freedBytes)}</td>
                     <td className="py-1 pr-2">{row.skippedProtected}</td>
-                    <td className="py-1">{row.errors.length}</td>
+                    <td className="py-1">
+                      {row.errors.length}
+                      {(row.permissionDeniedCount ?? 0) > 0 && (
+                        <span className={cn(PILL_WARN, "ml-1.5 font-sans")}>EACCES {row.permissionDeniedCount}</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
