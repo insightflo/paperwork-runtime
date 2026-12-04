@@ -29,7 +29,7 @@ import {
 } from "@paperclipai/adapter-utils/server-utils";
 import { validate } from "../middleware/validate.js";
 import {
-  CONFIG_HYGIENE_WARNINGS_HEADER,
+  setConfigHygieneWarningsHeader,
   collectAgentConfigHygieneWarnings,
   type ConfigHygieneWarning,
 } from "../services/config-hygiene-warnings.js";
@@ -345,7 +345,7 @@ export function agentRoutes(db: Db) {
   function emitConfigHygieneWarnings(res: Response, scope: Record<string, unknown>, warnings: readonly ConfigHygieneWarning[]): void {
     if (!warnings.length) return;
     logger.warn({ ...scope, configHygieneWarnings: warnings }, "config hygiene advisory warnings");
-    res.setHeader(CONFIG_HYGIENE_WARNINGS_HEADER, JSON.stringify(warnings));
+    setConfigHygieneWarningsHeader(res, warnings);
   }
 
   function asNonEmptyString(value: unknown): string | null {
