@@ -18,6 +18,17 @@ import { settleRunningStepRunsForTerminalRun } from "./workflow-sync-source.js";
 import { maybeAutoRestartMechanicalFailure } from "./mechanical-failure-auto-restart.js";
 import { deferCheckpointReconcilerIfRetained } from "./checkpoint-coarse-recovery.js";
 import { observeGateCShadowForRun } from "./decision-gate-gate-c-shadow.js";
+import { emitWorkflowRunObservability } from "../../lib/observability/emitters.js";
+
+function emitCascadeObservability(
+  run: FailureCascadeRun, boundaryRun: typeof workflowRuns.$inferSelect | undefined,
+  steps: FailureCascadeStep[], skippedIds: Set<string>, completedAt: Date,
+): void {
+  emitWorkflowRunObservability(boundaryRun ?? { ...run, status: "failed", completedAt }, steps.map((s) => ({
+    id: s.id, stepId: s.stepId, issueId: s.issueId, retryCount: 0, iterationIndex: 0, executionGeneration: 0, completedAt,
+    status: skippedIds.has(s.id) ? "skipped" : (s.status === "running" || s.status === "queued" ? "failed" : s.status),
+  })));
+}
 
 type Finalized = Extract<TerminalFinalizeResult, { kind: "finalized" }>;
 type Cancelled = Exclude<TerminalFinalizeResult, Finalized> | "stale_observation";
@@ -91,12 +102,7 @@ export async function settleStuckFailureCascade(
       now: new Date(),
     });
     if (checkpointDeferral) {
-      await observeGateCShadowForRun(db, {
-        companyId: run.companyId,
-        missionId: run.missionId,
-        workflowRunId: run.id,
-        trigger: "stuck",
-      });
+      await observeGateCShadowForRun(db, { companyId: run.companyId, missionId: run.missionId, workflowRunId: run.id, trigger: "stuck" });
       return checkpointDeferral;
     }
     const normalizeMetadata = (m: unknown): Record<string, unknown> =>
@@ -183,6 +189,7 @@ export async function settleStuckFailureCascade(
       return null;
     });
     const effectNote = boundary ? await terminalEffectNote(db, boundary.decisionId) : "";
+    emitCascadeObservability(run, boundary?.run, boundaryStepRuns, new Set(pendingSteps.map((s) => s.id)), new Date());
     void maybeAutoRestartMechanicalFailure(db, { companyId: run.companyId, workflowRunId: run.id })
       .catch((err) => logger.debug({ err, runId: run.id }, "mechanical-failure auto-restart failed"));
     return {
@@ -267,6 +274,7 @@ export async function settleDeadlockFailureCascade(
     });
     if (!mayFinalize) return null;
     const effectNote = boundary ? await terminalEffectNote(db, boundary.decisionId) : "";
+    emitCascadeObservability(run, boundary?.run, runSteps, new Set(stepsToSkip.map((s) => s.id)), now);
     void maybeAutoRestartMechanicalFailure(db, { companyId: run.companyId, workflowRunId: run.id })
       .catch((err) => logger.debug({ err, runId: run.id }, "mechanical-failure auto-restart failed"));
     return {
