@@ -1,5 +1,5 @@
 // server/src/services/agent-shared-tables.ts
-// [Agent Shared Tables v1] 회사 스코프 구조화 키-값 테이블(in-memory, OpenBot agent-tables 모델).
+// [Agent Shared Tables v1] 회사 스코프 구조화 키-값 테이블(in-memory, Paperwork agent-tables 모델).
 // [fail-closed] 식별자·타입·필수·미지 컬럼(upsert/where) 전부 거부; 표시/참조용이며 실행 권한 판정 근거로 읽지 않는다.
 
 import { randomUUID } from "node:crypto";

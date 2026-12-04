@@ -16,13 +16,13 @@ import {
 } from "../services/bot-terminal-channel.js";
 
 /**
- * Enterprise bot terminal, channel relay, and OpenBot attachment routes.
+ * Enterprise bot terminal, channel relay, and external bot attachment routes.
  * Existing 4 routes:
  * - `POST /terminals/register`            → 201 { terminal, token } (token returned exactly once)
  * - `POST /terminals/:terminalId/heartbeat` → 200 { terminal }   (Bearer terminal token)
  * - `POST /terminals/:terminalId/commands`  → 200 { terminal, action, decision }
  * - `POST /channels/:channelId/invoke`      → 200 | 202 relay decision
- * Stage 19 OpenBot routes:
+ * Stage 19 Relay Bot routes:
  * - `GET  /companies/:companyId/snapshot`
  * - `GET  /companies/:companyId/teams`     → 200 `[{ id, name }]` (worker_node registration selector)
  * - `POST /companies/:companyId/bots`
