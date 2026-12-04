@@ -1,14 +1,14 @@
 {
   "name": "@paperclipai/db",
   "version": "0.3.2",
-  "license": "MIT",
-  "homepage": "https://github.com/paperclipai/paperclip",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/insightflo/paperwork-runtime",
   "bugs": {
-    "url": "https://github.com/paperclipai/paperclip/issues"
+    "url": "https://github.com/insightflo/paperwork-runtime/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/paperclipai/paperclip",
+    "url": "https://github.com/insightflo/paperwork-runtime",
     "directory": "packages/db"
   },
   "type": "module",

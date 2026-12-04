@@ -14,15 +14,15 @@
     "orchestration",
     "cli"
   ],
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/paperclipai/paperclip",
+    "url": "https://github.com/insightflo/paperwork-runtime",
     "directory": "cli"
   },
-  "homepage": "https://github.com/paperclipai/paperclip",
+  "homepage": "https://github.com/insightflo/paperwork-runtime",
   "bugs": {
-    "url": "https://github.com/paperclipai/paperclip/issues"
+    "url": "https://github.com/insightflo/paperwork-runtime/issues"
   },
   "files": [
     "dist"
