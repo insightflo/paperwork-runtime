@@ -26,6 +26,7 @@ import {
 import { routeQuotaWithEngine } from "../services/quota-router-engine-client.js";
 import { globalUsageLimitGate } from "../services/usage-limit-gate.js";
 import { getActorInfo } from "./authz.js";
+import { instanceSettingsRetentionRoutes } from "./instance-settings-retention.js";
 
 function assertCanManageInstanceSettings(req: Request) {
   if (req.actor.type !== "board") {
@@ -291,5 +292,6 @@ export function instanceSettingsRoutes(db: Db) {
     },
   );
 
+  router.use(instanceSettingsRetentionRoutes(db));
   return router;
 }

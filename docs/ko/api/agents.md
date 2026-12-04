@@ -382,7 +382,6 @@ GET /api/instance/scheduler-heartbeats
 
 ```
 GET /api/companies/{companyId}/org.svg
-GET /api/companies/{companyId}/org.png
 ```
 
-조직도를 SVG 또는 PNG 이미지로 반환합니다.
+조직도를 SVG 이미지로 반환합니다(`org.png`는 지원이 중단되어 `410 Gone`을 반환합니다).

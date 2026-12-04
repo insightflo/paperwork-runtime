@@ -1,8 +1,4 @@
 import os from "node:os";
-import {
-  ensureNativeRedactorLoaded,
-  redactCurrentUserTextWithNative,
-} from "./redactor-native.js";
 
 export const CURRENT_USER_REDACTION_TOKEN = "*";
 
@@ -128,11 +124,7 @@ function resolveCurrentUserCandidates(opts?: CurrentUserRedactionOptions) {
 export function redactCurrentUserText(input: string, opts?: CurrentUserRedactionOptions) {
   if (!input) return input;
   if (opts?.enabled === false) return input;
-  ensureNativeRedactorLoaded();
-
   const { userNames, homeDirs, replacement } = resolveCurrentUserCandidates(opts);
-  const native = redactCurrentUserTextWithNative(input, userNames, homeDirs, replacement);
-  if (native !== null) return native;
   let result = input;
 
   for (const homeDir of [...homeDirs].sort((a, b) => b.length - a.length)) {
@@ -167,7 +159,3 @@ export function redactCurrentUserValue<T>(value: T, opts?: CurrentUserRedactionO
   }
   return redacted as T;
 }
-
-// Activate the native redactor at startup when PAPERCLIP_REDACTOR_LIB is set;
-// a no-op (zero fs I/O) when unset.
-ensureNativeRedactorLoaded();

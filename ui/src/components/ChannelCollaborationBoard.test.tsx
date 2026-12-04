@@ -103,6 +103,6 @@ describe("ChannelCollaborationBoard", () => {
     );
     expect(html).toContain("할당");
     expect(html).toContain("채널 작업 카드가 없습니다");
-    expect(html).toContain("var(--openbot-surface-25d-bg)");
+    expect(html).toContain("var(--pw-token-surface-25d-bg)");
   });
 });

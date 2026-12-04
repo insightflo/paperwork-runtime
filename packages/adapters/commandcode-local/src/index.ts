@@ -26,7 +26,7 @@ Use when:
 
 Don't use when:
 - The \`cmd\` CLI is not installed or not authenticated on the host
-- You need webhook-style external invocation (use openclaw_gateway or http)
+- You need webhook-style external invocation (use http)
 - You only need one-shot shell commands (use process)
 
 Core fields:

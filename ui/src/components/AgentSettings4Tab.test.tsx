@@ -1,4 +1,4 @@
-// @vitest-environment jsdom — Stage30 W5: 4-tab AgentConfigForm + OpenBot botPolicy tabs.
+// @vitest-environment jsdom — Stage30 W5: 4-tab AgentConfigForm + Paperwork botPolicy tabs.
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -17,18 +17,39 @@ export function timestamp(date: Date = new Date()): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
-export function pruneOldBackups(backupDir: string, retentionDays: number, filenamePrefix: string): number {
+export function pruneOldBackups(
+  backupDir: string,
+  retentionDays: number,
+  filenamePrefix: string,
+  minKeep = 1,
+): number {
   if (!existsSync(backupDir)) return 0;
   const safeRetention = Math.max(1, Math.trunc(retentionDays));
+  const safeMinKeep = Math.max(0, Math.trunc(minKeep));
   const cutoff = Date.now() - safeRetention * 24 * 60 * 60 * 1000;
-  let pruned = 0;
+  const entries: Array<{ name: string; fullPath: string; mtimeMs: number; size: number }> = [];
 
   for (const name of readdirSync(backupDir)) {
     if (!name.startsWith(`${filenamePrefix}-`) || !(name.endsWith(".sql") || name.endsWith(".sql.gz"))) continue;
     const fullPath = resolve(backupDir, name);
     const stat = statSync(fullPath);
-    if (stat.mtimeMs < cutoff) {
-      unlinkSync(fullPath);
+    if (!stat.isFile()) continue;
+    entries.push({ name, fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
+  }
+
+  const protectedPaths = new Set(
+    entries
+      .filter((entry) => entry.size > 0)
+      .sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name))
+      .slice(0, safeMinKeep)
+      .map((entry) => entry.fullPath),
+  );
+
+  let pruned = 0;
+  for (const entry of entries) {
+    if (protectedPaths.has(entry.fullPath)) continue;
+    if (entry.mtimeMs < cutoff) {
+      unlinkSync(entry.fullPath);
       pruned++;
     }
   }

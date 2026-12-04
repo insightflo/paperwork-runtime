@@ -5,7 +5,7 @@ import { useCompany } from "../context/CompanyContext";
 import { InspectorSidePanel } from "./InspectorSidePanel";
 
 const WIDE_DESKTOP_BREAKPOINT_PX = 1280;
-export const INSPECTOR_TOGGLE_EVENT = "openbot:toggle-inspector";
+export const INSPECTOR_TOGGLE_EVENT = "paperwork:toggle-inspector";
 
 export interface InspectorController {
   panelContent: ReactNode;
@@ -93,7 +93,7 @@ export function PropertiesPanel({ controller }: { controller: InspectorControlle
   return (
     <aside
       className="hidden md:flex shrink-0 flex-col overflow-hidden tabular-nums border-l border-border/80 bg-background/95 text-foreground shadow-[-12px_0_32px_rgba(15,23,42,0.05)] transition-[width,opacity] duration-200 ease-in-out dark:border-white/[0.065] dark:bg-card dark:shadow-[-18px_0_44px_rgba(0,0,0,0.34)]"
-      style={{ width: "var(--openbot-inspector-width)" }}
+      style={{ width: "var(--pw-token-inspector-width)" }}
     >
       <InspectorSidePanel
         companyId={selectedCompanyId}

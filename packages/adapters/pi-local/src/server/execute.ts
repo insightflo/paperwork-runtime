@@ -31,6 +31,34 @@ import { PiTurnLoopGuard, resolvePiMaxTurns, type PiTurnLoopGuardAbort } from ".
 
 export { buildPiRuntimeResourceArgs } from "./execute-runtime-utils.js";
 
+const TRUTHY_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
+
+function isTruthyEnvFlag(env: Record<string, string | undefined>, primary: string, legacy: string): boolean {
+  const raw = env[primary]?.trim() ? env[primary] : env[legacy];
+  return raw !== undefined && TRUTHY_ENV_VALUES.has(raw.trim().toLowerCase());
+}
+
+function hasNonEmptyString(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function shouldUseEphemeralSession(input: {
+  resumeSessionId: string | null;
+  config: Record<string, unknown>;
+  context: Record<string, unknown>;
+  env: Record<string, string | undefined>;
+}): boolean {
+  if (input.resumeSessionId) return false;
+  if (input.config.ephemeralSession === true) return true;
+  if (input.context.ephemeralSession === true || input.context.freshSessionOnly === true) return true;
+  const isWorkflowStep =
+    hasNonEmptyString(input.context.workflowStepRunId) ||
+    hasNonEmptyString(input.context.workflowRunId) ||
+    hasNonEmptyString(input.context.workflowStepId) ||
+    hasNonEmptyString(input.context.stepId);
+  return isWorkflowStep && isTruthyEnvFlag(input.env, "PAPERWORK_PI_STATELESS_ONE_SHOT", "PAPERCLIP_PI_STATELESS_ONE_SHOT");
+}
+
 export async function execute(ctx: ThinAdapterExecutionContext): Promise<AdapterExecutionResult> {
   const { runId, agent, runtime, config, context, onLog, onActivity, onMeta, onSpawn, authToken, preparedExecution, signal, onStdinReady } = ctx;
   const emitOutputActivity = createThrottledOutputActivityEmitter(onActivity);
@@ -54,8 +82,6 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
   await ensureCommandResolvable(command, cwd, runtimeEnv);
 
-  const sessionsDir = resolvePiSessionsDir(config);
-  await fs.mkdir(sessionsDir, { recursive: true });
   let resumeSessionId = preparedExecution?.resumeSessionId ?? null;
   if (!preparedExecution) {
     const params = piFlavor.sessionCodec.deserialize(runtime.sessionParams) ?? {};
@@ -67,11 +93,22 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
     }
     resumeSessionId = cwdMatch ? storedId : null;
   }
-  const sessionFile = resumeSessionId || buildSessionPath(sessionsDir, agent.id, new Date().toISOString());
-  if (!resumeSessionId) {
-    await fs.writeFile(sessionFile, "", { flag: "wx" }).catch((err) => {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    });
+  const ephemeralSession = shouldUseEphemeralSession({
+    resumeSessionId,
+    config,
+    context,
+    env: runtimeEnv,
+  });
+  let sessionFile: string | null = null;
+  if (!ephemeralSession) {
+    const sessionsDir = resolvePiSessionsDir(config);
+    await fs.mkdir(sessionsDir, { recursive: true });
+    sessionFile = resumeSessionId || buildSessionPath(sessionsDir, agent.id, new Date().toISOString());
+    if (!resumeSessionId) {
+      await fs.writeFile(sessionFile, "", { flag: "wx" }).catch((err) => {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      });
+    }
   }
 
   const skillsDir = preparedExecution?.skillsDir ?? (usePiIsolatedSkillsDir(config) ? resolvePiIsolatedSkillsDir(config, agent.id) : resolvePiSkillsDir(config));
@@ -212,5 +249,9 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   await onLog("stderr", `${JSON.stringify({ type: "pi-local-timing", ...timing })}\n`).catch(() => {});
 
   const unknownSession = Boolean(resumeSessionId) && !observedTurnLoopAbort && !proc.timedOut && ((proc.exitCode ?? 0) !== 0 || Boolean(proc.signal) || parsed.errors.length > 0) && isPiUnknownSessionError(proc.stdout, proc.stderr);
-  return buildPiExecutionResult({ proc, parsed, turnLoopAbort: observedTurnLoopAbort, processTreeShutdown, sessionFile, cwd, timeoutSec, provider, biller: piBiller, model, unknownSession });
+  const result = buildPiExecutionResult({ proc, parsed, turnLoopAbort: observedTurnLoopAbort, processTreeShutdown, sessionFile: sessionFile ?? "", cwd, timeoutSec, provider, biller: piBiller, model, unknownSession });
+  if (ephemeralSession) {
+    return { ...result, sessionId: null, sessionParams: null, sessionDisplayId: null };
+  }
+  return result;
 }

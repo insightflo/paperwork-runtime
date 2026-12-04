@@ -394,7 +394,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
   const set = isCreate
     ? (patch: Partial<CreateConfigValues>) => props.onChange(patch)
     : null;
-  // [stage30-w5] Bot policy (OpenBot botPolicy) — edit mode stores it in the
+  // [stage30-w5] Bot policy (Paperwork botPolicy) — edit mode stores it in the
   // adapterConfig overlay; [stage31-wC] create mode persists it through the
   // values.botPolicy slot (CreateConfigValues) instead of throwaway local state,
   // so folder grants, permissions and behavior settings reach the create flow.
@@ -850,7 +850,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
         </div>
       )}
 
-      {/* ---- [stage30-w5] Tab 2 (permissions): botPolicy (OpenBot) ---- */}
+      {/* ---- [stage30-w5] Tab 2 (permissions): botPolicy (Paperwork) ---- */}
       {activeTab === "permissions" && (
         <div
           role="tabpanel"

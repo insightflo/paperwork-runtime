@@ -177,7 +177,7 @@ export function LiveRunWidget({ issueId, companyId, liveRuns, activeRun }: LiveR
                     >
                       <span
                         className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: "var(--openbot-provider-current)" }}
+                        style={{ backgroundColor: "var(--pw-token-provider-current)" }}
                       />
                       <span>{run.adapterType}</span>
                     </span>

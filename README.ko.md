@@ -23,7 +23,7 @@
 
 # 에이전트 팀을 위한 오픈소스 운영 체제
 
-**OpenClaw가 _직원_이라면, Paperwork는 _회사_입니다**
+**AI 에이전트가 _직원_이라면, Paperwork는 _회사_입니다**
 
 Paperwork는 Node.js 서버와 React UI로 구성된, 에이전트 팀을 실제 기업 안에서 조율하는 시스템입니다. 에이전트를 직접 가져와서 미션과 목표를 정의하고, 하나의 대시보드에서 작업·승인·비용·성과를 추적할 수 있습니다.
 
@@ -71,15 +71,10 @@ Paperwork는 업스트림 Paperclip 컨트롤 플레인 기반을 유지하면�
 
 <br/>
 
-> **COMING SOON: Clipmart** — 원클릭으로 완성된 회사를 다운로드하고 실행하세요. 전체 조직 구조, 에이전트 설정, 스킬을 갖춘 사전 구축된 회사 템플릿을 둘러보고 Paperwork 인스턴스로 가져올 수 있습니다.
-
-<br/>
-
 <div align="center">
 <table>
   <tr>
     <td align="center"><strong>함께<br/>작동</strong></td>
-    <td align="center"><img src="doc/assets/logos/openclaw.svg" width="32" alt="OpenClaw" /><br/><sub>OpenClaw</sub></td>
     <td align="center"><img src="doc/assets/logos/claude.svg" width="32" alt="Claude" /><br/><sub>Claude Code</sub></td>
     <td align="center"><img src="doc/assets/logos/codex.svg" width="32" alt="Codex" /><br/><sub>Codex</sub></td>
     <td align="center"><img src="doc/assets/logos/cursor.svg" width="32" alt="Cursor" /><br/><sub>Cursor</sub></td>
@@ -239,16 +234,16 @@ pnpm dev
 **여러 회사를 운영할 수 있나요?**
 네. 단일 배포로 완전한 데이터 격리를 갖춘 무제한 회사를 운영할 수 있습니다.
 
-**Paperwork는 OpenClaw나 Claude Code 같은 에이전트와 어떻게 다른가요?**
+**Paperwork는 Claude Code나 Codex 같은 에이전트와 어떻게 다른가요?**
 Paperwork는 그 에이전트들을 _사용합니다_. 미션, 조직 구조, 예산, 거버넌스, 책임성을 갖춘 회사 안에서 운영되는 에이전트 팀으로 구성합니다.
 
-**OpenClaw를 Asana나 Trello에 연결하는 대신 Paperwork를 써야 하는 이유는 무엇인가요?**
+**코딩 에이전트를 Asana나 Trello에 연결하는 대신 Paperwork를 써야 하는 이유는 무엇인가요?**
 Paperwork는 단순한 작업 보드가 아닙니다. 미션 정렬, 소유권, 승인, 영속 실행 상태, 비용 통제, 실제 시스템을 가로지르는 거버넌스 작업 등 에이전트 팀 주변의 회사 레벨 운영층을 처리합니다.
 
 (자체 작업 시스템 가져오기는 로드맵에 있습니다)
 
 **에이전트가 계속 실행되나요?**
-기본적으로 에이전트는 스케줄된 하트비트와 이벤트 기반 트리거(작업 할당, @-멘션)로 실행됩니다. OpenClaw 같은 연속 에이전트도 연결할 수 있습니다. 에이전트를 가져오면 Paperwork가 조율합니다.
+기본적으로 에이전트는 스케줄된 하트비트와 이벤트 기반 트리거(작업 할당, @-멘션)로 실행됩니다. HTTP나 웹훅 기반의 연속 에이전트도 연결할 수 있습니다. 에이전트를 가져오면 Paperwork가 조율합니다.
 
 <br/>
 
@@ -271,9 +266,7 @@ pnpm db:migrate       # 마이그레이션 적용
 
 ## 로드맵
 
-- ⚪ OpenClaw 온보딩 더 쉽게
 - ⚪ Cursor / e2b 같은 클라우드 에이전트 지원
-- ⚪ ClipMart - 완성된 에이전트 회사 사고팔기
 - ⚪ 쉬운 에이전트 설정 / 더 이해하기 쉽게
 - ⚪ 하네스 엔지니어링 지원 강화
 - 🟢 플러그인 시스템 (지식베이스, 커스텀 트레이싱, 큐 등을 추가하고 싶다면)

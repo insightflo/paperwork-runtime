@@ -2,7 +2,7 @@
 //   텔레메트리. PAPERWORK_RUST_REDACTOR_CUTOVER=1(기본 OFF)일 때만 엔진 클라이언트를
 //   지연 해석해 fail-closed 리덕터 클라이언트(redactTextFailClosed)로 라우팅하고,
 //   그 외에는 주입된 legacy TS 리덕터를 그대로 호출한다. 모든 실패 경로는 정확한
-//   [redacted-unscanned] 센티널로 수렴하며 미스캔 원문은 어떤 경로에서도 반환·로깅되지
+//   [unscanned] 센티널로 수렴하며 미스캔 원문은 어떤 경로에서도 반환·로깅되지
 //   않는다. 이 PR 에는 프로덕션 호출부가 없다(순수 추가, 기본 OFF).
 // [외부 연결] paperwork-engine-redactor(fail-closed 클라이언트·센티널·바이트 한도),
 //   paperwork-engine-runtime(공유 클라이언트), logger. 호출부는
@@ -180,7 +180,7 @@ export function resetRedactorCutoverMetricsForTests(): void {
  * Opt-in redactor cutover entry. Flag OFF routes to the injected legacy TS redactor
  * (no client resolution, no RPC); flag ON routes through the fail-closed engine
  * redactor. Every failure path returns `{ source: "fail-closed", value:
- * [redacted-unscanned] }` — unscanned raw text is never returned or logged.
+ * [unscanned] }` — unscanned raw text is never returned or logged.
  */
 export function redactTextWithCutover(
   text: unknown,

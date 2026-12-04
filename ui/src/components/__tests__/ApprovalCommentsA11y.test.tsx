@@ -2,7 +2,7 @@
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Approval, ApprovalComment, IssueComment } from "@paperclipai/shared";
 import { ApprovalComments } from "../ApprovalComments";
 import { ApprovalCard } from "../ApprovalCard";
@@ -13,16 +13,6 @@ vi.mock("../../lib/router", () => ({
   Link: ({ to, children, ...props }: { to: string; children: ReactNode }) => <a href={to} {...props}>{children}</a>,
 }));
 vi.mock("../../context/ThemeContext", () => ({ useTheme: () => ({ theme: "light" }) }));
-// jsdom rejects Stitches' sentinel selector. Normalize only that marker so the
-// real MarkdownEditor and Lexical contenteditable remain under test.
-const { originalInsertRule } = vi.hoisted(() => {
-  const insertRule = CSSStyleSheet.prototype.insertRule;
-  CSSStyleSheet.prototype.insertRule = function (rule, index) {
-    return insertRule.call(this, rule.replace(/^--sxs\{/, "x-sxs{"), index);
-  };
-  return { originalInsertRule: insertRule };
-});
-afterAll(() => { CSSStyleSheet.prototype.insertRule = originalInsertRule; });
 
 const approval: Approval = {
   id: "approval-1", companyId: "company-1", type: "hire_agent", status: "pending",

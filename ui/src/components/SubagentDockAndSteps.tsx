@@ -45,10 +45,10 @@ export function subagentProgress(entries: SubagentEntry[]): { done: number; tota
 }
 
 const STEP_TONE: Record<AgentStepKind, string> = {
-  model: "var(--openbot-accent-text)",
-  tool: "var(--openbot-success-text)",
-  waiting: "var(--openbot-warning-text)",
-  handoff: "var(--openbot-info-text)",
+  model: "var(--pw-token-accent-text)",
+  tool: "var(--pw-token-success-text)",
+  waiting: "var(--pw-token-warning-text)",
+  handoff: "var(--pw-token-info-text)",
 };
 
 function useElapsedSeconds(startedAt: string | null | undefined, running: boolean): number {
@@ -110,7 +110,7 @@ export function SubagentDock(props: { entries: SubagentEntry[]; basePath?: strin
   return (
     <div
       className="sticky top-0 z-10 rounded-md border border-border backdrop-blur-md"
-      style={{ backgroundColor: "var(--openbot-bg-glass)", boxShadow: "var(--openbot-surface-25d-shadow)" }}
+      style={{ backgroundColor: "var(--pw-token-bg-glass)", boxShadow: "var(--pw-token-surface-25d-shadow)" }}
     >
       <button
         type="button"
@@ -119,10 +119,10 @@ export function SubagentDock(props: { entries: SubagentEntry[]; basePath?: strin
         aria-expanded={open}
       >
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-          <circle cx="9" cy="9" r={radius} fill="none" stroke="var(--openbot-ring-track)" strokeWidth="2.5" />
+          <circle cx="9" cy="9" r={radius} fill="none" stroke="var(--pw-token-ring-track)" strokeWidth="2.5" />
           <circle
             cx="9" cy="9" r={radius} fill="none"
-            stroke="var(--openbot-ring-fill)" strokeWidth="2.5" strokeLinecap="round"
+            stroke="var(--pw-token-ring-fill)" strokeWidth="2.5" strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={circumference * (1 - pct)}
             transform="rotate(-90 9 9)"

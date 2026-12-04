@@ -45,7 +45,7 @@ describe("InspectorSidePanel", () => {
     );
     for (const t of INSPECTOR_TABS) expect(html).toContain(t.label);
     expect(html).toContain("패널 콘텐츠");
-    expect(html).toContain("var(--openbot-inspector-width)");
+    expect(html).toContain("var(--pw-token-inspector-width)");
   });
 
   it("renders empty-props fallback and queue/live tabs without crashing in node env", () => {

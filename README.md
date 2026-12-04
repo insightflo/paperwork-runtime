@@ -26,7 +26,7 @@
 
 # Open-source operating system for agent teams
 
-**If OpenClaw is an _employee_, Paperwork is the _company_**
+**If an AI agent is an _employee_, Paperwork is the _company_**
 
 Paperwork is a Node.js server and React UI that coordinates agent teams inside real companies. Bring your own agents, define missions and goals, and track work, approvals, costs, and outcomes from one dashboard.
 
@@ -74,15 +74,10 @@ Some lower-level names still say Paperclip because they are compatibility surfac
 
 <br/>
 
-> **COMING SOON: Clipmart** — Download and run entire companies with one click. Browse pre-built company templates — full org structures, agent configs, and skills — and import them into your Paperwork instance in seconds.
-
-<br/>
-
 <div align="center">
 <table>
   <tr>
     <td align="center"><strong>Works<br/>with</strong></td>
-    <td align="center"><img src="doc/assets/logos/openclaw.svg" width="32" alt="OpenClaw" /><br/><sub>OpenClaw</sub></td>
     <td align="center"><img src="doc/assets/logos/claude.svg" width="32" alt="Claude" /><br/><sub>Claude Code</sub></td>
     <td align="center"><img src="doc/assets/logos/codex.svg" width="32" alt="Codex" /><br/><sub>Codex</sub></td>
     <td align="center"><img src="doc/assets/logos/cursor.svg" width="32" alt="Cursor" /><br/><sub>Cursor</sub></td>
@@ -243,16 +238,16 @@ If you're a solo entrepreneur you can use Tailscale to access Paperwork on the g
 **Can I run multiple companies?**
 Yes. A single deployment can run an unlimited number of companies with complete data isolation.
 
-**How is Paperwork different from agents like OpenClaw or Claude Code?**
+**How is Paperwork different from agents like Claude Code or Codex?**
 Paperwork _uses_ those agents. It organizes them into agent teams that operate inside a company, with missions, org structure, budgets, governance, and accountability.
 
-**Why should I use Paperwork instead of just pointing my OpenClaw to Asana or Trello?**
+**Why should I use Paperwork instead of just pointing my coding agents to Asana or Trello?**
 Paperwork is not just a work board. It handles the company-level operating layer around agent teams: mission alignment, ownership, approvals, persistent execution state, cost controls, and governed work across real systems.
 
 (Bring-your-own work system is on the Roadmap)
 
 **Do agents run continuously?**
-By default, agents run on scheduled heartbeats and event-based triggers (work assignment, @-mentions). You can also hook in continuous agents like OpenClaw. You bring your agent and Paperwork coordinates.
+By default, agents run on scheduled heartbeats and event-based triggers (work assignment, @-mentions). You can also hook in continuous agents via HTTP or webhooks. You bring your agent and Paperwork coordinates.
 
 <br/>
 
@@ -275,9 +270,7 @@ See [doc/DEVELOPING.md](doc/DEVELOPING.md) for the full development guide.
 
 ## Roadmap
 
-- ⚪ Get OpenClaw onboarding easier
 - ⚪ Get cloud agents working e.g. Cursor / e2b agents
-- ⚪ ClipMart - buy and sell entire agent companies
 - ⚪ Easy agent configurations / easier to understand
 - ⚪ Better support for harness engineering
 - 🟢 Plugin system (e.g. if you want to add a knowledgebase, custom tracing, queues, etc)

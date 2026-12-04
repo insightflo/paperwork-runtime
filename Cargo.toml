@@ -27,7 +27,6 @@ members = [
   "crates/fs-scan",
   "crates/heartbeat-core",
   "crates/kb-core",
-  "crates/log-redactor",
   "crates/mission-core",
   "crates/ops-control",
   "crates/paperwork-engine",
@@ -45,6 +44,10 @@ members = [
   "crates/verdict-core",
   "crates/workflow-core",
 ]
+
+[workspace.package]
+license = "AGPL-3.0-only"
+repository = "https://github.com/insightflo/paperwork-runtime"
 
 [profile.release]
 opt-level = 3

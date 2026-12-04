@@ -4,8 +4,8 @@
  * Purpose
  * - Decide, per agent, which MCP tool servers may be reached, and gate new
  *   executions against workspace process and host turn concurrency caps.
- * - Modeled on OpenBot's mcp-access-v1, workspace-only-process-limit-v1, and
- *   host-turn-limits-v1 contracts.
+ * - Implements Paperwork's MCP server allowlist, workspace process limit, and
+ *   host turn concurrency contracts.
  *
  * Connections
  * - Pure policy evaluators: no DB, no network. Callers (route handlers and

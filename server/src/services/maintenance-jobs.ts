@@ -1,0 +1,31 @@
+import type { Db } from "@paperclipai/db";
+import { createAuditLogCleanupJob } from "./audit-log-cleanup.js";
+import { createDiskRetentionJob } from "./disk-retention/index.js";
+import { createHeartbeatRunOutputRetentionJob } from "./heartbeat-run-output-retention.js";
+import { createDeliveryRetryWorker } from "./srb/delivery-retry-worker.js";
+import { createNonceCleanupJob } from "./srb/nonce-cleanup.js";
+
+export interface MaintenanceShutdownOwner {
+  stop(): void;
+  drain(): Promise<void>;
+}
+
+export function registerMaintenanceJobs(
+  db: Db,
+  opts: {
+    registerOwner: (name: string, owner: MaintenanceShutdownOwner) => void;
+    stopping: boolean;
+  },
+): void {
+  const jobs: Array<[string, { start(): void } & MaintenanceShutdownOwner]> = [
+    ["srb-delivery-retry", createDeliveryRetryWorker(db)],
+    ["srb-nonce-cleanup", createNonceCleanupJob(db)],
+    ["audit-log-cleanup", createAuditLogCleanupJob(db)],
+    ["heartbeat-run-output-retention", createHeartbeatRunOutputRetentionJob(db)],
+    ["disk-retention", createDiskRetentionJob(db)],
+  ];
+  for (const [name, job] of jobs) {
+    opts.registerOwner(name, job);
+    if (!opts.stopping) job.start();
+  }
+}

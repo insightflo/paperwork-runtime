@@ -49,8 +49,8 @@ describe("ProviderUsageRings", () => {
     expect(html).toContain('data-provider="antigravity_local"');
     expect(html).toContain('stroke-dasharray="15 100"');
     expect(html).toContain('stroke-dasharray="4 100"');
-    expect(html).toContain("var(--openbot-warning)");
-    expect(html).toContain("var(--openbot-danger)");
+    expect(html).toContain("var(--pw-token-warning)");
+    expect(html).toContain("var(--pw-token-danger)");
     expect(html.match(/<circle /g)?.length).toBe(4);
   });
 });

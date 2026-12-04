@@ -184,7 +184,7 @@ describe("enterprise bots app mount", () => {
     expect(res.body.error).toBe("viewer_cannot_register_terminal");
   });
 
-  it("supports OpenBot snapshot, CRUD, ping, and token-authenticated inbound webhook against Postgres", async () => {
+  it("supports external bot snapshot, CRUD, ping, and token-authenticated inbound webhook against Postgres", async () => {
     const server = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ pong: true }));
@@ -201,16 +201,16 @@ describe("enterprise bots app mount", () => {
         name: "Unauthorized Bot",
       }).expect(403);
 
-      // Admin creates a company OpenBot
+      // Admin creates a company external bot
       sessionUserId = ADMIN_USER;
       const created = await post(`/api/enterprise-bots/companies/${COMPANY}/bots`).send({
         kind: "company",
-        name: "Mounted OpenBot",
+        name: "Mounted Relay Bot",
         webhookUrl: `http://127.0.0.1:${port}/webhook`,
         capabilities: [{ capabilityKey: "ops.ping", callableBy: "company", dataScope: "company" }],
       }).expect(201);
       expect(created.body.inboundToken).toMatch(/^pcp_bot_/);
-      expect(created.body.bot).toMatchObject({ kind: "company", name: "Mounted OpenBot", hasInboundToken: true });
+      expect(created.body.bot).toMatchObject({ kind: "company", name: "Mounted Relay Bot", hasInboundToken: true });
       expect(created.body.bot).not.toHaveProperty("inboundTokenHash");
       const botId = created.body.bot.id as string;
       const inboundToken = created.body.inboundToken as string;

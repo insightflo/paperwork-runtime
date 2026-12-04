@@ -9,6 +9,7 @@ import { hiddenModelsSchema, llmStructuredProviderFieldsSchema, promptCacheTtlSc
 import { eq } from "drizzle-orm";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import type { StoredSecretVersionMaterial } from "../secrets/types.js";
+import { mergeDiskRetentionPatch, normalizeDiskRetentionSettings, runLlmStructuredConnectionTest } from "./instance-settings-llm-test.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
 
@@ -48,6 +49,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
   const hiddenModels = hiddenModelsSchema.safeParse(source.hiddenModels);
   const promptCacheTtl = promptCacheTtlSchema.safeParse(source.promptCacheTtl);
   const poolStrategy = providerAccountPoolStrategySchema.safeParse(source.providerAccountPoolStrategy);
+  const diskRetention = normalizeDiskRetentionSettings(source.diskRetention);
   // 필드 단위 검증: 한 필드가 손상되어도 다른 필드(예: censorUsernameInLogs)까지
   // 기본값으로 되돌리지 않는다. null/불량값은 해당 오버라이드만 뺀다.
   return {
@@ -65,6 +67,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
     ...(hiddenModels.success && hiddenModels.data.length > 0 ? { hiddenModels: hiddenModels.data } : {}),
     ...(promptCacheTtl.success && promptCacheTtl.data ? { promptCacheTtl: promptCacheTtl.data } : {}),
     ...(poolStrategy.success && poolStrategy.data ? { providerAccountPoolStrategy: poolStrategy.data } : {}),
+    ...(diskRetention ? { diskRetention } : {}),
   };
 }
 
@@ -191,39 +194,7 @@ export function instanceSettingsService(db: Db) {
           : readProviders(general.llmStructuredProviders)?.find(({ id }) => id === input.providerId)?.apiKeyEncrypted;
         apiKey = await resolveKey(encrypted);
       }
-      if (!apiKey) return { ok: false, latencyMs: 0, models: [], error: "api_key_required" };
-      const start = performance.now();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
-      let statusCode: number | undefined;
-      const result = (models: string[], error?: string) => ({
-        ok: !error, statusCode, latencyMs: Math.round(performance.now() - start), models, ...(error ? { error } : {}),
-      });
-      try {
-        const response = await (deps?.fetchImpl ?? fetch)(`${input.baseUrl.replace(/\/$/, "")}/models`, {
-          method: "GET", headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-          signal: controller.signal, redirect: "error",
-        });
-        statusCode = response.status;
-        if (!response.ok) {
-          void response.body?.cancel().catch(() => undefined);
-          return result([], "upstream_http_error");
-        }
-        const payload = await response.json();
-        const entries = Array.isArray(payload) ? payload : payload?.data ?? payload?.models;
-        if (!Array.isArray(entries)) return result([], "invalid_models_response");
-        const models = new Set<string>();
-        for (const entry of entries) {
-          const value = typeof entry === "string" ? entry : entry?.id ?? entry?.name;
-          if (typeof value === "string" && value.trim() && !value.includes(apiKey)) models.add(value.trim());
-        }
-        return result([...models].sort().slice(0, 200));
-      } catch (err) {
-        return result([], controller.signal.aborted ? "timeout" : err instanceof SyntaxError && statusCode !== undefined
-          ? "invalid_models_response" : "network_error");
-      } finally {
-        clearTimeout(timer);
-      }
+      return runLlmStructuredConnectionTest(input, apiKey, deps?.fetchImpl);
     },
 
     getExperimental: async (): Promise<InstanceExperimentalSettings> => {
@@ -233,10 +204,14 @@ export function instanceSettingsService(db: Db) {
 
     updateGeneral: async (patch: PatchInstanceGeneralSettings): Promise<InstanceSettings> => {
       const current = await getOrCreateRow();
-      const nextGeneral: Record<string, unknown> = { ...normalizeGeneralSettings({
-        ...normalizeGeneralSettings(current.general),
-        ...patch,
-      }) };
+      const currentGeneral = normalizeGeneralSettings(current.general);
+      const { diskRetention: patchDiskRetention, ...scalarPatch } = patch;
+      const nextGeneral: Record<string, unknown> = {
+        ...normalizeGeneralSettings({ ...currentGeneral, ...scalarPatch }),
+      };
+      const nextDiskRetention = mergeDiskRetentionPatch(currentGeneral.diskRetention, patchDiskRetention);
+      if (nextDiskRetention) nextGeneral.diskRetention = nextDiskRetention;
+      else delete nextGeneral.diskRetention;
       for (const maskedFlag of ["llmStructuredApiKeyConfigured", "judgmentApiKeyConfigured"] as const) delete nextGeneral[maskedFlag];
       if (typeof patch.llmStructuredApiKey === "string") {
         const { material } = await localEncryptedProvider.createVersion({ value: patch.llmStructuredApiKey, externalRef: null });

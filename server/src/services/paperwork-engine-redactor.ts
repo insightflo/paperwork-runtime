@@ -1,5 +1,5 @@
 // [파일 목적] resident paperwork-engine `redactor.redact_text` fail-closed typed client —
-//   어떤 오류 경로에서도 미스캔 원문을 흘리지 않고 `[redacted-unscanned]` 센티널로 수렴
+//   어떤 오류 경로에서도 미스캔 원문을 흘리지 않고 `[unscanned]` 센티널로 수렴
 //   (직접 프로세스 spawn 없음, Node 측 regex 폴백 없음).
 // [외부 연결] paperwork-engine-runtime 공유 클라이언트; wire contract는
 //   crates/paperwork-engine/src/lib.rs, fail-closed 계약은 crates/redactor-core/src/lib.rs.
@@ -10,7 +10,7 @@ import { getSharedPaperworkEngineClient } from "./paperwork-engine-runtime.js";
 // UTF-8 BYTES (not JS chars); larger inputs get -32602 invalid_params from the engine.
 export const REDACTOR_MAX_TEXT_BYTES = 32 * 1024;
 // Mirrors UNSCANNED in crates/redactor-core/src/lib.rs — exact bytes, never localized.
-export const REDACTED_UNSCANNED = "[redacted-unscanned]";
+export const REDACTED_UNSCANNED = "[unscanned]";
 
 export type PaperworkEngineRedactorErrorReason =
   "invalid_input" | "engine_unavailable" | "rpc_error" | "invalid_response";
@@ -34,7 +34,7 @@ const wellFormed = (s: string): boolean =>
  * Fail-closed wrapper for the resident paperwork-engine `redactor.redact_text`
  * JSON-RPC method. Returns the engine's `redacted` string on success; EVERY failure
  * branch — engine unavailable, transport/RPC error, oversized or ill-formed input,
- * malformed wire response — degrades to the exact `[redacted-unscanned]` sentinel
+ * malformed wire response — degrades to the exact `[unscanned]` sentinel
  * instead of leaking unscanned raw text. There is NO Node-side redaction fallback:
  * the engine is the sole scanning authority. Non-string input is a caller bug and is
  * rejected with a typed error — never coerced and never sent to the engine.
