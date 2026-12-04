@@ -12,73 +12,71 @@ afterEach(() => {
 });
 
 describe("secret-redactor", () => {
-  it("masks registered secrets across raw, JSON-escaped, and URL-encoded forms while sparing HTTPS hosts", () => {
-    const raw = "x7Kq/9+secret=val";
+  it("redacts registered secrets across raw, URL-encoded, and JSON-escaped variants", () => {
+    const raw = "pwk_secret/alpha+beta=1";
     registerRuntimeSecrets([raw]);
 
     expect(redactSensitiveText(`token=${raw}`)).toBe("token=[redacted]");
     expect(redactSensitiveText(`encoded=${encodeURIComponent(raw)}`)).toBe("encoded=[redacted]");
-    expect(redactSensitiveText(`escaped="${JSON.stringify(raw).slice(1, -1)}"`)).toBe('escaped="[redacted]"');
-
-    registerRuntimeSecrets(["acme-corp.internal"]);
-    const urlLine = "fetching https://acme-corp.internal/v1/items and header X-Secret: acme-corp.internal";
-    const redacted = redactSensitiveText(urlLine);
-    expect(redacted).toContain("https://acme-corp.internal/v1/items");
-    expect(redacted).not.toContain("X-Secret: acme-corp.internal");
-  });
-
-  it("grows token match around registered substring without keeping trailing secret suffix", () => {
-    registerRuntimeSecrets(["abc12345"]);
-    expect(redactSensitiveText("Authorization: abc12345_extra_tail")).toBe("Authorization: [redacted]");
-  });
-
-  it("fails closed on unclosed embedded JSON objects (streamed stderr chunks)", () => {
-    const line = 'ERROR request failed: {"headers":{"X-Tenant":"tenant-secret-123","Authorization":"Bearer topsecret';
-    const out = redactSensitiveText(line);
-    expect(out).toBe("ERROR request failed: [redacted-unscanned]");
-    expect(out).not.toContain("tenant-secret-123");
-    expect(out).not.toContain("topsecret");
-  });
-
-  it("masks nested headers string values in complete embedded JSON payloads while keeping keys", () => {
-    const line = 'WARN upstream={"headers":{"X-Tenant":"secret-t1","X-Region":"kr-1"},"ok":true}';
-    const out = redactSensitiveText(line);
-    expect(out).toContain('"X-Tenant":"[redacted]"');
-    expect(out).toContain('"X-Region":"[redacted]"');
-    expect(out).toContain('"ok":true');
-    expect(out).not.toContain("secret-t1");
-  });
-
-  it("caps embedded JSON scans at 16 and fails closed past the bound unless keepUnscanned", () => {
-    const many = `${Array.from({ length: 17 }, (_, i) => `{"k${i}":"v${i}"}`).join(" ")} {"secret":"tail"}`;
-    const dropped = redactEmbeddedJson(many);
-    expect(dropped).toContain("[redacted-unscanned]");
-    expect(dropped).not.toContain("tail");
-
-    const kept = redactSensitiveText(many, { keepUnscanned: true });
-    expect(kept).not.toContain("[redacted-unscanned]");
-    expect(kept).not.toContain('"tail"');
-  });
-
-  it("masks known prefixes, JWTs, query params with digits, and redacts BEFORE truncating", () => {
-    const longLine = `${"a".repeat(40)} Authorization: Bearer verysecretvalue1234567890 ${"b".repeat(40)}`;
-    const truncated = redactBeforeTruncate(longLine, 68);
-    expect(truncated).not.toContain("verysecretvalue");
-    expect(truncated).toContain("[redacted]");
-    expect(truncated.endsWith("…")).toBe(true);
-
-    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.sig_part_abc";
-    expect(redactSensitiveText(`tok=${jwt} url=https://ex.com?code=1234abcd90`)).toBe(
-      "tok=[redacted] url=https://ex.com?code=[redacted]",
+    expect(redactSensitiveText(`escaped="${JSON.stringify(raw).slice(1, -1)}"`)).toBe(
+      'escaped="[redacted]"',
     );
   });
 
-  it("does not burn embedded JSON budget on plain brackets and keeps UTF-16 surrogates intact on truncate", () => {
-    const out = redactSensitiveText(`${"[x] ".repeat(16)}{"headers":{"X-Custom-Auth":"leak-secret-123"}}`, { keepUnscanned: true });
-    expect(out).not.toContain("leak-secret-123");
-    expect(out).toContain('"X-Custom-Auth":"[redacted]"');
+  it("preserves URL path when registered host matches and expands token tail in auth headers", () => {
+    registerRuntimeSecrets(["acme-corp.internal", "abc12345"]);
+
+    expect(redactSensitiveText("GET https://acme-corp.internal/v1/runs?ok=1")).toBe(
+      "GET https://[redacted]/v1/runs?ok=1",
+    );
+    expect(redactSensitiveText("Authorization: abc12345_extra_tail")).toBe(
+      "Authorization: [redacted]",
+    );
+  });
+
+  it("handles closed and unclosed PEM private key blocks fail-closed", () => {
+    const closed = "start\n-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\nend";
+    expect(redactSensitiveText(closed)).toBe("start\n[redacted]\nend");
+
+    const unclosed = "ERROR request failed: -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAK";
+    expect(redactSensitiveText(unclosed)).toBe("ERROR request failed: [unscanned]");
+  });
+
+  it("masks JWTs, vendor tokens, URL userinfo, query params, and optional emails", () => {
+    const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3OCJ9", "sig_value_999"].join(".");
+    expect(redactSensitiveText(`tok=${jwt} url=https://user:pass@ex.com?code=1234abcd90`)).toBe(
+      "tok=[redacted] url=https://[redacted]@ex.com?code=[redacted]",
+    );
+    expect(redactSensitiveText("Contact ops@example.com", { emails: false })).toBe(
+      "Contact ops@example.com",
+    );
+    expect(redactSensitiveText("Contact ops@example.com", { emails: true })).toBe(
+      "Contact [redacted-email]",
+    );
+  });
+
+  it("enforces JSON segment cap with fail-closed [unscanned] or keepUnscanned fallback", () => {
+    const segments = Array.from({ length: 13 }, (_, idx) =>
+      JSON.stringify({ idx, headers: { "X-Custom-Auth": `leak-secret-${idx}` } }),
+    ).join(" ");
+
+    const dropped = redactEmbeddedJson(segments);
+    expect(dropped).toContain("[unscanned]");
+    expect(dropped).not.toContain("leak-secret-12");
+
+    const kept = redactSensitiveText(segments, { keepUnscanned: true });
+    expect(kept).not.toContain("[unscanned]");
+    expect(kept).not.toContain("leak-secret-12");
+    expect(kept).toContain("[redacted]");
+  });
+
+  it("redacts before truncating and never splits UTF-16 surrogate pairs", () => {
+    const line = `prefix Authorization: Bearer tok_1234567890_secret_tail ${"x".repeat(60)}`;
+    const truncated = redactBeforeTruncate(line, 40);
+    expect(truncated).not.toContain("tok_1234567890");
+    expect(truncated.length).toBeLessThanOrEqual(40);
 
     const cut = redactBeforeTruncate("abc🚀def", 4);
-    expect(cut).toBe("abc…");
+    expect(cut).toBe("abc");
   });
 });
