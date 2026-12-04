@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   applyUiBranding,
@@ -9,14 +10,14 @@ import {
 
 const TEMPLATE = `<!doctype html>
 <head>
-    <!-- PAPERCLIP_RUNTIME_BRANDING_START -->
-    <!-- PAPERCLIP_RUNTIME_BRANDING_END -->
-    <!-- PAPERCLIP_FAVICON_START -->
+    <!-- PAPERWORK_RUNTIME_BRANDING_START -->
+    <!-- PAPERWORK_RUNTIME_BRANDING_END -->
+    <!-- PAPERWORK_FAVICON_START -->
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
-    <!-- PAPERCLIP_FAVICON_END -->
+    <!-- PAPERWORK_FAVICON_END -->
 </head>`;
 
 describe("ui branding", () => {
@@ -78,5 +79,13 @@ describe("ui branding", () => {
     const defaultHtml = applyUiBranding(TEMPLATE, {});
     expect(defaultHtml).toContain('href="/favicon.svg"');
     expect(defaultHtml).not.toContain('name="paperclip-worktree-name"');
+  });
+
+  it("leaves zero PAPERCLIP markers in served ui/index.html", () => {
+    const uiHtml = readFileSync(new URL("../../../ui/index.html", import.meta.url), "utf8");
+    const served = applyUiBranding(uiHtml, {});
+    expect(served).not.toContain("PAPERCLIP");
+    expect(served).toContain("PAPERWORK_RUNTIME_BRANDING_START");
+    expect(served).toContain("PAPERWORK_FAVICON_START");
   });
 });

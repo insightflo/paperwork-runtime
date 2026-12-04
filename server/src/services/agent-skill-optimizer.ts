@@ -49,7 +49,7 @@ export function resolveAgentWikiEvolutionOwnership(
 
 // ---------------------------------------------------------------------------
 // bounded-edit string helpers — 마커 쌍으로 idempotent append / surgical remove.
-// (마커 관례: server/src/ui-branding.ts 의 <!-- PAPERCLIP_FAVICON_START/END --> 와 동일 방식)
+// (마커 관례: server/src/ui-branding.ts 의 <!-- PAPERWORK_FAVICON_START/END --> 와 동일 방식)
 // ---------------------------------------------------------------------------
 
 const LESSON_MARKER = "paperclip-skill-lesson";

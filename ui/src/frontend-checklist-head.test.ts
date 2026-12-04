@@ -78,7 +78,7 @@ describe("Front-End Checklist head and accessibility contracts", () => {
   });
 
   it("preserves branding and favicon marker pairs in order", () => {
-    for (const marker of ["PAPERCLIP_RUNTIME_BRANDING", "PAPERCLIP_FAVICON"]) {
+    for (const marker of ["PAPERWORK_RUNTIME_BRANDING", "PAPERWORK_FAVICON"]) {
       const start = `<!-- ${marker}_START -->`;
       const end = `<!-- ${marker}_END -->`;
       expect(head.split(start)).toHaveLength(2);
