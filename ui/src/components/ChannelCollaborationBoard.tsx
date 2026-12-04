@@ -5,6 +5,7 @@ import type { Agent } from "@paperclipai/shared";
 import { agentsApi } from "../api/agents";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -92,20 +93,18 @@ export function hopBadgeText(card: Pick<ChannelTaskCard, "hops">): string { retu
 export function isAtHopLimit(card: Pick<ChannelTaskCard, "hops">): boolean { return card.hops >= CHANNEL_ASSIGNMENT_LIMIT; }
 export function canTransfer(card: Pick<ChannelTaskCard, "hops" | "status">): boolean { return card.status === "open" && !isAtHopLimit(card); }
 
-const storageKey = (companyId: string) => `paperclip.channelBoard.${companyId}`;
+const storageKey = (companyId: string) => `paperwork.channelBoard.${companyId}`;
 
 export function loadChannelCards(companyId: string): ChannelTaskCard[] {
-  if (typeof localStorage === "undefined") return [];
   try {
-    const raw = localStorage.getItem(storageKey(companyId));
+    const raw = readPaperworkStorageItem(storageKey(companyId));
     const parsed = raw ? (JSON.parse(raw) as unknown[]) : [];
     return Array.isArray(parsed) ? parsed.filter(isValidChannelCard) : [];
   } catch { return []; }
 }
 
 export function saveChannelCards(companyId: string, cards: ChannelTaskCard[]): void {
-  if (typeof localStorage === "undefined") return;
-  try { localStorage.setItem(storageKey(companyId), JSON.stringify(cards)); } catch { /* storage full/blocked */ }
+  writePaperworkStorageItem(storageKey(companyId), JSON.stringify(cards));
 }
 
 const ACTION_LABEL: Record<ChannelCardAction, string> = { assign: "할당", transfer: "이관", reply: "회신", result: "완료 보고" };

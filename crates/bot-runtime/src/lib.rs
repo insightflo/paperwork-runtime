@@ -29,10 +29,14 @@ pub mod endpoint_watch;
 #[cfg(unix)]
 pub mod executor;
 pub mod governance;
+pub mod http_transport;
 pub mod local_tools;
 pub mod service_install;
 pub mod state;
+pub mod tls;
 pub mod token;
+pub mod wss_client;
+pub mod wss_protocol;
 
 pub use governance::{
     evaluate_bot_dispatch, evaluate_capability_data_scope, evaluate_channel_invoke,

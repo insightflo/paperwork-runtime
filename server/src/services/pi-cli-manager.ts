@@ -7,13 +7,8 @@ import { eq } from "drizzle-orm";
 import { instanceSettings, type Db } from "@paperclipai/db";
 import { resetCommandCodeModelsCacheForTests } from "@paperclipai/adapter-commandcode-local/server";
 import { resetPiModelsCacheForTests } from "@paperclipai/adapter-pi-local/server";
-import type {
-  CliRuntimeId,
-  CliRuntimeStatus,
-  PiCliActionResult,
-  PiCliProviderStatus,
-  PiCliStatusSnapshot,
-} from "@paperclipai/shared/types/instance";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import type { CliRuntimeId, CliRuntimeStatus, PiCliActionResult, PiCliProviderStatus, PiCliStatusSnapshot } from "@paperclipai/shared/types/instance";
 import { resetClaudeModelsCacheForTests } from "../adapters/claude-models.js";
 import { resetCodexModelsCacheForTests } from "../adapters/codex-models.js";
 import { listAdapterModels } from "../adapters/registry.js";
@@ -204,12 +199,12 @@ function flushAllAdapterModelCaches(): void {
 }
 
 function resolveAgentDir(opts: PiCliManagerOptions): string {
-  const override = opts.agentDir ?? process.env.PAPERCLIP_PI_AGENT_DIR;
+  const override = opts.agentDir ?? readPaperworkEnv("PAPERWORK_PI_AGENT_DIR");
   return typeof override === "string" && override.trim() ? override.trim() : path.join(os.homedir(), ".pi", "agent");
 }
 
 function resolvePiCommand(opts: PiCliManagerOptions): { command: string; executablePath: string | null } {
-  const override = opts.piCommand ?? process.env.PAPERCLIP_PI_COMMAND;
+  const override = opts.piCommand ?? readPaperworkEnv("PAPERWORK_PI_COMMAND");
   if (typeof override === "string" && override.trim()) return { command: override.trim(), executablePath: override.trim() };
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
     const candidate = dir ? path.join(dir, "pi") : "";

@@ -7,7 +7,9 @@ import { dashboardApi } from "../api/dashboard";
 import { heartbeatsApi } from "../api/heartbeats";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";
+import { matchesPaperworkStorageEventKey } from "../lib/storage-keys";
 import {
+  DISMISSED_KEY,
   computeInboxBadgeData,
   getRecentTouchedIssues,
   loadDismissedInboxItems,
@@ -41,7 +43,7 @@ export function useDismissedInboxItems() {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== "paperclip:inbox:dismissed") return;
+      if (!matchesPaperworkStorageEventKey(event.key, DISMISSED_KEY)) return;
       setDismissed(loadDismissedInboxItems());
     };
     window.addEventListener("storage", handleStorage);

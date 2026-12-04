@@ -1,4 +1,5 @@
 //! Live endpoint wiring. Secrets travel over curl stdin, never argv or summaries.
+use crate::client::{check_compatibility, BackoffConfig, ShutdownSignal};
 use crate::endpoint_audit::{redact_sensitive, AuditEntry, AuditLogger};
 use crate::endpoint_daemon::{DaemonConfig, DaemonExecutor, DaemonTask, DaemonTaskResult, DaemonTransport, EndpointDaemon};
 use crate::endpoint_dispatch::{execute_endpoint_task, EndpointTaskRequest};
@@ -6,10 +7,16 @@ use crate::endpoint_http::{post_json, HttpTransportConfig};
 use crate::endpoint_pairing::DeviceCredential;
 use crate::endpoint_protocol::{AckTaskRequest, DetectedCli, EndpointUrls, HeartbeatRequest, PollTasksRequest};
 use crate::local_tools::{detect_local_clis, FolderGrant, FolderMode};
+use crate::tls::TlsConfig;
 use crate::token::verify_token_sha256;
+use crate::wss_client::{run_wss_loop, WssClientConfig, WssHandler};
+use crate::wss_protocol::{endpoint_ws_path, EndpointWsHeartbeatFrame, ServerWsFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, fs, path::{Component, Path, PathBuf}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{collections::HashSet, fs, path::{Component, Path, PathBuf}, sync::{Arc, Condvar, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointTransportMode { Auto, Wss, Http }
 
 pub struct EndpointRunOptions {
     pub config_path: PathBuf,
@@ -19,6 +26,7 @@ pub struct EndpointRunOptions {
     pub poll_ms: u64,
     pub heartbeat_ms: u64,
     pub max_ticks: Option<u64>,
+    pub transport_mode: Option<EndpointTransportMode>,
 }
 #[derive(Default, Serialize)]
 pub struct EndpointRunSummary {
@@ -208,6 +216,10 @@ pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary,
         log_options.mode(0o600);
     }
     log_options.open(&opts.audit_log).map_err(|_| "endpoint audit open failed")?;
+    let use_wss = resolve_endpoint_wss(&config.server_url, opts.transport_mode, opts.max_ticks.is_some());
+    let (wake, wss_shutdown, wss_thread) = start_endpoint_wss_wake(
+        use_wss, config.server_url.clone(), cred.identity.device_id.clone(), cred.company_id.clone(), token.clone(), opts.heartbeat_ms,
+    );
     let mut transport = HttpDaemonTransport { urls, pending_acks: HashSet::new(), device_id: cred.identity.device_id,
         config: HttpTransportConfig { server_url: config.server_url, timeout_secs: 15,
             company_id: Some(cred.company_id), device_token: Some(token.clone()) } };
@@ -217,12 +229,67 @@ pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary,
     let mut summary = EndpointRunSummary::default();
     while opts.max_ticks.is_none_or(|n| summary.ticks < n) {
         let report = daemon.tick(now_ms(), &mut transport, &mut executor);
-        if executor.audit_failed { return Err("endpoint audit write failed".into()); }
+        if executor.audit_failed {
+            wss_shutdown.trigger();
+            if let Some(h) = wss_thread { let _ = h.join(); }
+            return Err("endpoint audit write failed".into());
+        }
         summary.ticks += 1; summary.heartbeats += usize::from(report.heartbeat_sent);
         summary.executed += report.executed_count; summary.acked += report.acked_count + report.flushed_count;
         summary.pending = report.buffered_count; summary.transport_errors += report.transport_errors.len();
         summary.dropped = daemon.dropped_count();
-        if opts.max_ticks.is_none_or(|n| summary.ticks < n) { std::thread::sleep(Duration::from_millis(opts.poll_ms)); }
+        if opts.max_ticks.is_none_or(|n| summary.ticks < n) { wait_for_poll_or_wake(&wake, Duration::from_millis(opts.poll_ms)); }
     }
+    wss_shutdown.trigger();
+    if let Some(h) = wss_thread { let _ = h.join(); }
     Ok(summary)
+}
+
+fn resolve_endpoint_wss(server_url: &str, mode: Option<EndpointTransportMode>, has_max_ticks: bool) -> bool {
+    match mode.unwrap_or(if has_max_ticks { EndpointTransportMode::Http } else { EndpointTransportMode::Auto }) {
+        EndpointTransportMode::Http => false,
+        EndpointTransportMode::Wss => true,
+        EndpointTransportMode::Auto => check_compatibility(server_url, None, Duration::from_secs(5))
+            .is_ok_and(|r| r.reachable && r.body["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v.as_str() == Some("terminal.outbound_wss.v1")))),
+    }
+}
+
+fn wait_for_poll_or_wake(wake: &Arc<(Mutex<bool>, Condvar)>, duration: Duration) {
+    let Ok(mut guard) = wake.0.lock() else { thread::sleep(duration); return; };
+    if *guard { *guard = false; return; }
+    if let Ok((mut g, _)) = wake.1.wait_timeout_while(guard, duration, |woken| !*woken) { *g = false; }
+}
+
+struct EndpointWakeHandler { wake: Arc<(Mutex<bool>, Condvar)> }
+impl WssHandler for EndpointWakeHandler {
+    fn build_heartbeat(&mut self, _: u64, _: Option<u64>) -> Option<String> {
+        let clis = detect_local_clis().into_iter().filter(|c| c.available).map(|c| json!(c.id)).collect();
+        serde_json::to_string(&EndpointWsHeartbeatFrame::new(clis, 0)).ok()
+    }
+    fn on_frame(&mut self, frame: ServerWsFrame) -> Option<String> {
+        if matches!(frame, ServerWsFrame::EndpointTasksAvailable { .. }) {
+            if let Ok(mut woken) = self.wake.0.lock() { *woken = true; self.wake.1.notify_all(); }
+        }
+        None
+    }
+}
+
+type WakePair = (Arc<(Mutex<bool>, Condvar)>, ShutdownSignal, Option<thread::JoinHandle<()>>);
+fn start_endpoint_wss_wake(
+    enabled: bool, server_url: String, device_id: String, company_id: String, token: String, heartbeat_ms: u64,
+) -> WakePair {
+    let wake = Arc::new((Mutex::new(false), Condvar::new()));
+    let shutdown = ShutdownSignal::new();
+    if !enabled { return (wake, shutdown, None); }
+    let Ok(ws_path) = endpoint_ws_path(&device_id) else { return (wake, shutdown, None); };
+    let (wake_clone, shut_clone) = (wake.clone(), shutdown.clone());
+    let handle = thread::spawn(move || {
+        let cfg = WssClientConfig {
+            server_url, ws_path, bearer_token: token, company_id: Some(company_id),
+            connect_timeout: Duration::from_secs(10), heartbeat_interval: Duration::from_millis(heartbeat_ms.max(1000)),
+            backoff: BackoffConfig::default(), tls: TlsConfig::from_env(), max_sessions: None,
+        };
+        let _ = run_wss_loop(&cfg, &shut_clone, &mut EndpointWakeHandler { wake: wake_clone });
+    });
+    (wake, shutdown, Some(handle))
 }

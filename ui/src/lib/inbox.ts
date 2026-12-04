@@ -5,12 +5,13 @@ import type {
   Issue,
   JoinRequest,
 } from "@paperclipai/shared";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
 export const RECENT_ISSUES_LIMIT = 100;
 export const FAILED_RUN_STATUSES = new Set(["failed", "timed_out"]);
 export const ACTIONABLE_APPROVAL_STATUSES = new Set(["pending", "revision_requested"]);
-export const DISMISSED_KEY = "paperclip:inbox:dismissed";
-export const INBOX_LAST_TAB_KEY = "paperclip:inbox:last-tab";
+export const DISMISSED_KEY = "paperwork:inbox:dismissed";
+export const INBOX_LAST_TAB_KEY = "paperwork:inbox:last-tab";
 export type InboxTab = "recent" | "unread" | "all";
 export type InboxApprovalFilter = "all" | "actionable" | "resolved";
 export type InboxWorkItem =
@@ -41,7 +42,7 @@ export interface InboxBadgeData {
 
 export function loadDismissedInboxItems(): Set<string> {
   try {
-    const raw = localStorage.getItem(DISMISSED_KEY);
+    const raw = readPaperworkStorageItem(DISMISSED_KEY);
     return raw ? new Set(JSON.parse(raw)) : new Set();
   } catch {
     return new Set();
@@ -49,30 +50,17 @@ export function loadDismissedInboxItems(): Set<string> {
 }
 
 export function saveDismissedInboxItems(ids: Set<string>) {
-  try {
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids]));
-  } catch {
-    // Ignore localStorage failures.
-  }
+  writePaperworkStorageItem(DISMISSED_KEY, JSON.stringify([...ids]));
 }
 
 export function loadLastInboxTab(): InboxTab {
-  try {
-    const raw = localStorage.getItem(INBOX_LAST_TAB_KEY);
-    if (raw === "all" || raw === "unread" || raw === "recent") return raw;
-    if (raw === "new") return "recent";
-    return "recent";
-  } catch {
-    return "recent";
-  }
+  const raw = readPaperworkStorageItem(INBOX_LAST_TAB_KEY);
+  if (raw === "all" || raw === "unread" || raw === "recent") return raw;
+  return "recent";
 }
 
 export function saveLastInboxTab(tab: InboxTab) {
-  try {
-    localStorage.setItem(INBOX_LAST_TAB_KEY, tab);
-  } catch {
-    // Ignore localStorage failures.
-  }
+  writePaperworkStorageItem(INBOX_LAST_TAB_KEY, tab);
 }
 
 export function getLatestFailedRunsByAgent(runs: HeartbeatRun[]): HeartbeatRun[] {

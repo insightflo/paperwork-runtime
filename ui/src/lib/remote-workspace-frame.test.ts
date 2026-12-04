@@ -79,9 +79,22 @@ describe("remote-workspace-frame", () => {
     expect(readRemoteWorkspaceFrame("u1", "s1", storage)).toBeNull();
 
     saveRemoteWorkspaceFrame("u1", "s1", { agents: [{ id: "a", name: "A" }] }, storage, 100);
+    expect(storage.getItem("paperwork:remote-frame:v1:u1:s1")).not.toBeNull();
+    expect(storage.getItem("paperclip:remote-frame:v1:u1:s1")).toBeNull();
+
+    // Legacy frame migrates in-place on read and is pruned on dual-prefix delete.
+    storage.setItem(
+      "paperclip:remote-frame:v1:u1:s3",
+      JSON.stringify({ savedAt: 150, selectedCompanyId: null, selectedAgentId: null, recentAgentIds: [], companies: [], agents: [{ id: "c", name: "C", preview: "" }], unreadCounts: {} }),
+    );
+    expect(readRemoteWorkspaceFrame("u1", "s3", storage, 200)?.agents[0]?.name).toBe("C");
+    expect(storage.getItem("paperwork:remote-frame:v1:u1:s3")).not.toBeNull();
+
     saveRemoteWorkspaceFrame("u1", "s2", { agents: [{ id: "b", name: "B" }] }, storage, 100);
     deleteRemoteWorkspaceFrames("u1", ["s2"], storage);
     expect(readRemoteWorkspaceFrame("u1", "s1", storage, 200)).toBeNull();
+    expect(readRemoteWorkspaceFrame("u1", "s3", storage, 200)).toBeNull();
+    expect(storage.getItem("paperclip:remote-frame:v1:u1:s3")).toBeNull();
     expect(readRemoteWorkspaceFrame("u1", "s2", storage, 200)?.agents[0]?.name).toBe("B");
   });
 });

@@ -18,6 +18,7 @@
 //!   [`parse_json_response`].
 //! - loopback traffic is always excluded from proxies via `noproxy`.
 use crate::endpoint_protocol::build_auth_headers;
+use paperwork_bot_runtime::token::redact_secrets;
 use serde::de::DeserializeOwned;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -54,7 +55,9 @@ pub fn post_json(
     if server_base.is_empty() {
         return Err("server_url is empty".into());
     }
-    if !url.starts_with(server_base) {
+    let matches_server = url == server_base
+        || url.strip_prefix(server_base).is_some_and(|tail| tail.starts_with('/'));
+    if !matches_server {
         return Err("request URL does not match the configured server_url".into());
     }
     validate_body(body_json)?;
@@ -138,7 +141,7 @@ fn validate_body(body_json: &str) -> Result<(), String> {
 }
 
 /// Renders the curl config file text sent over stdin (secrets included).
-fn build_curl_config(
+pub fn build_curl_config(
     url: &str,
     body_json: &str,
     headers: &[(String, String)],
@@ -147,7 +150,9 @@ fn build_curl_config(
     if timeout_secs == 0 {
         return Err("timeout must be greater than zero".into());
     }
-    let mut text = String::from("--silent\n--show-error\nrequest = \"POST\"\n");
+    let proto = if url.starts_with("https://") { "=https" } else { "=http,https" };
+    let mut text = String::from("--silent\n--show-error\n--tlsv1.2\nmax-redirs = 0\nrequest = \"POST\"\n");
+    text.push_str(&format!("proto = \"{proto}\"\n"));
     text.push_str(&format!("url = {}\n", quote_config_value(url)));
     text.push_str(&format!("max-time = {timeout_secs}\n"));
     text.push_str("noproxy = \"127.0.0.1,localhost\"\n");
@@ -176,27 +181,26 @@ fn quote_config_value(value: &str) -> String {
     quoted
 }
 
-/// Spawns `curl --config -`, writes the config (secrets) to stdin, and
-/// returns stdout (body + status line). curl reads its whole config from
-/// stdin before any transfer, so the blocking write cannot deadlock; a
-/// broken pipe means curl already failed and the exit check reports it.
+/// Spawns `curl -q --config -`, ignoring `~/.curlrc`, writes the config (secrets) to stdin,
+/// and returns stdout (body + status line).
 fn run_curl(config_text: &str) -> Result<String, String> {
     let mut child = Command::new("curl")
+        .arg("-q")
         .arg("--config")
         .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("failed to start curl: {error}"))?;
+        .map_err(|error| redact_secrets(&format!("failed to start curl: {error}")))?;
     {
         let mut stdin = child.stdin.take().ok_or("curl stdin unavailable")?;
         let _ = stdin.write_all(config_text.as_bytes());
         let _ = stdin.flush();
     }
-    let output = child.wait_with_output().map_err(|error| format!("waiting for curl: {error}"))?;
+    let output = child.wait_with_output().map_err(|error| redact_secrets(&format!("waiting for curl: {error}")))?;
     if !output.status.success() {
-        let stderr = truncate_for_error(&String::from_utf8_lossy(&output.stderr), 200);
+        let stderr = truncate_for_error(&redact_secrets(&String::from_utf8_lossy(&output.stderr)), 200);
         return Err(format!("curl failed ({}): {stderr}", output.status));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())

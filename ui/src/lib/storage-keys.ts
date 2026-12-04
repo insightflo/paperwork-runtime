@@ -8,9 +8,9 @@
  */
 
 function safeLocalStorage(): Storage | null {
-  if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    if (typeof window !== "undefined") return window.localStorage ?? null;
+    return (globalThis as { localStorage?: Storage }).localStorage ?? null;
   } catch {
     return null;
   }
@@ -53,10 +53,12 @@ export function writeMigratedStorageItem(primaryKey: string, legacyKey: string, 
   } catch {
     // Ignore write failures in restricted environments.
   }
-  try {
-    storage.removeItem(legacyKey);
-  } catch {
-    // Legacy cleanup is best-effort.
+  if (legacyKey && legacyKey !== primaryKey) {
+    try {
+      storage.removeItem(legacyKey);
+    } catch {
+      // Legacy cleanup is best-effort.
+    }
   }
 }
 
@@ -71,9 +73,37 @@ export function removeMigratedStorageItem(primaryKey: string, legacyKey: string)
   } catch {
     // Ignore removal failures in restricted environments.
   }
-  try {
-    storage.removeItem(legacyKey);
-  } catch {
-    // Legacy cleanup is best-effort.
+  if (legacyKey && legacyKey !== primaryKey) {
+    try {
+      storage.removeItem(legacyKey);
+    } catch {
+      // Legacy cleanup is best-effort.
+    }
   }
+}
+
+/** Maps a `paperwork.*` or `paperwork:*` storage key to its legacy `paperclip` counterpart. */
+export function legacyPaperclipStorageKey(primaryKey: string): string {
+  return primaryKey.replace(/^paperwork([.:])/, "paperclip$1");
+}
+
+/** Reads a `paperwork.*` / `paperwork:*` key with automatic fallback and in-place migration from `paperclip`. */
+export function readPaperworkStorageItem(primaryKey: string): string | null {
+  return readMigratedStorageItem(primaryKey, legacyPaperclipStorageKey(primaryKey));
+}
+
+/** Writes a `paperwork.*` / `paperwork:*` key and removes any stale legacy `paperclip` entry. */
+export function writePaperworkStorageItem(primaryKey: string, value: string): void {
+  writeMigratedStorageItem(primaryKey, legacyPaperclipStorageKey(primaryKey), value);
+}
+
+/** Removes both the `paperwork` key and any legacy `paperclip` counterpart. */
+export function removePaperworkStorageItem(primaryKey: string): void {
+  removeMigratedStorageItem(primaryKey, legacyPaperclipStorageKey(primaryKey));
+}
+
+/** Returns true when a `StorageEvent.key` matches either the `paperwork` key or its `paperclip` legacy key. */
+export function matchesPaperworkStorageEventKey(eventKey: string | null | undefined, primaryKey: string): boolean {
+  if (!eventKey) return false;
+  return eventKey === primaryKey || eventKey === legacyPaperclipStorageKey(primaryKey);
 }

@@ -23,6 +23,7 @@ import { shouldSyncCompanySelectionFromRoute } from "../lib/company-selection";
 import { SidebarDensityContext, useSidebarSlideController } from "../lib/sidebar-slide-physics";
 import { normalizeRememberedInstanceSettingsPath } from "../lib/instance-settings";
 import { queryKeys } from "../lib/queryKeys";
+import { writePaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 import { NotFoundPage } from "../pages/NotFound";
 import {
@@ -166,11 +167,7 @@ export function Layout() {
     if (!location.pathname.startsWith("/instance/settings/")) return;
     const nextPath = normalizeRememberedInstanceSettingsPath(`${location.pathname}${location.search}${location.hash}`);
     setInstanceSettingsTarget(nextPath);
-    try {
-      window.localStorage.setItem(INSTANCE_SETTINGS_MEMORY_KEY, nextPath);
-    } catch {
-      // Ignore storage failures in restricted environments.
-    }
+    writePaperworkStorageItem(INSTANCE_SETTINGS_MEMORY_KEY, nextPath);
   }, [location.hash, location.pathname, location.search]);
 
   const sidePanel = (

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PaperclipConfig } from "@paperclipai/shared";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { resolvePaperclipConfigPath, resolvePaperclipEnvPath } from "./paths.js";
 
 function nonEmpty(value: string | null | undefined): string | null {
@@ -14,9 +15,7 @@ function expandHomePrefix(value: string): string {
   return value;
 }
 
-function resolveHomeAwarePath(value: string): string {
-  return path.resolve(expandHomePrefix(value));
-}
+const resolveHomeAwarePath = (value: string): string => path.resolve(expandHomePrefix(value));
 
 function sanitizeWorktreeInstanceId(rawValue: string): string {
   const trimmed = rawValue.trim().toLowerCase();
@@ -114,16 +113,16 @@ function resolveWorktreeRuntimeContext(
   env: NodeJS.ProcessEnv,
   overrideConfigPath?: string,
 ): WorktreeRuntimeContext | null {
-  if (env.PAPERCLIP_IN_WORKTREE !== "true") return null;
+  if (readPaperworkEnv("PAPERWORK_IN_WORKTREE", "PAPERCLIP_IN_WORKTREE", env) !== "true") return null;
 
   const configPath = resolvePaperclipConfigPath(overrideConfigPath);
   const envPath = resolvePaperclipEnvPath(configPath);
   const worktreeRoot = path.resolve(path.dirname(configPath), "..");
-  const worktreeName = nonEmpty(env.PAPERCLIP_WORKTREE_NAME) ?? path.basename(worktreeRoot);
-  const instanceId = nonEmpty(env.PAPERCLIP_INSTANCE_ID) ?? sanitizeWorktreeInstanceId(worktreeName);
+  const worktreeName = nonEmpty(readPaperworkEnv("PAPERWORK_WORKTREE_NAME", undefined, env)) ?? path.basename(worktreeRoot);
+  const instanceId = nonEmpty(readPaperworkEnv("PAPERWORK_INSTANCE_ID", undefined, env)) ?? sanitizeWorktreeInstanceId(worktreeName);
   const homeDir = resolveHomeAwarePath(
-    nonEmpty(env.PAPERCLIP_HOME) ??
-      nonEmpty(env.PAPERCLIP_WORKTREES_DIR) ??
+    nonEmpty(readPaperworkEnv("PAPERWORK_HOME", undefined, env)) ??
+      nonEmpty(readPaperworkEnv("PAPERWORK_WORKTREES_DIR", undefined, env)) ??
       "~/.paperclip-worktrees",
   );
   const instanceRoot = path.resolve(homeDir, "instances", instanceId);

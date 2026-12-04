@@ -1,15 +1,16 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Company } from "@paperclipai/shared";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CompanyPatternIcon } from "./CompanyPatternIcon";
 
-export const COMPANY_ORDER_STORAGE_KEY = "paperclip.companyOrder";
+export const COMPANY_ORDER_STORAGE_KEY = "paperwork.companyOrder";
 
 export function getStoredCompanyOrder(): string[] {
   try {
-    const raw = localStorage.getItem(COMPANY_ORDER_STORAGE_KEY);
+    const raw = readPaperworkStorageItem(COMPANY_ORDER_STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch {
     // Ignore storage read errors in sandboxed contexts.
@@ -18,11 +19,7 @@ export function getStoredCompanyOrder(): string[] {
 }
 
 export function saveCompanyOrder(ids: string[]) {
-  try {
-    localStorage.setItem(COMPANY_ORDER_STORAGE_KEY, JSON.stringify(ids));
-  } catch {
-    // Ignore storage write errors.
-  }
+  writePaperworkStorageItem(COMPANY_ORDER_STORAGE_KEY, JSON.stringify(ids));
 }
 
 export function sortCompaniesByStoredOrder(companies: Company[]): Company[] {

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { SecretProviderModule, StoredSecretVersionMaterial } from "./types.js";
 import { badRequest } from "../errors.js";
 import { resolveDefaultSecretsKeyFilePath } from "../home-paths.js";
+import { resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
 
 interface LocalEncryptedMaterial extends StoredSecretVersionMaterial {
   scheme: "local_encrypted_v1";
@@ -13,7 +14,7 @@ interface LocalEncryptedMaterial extends StoredSecretVersionMaterial {
 }
 
 function resolveMasterKeyFilePath() {
-  const fromEnv = process.env.PAPERCLIP_SECRETS_MASTER_KEY_FILE;
+  const fromEnv = resolvePaperworkEnvKey("PAPERWORK_SECRETS_MASTER_KEY_FILE").value;
   if (fromEnv && fromEnv.trim().length > 0) return path.resolve(fromEnv.trim());
   return resolveDefaultSecretsKeyFilePath();
 }
@@ -40,12 +41,12 @@ function decodeMasterKey(raw: string): Buffer | null {
 }
 
 function loadOrCreateMasterKey(): Buffer {
-  const envKeyRaw = process.env.PAPERCLIP_SECRETS_MASTER_KEY;
-  if (envKeyRaw && envKeyRaw.trim().length > 0) {
-    const fromEnv = decodeMasterKey(envKeyRaw);
+  const envKeyResolved = resolvePaperworkEnvKey("PAPERWORK_SECRETS_MASTER_KEY");
+  if (envKeyResolved.value && envKeyResolved.value.trim().length > 0) {
+    const fromEnv = decodeMasterKey(envKeyResolved.value);
     if (!fromEnv) {
       throw badRequest(
-        "Invalid PAPERCLIP_SECRETS_MASTER_KEY (expected 32-byte base64, 64-char hex, or raw 32-char string)",
+        `Invalid ${envKeyResolved.key} (expected 32-byte base64, 64-char hex, or raw 32-char string)`,
       );
     }
     return fromEnv;

@@ -4,7 +4,7 @@ import { PgTransaction } from "drizzle-orm/pg-core";
 import { pluginToolExecutionReceipts } from "@paperclipai/db";
 import type { Db } from "@paperclipai/db";
 import { z } from "zod";
-import type { ToolOutcome } from "./plugin-job-rpc.js";
+import type { ToolOutcome } from "./workflow/tool-execution-types.js";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type ActualToolOutcome = Exclude<ToolOutcome, { kind: "unknown" }>;

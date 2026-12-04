@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { resolveDefaultConfigPath } from "./home-paths.js";
 
 const PAPERCLIP_CONFIG_BASENAME = "config.json";
@@ -10,9 +11,11 @@ function findConfigFileFromAncestors(startDir: string): string | null {
   let currentDir = absoluteStartDir;
 
   while (true) {
-    const candidate = path.resolve(currentDir, ".paperclip", PAPERCLIP_CONFIG_BASENAME);
-    if (fs.existsSync(candidate)) {
-      return candidate;
+    for (const dirName of [".paperwork", ".paperclip"]) {
+      const candidate = path.resolve(currentDir, dirName, PAPERCLIP_CONFIG_BASENAME);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
     }
 
     const nextDir = path.resolve(currentDir, "..");
@@ -25,7 +28,8 @@ function findConfigFileFromAncestors(startDir: string): string | null {
 
 export function resolvePaperclipConfigPath(overridePath?: string): string {
   if (overridePath) return path.resolve(overridePath);
-  if (process.env.PAPERCLIP_CONFIG) return path.resolve(process.env.PAPERCLIP_CONFIG);
+  const envConfig = readPaperworkEnv("PAPERWORK_CONFIG")?.trim();
+  if (envConfig) return path.resolve(envConfig);
   return findConfigFileFromAncestors(process.cwd()) ?? resolveDefaultConfigPath();
 }
 

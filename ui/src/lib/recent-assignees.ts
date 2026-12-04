@@ -1,9 +1,11 @@
-const STORAGE_KEY = "paperclip:recent-assignees";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
+
+const STORAGE_KEY = "paperwork:recent-assignees";
 const MAX_RECENT = 10;
 
 export function getRecentAssigneeIds(): string[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readPaperworkStorageItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -17,7 +19,7 @@ export function trackRecentAssignee(agentId: string): void {
   const recent = getRecentAssigneeIds().filter((id) => id !== agentId);
   recent.unshift(agentId);
   if (recent.length > MAX_RECENT) recent.length = MAX_RECENT;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(recent));
+  writePaperworkStorageItem(STORAGE_KEY, JSON.stringify(recent));
 }
 
 export function sortAgentsByRecency<T extends { id: string; name: string }>(

@@ -22,9 +22,10 @@ import { workflowResumeCuRoutes } from "./workflow-resume-cu.js";
  *   - auth(assertCompanyAccess + assertBoard)가 어떤 조회보다 먼저다. actor none → 401,
  *     agent → 403(assertBoard), 타회사 → 스코프 조회 404.
  *   - path UUID 와 query(workflowRunId UUID, startStepId 1..200)는 strict 파싱 — 배열/미지
- *     query 키는 400. 서명 키는 매 요청 process.env.PAPERCLIP_WORKFLOW_RESUME_SIGNING_KEY 에서
- *     읽고, 정확히 64 lowercase hex(32바이트)만 받는다. 누락/오작형은 고정 503
- *     resume_unavailable — 난수/fallback 키를 만들지 않는다. 시크릿을 응답/로그에 노출 금지.
+ *     query 키는 400. 서명 키는 매 요청 PAPERWORK_WORKFLOW_RESUME_SIGNING_KEY(또는 레거시
+ *     PAPERCLIP_WORKFLOW_RESUME_SIGNING_KEY)에서 읽고, 정확히 64 lowercase hex(32바이트)만
+ *     받는다. 누락/오작형은 고정 503 resume_unavailable — 난수/fallback 키를 만들지 않는다.
+ *     시크릿을 응답/로그에 노출 금지.
  *   - 요청 readback GET 은 서명 키가 필요 없다.
  *   - POST route 는 uuidParam + auth 전치 후 strict resumeRequestSchema 로 body 를 검증하고,
  *     URL/body companyId·missionId 일치를 서명 키 로드와 applyResume 호출 전에 확인한다.
@@ -36,8 +37,7 @@ import { workflowResumeCuRoutes } from "./workflow-resume-cu.js";
  *     proof gap). apply/dispatcher 는 실제 계약을 따른다.
  */
 
-const SIGNING_KEY_ENV = "PAPERCLIP_WORKFLOW_RESUME_SIGNING_KEY";
-const SIGNING_KEY_PATTERN = /^[0-9a-f]{64}$/u;
+// Signing key dual-read (PAPERWORK_WORKFLOW_RESUME_SIGNING_KEY -> PAPERCLIP_WORKFLOW_RESUME_SIGNING_KEY) lives in signer.ts.
 
 const previewQuerySchema = z.object({
   workflowRunId: snapshotUuidSchema,

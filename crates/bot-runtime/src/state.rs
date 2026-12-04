@@ -4,7 +4,7 @@
 //! - Written via temp-file + `sync_all()` + `rename()` with `0600` file permissions.
 //! - NEVER stores raw tokens (`pcp_term_*`, `pcp_bot_*`, or `Bearer *`).
 
-use crate::token::{BOT_TOKEN_PREFIX, TERMINAL_TOKEN_PREFIX};
+use crate::token::{BOT_TOKEN_PREFIX, PWK_TOKEN_PREFIX, TERMINAL_TOKEN_PREFIX};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -85,6 +85,7 @@ fn contains_forbidden_secret(serialized: &str) -> bool {
     let lower = serialized.to_ascii_lowercase();
     serialized.contains(TERMINAL_TOKEN_PREFIX)
         || serialized.contains(BOT_TOKEN_PREFIX)
+        || serialized.contains(PWK_TOKEN_PREFIX)
         || lower.contains("bearer ")
 }
 
@@ -221,6 +222,12 @@ mod tests {
         let err = save_state_atomic(&path, &poisoned).unwrap_err();
         assert!(matches!(err, StateError::SecretRejected(_)));
         assert!(!path.exists());
+
+        let poisoned_pwk = PersistedDaemonState {
+            server_url: "http://127.0.0.1:3100/?tok=pwk_secret123".into(),
+            ..poisoned
+        };
+        assert!(matches!(save_state_atomic(&path, &poisoned_pwk), Err(StateError::SecretRejected(_))));
         let _ = fs::remove_dir_all(&dir);
     }
 }

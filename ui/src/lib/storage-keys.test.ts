@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  legacyPaperclipStorageKey,
+  matchesPaperworkStorageEventKey,
   readMigratedStorageItem,
+  readPaperworkStorageItem,
   removeMigratedStorageItem,
+  removePaperworkStorageItem,
   writeMigratedStorageItem,
+  writePaperworkStorageItem,
 } from "./storage-keys";
 
 const PRIMARY = "paperwork.test";
@@ -88,5 +93,40 @@ describe("storage-keys migration helpers", () => {
       expect(() => writeMigratedStorageItem(PRIMARY, LEGACY, "v")).not.toThrow();
       expect(() => removeMigratedStorageItem(PRIMARY, LEGACY)).not.toThrow();
     });
+  });
+
+  it("derives legacy keys and dual-reads/writes dot and colon paperwork prefixes", () => {
+    expect(legacyPaperclipStorageKey("paperwork.navWidth")).toBe("paperclip.navWidth");
+    expect(legacyPaperclipStorageKey("paperwork:inbox:dismissed")).toBe("paperclip:inbox:dismissed");
+    expect(legacyPaperclipStorageKey("custom-key")).toBe("custom-key");
+
+    storage.set("paperclip.navWidth", "168");
+    expect(readPaperworkStorageItem("paperwork.navWidth")).toBe("168");
+    expect(storage.get("paperwork.navWidth")).toBe("168");
+
+    storage.set("paperclip:inbox:dismissed", "[\"a\"]");
+    expect(readPaperworkStorageItem("paperwork:inbox:dismissed")).toBe("[\"a\"]");
+    expect(storage.get("paperwork:inbox:dismissed")).toBe("[\"a\"]");
+
+    writePaperworkStorageItem("paperwork:inbox:dismissed", "[\"b\"]");
+    expect(storage.get("paperwork:inbox:dismissed")).toBe("[\"b\"]");
+    expect(storage.has("paperclip:inbox:dismissed")).toBe(false);
+
+    storage.set("paperclip.navWidth", "100");
+    removePaperworkStorageItem("paperwork.navWidth");
+    expect(storage.has("paperwork.navWidth")).toBe(false);
+    expect(storage.has("paperclip.navWidth")).toBe(false);
+  });
+
+  it("does not delete non-paperwork keys on write and matches storage event keys", () => {
+    writePaperworkStorageItem("custom-view:co-1", "saved");
+    expect(storage.get("custom-view:co-1")).toBe("saved");
+
+    expect(matchesPaperworkStorageEventKey("paperwork.agentOrder:c1:u1", "paperwork.agentOrder:c1:u1")).toBe(true);
+    expect(matchesPaperworkStorageEventKey("paperclip.agentOrder:c1:u1", "paperwork.agentOrder:c1:u1")).toBe(true);
+    expect(matchesPaperworkStorageEventKey("paperwork:inbox:dismissed", "paperwork:inbox:dismissed")).toBe(true);
+    expect(matchesPaperworkStorageEventKey("paperclip:inbox:dismissed", "paperwork:inbox:dismissed")).toBe(true);
+    expect(matchesPaperworkStorageEventKey("other.key", "paperwork.agentOrder:c1:u1")).toBe(false);
+    expect(matchesPaperworkStorageEventKey(null, "paperwork.agentOrder:c1:u1")).toBe(false);
   });
 });

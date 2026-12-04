@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import type { ToolRunContext } from "@paperclipai/plugin-sdk";
+import type { ToolRunContext } from "../services/workflow/tool-execution-types.js";
 import type { PaperclipPluginManifestV1 } from "@paperclipai/shared";
 import { companies, createDb, pluginToolExecutionReceipts, workflowDefinitions, workflowRuns,
   workflowStepInvocations, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";

@@ -21,7 +21,7 @@ import { validate } from "../middleware/validate.js";
 import { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";
 import { logActivity } from "../services/activity-log.js";
 import {
-  CONFIG_HYGIENE_WARNINGS_HEADER,
+  setConfigHygieneWarningsHeader,
   collectWorkflowAuthoringWarnings,
   type ConfigHygieneWarning,
 } from "../services/config-hygiene-warnings.js";
@@ -97,7 +97,7 @@ function logDefinitionStepWarnings(scope: { workflowId: string; companyId: strin
 function emitConfigHygieneWarnings(res: Response, scope: Record<string, unknown>, warnings: readonly ConfigHygieneWarning[]): void {
   if (!warnings.length) return;
   logger.warn({ ...scope, configHygieneWarnings: warnings }, "config hygiene advisory warnings");
-  res.setHeader(CONFIG_HYGIENE_WARNINGS_HEADER, JSON.stringify(warnings));
+  setConfigHygieneWarningsHeader(res, warnings);
 }
 
 type AgentNameById = ReadonlyMap<string, string>;

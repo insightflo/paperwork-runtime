@@ -1,7 +1,8 @@
 import type { Agent } from "@paperclipai/shared";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
-export const AGENT_ORDER_UPDATED_EVENT = "paperclip:agent-order-updated";
-const AGENT_ORDER_STORAGE_PREFIX = "paperclip.agentOrder";
+export const AGENT_ORDER_UPDATED_EVENT = "paperwork:agent-order-updated";
+const AGENT_ORDER_STORAGE_PREFIX = "paperwork.agentOrder";
 const ANONYMOUS_USER_ID = "anonymous";
 
 type AgentOrderUpdatedDetail = {
@@ -26,7 +27,7 @@ export function getAgentOrderStorageKey(companyId: string, userId: string | null
 
 export function readAgentOrder(storageKey: string): string[] {
   try {
-    const raw = localStorage.getItem(storageKey);
+    const raw = readPaperworkStorageItem(storageKey);
     if (!raw) return [];
     return normalizeIdList(JSON.parse(raw));
   } catch {
@@ -36,11 +37,7 @@ export function readAgentOrder(storageKey: string): string[] {
 
 export function writeAgentOrder(storageKey: string, orderedIds: string[]) {
   const normalized = normalizeIdList(orderedIds);
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(normalized));
-  } catch {
-    // Ignore storage write failures in restricted browser contexts.
-  }
+  writePaperworkStorageItem(storageKey, JSON.stringify(normalized));
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent<AgentOrderUpdatedDetail>(AGENT_ORDER_UPDATED_EVENT, {

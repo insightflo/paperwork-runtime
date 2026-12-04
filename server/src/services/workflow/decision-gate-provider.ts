@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import {
   formatEvidenceSummaryLines,
   type CheckpointCoarseAction,
@@ -102,12 +103,12 @@ function containsKey(value: unknown, key: string): boolean {
 export function resolveDecisionGateProviderConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): DecisionGateProviderConfig | null {
-  const baseUrlRaw = nonEmpty(env.PAPERCLIP_DECISION_GATE_PROVIDER_BASE_URL)
-    ?? nonEmpty(env.PAPERCLIP_LLM_STRUCTURED_BASE_URL);
-  const apiKey = nonEmpty(env.PAPERCLIP_DECISION_GATE_PROVIDER_API_KEY)
-    ?? nonEmpty(env.PAPERCLIP_LLM_STRUCTURED_API_KEY);
-  const model = nonEmpty(env.PAPERCLIP_DECISION_GATE_PROVIDER_MODEL)
-    ?? nonEmpty(env.PAPERCLIP_LLM_STRUCTURED_MODEL);
+  const baseUrlRaw = nonEmpty(readPaperworkEnv("PAPERWORK_DECISION_GATE_PROVIDER_BASE_URL", undefined, env))
+    ?? nonEmpty(readPaperworkEnv("PAPERWORK_LLM_STRUCTURED_BASE_URL", undefined, env));
+  const apiKey = nonEmpty(readPaperworkEnv("PAPERWORK_DECISION_GATE_PROVIDER_API_KEY", undefined, env))
+    ?? nonEmpty(readPaperworkEnv("PAPERWORK_LLM_STRUCTURED_API_KEY", undefined, env));
+  const model = nonEmpty(readPaperworkEnv("PAPERWORK_DECISION_GATE_PROVIDER_MODEL", undefined, env))
+    ?? nonEmpty(readPaperworkEnv("PAPERWORK_LLM_STRUCTURED_MODEL", undefined, env));
   if (!baseUrlRaw || !apiKey || !model) return null;
   if (/[\r\n]/.test(apiKey) || baseUrlRaw.includes(apiKey) || model.includes(apiKey)) return null;
 
@@ -118,7 +119,7 @@ export function resolveDecisionGateProviderConfig(
     return null;
   }
 
-  const explicitProviderId = nonEmpty(env.PAPERCLIP_DECISION_GATE_PROVIDER_ID);
+  const explicitProviderId = nonEmpty(readPaperworkEnv("PAPERWORK_DECISION_GATE_PROVIDER_ID", undefined, env));
   if (explicitProviderId && explicitProviderId.includes(apiKey)) return null;
   const providerId = sanitizeProviderId(explicitProviderId ?? `openai-compat:${model}`);
   if (providerId.includes(apiKey)) return null;
@@ -127,7 +128,7 @@ export function resolveDecisionGateProviderConfig(
     baseUrl: parsedUrl.href.replace(/\/$/, ""),
     apiKey,
     model,
-    timeoutMs: clampTimeoutMs(env.PAPERCLIP_DECISION_GATE_TIMEOUT_MS),
+    timeoutMs: clampTimeoutMs(readPaperworkEnv("PAPERWORK_DECISION_GATE_TIMEOUT_MS", undefined, env)),
     providerId,
   };
 }

@@ -220,8 +220,7 @@ export async function executeCoreWorkflowTool(input: {
     }
   }
   const inheritedEnv = { ...process.env };
-  delete inheritedEnv.PAPERCLIP_SECRETS_MASTER_KEY;
-  delete inheritedEnv.PAPERCLIP_SECRETS_MASTER_KEY_FILE;
+  for (const key of ["PAPERWORK_SECRETS_MASTER_KEY", "PAPERWORK_SECRETS_MASTER_KEY_FILE", "PAPERCLIP_SECRETS_MASTER_KEY", "PAPERCLIP_SECRETS_MASTER_KEY_FILE"]) delete inheritedEnv[key];
   const timeoutMs = typeof adapterConfig.timeoutMs === "number" && Number.isFinite(adapterConfig.timeoutMs)
     ? Math.max(1, Math.trunc(adapterConfig.timeoutMs)) : 120_000;
   let executable = commandParts[0]!;

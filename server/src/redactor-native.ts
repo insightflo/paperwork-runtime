@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import {
   setNativeSecretRedactorDriver,
   type NativeSecretRedactorDriver,
@@ -14,7 +15,7 @@ let resolvedPath: string | null = null;
 const warnedPaths = new Set<string>();
 
 function configuredPath(): string {
-  const raw = process.env.PAPERCLIP_REDACTOR_LIB?.trim() ?? "";
+  const raw = readPaperworkEnv("PAPERWORK_REDACTOR_LIB")?.trim() ?? "";
   if (raw !== "" && (raw.includes("\0") || !path.isAbsolute(raw))) {
     warnLoadFailure(raw, new Error("invalid path (must be non-NUL absolute path)"), "path validation");
     return "";
