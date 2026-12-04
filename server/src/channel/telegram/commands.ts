@@ -185,7 +185,7 @@ async function cmdOpsConversation(
         "Default to a concise Telegram operations answer: 3-6 short bullets or 1-2 short paragraphs.",
         "This is a free-form operations chat, not a mission or issue assignment.",
         "Do not create an issue for this message unless the operator explicitly asks you to create one.",
-        "Use live Paperclip state when answering questions about prior work, artifacts, agents, missions, workflow runs, scheduler state, or issue status.",
+        "Use live Paperwork state when answering questions about prior work, artifacts, agents, missions, workflow runs, scheduler state, or issue status.",
         "If you take an action, name the exact issue, mission, run, workflow, or agent changed.",
       ],
     },
