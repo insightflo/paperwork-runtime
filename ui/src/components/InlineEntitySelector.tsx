@@ -159,6 +159,7 @@ export const InlineEntitySelector = forwardRef<HTMLButtonElement, InlineEntitySe
                 return;
               }
               if (event.key === "Enter") {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 commitSelection(highlightedIndex, true);
                 return;

@@ -195,7 +195,11 @@ export function QueuePanel(props: {
                 autoFocus value={editText} onChange={(e) => setEditText(e.target.value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
-                  if (e.key === "Enter") void saveEdit(item.id);
+                  if (e.key === "Enter") {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    e.preventDefault();
+                    void saveEdit(item.id);
+                  }
                   if (e.key === "Escape") setEditingId((curr) => (curr === item.id ? null : curr));
                 }}
                 onBlur={() => { if (editingId === item.id && savingRef.current !== item.id) void saveEdit(item.id); }}
@@ -247,7 +251,13 @@ export function QueuePanel(props: {
           <input
             value={steerText}
             onChange={(e) => setSteerText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") steer(); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                steer();
+              }
+            }}
             placeholder="즉시 개입 메시지…"
             className="min-w-0 flex-1 rounded-md border border-slate-300/80 bg-white/85 px-2 py-1.5 text-xs text-slate-800 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] outline-none transition-colors placeholder:text-slate-400 focus:border-primary/55 focus:ring-2 focus:ring-primary/20 dark:border-white/[0.08] dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] dark:placeholder:text-muted-foreground dark:focus:border-[var(--pw-cobalt)]/55 dark:focus:ring-[var(--pw-cobalt)]/20"
             aria-label="즉시 개입(Steer)"

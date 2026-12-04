@@ -99,6 +99,7 @@ export function InlineEditor({
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Enter" && !multiline) {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       restoreFocusRef.current = true;
       void commit();
