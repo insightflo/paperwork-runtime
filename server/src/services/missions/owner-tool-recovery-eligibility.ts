@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { z } from "zod";
 import type { MissionSupervisionIssue, MissionSupervisionMission, MissionSupervisionWorkflowStepRow } from "./mission-supervision-context.js";
 import type { MissionOwnerDecisionRecord } from "./mission-owner-recovery-ledger.js";

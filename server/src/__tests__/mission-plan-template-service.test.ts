@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb } from "@paperclipai/db";
+import { companies, createDb } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { DEFAULT_MISSION_PLAN_TEMPLATE_KEYS } from "../services/missions/mission-plan-template-defaults.js";
 import { missionPlanTemplateService } from "../services/missions/mission-plan-templates.js";

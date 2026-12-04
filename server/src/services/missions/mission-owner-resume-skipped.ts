@@ -1,8 +1,8 @@
 // [P0-18] owner_execute 의 resume_skipped_downstream 실행/투영. 생산자 native retry 가 아니라
 // workflow skipped-downstream helper 의 단일 종결권한 소비에만 연결한다.
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
-import type { MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+import { workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
+import type { MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import type { OwnerExecutionContext, OwnerActionResult } from "./mission-owner-execute.js";
 import { loadAppliedPayload, recordAppliedEvent } from "./mission-owner-execution-state.js";
 import { resumeSkippedDownstream } from "../workflow/skipped-downstream-resume.js";

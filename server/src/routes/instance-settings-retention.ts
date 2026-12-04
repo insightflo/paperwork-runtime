@@ -1,12 +1,12 @@
 import { Router, type Request } from "express";
-import type { Db } from "@paperclipai/db";
-import type { EffectiveDiskRetentionPolicy } from "@paperclipai/shared/types/disk-retention";
+import type { Db } from "@paperwork/db";
+import type { EffectiveDiskRetentionPolicy } from "@paperwork/shared/types/disk-retention";
 import {
   DISK_RETENTION_OUT_OF_SCOPE,
   patchInstanceDiskRetentionSettingsSchema,
   runDiskRetentionRequestSchema,
   validateDiskPressureThresholdOrder,
-} from "@paperclipai/shared/validators/disk-retention";
+} from "@paperwork/shared/validators/disk-retention";
 import { badRequest, forbidden } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { instanceSettingsService, logActivity } from "../services/index.js";

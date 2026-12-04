@@ -3,7 +3,7 @@ import { conflict } from '../../errors.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { and, eq } from 'drizzle-orm';
-import { workflowRuns, workflowStepRuns } from '@paperclipai/db';
+import { workflowRuns, workflowStepRuns } from '@paperwork/db';
 import { readCompletedSourceArtifactAttempt, type FrozenArtifactAttempt } from './artifact-contract-runtime.js';
 import { captureArtifactRoot, readArtifactBytes } from './artifact-files.js';
 import { createArtifactDirectory } from './artifact-writer.js';

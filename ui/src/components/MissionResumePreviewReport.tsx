@@ -3,7 +3,7 @@
 // [purpose] MissionResumeDialog의 재개 범위 스냅샷 표시 전용 presentational helper.
 //   상태 없이 ResumePreview를 읽기 전용으로 렌더한다. 영향/보존 단계 이름, 차단 전체(메시지+코드),
 //   생성/예산/필수 승인 요약, 스냅샷 만료 여부를 보여준다.
-import type { ResumePreview } from "@paperclipai/shared/types/workflow-resume";
+import type { ResumePreview } from "@paperwork/shared/types/workflow-resume";
 
 const AFFECTED_ACTION_LABEL = { execute: "실행", reevaluate: "재평가" } as const;
 const GENERATION_LABEL = {

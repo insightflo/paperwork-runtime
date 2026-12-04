@@ -1,4 +1,4 @@
-import type { Project, ProjectWorkspace, WorkContext, WorkContextSpace } from "@paperclipai/shared";
+import type { Project, ProjectWorkspace, WorkContext, WorkContextSpace } from "@paperwork/shared";
 import { api } from "./client";
 
 function withCompanyScope(path: string, companyId?: string) {

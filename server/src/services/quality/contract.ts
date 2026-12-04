@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { artifactRefSchema, evidenceScopeSchema, sourceAttemptSchema, uuidSchema } from "@paperclipai/shared";
-import type { Db } from "@paperclipai/db";
+import { artifactRefSchema, evidenceScopeSchema, sourceAttemptSchema, uuidSchema } from "@paperwork/shared";
+import type { Db } from "@paperwork/db";
 import { unprocessable } from "../../errors.js";
 
 export type QualityTx = Parameters<Parameters<Db["transaction"]>[0]>[0];

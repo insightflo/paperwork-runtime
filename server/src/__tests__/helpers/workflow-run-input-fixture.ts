@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   companies,
@@ -9,8 +9,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+} from "@paperwork/db";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 
 /**
  * [목적] Task 6A 실행 입력(runInputs) 통합 테스트 전용 픽스처. 매 호출마다 새 UUID

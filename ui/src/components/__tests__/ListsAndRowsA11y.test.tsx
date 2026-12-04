@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActivityEvent, Issue } from "@paperclipai/shared";
+import type { ActivityEvent, Issue } from "@paperwork/shared";
 import { IssuesList } from "../IssuesList";
 import { ActivityRow } from "../ActivityRow";
 import { EntityRow } from "../EntityRow";

@@ -7,7 +7,7 @@ import path from "node:path";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, instanceSettings,
-  missionAgentRuntimes, missions, workspaceOperations, workspaceRuntimeServices, type Db } from "@paperclipai/db";
+  missionAgentRuntimes, missions, workspaceOperations, workspaceRuntimeServices, type Db } from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import type { AdapterExecutionContext } from "../adapters/types.js";
 import { heartbeatService } from "../services/heartbeat.js";

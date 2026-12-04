@@ -9,8 +9,8 @@
 // [authority] 모든 판정은 구조화 DB 레코드만 읽는다(규칙 7/8).
 import { and, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import { logActivity } from "../activity-log.js";
 import {
   autoPredicate,

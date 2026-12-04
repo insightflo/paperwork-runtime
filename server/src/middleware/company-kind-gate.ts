@@ -20,8 +20,8 @@
 
 import type { Request, RequestHandler } from "express";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies } from "@paperwork/db";
 import { forbidden } from "../errors.js";
 
 function requestCompanyId(req: Request): string | undefined {

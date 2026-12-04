@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { producerAttempt } from "./work-products/producer-attempt.js";
 import { WORKFLOW_ATTEMPT_PROOF_KEY, withoutWorkflowAttemptProof, workflowAttemptProofSchema } from "./heartbeat-finalization/workflow-attempt-proof.js";

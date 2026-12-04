@@ -1,8 +1,8 @@
 import { ensureWorkflowStepRunRecords, type MaterializationOutcome } from "./workflow-step-materialization.js";
 import { type ChildStartFence } from "./workflow-child-start-state.js";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { normalizeRecord } from "./dag-metadata-helpers.js";
 import { setWorkflowStepRunStatus } from "./step-status-fencing.js";
 import { isWorkflowChildStep } from "./workflow-child-execution.js";

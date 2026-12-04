@@ -4,7 +4,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { toolExecutionHeartbeats } from "@paperclipai/db";
+import { toolExecutionHeartbeats } from "@paperwork/db";
 import { executeLocalToolWithProgress } from "../services/workflow/local-tool-progress-executor.js";
 import { policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 

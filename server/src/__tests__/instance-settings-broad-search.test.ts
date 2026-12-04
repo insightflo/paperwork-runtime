@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createDb, instanceSettings, type Db } from "@paperclipai/db";
+import { createDb, instanceSettings, type Db } from "@paperwork/db";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 

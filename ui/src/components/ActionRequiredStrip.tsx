@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Link } from "@/lib/router";
 import { agentUrl } from "../lib/utils";
-import type { Agent, DashboardSummary, Issue } from "@paperclipai/shared";
+import type { Agent, DashboardSummary, Issue } from "@paperwork/shared";
 
 const ACTION_CHIP = "inline-flex h-7 min-w-0 max-w-[16rem] items-center gap-1.5 truncate rounded-md border border-slate-200/90 bg-white/85 px-2 text-xs no-underline text-inherit shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] transition-colors hover:border-[#f59e0b]/50 hover:bg-white dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#edf2fb] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:hover:border-[#f59e0b]/50 dark:hover:bg-[#0b0f18]";
 

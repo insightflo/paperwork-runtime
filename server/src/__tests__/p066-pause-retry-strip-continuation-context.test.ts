@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperclipai/adapter-utils";
-import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
+import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperwork/adapter-utils";
+import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import { commitAgentResume } from "../services/heartbeat-agent-resume.js";
 import { DEFERRED_WAKE_CONTEXT_KEY } from "../services/heartbeat.js";

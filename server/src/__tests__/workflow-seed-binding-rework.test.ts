@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { agentToolGrants, createDb, workflowDefinitions, workflowStepRuns, workflowRuns, workflowStepOutputBindings,
-  workflowRunSeeds, toolDefinitions, issues, instanceSettings, activityLog } from "@paperclipai/db";
+  workflowRunSeeds, toolDefinitions, issues, instanceSettings, activityLog } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedWorld } from "./helpers/workflow-seed-world.js";
 import { legacyHtmlManualContract } from "./helpers/legacy-html-manual.js";

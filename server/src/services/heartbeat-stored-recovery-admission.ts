@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { agents, agentWakeupRequests, issues, withTxTimeout, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, issues, withTxTimeout, type Db } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import { assertHeartbeatRecoveryAdmission } from "./heartbeat-recovery-guard.js";
 import { OPERATOR_DECISION_WAKE_PREFIX } from "./operator-decision-continuation-store.js";

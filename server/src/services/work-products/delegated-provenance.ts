@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict, unprocessable } from "../../errors.js";
 import { lockProducerSelection } from "./producer-selection-lock.js";
 

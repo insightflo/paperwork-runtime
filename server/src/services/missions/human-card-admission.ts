@@ -6,7 +6,7 @@
 //   카드를 억제하고, internal_bug/unknown 은 fail-closed 로 카드를 허용한다.
 // 판정은 원천(source) 이슈의 '마지막 terminal 런' 사실만 본다 — 추론·자연어 파싱 없음.
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperwork/db";
 import {
   AUTO_RECOVERABLE_ERROR_CODES,
   classifyHumanCardCause,

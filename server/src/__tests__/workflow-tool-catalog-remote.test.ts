@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   agentToolGrants, agents, companies, createDb, pluginEntities, plugins, toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   grantWorkflowToolToAgent, listWorkflowToolCatalog, syncToolRegistryToolsToCore,

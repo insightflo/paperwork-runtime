@@ -1,4 +1,4 @@
-import type { HeartbeatRunDailyStat } from "@paperclipai/shared";
+import type { HeartbeatRunDailyStat } from "@paperwork/shared";
 
 /* ---- Utilities ---- */
 

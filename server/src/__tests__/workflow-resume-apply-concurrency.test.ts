@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   applySigner,

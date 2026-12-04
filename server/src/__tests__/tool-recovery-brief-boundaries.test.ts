@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { companyKnowledgePatterns, issues, missions, toolDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { companyKnowledgePatterns, issues, missions, toolDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb } from "./helpers/quality-db.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { rmSync } from "node:fs";
@@ -8,7 +8,7 @@ import { loadToolRecoveryBriefFacts } from "../services/missions/tool-recovery-b
 import { renderToolRecoveryBriefFacts } from "../services/missions/tool-recovery-brief-render.js";
 import { buildToolStepRecoveryDescription } from "../services/missions/tool-step-recovery-description.js";
 import { classifyToolStepFailure } from "../services/missions/tool-step-failure.js";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
 
 // Catches decision drift, false actor authority and config/diagnostic leakage.
 describeQualityDb("brief boundaries and accepted decision matrix", () => {

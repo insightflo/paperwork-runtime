@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { issues } from "@paperclipai/db";import type { QualityAgentActor } from "@paperclipai/shared";
+import { issues } from "@paperwork/db";import type { QualityAgentActor } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { checkInVerifier, seedEvaluationFixture, type EvaluationFixture } from "./helpers/quality-evaluation-fixture.js";
 import { openQualityCase, readQualityCheck } from "../services/quality/evaluation-reader.js";
@@ -113,7 +113,7 @@ describeQualityDb("Quality evaluation case open/read", () => {
 
   it("fails closed when stored input bytes are tampered after opening", async () => {
     const opened = await openQualityCase(owned.db, verifier, { issueId: verifierIssueId, evaluationId, caseId: f.caseIds.failure, variant: "candidate" });
-    const { assets, issueAttachments } = await import("@paperclipai/db");
+    const { assets, issueAttachments } = await import("@paperwork/db");
     const [attachment] = await owned.db.select({ objectKey: assets.objectKey }).from(issueAttachments).innerJoin(assets, eq(assets.id, issueAttachments.assetId)).where(eq(issueAttachments.id, opened.inputRef.attachmentId));
     await writeFile(path.join(root, attachment!.objectKey), Buffer.from("{\"tampered\":true}"));
     await expect(readQualityCheck(owned.db, verifier, { invocationId: opened.invocationId, checkId: f.baseCheckId, pointers: ["/plan/goal"] })).rejects.toMatchObject({ message: "quality_evidence_hash_mismatch" });

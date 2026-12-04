@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createDb, agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
+import { createDb, agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import {
 	afterAll,
@@ -53,7 +53,7 @@ async function waitForRows<T>(fetch: () => Promise<T[]>): Promise<T[]> {
 }
 
 async function seedStabilityFixture(db: Db, adapterConfig: Record<string, unknown>) {
-	const { agents, companies, issues } = await import("@paperclipai/db");
+	const { agents, companies, issues } = await import("@paperwork/db");
 	const companyId = randomUUID();
 	const agentId = randomUUID();
 	const issueId = randomUUID();

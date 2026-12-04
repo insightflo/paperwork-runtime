@@ -13,8 +13,8 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Mock @paperclipai/db to prevent the postgres transitive import from breaking vitest
-vi.mock("@paperclipai/db", () => ({
+// Mock @paperwork/db to prevent the postgres transitive import from breaking vitest
+vi.mock("@paperwork/db", () => ({
   agents: {},
   approvals: {},
   issues: {},
@@ -126,7 +126,7 @@ const stubDb = {
   from: vi.fn().mockReturnThis(),
   where: vi.fn().mockReturnThis(),
   limit: vi.fn().mockResolvedValue([]),
-} as unknown as import("@paperclipai/db").Db;
+} as unknown as import("@paperwork/db").Db;
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -159,7 +159,7 @@ describe("buildTelegramHandler — /mission", () => {
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue([]),
-    } as unknown as import("@paperclipai/db").Db;
+    } as unknown as import("@paperwork/db").Db;
 
     const h = buildTelegramHandler(dbWithIssues, COMPANY_ID);
     await h(makeMessage("/mission mission-uuid-001"), CONTEXT);
@@ -208,7 +208,7 @@ describe("buildTelegramHandler — /mission", () => {
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue([{ id: "agent-001" }]),
-    } as unknown as import("@paperclipai/db").Db;
+    } as unknown as import("@paperwork/db").Db;
 
     mockMissionCreate.mockResolvedValueOnce(createdMission);
 
@@ -245,7 +245,7 @@ describe("buildTelegramHandler — /mission", () => {
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue([]),
-    } as unknown as import("@paperclipai/db").Db;
+    } as unknown as import("@paperwork/db").Db;
 
     const h = buildTelegramHandler(dbNoAgent, COMPANY_ID);
     await h(makeMessage("/mission create My Mission"), CONTEXT);
@@ -283,7 +283,7 @@ describe("buildTelegramHandler — free-form ops conversation", () => {
           runtimeConfig: { domain: "operations" },
         },
       ]),
-    } as unknown as import("@paperclipai/db").Db;
+    } as unknown as import("@paperwork/db").Db;
     const handler = buildTelegramHandler(dbWithOpsAgent, COMPANY_ID);
 
     await handler(makeMessage("지금 scheduler 상태 확인해줘"), CONTEXT);

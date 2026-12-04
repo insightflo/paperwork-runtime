@@ -4,7 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import {
   issues, workflowRecoveryAuthorities, workflowRunDefinitions, workflowRuns,
   workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";
 import { reviveConditionalSkip } from "./conditional-skip-settlement.js";

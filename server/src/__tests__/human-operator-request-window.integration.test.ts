@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { activityLog, agents, companies, issues, missions } from "@paperclipai/db";
+import { activityLog, agents, companies, issues, missions } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { listCompanyHumanOperatorRequests } from "../services/missions/human-operator-requests.js";
 import {

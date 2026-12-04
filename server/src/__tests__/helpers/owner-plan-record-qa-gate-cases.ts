@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect, it, vi, beforeAll } from "vitest";
-import { activityLog, agents, companies, createDb, issueComments, issues, missionPlanTemplates, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import { activityLog, agents, companies, createDb, issueComments, issues, missionPlanTemplates, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import { hashOwnerPlanDecision, recordLatestAuthorizedMissionOwnerPlanDecision, type MissionOwnerPlanDecisionPayload } from "../../services/mission-owner-plan-decisions.js";
 import { recordMissionPlanQaVerdict } from "../../services/missions/mission-plan-qa-verdicts.js";
 import { recordMissionOwnerPlanDecisionSubmission } from "../../services/missions/mission-plan-decision-submissions.js";

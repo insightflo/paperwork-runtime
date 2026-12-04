@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
-import type { OperatorDecisionTargetSnapshot } from "@paperclipai/shared/types/operator-decision";
+import type { Db } from "@paperwork/db";
+import { issues, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import type { OperatorDecisionTargetSnapshot } from "@paperwork/shared/types/operator-decision";
 import { conflict } from "../errors.js";
 import { lockOwnerHumanRequestCard } from "./missions/owner-human-request-card.js";
 import { OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanCurrentKey, ownerHumanCurrentSchema,

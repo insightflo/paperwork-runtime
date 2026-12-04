@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import express, { type Request } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { errorHandler } from "../../middleware/index.js";
 import { workflowAgentApiRoutes } from "../../routes/workflow-agent-api.js";
 import type { GateWorld } from "./plan-qa-addendum.js";

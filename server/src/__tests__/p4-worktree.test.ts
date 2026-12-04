@@ -12,8 +12,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock @paperclipai/db to prevent the postgres transitive import from breaking vitest
-vi.mock("@paperclipai/db", () => ({
+// Mock @paperwork/db to prevent the postgres transitive import from breaking vitest
+vi.mock("@paperwork/db", () => ({
   worktreeRules: {},
   companies: {},
 }));
@@ -81,7 +81,7 @@ function buildDbWithRules(rules: unknown[]) {
   const whereStub = vi.fn().mockResolvedValue(rules);
   const fromStub = vi.fn(() => ({ where: whereStub }));
   const selectStub = vi.fn(() => ({ from: fromStub }));
-  return { select: selectStub } as unknown as import("@paperclipai/db").Db;
+  return { select: selectStub } as unknown as import("@paperwork/db").Db;
 }
 
 const BASE_CTX: WorktreeContext = {
@@ -376,7 +376,7 @@ describe("requireMaintenanceCompany middleware", () => {
     const whereStub = vi.fn(() => ({ limit: limitStub }));
     const fromStub = vi.fn(() => ({ where: whereStub }));
     const selectStub = vi.fn(() => ({ from: fromStub }));
-    return { select: selectStub } as unknown as import("@paperclipai/db").Db;
+    return { select: selectStub } as unknown as import("@paperwork/db").Db;
   }
 
   function makeReq(companyId: string): Request {

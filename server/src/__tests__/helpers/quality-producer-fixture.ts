@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { seedQualityFixture } from "./quality-fixture.js";
 import { ensureCanonicalQualityExecution } from "../../services/quality/native-records.js";
 import { buildQualityWakeAcceptancePatch } from "../../services/quality/heartbeat-admission.js";

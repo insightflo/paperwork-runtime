@@ -10,7 +10,7 @@
 //   관련도 재정렬만 추가했다 — DB 필터를 통과한 행을 재정렬이 버리지 않는다(기존 카드 회귀 0).
 
 import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   companyKnowledgePatterns,
   heartbeatRuns,
@@ -18,9 +18,9 @@ import {
   missions,
   workflowRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import { isUuidLike } from "@paperclipai/shared";
-import { knowledgePatternEntitiesSchema } from "@paperclipai/shared/validators/knowledge-pattern";
+} from "@paperwork/db";
+import { isUuidLike } from "@paperwork/shared";
+import { knowledgePatternEntitiesSchema } from "@paperwork/shared/validators/knowledge-pattern";
 import { buildFailureModeTtlCondition, DEFAULT_FAILURE_MODE_TTL_DAYS } from "./knowledge-pattern-dedupe.js";
 import { selectRelatedKnowledgePatterns } from "./knowledge-pattern-relevance.js";
 import type { KnowledgePattern } from "./knowledge-patterns.js";

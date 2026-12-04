@@ -9,14 +9,14 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   activityLog, issues, missionPlanQaVerdicts, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   qualityAgentActorSchema,
   type ArtifactRef, type PlanQaResubmissionDispatch, type QualityAgentActor,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import {
   planQaScopeSchema, planQaVerdictStateSchema, type PlanQaScope, type PlanQaVerdictState,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { conflict, unprocessable } from "../../errors.js";
 import { getStorageService } from "../../storage/index.js";
 import { hashContract, parseEvidence, type QualityDb, type QualityTx } from "../quality/contract.js";
@@ -38,7 +38,7 @@ export function gateError(code: string): never {
 }
 
 /** [brief 계약] 기본 판정과 추가 검사를 결합한다. 누락/오류는 기술 차단이지 요구사항 위반이 아니다. */
-export function combinePlanQa(basePass: boolean, checks: readonly import("@paperclipai/shared").CheckResult["status"][]) {
+export function combinePlanQa(basePass: boolean, checks: readonly import("@paperwork/shared").CheckResult["status"][]) {
   if (checks.some((x) => x === "insufficient_evidence" || x === "execution_error"))
     return "missing_evidence" as const;
   return !basePass || checks.includes("defect") ? "request_changes" as const : "pass" as const;

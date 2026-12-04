@@ -10,8 +10,8 @@
  * Runs once per hour.
  */
 
-import type { Db } from "@paperclipai/db";
-import { worktreeAuditLog, toolAuditLog, srbDeliveryLog } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { worktreeAuditLog, toolAuditLog, srbDeliveryLog } from "@paperwork/db";
 import { lt } from "drizzle-orm";
 import { logger } from "../middleware/logger.js";
 

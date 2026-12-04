@@ -14,7 +14,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";

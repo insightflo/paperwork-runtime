@@ -22,7 +22,7 @@ import {
   type HeartbeatRunSummary,
   type AgentRuntimeState,
   type LiveEvent,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { findScrollContainer, readScrollMetrics, scrollToContainerBottom, type ScrollContainer } from "../../pages/agent-detail-scroll";
 import { asRecord, asNonEmptyString, formatEnvForDisplay, isMarkdown, redactPathText, redactPathValue } from "../../pages/agent-detail-redaction";
 import { WorkspaceOperationsSection } from "../../pages/agent-detail-workspace-operations";

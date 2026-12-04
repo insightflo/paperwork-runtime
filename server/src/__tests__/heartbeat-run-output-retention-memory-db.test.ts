@@ -1,7 +1,7 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { runHeartbeatRunOutputRetention } from "../services/heartbeat-run-output-retention.js";
 import {
   DAY_MS,

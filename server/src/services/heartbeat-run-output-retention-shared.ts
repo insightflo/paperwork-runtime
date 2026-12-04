@@ -7,7 +7,7 @@
  */
 
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { STORED_OUTPUT_TRUNCATE_THRESHOLD } from "./heartbeat-run-summary.js";
 import { TERMINAL_HEARTBEAT_RUN_STATUS_VALUES } from "./heartbeat-run-status.js";

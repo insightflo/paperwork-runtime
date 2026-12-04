@@ -10,7 +10,7 @@
 // [연결] revision-plan-decision-state.ts validateRevisionPlanDeltaOrRecordRejection — 상속·입력연결
 //   검증 통과 직후, autofill/PLAN-QA/구조 검증/물화가 같은 초안을 보기 전에 적용한다.
 // [수정시 주의] 원본 delta 객체와 유닛 순서를 바꾸지 않고, 입력 유닛 배열을 제자리에서 바꾸지 않는다.
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { ProviderQuotaResult, QuotaWindow } from "@paperclipai/shared";
+import type { ProviderQuotaResult, QuotaWindow } from "@paperwork/shared";
 import { costsApi } from "../api/costs";
 import { queryKeys } from "../lib/queryKeys";
 import { useAfterInitialPaint } from "../hooks/useAfterInitialPaint";

@@ -7,13 +7,13 @@
  * errors. Evaluation failures fail the control step instead of selecting the false branch.
  */
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import {
   workflowCompleteControlResultSchema,
   workflowConditionGroupSchema,
   workflowIfControlResultSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { WorkflowExecutionContext, WorkflowStep } from "../dag-engine.js";
 import { evaluateConditionsWithNodeFallback } from "../workflow-core-client-s4.js";
 import {

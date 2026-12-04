@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shutdownProcessTree, type ProcessTableEntry } from "@paperclipai/adapter-utils/process-tree-shutdown";
+import { shutdownProcessTree, type ProcessTableEntry } from "@paperwork/adapter-utils/process-tree-shutdown";
 
 type SignalCall = { pid: number; signal: string };
 

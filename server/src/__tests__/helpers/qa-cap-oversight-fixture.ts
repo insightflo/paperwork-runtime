@@ -16,7 +16,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 export type QaCapTestDb = ReturnType<typeof createDb>;
 

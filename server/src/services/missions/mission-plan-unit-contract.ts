@@ -1,4 +1,4 @@
-import type { WorkflowStepContract } from "@paperclipai/shared";
+import type { WorkflowStepContract } from "@paperwork/shared";
 import { normalizeWorkflowStepContract } from "../workflow/step-contract.js";
 import { renderMissionPlanUnitContractLinesViaRust } from "./mission-core-client-s8.js";
 

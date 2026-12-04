@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { permissionGroups, permissionGroupMembers, type Db } from "@paperclipai/db";
+import { permissionGroups, permissionGroupMembers, type Db } from "@paperwork/db";
 
 export function createAccessGroupReaders(db: Db) {
   async function listGroups(companyId: string) {

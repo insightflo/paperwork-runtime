@@ -4,8 +4,8 @@
 //   dispatchSourceIssueNativeResume(issue_step, strict accept), [Stage 5/6/7] revise_plan·recollect·delegate_fix 은
 //   각 전용 모듈이, generic wake/heartbeat fallback 은 없다. body actor 는 무시되고 인증 서버 입력만 쓴다.
 import { and, eq, inArray } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import type { MissionOwnerAction, MissionOwnerExecuteRequest, MissionOwnerGetResultRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+import { agentWakeupRequests, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import type { MissionOwnerAction, MissionOwnerExecuteRequest, MissionOwnerGetResultRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import type { OwnerActionResult as OwnerActionResultType } from "./mission-owner-execution-state.js";
 import { latestIntentEventId, loadAppliedPayload, projectOwnerActionResult, recordAppliedEvent } from "./mission-owner-execution-state.js";
 import { authenticateOwnerExecution, saveOwnerExecutionIntent } from "./mission-owner-execute-intent.js";

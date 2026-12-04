@@ -5,7 +5,7 @@
 // [외부 연결] consumer: missions.ts(supervision). deps: shared-types/mission-execution-sources/mission-supervision-context/utils.
 // [수정시 주의] 여기엔 db/deps/상태 접근 금지. 순수 함수만.
 import { asStringArray } from "./utils.js";
-import { isUuidLike } from "@paperclipai/shared";
+import { isUuidLike } from "@paperwork/shared";
 import type { IssueRow, JsonRecord } from "./shared-types.js";
 import type { MissionExecutionUnit } from "./mission-execution-sources.js";
 import type { MissionSupervisionPlanArtifact, MissionSupervisionWorkflowStepRow } from "./mission-supervision-context.js";

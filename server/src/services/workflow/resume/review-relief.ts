@@ -33,8 +33,8 @@ import {
   operatorDecisionContinuations,
   operatorDecisions,
   type Db,
-} from "@paperclipai/db";
-import type { ResumeReliefBasis } from "@paperclipai/shared/types/workflow-resume";
+} from "@paperwork/db";
+import type { ResumeReliefBasis } from "@paperwork/shared/types/workflow-resume";
 import type { ResumeWorkspaceMissionHistory } from "./read-model-workspaces.js";
 import type { ResumePreviewBlocker } from "./preview-facts.js";
 import {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, companies, createDb, missions, toolDefinitions, workflowRuns, workflowStepInvocations,
-  workflowStepRuns } from "@paperclipai/db";
+  workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { missionService } from "../services/missions.js";
 import { resolveDevTsxLoaderPath } from "../services/plugin-loader.js";

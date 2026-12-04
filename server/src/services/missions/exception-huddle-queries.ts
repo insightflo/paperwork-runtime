@@ -1,10 +1,10 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import { collabMessages, collabThreads, type Db } from "@paperclipai/db";
+import { collabMessages, collabThreads, type Db } from "@paperwork/db";
 import {
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleMetadata,
   type ExceptionHuddleStatus,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;

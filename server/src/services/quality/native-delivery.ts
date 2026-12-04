@@ -13,7 +13,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentWakeupRequests, heartbeatRuns,
   qualityActionGroups,
@@ -24,8 +24,8 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import { qualityKeySchema, qualityPolicySchema, qualityTargetSchema, retryEnvelopeSchema, type QualityKey } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { qualityKeySchema, qualityPolicySchema, qualityTargetSchema, retryEnvelopeSchema, type QualityKey } from "@paperwork/shared";
 import { parseEvidence } from "./contract.js";
 import { HttpError, notFound } from "../../errors.js";
 import { insertActivityRecord } from "../activity-log-records.js";

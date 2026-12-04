@@ -1,6 +1,6 @@
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
-import { upsertCompanyInstructionFileSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { upsertCompanyInstructionFileSchema } from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { accessService, agentService, companyInstructionsService, logActivity } from "../services/index.js";
 import { assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";

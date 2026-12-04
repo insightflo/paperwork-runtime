@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 import { buildWorkflowApiCloseoutLines } from "../services/workflow/dag-contract-description.js";
 import {
   buildArtifactOutputDirectoryLines,

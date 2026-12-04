@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import {
   buildFailedIssueRunAutoBlockedComment,
   buildMissionChildRunOutputComment,

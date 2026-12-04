@@ -4,8 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb, operatorDecisions } from "@paperclipai/db";
-import type { OperatorDecisionResultJson } from "@paperclipai/db";
+import { companies, createDb, operatorDecisions } from "@paperwork/db";
+import type { OperatorDecisionResultJson } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { buildHumanWaitDecisionInput } from "../services/workflow/human-wait-card.js";
 import {

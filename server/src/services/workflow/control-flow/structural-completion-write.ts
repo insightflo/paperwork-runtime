@@ -1,5 +1,5 @@
 import { and, eq, isNull, type SQL } from "drizzle-orm";
-import { workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { recordStructuralGateVerdict, loadStructuralGateVerdictByRequest,
   parseStructuralGateVerdict } from "./structural-gate-ledger.js";
 import { isStructuralGateStep, sameStructuralGateProducerToken,

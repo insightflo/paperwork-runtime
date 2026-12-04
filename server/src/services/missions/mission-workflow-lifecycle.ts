@@ -4,8 +4,8 @@
 //   승격하는 단일 원자적 라이프사이클 mutation. executeWorkflowRun() 이 호출.
 // [수정시 주의] 부작용 있음(missions/activity_log 갱신). tx 또는 db 모두 허용.
 //   paused/completed/cancelled 와 cross-company 는 WHERE 절로 차단됨.
-import { activityLog, missions } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { activityLog, missions } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 
 // [Task6d 계약 D — resume 연결 seam]

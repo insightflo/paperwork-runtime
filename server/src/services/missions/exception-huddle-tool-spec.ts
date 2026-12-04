@@ -6,7 +6,7 @@ import {
   exceptionHuddleDecisionSchema,
   type ExceptionHuddleDecision,
   type ExceptionHuddleRole,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 export const EXCEPTION_HUDDLE_DECIDE_TOOL_NAME = "exception_huddle_decide";
 

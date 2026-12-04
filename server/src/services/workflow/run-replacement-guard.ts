@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { missions, workflowRuns, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 

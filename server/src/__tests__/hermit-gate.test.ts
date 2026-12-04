@@ -10,8 +10,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, agents, companies, createDb, heartbeatRuns } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, createDb, heartbeatRuns } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { createHermitGateService, normalizeRepoPath, pathsOverlap } from "../services/hermit-gate.js";
 import {
   buildPromptPreview,
@@ -74,7 +74,7 @@ describe("r60 scenario 2 — pre-commit change verification", () => {
       changes: [
         { path: "ui/src/pages/home.tsx" },
         { path: "server/src/services/new.ts", previousPath: "crates/legacy.rs" },
-        { path: "server/src/services/x.ts", addedImports: ["@paperclipai/db/src/internal/secret"] },
+        { path: "server/src/services/x.ts", addedImports: ["@paperwork/db/src/internal/secret"] },
       ],
     });
     expect(verdict.decision).toBe("hold_action");

@@ -19,7 +19,7 @@ import {
   workflowRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
 import { resolveDeadTargetCardContext } from "./dead-target-card-context.js";
 import { hasEnoughActionableOptions } from "./terminal-recovery-card-options.js";

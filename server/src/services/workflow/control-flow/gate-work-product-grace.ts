@@ -12,8 +12,8 @@
 //   workflowStepRuns.completedAt(기계 기록) 기반이다.
 
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowStepRuns } from "@paperwork/db";
 
 const DEFAULT_GRACE_MINUTES = 10;
 const DEFAULT_RETRY_SECONDS = 30;

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import { type ChildProcess } from "node:child_process";
 import { eq, sql } from "drizzle-orm";
 import { expect, it, beforeAll } from "vitest";
-import { createDb, agents, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { createDb, agents, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRuns, issues, missions } from "@paperwork/db";
 import { runningProcesses } from "../../adapters/index.ts";
 import { heartbeatService, setHeartbeatRunStatus } from "../../services/heartbeat.ts";
 import { HUMAN_OPERATOR_REQUEST_ACTION } from "../../services/missions/human-operator-alert-events.js";

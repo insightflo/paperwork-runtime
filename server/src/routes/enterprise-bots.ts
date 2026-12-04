@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { companyMemberships, type Db } from "@paperclipai/db";
+import { companyMemberships, type Db } from "@paperwork/db";
 import { badRequest, forbidden, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import {

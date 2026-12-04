@@ -1,4 +1,4 @@
-import type { CheckResult, MissingEvidence, PlanQaScope, PlanQaVerdictState } from "@paperclipai/shared";
+import type { CheckResult, MissingEvidence, PlanQaScope, PlanQaVerdictState } from "@paperwork/shared";
 import { hashContract, type QualityDb } from "../quality/contract.js";
 import { readVerifiedArtifact } from "../quality/evidence-store.js";
 import { resolvePointer } from "../quality/evaluation-reader.js";

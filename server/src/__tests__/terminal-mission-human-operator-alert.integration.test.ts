@@ -16,7 +16,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   createDb,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

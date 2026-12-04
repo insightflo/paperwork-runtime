@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { PluginToolDispatcher } from "./plugin-tool-dispatcher.js";
 import { logger } from "../middleware/logger.js";
 import { jsonEqual } from "./plugin-tool-receipt-envelope.js";

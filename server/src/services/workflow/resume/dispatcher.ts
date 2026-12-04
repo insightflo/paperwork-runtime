@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, exists, gt, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowResumeExecutions, workflowResumeRequests } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowResumeExecutions, workflowResumeRequests } from "@paperwork/db";
 import { ensureMissionRuntimesForResumeReactivation } from "../../missions/mission-workflow-lifecycle.js";
 import { assertWorkflowToolStepsReady, syncWorkflowRunState } from "../dag-engine.js";
 import { loadExecutionDefinition } from "../execution-definition.js";

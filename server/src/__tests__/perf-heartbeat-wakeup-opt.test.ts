@@ -1,4 +1,4 @@
-import type { agents } from "@paperclipai/db";
+import type { agents } from "@paperwork/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { activityLog, agentWakeupRequests, operatorDecisions, toolDefinitions, workflowRecoveryAuthorities,
-  missions, workflowRuns, workflowStepRuns, workflowQaRebindClaims } from "@paperclipai/db";
+  missions, workflowRuns, workflowStepRuns, workflowQaRebindClaims } from "@paperwork/db";
 import { artifactDagFixture } from "./helpers/artifact-dag-fixture.js";
 import { captureExecutionDefinition } from "../services/workflow/execution-definition.js";
 import { freezeArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";

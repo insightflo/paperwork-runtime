@@ -1,4 +1,4 @@
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 import { L } from "./companyLanguage";
 
 type Labels = Record<string, { en: string; ko: string }>;

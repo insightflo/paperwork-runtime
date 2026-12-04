@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ZodError } from "zod";
-import { createDb, issues, type Db } from "@paperclipai/db";
+import { createDb, issues, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { startExecutionDefinitionFixture } from "./helpers/workflow-execution-definition-fixture.js";
 import type { ResumeExecutionHistoryScope } from "../services/workflow/resume/read-model.js";

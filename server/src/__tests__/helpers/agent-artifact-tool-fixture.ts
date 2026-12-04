@@ -3,7 +3,7 @@ import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { agents, agentToolGrants, heartbeatRuns, issues, toolDefinitions, workflowDefinitions,
-  workflowRuns, workflowStepRuns, workflowStepOutputBindings } from '@paperclipai/db';
+  workflowRuns, workflowStepRuns, workflowStepOutputBindings } from '@paperwork/db';
 import { pluginToolExecuteRoutes } from '../../routes/plugin-tool-execute.js';
 import { errorHandler } from '../../middleware/index.js';
 import { artifactDagFixture } from './artifact-dag-fixture.js';

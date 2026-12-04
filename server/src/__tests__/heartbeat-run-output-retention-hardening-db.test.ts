@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { STORED_OUTPUT_TRUNCATE_THRESHOLD } from "../services/heartbeat-run-summary.js";
 import { runHeartbeatRunOutputRetention } from "../services/heartbeat-run-output-retention.js";
 import {

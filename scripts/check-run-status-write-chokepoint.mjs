@@ -290,7 +290,7 @@ function runSelfTest({ error = console.error, log = console.log } = {}) {
       files: new Map([
         [
           "server/src/services/alias-bypass.ts",
-          "import { heartbeatRuns as runs } from '@paperclipai/db';\nawait tx.update(runs).set({ status: 'failed' });",
+          "import { heartbeatRuns as runs } from '@paperwork/db';\nawait tx.update(runs).set({ status: 'failed' });",
         ],
       ]),
       expectViolation: true,

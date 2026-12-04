@@ -7,15 +7,15 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog, evaluatorCandidateRuns, evaluatorVersions, heartbeatRuns, issues, qualityActions,
   qualityEvidenceRefs, qualityOccurrences,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   addendumCheckSchema, artifactRefSchema, checkResultSchema, qualityAgentActorSchema, uuidSchema,
   type AddendumCheck, type ArtifactRef, type QualityAgentActor, type QualityPolicy,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { z } from "zod";
 import { conflict, forbidden, notFound, unprocessable } from "../../errors.js";
 import { getStorageService } from "../../storage/index.js";

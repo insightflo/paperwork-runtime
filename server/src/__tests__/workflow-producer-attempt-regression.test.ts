@@ -5,7 +5,7 @@ import os from "node:os";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, issueWorkProducts,
-  workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workProductService } from "../services/work-products.js";
 import { selectOfficialWorkProduct } from "../services/workflow/workproduct-selector.js";

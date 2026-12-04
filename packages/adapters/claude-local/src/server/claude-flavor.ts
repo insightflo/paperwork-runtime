@@ -1,5 +1,5 @@
-import { joinPromptSections, type AcpFlavor, type AcpFlavorBuildArgsInput } from "@paperclipai/adapter-utils";
-import { asBoolean, asString, asStringArray } from "@paperclipai/adapter-utils/server-utils";
+import { joinPromptSections, type AcpFlavor, type AcpFlavorBuildArgsInput } from "@paperwork/adapter-utils";
+import { asBoolean, asString, asStringArray } from "@paperwork/adapter-utils/server-utils";
 
 export interface BuildClaudeArgsOptions {
   resumeSessionId: string | null;

@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { and, desc, eq, gt, ne } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { authSessions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { authSessions } from "@paperwork/db";
 import { notFound, unauthorized } from "../errors.js";
 
 function requireAuthenticatedBoardUser(req: Request): string {

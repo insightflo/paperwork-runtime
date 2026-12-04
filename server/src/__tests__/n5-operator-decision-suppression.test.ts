@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { agents, companies, createDb, issues, missions, operatorDecisions,
-  workflowDefinitions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { buildMissionOwnerHumanInputDecisionCard } from "../services/missions/mission-owner-human-input-card.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";

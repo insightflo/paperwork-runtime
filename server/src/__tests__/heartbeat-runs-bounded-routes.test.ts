@@ -7,7 +7,7 @@ import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { agentRoutes } from "../routes/agents.js";
-import type { HeartbeatRunAttention } from "@paperclipai/shared";
+import type { HeartbeatRunAttention } from "@paperwork/shared";
 
 const mockHeartbeatService = vi.hoisted(() => ({
   list: vi.fn(),

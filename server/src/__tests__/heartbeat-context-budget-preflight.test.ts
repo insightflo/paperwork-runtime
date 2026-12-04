@@ -59,7 +59,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   instanceSettings,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const executeSpy = vi.fn();
 const mockedAdapterOptions = vi.hoisted(() => ({ supportsLocalAgentJwt: false }));

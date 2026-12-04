@@ -3,10 +3,10 @@ import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   issueWorkProducts, missions, workflowRuns, workflowStepRuns, workflowStepOutputBindings,
   workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   toolArtifactContractSchema, workProductProducerSchema, workProductSelectorsSchema,
-} from "@paperclipai/shared/validators/workflow-artifact";
+} from "@paperwork/shared/validators/workflow-artifact";
 import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { parseQaCorrectionEventPayload } from "./control-flow/qa-correction-contract.js";

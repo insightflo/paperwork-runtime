@@ -9,7 +9,7 @@ import {
   issues,
   operatorDecisionContinuations,
   operatorDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq, sql } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionContinuationStore } from "../services/operator-decision-continuation-store.js";

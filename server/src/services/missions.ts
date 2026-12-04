@@ -6,9 +6,9 @@
  */
 
 import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
-import { isUuidLike } from "@paperclipai/shared";
-import type { MissionRevisionSourceInput } from "@paperclipai/shared/types/mission-revision";
-import type { Db } from "@paperclipai/db";
+import { isUuidLike } from "@paperwork/shared";
+import type { MissionRevisionSourceInput } from "@paperwork/shared/types/mission-revision";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   issueWorkProducts,
@@ -20,7 +20,7 @@ import {
   projects,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { notFound, badRequest } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { issueService } from "./issues.js";

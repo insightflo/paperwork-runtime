@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentWakeupRequests, createDb, heartbeatRuns, issues,
   workflowDefinitions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
 import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
 import { queueSourceIssueResume } from "../services/workflow/source-issue-recovery-accept.js";
 import { loadExecutionDefinition } from "../services/workflow/execution-definition.js";

@@ -15,8 +15,8 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
-import type { Db } from "@paperclipai/db";
-import { activityLog, adoptionGateVerdicts, companySkills, issueComments, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, adoptionGateVerdicts, companySkills, issueComments, issues } from "@paperwork/db";
 import { unprocessable } from "../errors.js";
 import { buildAdoptionNotification, loadCompanySystemLanguage } from "./missions/system-comment-display.js";
 import { assertAdoptionCandidatesNotQualityLinked } from "./quality/write-guard.js";

@@ -4,7 +4,7 @@ import type {
   CreateToolDefinitionRequest,
   ToolDefinition,
   UpdateToolDefinitionRequest,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { Wrench } from "lucide-react";
 import { toolDefinitionsApi } from "../../api/tools";
 import { EmptyState } from "../../components/EmptyState";

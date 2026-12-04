@@ -15,7 +15,7 @@ import {
   pluginJobs,
   plugins,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { pluginJobRunStore } from "../../services/plugin-job-run-store.js";
 import { budgetService } from "../../services/budgets.js";
 import { costService } from "../../services/costs.js";

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, issueComments, issues, missionAgents, missionSessions, projects } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, issueComments, issues, missionAgents, missionSessions, projects } from "@paperwork/db";
 import type { MissionDetail, MissionProjectRef, MissionRow } from "../missions.js";
 import { missionPlanArtifactService, summarizeMissionPlanForRuntime } from "../mission-plan-artifacts.js";
 import { buildOwnerActionExplanations, type MissionOwnerActionExplanation } from "./mission-owner-recovery-explanations.js";

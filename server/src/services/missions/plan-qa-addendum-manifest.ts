@@ -9,10 +9,10 @@
 import { and, eq, isNotNull, isNull, desc } from "drizzle-orm";
 import {
   activityLog, issues, missionPlanArtifacts, missionPlanTemplates, qualityPolicyVersions, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   qualityPolicySchema, type AddendumCheck, type ArtifactRef,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { getStorageService, type PutFileResult } from "../../storage/index.js";
 import { hashContract, type QualityTx } from "../quality/contract.js";
 import { attachEvidence, uploadEvidence } from "../quality/evidence-store.js";

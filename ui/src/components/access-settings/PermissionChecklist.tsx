@@ -1,4 +1,4 @@
-import { PERMISSION_KEYS, type PermissionKey } from "@paperclipai/shared";
+import { PERMISSION_KEYS, type PermissionKey } from "@paperwork/shared";
 import {
   hasGrant,
   PERMISSION_DESCRIPTIONS,

@@ -1,18 +1,18 @@
-import type { Db } from "@paperclipai/db";
-import { resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import type { Db } from "@paperwork/db";
+import { resolvePaperworkEnvKey } from "@paperwork/shared/env-compat";
 import type {
   DiskRetentionValueSource,
   EffectiveDiskRetentionPolicy,
   InstanceDiskRetentionSettings,
   ResolvedRetentionField,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import {
   DISK_PRESSURE_BOUNDS,
   DISK_QUARANTINE_BOUNDS,
   DISK_RETENTION_BOUNDS,
   DISK_RETENTION_DEFAULTS,
   validateDiskPressureThresholdOrder,
-} from "@paperclipai/shared/validators/disk-retention";
+} from "@paperwork/shared/validators/disk-retention";
 import { logger } from "../../middleware/logger.js";
 import { instanceSettingsService } from "../instance-settings.js";
 

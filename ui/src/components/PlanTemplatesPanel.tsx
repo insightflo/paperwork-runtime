@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, FilePlus2, RefreshCw, Save, Trash } from "lucide-react";
-import type { MissionPlanTemplate } from "@paperclipai/shared";
+import type { MissionPlanTemplate } from "@paperwork/shared";
 import { missionPlanTemplatesApi } from "../api/companyInstructions";
 import { useToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { IssueExecutionCardJson } from "@paperclipai/db";
+import type { IssueExecutionCardJson } from "@paperwork/db";
 import { buildWorkflowIssueExecutionCard } from "../services/issue-execution-cards/builder.js";
 import { resolveWorkProductRequirement } from "../services/issue-execution-cards/gate-contract.js";
 import { extractProseIssueContract } from "../services/issue-execution-cards/prose-markers.js";

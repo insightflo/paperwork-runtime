@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentToolGrants, agents, companies, createDb, toolDefinitions } from "@paperclipai/db";
+import { agentToolGrants, agents, companies, createDb, toolDefinitions } from "@paperwork/db";
 import { grantWorkflowToolToAgent } from "../services/workflow/tool-catalog.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import { seedHtmlPreflightTool } from "../services/judgment/html-preflight-tool.js";

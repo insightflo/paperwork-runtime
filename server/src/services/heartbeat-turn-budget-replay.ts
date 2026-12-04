@@ -5,8 +5,8 @@
 //   - admitted disposition 은 자식 런 생성과 같은 트랜잭션에서 부모 contextSnapshot 에 기록된다.
 //   - 재진입은 커밋된 disposition 을 재사용한다(admitted → 기존 자식, blocked → 신규 주조 금지).
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
-import type { TurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-utils";
+import { heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
+import type { TurnBudgetContinuationCheckpoint } from "@paperwork/adapter-utils";
 import { TURN_BUDGET_CONTINUATION_ADMISSION_KEY } from "./heartbeat-retry-context.js";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";

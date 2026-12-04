@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, agentWakeupRequests, agents, companies, heartbeatRuns, heartbeatRunEvents, issues, missions } from "@paperclipai/db";
+import { createDb, agentWakeupRequests, agents, companies, heartbeatRuns, heartbeatRunEvents, issues, missions } from "@paperwork/db";
 import { successfulAdapterResult, waitForRunTerminal } from "./heartbeat-raw-provider-session-rotation.helpers.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 

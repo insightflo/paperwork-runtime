@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
 import { assertCompanyAccess } from "./authz.js";
 import {

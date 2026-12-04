@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, ne, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
 import { compareDurableOrderTuple, durableTimestampUsSql } from "./workflow/workflow-run-order.js";
 import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { eq } from "drizzle-orm";
-import { activityLog, assets, heartbeatRuns, issueComments, issues, missionPlanArtifacts, missionPlanQaVerdicts, workflowRuns } from "@paperclipai/db";
+import { activityLog, assets, heartbeatRuns, issueComments, issues, missionPlanArtifacts, missionPlanQaVerdicts, workflowRuns } from "@paperwork/db";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { checkoutReviewer, GATE_CHECK_ID, seedGateWorld, type GateWorld } from "./helpers/plan-qa-addendum.js";

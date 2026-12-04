@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, companies, createDb, missions, pluginToolExecutionReceipts, workflowDefinitions, workflowRuns,
   workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { decodeRetainedToolOutcome, stageRetainedToolOutcome } from "../services/plugin-tool-execution-receipt.js";
 import {

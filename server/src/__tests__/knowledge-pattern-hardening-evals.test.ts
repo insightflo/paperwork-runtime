@@ -10,7 +10,7 @@ import {
   createDb,
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

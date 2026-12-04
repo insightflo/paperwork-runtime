@@ -12,7 +12,7 @@ import {
   companyMemberships,
   createDb,
   startEmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { agentRoutes } from "../routes/agents.js";

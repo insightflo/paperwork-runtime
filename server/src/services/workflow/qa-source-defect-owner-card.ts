@@ -2,13 +2,13 @@
 // 기존 쓰기/continuation 사용; findings는 공식 verdict API의 구조 제출만 권위다.
 
 import { createHash } from "node:crypto";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { and, eq, like } from "drizzle-orm";
-import { operatorDecisions, workflowStepRuns } from "@paperclipai/db";
+import { operatorDecisions, workflowStepRuns } from "@paperwork/db";
 import { resolveEdges, type EdgeBearingStep } from "./control-flow/edge-condition.js";
 import { applyRecurrencePromotion, type QaRecurrencePromotion } from "./control-flow/rework-contract.js";
 import { loadPriorRejectedFindings } from "./validation-verdict-ledger.js";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import { operatorDecisionWriteService } from "../operator-decisions-write.js";
 import { loadCompanySystemLanguage, type SystemLanguage } from "../missions/system-language.js";
 

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect } from "vitest";
-import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperclipai/db";
+import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperwork/db";
 import {
   completeWorkflowIssue,
   submitWorkflowVerdict,

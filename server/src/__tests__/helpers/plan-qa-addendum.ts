@@ -3,8 +3,8 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts,
   missionPlanTemplates, missions, qualityPolicyVersions, workflowDefinitions, type Db,
-} from "@paperclipai/db";
-import type { AddendumCheck, CheckResult, QualityAgentActor } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { AddendumCheck, CheckResult, QualityAgentActor } from "@paperwork/shared";
 import { ensurePlanQaReviewIssue } from "../../services/missions/plan-qa-reviewer-assignment.js";
 import { recordMissionPlanQaVerdict } from "../../services/missions/mission-plan-qa-verdicts.js";
 import {

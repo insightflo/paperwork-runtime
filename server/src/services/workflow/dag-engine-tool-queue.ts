@@ -13,7 +13,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { readFrozenArtifactAttempt } from "./artifact-contract-runtime.js";
 import { isIssueLessToolStep } from "./issue-less-tool-shape.js";
 import { getSingleToolStepName } from "./dag-tool-step-name.js";

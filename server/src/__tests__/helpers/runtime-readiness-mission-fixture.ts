@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { issues, missions, workflowRuns } from "@paperclipai/db";
+import { issues, missions, workflowRuns } from "@paperwork/db";
 import { missionService } from "../../services/missions.js";
 import { startTerminalTransactionDatabase } from "./mission-terminal-transaction.js";
 

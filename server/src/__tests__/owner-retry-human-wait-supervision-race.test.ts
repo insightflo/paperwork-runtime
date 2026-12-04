@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentWakeupRequests, createDb, heartbeatRuns, issues, workflowDefinitions,
-  missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { missionService, type MissionServiceDeps } from "../services/missions.js";
 import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
 import { lockOwnerHumanRequestAuthority } from "../services/missions/owner-human-request-authority.js";

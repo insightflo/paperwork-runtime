@@ -3,7 +3,7 @@
  * type / payload / title / summary rather than a loose cast, so a misbehaving
  * plugin cannot persist arbitrary or oversized approval content.
  */
-import { APPROVAL_TYPES, type ApprovalType } from "@paperclipai/shared";
+import { APPROVAL_TYPES, type ApprovalType } from "@paperwork/shared";
 
 const APPROVAL_TYPE_SET: ReadonlySet<string> = new Set(APPROVAL_TYPES);
 const MAX_TITLE_LENGTH = 200;

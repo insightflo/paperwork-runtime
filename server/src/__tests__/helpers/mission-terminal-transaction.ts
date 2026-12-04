@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import {
   activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues,
   missionAgentRuntimes, missions, workflowDefinitions, workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 
 export type TerminalFixture = Awaited<ReturnType<typeof seedTerminalTransaction>>;

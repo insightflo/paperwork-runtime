@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { agentWakeupRequests, heartbeatRuns, issues, workflowDefinitions, workflowRuns,
-  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
-import { toolArtifactReceiptSchema, type ToolArtifactReceipt } from "@paperclipai/shared/validators/workflow-artifact";
+  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { toolArtifactReceiptSchema, type ToolArtifactReceipt } from "@paperwork/shared/validators/workflow-artifact";
 import { freezeArtifactAttempt } from "../../services/workflow/artifact-contract-runtime.js";
 import { prepareQaArtifactRequest } from "../../services/workflow/qa-artifact-request.js";
 import { resolveWorkflowToolStepArgs } from "../../services/workflow/tool-step-args.js";

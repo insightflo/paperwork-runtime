@@ -245,7 +245,7 @@ describe("terminal resume guidance (reviewed resume policy surfacing)", () => {
     const registryRows = [
       { id: "tool-1", enabled: true, updatedAt: new Date("2026-10-02T00:02:12.308Z"),
         name: "manual-onboarding-qa", adapterType: "builtin", adapterConfig: { a: 1 }, inputSchema: null },
-    ] as never as (typeof import("@paperclipai/db").toolDefinitions.$inferSelect)[];
+    ] as never as (typeof import("@paperwork/db").toolDefinitions.$inferSelect)[];
     const policy = {
       schemaVersion: 1 as const, companyId: "c1", definitionHash: "h".repeat(64),
       steps: {

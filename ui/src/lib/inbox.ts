@@ -4,7 +4,7 @@ import type {
   HeartbeatRun,
   Issue,
   JoinRequest,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
 export const RECENT_ISSUES_LIMIT = 100;

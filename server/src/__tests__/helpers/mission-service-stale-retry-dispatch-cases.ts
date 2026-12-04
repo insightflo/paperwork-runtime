@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { agents, companies, heartbeatRuns, issueComments, issueWorkProducts, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type createDb } from "@paperclipai/db";
+import { agents, companies, heartbeatRuns, issueComments, issueWorkProducts, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type createDb } from "@paperwork/db";
 import { issueService } from "../../services/issues.js";
 import { missionService } from "../../services/missions.js";
 import { createMissionOwnerDecisionFixture } from "./mission-owner-decision-fixture.js";

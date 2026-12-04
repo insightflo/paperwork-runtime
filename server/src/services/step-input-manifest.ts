@@ -1,5 +1,5 @@
 import { parseObject } from "../adapters/utils.js";
-import { readRunToolContract } from "@paperclipai/adapter-utils";
+import { readRunToolContract } from "@paperwork/adapter-utils";
 import {
   buildMissionSearchGuidance,
   missionSearchScopesAllowRepo,

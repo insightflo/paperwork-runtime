@@ -1,5 +1,5 @@
 import { Router, type Request, type RequestHandler } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { HttpError } from "../errors.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 import { fail, parse, uuid } from "../services/workflow-resume-cu-contract.js";

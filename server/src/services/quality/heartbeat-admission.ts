@@ -14,8 +14,8 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { conflict } from "../../errors.js";
 import { QA_CORRECTION_WAKE_PREFIX } from "../work-products/qa-correction-producer-attempt.js";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, qualityActions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, qualityActions } from "@paperwork/db";
 import { insertWorkflowWakeRequest } from "../heartbeat-workflow-wake.js";
 import { preserveWorkflowAttemptProof } from "../heartbeat-finalization/workflow-attempt-proof.js";
 export {

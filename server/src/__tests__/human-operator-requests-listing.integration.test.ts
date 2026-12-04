@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { activityLog, issues, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { listCompanyHumanOperatorRequests } from "../services/missions/human-operator-requests.js";
 import {

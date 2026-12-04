@@ -4,7 +4,7 @@
 //   - 1-hop 노드 조회 (children/linkedNodes 각 12개 상한)
 //   - 안전한 소유권 검증 기반 upsert + activityLog 감사 기록
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import { activityLog, agentKbGrants, knowledgeBases, knowledgeNodes, type Db, type KnowledgeNodeSourceRef } from "@paperclipai/db";
+import { activityLog, agentKbGrants, knowledgeBases, knowledgeNodes, type Db, type KnowledgeNodeSourceRef } from "@paperwork/db";
 import { badRequest, conflict, notFound } from "../../errors.js";
 
 const MAX_SEARCH_LIMIT = 8;

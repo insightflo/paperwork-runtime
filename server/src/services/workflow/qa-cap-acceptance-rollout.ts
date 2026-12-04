@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { isQaLikeStep } from "../workflow-step-role.js";
 import { isDeliveryReadbackStep } from "./delivery-verification-gate.js";
 import { workflowService } from "./engine.js";

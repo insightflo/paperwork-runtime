@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns } from "@paperwork/db";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { NO_PROGRESS_RUN_SCAN_LIMIT, resolveNoProgressWindowMs } from "./heartbeat-stability.js";
 import { readC07ProgressEvidence } from "./heartbeat-progress-evidence.js";

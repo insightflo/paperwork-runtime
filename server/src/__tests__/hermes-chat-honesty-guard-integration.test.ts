@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agentWakeupRequests, agents, companies, createDb, heartbeatRuns } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, agents, companies, createDb, heartbeatRuns } from "@paperwork/db";
 
 import {
   getEmbeddedPostgresTestSupport,

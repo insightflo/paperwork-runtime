@@ -13,8 +13,8 @@ import {
   agentToolGrants, agentWakeupRequests, agents, companies, heartbeatRuns, issueWorkProducts, issues, missions,
   toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions,
   workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import type { ArtifactContract } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { ArtifactContract } from "@paperwork/shared";
 import type { OwnerActionResult } from "../../services/missions/mission-owner-execution-state.js";
 import { admittedProducer } from "./admitted-producer.js";
 import { workProductService } from "../../services/work-products.js";

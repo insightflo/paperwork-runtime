@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { issues, operatorDecisions, type Db } from "@paperclipai/db";
+import { issues, operatorDecisions, type Db } from "@paperwork/db";
 import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 import { assertOperatorDecisionMissionsOpen } from "./operator-decision-mission-scope.js";
 

@@ -1,4 +1,4 @@
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 const isRecord = (value: unknown): value is Record<string, unknown> =>

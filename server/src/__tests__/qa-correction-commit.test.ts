@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { eq, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { assets, issueAttachments, issueWorkProducts, qualityActions,
-  workflowStepOutputBindings, type Db } from "@paperclipai/db";
+  workflowStepOutputBindings, type Db } from "@paperwork/db";
 import { getStorageService } from "../storage/index.js";
 import * as reader from "../services/workflow/control-flow/qa-correction-reader.js";
 import * as validation from "../services/workflow/control-flow/qa-correction-commit-validation.js";

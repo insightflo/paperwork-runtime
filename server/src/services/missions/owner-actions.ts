@@ -3,8 +3,8 @@
 // [파일 목적] mission owner action 클로저들을 factory로 캡슐화 (P2).
 //   db/deps 명시 주입 → 클로저 공유 대체. missions.ts(missionService)가 호출.
 // [수정시 주의] 부작용 있음(이슈 생성/갱신/wakeup). 순수 아님.
-import { activityLog, issues, missionPlanArtifacts, missions, pluginEntities, workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { activityLog, issues, missionPlanArtifacts, missions, pluginEntities, workflowRuns, workflowStepRuns } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { HttpError, notFound } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";

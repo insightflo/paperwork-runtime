@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { getMetadataRecord } from "./dag-metadata-helpers.js";
 import { deferredBeforeStartSchema, type DeferredBeforeStart } from "../runtime-execution-lifecycle.js";
 import { admitClaimMetadataWithQaArtifactRequest } from "./deferred-claim-qa-delta.js";

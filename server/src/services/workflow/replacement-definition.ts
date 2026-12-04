@@ -1,4 +1,4 @@
-import type { workflowDefinitions, Db } from "@paperclipai/db";
+import type { workflowDefinitions, Db } from "@paperwork/db";
 import { isDynamicOwnerPlanWorkflowDefinition } from "./execution-steps.js";
 import { buildCompanyWorkflowExecutionSteps } from './company-execution-steps.js';
 import { buildExecutionDefinitionPayload, hashExecutionDefinitionPayload } from "./execution-definition-codec.js";

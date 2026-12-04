@@ -22,7 +22,7 @@
 // opt-in call site. Legacy comment parsers are out of scope for this module.
 
 import { eq } from "drizzle-orm";
-import { companies, type Db } from "@paperclipai/db";
+import { companies, type Db } from "@paperwork/db";
 
 export type SystemLanguage = "en" | "ko";
 

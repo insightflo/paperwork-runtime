@@ -1,5 +1,5 @@
 import { and, eq, or, sql } from "drizzle-orm";
-import { issues, missions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { issues, missions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { completeWorkflowToolStepFromResult, retryIssueLessToolWorkflowStep } from "../workflow/dag-engine.js";
 import { HttpError } from "../../errors.js";
 import { loadLatestMissionOwnerDecision } from "./mission-owner-recovery-ledger.js";

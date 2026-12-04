@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { buildProjectMentionHref, parseProjectMentionHref } from "@paperclipai/shared";
+import { buildProjectMentionHref, parseProjectMentionHref } from "@paperwork/shared";
 import { hexToRgb, pickTextColorForPillBg } from "../../lib/color-contrast";
 
 export interface MentionOption {

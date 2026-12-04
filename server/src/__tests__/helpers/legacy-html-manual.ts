@@ -1,4 +1,4 @@
-import type { ArtifactContract } from '@paperclipai/shared';
+import type { ArtifactContract } from '@paperwork/shared';
 
 /** Historical producer dialect, explicitly configured; never inferred from a tool name. */
 export function legacyHtmlManualContract(script: string): ArtifactContract {

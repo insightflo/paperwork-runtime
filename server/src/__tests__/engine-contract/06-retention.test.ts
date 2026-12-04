@@ -2,7 +2,7 @@
 // seed: 순수 DB 행 → entry: runHeartbeatRunOutputRetention → assert: heartbeat_runs.result_json 최종 행만.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns } from "@paperclipai/db";
+import { heartbeatRuns } from "@paperwork/db";
 import { runHeartbeatRunOutputRetention } from "../../services/heartbeat-run-output-retention.js";
 import {
   MIN,

@@ -7,8 +7,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { buildDumpMetaFilename, classifyDumpBundleTier, groupDumpBundleFiles } from "@paperclipai/shared/disk-retention/dump-tiers";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { buildDumpMetaFilename, classifyDumpBundleTier, groupDumpBundleFiles } from "@paperwork/shared/disk-retention/dump-tiers";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import type { RunDatabaseBackupOptions, RunDatabaseBackupResult, RunDatabaseRestoreOptions } from "./backup-lib.js";
 
 const STDERR_TAIL_LIMIT = 256 * 1024;

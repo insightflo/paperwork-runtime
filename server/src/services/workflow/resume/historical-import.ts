@@ -7,7 +7,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict, notFound, unprocessable } from "../../../errors.js";
 import {
   validateExecutionDefinitionPayload,

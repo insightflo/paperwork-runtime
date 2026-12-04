@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { artifactRelativePathSchema, sourceAttemptSchema, workProductProducerSchema } from "@paperclipai/shared";
+import { artifactRelativePathSchema, sourceAttemptSchema, workProductProducerSchema } from "@paperwork/shared";
 
 // C02/C03/C12: pure versioned records; parsing never proves server issuance or authority.
 const uuid = z.string().uuid();

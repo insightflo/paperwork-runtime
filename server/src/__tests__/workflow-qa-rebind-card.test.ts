@@ -6,7 +6,7 @@ import { afterAll, expect, it, vi } from "vitest";
 import * as languageHelper from "../services/missions/system-language.js";
 import { activityLog, agentWakeupRequests, companies, instanceSettings, issueWorkProducts, missions,
   operatorDecisionContinuations, operatorDecisions, workflowQaRebindClaims, workflowRecoveryAuthorities,
-  workflowRuns, workflowStepRuns, workflowTerminalDecisions } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowTerminalDecisions } from "@paperwork/db";
 import { qaRebindFixture } from "./helpers/qa-rebind-fixture.js";
 import { sweepQaRebindCandidates } from "../services/workflow/qa-rebind-candidate.js";
 import { setWorkflowToolStepExecutor } from "../services/workflow/dag-engine.js";

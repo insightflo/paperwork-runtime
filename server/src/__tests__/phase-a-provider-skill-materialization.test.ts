@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { listClaudeSkills, syncClaudeSkills } from "@paperclipai/adapter-claude-local/server";
-import { listCodexSkills, syncCodexSkills } from "@paperclipai/adapter-codex-local/server";
-import { resolveProviderSkillsDir, type AdapterSkillContext } from "@paperclipai/adapter-utils";
+import { listClaudeSkills, syncClaudeSkills } from "@paperwork/adapter-claude-local/server";
+import { listCodexSkills, syncCodexSkills } from "@paperwork/adapter-codex-local/server";
+import { resolveProviderSkillsDir, type AdapterSkillContext } from "@paperwork/adapter-utils";
 
 async function makeTempDir(prefix: string) {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));

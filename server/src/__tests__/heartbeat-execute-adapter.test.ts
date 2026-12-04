@@ -10,9 +10,9 @@ import {
   type AdapterExecutionResult,
   type ServerAdapterModule,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { hashLoadedInstructions, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
-import { heartbeatRuns } from "@paperclipai/db";
+} from "@paperwork/adapter-utils";
+import { hashLoadedInstructions, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
+import { heartbeatRuns } from "@paperwork/db";
 import { abortHeartbeatAdapterExecution, executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
 import { buildProviderBackoffContract, resolveOverloadFailureHandling } from "../services/heartbeat-overload-backoff.js";
 import {

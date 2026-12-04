@@ -1,4 +1,4 @@
-import type { workflowStepRuns } from "@paperclipai/db";
+import type { workflowStepRuns } from "@paperwork/db";
 import { normalizeRecord } from "./dag-metadata-helpers.js";
 import { readAcceptanceRecord } from "./control-flow/qa-cap-acceptance-records.js";
 import { readAttempts } from "./control-flow/verdict-store.js";

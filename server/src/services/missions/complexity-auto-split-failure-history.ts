@@ -5,7 +5,7 @@
 //   turn_budget_exhausted/no_progress_loop 이력으로 변환한다. 자연어 오류 문구·stdout·stderr·
 //   코멘트는 절대 읽지 않고, 기록 부재는 빈 이력으로 fail-open 한다.
 import { and, eq, inArray, or } from "drizzle-orm";
-import { activityLog, heartbeatRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { activityLog, heartbeatRuns, workflowStepRuns, type Db } from "@paperwork/db";
 
 type PlanUnit = Record<string, unknown>;
 

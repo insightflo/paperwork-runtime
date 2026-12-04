@@ -1,6 +1,6 @@
 /** Company/run scoped IF sources: forward ancestors, current producer, bounded same-byte JSON. */
-import type { Db } from "@paperclipai/db";
-import type { WorkflowConditionSource, WorkflowToolJsonSource } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import type { WorkflowConditionSource, WorkflowToolJsonSource } from "@paperwork/shared";
 import type { ConditionalEdge } from "./types.js";
 import { readBoundedJsonFile, workflowConditionFailure as fail } from "./condition-source-file.js";
 import { selectAttemptWorkProduct, type CurrentWorkProductCandidate } from "./condition-source-candidate.js";

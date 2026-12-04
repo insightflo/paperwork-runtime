@@ -1,7 +1,7 @@
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { companyWorkProductStorages, type Db } from "@paperclipai/db";
-import { companyWorkProductStorageConfigSchema } from "@paperclipai/shared/validators/company-work-product-storage";
+import { companyWorkProductStorages, type Db } from "@paperwork/db";
+import { companyWorkProductStorageConfigSchema } from "@paperwork/shared/validators/company-work-product-storage";
 import { secretService } from "./secrets.js";
 import { fail, objectKey, parse, OBJECT_CAP } from "./workflow-resume-cu-contract.js";
 import { directoryChain, readRegular } from "./workflow-resume-cu-files.js";

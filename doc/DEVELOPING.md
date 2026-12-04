@@ -80,7 +80,7 @@ This starts:
 Dev runner diagnostics are written under the active Paperclip instance logs directory by default:
 
 - `~/.paperclip/instances/default/logs/dev-runner-events.ndjson` records structured lifecycle events such as runner start, server child spawn/exit, shutdown signals, health probe transitions, and nearby Node crash reports.
-- `~/.paperclip/instances/default/logs/dev-runner-child.log` tees the child `@paperclipai/server` stdout/stderr stream so terminal output survives after a crash or shell restart.
+- `~/.paperclip/instances/default/logs/dev-runner-child.log` tees the child `@paperwork/server` stdout/stderr stream so terminal output survives after a crash or shell restart.
 
 Set `PAPERCLIP_HOME=/path/to/home` to isolate all local runtime state outside the repo. Set `PAPERCLIP_DEV_RUNNER_LOG_DIR=/path/to/logs` to move only these diagnostics, or set `PAPERCLIP_DEV_RUNNER_HEALTH_INTERVAL_MS=0` to disable the background health probe.
 

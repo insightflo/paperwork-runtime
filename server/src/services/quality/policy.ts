@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { activityLog, agents, companies, qualityPolicyVersions, toolDefinitions, type Db } from "@paperclipai/db";
-import { finiteCount, qualityPolicySchema, uuidSchema, type QualityHumanActor, type QualityPolicy } from "@paperclipai/shared";
+import { activityLog, agents, companies, qualityPolicyVersions, toolDefinitions, type Db } from "@paperwork/db";
+import { finiteCount, qualityPolicySchema, uuidSchema, type QualityHumanActor, type QualityPolicy } from "@paperwork/shared";
 import { badRequest, conflict, notFound } from "../../errors.js";
 import { resolveWorkflowSchedulerOwnership, type WorkflowSchedulerOwnershipMode } from "../workflow/scheduler-ownership.js";
 import { assertQualityHuman, assertQualityUser } from "./actor.js";

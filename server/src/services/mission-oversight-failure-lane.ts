@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, not, sql } from "drizzle-orm";
-import { issues, missions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { issues, missions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { OVERSIGHT_DRAIN_INTERRUPTED_LOOKBACK_MS, type CadenceVerdict } from "./mission-oversight-cadence.js";
 import { evaluateMissionOversightForMission } from "./mission-oversight-shadow.js";

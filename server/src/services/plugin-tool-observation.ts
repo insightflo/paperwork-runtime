@@ -1,4 +1,4 @@
-import type { ExecuteToolParams, ToolRunContext } from "@paperclipai/plugin-sdk";
+import type { ExecuteToolParams, ToolRunContext } from "@paperwork/plugin-sdk";
 import type { ObservedTool } from "./plugin-job-rpc.js";
 import type { RegisteredTool } from "./plugin-tool-registry.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";

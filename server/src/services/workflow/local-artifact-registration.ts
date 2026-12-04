@@ -1,6 +1,6 @@
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import { issues, issueWorkProducts } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, issueWorkProducts } from "@paperwork/db";
 import { and, eq, ne } from "drizzle-orm";
 import { conflict, unprocessable } from "../../errors.js";
 import { toIssueWorkProduct, workProductService } from "../work-products.js";

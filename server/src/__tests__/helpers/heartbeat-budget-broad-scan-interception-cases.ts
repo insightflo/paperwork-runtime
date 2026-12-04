@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, companies } from "@paperclipai/db";
+import { agents, companies } from "@paperwork/db";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 
 export function registerHeartbeatBroadScanInterceptionCases({ getDb, heartbeatService, executeSpy, waitForRunTerminal, expectBroadScanInterception }: HeartbeatBudgetCaseContext) {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, agents, companies, heartbeatRuns } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, heartbeatRuns } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { isProcessAlive } from "../services/heartbeat-process-liveness.js";
 import { startRuntimeShutdownProcessFixture } from "./helpers/runtime-shutdown-process-fixture.js";

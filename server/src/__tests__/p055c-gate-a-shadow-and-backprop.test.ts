@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   agents, companies, createDb, heartbeatRuns, issues, missions, operatorDecisions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { CHECKPOINT_PAUSE_SCHEMA_VERSION } from "../services/workflow/checkpoint-boot-resume.js";
 import { buildGateAEvidenceForStep } from "../services/workflow/decision-gate-a-evaluator.js";

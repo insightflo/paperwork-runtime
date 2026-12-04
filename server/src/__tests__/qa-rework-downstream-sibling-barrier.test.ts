@@ -16,7 +16,7 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, createDb, heartbeatRuns, issues, missions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 import {
   getEmbeddedPostgresTestSupport,

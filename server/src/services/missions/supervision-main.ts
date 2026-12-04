@@ -3,8 +3,8 @@
 // [수정시 주의] main executor supervision 본체. 회귀 시 mission test + workflow-dag-engine test 필수.
 // supervision.ts 의 createSupervision 안에 있던 중첩 함수 runMainExecutorSupervision 을 본문 변경 없이
 // 그대로 옮긴 팩토리다. 클로저로 쓰던 qSvc / settleResolvedOwnerActionsAndFindOpenWork 는 deps 인자로 받는다.
-import { agentWakeupRequests, missions } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { agentWakeupRequests, missions } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, eq, sql } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import { issueService } from "../issues.js";

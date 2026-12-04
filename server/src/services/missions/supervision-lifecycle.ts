@@ -1,4 +1,4 @@
-import { missions, type Db } from "@paperclipai/db";
+import { missions, type Db } from "@paperwork/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { MissionRow } from "../missions.js";
 import type { createOwnerActions } from "./owner-actions.js";

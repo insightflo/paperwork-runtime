@@ -1,12 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import { ARTIFACT_CLASS_REGISTRY, type ArtifactClassDefinition } from "@paperclipai/shared/disk-retention/artifact-registry";
+import type { Db } from "@paperwork/db";
+import { ARTIFACT_CLASS_REGISTRY, type ArtifactClassDefinition } from "@paperwork/shared/disk-retention/artifact-registry";
 import type {
   ArtifactClassStorageUsage,
   DiskStorageBreakdownReport,
   EffectiveDiskRetentionPolicy,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { resolveArtifactClassRoots } from "./artifact-resolver.js";
 import { resolveEffectiveDiskRetentionPolicy } from "./config.js";
 import {

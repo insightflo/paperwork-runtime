@@ -4,9 +4,9 @@
 // workflowRetry metadata whose nextEligibleAt has elapsed and dispatches
 // them through normal syncWorkflowRunState.
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { eq, and, inArray } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   isWorkflowRetryDue,
   readWorkflowRetryMetadata,

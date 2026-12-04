@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { notFound } from "../../errors.js";
 
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];

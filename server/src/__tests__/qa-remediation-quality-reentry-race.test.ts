@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agentWakeupRequests, agents, assets, heartbeatRuns, issues, issueAttachments, qualityActions, qualityActionGroups, qualityEvidenceRefs, qualityPolicyVersions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, agents, assets, heartbeatRuns, issues, issueAttachments, qualityActions, qualityActionGroups, qualityEvidenceRefs, qualityPolicyVersions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { hashContract } from "../services/quality/contract.js";
 import { readVerifiedEvidenceUpload } from "../services/quality/evidence-store.js";
 import { QA_REMEDIATION_PREPARATION_EVENT_TYPE, QA_REMEDIATION_PREPARATION_SCHEMA_VERSION_V3, parseQaRemediationPreparation } from "../services/workflow/control-flow/qa-remediation-preparation-contract.js";

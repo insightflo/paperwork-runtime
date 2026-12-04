@@ -1,4 +1,4 @@
-import type { ActivityEvent, CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { ActivityEvent, CompanyDefaultLanguage } from "@paperwork/shared";
 import { timeAgo } from "../lib/timeAgo";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import { humanLabel } from "../lib/humanLabels";

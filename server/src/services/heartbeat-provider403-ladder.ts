@@ -21,8 +21,8 @@
 //   terminal 상태로 남아 카운트된다(재삽입 루프 방지). anchor 시각은 최초 rung payload의
 //   anchorFinishedAt로 고정되어 이후 실패가 끼어도 간격이 흔들리지 않는다.
 import { and, desc, eq, gt, gte, like } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, agents, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, agents, heartbeatRuns, issues, missions } from "@paperwork/db";
 import { assertExecutableWakeMissionAdmission } from "./heartbeat-workflow-wake.js";
 import { classifyHeartbeatRunFailure, DEFERRED_WAKE_CONTEXT_KEY } from "./heartbeat.js";
 import { stripTurnBudgetContinuationContext } from "./heartbeat-retry-context.js";

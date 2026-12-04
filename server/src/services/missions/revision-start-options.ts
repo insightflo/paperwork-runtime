@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { missionPlanArtifacts, toolDefinitions, workflowDefinitions, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missionPlanArtifacts, toolDefinitions, workflowDefinitions, workflowStepRuns, type Db } from "@paperwork/db";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { revisionStepHash, type RevisionStep } from "../workflow/revision-step-config.js";
 import { buildCompanyWorkflowExecutionSteps } from "../workflow/company-execution-steps.js";

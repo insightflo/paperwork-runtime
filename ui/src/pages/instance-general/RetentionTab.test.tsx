@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   DiskStorageBreakdownReport,
   InstanceDiskRetentionStatusResponse,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { InstanceGeneralSettings, resolveGeneralSettingsTab } from "../InstanceGeneralSettings";
 import { RetentionTab, formatRetentionBytes, sourceBadgeLabel } from "./RetentionTab";
 

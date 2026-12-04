@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issueWorkProducts, missionPlanArtifacts } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issueWorkProducts, missionPlanArtifacts } from "@paperwork/db";
 import {
   isPathInsideOrEqual,
   resolveMissionWorkProductPaths,

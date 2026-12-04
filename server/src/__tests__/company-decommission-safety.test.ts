@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { companies, createDb, projects, projectWorkspaces } from "@paperclipai/db";
+import { companies, createDb, projects, projectWorkspaces } from "@paperwork/db";
 import { decommissionCompany } from "../services/company-decommission/index.js";
 import { cleanupCompanyFiles } from "../services/company-decommission/fs-cleanup.js";
 import { measureContainedDirectory, pruneEmptySubdirs } from "../services/disk-retention/path-guard.js";

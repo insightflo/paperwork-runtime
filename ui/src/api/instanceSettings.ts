@@ -3,15 +3,15 @@ import type {
   InstanceGeneralSettings,
   PatchInstanceGeneralSettings,
   PatchInstanceExperimentalSettings,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type {
   DiskRetentionPolicyName,
   DiskRetentionRunReport,
   DiskStorageBreakdownReport,
   InstanceDiskRetentionStatusResponse,
   PatchInstanceDiskRetentionSettings,
-} from "@paperclipai/shared/types/disk-retention";
-import type { CliRuntimeId, PiCliActionResult, PiCliStatusSnapshot } from "@paperclipai/shared/types/instance";
+} from "@paperwork/shared/types/disk-retention";
+import type { CliRuntimeId, PiCliActionResult, PiCliStatusSnapshot } from "@paperwork/shared/types/instance";
 import type { LoginActionPlan, ProviderAuthId, ProviderAuthStatus } from "../components/ProviderAuthPanel";
 import { api } from "./client";
 

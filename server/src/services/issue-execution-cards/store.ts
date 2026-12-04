@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issueExecutionCards, type IssueExecutionCardJson, type issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issueExecutionCards, type IssueExecutionCardJson, type issues } from "@paperwork/db";
 import { hashStructuredValue, sha256Text } from "./hash.js";
 
 type IssueExecutionCardDb = Pick<Db, "select" | "insert" | "update">;

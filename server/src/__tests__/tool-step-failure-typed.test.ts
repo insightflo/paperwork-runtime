@@ -1,7 +1,7 @@
 // P0-13: stdout/stderr/dispatch summary 는 진단 텍스트일 뿐 retry 권한이 아니다.
 // retry/admission 분류는 versioned producer failure code 또는 내구 dispatch/attempt 사실만 사용한다.
 import { describe, expect, it } from "vitest";
-import type { workflowStepRuns } from "@paperclipai/db";
+import type { workflowStepRuns } from "@paperwork/db";
 import { classifyToolStepFailure, decideToolStepRetryEligibility } from "../services/missions/tool-step-failure.js";
 
 const step = { id: "collect", type: "tool", toolNames: ["collect-feed"] };

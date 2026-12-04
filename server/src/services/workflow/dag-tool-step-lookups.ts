@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
-import type { Db, workflowDefinitions } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db, workflowDefinitions } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import { stableJson, isCacheEnabled, getCacheTtlSeconds } from "./dag-tool-cache-helpers.js";
 import { getMetadataRecord } from "./dag-metadata-helpers.js";

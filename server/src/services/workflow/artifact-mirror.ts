@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import type { CompanyWorkProductStorageConfig } from "@paperclipai/shared/validators/company-work-product-storage";
+import type { CompanyWorkProductStorageConfig } from "@paperwork/shared/validators/company-work-product-storage";
 import { unprocessable } from "../../errors.js";
 import { isPathInsideOrEqual, safeWorkProductPathSegment } from "../work-products/output-paths.js";
 

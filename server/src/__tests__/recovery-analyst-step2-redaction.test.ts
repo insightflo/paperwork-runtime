@@ -12,7 +12,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { collectRecoveryAnalystInput } from "../services/recovery/recovery-analyst-collect.js";
 import { buildRecoveryAnalystPrompt } from "../services/recovery/recovery-analyst-run.js";

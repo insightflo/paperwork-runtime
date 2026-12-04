@@ -5,7 +5,7 @@
 // [주요 흐름] normalizeMissionWorkflowStepStatus/Type(문자열 → 정규 status/type) → buildWorkflowRunProgress(집계).
 // [외부 연결] consumer: missions.ts (import + re-export). Db: workflowRuns/workflowStepRuns infer.
 // [수정시 주의] status/type 종류가 바뀌면 MISSION_WORKFLOW_STEP_STATUSES와 MissionWorkflowRunStep["status"] 동기화.
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { ConditionalEdge } from "../workflow/control-flow/types.js";
 
 /** workflow step에 연결된 issue 요약. */

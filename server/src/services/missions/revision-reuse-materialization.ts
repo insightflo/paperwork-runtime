@@ -8,8 +8,8 @@
 //   대조해 복사본을 재유도한다(지속화된 면제 플래그를 신뢰하지 않는다).
 //   assertRevisionReuseUnchanged: 물화·저장된 정의가 복사본과 byte 동등인지 검증한다.
 import { and, eq, inArray } from "drizzle-orm";
-import { toolDefinitions, workflowStepRuns, type Db } from "@paperclipai/db";
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
+import { toolDefinitions, workflowStepRuns, type Db } from "@paperwork/db";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
 import { HttpError } from "../../errors.js";
 import { requireSeedSource } from "../workflow/workflow-seed-evidence.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";

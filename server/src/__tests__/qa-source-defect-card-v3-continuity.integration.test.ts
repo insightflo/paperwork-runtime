@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog, agentWakeupRequests, companies, createDb, operatorDecisionContinuations, operatorDecisions,
-} from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/db";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import { eq } from "drizzle-orm";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { validateAndHashOperatorDecisionCreate } from "../services/operator-decision-result.js";

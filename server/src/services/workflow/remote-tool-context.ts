@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { issues, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowRuns } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 

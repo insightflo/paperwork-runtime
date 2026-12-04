@@ -11,7 +11,7 @@
 //     capabilityRequirements?: [{ unitId, requiredOutcomeId, toolName, capability }] }
 // clone의 templateStepId는 새 유닛을 만드는 재료이며 sourceStepId/재사용 승인이 아니다.
 import { and, eq } from "drizzle-orm";
-import { agentToolGrants, issues, toolDefinitions, workflowDefinitions, type Db } from "@paperclipai/db";
+import { agentToolGrants, issues, toolDefinitions, workflowDefinitions, type Db } from "@paperwork/db";
 import { seedWorld } from "./workflow-seed-world.js";
 import { legacyHtmlManualContract, legacyHtmlManualPublicationContract } from "./legacy-html-manual.js";
 import { buildPaqoWorkflowSteps } from "../../services/mission-owner-plan-decisions.js";

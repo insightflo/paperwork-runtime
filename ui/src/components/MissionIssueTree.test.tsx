@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MissionIssueTree } from "./MissionIssueTree";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 
 function issue(input: Partial<Issue> & Pick<Issue, "id" | "title" | "createdAt">): Issue {
   return {

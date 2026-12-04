@@ -15,8 +15,8 @@
 //   dirty 가 된다. 연속 진행 상한(기본 5회/요청 체인)으로 dirty 무한 루프를 차단한다.
 import { parseObject } from "../../adapters/utils.js";
 import { readNonEmptyString } from "../heartbeat-run-context.js";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import { runtimeExecutionLifecycle } from "../runtime-execution-lifecycle.js";

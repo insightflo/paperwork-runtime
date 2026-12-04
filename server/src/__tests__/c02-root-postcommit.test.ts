@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { createDb, agents, agentWakeupRequests, workflowRuns, type Db } from "@paperclipai/db";
+import { createDb, agents, agentWakeupRequests, workflowRuns, type Db } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedReplacement } from "./helpers/replacement-scenario.js";
 import { admitReplacement } from "../services/workflow/replacement-admission.js";

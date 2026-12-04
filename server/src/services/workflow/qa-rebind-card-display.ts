@@ -1,4 +1,4 @@
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import type { SystemLanguage } from "../missions/system-language.js";
 import { QA_REBIND_CARD_SOURCE_TYPE, qaRebindCardRequestKey, qaRebindCardSourceId, type QaRebindClaim } from "./qa-rebind-card-contract.js";
 

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, lstat, readFile, readlink } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { eq } from "drizzle-orm";
-import { companies, issueWorkProducts, workflowTransitionEvents } from "@paperclipai/db";
+import { companies, issueWorkProducts, workflowTransitionEvents } from "@paperwork/db";
 import { captureArtifactRoot, digest } from "../services/workflow/artifact-files.js";
 import { createArtifactDirectory } from "../services/workflow/artifact-writer.js";
 import { beginQaCorrection, withCurrentQaCorrectionPreparation } from "../services/workflow/control-flow/qa-correction-prepare.js";

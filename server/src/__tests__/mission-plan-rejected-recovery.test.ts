@@ -12,7 +12,7 @@ import {
   missionPlanDecisionSubmissions,
   missions,
   toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { missionService } from "../services/missions.js";
 import {
   getEmbeddedPostgresTestSupport,

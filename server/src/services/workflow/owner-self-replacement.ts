@@ -10,9 +10,9 @@
 // [입장] 신규 런 생성·admission 은 기존 admitReplacement 검증 코어만 사용한다.
 //   API 성공은 승인뿐 아니라 targetRunId 런과 복구 권한 원장이 함께 커밋됐음을 뜻한다.
 import { and, eq, sql } from "drizzle-orm";
-import { approvals, activityLog, heartbeatRuns, type Db } from "@paperclipai/db";
+import { approvals, activityLog, heartbeatRuns, type Db } from "@paperwork/db";
 import { replacementApprovalPayloadSchema, ownerSelfReplacementSchema, type OwnerSelfReplacement,
-  type ReplacementApprovalPayload } from "@paperclipai/shared/validators/workflow-replacement";
+  type ReplacementApprovalPayload } from "@paperwork/shared/validators/workflow-replacement";
 import { conflict, forbidden } from "../../errors.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { lockReplacementScope, lockReplacementDefinition } from "./replacement-scope.js";

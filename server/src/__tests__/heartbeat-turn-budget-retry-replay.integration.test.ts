@@ -4,7 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, agentWakeupRequests, agents, companies, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { createDb, agentWakeupRequests, agents, companies, heartbeatRuns, issues, missions } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { handleTurnBudgetFailureRetry } from "../services/heartbeat-turn-budget-retry.js";
 import { TURN_BUDGET_CONTINUATION_ADMISSION_KEY } from "../services/heartbeat-retry-context.js";

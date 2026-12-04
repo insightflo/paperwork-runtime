@@ -1,4 +1,4 @@
-import type { IssueExecutionCardJson } from "@paperclipai/db";
+import type { IssueExecutionCardJson } from "@paperwork/db";
 import { ARTIFACT_MARKER, extractProseIssueContract } from "./prose-markers.js";
 import { sha256Text } from "./hash.js";
 import { defaultMissionSearchScopes, normalizeMissionSearchScopes } from "../runtime-search-scopes.js";

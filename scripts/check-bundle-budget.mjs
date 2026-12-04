@@ -60,12 +60,12 @@ function main() {
 
   if (!existsSync(distDir)) {
     console.error(`오류: dist 디렉터리가 없습니다: ${distDir}`);
-    console.error("먼저 UI를 빌드하세요: pnpm --filter @paperclipai/ui build");
+    console.error("먼저 UI를 빌드하세요: pnpm --filter @paperwork/ui build");
     process.exit(1);
   }
   if (!existsSync(assetsDir)) {
     console.error(`오류: assets 디렉터리가 없습니다: ${assetsDir}`);
-    console.error("빌드 산출물이 비정상입니다. pnpm --filter @paperclipai/ui build 를 다시 실행하세요.");
+    console.error("빌드 산출물이 비정상입니다. pnpm --filter @paperwork/ui build 를 다시 실행하세요.");
     process.exit(1);
   }
 

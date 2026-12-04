@@ -1,4 +1,4 @@
-import { workflowRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, type Db } from "@paperwork/db";
 import { and, eq, exists, gt, inArray, ne, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 

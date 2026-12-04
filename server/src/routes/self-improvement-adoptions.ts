@@ -12,7 +12,7 @@
 //     viewer 역할 보드 사용자는 dry-run/verdicts/apply 호출 불가(403). 에이전트 키는 기존 회사 스코프 유지.
 
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { selfImprovementAdoptionService } from "../services/self-improvement-adoption.js";
 import { accessService } from "../services/access.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";

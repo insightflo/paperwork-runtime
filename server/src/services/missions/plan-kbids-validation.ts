@@ -9,8 +9,8 @@
 //   grant 까지 검사하지만, 이 가드는 계획 시점에 검증 가능한 회사 범위 존재 여부만
 //   본다. 메시지 원문 형식(planner 안내문)은 테스트가 고정한다.
 
-import type { Db } from "@paperclipai/db";
-import { knowledgeBases, knowledgeNodes } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { knowledgeBases, knowledgeNodes } from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { readSelectedUnitKnowledgeBaseIds } from "./paqo-workflow-step-helpers.js";
 

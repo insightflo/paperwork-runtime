@@ -1,4 +1,4 @@
-import type { CompanyDataStorageConfig } from "@paperclipai/shared/validators/company-data-storage";
+import type { CompanyDataStorageConfig } from "@paperwork/shared/validators/company-data-storage";
 import { api } from "./client";
 
 export type DataStorageConnectionTest = {

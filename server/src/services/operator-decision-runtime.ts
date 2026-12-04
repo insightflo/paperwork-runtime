@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { heartbeatService } from "./heartbeat.js";
 import {

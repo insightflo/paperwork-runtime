@@ -1,11 +1,11 @@
 import os from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
+import type { RunProcessResult } from "@paperwork/adapter-utils/server-utils";
 
 const child = vi.hoisted(() => ({ queue: [] as unknown[], actualStarts: 0 }));
 
-vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@paperclipai/adapter-utils/server-utils")>();
+vi.mock("@paperwork/adapter-utils/server-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@paperwork/adapter-utils/server-utils")>();
   const boundary = await import("../../../packages/adapter-utils/src/child-process-start-boundary.js");
   return {
     ...actual,

@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { agents, companies, createDb, heartbeatRuns, inspectMigrations, issues, missions, operatorDecisions, recoveryAnalyses, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, companies, createDb, heartbeatRuns, inspectMigrations, issues, missions, operatorDecisions, recoveryAnalyses, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { missionRoutes } from "../routes/missions.js";

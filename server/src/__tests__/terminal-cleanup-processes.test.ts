@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { runMissionTerminalCleanup } from "../services/missions/terminal-cleanup-fence.js";
 import { captureMissionTerminalAuthority } from "../services/missions/terminal-cleanup-authority.js";
 import { childEntry, readTerminal, runningProcesses, schema, seedTerminal, terminalDatabase, terminalState } from "./helpers/terminal-cleanup-fixture.js";

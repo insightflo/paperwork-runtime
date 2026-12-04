@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { toolDefinitions } from "@paperclipai/db";
-import type { ToolProgressEvent } from "@paperclipai/shared";
+import { toolDefinitions } from "@paperwork/db";
+import type { ToolProgressEvent } from "@paperwork/shared";
 import { progressTokenHash } from "../services/tools/progress-policy.js";
 import { event, policy, progressDatabase } from "./helpers/tool-progress.js";
 import { progressRecord } from "./helpers/tool-progress-records.js";

@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createSRBRouter, type SRBRoutingInput } from "./router.js";
 import { heartbeatService } from "../heartbeat.js";
 import { applySrbInboundReceiveSideEffects, createSrbInboundHandler } from "./inbound.js";

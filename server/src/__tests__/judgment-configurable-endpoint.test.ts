@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { instanceSettings, judgmentCalls, judgmentDefinitions, type Db } from "@paperclipai/db";
+import { instanceSettings, judgmentCalls, judgmentDefinitions, type Db } from "@paperwork/db";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { createJudgmentService } from "../services/judgment/judgment-service.js";
-import type { JudgmentAskResult, JudgmentQuestion } from "@paperclipai/shared";
+import type { JudgmentAskResult, JudgmentQuestion } from "@paperwork/shared";
 
 type Row = Record<string, unknown>;
 

@@ -1,8 +1,8 @@
 import { createRequire } from "node:module";
 import express from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import type { ResumePreview } from "@paperclipai/shared/types/workflow-resume";
+import type { Db } from "@paperwork/db";
+import type { ResumePreview } from "@paperwork/shared/types/workflow-resume";
 import { MissionResumePreviewReport } from "../../../../ui/src/components/MissionResumePreviewReport.tsx";
 import { errorHandler } from "../../middleware/index.js";
 import { workflowRoutes } from "../../routes/workflows.js";

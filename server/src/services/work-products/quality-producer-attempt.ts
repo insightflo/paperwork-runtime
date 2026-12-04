@@ -1,8 +1,8 @@
 import { and, desc, eq, lte } from "drizzle-orm";
 import { z } from "zod";
 import { agentWakeupRequests, heartbeatRuns, qualityActions, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { nativeBindingSchema, qualityTargetSchema } from "@paperclipai/shared";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
+import { nativeBindingSchema, qualityTargetSchema } from "@paperwork/shared";
 import { parseQualityWakeKey, qualityWakeKey } from "../quality/native-wake.js";
 import { conflict } from "../../errors.js";
 

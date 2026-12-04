@@ -5,7 +5,7 @@
 // revalidation instead of writing operator-visible state for a terminal mission.
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, missions, operatorDecisions, issues } from "@paperclipai/db";
+import { createDb, missions, operatorDecisions, issues } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { unblockWorld, anchors } from "./helpers/unblock-nesting-fixture.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";

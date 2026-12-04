@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import type { ReconciliationResult } from "./reconciler.js";
 import { deferRunForQaCorrection } from "./control-flow/qa-correction-liveness.js";

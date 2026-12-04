@@ -6,7 +6,7 @@ import {
   ensurePaperclipSkillSymlink,
   resolvePaperclipDesiredSkillNames,
   type PaperclipSkillEntry,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 
 const DEFAULT_SKILLS_INJECT_TTL_MS = 600_000;
 const skillMaterializeOkUntil = new Map<string, number>();

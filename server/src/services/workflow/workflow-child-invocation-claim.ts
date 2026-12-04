@@ -10,13 +10,13 @@
 //   invalid-state 로 반환하고 실행 행을 변경하지 않는다.
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowDefinitions,
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   insertChildWorkflowRunRow,
   insertInvocationClaimRow,

@@ -35,8 +35,8 @@
  */
 
 import { and, eq, lte } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { plugins, pluginJobs, pluginJobRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { plugins, pluginJobs, pluginJobRuns } from "@paperwork/db";
 import type { PluginJobStore } from "./plugin-job-store.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import { logger } from "../middleware/logger.js";

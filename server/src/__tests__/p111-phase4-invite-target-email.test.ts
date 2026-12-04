@@ -12,7 +12,7 @@ import {
   invites,
   joinRequests,
   startEmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/error-handler.js";
 import { accessRoutes } from "../routes/access.js";
 import {

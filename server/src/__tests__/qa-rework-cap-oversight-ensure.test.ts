@@ -1,6 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { agentWakeupRequests, createDb, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, createDb, issues, missions, workflowTransitionEvents } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

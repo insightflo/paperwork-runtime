@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
-import { workflowResumeExecutions, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperclipai/db";import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
+import type { Db } from "@paperwork/db";
+import { workflowResumeExecutions, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperwork/db";import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { seedCompanyOnly, seedWorkflowDefinition, sleep } from "./helpers/workflow-execution-definition-fixture.js";
 import {
   loadDeliveryExecution,

@@ -1,4 +1,4 @@
-import { createDb, heartbeatRuns, issues, workflowRuns, type Db } from "@paperclipai/db";
+import { createDb, heartbeatRuns, issues, workflowRuns, type Db } from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { anchors, sourceRun, unblockWorld, type UnblockWorld } from "./helpers/unblock-nesting-fixture.js";

@@ -7,7 +7,7 @@ import {
   workflowRecoveryAuthorities,
   workflowRuns,
   workflowTerminalDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

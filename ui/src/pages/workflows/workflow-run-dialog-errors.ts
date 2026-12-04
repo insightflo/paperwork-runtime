@@ -1,7 +1,7 @@
 import {
   workflowRunInputErrorDetailsSchema,
   type WorkflowRunInputFieldError,
-} from "@paperclipai/shared/workflow-run-input-values";
+} from "@paperwork/shared/workflow-run-input-values";
 import { ApiError } from "../../api/client.js";
 
 export function workflowRunInputErrorsFromApi(error: unknown): WorkflowRunInputFieldError[] {

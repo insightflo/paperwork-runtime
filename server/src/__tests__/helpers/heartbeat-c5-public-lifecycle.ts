@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issueWorkProducts, issues, missions,
   workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents,
-  type Db } from "@paperclipai/db";
-import { workProductProducerSchema, type WorkflowVerdictFinding } from "@paperclipai/shared";
+  type Db } from "@paperwork/db";
+import { workProductProducerSchema, type WorkflowVerdictFinding } from "@paperwork/shared";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../../adapters/types.js";
 import { heartbeatService } from "../../services/heartbeat.js";
 import type { WorkflowStep } from "../../services/workflow/dag-engine.js";

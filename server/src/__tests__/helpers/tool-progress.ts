@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { companies, createDb, toolDefinitions } from "@paperclipai/db";
+import { companies, createDb, toolDefinitions } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 
 export const policy = {

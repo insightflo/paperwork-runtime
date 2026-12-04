@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { agentWakeupRequests, heartbeatRuns, instanceSettings, issues, qualityPolicyVersions,
-  workflowRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import { claimHeartbeatWithRecoveryGuard, executeHeartbeatWithRecoveryGuard } from "../services/heartbeat-recovery-guard.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";

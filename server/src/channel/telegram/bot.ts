@@ -10,9 +10,9 @@
  * OQ-3: Long polling v1 — webhook mode requires only changing initialization.
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
-import { channelConfigs } from "@paperclipai/db";
+import { channelConfigs } from "@paperwork/db";
 import { createLocalAgentJwt } from "../../agent-auth-jwt.js";
 import { secretService } from "../../services/secrets.js";
 import { logger } from "../../middleware/logger.js";

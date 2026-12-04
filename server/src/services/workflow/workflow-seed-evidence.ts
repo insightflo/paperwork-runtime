@@ -1,7 +1,7 @@
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, missions, workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperclipai/db";
-import { workflowSeedEvidenceSchema } from "@paperclipai/shared/validators/workflow-seed";
+import { heartbeatRuns, missions, workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperwork/db";
+import { workflowSeedEvidenceSchema } from "@paperwork/shared/validators/workflow-seed";
 import { unprocessable } from "../../errors.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";

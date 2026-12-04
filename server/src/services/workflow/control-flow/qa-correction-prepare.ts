@@ -3,8 +3,8 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, missions,
   workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import { workflowQaRemediationsSchema, workflowVerdictFindingsSchema, type WorkflowVerdictFinding } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { workflowQaRemediationsSchema, workflowVerdictFindingsSchema, type WorkflowVerdictFinding } from "@paperwork/shared";
 import { lockQualityAttemptBudget, reserveQualityRetryUsage } from "../../quality/retry-budget.js";
 import { loadExecutionDefinition } from "../execution-definition.js";
 import { assertRunNotReplaced } from "../run-replacement-guard.js";

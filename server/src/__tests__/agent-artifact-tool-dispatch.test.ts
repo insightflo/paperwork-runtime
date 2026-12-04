@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
-import { agentToolGrants, heartbeatRuns, issues, issueWorkProducts, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from '@paperclipai/db';
+import { agentToolGrants, heartbeatRuns, issues, issueWorkProducts, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from '@paperwork/db';
 import { agentArtifactFixture } from './helpers/agent-artifact-tool-fixture.js';
 import { readQaReceiptBytes } from '../services/workflow/qa-artifact-receipt.js';
 import { executeCoreWorkflowTool } from '../services/workflow/core-tool-executor.js';

@@ -5,7 +5,7 @@ import {
   activityLog, agentWakeupRequests, createDb, heartbeatRuns, issueComments, issueWorkProducts, issues,
   operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepInvocations,
   workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { HistoricalQaSourceDefectCardIdentityInput } from "../services/workflow/qa-source-defect-card-historical-v3.js";
 import { buildHistoricalV3Candidates } from "../services/workflow/qa-source-defect-card-historical-v3.js";
 import { captureExecutionDefinition } from "../services/workflow/execution-definition.js";

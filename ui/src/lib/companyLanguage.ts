@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, type ReactNode } from "react";
-import { DEFAULT_COMPANY_LANGUAGE, type CompanyDefaultLanguage } from "@paperclipai/shared";
+import { DEFAULT_COMPANY_LANGUAGE, type CompanyDefaultLanguage } from "@paperwork/shared";
 import { CompanyContext } from "../context/CompanyContext";
 
 export function resolveCompanyLanguage(company: { defaultLanguage?: CompanyDefaultLanguage } | null | undefined): CompanyDefaultLanguage {

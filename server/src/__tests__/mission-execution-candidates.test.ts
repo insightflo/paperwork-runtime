@@ -5,7 +5,7 @@ import {
   companies,
   createDb,
   toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   listCompanyExecutionCandidates,

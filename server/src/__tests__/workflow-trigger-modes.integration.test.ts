@@ -8,7 +8,7 @@ import request, { type Response } from "supertest";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { agents, companies, createDb, toolDefinitions, workflowRuns, workflowRunSlots,
-  workflowStepRuns, workflowWebhookConfigs, workflowWebhookDeliveries } from "@paperclipai/db";
+  workflowStepRuns, workflowWebhookConfigs, workflowWebhookDeliveries } from "@paperwork/db";
 import { signWorkflowWebhook } from "../services/workflow/webhook-signature.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";

@@ -19,8 +19,8 @@
 //   - 회사 스코프 필수(규칙 1) — 모든 조회는 같은 회사로 제한.
 
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companyKnowledgePatterns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companyKnowledgePatterns } from "@paperwork/db";
 import {
   KNOWLEDGE_PATTERN_STATUS_ACTIVE,
   KNOWLEDGE_PATTERN_STATUS_DRAFT,

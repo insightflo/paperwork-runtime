@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { companies, createDb, workflowDefinitions, workflowWebhookDeliveries } from "@paperclipai/db";
+import { companies, createDb, workflowDefinitions, workflowWebhookDeliveries } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
@@ -27,7 +27,7 @@ afterAll(async () => {
 it("applies the real migration and exposes the signed-message schema on a fresh database", async () => {
   const [table] = await db.$client`SELECT to_regclass('public.workflow_webhook_signed_messages')::text AS name`;
   expect(table?.name).toBe("workflow_webhook_signed_messages");
-  const { workflowWebhookSignedMessages } = await import("@paperclipai/db");
+  const { workflowWebhookSignedMessages } = await import("@paperwork/db");
   const companyId = randomUUID(), workflowId = randomUUID(), deliveryId = randomUUID();
   await db.insert(companies).values({ id: companyId, name: "Webhook schema test", issuePrefix: `W${companyId.slice(0, 7)}` });
   await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "Webhook schema test" });

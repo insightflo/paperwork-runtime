@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseClaudeStreamJson } from "@paperclipai/adapter-claude-local/server";
+import { parseClaudeStreamJson } from "@paperwork/adapter-claude-local/server";
 
 describe("claude_local stream-json parsing", () => {
   it("synthesizes a best-effort result when a successful stream has assistant text but no result event", () => {

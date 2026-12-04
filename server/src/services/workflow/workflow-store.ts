@@ -5,8 +5,8 @@
  * Replaces PluginContext.entities with direct Drizzle ORM queries.
  */
 
-import type { Db } from "@paperclipai/db";
-import { workflowDefinitions, workflowRunSlots, workflowRuns, workflowStepRuns, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowDefinitions, workflowRunSlots, workflowRuns, workflowStepRuns, issues } from "@paperwork/db";
 import { eq, and, desc, sql, inArray, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { HttpError } from "../../errors.js";

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, knowledgeBases, companies } from "@paperclipai/db";
+import { createDb, knowledgeBases, companies } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase, type EmbeddedPostgresTestDatabase } from "../../../packages/db/src/test-embedded-postgres.js";
 import { upsertKbNode } from "../services/knowledge/kb-nodes.js";
 

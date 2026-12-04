@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Db, MissionRollingDecisionRecord } from "@paperclipai/db";
+import type { Db, MissionRollingDecisionRecord } from "@paperwork/db";
 import { logActivity } from "../activity-log.js";
 
 /**

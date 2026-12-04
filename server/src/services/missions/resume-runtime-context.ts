@@ -1,6 +1,6 @@
 import { and, eq, or } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { readOwnResumeRequestId } from "../workflow/resume-scope-fence.js";
 import { withResumeSerialization } from "../workflow/resume/serialization.js";

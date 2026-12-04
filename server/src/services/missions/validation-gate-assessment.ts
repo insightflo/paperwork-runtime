@@ -2,8 +2,8 @@ import {
   issues,
   issueWorkProducts,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { type ValidationVerdict } from "../validation-verdict.js";
 import { heartbeatRunScopedToIssue } from "../workflow/validation-verdict-ledger.js";

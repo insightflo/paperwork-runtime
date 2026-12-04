@@ -3,9 +3,9 @@
 // 실제 실행·재전달·현재성 재검증은 mission-owner-execute.ts에 남긴다.
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
-import type { MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+import type { MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import type { OwnerExecutionContext } from "./mission-owner-execute.js";
 import { intentIdempotencyKey, intentKeyWhere, latestIntentEventId, ownerIntentResponseSource,
   stable } from "./mission-owner-execution-state.js";

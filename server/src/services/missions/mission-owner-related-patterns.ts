@@ -8,7 +8,7 @@
 //     symptoms/rootCause/whatWorked 본문은 오너가 GET으로 직접 조회한다.
 //   - 회사 스코프 검색 결과만 대상(규칙 1). 점수는 결정론적 토큰/태그 중복 — LLM 없음.
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { knowledgePatternsService } from "../knowledge-patterns.js";
 import { selectRelatedKnowledgePatterns, type RelatedKnowledgePattern } from "../knowledge-pattern-relevance.js";
 

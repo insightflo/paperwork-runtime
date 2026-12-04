@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { ToolRunContext } from "./tool-execution-types.js";
 import { executeCoreWorkflowTool } from "./core-tool-executor.js";
 import {

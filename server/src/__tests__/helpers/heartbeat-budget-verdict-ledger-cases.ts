@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, activityLog, companies, heartbeatRuns, workflowTransitionEvents, issueComments, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agents, activityLog, companies, heartbeatRuns, workflowTransitionEvents, issueComments, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { recordWorkflowValidationVerdict } from "../../services/workflow/validation-verdict-ledger.ts";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 

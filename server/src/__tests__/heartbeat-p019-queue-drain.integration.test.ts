@@ -16,7 +16,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { AdapterExecutionContext } from "../adapters/types.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";

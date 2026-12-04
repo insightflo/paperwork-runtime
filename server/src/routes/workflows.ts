@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents, issues, labels, projects, workflowRuns, workflowStepRuns,
   workflowWebhookConfigs, workflowWebhookDeliveries,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { and, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import {
   cancelWorkflowRunSchema,
@@ -16,7 +16,7 @@ import {
   workflowWebhookDisableResponseSchema,
   workflowWebhookEnableResponseSchema,
   workflowWebhookStatusResponseSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";
 import { logActivity } from "../services/activity-log.js";

@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { activityLog, heartbeatRuns, qualityOccurrences, qualityActions, qualityActionGroups, qualityPolicyUsage, qualityReviewItems } from "@paperclipai/db";
-import type { ArtifactRef, SourceAttempt } from "@paperclipai/shared";
+import { activityLog, heartbeatRuns, qualityOccurrences, qualityActions, qualityActionGroups, qualityPolicyUsage, qualityReviewItems } from "@paperwork/db";
+import type { ArtifactRef, SourceAttempt } from "@paperwork/shared";
 import { conflict } from "../../errors.js";
 import { evidenceError, hashContract, occurrenceInputSchema, occurrenceSetSchema, parseEvidence, type QualityDb, type QualityTx } from "./contract.js";
 import { readEvidence, readSourceEvidence, resolveEvidence } from "./evidence-store.js";

@@ -5,8 +5,8 @@
 //   runtime 결정 권한으로 읽히지 않는다.
 // [외부 연결] routes/workflow-agent-api.ts POST /issues/:id/mission-plan-decision.
 // [수정시 주의] decisionHash 는 record 내부에서 계산 → 결과에서 추출해 submission 저장.
-import type { Db } from "@paperclipai/db";
-import { issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues } from "@paperwork/db";
 import { conflict, unprocessable } from "../../errors.js";
 import { recordMissionOwnerPlanDecisionSubmission } from "./mission-plan-decision-submissions.js";
 import type { PlanQaWakeupHandler } from "../mission-owner-plan-decisions.js";

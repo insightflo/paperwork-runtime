@@ -8,8 +8,8 @@
 
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
-import { agents, companies, issues, missions, toolDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, companies, issues, missions, toolDefinitions } from "@paperwork/db";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 

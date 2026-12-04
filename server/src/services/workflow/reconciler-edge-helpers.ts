@@ -1,4 +1,4 @@
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 import type { PredFacts, PredStatus } from "./control-flow/edge-condition.js";
 import type { WorkflowStep } from "./dag-engine.js";
 

@@ -1,14 +1,14 @@
 import os from "node:os";
 import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, costEvents, heartbeatRuns, issues, projects } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, costEvents, heartbeatRuns, issues, projects } from "@paperwork/db";
 import type {
   DashboardLiveSession,
   DashboardTelemetryBucket,
   DashboardTelemetryResponse,
   DashboardTelemetryWindow,
   DashboardUsageShare,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 export const TELEMETRY_WINDOWS: readonly DashboardTelemetryWindow[] = ["10m", "1h", "6h", "24h"];
 export const DEFAULT_TELEMETRY_WINDOW: DashboardTelemetryWindow = "6h";

@@ -1,5 +1,5 @@
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
-import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
+import type { ExceptionHuddleMetadata } from "@paperwork/shared/validators/exception-huddle";
 import {
   planExceptionHuddleExecution,
   type ExceptionHuddleExecutionCommand,

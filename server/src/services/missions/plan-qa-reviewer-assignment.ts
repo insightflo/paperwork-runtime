@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { agents, issues, type Db } from "@paperclipai/db";
-import type { ArtifactRef } from "@paperclipai/shared";
+import { agents, issues, type Db } from "@paperwork/db";
+import type { ArtifactRef } from "@paperwork/shared";
 import { logActivity } from "../activity-log.js";
 import { RUNNABLE_MISSION_EXECUTION_ASSIGNEE_STATUSES } from "./agent-role-boundaries.js";
 import { blockedPlanQaTemplates, readPlanQaManifestForIssue } from "./plan-qa-addendum-manifest.js";

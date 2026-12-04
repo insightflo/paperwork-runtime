@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { activityLog, heartbeatRuns, missionPlanQaVerdicts } from "@paperclipai/db";
+import { activityLog, heartbeatRuns, missionPlanQaVerdicts } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { hashContract } from "../quality/contract.js";
 import { buildPlanQaScope, loadPlanQaMarker, loadPlanQaVerdictRow, planQaGateMode, stateForAttempt } from "./plan-qa-addendum-gate.js";

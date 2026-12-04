@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, agents, companies, costEvents, heartbeatRuns, issues, projects } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, agents, companies, costEvents, heartbeatRuns, issues, projects } from "@paperwork/db";
 import { notFound, unprocessable } from "../errors.js";
 import type { BudgetServiceHooks } from "./budgets.js";
 import { applyCostEventLedgerEffects } from "./cost-event-ledger-effects.js";

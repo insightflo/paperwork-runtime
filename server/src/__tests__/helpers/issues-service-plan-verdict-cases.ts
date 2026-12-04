@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, describe } from "vitest";
-import { activityLog, agentRuntimeState, agentWakeupRequests, agents, companies, createDb, heartbeatRunEvents, heartbeatRuns, issueComments, issueExecutionCards, issueWorkProducts, issues, missionPlanArtifacts, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agentRuntimeState, agentWakeupRequests, agents, companies, createDb, heartbeatRunEvents, heartbeatRuns, issueComments, issueExecutionCards, issueWorkProducts, issues, missionPlanArtifacts, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { issueService } from "../../services/issues.ts";
 import { recordWorkflowValidationVerdict } from "../../services/workflow/validation-verdict-ledger.ts";

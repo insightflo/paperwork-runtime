@@ -19,7 +19,7 @@
 //   호출부는 try/catch 로 감싼다. 실패한 카드는 다음 호출에 재시도된다.
 
 import { and, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
-import { activityLog, issues, operatorDecisions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { activityLog, issues, operatorDecisions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import { logActivity } from "../activity-log.js";
 import { issueService } from "../issues.js";

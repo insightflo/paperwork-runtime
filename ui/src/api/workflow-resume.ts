@@ -4,8 +4,8 @@
 //   기존 api client(/api 프리픽스, JSON, credentials 포함)를 그대로 사용하며,
 //   회사/미션/요청 ID는 모두 encodeURIComponent로 인코딩한다. 주입식 가짜 포트는 없다.
 import { api } from "./client";
-import type { ResumePreview, ResumeRequestView } from "@paperclipai/shared/types/workflow-resume";
-import type { ResumeRequestBody } from "@paperclipai/shared/validators/workflow-resume";
+import type { ResumePreview, ResumeRequestView } from "@paperwork/shared/types/workflow-resume";
+import type { ResumeRequestBody } from "@paperwork/shared/validators/workflow-resume";
 
 function missionResumeScope(companyId: string, missionId: string): string {
   return `/companies/${encodeURIComponent(companyId)}/missions/${encodeURIComponent(missionId)}`;

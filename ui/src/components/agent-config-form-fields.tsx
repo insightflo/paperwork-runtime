@@ -12,12 +12,12 @@ import {
   useRef,
   useMemo,
 } from "react";
-import { AGENT_ADAPTER_TYPES } from "@paperclipai/shared";
+import { AGENT_ADAPTER_TYPES } from "@paperwork/shared";
 import type {
   AdapterEnvironmentTestResult,
   CompanySecret,
   EnvBinding,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { AdapterModel } from "../api/agents";
 import {
   Popover,

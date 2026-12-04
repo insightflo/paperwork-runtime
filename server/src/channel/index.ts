@@ -9,7 +9,7 @@
  * Startup is called from server/src/app.ts on server boot.
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { setDefaultAutoSelectFamily } from "node:net";
 import { createTelegramBot, loadTelegramBotConfigs, type TelegramSender, type TelegramBot } from "./telegram/bot.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";

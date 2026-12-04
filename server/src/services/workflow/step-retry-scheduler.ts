@@ -8,8 +8,8 @@
 
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { HttpError } from "../../errors.js";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import {
   buildWorkflowRetryMetadata,
   appendRetryAttempt,

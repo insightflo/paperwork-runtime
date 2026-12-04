@@ -1,4 +1,4 @@
-import type { HumanReviewPacket as HumanReviewPacketValue } from "@paperclipai/shared";
+import type { HumanReviewPacket as HumanReviewPacketValue } from "@paperwork/shared";
 import { AlertTriangle, ArrowUpRight, CheckCircle2, HelpCircle, XCircle } from "lucide-react";
 import { Link } from "../lib/router";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";

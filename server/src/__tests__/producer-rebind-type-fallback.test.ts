@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createDb, issueWorkProducts } from "@paperclipai/db";
+import { createDb, issueWorkProducts } from "@paperwork/db";
 import { genericProducerFixture } from "./helpers/generic-producer-rebind-fixture.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { issueProducerRebind } from "../services/workflow/producer-rebind-issuance.js";

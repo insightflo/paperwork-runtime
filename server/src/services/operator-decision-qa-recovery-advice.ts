@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { issues, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { workflowVerdictFindingsSchema, type WorkflowVerdictFinding } from "@paperclipai/shared";
+import { issues, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { workflowVerdictFindingsSchema, type WorkflowVerdictFinding } from "@paperwork/shared";
 import { HttpError } from "../errors.js";
 import { stripOperatorDecisionServerContext } from "./operator-decision-server-context.js";
 import { validateAndHashOperatorDecisionCreate } from "./operator-decision-result.js";

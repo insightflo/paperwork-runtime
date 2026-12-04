@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { agentWakeupRequests, agents, companies, createDb, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, createDb, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 
 import {

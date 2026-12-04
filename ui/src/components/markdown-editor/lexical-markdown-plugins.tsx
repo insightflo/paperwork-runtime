@@ -3,7 +3,7 @@ import { $createLinkNode } from "@lexical/link";
 import { $convertFromMarkdownString, $convertToMarkdownString } from "@lexical/markdown";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
-import { buildProjectMentionHref } from "@paperclipai/shared";
+import { buildProjectMentionHref } from "@paperwork/shared";
 import {
   $createParagraphNode,
   $createTextNode,

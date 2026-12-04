@@ -5,7 +5,7 @@
 //            실패 시 새 트랜잭션에서 대체 런 미존재 확인 후에만 claim 행 삭제.
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
-import { activityLog, missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { activityLog, missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { workflowService } from "./engine.js";
 import { logger } from "../../middleware/logger.js";
 

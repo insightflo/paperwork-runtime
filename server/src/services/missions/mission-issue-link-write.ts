@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues } from "@paperwork/db";
 import { withMissionIssueWriteTransaction } from "./mission-issue-write-fence.js";
 
 type MissionIssueWriteTx = Parameters<Parameters<Db["transaction"]>[0]>[0];

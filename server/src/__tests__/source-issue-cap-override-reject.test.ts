@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import { issues, missions, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
 import { buildQaCapKey } from "../services/workflow/source-issue-cap-override.js";

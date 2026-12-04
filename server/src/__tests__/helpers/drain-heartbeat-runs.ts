@@ -18,7 +18,7 @@
 //   반드시 wake 행 전환을 동반하므로 서명이 바뀌면 창을 다시 돌리고, 발화 없이 영구 대기하는(dormant)
 //   wake 는 전환이 없어 서명이 고정되므로 데드락 없이 종결된다. 계약 시험: drain-heartbeat-runs-contract.test.ts.
 import { inArray, sql } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperwork/db";
 
 export async function drainHeartbeatRuns(db: Db, timeoutMs = 30_000, settleMs = 500): Promise<void> {
   const deadline = Date.now() + timeoutMs;

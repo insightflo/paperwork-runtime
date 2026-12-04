@@ -4,7 +4,7 @@
 import { and, eq, inArray, is } from "drizzle-orm";
 import { isDeepStrictEqual as same } from "node:util";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { agentWakeupRequests, issues, missions, workflowRuns, workflowRecoveryAuthorities, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, issues, missions, workflowRuns, workflowRecoveryAuthorities, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { hashQaCorrectionPayload } from "./qa-correction-contract.js";
 import { loadLatestQaRemediations } from "../validation-verdict-ledger.js";
 import { isLatestQaExecution } from "./qa-cap-acceptance.js";

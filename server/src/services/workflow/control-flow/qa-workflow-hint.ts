@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperwork/db";
 import { parseObject } from "../../../adapters/utils.js";
 
 type WakeWorkflowHint = {

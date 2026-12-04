@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { toolProgressPolicySchema, type ToolProgressPolicy } from "@paperclipai/shared";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { toolProgressPolicySchema, type ToolProgressPolicy } from "@paperwork/shared";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 
 export class ToolProgressError extends Error {
   constructor(public readonly status: 400 | 401 | 404 | 409 | 422 | 500, public readonly reason: string) {

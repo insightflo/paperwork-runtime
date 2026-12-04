@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { CheckpointTx, StepRun } from "./checkpoint-stale-consumer.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";

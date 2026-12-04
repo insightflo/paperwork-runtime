@@ -13,7 +13,7 @@ import {
   issues,
   operatorDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { OPERATOR_INSTRUCTION_STALE_TIMEOUT_MS_ENV } from "../services/heartbeat-instruction-stale-budget.js";

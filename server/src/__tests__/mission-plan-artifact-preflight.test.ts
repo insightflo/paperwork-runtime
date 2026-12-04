@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 
 import {
   agentToolGrants, agentWakeupRequests, companies, heartbeatRuns, issues, missionPlanDecisionSubmissions,
   missionPlanQaVerdicts, missions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedPaqoMissionFixture } from "./helpers/paqo-immutability.js";
 import { assertAgentAssignments, resetControlNodeBoundary } from "./helpers/workflow-control-node-boundary.js";

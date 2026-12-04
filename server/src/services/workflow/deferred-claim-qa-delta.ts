@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { workProductProducerSchema, assetDigestSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { workProductProducerSchema, assetDigestSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { readFrozenArtifactAttempt } from "./artifact-contract-runtime.js";
 import { digest, type ArtifactRoot } from "./artifact-files.js";
 import { qaCorrectionFollowupRefSchema } from "./control-flow/qa-correction-contract.js";

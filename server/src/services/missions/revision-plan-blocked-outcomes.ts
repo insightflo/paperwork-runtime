@@ -12,8 +12,8 @@
 //   revision-plan-collection-scope.ts(Q5 별도 범위 단위도 같은 배제 참조 traversal 을 종류 문구와 재사용).
 // [수정시 주의] outcome 은 표시·감사 데이터이지 실행 권위가 아니다. 차단 단위의 도구 실행을 허용하거나
 //   미해결 필수 결과를 완료로 바꾸는 경로를 이 모듈에서 만들지 않는다.
-import type { Db } from "@paperclipai/db";
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
+import type { Db } from "@paperwork/db";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
 import { listWorkflowToolCatalog } from "../workflow/tool-catalog.js";
 import { STEP_REF_TOKEN } from "./structural-materialization.js";
 import { toolCapabilities, type RevisionPlanDeltaDiagnostic } from "./revision-plan-delta.js";

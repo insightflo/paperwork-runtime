@@ -3,7 +3,7 @@ import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Approval, ApprovalComment, IssueComment } from "@paperclipai/shared";
+import type { Approval, ApprovalComment, IssueComment } from "@paperwork/shared";
 import { ApprovalComments } from "../ApprovalComments";
 import { ApprovalCard } from "../ApprovalCard";
 import { CommentThread } from "../CommentThread";

@@ -19,7 +19,7 @@
  */
 
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   STORED_OUTPUT_CAP_PER_SIDE,
   STORED_OUTPUT_TRUNCATE_THRESHOLD,

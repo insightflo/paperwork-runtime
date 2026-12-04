@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   appendWorkflowAuthorityTransition,
   supersedeWorkflowDelegationsForGeneration,

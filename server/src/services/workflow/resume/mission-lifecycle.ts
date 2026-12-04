@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, issues, workflowResumeRequests } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, issues, workflowResumeRequests } from "@paperwork/db";
 import { ensureMissionAgentRuntime } from "../../missions/mission-runtime-manager.js";
 import { readOwnResumeRequestId } from "../resume-scope-fence.js";
 import { withResumeSerialization } from "./serialization.js";

@@ -1,4 +1,4 @@
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 export type OwnerRecoveryTarget = NonNullable<MissionOwnerDecisionSubmit["recoveryTarget"]>;
 
 export type MissionOwnerDecisionOption =

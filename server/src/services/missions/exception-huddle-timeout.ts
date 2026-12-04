@@ -1,4 +1,4 @@
-import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
+import type { ExceptionHuddleMetadata } from "@paperwork/shared/validators/exception-huddle";
 
 export const EXCEPTION_HUDDLE_TIMEOUT_CHAIR_REASON = "exception_huddle_timeout_chair_decision_required" as const;
 

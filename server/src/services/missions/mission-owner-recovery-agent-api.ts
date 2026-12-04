@@ -1,7 +1,7 @@
 // Structured owner-recovery submission. Authorization/checkout, durable request facts and
 // human-card materialization commit together under the mission lock.
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { badRequest, conflict, HttpError, unprocessable } from "../../errors.js";
 import { ownerDecisionRequestsHuman } from "./owner-tool-recovery-eligibility.js";

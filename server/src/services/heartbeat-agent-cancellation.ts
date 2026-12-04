@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { agentApiKeys, agents, agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, workflowStepRuns, type Db } from "@paperclipai/db";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { agentApiKeys, agents, agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, workflowStepRuns, type Db } from "@paperwork/db";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import type { runningProcesses } from "../adapters/index.js";
 import { conflict, notFound } from "../errors.js";
 import { agentService } from "./agents.js";

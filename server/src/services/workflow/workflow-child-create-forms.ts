@@ -7,7 +7,7 @@
 //   탈출로는 남지 않는다. 0행 반환은 소실(fence lost) — 호출자가 전체 트랜잭션을 롤백한다.
 // [authority] 내구 DB 레코드만이 권위(규칙 7/8). 모든 문장은 파라미터 바인딩 raw SQL 이다.
 import { sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { EXECUTION_DEFINITION_CREATION_MARKER_VERSION } from "./execution-definition.js";
 
 /** CREATE 형 입력 — invocation/자식 행이 아직 없는 생성 지점의 완전 바인딩(설계 §3/§4). */

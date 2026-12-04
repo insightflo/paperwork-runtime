@@ -10,7 +10,7 @@ import {
   qualityPolicyVersions,
   toolDefinitions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hashContract } from "../services/quality/contract.js";
 import {

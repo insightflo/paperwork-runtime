@@ -1,6 +1,6 @@
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
-import { companyDecommissionRequestSchema } from "@paperclipai/shared/validators/company-decommission";
+import type { Db } from "@paperwork/db";
+import { companyDecommissionRequestSchema } from "@paperwork/shared/validators/company-decommission";
 import { forbidden } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { accessService } from "../services/access.js";

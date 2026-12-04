@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, companies, issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions, pluginEntities, workflowDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, companies, issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions, pluginEntities, workflowDefinitions } from "@paperwork/db";
 import { logActivity } from "./activity-log.js";
 import { qualityService } from "./quality.js";
 import { missionPlanArtifactService, type MissionPlanArtifact } from "./mission-plan-artifacts.js";

@@ -1,4 +1,4 @@
-import type { CompanyUserSearchResult, PermissionKey } from "@paperclipai/shared";
+import type { CompanyUserSearchResult, PermissionKey } from "@paperwork/shared";
 import { UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

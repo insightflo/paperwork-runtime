@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import express, { type Request } from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { companies, createDb } from "@paperclipai/db";
+import { companies, createDb } from "@paperwork/db";
 import { sql } from "drizzle-orm";
 import { endpointBotRoutes } from "../routes/endpoint-bots.js";
 import { errorHandler } from "../middleware/error-handler.js";

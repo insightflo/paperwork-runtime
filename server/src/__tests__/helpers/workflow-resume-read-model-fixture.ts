@@ -10,8 +10,8 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
-import { HEARTBEAT_RUN_STATUSES } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { HEARTBEAT_RUN_STATUSES } from "@paperwork/shared";
 import {
   captureHttpError,
   readSnapshotRow,

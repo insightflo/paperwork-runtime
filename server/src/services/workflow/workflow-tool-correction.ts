@@ -8,8 +8,8 @@ import { createQaCorrectionHistorySession } from "./control-flow/qa-correction-h
 import { QaCorrectionReadError } from "./control-flow/qa-correction-authority.js";
 import { observeQaCorrectionFollowup, readCurrentQaCorrectionFollowup, readQaCorrectionFollowupConsumption, QaCorrectionFollowupReadError } from "./control-flow/qa-correction-followup.js";
 import { eq, is } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { buildStepRunMap } from "./dag-step-observation.js";
 import { normalizeRecord, getMetadataRecord } from "./dag-metadata-helpers.js";
 import { buildPredFactsMap } from "./dag-readiness-facts.js";

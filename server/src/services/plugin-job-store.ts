@@ -31,12 +31,12 @@
  */
 
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { plugins, pluginJobs } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { plugins, pluginJobs } from "@paperwork/db";
 import type {
   PluginJobDeclaration,
   PluginJobRecord,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { notFound } from "../errors.js";
 import { pluginJobRunStore } from "./plugin-job-run-store.js";
 import { withPluginPurgeGuard } from "./plugin-purge-guard.js";

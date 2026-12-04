@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import { cardHumanSummaries } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { cardHumanSummaries } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 
 /**

@@ -2,8 +2,8 @@ import type {
   AdapterSessionCodec,
   AcpFlavor,
   AcpFlavorBuildArgsInput,
-} from "@paperclipai/adapter-utils";
-import { asBoolean } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { asBoolean } from "@paperwork/adapter-utils/server-utils";
 
 function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;

@@ -12,8 +12,8 @@
 // [수정시 영향] status 목록이나 liveness 조건을 바꾸면 retry_source_issue /
 //   workproduct_reuse wakeup 의 중복 억제 동작이 바뀐다. 두 호출처가 같은 함수를 쓰므로
 //   한 번 수정으로 양쪽에 반영된다.
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 

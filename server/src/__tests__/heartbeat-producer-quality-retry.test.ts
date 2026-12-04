@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, agentWakeupRequests, heartbeatRuns, issues, missions, workflowStepRuns } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues, missions, workflowStepRuns } from "@paperwork/db";
 import { qualityProducerFixture } from "./helpers/quality-producer-fixture.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { issueService } from "../services/issues.js";

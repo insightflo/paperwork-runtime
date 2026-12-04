@@ -1,4 +1,4 @@
-import { pluginJobRuns, pluginJobs, type Db } from "@paperclipai/db";
+import { pluginJobRuns, pluginJobs, type Db } from "@paperwork/db";
 import { eq, sql } from "drizzle-orm";
 import { expect, vi } from "vitest";
 import { nextCronTick, parseCron } from "../services/cron.js";

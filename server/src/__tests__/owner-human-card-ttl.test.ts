@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   activityLog, agents, companies, createDb, heartbeatRuns, instanceSettings, issueComments, issues, missions,
   operatorDecisionContinuations, operatorDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
 import { missionService } from "../services/missions.js";

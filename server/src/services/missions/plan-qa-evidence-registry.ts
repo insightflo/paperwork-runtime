@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { activityLog, qualityReviewItems } from "@paperclipai/db";
-import { planQaScopeSchema, type ArtifactRef, type PlanQaScope, type SourceAttempt } from "@paperclipai/shared";
+import { activityLog, qualityReviewItems } from "@paperwork/db";
+import { planQaScopeSchema, type ArtifactRef, type PlanQaScope, type SourceAttempt } from "@paperwork/shared";
 import type { PutFileResult } from "../../storage/index.js";
 import { evidenceError, hashContract, type QualityDb, type QualityTx } from "../quality/contract.js";
 import { linkEvidence, readEvidence, resolveEvidence } from "../quality/evidence-store.js";

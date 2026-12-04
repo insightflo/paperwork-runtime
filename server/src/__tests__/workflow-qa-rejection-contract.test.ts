@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { toolDefinitions, workflowStepRuns } from "@paperclipai/db";
+import { toolDefinitions, workflowStepRuns } from "@paperwork/db";
 import { captureArtifactRoot, digest } from "../services/workflow/artifact-files.js";
 import { freezeArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";
 import { QaArtifactRejectionError, verifyQaArtifact } from "../services/workflow/qa-artifact-receipt.js";

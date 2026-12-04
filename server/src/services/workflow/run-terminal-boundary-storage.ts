@@ -2,14 +2,14 @@
 // 호출자가 전달한 트랜잭션으로 정지 대상을 캡처하고 효과 인텐트 값을 조립한다.
 
 import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   heartbeatRuns,
   missionAgentRuntimes,
   workflowRuns,
   workflowTerminalEffectIntents,
   type WorkflowTerminalStopTargets,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { ACTIVE_MISSION_RUNTIME_STATUSES } from "../missions/mission-runtime-manager.js";
 import type { FinalizeRunTerminalInput } from "./run-terminal-boundary-cause.js";
 

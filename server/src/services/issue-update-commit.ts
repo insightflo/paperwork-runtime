@@ -1,6 +1,6 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, workflowTransitionEvents } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { getProjectDefaultGoalId, syncIssueLabels, type IssueWriteDb } from "./issue-create-records.js";
 import { resolveNextIssueGoalId } from "./issue-goal-fallback.js";

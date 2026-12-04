@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { activityLog, agentWakeupRequests, heartbeatRuns, operatorDecisionContinuations, operatorDecisions,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { conflict } from "../../errors.js";
 import { readPauseChildProof } from "../heartbeat-pause-admission.js";

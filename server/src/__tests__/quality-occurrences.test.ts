@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, issues, qualityOccurrences, qualityReviewItems, qualityActions, qualityActionGroups } from "@paperclipai/db";
-import type { SourceAttempt } from "@paperclipai/shared";
+import { heartbeatRuns, issues, qualityOccurrences, qualityReviewItems, qualityActions, qualityActionGroups } from "@paperwork/db";
+import type { SourceAttempt } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { writeQualityFinding } from "../services/quality-finding-writer.js";

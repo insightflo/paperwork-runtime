@@ -3,8 +3,8 @@ import { createRequire } from "node:module";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import * as schema from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import * as schema from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { runMissionTerminalCleanup } from "../services/missions/terminal-cleanup-fence.js";
 import * as authority from "../services/missions/terminal-cleanup-authority.js";
 import { missionService } from "../services/missions.js";
@@ -16,7 +16,7 @@ describe("mission terminal mutation authority", () => {
   beforeAll(async () => {
     const require = createRequire(import.meta.url);
     const ormRequire = createRequire(require.resolve("drizzle-orm"));
-    const dbRequire = createRequire(require.resolve("@paperclipai/db"));
+    const dbRequire = createRequire(require.resolve("@paperwork/db"));
     const { PGlite } = await import(ormRequire.resolve("@electric-sql/pglite"));
     const { generateDrizzleJson, generateMigration } = dbRequire("drizzle-kit/api");
     const client = new PGlite();

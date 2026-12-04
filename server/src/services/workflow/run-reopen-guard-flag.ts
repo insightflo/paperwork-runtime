@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { instanceSettings } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { instanceSettings } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { TERMINAL_WORKFLOW_STATUSES } from "../missions/mission-runtime-manager.js";
 

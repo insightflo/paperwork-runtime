@@ -12,7 +12,7 @@ import {
   workflowStepOutputBindings,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import type { QaRequest } from "../services/workflow/qa-artifact-request.js";
 import { resolveWorkflowToolStepArgs } from "../services/workflow/tool-step-args.js";

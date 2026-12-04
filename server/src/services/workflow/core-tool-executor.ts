@@ -15,10 +15,10 @@ import { loadArtifactAttempt, type FrozenArtifactAttempt } from "./artifact-cont
 import { captureQaDispatch } from "./qa-dispatch-guard.js";
 import { prepareQaArtifactRequest } from "./qa-artifact-request.js";
 import { QaArtifactRejectionError, toolDeploymentHashes, verifyQaArtifact } from "./qa-artifact-receipt.js";
-import type { ToolArtifactReceipt } from "@paperclipai/shared/validators/workflow-artifact";
+import type { ToolArtifactReceipt } from "@paperwork/shared/validators/workflow-artifact";
 import { promisify } from "node:util";
-import type { Db } from "@paperclipai/db";
-import { agentToolGrants, agents, toolDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentToolGrants, agents, toolDefinitions } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { executeRemoteWorkflowTool, type CoreWorkflowToolRemoteDeps } from "./remote-tool-executor.js";
 import { resolveWorkflowRunStepOutputDir } from "./remote-tool-context.js";
@@ -28,7 +28,7 @@ import { executeLocalToolWithProgress } from "./local-tool-progress-executor.js"
 import type { ProgressEvidenceContext } from "../tools/progress-store.js";
 import { executeAgentJudgmentTool } from "../judgment/agent-judgment-tool-executor.js";
 import { executeMissionOwnerAction, OwnerActionRefusalError, withCurrentOwnerToolAttempt } from "../missions/mission-owner-execute.js";
-import { missionOwnerExecuteSchema } from "@paperclipai/shared/validators/mission-owner-authority";
+import { missionOwnerExecuteSchema } from "@paperwork/shared/validators/mission-owner-authority";
 import { executeLlmStructuredWorkflowStep } from "./llm-structured-executor.js";
 import { instanceSettingsService } from "../instance-settings.js";
 import { logger } from "../../middleware/logger.js";

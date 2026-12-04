@@ -6,7 +6,7 @@
  */
 
 import type { WorkflowExecutionMode, WorkflowStep } from "./dag-engine.js";
-import type { WorkflowRunInput as SharedWorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+import type { WorkflowRunInput as SharedWorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 
 /**
  * 실행 입력(runInputs) 선언 타입. Task 1 공유 계약(text/radio/checkbox/switch 유니온)의
@@ -118,8 +118,8 @@ export interface WorkflowRun {
  * Input to create a new workflow run.
  */
 export interface CreateWorkflowRunInput {
-  seedFromRun?: import("@paperclipai/shared/validators/workflow-seed").WorkflowSeedRequest;
-  replacementIntent?: import("@paperclipai/shared/validators/workflow-replacement").ReplacementIntent;
+  seedFromRun?: import("@paperwork/shared/validators/workflow-seed").WorkflowSeedRequest;
+  replacementIntent?: import("@paperwork/shared/validators/workflow-replacement").ReplacementIntent;
   workflowId: string;
   companyId: string;
   missionId?: string;

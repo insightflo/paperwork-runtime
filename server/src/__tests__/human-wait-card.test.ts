@@ -3,7 +3,7 @@
 // parsing surface here: template fields map 1:1 into structured title/description/options/facts.
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb, operatorDecisions } from "@paperclipai/db";
+import { companies, createDb, operatorDecisions } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   HUMAN_WAIT_SOURCE_TYPE,

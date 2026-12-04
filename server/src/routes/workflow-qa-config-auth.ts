@@ -1,7 +1,7 @@
 import type { Request } from 'express';
-import { canonicalQaJson } from '@paperclipai/shared';
+import { canonicalQaJson } from '@paperwork/shared';
 import { assertBoard } from './authz.js';
-import { workflowDefinitions, type Db } from '@paperclipai/db';
+import { workflowDefinitions, type Db } from '@paperwork/db';
 import { eq } from 'drizzle-orm';
 import { workflowService } from '../services/workflow/engine.js';
 

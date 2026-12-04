@@ -1,11 +1,11 @@
 // Structured base verdict ledger plus evidence-bound PLAN-QA addendum submissions.
 // Comments are display/audit only. A strict base verdict alone is never a final PASS.
 import { and, eq, sql } from "drizzle-orm";
-import { activityLog, missionPlanQaVerdicts, qualityPolicyVersions, type Db } from "@paperclipai/db";
+import { activityLog, missionPlanQaVerdicts, qualityPolicyVersions, type Db } from "@paperwork/db";
 import {
   checkResultSchema, missingEvidenceSchema, qualityAgentActorSchema, planQaScopeSchema,
   type CheckResult, type MissingEvidence, type PlanQaScope, type PlanQaVerdictState,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { conflict } from "../../errors.js";
 import { getStorageService } from "../../storage/index.js";
 import { hashContract, parseEvidence } from "../quality/contract.js";

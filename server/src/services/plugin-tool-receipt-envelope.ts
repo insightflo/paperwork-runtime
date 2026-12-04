@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { pluginToolExecutionReceipts } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { pluginToolExecutionReceipts } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { z } from "zod";
 import type { ToolOutcome } from "./workflow/tool-execution-types.js";
 

@@ -1,9 +1,9 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { issueComments, issues, toolDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { issueComments, issues, toolDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { artifactContractSchema } from "@paperclipai/shared/validators/artifact-contract";
+import { artifactContractSchema } from "@paperwork/shared/validators/artifact-contract";
 import { conflict, HttpError, unprocessable } from "../../errors.js";
 import { insertActivityRecord } from "../activity-log-records.js";
 import { resolveStepRunRequiresWorkProduct } from "../heartbeat-output-validation.js";

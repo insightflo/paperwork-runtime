@@ -6,7 +6,7 @@ import {
   workspaceOperations,
   workspaceRuntimeServices,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { unprocessable } from "../../../errors.js";
 import type { ResumeScopedHistory } from "./read-model-history.js";
 

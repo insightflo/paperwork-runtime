@@ -8,7 +8,7 @@ import {
   missionPlanArtifacts,
   missionPlanQaVerdicts,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { getMissionRecoveryAdvice } from "../services/missions/mission-recovery-advice.js";
 

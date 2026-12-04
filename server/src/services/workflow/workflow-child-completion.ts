@@ -8,8 +8,8 @@
 //   no-op/busy 다 — 성공으로 보고하지 않는다.
 // [authority] 모든 판정은 구조화 DB 레코드만 읽는다(규칙 7/8, 파싱 권위 없음).
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import { TERMINAL_WORKFLOW_STATUSES } from "../missions/mission-runtime-manager.js";
 import type { WorkflowChildIdentity, WorkflowChildTombstoneIdentity } from "./workflow-child-start-predicates.js";
 import {

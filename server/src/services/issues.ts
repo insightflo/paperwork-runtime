@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agents,
@@ -21,8 +21,8 @@ import {
   missions,
   projectWorkspaces,
   projects,
-} from "@paperclipai/db";
-import { extractAgentMentionIds, extractProjectMentionIds } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { extractAgentMentionIds, extractProjectMentionIds } from "@paperwork/shared";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { classifyIssueGroupPhase, createIssueRecord as createIssueRecordRow, isMissionLevelGroupedIssue, type IssueWriteDb } from "./issue-create-records.js";
 

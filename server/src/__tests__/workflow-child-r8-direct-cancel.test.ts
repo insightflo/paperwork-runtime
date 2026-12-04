@@ -16,7 +16,7 @@ import {
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workflowService } from "../services/workflow/engine.js";
 import { claimDirectlyCancelledLinkedChildRun } from "../services/workflow/workflow-child-direct-cancel.js";

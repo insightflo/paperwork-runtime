@@ -16,7 +16,7 @@ import { and, eq } from "drizzle-orm";
 import {
   agentToolGrants, agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues, issueWorkProducts,
   missionPlanDecisionSubmissions, missions, toolDefinitions, workflowDefinitions, workflowRuns,
-  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { drainHeartbeatRuns } from "./helpers/cap-override-fixtures.js";

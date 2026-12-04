@@ -9,7 +9,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { handleDelegatedArtifactHandback } from "../services/delegated-artifact-handback.js";
 import {

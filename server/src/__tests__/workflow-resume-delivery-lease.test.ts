@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { workflowResumeExecutions, workflowResumeRequests, missions, companies, type Db } from "@paperclipai/db";
+import { workflowResumeExecutions, workflowResumeRequests, missions, companies, type Db } from "@paperwork/db";
 import { startNativeEntryFixture, type NativeEntryFixture } from "./helpers/workflow-resume-native-entry-fixture.js";
 import { loadDeliveryExecution, loadDeliveryRequest, markRunPendingDelivery, resetResumeDeliveryIsolation,
   seedResumeDeliveryGraph } from "./helpers/workflow-resume-delivery-fixture.js";

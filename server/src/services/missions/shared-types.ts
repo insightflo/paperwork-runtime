@@ -2,8 +2,8 @@
 //
 // [파일 목적] missions.ts 클로저 분해(P4)를 위한 공유 타입. missions.ts 내 private/지역 타입을
 //   여기로 옮겨 helpers/ownerActions/supervision 모듈이 공통으로 import 가능하게.
-// [외부 연결] consumer: missions.ts + P1~P3 분리 모듈. deps: @paperclipai/db(issues), issueService.
-import { issues } from "@paperclipai/db";
+// [외부 연결] consumer: missions.ts + P1~P3 분리 모듈. deps: @paperwork/db(issues), issueService.
+import { issues } from "@paperwork/db";
 import { issueService } from "../issues.js";
 
 /** issues 테이블 row 타입 (missions.ts private → 공유). */

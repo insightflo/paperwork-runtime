@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, operatorDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { createDb, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { deferred, legacyOwnerWaitCardInput, observeMissionLockAttempt,
   seedOwnerWaitWriterWorld } from "./helpers/owner-retry-human-wait-writer-fixture.js";

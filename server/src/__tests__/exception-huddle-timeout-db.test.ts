@@ -6,8 +6,8 @@ import {
   missions,
   workflowRuns,
   type Db,
-} from "@paperclipai/db";
-import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/db";
+import type { ExceptionHuddleMetadata } from "@paperwork/shared/validators/exception-huddle";
 import { runExceptionHuddleTimeoutSweep } from "../services/missions/exception-huddle-timeout-db.js";
 
 const companyId = "11111111-1111-4111-8111-111111111111";

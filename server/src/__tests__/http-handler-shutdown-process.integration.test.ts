@@ -10,7 +10,7 @@ import { and, eq } from "drizzle-orm";
 import {
   activityLog, agentToolGrants, agents, companies, pluginToolExecutionReceipts, toolDefinitions,
   toolExecutionHeartbeats,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { secretService } from "../services/secrets.js";
 import { startRuntimeShutdownProcessFixture } from "./helpers/runtime-shutdown-process-fixture.js";

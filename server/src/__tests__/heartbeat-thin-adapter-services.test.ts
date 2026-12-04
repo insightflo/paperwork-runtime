@@ -7,8 +7,8 @@ import {
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
   TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
   type AdapterExecutionResult,
-} from "@paperclipai/adapter-utils";
-import { hashLoadedInstructions, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
+} from "@paperwork/adapter-utils";
+import { hashLoadedInstructions, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
 import { resolvePreparedAdapterGuardPolicy } from "../services/heartbeat-execution-guards.js";
 import { prepareHeartbeatAdapterExecution } from "../services/heartbeat-execution-prepare.js";
 import {

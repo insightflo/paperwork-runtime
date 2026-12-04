@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { issueWorkProducts, workflowStepOutputBindings } from "@paperclipai/db";
+import { issueWorkProducts, workflowStepOutputBindings } from "@paperwork/db";
 import { createCommitSourceHarness, issueC02 } from "./helpers/c02-fixture.js";
 import { readSelectedQaCorrections } from "../services/workflow/control-flow/qa-correction-selection.js";
 import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";

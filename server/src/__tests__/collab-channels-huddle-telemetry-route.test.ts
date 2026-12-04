@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { collabChannels, collabMessages, collabThreads, companies, type Db } from "@paperclipai/db";
+import { collabChannels, collabMessages, collabThreads, companies, type Db } from "@paperwork/db";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";
 import { errorHandler } from "../middleware/index.js";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";

@@ -8,7 +8,7 @@ import {
   exceptionHuddleRoleSchema,
   exceptionHuddleStatusSchema,
   type ExceptionHuddleDecision,
-} from "@paperclipai/shared/validators/index";
+} from "@paperwork/shared/validators/index";
 import {
   createInitialExceptionHuddleState,
   evaluateHuddleDecision,

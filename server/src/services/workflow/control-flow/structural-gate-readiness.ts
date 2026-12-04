@@ -7,8 +7,8 @@
 //
 //   Pure functions + DB-backed readiness check. No company/workflow/tool hardcoding.
 
-import type { Db } from "@paperclipai/db";
-import { agentToolGrants, agents, toolDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentToolGrants, agents, toolDefinitions } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { listWorkflowToolCatalog } from "../tool-catalog.js";
 import type { StructuralGateStep } from "./structural-gate.js";

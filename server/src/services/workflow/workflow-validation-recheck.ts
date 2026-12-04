@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issueComments, issueWorkProducts, issues, workflowStepRuns } from "@paperclipai/db";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared/validators/workflow-agent-api";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, issueComments, issueWorkProducts, issues, workflowStepRuns } from "@paperwork/db";
+import type { WorkflowVerdictFinding } from "@paperwork/shared/validators/workflow-agent-api";
 import type { WorkflowExecutionContext, WorkflowStep } from "./dag-engine.js";
 import { logActivity } from "../activity-log.js";
 import { checkDependencyFreshness } from "./control-flow/structural-completion.js";

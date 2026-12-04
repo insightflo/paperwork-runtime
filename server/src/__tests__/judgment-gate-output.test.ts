@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
-import type { JudgmentAskInput, JudgmentAskResult } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import type { JudgmentAskInput, JudgmentAskResult } from "@paperwork/shared";
 import { executeAgentJudgmentTool } from "../services/judgment/agent-judgment-tool-executor.js";
 import type { JudgmentService } from "../services/judgment/judgment-service.js";
 

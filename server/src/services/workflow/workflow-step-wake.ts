@@ -1,7 +1,7 @@
 import { and, asc, eq, ne } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared/validators/workflow-agent-api";
+import type { Db } from "@paperwork/db";
+import { agents, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
+import type { WorkflowVerdictFinding } from "@paperwork/shared/validators/workflow-agent-api";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { PersistedWorkflowStep } from "./execution-steps.js";
 import { heartbeatService } from "../heartbeat.js";

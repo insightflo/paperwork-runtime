@@ -12,7 +12,7 @@ import {
   qualityReviewItems,
   issues,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { notFound, unprocessable } from "../errors.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
 import { issueService } from "./issues.js";

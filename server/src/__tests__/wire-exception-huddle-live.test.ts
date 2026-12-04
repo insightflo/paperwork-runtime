@@ -14,7 +14,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { applyBackEdgeReworkPass } from "../services/workflow/control-flow/loop-driver.js";
 import { listMissionExceptionHuddles } from "../services/missions/exception-huddle-queries.js";
 import { runExceptionHuddleTimeoutSweep } from "../services/missions/exception-huddle-timeout-db.js";

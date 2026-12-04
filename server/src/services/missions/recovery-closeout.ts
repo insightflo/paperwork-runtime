@@ -9,7 +9,7 @@
 // producer 는 항상 DAG resolve(외부 override 금지 — 같은 run 의 다른 실패 step 닫기 방지).
 
 import { and, desc, eq, gte } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   issueWorkProducts,
@@ -17,7 +17,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { resolveProducerStepIdFromDag } from "./workflow-qa-rework.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { recordWorkflowStepStatusTransition } from "../workflow/workflow-sync-source.js";

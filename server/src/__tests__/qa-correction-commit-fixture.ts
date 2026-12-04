@@ -5,8 +5,8 @@ import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/
 import { asc, eq } from "drizzle-orm";
 import { activityLog, agentWakeupRequests, companies, heartbeatRuns, issues, issueWorkProducts, qualityActionGroups,
   qualityEvidenceRefs, qualityPolicyUsage, workflowDefinitions, workflowRuns, workflowStepOutputBindings,
-  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { toolArtifactReceiptSchema } from "@paperclipai/shared/validators/workflow-artifact";
+  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { toolArtifactReceiptSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { captureArtifactRoot, digest } from "../services/workflow/artifact-files.js";
 import { createArtifactDirectory } from "../services/workflow/artifact-writer.js";
 import { freezeArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";

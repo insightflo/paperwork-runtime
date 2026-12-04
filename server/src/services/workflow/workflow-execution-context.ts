@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { readWorkflowRunWithStepRuns } from "./workflow-run-step-read.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { projectExecutionDefinition } from "./execution-definition-view.js";

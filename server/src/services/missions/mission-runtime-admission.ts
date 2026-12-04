@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { missionAgentRuntimes, missions, type Db } from "@paperclipai/db";
+import { missionAgentRuntimes, missions, type Db } from "@paperwork/db";
 
 export const MISSION_RUNTIME_WORK_BLOCKING_STATUSES = new Set(["completed", "cancelled", "paused"]);
 

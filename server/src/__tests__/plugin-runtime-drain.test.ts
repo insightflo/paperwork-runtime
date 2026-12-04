@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createDb, pluginJobRuns, pluginJobs, plugins, startEmbeddedPostgresTestDatabase, type Db } from "@paperclipai/db";
+import { createDb, pluginJobRuns, pluginJobs, plugins, startEmbeddedPostgresTestDatabase, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPluginJobCoordinator } from "../services/plugin-job-coordinator.js";

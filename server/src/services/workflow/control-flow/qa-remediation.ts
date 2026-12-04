@@ -23,7 +23,7 @@
 import { writeFile } from "node:fs/promises";
 import { and, eq, inArray, or, isNotNull, sql } from "drizzle-orm";
 import type { WorkflowStep } from "../dag-engine.js";
-import type { workflowDefinitions, Db } from "@paperclipai/db";
+import type { workflowDefinitions, Db } from "@paperwork/db";
 import { wakeExistingWorkflowStepIssue } from "../workflow-step-wake.js";
 import {
   currentQaRemediationRootResolution,
@@ -31,7 +31,7 @@ import {
   tryQaCorrectionFollowup,
 } from "./qa-correction-followup-reconcile.js";
 import { QaRemediationReconcileError } from "./qa-remediation-reconcile.js";
-import { agentWakeupRequests, workflowTransitionEvents, workflowRecoveryAuthorities, heartbeatRuns, workflowStepRuns, workflowRuns } from "@paperclipai/db";
+import { agentWakeupRequests, workflowTransitionEvents, workflowRecoveryAuthorities, heartbeatRuns, workflowStepRuns, workflowRuns } from "@paperwork/db";
 import { logger } from "../../../middleware/logger.js";
 import {
   QA_REMEDIATION_EVENT_TYPE, remediationIdempotencyKey,

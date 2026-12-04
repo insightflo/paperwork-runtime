@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { AdapterEnvironmentTestResult, CompanySecret } from "@paperclipai/shared";
+import type { AdapterEnvironmentTestResult, CompanySecret } from "@paperwork/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { AdapterEnvironmentResult, EnvVarEditor, ModelDropdown } from "../agent-config-form-fields";

@@ -14,7 +14,7 @@ import { ApprovalCard } from "../components/ApprovalCard";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { CompactPagination, PAGE_SIZE, PAGE_WINDOW_KEY, pageOffset, splitFetchedPage, usePageNumber, useScrollToTopOnPageChange } from "../components/CompactPagination";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
-import type { Approval, ApprovalStatus } from "@paperclipai/shared";
+import type { Approval, ApprovalStatus } from "@paperwork/shared";
 
 type StatusFilter = "pending" | "all";
 

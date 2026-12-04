@@ -9,9 +9,9 @@
 // [수정시 주의] 여기는 malformed 초점 파일이다. 정상 바인딩·카드 충돌 등 넓은 계약은
 //   human-operator-surface.test.ts (444줄) 가 소유한다; 여기에 중복 확장하지 않는다.
 import { describe, expect, it } from "vitest";
-import type { HumanOperatorRequestStateV1 } from "@paperclipai/shared/types/human-operator-request-state";
+import type { HumanOperatorRequestStateV1 } from "@paperwork/shared/types/human-operator-request-state";
 import type { MissionHumanOperatorRequest, MissionListItem, MissionStatus } from "../api/missions";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import { selectHumanOperatorSurface } from "./human-operator-surface";
 
 const companyId = "company-1";

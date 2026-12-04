@@ -1,8 +1,8 @@
 // [파일 목적] process_lost 재시도 판정 + 고아 체크아웃·유령 running 에이전트 자동 정합 스위퍼.
 // [외부 연결] server/src/services/heartbeat-orphan-reaper.ts.
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, heartbeatRuns, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, heartbeatRuns, issues } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 
 const DEFAULT_GRACE_MS = 120_000;

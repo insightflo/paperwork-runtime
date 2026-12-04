@@ -2,15 +2,15 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
-import * as schema from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import * as schema from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 
 // Use installed DB tooling/Drizzle's PGlite peer without changing dependency manifests.
 // Real in-memory PostgreSQL, schema generated from the actual Drizzle tables (including constraints).
 export async function runtimeContextFixture() {
   const require = createRequire(import.meta.url);
   const ormRequire = createRequire(require.resolve("drizzle-orm"));
-  const dbRequire = createRequire(require.resolve("@paperclipai/db"));
+  const dbRequire = createRequire(require.resolve("@paperwork/db"));
   const { PGlite } = await import(ormRequire.resolve("@electric-sql/pglite"));
   const { generateDrizzleJson, generateMigration } = dbRequire("drizzle-kit/api");
   const client = new PGlite();

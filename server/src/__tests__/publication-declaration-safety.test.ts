@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import type { ArtifactContract } from '@paperclipai/shared';
+import type { ArtifactContract } from '@paperwork/shared';
 import { captureArtifactRoot } from '../services/workflow/artifact-files.js';
 import { verifyPublicationResult } from '../services/workflow/publication-result.js';
 import { validateToolArtifactContract } from '../services/workflow/artifact-config-validation.js';

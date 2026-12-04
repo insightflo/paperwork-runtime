@@ -8,8 +8,8 @@
  * Runs on a configurable interval (default: 5 minutes).
  */
 
-import type { Db } from "@paperclipai/db";
-import { srbNonces } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { srbNonces } from "@paperwork/db";
 import { lt } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 

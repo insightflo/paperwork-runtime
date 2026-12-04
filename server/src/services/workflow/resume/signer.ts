@@ -1,4 +1,4 @@
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { HttpError } from "../../../errors.js";
 import type { ResumeSnapshotSigner } from "./preview.js";
 

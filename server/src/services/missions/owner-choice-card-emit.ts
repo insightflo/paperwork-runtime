@@ -14,12 +14,12 @@
 // [수정시 주의] safe 제안의 re한정(비가역 선택지 금지)은 계약이 이미 강제한다 —
 //   여기서 완화하면 TTL 엔진이 사람 대신 비가역 선택을 자동 제출할 수 있다.
 import { and, eq } from "drizzle-orm";
-import { activityLog, agents, issues, missions, operatorDecisions, type Db, type OperatorDecisionSourceContextJson } from "@paperclipai/db";
+import { activityLog, agents, issues, missions, operatorDecisions, type Db, type OperatorDecisionSourceContextJson } from "@paperwork/db";
 import type {
   CreateOperatorDecisionInput,
   OperatorDecisionSourceContext,
   OperatorDecisionTargetSnapshot,
-} from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/shared/types/operator-decision";
 import { conflict, forbidden, unprocessable } from "../../errors.js";
 import { publishLiveEvent } from "../live-events.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";

@@ -5,7 +5,7 @@
 // 각 효과는 대상 상태를 실행 시점에 재검증한다(캡처 후 세상이 바뀌었을 수 있다).
 
 import { and, eq, gte, inArray, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   companies, agentWakeupRequests,
   heartbeatRuns,
@@ -14,7 +14,7 @@ import {
   workflowStepRuns,
   workflowTerminalDecisions,
   workflowTerminalEffectIntents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { issueService } from "../issues.js";
 import { buildTerminalCloseoutComment } from "../missions/system-comment-display.js";
 import { stopMissionRuntimesForMission } from "../missions/mission-runtime-manager.js";

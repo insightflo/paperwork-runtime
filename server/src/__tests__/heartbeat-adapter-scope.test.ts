@@ -1,4 +1,4 @@
-import { startChildProcessAtBoundary } from "@paperclipai/adapter-utils/server-utils";
+import { startChildProcessAtBoundary } from "@paperwork/adapter-utils/server-utils";
 import { describe, expect, it, vi } from "vitest";
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "../services/heartbeat-adapter-scope.js";
 import { createRuntimeExecutionLifecycle } from "../services/runtime-execution-lifecycle.js";

@@ -14,7 +14,7 @@
 //   revision-plan-blocked-outcomes 의 공틀을 종류 문구와 함께 사용).
 // [수정시 주의] outcome 은 표시·감사 데이터이지 실행 권한이 아니다. 정기 정의·워터마크를 수정하는 경로나
 //   별도 범위 요청을 이 실행에 조용히 적용하는 경로를 이 모듈에서 만들지 않는다.
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
 import type { RevisionPlanDeltaDiagnostic } from "./revision-plan-delta.js";
 import type { RevisionExcludedUnitKind } from "./revision-plan-blocked-outcomes.js";
 import { readUnitId } from "./revision-plan-declaration-targets.js";

@@ -6,8 +6,8 @@
 //   heartbeat.ts 로부터는 아무것도 import 하지 않는다(순환 import 방지).
 //   DEFERRED_WAKE_CONTEXT_KEY 는 deps.deferredWakeContextKey 로 전달된다.
 import { and, asc, desc, eq, inArray, is, not, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, agents, heartbeatRuns, issues, missions, withTxTimeout } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, agents, heartbeatRuns, issues, missions, withTxTimeout } from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
 import { parseObject } from "../adapters/utils.js";
 import type { budgetService } from "./budgets.js";

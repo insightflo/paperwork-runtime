@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, companies, heartbeatRuns, issues, workflowDefinitions, workflowRuns,
-  workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { findValidationGateNeedingFreshPass } from "../services/missions/validation-gate-assessment.js";
 

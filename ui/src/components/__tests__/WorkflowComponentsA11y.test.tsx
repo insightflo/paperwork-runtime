@@ -16,7 +16,7 @@ import { HumanReviewPacket } from "../HumanReviewPacket";
 import { agentsApi } from "../../api/agents";
 import { missionsApi } from "../../api/missions";
 import { openWorkProductInBrowser } from "../../lib/workProductOpen";
-import type { HumanReviewPacket as HumanReviewPacketValue } from "@paperclipai/shared";
+import type { HumanReviewPacket as HumanReviewPacketValue } from "@paperwork/shared";
 import type { MissionDetailItem, MissionWorkflowRun, MissionWorkflowStep } from "../../api/missions";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

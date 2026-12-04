@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowDefinitions } from "@paperwork/db";
 import { stableStringify } from "../issue-execution-cards/hash.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import { workflowService } from "./engine.js";

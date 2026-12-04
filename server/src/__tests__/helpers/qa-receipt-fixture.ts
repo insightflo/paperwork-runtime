@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll } from "vitest";
-import { agents, companies, createDb, issues, missions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agents, companies, createDb, issues, missions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { workProductService } from "../../services/work-products.js";
 import { executeCoreWorkflowTool } from "../../services/workflow/core-tool-executor.js";

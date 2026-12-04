@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { runChildProcess } from "@paperclipai/adapter-utils/server-utils";
+import { runChildProcess } from "@paperwork/adapter-utils/server-utils";
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, agents, companies, createDb, effectIntents, heartbeatRuns, instanceSettings, issues } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, createDb, effectIntents, heartbeatRuns, instanceSettings, issues } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RuntimeExecutionLifecycle } from "../services/runtime-execution-lifecycle.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { activityLog, agents, companies, createDb, issues as issuesTable, missions } from "@paperclipai/db";
+import { activityLog, agents, companies, createDb, issues as issuesTable, missions } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -125,7 +125,7 @@ describeEP("ensureMissionKnowledgeCompileIssue (trigger-side dedup and skip rule
   it("embeds a real execution digest when the source issue exists", async () => {
     const otherMissionId = randomUUID();
     await db.insert(missions).values({ id: otherMissionId, companyId, ownerAgentId, title: "다이제스트 미션", description: "저녁 리포트 생산 미션", status: "active" });
-    const { issues: issuesTable } = await import("@paperclipai/db");
+    const { issues: issuesTable } = await import("@paperwork/db");
     const [sourceIssue] = await db.insert(issuesTable).values({
       companyId, missionId: otherMissionId, title: "막혔던 원천 이슈", status: "done",
     }).returning();

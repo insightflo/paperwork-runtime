@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { companies, createDb, operatorDecisions } from "@paperclipai/db";
+import { companies, createDb, operatorDecisions } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { ensureQaSourceDefectOwnerCard } from "../services/workflow/qa-source-defect-owner-card.js";
 import * as systemLanguage from "../services/missions/system-language.js";

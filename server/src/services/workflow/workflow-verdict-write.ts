@@ -1,22 +1,22 @@
 import { createHash } from "node:crypto";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { isDeepStrictEqual as same } from "node:util";
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, workflowStepRuns,
-  workflowStepOutputBindings, workflowTransitionEvents, workflowRuns } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowTransitionEvents, workflowRuns } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { createQaCorrectionHistorySession } from "./control-flow/qa-correction-history-session.js";
 import { qaCorrectionConsumptionSchema, qaCorrectionConsumptionKey } from "./control-flow/qa-correction-contract.js";
 import { readQaCorrectionFollowupConsumption, type readIssuedQaCorrectionFollowup } from "./control-flow/qa-correction-followup.js";
 import type { IssuedQaCorrection } from "./control-flow/qa-correction-reader.js";
-import { workflowQaRemediationsSchema, workflowVerdictFindingsSchema } from "@paperclipai/shared";
+import { workflowQaRemediationsSchema, workflowVerdictFindingsSchema } from "@paperwork/shared";
 import type {
   WorkflowNonblockingAcceptance,
   WorkflowQaRemediations,
   WorkflowValidationVerdictPayload,
   WorkflowValidationVerdictValue,
   WorkflowVerdictFinding,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { WorkflowValidationLedgerResult } from "./validation-verdict-ledger.js";
 import { proveReservedEOfficialAttempt } from "./workflow-verdict-e-selection.js";
 import { emitQaVerdictScore } from "../../lib/observability/emitters.js";

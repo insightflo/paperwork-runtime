@@ -1,7 +1,7 @@
 import { HttpError } from "../errors.js";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, issues, missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, issues, missions } from "@paperwork/db";
 import { MISSION_OWNER_DECISION_OPTIONS, parseMissionOwnerActionMarker, type ExtractedMissionOwnerDecision } from "./missions/mission-owner-recovery-events.js";
 import { loadLatestMissionOwnerDecision } from "./missions/mission-owner-recovery-ledger.js";
 import { isMissionExecutionLiaisonAgent } from "./missions/agent-role-boundaries.js";

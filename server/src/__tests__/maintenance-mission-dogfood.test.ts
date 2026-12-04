@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 import {
   activityLog,
   agentKbGrants,
@@ -20,7 +20,7 @@ import {
   startEmbeddedPostgresTestDatabase,
   worktreeRules,
   type EmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 

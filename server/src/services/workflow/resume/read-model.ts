@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { z } from "zod";
-import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { notFound, unprocessable } from "../../../errors.js";
 import {
   loadExecutionDefinition,

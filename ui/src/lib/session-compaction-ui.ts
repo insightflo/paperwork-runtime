@@ -1,4 +1,4 @@
-import { resolveSessionCompactionPolicy } from "@paperclipai/adapter-utils";
+import { resolveSessionCompactionPolicy } from "@paperwork/adapter-utils";
 
 export function sessionTokenThresholdFieldValue(
   adapterType: string,

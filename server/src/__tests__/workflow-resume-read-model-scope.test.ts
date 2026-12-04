@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ZodError } from "zod";
-import { createDb, type Db } from "@paperclipai/db";
+import { createDb, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import type { HttpError } from "../errors.js";
 import { readResumeExecutionHistory } from "../services/workflow/resume/read-model.js";

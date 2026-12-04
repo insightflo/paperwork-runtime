@@ -13,13 +13,13 @@
  */
 
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   strategyPlaybookChannelSchema,
   strategyPlaybookStatusSchema,
   strategyPlaybookCreateProposalSchema,
   strategyPlaybookUpdateSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { strategyPlaybookStore } from "../services/strategy-playbook.js";
 import { accessService } from "../services/access.js";
 import { assertCompanyAccess, assertCompanyAdminAccess, getActorInfo } from "./authz.js";

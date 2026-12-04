@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { createDb, issues, missionPlanArtifacts, missionPlanQaVerdicts, missions, operatorDecisions, workflowRuns, workflowDefinitions } from "@paperclipai/db";
+import { createDb, issues, missionPlanArtifacts, missionPlanQaVerdicts, missions, operatorDecisions, workflowRuns, workflowDefinitions } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedWorld } from "./helpers/workflow-seed-world.js";
 import { ensureOwnerPlanWorkflowRun } from "../services/workflow/owner-plan-workflow-run.js";

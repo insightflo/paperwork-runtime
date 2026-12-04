@@ -1,6 +1,6 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowTransitionEvents } from "@paperwork/db";
 import { wakeExistingWorkflowStepIssue } from "./dag-engine.js";
 import { findAcceptedWakeProof } from "./source-issue-cap-override-authority.js";
 import { dispatchCapOverrideWake } from "./source-issue-cap-override-dispatch.js";

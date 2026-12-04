@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, notInArray, or } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { TERMINAL_RUN_STATUSES } from "./run-terminal-boundary.js";
 
 /** Exact durable continuation liveness only; never verdict, completion or dispatch authority. */

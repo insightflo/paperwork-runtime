@@ -1,10 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AdapterSkillContext } from "@paperclipai/adapter-utils";
+import type { AdapterSkillContext } from "@paperwork/adapter-utils";
 import {
   buildProviderNativeSkillSnapshot,
   syncProviderNativeSkills,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));
 

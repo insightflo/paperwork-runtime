@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, desc, eq } from "drizzle-orm";
-import { activityLog, heartbeatRuns, issueWorkProducts, workflowStepRuns, type Db } from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { activityLog, heartbeatRuns, issueWorkProducts, workflowStepRuns, type Db } from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { conflict, HttpError } from "../../errors.js";
 import { registeredProducer } from "./producer-provenance.js";
 import { sealProducerWrite } from "./producer-seal.js";

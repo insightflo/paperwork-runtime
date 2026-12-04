@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type {
   DiskRetentionPolicyName,
   DiskRetentionPolicyReport,
   DiskRetentionRunReport,
   EffectiveDiskRetentionPolicy,
-} from "@paperclipai/shared/types/disk-retention";
-import { DISK_RETENTION_POLICY_NAMES } from "@paperclipai/shared/validators/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
+import { DISK_RETENTION_POLICY_NAMES } from "@paperwork/shared/validators/disk-retention";
 import { logger } from "../../middleware/logger.js";
 import { runAgentWorkspacesRetention, type AgentWorkspaceRetentionOptions } from "./agent-workspaces.js";
 import { runBuildScratchRetention, type BuildScratchRetentionOptions } from "./build-scratch.js";

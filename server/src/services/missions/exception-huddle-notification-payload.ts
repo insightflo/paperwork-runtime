@@ -1,4 +1,4 @@
-import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
+import type { ExceptionHuddleMetadata } from "@paperwork/shared/validators/exception-huddle";
 
 export type ExceptionHuddleNotificationEvent = "convened" | "timed_out" | "decided" | "cancelled";
 

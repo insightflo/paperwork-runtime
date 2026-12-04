@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { agentWakeupRequests, agents, companies, issueComments, issues, missionPlanArtifacts, missions, type createDb } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, issueComments, issues, missionPlanArtifacts, missions, type createDb } from "@paperwork/db";
 import { issueService } from "../../services/issues.js";
 import { missionService } from "../../services/missions.js";
 import { createMissionOwnerDecisionFixture } from "./mission-owner-decision-fixture.js";

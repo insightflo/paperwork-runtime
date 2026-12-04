@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { createIssueSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { createIssueSchema } from "@paperwork/shared";
 import { issueService } from "../issues.js";
 import { applyIssueCreatedSideEffects } from "../issue-create-side-effects.js";
 import { insertSrbDeliveryLog } from "./shared.js";

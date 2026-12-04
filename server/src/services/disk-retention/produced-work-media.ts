@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type {
   DiskRetentionPolicyReport,
   EffectiveDiskRetentionPolicy,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { resolveCompanyWorkProductRoot } from "../work-products/output-paths.js";
 import { loadTerminalExpiredMissions, type TerminalExpiredMissionRecord } from "./active-guards.js";
 import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";

@@ -1,4 +1,4 @@
-import type { LiveEvent } from "@paperclipai/shared";
+import type { LiveEvent } from "@paperwork/shared";
 
 export const WS_CLOSE_MEMBERSHIP_REVOKED = 4003;
 const LOCAL_IMPLICIT_ACTOR_IDS = new Set(["board", "local-board"]);

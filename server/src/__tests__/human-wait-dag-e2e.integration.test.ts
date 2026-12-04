@@ -16,7 +16,7 @@ import {
   operatorDecisions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { useControlNodeFixture } from "./helpers/workflow-control-node-fixture.js";
 import { executeWorkflowRun, syncWorkflowRunState } from "../services/workflow/dag-engine.js";

@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, companies, heartbeatRuns, issues, operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, companies, heartbeatRuns, issues, operatorDecisions } from "@paperwork/db";
 import { createHeartbeatQueuedStaleRecovery } from "../services/heartbeat-queued-stale-recovery.js";
 import { APPROVAL_WAIT_MINIMAL_DEFINITION } from "./helpers/approval-wait-fixtures.js";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";

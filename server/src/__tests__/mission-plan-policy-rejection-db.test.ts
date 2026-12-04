@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { agents, agentWakeupRequests, companies, issues, missions, missionPlanArtifacts, workflowDefinitions } from "@paperclipai/db";
+import { agents, agentWakeupRequests, companies, issues, missions, missionPlanArtifacts, workflowDefinitions } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { recordLatestAuthorizedMissionOwnerPlanDecision } from "../services/mission-owner-plan-decisions.js";
 

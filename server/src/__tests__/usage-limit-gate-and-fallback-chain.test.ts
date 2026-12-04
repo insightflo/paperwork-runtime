@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import {
   DEFAULT_PROVIDER_FAILURE_HOLD_MS,
   DEFAULT_QUOTA_FALLBACK_HOLD_MS,

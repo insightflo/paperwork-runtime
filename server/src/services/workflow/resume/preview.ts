@@ -1,8 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { companies, issueWorkProducts, workflowResumeExecutions, workflowResumeRequests, type Db } from "@paperclipai/db";
+import { companies, issueWorkProducts, workflowResumeExecutions, workflowResumeRequests, type Db } from "@paperwork/db";
 import { ZodError } from "zod";
 import { badRequest, HttpError, notFound } from "../../../errors.js";
-import type { ResumePreview as PublicResumePreview } from "@paperclipai/shared/types/workflow-resume";
+import type { ResumePreview as PublicResumePreview } from "@paperwork/shared/types/workflow-resume";
 import type { WorkflowStep } from "../dag-engine.js";
 import { checkStepEligibility } from "./eligibility.js";
 import { forwardReachable } from "./graph.js";

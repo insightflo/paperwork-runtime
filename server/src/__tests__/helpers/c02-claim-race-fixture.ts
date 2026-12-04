@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import { expect, vi } from "vitest";
 import { agents, agentWakeupRequests, heartbeatRuns, heartbeatRunEvents, issues, workflowDefinitions,
-  workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { insertWorkflowWakeRequest } from "../../services/heartbeat-workflow-wake.js";
 import { claimHeartbeatWithRecoveryGuard } from "../../services/heartbeat-recovery-guard.js";
 import { enqueueAdapterFallbackRun, enqueueProcessLossRetry } from "../../services/heartbeat-retry-enqueue.js";

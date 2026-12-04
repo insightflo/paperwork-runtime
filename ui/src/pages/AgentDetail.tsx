@@ -64,7 +64,7 @@ import {
   type HeartbeatRunSummary,
   type AgentRuntimeState,
   type LiveEvent,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { agentRouteRef } from "../lib/utils";
 import { PromptsTab } from "../components/agent-detail/PromptsTab";
 import { RunsTab } from "../components/agent-detail/RunViews";

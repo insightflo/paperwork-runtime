@@ -21,7 +21,7 @@
 
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { ruleStore } from "../services/worktree/rule-store.js";
 import { proposalStore } from "../services/worktree/proposal-store.js";
 import { accessService } from "../services/access.js";

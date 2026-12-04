@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_ADAPTER_TYPES } from "@paperclipai/shared";
+import { AGENT_ADAPTER_TYPES } from "@paperwork/shared";
 import { getServerAdapter } from "../adapters/registry.js";
 import { devinLocalAdapter } from "../adapters/devin-local/index.js";
 import { DEVIN_LOCAL_MODELS } from "../adapters/devin-local/models.js";

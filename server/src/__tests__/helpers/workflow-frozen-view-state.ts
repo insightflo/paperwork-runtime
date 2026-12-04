@@ -6,7 +6,7 @@ import {
   pluginEntities,
   plugins,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { RawSql } from "./workflow-execution-definition-fixture.js";
 
 /**

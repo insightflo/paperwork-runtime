@@ -2,7 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { activityLog, agents, companies, toolDefinitions, workflowDefinitions } from '@paperclipai/db';
+import { activityLog, agents, companies, toolDefinitions, workflowDefinitions } from '@paperwork/db';
 import { eq } from 'drizzle-orm';
 import { progressDatabase } from './helpers/tool-progress.js';
 import { errorHandler } from '../middleware/index.js';

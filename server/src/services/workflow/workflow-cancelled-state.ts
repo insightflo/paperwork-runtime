@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { recordWorkflowStepStatusTransitions } from "./workflow-sync-source.js";
 

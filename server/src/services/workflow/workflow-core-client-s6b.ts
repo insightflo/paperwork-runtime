@@ -5,8 +5,8 @@
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/종료/JSON/shape 오류 시
 //   폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import { resolveRustBinary } from "../rust-binary-resolver.js";
 import type { QaSourceDefectCardQaRef } from "./qa-source-defect-owner-card.js";
 

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it, type Mock } from "vitest";
-import { activityLog, agentWakeupRequests, agents, companies, heartbeatRuns, issueComments, issueWorkProducts, issues, missions, type createDb } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, agents, companies, heartbeatRuns, issueComments, issueWorkProducts, issues, missions, type createDb } from "@paperwork/db";
 import type { heartbeatService } from "../../services/heartbeat.js";
 import { seedMissionOwnerTaskContextFixture } from "./heartbeat-owner-context-fixture.js";
 import type { createInstructionRotationFixture } from "./heartbeat-instruction-rotation-fixture.js";

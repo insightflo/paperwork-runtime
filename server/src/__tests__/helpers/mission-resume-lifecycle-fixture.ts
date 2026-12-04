@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   heartbeatRuns,
   issues,
@@ -12,7 +12,7 @@ import {
   workflowResumeRequests,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { RawSql } from "./workflow-execution-definition-fixture.js";
 
 /**

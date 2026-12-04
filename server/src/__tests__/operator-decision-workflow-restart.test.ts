@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { buildMissionOwnerHumanInputDecisionCard, createMissionOwnerHumanInputDecisionCard,
   type MissionOwnerHumanInputCardSpec } from "../services/missions/mission-owner-human-input-card.js";
 import { buildHistoricalDefaultOwnerHumanInputVariant } from "../services/missions/mission-owner-human-default-definition.js";

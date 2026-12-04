@@ -11,7 +11,7 @@ import {
   workflowTerminalDecisions,
   workflowTerminalEffectIntents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { executeTerminalEffectIntents } from "../../services/workflow/run-terminal-effect-executor.js";
 import {
   MIN,

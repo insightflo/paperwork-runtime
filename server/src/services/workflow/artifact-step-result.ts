@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { workflowRuns, workflowStepRuns, type Db } from '@paperclipai/db';
+import { workflowRuns, workflowStepRuns, type Db } from '@paperwork/db';
 import { readCompletedSourceArtifactAttempt, readFrozenArtifactAttempt, type FrozenArtifactAttempt } from './artifact-contract-runtime.js';
 import { readObject } from './core-tool-context.js';
 import { captureArtifactRoot, readArtifactBytes } from './artifact-files.js';

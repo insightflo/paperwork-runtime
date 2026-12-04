@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { issueWorkProducts, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { issueWorkProducts, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { linkPreparedQaCorrectionUseEvidence } from "../../quality/qa-correction-use-evidence.js";
 import { QaCorrectionReadError, readQaCorrectionScope, readQaCorrectionVerdict,
   requireQaCorrection, type QaCorrectionDb } from "./qa-correction-authority.js";

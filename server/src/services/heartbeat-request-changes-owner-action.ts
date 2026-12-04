@@ -1,4 +1,4 @@
-import { heartbeatRuns, issues, missions, workflowRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, workflowRuns, type Db } from "@paperwork/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { logger } from "../middleware/logger.js";
 import { canCreateMissionOwnerUnblockForRequestChanges } from "./heartbeat-mission-owner-context.js";

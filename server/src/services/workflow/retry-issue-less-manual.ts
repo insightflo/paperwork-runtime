@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { assertRunNotReplaced } from "./run-replacement-guard.js";
 import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import { validateQaRebindCardApproval } from "./qa-rebind-card-contract.js";
-import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { isRunReopenGuardEnabled, isRunRecoveryServiceEnabled } from "./run-reopen-guard-flag.js";
 import { latestTerminalDecision, recoverTerminalRun } from "./run-recovery-authority.js";
 import type { WorkflowExecutionResult } from "./types.js";

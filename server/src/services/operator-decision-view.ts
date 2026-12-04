@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
@@ -10,13 +10,13 @@ import {
   missions,
   operatorDecisionContinuations,
   operatorDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type {
   OperatorDecisionContinuationView,
   OperatorDecisionDefinition,
   OperatorDecisionRequesterOutcomeView,
   OperatorDecisionView,
-} from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/shared/types/operator-decision";
 import {
   evaluateRecoveryAdvice,
   loadRecoveryAdviceFacts,

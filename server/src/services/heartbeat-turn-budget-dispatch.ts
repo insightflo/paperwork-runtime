@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperwork/db";
 import path from "node:path";
 import {
   readTurnBudgetContinuationCheckpoint,
   TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
 import { writeHeartbeatRunContextSnapshot } from "./heartbeat-queue-lifecycle.js";
 import type { SessionHandoffArtifact } from "./session-handoff-artifact.js";

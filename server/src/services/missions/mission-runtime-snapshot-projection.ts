@@ -9,7 +9,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 export const MISSION_RUNTIME_SNAPSHOT_LIMITS = {
   workflowRuns: 100,

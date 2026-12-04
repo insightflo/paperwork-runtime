@@ -6,8 +6,8 @@
 //   같은 intentKey 이 존재할 때만 쓴다(§3.1). 원장이 없으면 수락 없이 null — 실패 닫힘.
 //   inputHash/generation 은 서버 표식(issues.qualityPlanQaBinding)에서 읽어 날조하지 않는다.
 import { and, desc, eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missionPlanQaVerdicts, type Db } from "@paperclipai/db";
-import { planQaVerdictStateSchema } from "@paperclipai/shared";
+import { heartbeatRuns, issues, missionPlanQaVerdicts, type Db } from "@paperwork/db";
+import { planQaVerdictStateSchema } from "@paperwork/shared";
 import { parsePlanQaResubmissionWakeKey } from "./native-wake.js";
 import { planQaReviewBindingMarkerSchema } from "../missions/plan-qa-review-binding.js";
 

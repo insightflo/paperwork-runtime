@@ -2,7 +2,7 @@ import express from "express";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { missionRoutes } from "../routes/missions.js";
 import { logActivity } from "../services/activity-log.js";
 

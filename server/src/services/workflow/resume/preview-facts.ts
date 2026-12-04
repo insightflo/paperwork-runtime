@@ -4,7 +4,7 @@ import type {
   toolDefinitions,
   workflowResumeExecutions,
   workflowResumeRequests,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { checkRecordedHeartbeatSettlements, type RecordedSettlementBlocker } from "./recorded-settlement.js";
 import { checkObservedResourceConflicts, type ObservedResourceBlocker } from "./observed-resource-conflicts.js";
 import { checkObservedWakeupConflicts, type ObservedWakeupBlocker } from "./observed-wakeup-conflicts.js";

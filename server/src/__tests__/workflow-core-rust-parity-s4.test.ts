@@ -12,7 +12,7 @@ import {
   normalizeWorkflowRetryPolicy,
   sanitizeErrorSummary,
 } from "../services/workflow/retry-policy.js";
-import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
+import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperwork/shared";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 let rustBin = "";

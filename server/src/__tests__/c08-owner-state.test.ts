@@ -5,13 +5,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions,
-  workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { lockOwnerHumanRequestAuthority, type OwnerHumanAuthorityInput } from "../services/missions/owner-human-request-authority.js";
 import { closeOwnerHumanRequest, readOwnerHumanCurrent, saveOwnerHumanRequest } from "../services/missions/owner-human-request-state.js";
 import { ownerHumanCurrentKey, ownerHumanLifetimeKey, type OwnerHumanSubmission } from "../services/missions/owner-human-request-contract.js";
 import { recordMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";
-import { ownerHumanRequestSchema } from "@paperclipai/shared/validators/owner-human-request";
+import { ownerHumanRequestSchema } from "@paperwork/shared/validators/owner-human-request";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;

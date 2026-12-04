@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, is, isNull, sql, type SQL } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { missions, pluginToolExecutionReceipts, workflowRecoveryAuthorities, workflowRuns,
-  workflowStepRuns, type Db } from "@paperclipai/db";
+  workflowStepRuns, type Db } from "@paperwork/db";
 import { insertInternalToolReceipt, completeRetainedToolReceipt, decodeRetainedToolActual,
   decodeRetainedToolOutcome, stageRetainedToolOutcome, type OriginalWorkflowAuthority,
   type RetainedDisposition, type RetainedToolRequest } from "../plugin-tool-execution-receipt.js";

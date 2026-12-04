@@ -8,7 +8,7 @@ import {
   agents, agentToolGrants, companies, createDb, heartbeatRuns, issues, issueWorkProducts,
   missions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowTerminalDecisions, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { createCommitSourceHarness, issueC02 } from "./helpers/c02-fixture.js";
 import { createFrozenRun } from "./helpers/workflow-frozen-execution-fixture.js";

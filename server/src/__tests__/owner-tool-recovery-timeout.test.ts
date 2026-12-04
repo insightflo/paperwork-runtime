@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, createDb, heartbeatRuns, workflowRecoveryAuthorities, workflowStepRuns } from "@paperclipai/db";
+import { agentWakeupRequests, createDb, heartbeatRuns, workflowRecoveryAuthorities, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createOwnerToolSourceLifecycleFixture, successfulAdapterResult } from "./helpers/owner-tool-source-lifecycle-fixture.js";
 import { completeWorkflowToolStepFromResult } from "../services/workflow/dag-engine.js";

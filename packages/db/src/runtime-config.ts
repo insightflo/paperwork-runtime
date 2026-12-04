@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readPaperworkEnv, resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv, resolvePaperworkEnvKey } from "@paperwork/shared/env-compat";
 import { resolveDatabaseUrl } from "./db-defaults.js";
 
 const DEFAULT_INSTANCE_ID = "default";

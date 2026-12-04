@@ -9,8 +9,8 @@ import {
   qualityActionGroups,
   qualityActions,
   type Db,
-} from "@paperclipai/db";
-import type { QualityHumanActor } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { QualityHumanActor } from "@paperwork/shared";
 import { hashContract } from "../../services/quality/contract.js";
 import { activateQualityPolicy, createQualityPolicy } from "../../services/quality/policy.js";
 

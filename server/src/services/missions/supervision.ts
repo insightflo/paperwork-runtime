@@ -2,7 +2,7 @@
 //
 // [수정시 주의] supervision 팩토리 진입점. 본체는 supervision-main.ts(main executor)와
 // supervision-active.ts(active mission owner)에 있다. 회귀 시 mission test + workflow-dag-engine test 필수.
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { MissionServiceDeps } from "../missions.js";
 import type { createOwnerActions } from "./owner-actions.js";
 import { qualityService } from "../quality.js";

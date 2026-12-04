@@ -2,7 +2,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, agentWakeupRequests, heartbeatRuns, issues } from "@paperclipai/db";
+import { activityLog, agents, agentWakeupRequests, heartbeatRuns, issues } from "@paperwork/db";
 import { adapter, database, fixture, flag, stopped } from "./helpers/heartbeat-producer-fixture.js";
 import { DEFERRED_WAKE_CONTEXT_KEY, heartbeatService } from "../services/heartbeat.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";

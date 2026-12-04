@@ -1,7 +1,7 @@
 // Exact pre-#329 producer contract (c7a091cc^ / 0efbe8ee). Replay reconstruction only.
 // Thin Rust SSOT adapter — implementation lives exclusively in crates/workflow-core.
 // Original TS implementation archived at tag: archive/ts-engines-pre-rust-removal-20261129.
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import type { QaSourceDefectCardQaRef } from "./qa-source-defect-owner-card.js";
 import { buildHistoricalQaSourceDefectCardViaRust } from "./workflow-core-client-s6b.js";
 

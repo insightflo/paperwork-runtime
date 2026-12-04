@@ -1,5 +1,5 @@
 import { and, eq, inArray, or, isNull } from "drizzle-orm";
-import { companies, agents, agentWakeupRequests, heartbeatRuns, toolExecutionHeartbeats, workflowStepRuns, type Db } from "@paperclipai/db";
+import { companies, agents, agentWakeupRequests, heartbeatRuns, toolExecutionHeartbeats, workflowStepRuns, type Db } from "@paperwork/db";
 import { budgetBlockers } from "./resume/preview-facts.js";
 import { budgetService } from "../budgets.js";
 

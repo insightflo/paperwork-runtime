@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { activityLog, companies, missions, issueWorkProducts, workflowQaRebindClaims, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import { workflowQaRebindClassificationResultSchema, type WorkflowQaRebindClassificationResult } from "@paperclipai/shared/validators/workflow-qa-rebind";
+import { activityLog, companies, missions, issueWorkProducts, workflowQaRebindClaims, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { workflowQaRebindClassificationResultSchema, type WorkflowQaRebindClassificationResult } from "@paperwork/shared/validators/workflow-qa-rebind";
 import { readQaReceiptBytes } from "./qa-artifact-receipt.js";
 import { readQaRebindContext, publicationFence, producerFence, type QaRebindCandidateScope } from "./qa-rebind-evidence.js";
 import type { DbOrTx } from "./execution-definition.js";

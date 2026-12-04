@@ -32,7 +32,7 @@ import {
   workflowTerminalDecisions,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createFrozenRun } from "./helpers/workflow-frozen-execution-fixture.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

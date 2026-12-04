@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperwork/db";
 import { seedToolRecoveryScenario } from "./tool-recovery-scenario.js";
 import { recordMissionOwnerDecision } from "../../services/missions/mission-owner-recovery-ledger.js";
 import { proposeReplacement, approveReplacement } from "../../services/workflow/replacement-approval.js";

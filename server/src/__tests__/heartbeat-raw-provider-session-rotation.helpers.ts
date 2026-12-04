@@ -5,7 +5,7 @@ import {
 	type createDb,
 	issues,
 	missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 type HeartbeatRunReader<T extends { readonly status: string }> = {
 	readonly getRun: (runId: string) => Promise<T | null>;

@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { buildStepRunMap, toConditionalStepObservation } from "./dag-step-observation.js";
 import { buildPredFactsMap, type ValidationVerdictObservation } from "./dag-readiness-facts.js";
 import { resolveEdges, workflowHasConditionalEdges } from "./control-flow/edge-condition.js";

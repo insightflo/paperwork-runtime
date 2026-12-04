@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createDb, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 
 export type WorkflowRetryTestDb = ReturnType<typeof createDb>;
 

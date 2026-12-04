@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { PaperclipConfig } from "@paperclipai/shared";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import type { PaperclipConfig } from "@paperwork/shared";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { resolvePaperclipConfigPath, resolvePaperclipEnvPath } from "./paths.js";
 
 function nonEmpty(value: string | null | undefined): string | null {

@@ -6,8 +6,8 @@
  */
 
 import { and, eq, asc, desc } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { worktreeRules } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { worktreeRules } from "@paperwork/db";
 import { notFound, badRequest } from "../../errors.js";
 import type { Predicate } from "./predicate-eval.js";
 

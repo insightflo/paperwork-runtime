@@ -1,6 +1,6 @@
 import { eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issueWorkProducts, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issueWorkProducts, workflowStepRuns } from "@paperwork/db";
 
 export type WorkProductGateStatus = "pending" | "running" | "completed" | "failed";
 

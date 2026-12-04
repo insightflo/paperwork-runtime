@@ -3,7 +3,7 @@ import path from "node:path";
 import { JSDOM } from "jsdom";
 import { logger } from "../../middleware/logger.js";
 import { persistArtifact } from "../workflow/http-tool-response.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { CoreWorkflowToolExecutionResult } from "../workflow/core-tool-executor.js";
 
 export const HTML_PREFLIGHT_SCOPE =

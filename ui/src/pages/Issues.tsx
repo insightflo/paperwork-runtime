@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import type { HeartbeatRunAttentionItem } from "@paperclipai/shared";
+import type { HeartbeatRunAttentionItem } from "@paperwork/shared";
 import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
 import { agentsApi } from "../api/agents";
 import { projectsApi } from "../api/projects";

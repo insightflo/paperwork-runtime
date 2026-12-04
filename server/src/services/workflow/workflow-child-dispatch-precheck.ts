@@ -7,11 +7,11 @@
 //   inputs 토큰 렌더(fail-closed). 하나라도 위반하면 기계 errorCode 로 즉시 실패 응답 — 클레임
 //   트랜잭션 진입 전에 모든 정적 검증을 끝낸다.
 // [authority] 모든 판정은 구조화 DB 레코드/정의 JSON 필드만 읽는다(규칙 7/8, 파싱 권위 없음).
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { normalizeWorkflowStepsForExecution } from "./dag-engine.js";
 import type { WorkflowStep } from "./dag-engine.js";
 import { resolveWorkflowToolStepArgsViaWorkflowCore } from "./tool-step-args-workflow-core.js";

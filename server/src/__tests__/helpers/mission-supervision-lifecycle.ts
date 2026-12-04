@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { agents, companies, issues, missions, pluginEntities, plugins, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { agents, companies, issues, missions, pluginEntities, plugins, workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 
 export async function seedSupervisionLifecycle(db: Db, status = "active", runStatus: string | null = "completed") {
   const companyId = randomUUID(), agentId = randomUUID(), missionId = randomUUID();

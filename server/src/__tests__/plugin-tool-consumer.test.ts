@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import { pluginToolExecutionReceipts, workflowStepRuns } from "@paperclipai/db";
+import { pluginToolExecutionReceipts, workflowStepRuns } from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAppWorkflowToolStepExecutor } from "../app.js";
 import { createPluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, workflowStepRuns } from "@paperwork/db";
 import { appendWorkflowAuthorityTransition } from "../workflow/authority/transitions.js";
 import type { HeartbeatRun } from "./owner-capability.js";
 import { isHeartbeatFinalizationV1Enabled } from "./flag.js";

@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { plugins } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { plugins } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 
 export const RESEARCH_WORKBENCH_PLUGIN_KEY = "insightflo.research-workbench";

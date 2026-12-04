@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, judgmentDefinitions, toolDefinitions } from "@paperclipai/db";
-import type { JudgmentDefinitionSnapshot } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { companies, judgmentDefinitions, toolDefinitions } from "@paperwork/db";
+import type { JudgmentDefinitionSnapshot } from "@paperwork/shared";
 
 export const AGENT_JUDGMENT_TOOL_NAME = "judgment";
 export const AGENT_JUDGMENT_DEFINITION_NAME = "agent-judgment";

@@ -28,15 +28,15 @@
 
 import { createHash } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { judgmentCalls, judgmentDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { judgmentCalls, judgmentDefinitions } from "@paperwork/db";
 import type {
   JudgmentAnswer,
   JudgmentAskState,
   JudgmentEgressFinding,
   JudgmentEgressStatus,
   JudgmentQuestion,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { createTypesafeProvider, type JudgmentProvider } from "./provider.js";
 import { findSecretOriginPolicyFields, redactForEgress } from "./redact.js";
 import { computeJudgmentCostUsd } from "./pricing.js";

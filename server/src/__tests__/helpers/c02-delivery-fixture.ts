@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, heartbeatRuns, issues, missions, qualityActions, workflowRuns,
-  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { expect } from "vitest";
 import { parseObject } from "../../adapters/utils.js";
 import { promoteDeferredWakeupRequest, promoteQueuedWakeupRequest,

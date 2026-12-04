@@ -1,8 +1,8 @@
 import {
   buildThinAdapterBaseEnv,
   resolveThinAdapterCwd,
-} from "@paperclipai/adapter-utils";
-import { asStringArray } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { asStringArray } from "@paperwork/adapter-utils/server-utils";
 
 export interface ResolvedWorkspace {
   cwd: string;

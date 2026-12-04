@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, approvals } from "@paperclipai/db";
+import { createDb, approvals } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedReplacement } from "./helpers/replacement-scenario.js";
 import { mountWorkflowReplacementRoutes } from "../routes/workflow-replacement.js";

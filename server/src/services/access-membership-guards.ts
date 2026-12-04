@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companyMemberships, permissionGroupMembers, principalPermissionGrants } from "@paperclipai/db";
-import { PERMISSION_KEYS, type PermissionKey } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { companyMemberships, permissionGroupMembers, principalPermissionGrants } from "@paperwork/db";
+import { PERMISSION_KEYS, type PermissionKey } from "@paperwork/shared";
 import { badRequest, conflict, forbidden } from "../errors.js";
 
 export const INVITE_HUMAN_ROLES = ["admin", "member", "viewer"] as const;

@@ -7,9 +7,9 @@
 
 import { Router, type Request } from "express";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { evaluatorCandidateRuns, heartbeatRuns, issues, qualityActions } from "@paperclipai/db";
-import { uuidSchema, type QualityAgentActor } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { evaluatorCandidateRuns, heartbeatRuns, issues, qualityActions } from "@paperwork/db";
+import { uuidSchema, type QualityAgentActor } from "@paperwork/shared";
 import { conflict, forbidden, notFound } from "../errors.js";
 import { submitQualityCandidate } from "../services/quality/evaluation-candidates.js";
 import { openQualityCase, readQualityCheck } from "../services/quality/evaluation-reader.js";

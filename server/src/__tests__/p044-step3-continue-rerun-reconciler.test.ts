@@ -2,7 +2,7 @@ import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { workflowDefinitions, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { workflowDefinitions, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { workflowRoutes } from "../routes/workflows.js";
 import { workflowService } from "../services/workflow/engine.js";

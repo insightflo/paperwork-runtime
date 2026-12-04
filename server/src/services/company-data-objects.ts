@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { Readable } from "node:stream";
-import type { Db } from "@paperclipai/db";
-import { isSafeCompanyDataStorageKeyPrefix, normalizeCompanyDataStorageKeyPrefix, type CompanyDataStorageConfig } from "@paperclipai/shared/validators/company-data-storage";
+import type { Db } from "@paperwork/db";
+import { isSafeCompanyDataStorageKeyPrefix, normalizeCompanyDataStorageKeyPrefix, type CompanyDataStorageConfig } from "@paperwork/shared/validators/company-data-storage";
 import { badRequest, notFound } from "../errors.js";
 import { loadConfig } from "../config.js";
 import type { CompanyDataStorageService } from "./company-data-storage.js";

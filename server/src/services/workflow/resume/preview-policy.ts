@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { toolDefinitions, type Db } from "@paperclipai/db";
+import { toolDefinitions, type Db } from "@paperwork/db";
 import type { WorkflowStep } from "../dag-engine.js";
 import { hashStructuredValue } from "../../issue-execution-cards/hash.js";
 import {

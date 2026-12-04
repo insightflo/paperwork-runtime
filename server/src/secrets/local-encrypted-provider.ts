@@ -4,7 +4,7 @@ import path from "node:path";
 import type { SecretProviderModule, StoredSecretVersionMaterial } from "./types.js";
 import { badRequest } from "../errors.js";
 import { resolveDefaultSecretsKeyFilePath } from "../home-paths.js";
-import { resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import { resolvePaperworkEnvKey } from "@paperwork/shared/env-compat";
 
 interface LocalEncryptedMaterial extends StoredSecretVersionMaterial {
   scheme: "local_encrypted_v1";

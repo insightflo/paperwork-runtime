@@ -5,8 +5,8 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import {
   activityLog, agentWakeupRequests, agents, companies, getEmbeddedPostgresTestSupport, heartbeatRuns, issues,
   missions, operatorDecisionContinuations, operatorDecisions, startEmbeddedPostgresTestDatabase, type Db,
-} from "@paperclipai/db";
-import * as schema from "@paperclipai/db/schema/index";
+} from "@paperwork/db";
+import * as schema from "@paperwork/db/schema/index";
 import { and, eq, inArray } from "drizzle-orm";
 import { HUMAN_OPERATOR_REQUEST_ACTION } from "../../services/missions/human-operator-alert-events.js";
 

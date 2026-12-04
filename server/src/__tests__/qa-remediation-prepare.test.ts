@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import {
   agentWakeupRequests, agents, companies, heartbeatRuns, issueWorkProducts, issues, missions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordWorkflowValidationVerdict } from "../services/workflow/validation-verdict-ledger.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { createQaCorrectionTestDb } from "./helpers/qa-correction-fixture.js";

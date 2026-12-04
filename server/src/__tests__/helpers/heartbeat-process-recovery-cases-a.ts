@@ -10,7 +10,7 @@ import path from "node:path";
 import { type ChildProcess } from "node:child_process";
 import { eq } from "drizzle-orm";
 import { expect, it, beforeAll } from "vitest";
-import { createDb, agents, agentWikiEntries, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRuns, issues, issueComments, missions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, agents, agentWikiEntries, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRuns, issues, issueComments, missions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { runningProcesses } from "../../adapters/index.ts";
 import { heartbeatService } from "../../services/heartbeat.ts";
 import { approvalWaitFixtures } from "./approval-wait-fixtures.js";

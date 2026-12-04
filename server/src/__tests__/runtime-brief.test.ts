@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief, readRunToolContract } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief, readRunToolContract } from "@paperwork/adapter-utils";
 
 describe("run tool contract parsing", () => {
   const legacy = {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { issueComments, issues, missionDelegations, missions, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import { issueComments, issues, missionDelegations, missions, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import { buildMissionDetail } from "../services/missions/mission-detail.js";
 import { seedTerminalTransaction, startTerminalTransactionDatabase, terminalState } from "./helpers/mission-terminal-transaction.js";
 

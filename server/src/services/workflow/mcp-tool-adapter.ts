@@ -1,7 +1,7 @@
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
 import { persistArtifact, redactSecret } from "./http-tool-adapter.js";

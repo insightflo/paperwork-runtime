@@ -1,12 +1,12 @@
 import { and, desc, eq, inArray, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, issues } from "@paperwork/db";
 import type {
   HeartbeatRunAttention,
   HeartbeatRunAttentionItem,
   HeartbeatRunAttentionSummary,
   HeartbeatRunStatus,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 export const HEARTBEAT_RUN_ATTENTION_DEFAULT_LIMIT = 50;
 export const HEARTBEAT_RUN_ATTENTION_MAX_LIMIT = 200;

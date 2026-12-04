@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import type { BillingType } from "@paperclipai/shared";
-import { heartbeatRuns, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import type { BillingType } from "@paperwork/shared";
+import { heartbeatRuns, issues } from "@paperwork/db";
 import type { AdapterExecutionResult } from "../adapters/index.js";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";

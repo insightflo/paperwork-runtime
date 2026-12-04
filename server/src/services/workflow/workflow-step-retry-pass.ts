@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import { isQaLikeStep } from "../missions/supervision-helpers.js";
 import { isWorkflowControlNode } from "./control-flow/control-node-executor.js";

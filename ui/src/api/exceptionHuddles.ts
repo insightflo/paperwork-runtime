@@ -4,7 +4,7 @@ import type {
   ExceptionHuddleDecision,
   ExceptionHuddleMetadata,
   ExceptionHuddleRole,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 export type {
   ExceptionHuddleDecision,
@@ -12,7 +12,7 @@ export type {
   ExceptionHuddleMetadata,
   ExceptionHuddleRole,
   ExceptionHuddleStatus,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 export type ExceptionHuddleDecisionInput = Omit<ExceptionHuddleDecision, "forcedByChair"> & {
   forcedByChair?: boolean;

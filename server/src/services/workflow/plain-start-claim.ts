@@ -1,5 +1,5 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
 import { validReplacementStart } from "./replacement-start-evidence.js";
 import type { WorkflowRunStartHooks } from "./workflow-run-start.js";
 

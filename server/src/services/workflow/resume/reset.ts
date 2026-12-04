@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { badRequest, conflict } from "../../../errors.js";
 import {
   appendWorkflowAuthorityTransition,

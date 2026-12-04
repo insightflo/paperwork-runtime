@@ -7,7 +7,7 @@ import type {
   HeartbeatRun,
   HeartbeatRunAttentionItem,
   HeartbeatRunCursor,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 const ATTENTION_PAGE_SIZE = 50;
 

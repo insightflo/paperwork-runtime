@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 
-// Mock @paperclipai/db to prevent the postgres transitive import from breaking vitest
-vi.mock("@paperclipai/db", () => ({
+// Mock @paperwork/db to prevent the postgres transitive import from breaking vitest
+vi.mock("@paperwork/db", () => ({
   workflowDefinitions: {},
   workflowRuns: {},
   workflowStepRuns: {},

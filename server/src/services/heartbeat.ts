@@ -13,9 +13,9 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, is, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { withTxTimeout } from "@paperclipai/db";
-import type { BillingType, HeartbeatRunStatus } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { withTxTimeout } from "@paperwork/db";
+import type { BillingType, HeartbeatRunStatus } from "@paperwork/shared";
 import {
   agents,
   agentRuntimeState,
@@ -42,7 +42,7 @@ import {
   projectWorkspaces,
   workflowDefinitions,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -76,11 +76,11 @@ import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
 import { issueTerminalChildGraceMs, scheduleIssueTerminalChildTermination, sharedActiveRunExecutions } from "./heartbeat-execution-state.js";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import {
   makeTurnBudgetContinuationCheckpoint,
   readTurnBudgetContinuationCheckpoint,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import {
   enforceTurnBudgetContinuationAdmissionAtDispatch,
   assertTurnBudgetContinuationRuntimeResume,
@@ -347,7 +347,7 @@ import {
   countSessionFileMessages,
   hasSessionCompactionThresholds,
   RUN_TOOL_CONTRACT_CONTEXT_KEY,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 
 export {
   extractClaimedArtifactPathsFromText,

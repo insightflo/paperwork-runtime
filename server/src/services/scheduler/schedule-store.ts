@@ -5,8 +5,8 @@
  * Provides CRUD operations for agent wakeup schedules.
  */
 
-import type { Db } from "@paperclipai/db";
-import { missions, schedules } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { missions, schedules } from "@paperwork/db";
 import { eq, and, desc, sql, isNull } from "drizzle-orm";
 import { computeNextRun } from "./cron-wakeup.js";
 import type {

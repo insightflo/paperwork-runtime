@@ -9,7 +9,7 @@
 //   422 로 fail-closed 된다(호출자가 삼키지 않음). missionService 를 import 하지 않는다.
 
 import { and, desc, eq } from "drizzle-orm";
-import { workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 

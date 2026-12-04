@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, companies, missions, workflowRuns, workflowStepRuns, workflowRunDefinitions } from "@paperclipai/db";
+import { createDb, companies, missions, workflowRuns, workflowStepRuns, workflowRunDefinitions } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedReplacement } from "./helpers/replacement-scenario.js";
 import { admitReplacement } from "../services/workflow/replacement-admission.js";

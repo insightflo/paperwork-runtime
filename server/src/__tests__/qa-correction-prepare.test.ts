@@ -5,7 +5,7 @@ import {
   agentWakeupRequests, heartbeatRuns, issues, missions, qualityActionGroups, qualityActions, qualityEvidenceRefs,
   qualityPolicyUsage, qualityPolicyVersions, workflowDefinitions, workflowRuns, workflowStepOutputBindings,
   workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { beginQaCorrection } from "../services/workflow/control-flow/qa-correction-prepare.js";
 import { readQaCorrectionQuality } from "../services/workflow/control-flow/qa-correction-authority.js";
 import { hashQaCorrectionPayload } from "../services/workflow/control-flow/qa-correction-contract.js";

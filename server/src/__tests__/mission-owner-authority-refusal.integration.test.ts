@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { createDb, agents, missions, workflowRecoveryAuthorities, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { createDb, agents, missions, workflowRecoveryAuthorities, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { setRunRecoveryFlags } from "./helpers/run-reopen-guard-fixture.js";
 import { drainHeartbeatRuns } from "./helpers/cap-override-fixtures.js";

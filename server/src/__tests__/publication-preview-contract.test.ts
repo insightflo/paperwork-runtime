@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { workflowStepRuns } from '@paperclipai/db';
+import { workflowStepRuns } from '@paperwork/db';
 import { database, fixture } from './helpers/qa-receipt-fixture.js';
 import { publicationPreviewProvider } from '../services/workflow/publication-preview-contract.js';
 import { freezeArtifactAttempt } from '../services/workflow/artifact-contract-runtime.js';

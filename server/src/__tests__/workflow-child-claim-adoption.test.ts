@@ -17,7 +17,7 @@ import {
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -32,7 +32,7 @@ if (!embeddedPostgresSupport.supported) {
   );
 }
 
-import { agents } from "@paperclipai/db";
+import { agents } from "@paperwork/db";
 import { adoptChildForWaitingStep } from "../services/workflow/workflow-child-execution.js";
 import { claimChildInvocation } from "../services/workflow/workflow-child-invocation-claim.js";
 import {

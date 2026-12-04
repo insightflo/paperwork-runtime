@@ -29,7 +29,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   findLatestAuthorizedMissionOwnerPlanDecision,
   hashOwnerPlanDecision,

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CompanyLanguageProvider } from "../lib/companyLanguage";
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import { OperatorDecisionCard } from "./OperatorDecisionCard";
 
 vi.mock("../lib/router", () => ({

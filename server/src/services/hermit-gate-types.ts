@@ -13,7 +13,7 @@ export const DEFAULT_AUDIT_THRESHOLD = 25;
 
 /** 내부 패키지 src 내부 경로 직접 import 금지 패턴. */
 export const DEEP_IMPORT_PATTERNS: RegExp[] = [
-  /@paperclipai\/[^/]+\/src\//,
+  /@(?:paperwork|paperclipai)\/[^/]+\/src\//,
   /\.\.\/\.\.\/packages\/[^/]+\/src\//,
 ];
 

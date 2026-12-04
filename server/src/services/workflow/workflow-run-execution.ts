@@ -7,7 +7,7 @@
 //   [descope v1 D3] 수동 resume/native-continuation 옵션은 존재하지 않는다 — 입력에 intent 가
 //   없으며 자식 초기화는 전체 신원 임대 소유자만 수행한다.
 // [authority] 내구 레코드만이 권위(규칙 7/8) — outcome 은 스냅숏 status/텍스트에서 추론하지 않는다.
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   assertWorkflowToolStepsReady,
   getWorkflowExecutionResultSnapshot,

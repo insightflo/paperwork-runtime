@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { activityLog, agentApiKeys, agents, boardApiKeys } from "@paperclipai/db";
+import { activityLog, agentApiKeys, agents, boardApiKeys } from "@paperwork/db";
 import { createLocalAgentJwt, verifyLocalAgentJwt } from "../agent-auth-jwt.js";
 import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";

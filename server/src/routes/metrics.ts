@@ -7,7 +7,7 @@
 
 import { Router } from "express";
 import client from "prom-client";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { createRuntimeMetricsMonitor, createDbMetricsMonitor, createTelegramMetricsSender, type MonitorAlertSender } from "../services/runtime-metrics-monitor.js";
 

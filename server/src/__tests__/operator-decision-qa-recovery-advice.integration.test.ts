@@ -4,7 +4,7 @@ import {
   activityLog, agentWakeupRequests, createDb, issueComments, issueWorkProducts, issues,
   operatorDecisionContinuations, operatorDecisions, workflowRuns, workflowStepInvocations,
   workflowDefinitions, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import type { HistoricalQaSourceDefectCardIdentityInput } from "../services/workflow/qa-source-defect-card-historical-v3.js";
 import { buildHistoricalV3Candidates } from "../services/workflow/qa-source-defect-card-historical-v3.js";

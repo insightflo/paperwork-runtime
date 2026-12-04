@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentToolGrants, agents, companies, createDb, toolDefinitions } from "@paperclipai/db";
+import { agentToolGrants, agents, companies, createDb, toolDefinitions } from "@paperwork/db";
 import { validateDeclaredStructuralPlan } from "../services/missions/structural-materialization.js";
 import {
   STRUCTURAL_VALIDATION_CAPABILITY,

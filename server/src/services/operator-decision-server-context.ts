@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import { missionPlanArtifacts, type Db } from "@paperclipai/db";
+import { missionPlanArtifacts, type Db } from "@paperwork/db";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

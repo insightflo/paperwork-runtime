@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import {
   agents, agentToolGrants, companies, issues, missionPlanArtifacts, missions, toolDefinitions,
   workflowDefinitions, workflowRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../../middleware/index.js";
 import { workflowAgentApiRoutes } from "../../routes/workflow-agent-api.js";
 import { missionPlanArtifactService } from "../../services/mission-plan-artifacts.js";

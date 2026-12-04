@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { activityLog, effectIntents, workflowRuns, workflowStepRuns, type Db, type EffectIntent } from "@paperclipai/db";
-import type { ArtifactContract } from "@paperclipai/shared";
+import { activityLog, effectIntents, workflowRuns, workflowStepRuns, type Db, type EffectIntent } from "@paperwork/db";
+import type { ArtifactContract } from "@paperwork/shared";
 
 export const CMS_PUBLISH_EFFECT_KIND = "workflow.cms_publish";
 export const DEFAULT_PUBLICATION_EFFECT_KIND = "workflow.external_effect";

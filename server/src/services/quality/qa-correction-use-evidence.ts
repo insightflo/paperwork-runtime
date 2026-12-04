@@ -2,10 +2,10 @@ import { and, eq, inArray, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { activityLog, assets, issueAttachments, qualityActions, qualityEvidenceRefs,
-  qualityOccurrences, qualityReviewItems } from "@paperclipai/db";
+  qualityOccurrences, qualityReviewItems } from "@paperwork/db";
 import { nativeBindingSchema, outputCorrectionScopeSchema, qualityEffectSchema, qualityTargetSchema,
   retryEnvelopeSchema, sourceAttemptSchema, STORAGE_PROVIDERS, uuidSchema,
-  type ArtifactRef, type OutputCorrectionScope, type SourceAttempt } from "@paperclipai/shared";
+  type ArtifactRef, type OutputCorrectionScope, type SourceAttempt } from "@paperwork/shared";
 import { type PutFileResult } from "../../storage/index.js";
 import { evidenceContractSchema, evidenceError, hashContract, parseEvidence, type QualityTx } from "./contract.js";
 import { readVerifiedEvidenceUpload } from "./evidence-store.js";

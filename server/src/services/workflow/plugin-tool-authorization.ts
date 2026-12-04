@@ -1,4 +1,4 @@
-import { readRunToolContract } from "@paperclipai/adapter-utils";
+import { readRunToolContract } from "@paperwork/adapter-utils";
 
 export type RunToolAuthorizationActor =
   | { type: "agent"; agentId: string; companyId: string }

@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActivityEvent, Project } from "@paperclipai/shared";
+import type { ActivityEvent, Project } from "@paperwork/shared";
 import { ActivityRow } from "../components/ActivityRow";
 import { CommandPalette } from "../components/CommandPalette";
 import { ProjectProperties } from "../components/ProjectProperties";

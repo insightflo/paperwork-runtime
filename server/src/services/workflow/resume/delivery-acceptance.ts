@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
-import { companies, workflowResumeExecutions, workflowResumeRequests } from "@paperclipai/db";
+import { companies, workflowResumeExecutions, workflowResumeRequests } from "@paperwork/db";
 import { resumeLeaseUntil, type ClaimedResumeRequestRow } from "./execution-queue.js";
 import { budgetBlockers } from "./preview-facts.js";
 import type { ResumeSerializationContext } from "./serialization.js";

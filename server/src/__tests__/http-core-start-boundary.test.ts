@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { toolDefinitions, workflowStepRuns, type Db } from "@paperclipai/db";
+import { toolDefinitions, workflowStepRuns, type Db } from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createFrozenRun,

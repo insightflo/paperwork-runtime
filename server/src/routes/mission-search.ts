@@ -18,8 +18,8 @@
 
 import { Router } from "express";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns } from "@paperwork/db";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 import {
   MISSION_SEARCH_SCOPES,

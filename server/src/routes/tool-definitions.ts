@@ -3,12 +3,12 @@ import { secretService } from "../services/secrets.js";
 import { REDACTED_EVENT_VALUE, sanitizeRecord } from "../redaction.js";
 import { isSensitiveToolEnvKey } from "../services/tool-env-sensitivity.js";
 import { toolProgressRoutes } from "./tool-progress.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   createToolDefinitionSchema,
   testToolSchema,
   updateToolDefinitionSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { logActivity } from "../services/activity-log.js";

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts, type Db } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedGateWorld, checkoutReviewer, readAndVerify, GATE_CHECK_ID, GATE_DECISION_HASH } from "./helpers/plan-qa-addendum.js";
 import { buildPlanQaScope, readPlanQaCheck, verifyPlanQaSubmission, readVerifiedPlanQaGate, planQaGateMode } from "../services/missions/plan-qa-addendum-gate.js";

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { agents, companies, heartbeatRuns, issueComments, issues, missions, type createDb } from "@paperclipai/db";
+import { agents, companies, heartbeatRuns, issueComments, issues, missions, type createDb } from "@paperwork/db";
 
 export async function seedMissionOwnerTaskContextFixture(db: ReturnType<typeof createDb>, issueKind: string, description?: string) {
   const companyId = randomUUID();

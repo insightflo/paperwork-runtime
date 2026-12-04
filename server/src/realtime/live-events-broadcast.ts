@@ -1,4 +1,4 @@
-import type { LiveEvent } from "@paperclipai/shared";
+import type { LiveEvent } from "@paperwork/shared";
 
 export const MAX_LIVE_EVENT_BUFFERED_AMOUNT_BYTES = 8 * 1024 * 1024;
 

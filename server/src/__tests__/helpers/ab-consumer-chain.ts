@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { expect } from "vitest";
-import { issues, workflowStepRuns, type Db } from "@paperclipai/db";
+import { issues, workflowStepRuns, type Db } from "@paperwork/db";
 import { admittedProducer } from "./admitted-producer.js";
 import { workProductService } from "../../services/work-products.js";
 import { processQueuedWorkflowToolStepRuns, syncWorkflowRunState } from "../../services/workflow/dag-engine.js";

@@ -1,6 +1,6 @@
 import { and, eq, inArray, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { agents, agentWakeupRequests, issues, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, issues, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { budgetService } from "../budgets.js";
 import { applyIssueCreatedSideEffects } from "../issue-create-side-effects.js";

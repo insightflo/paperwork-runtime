@@ -5,7 +5,7 @@ import {
   activityLog, agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issueComments, issueWorkProducts, issues, missions,
   operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns, workflowTransitionEvents,
   workflowStepInvocations, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { loadOperatorDecisionProjections } from "../services/operator-decision-view.js";
 import { evaluateRecoveryAdvice, loadRecoveryAdviceFacts } from "../services/operator-decision-recovery-advice.js";

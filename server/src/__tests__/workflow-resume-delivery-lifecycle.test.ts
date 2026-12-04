@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, missionAgentRuntimes, workflowRuns, type Db } from "@paperclipai/db";
+import { createDb, missionAgentRuntimes, workflowRuns, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   LIFECYCLE_STEP_ID,

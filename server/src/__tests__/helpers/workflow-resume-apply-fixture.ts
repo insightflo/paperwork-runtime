@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { Express } from "express";
-import type { ResumeRequestBody } from "@paperclipai/shared";
+import type { ResumeRequestBody } from "@paperwork/shared";
 import type { ReviewedResumePolicy } from "../../services/workflow/resume/reviewed-policy.js";
 import {
   captureHttpError,

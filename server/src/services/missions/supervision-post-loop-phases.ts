@@ -10,8 +10,8 @@
 // MissionPostLoopPhaseInputs 하나로 받는다. 반환은 원본의 세 return(MissionOwnerSupervisionResult)을
 // 그대로 이어받는다. 호출부는 이 함수를 즉시 return 하므로 추가 await·분기 없이 의미가 동일하다.
 // 입력 필드를 바꾸면 supervision-main.ts 의 호출 인자도 함께 고쳐야 한다(타입 검사가 잡는다).
-import { issueComments, issues } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { issueComments, issues } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { logger } from "../../middleware/logger.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowResumeExecutions, workflowResumeRequests } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowResumeExecutions, workflowResumeRequests } from "@paperwork/db";
 
 /**
  * [파일 목적] Task6b-2 durable resume delivery 의 bounded claim 계층. pending_delivery 요청과

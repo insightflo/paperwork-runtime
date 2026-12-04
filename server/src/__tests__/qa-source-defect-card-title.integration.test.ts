@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
 import { eq } from "drizzle-orm";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import { ensureQaSourceDefectOwnerCard } from "../services/workflow/qa-source-defect-owner-card.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

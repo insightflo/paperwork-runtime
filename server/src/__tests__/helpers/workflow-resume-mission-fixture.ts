@@ -14,7 +14,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { readResumeMissionHistory } from "../../services/workflow/resume/read-model-mission.js";
 import type { ResumeExecutionHistoryScope } from "../../services/workflow/resume/read-model.js";
 import {

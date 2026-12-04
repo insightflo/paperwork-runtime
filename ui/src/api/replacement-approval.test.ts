@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Approval } from "@paperclipai/shared";
+import type { Approval } from "@paperwork/shared";
 import { approvalsApi } from "./approvals";
 import { api } from "./client";
 vi.mock("./client", () => ({ api: { post: vi.fn().mockResolvedValue({}), get: vi.fn() } }));

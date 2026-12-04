@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   issueWorkProducts, workflowDefinitions, workflowStepOutputBindings, workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { database, fixture } from "./helpers/qa-receipt-fixture.js";
 import { digest } from "../services/workflow/artifact-files.js";
 import { freezeArtifactAttempt, type FrozenArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";

@@ -1,7 +1,7 @@
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { toolDefinitions, toolExecutionHeartbeats } from "@paperclipai/db";
+import { toolDefinitions, toolExecutionHeartbeats } from "@paperwork/db";
 import { executeToolTest } from "../services/tools/test-executor.js";
 import { event, httpConfig, policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 import { httpFixtures } from "./helpers/tool-progress-http.js";

@@ -5,7 +5,7 @@ import {
   activityLog, agents, assets, companies, companyLogos, createDb,
   executionWorkspaces, goals, heartbeatRuns, issues, projects,
   routines, schedules, workflowDefinitions, workflowRuns, workspaceRuntimeServices,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   buildCompanyPurgePlan,
   purgeCompanyDbRowsInTx,

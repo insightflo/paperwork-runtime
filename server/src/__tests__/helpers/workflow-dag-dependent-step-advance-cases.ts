@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it, type Mock } from "vitest";
-import { agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperwork/db";
 import { issueService } from "../../services/issues.js";
 import { executeWorkflowRun, syncWorkflowRunForIssue } from "../../services/workflow/dag-engine.js";
 

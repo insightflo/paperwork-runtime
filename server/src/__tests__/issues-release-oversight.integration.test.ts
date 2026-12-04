@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, createDb, heartbeatRuns, issues, operatorDecisionContinuations } from "@paperclipai/db";
+import { agentWakeupRequests, createDb, heartbeatRuns, issues, operatorDecisionContinuations } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { issueService } from "../services/issues.js";
 import { operatorDecisionContinuationWorker } from "../services/operator-decision-continuation-worker.js";

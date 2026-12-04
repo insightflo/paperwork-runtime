@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agents, agentToolGrants, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, issueWorkProducts,
   missions, toolDefinitions, workflowDefinitions, workflowRecoveryAuthorities, workflowRuns,
-  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

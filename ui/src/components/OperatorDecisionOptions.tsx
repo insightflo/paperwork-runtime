@@ -1,4 +1,4 @@
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import { cn } from "../lib/utils";
 import { OperatorDecisionFacts, uniqueDecisionFacts } from "./OperatorDecisionFacts";

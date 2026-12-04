@@ -1,7 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import type { SharedTableRowPayload } from "@paperclipai/db/schema/workspace_primitives";
+import type { Db } from "@paperwork/db";
+import type { SharedTableRowPayload } from "@paperwork/db/schema/workspace_primitives";
 import { badRequest, conflict, notFound, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { globalSharedTableStore as tables } from "../services/agent-shared-tables.js";

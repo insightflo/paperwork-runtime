@@ -3,11 +3,11 @@ import type {
   UpdateCompanyBranding,
   CompanyDefaultLanguage,
   WorkspaceCapabilitiesSnapshot,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type {
   CompanyDecommissionRequest,
   CompanyDecommissionResponse,
-} from "@paperclipai/shared/types/company-decommission";
+} from "@paperwork/shared/types/company-decommission";
 import { api } from "./client";
 
 export type CompanyStats = Record<string, { agentCount: number; issueCount: number }>;

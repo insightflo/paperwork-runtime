@@ -19,7 +19,7 @@ import {
   workflowRuns,
   workflowTerminalDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
@@ -31,7 +31,7 @@ import {
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
   type MissionOwnerHumanInputCardSpec,
 } from "../services/missions/mission-owner-human-input-card.js";
-import { createOperatorDecisionSchema, operatorDecisionDefinitionSchema } from "@paperclipai/shared/validators/operator-decision";
+import { createOperatorDecisionSchema, operatorDecisionDefinitionSchema } from "@paperwork/shared/validators/operator-decision";
 import { publishLiveEvent } from "../services/live-events.js";
 import { createWorkflowRunWithDefinition } from "../services/workflow/workflow-run-create.js";
 

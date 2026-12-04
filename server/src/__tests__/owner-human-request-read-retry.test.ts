@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { readOwnerHumanRequest } from "../services/missions/owner-human-request-read.js";
 
 const ACTOR = {

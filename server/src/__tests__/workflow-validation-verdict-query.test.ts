@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PgSelectBase } from "drizzle-orm/pg-core";
-import { createDb } from "@paperclipai/db";
+import { createDb } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { loadLatestValidationVerdicts } from "../services/workflow/dag-validation-verdicts.js";
 

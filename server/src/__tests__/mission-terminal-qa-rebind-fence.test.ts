@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, companies, createDb, missions, operatorDecisions, workflowDefinitions,
   workflowQaRebindClaims, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { ensureQaRebindCard } from "../services/workflow/qa-rebind-card.js";
 import { lockMissionTerminalFence } from "../services/missions/terminal-cleanup-fence.js";

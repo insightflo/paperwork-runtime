@@ -10,7 +10,7 @@ import {
   heartbeatRuns,
   issues,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import { heartbeatService } from "../services/heartbeat.ts";
 import {

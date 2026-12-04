@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import { companies, issues, type Db } from "@paperclipai/db";
+import { companies, issues, type Db } from "@paperwork/db";
 import { logActivity } from "../activity-log.js"; import { issueService } from "../issues.js";
 import { buildTerminalCloseoutComment } from "../missions/system-comment-display.js";
 import { RECOVERY_UNBLOCK_ORIGIN_KIND } from "../missions/recovery-ownership-guard.js";

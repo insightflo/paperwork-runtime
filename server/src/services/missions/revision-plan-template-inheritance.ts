@@ -27,8 +27,8 @@
 // [수정시 주의] 유닛 순서와 상속 대상 외 필드·원본 delta 객체를 바꾸지 않는다. 거부 진단은 기존 코드
 //   (mission_revision_delta_invalid / mission_revision_unit_reference_ambiguous)를 재사용한다.
 import { and, eq } from "drizzle-orm";
-import { workflowDefinitions, type Db } from "@paperclipai/db";
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
+import { workflowDefinitions, type Db } from "@paperwork/db";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
 import { computePaqoDefinitionHash } from "../workflow/paqo-definition-identity.js";
 import { STEP_REF_TOKEN, rewriteToolArgsStepReferences } from "./structural-materialization.js";
 import type { RevisionPlanDeltaDiagnostic } from "./revision-plan-delta.js";

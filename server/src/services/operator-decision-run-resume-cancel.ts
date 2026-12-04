@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, like, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];

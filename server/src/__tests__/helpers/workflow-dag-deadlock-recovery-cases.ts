@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { companies, issueComments, issues, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { companies, issueComments, issues, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperwork/db";
 import { reconcileDeadlockedWorkflowRuns } from "../../services/workflow/reconciler.js";
 
 export function registerWorkflowDagDeadlockRecoveryCases(

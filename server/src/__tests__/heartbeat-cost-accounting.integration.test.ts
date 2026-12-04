@@ -4,7 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, agents, companies, costEvents, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { createDb, agents, companies, costEvents, heartbeatRuns, issues, missions } from "@paperwork/db";
 import { execute } from "../../../packages/adapters/pi-local/src/server/execute.js";
 import { parsePiJsonl } from "../../../packages/adapters/pi-local/src/server/parse.js";
 import { resetPiModelsCacheForTests } from "../../../packages/adapters/pi-local/src/server/models.js";

@@ -1,12 +1,12 @@
 import type { Router } from "express";
 import { and, eq, inArray } from "drizzle-orm";
-import { workflowTransitionEvents, type Db, type issues } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db, type issues } from "@paperwork/db";
 import type {
   missionOwnerDecisionSubmitSchema,
   MissionOwnerDecisionSubmit,
-} from "@paperclipai/shared/validators/workflow-agent-api";
-import type { ownerSelfReplacementSchema, OwnerSelfReplacement } from "@paperclipai/shared/validators/workflow-replacement";
-import type { ownerExecuteApiSchema, OwnerExecuteApi } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/shared/validators/workflow-agent-api";
+import type { ownerSelfReplacementSchema, OwnerSelfReplacement } from "@paperwork/shared/validators/workflow-replacement";
+import type { ownerExecuteApiSchema, OwnerExecuteApi } from "@paperwork/shared/validators/mission-owner-authority";
 import type { validate } from "../middleware/validate.js";
 import type { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";
 import type { assertCompanyAccess, getActorInfo } from "./authz.js";

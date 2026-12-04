@@ -20,8 +20,8 @@
 // [수정시 영향] failureClass/reason 분기가 바뀌면 owner-action-completion · app.ts callback 의
 //   dispatchKind 매핑과 done closeout guard 가 정렬되어야 한다.
 import { and, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { wakeExistingWorkflowStepIssue, WorkflowStep } from "./dag-engine.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { queueSourceIssueResume } from "./source-issue-recovery-accept.js";

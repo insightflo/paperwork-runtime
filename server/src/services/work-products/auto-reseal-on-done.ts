@@ -2,8 +2,8 @@
 //   수정하고 work-products API 재등록을 빠뜨린 로컬 산출물을 서버가 결정적으로 자동 재봉인한다.
 //   기존 registeredProducer + sealProducerWrite 보안 경계를 그대로 재사용하며 all-or-nothing 트랜잭션으로 동작.
 import { and, eq, inArray, ne } from "drizzle-orm";
-import { activityLog, issueWorkProducts, type Db } from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { activityLog, issueWorkProducts, type Db } from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { logger } from "../../middleware/logger.js";
 import { registeredProducer } from "./producer-provenance.js";
 import { sealProducerWrite } from "./producer-seal.js";

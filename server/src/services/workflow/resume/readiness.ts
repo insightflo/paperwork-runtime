@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { validateStructuralGateReadinessForSteps } from "../control-flow/structural-gate-readiness.js";
 import { getStructuralTopologyErrors } from "../control-flow/structural-topology.js";
 

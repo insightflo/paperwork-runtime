@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   srbLinks,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const mocks = vi.hoisted(() => ({
   route: vi.fn(),
@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   srbRetryTransitionsInc: vi.fn(),
 }));
 
-vi.mock("@paperclipai/db", () => ({
+vi.mock("@paperwork/db", () => ({
   srbLinks: {
     id: "srb_links.id",
     localCompanyId: "srb_links.local_company_id",

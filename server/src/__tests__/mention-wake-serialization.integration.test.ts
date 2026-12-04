@@ -29,7 +29,7 @@ import {
   toolDefinitions,
   workflowTransitionEvents,
   workspaceRuntimeServices,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

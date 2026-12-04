@@ -12,8 +12,8 @@
 //   No fallback: missing/stale/non-official verdict, delayed old heartbeat, or null
 //   producerCompletedAt never qualifies. Pure DB read. Company-scoped (both sides).
 
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents } from "@paperwork/db";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { MissionSupervisionWorkflowStepRow } from "./mission-supervision-context.js";
 import { isStructuralGateStep } from "../workflow/control-flow/structural-gate.js";

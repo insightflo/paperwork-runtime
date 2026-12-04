@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import type { CompanyDecommissionMode } from "@paperclipai/shared/types/company-decommission";
+import type { Db } from "@paperwork/db";
+import type { CompanyDecommissionMode } from "@paperwork/shared/types/company-decommission";
 import { resolveCompanyScopedArtifactRoots, resolveEffectiveInstanceRoot } from "../disk-retention/artifact-resolver.js";
 import { resolveAllowlistedRoot, safeAssertContained, safeRemoveDirIfEmpty, safeUnlinkFile } from "../disk-retention/path-guard.js";
 import { preserveCompanyCodexConfigSnapshot } from "../disk-retention/quarantine.js";

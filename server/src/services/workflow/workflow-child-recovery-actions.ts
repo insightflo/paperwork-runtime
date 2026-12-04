@@ -10,8 +10,8 @@
 //   materialized 자식은 실행 재진입/시작 시각 재설정 없이 adoption 표시 복구만 받는다.
 // [authority] 모든 판정은 구조화 DB 레코드만 읽는다(규칙 7/8).
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { executeWorkflowRunWithStartOutcome } from "./dag-engine.js";
 import { failChildStep, runWorkflowChildCompletionHook } from "./workflow-child-completion.js";
 import { adoptChildForWaitingStep } from "./workflow-child-execution.js";

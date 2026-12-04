@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import type { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
-import type { workflowRuns, workflowStepRuns, issueWorkProducts } from "@paperclipai/db";
+import type { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
+import type { workflowRuns, workflowStepRuns, issueWorkProducts } from "@paperwork/db";
 import { stepCheckpointMismatches } from "./step-checkpoint-identity.js";
 
 type Producer = z.infer<typeof workProductProducerSchema>;

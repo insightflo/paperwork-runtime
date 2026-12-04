@@ -1,5 +1,5 @@
-import type { AdapterExecutionContext, AdapterExecutionResult } from "@paperclipai/adapter-utils";
-import { asNumber, asString, parseJson, parseObject, type RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
+import type { AdapterExecutionContext, AdapterExecutionResult } from "@paperwork/adapter-utils";
+import { asNumber, asString, parseJson, parseObject, type RunProcessResult } from "@paperwork/adapter-utils/server-utils";
 import {
   describeClaudeFailure,
   detectClaudeLoginRequired,

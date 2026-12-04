@@ -5,7 +5,7 @@ import { expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { agents, companies, missions, issues, heartbeatRuns, agentWakeupRequests, workflowDefinitions, workflowStepRuns, workflowRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agents, companies, missions, issues, heartbeatRuns, agentWakeupRequests, workflowDefinitions, workflowStepRuns, workflowRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../../adapters/types.js";
 import { createReplacementRootNotifications } from "../../services/issue-assignment-wakeup.js";
 import { freezeHeartbeatActualDrainIdentity } from "../../services/heartbeat-actual-drain.js";

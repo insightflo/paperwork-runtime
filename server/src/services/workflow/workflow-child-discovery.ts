@@ -7,12 +7,12 @@
 //   발견은 어떤 쓰기/실행도 수행하지 않는다 — 변경은 반드시 이후 잠금 하 최종 변이가 검증한다.
 // [authority] 내구 레코드만이 권위(규칙 7/8). 텍스트/추론 권위 없음.
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { ChildStartIdentity } from "./workflow-child-start-state.js";
 
 export type WorkflowChildStartDiscovery =

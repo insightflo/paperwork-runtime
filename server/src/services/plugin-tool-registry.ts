@@ -23,8 +23,8 @@ import { randomUUID } from "node:crypto";
 import type {
   PaperclipPluginManifestV1,
   PluginToolDeclaration,
-} from "@paperclipai/shared";
-import type { ToolRunContext, ToolResult, ExecuteToolParams } from "@paperclipai/plugin-sdk";
+} from "@paperwork/shared";
+import type { ToolRunContext, ToolResult, ExecuteToolParams } from "@paperwork/plugin-sdk";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import { observePluginTool, resolvePluginTool, type ObservedToolExecution } from "./plugin-tool-observation.js";
 import { logger } from "../middleware/logger.js";

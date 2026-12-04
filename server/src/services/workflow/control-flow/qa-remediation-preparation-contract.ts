@@ -17,7 +17,7 @@
 
 import path from "node:path";
 import { z } from "zod";
-import { workflowQaRemediationsSchema } from "@paperclipai/shared";
+import { workflowQaRemediationsSchema } from "@paperwork/shared";
 import { hashQaCorrectionPayload, qaCorrectionAttemptSchema, type QaCorrectionAttempt } from "./qa-correction-contract.js";
 import {
   QA_REMEDIATION_EVENT_TYPE, QA_REMEDIATION_MAX_FILE_BYTES, remediationIdempotencyKey,

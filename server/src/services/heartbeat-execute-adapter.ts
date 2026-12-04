@@ -11,14 +11,14 @@ import {
   type AdapterSessionUpdate,
   type ServerAdapterModule,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import {
   asString,
   isChildProcessStartRejectedError,
   parseObject,
   readPaperclipRuntimeSkillEntries,
   type PaperclipSkillEntry,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 import { resolveDefaultAgentWorkspaceDir } from "../home-paths.js";
 import { assertAdapterModelPreflight, type AdapterModelListFn } from "./heartbeat-adapter-preflight.js";
 import { executeWithUnknownSessionFreshRetry } from "./heartbeat-adapter-session-retry.js";

@@ -2,8 +2,8 @@ import {
   formatDatabaseBackupResult,
   runDatabaseBackup,
   type Db,
-} from "@paperclipai/db";
-import { resolveDbBackupFilenamePrefix } from "@paperclipai/db/db-defaults";
+} from "@paperwork/db";
+import { resolveDbBackupFilenamePrefix } from "@paperwork/db/db-defaults";
 import { logger } from "../middleware/logger.js";
 import {
   beginDatabaseBackupFlight,

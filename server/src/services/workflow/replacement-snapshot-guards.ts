@@ -1,4 +1,4 @@
-import type { missions, workflowRuns } from "@paperclipai/db";
+import type { missions, workflowRuns } from "@paperwork/db";
 import type { Express } from "express";
 export function replacementSourceEligible(mission: Pick<typeof missions.$inferSelect, "id" | "status"> | undefined,
   run: Pick<typeof workflowRuns.$inferSelect, "missionId" | "status" | "parentRunId" | "parentStepRunId" | "triggeredBy"> | undefined) {

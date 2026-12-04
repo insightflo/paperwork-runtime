@@ -6,7 +6,7 @@
 //   잔재가 남지 않는다(supervision 이 cap-override candidate 에서 선재 reopen 하지 않기 때문).
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, issues, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, issues, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
 import { missionService } from "../services/missions.js";

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { companies, createDb, pluginToolExecutionReceipts, startEmbeddedPostgresTestDatabase, type Db } from "@paperclipai/db";
-import { PLUGIN_RPC_ERROR_CODES, type JsonRpcResponse } from "@paperclipai/plugin-sdk";
+import { companies, createDb, pluginToolExecutionReceipts, startEmbeddedPostgresTestDatabase, type Db } from "@paperwork/db";
+import { PLUGIN_RPC_ERROR_CODES, type JsonRpcResponse } from "@paperwork/plugin-sdk";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJobRetention, createWorkerRpc, type PendingRequest } from "../services/plugin-job-rpc.js";

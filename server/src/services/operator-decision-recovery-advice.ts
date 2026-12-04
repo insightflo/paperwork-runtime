@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { and, eq, or, sql } from "drizzle-orm";
-import { operatorDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
+import { operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
+import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
 import { ownerHumanLifetimeSchema, ownerHumanLifetimeKey, sameOwnerHumanValue,
   OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, type OwnerHumanLifetime } from "./missions/owner-human-request-contract.js";
 import { buildHistoricalDefaultOwnerHumanInputVariant } from "./missions/mission-owner-human-default-definition.js";

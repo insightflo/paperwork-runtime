@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, issues, missionAgents, missionPlanArtifacts, missionSessions, missions, operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, issues, missionAgents, missionPlanArtifacts, missionSessions, missions, operatorDecisions } from "@paperwork/db";
 import type { MissionRow } from "../missions.js";
 import { logger } from "../../middleware/logger.js";
 import {

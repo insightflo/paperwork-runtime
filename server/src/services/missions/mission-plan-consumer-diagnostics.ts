@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import type { MissionPlanConsumerDiagnostic, MissionPlanConsumerDiagnosticFields } from "@paperclipai/shared/types/mission-plan-consumer";
+import type { Db } from "@paperwork/db";
+import type { MissionPlanConsumerDiagnostic, MissionPlanConsumerDiagnosticFields } from "@paperwork/shared/types/mission-plan-consumer";
 import type { RecordLatestAuthorizedMissionOwnerPlanDecisionResult } from "../mission-owner-plan-decisions.js";
 import type { MissionOwnerSupervisionAppliedAction } from "./supervision-types.js";
 import { logActivity } from "../activity-log.js";

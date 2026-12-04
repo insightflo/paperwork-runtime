@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { companies, missionPlanTemplates } from "@paperclipai/db";
+import { companies, missionPlanTemplates } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { createQualityTestDb, describeQualityDb } from "./helpers/quality-db.js";
 import { DEFAULT_MISSION_PLAN_TEMPLATES } from "../services/missions/mission-plan-template-defaults.js";

@@ -1,5 +1,5 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { z } from "zod";
 import { conflict, HttpError } from "../../errors.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./terminal-cleanup-fence.js";

@@ -6,7 +6,7 @@
 //   same-ID/self-cycle 유한 종료. 경합 증명은 실제 트랜잭션과 구조화 SQLSTATE 만 사용한다.
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agents,
@@ -19,7 +19,7 @@ import {
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

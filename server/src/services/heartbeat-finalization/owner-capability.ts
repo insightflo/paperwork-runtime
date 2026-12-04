@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentWakeupRequests,
   heartbeatRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { appendWorkflowAuthorityTransition } from "../workflow/authority/transitions.js";
 import { readAdmittedWorkflowIdentity } from "./producer-identity.js";
 

@@ -4,13 +4,13 @@ import { admittedProducer } from "./helpers/admitted-producer.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agents, companies, createDb, heartbeatRuns, issueComments, issues, issueWorkProducts,
   missionPlanQaVerdicts, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents } from "@paperclipai/db";
+  workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { buildMissionRevisionContext } from "../services/missions/mission-revision-context.js";
 import { buildRevisionMissionPlanningDescription } from "../services/missions/mission-revision-planning.js";
 import { buildMissionOwnerPlanningContext } from "../services/missions/mission-owner-planning-context.js";
 import { buildStepInputManifest } from "../services/step-input-manifest.js";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils/runtime-brief";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils/runtime-brief";
 
 describe("DB-only revision planning context", () => {
   let db: ReturnType<typeof createDb>;

@@ -1,9 +1,9 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq } from "drizzle-orm";
-import { workflowStepOutputBindings } from "@paperclipai/db";
-import { artifactRelativePathSchema, selectArtifactValues } from "@paperclipai/shared/validators/artifact-contract";
-import { toolArtifactContractSchema, toolArtifactReceiptSchema, workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { workflowStepOutputBindings } from "@paperwork/db";
+import { artifactRelativePathSchema, selectArtifactValues } from "@paperwork/shared/validators/artifact-contract";
+import { toolArtifactContractSchema, toolArtifactReceiptSchema, workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { readFrozenArtifactAttempt } from "../artifact-contract-runtime.js";
 import { readObject } from "../core-tool-context.js";
 import { captureArtifactRoot, digest, readArtifactBytes, type ArtifactRoot } from "../artifact-files.js";

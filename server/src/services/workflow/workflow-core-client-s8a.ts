@@ -7,7 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { resolveRustBinary } from "../rust-binary-resolver.js";
 import type { ResumeNode } from "./resume/types.js";
-import type { WorkflowStepContract, WorkflowStepMachineCheck } from "@paperclipai/shared";
+import type { WorkflowStepContract, WorkflowStepMachineCheck } from "@paperwork/shared";
 
 const TIMEOUT_MS = 10_000;
 const MAX_BUFFER_BYTES = 32 * 1024 * 1024;

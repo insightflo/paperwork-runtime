@@ -1,4 +1,4 @@
-import type { workflowRuns } from "@paperclipai/db";
+import type { workflowRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import { normalizeWorkflowStepContract } from "./step-contract.js";
 import { renderWorkflowRunTextTemplate } from "./dag-run-text-template.js";

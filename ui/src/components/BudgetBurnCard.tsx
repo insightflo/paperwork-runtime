@@ -1,6 +1,6 @@
 import { Link } from "@/lib/router";
 import { agentUrl, formatCents } from "../lib/utils";
-import type { Agent } from "@paperclipai/shared";
+import type { Agent } from "@paperwork/shared";
 
 export function budgetUtilization(spent: number, budget: number): number | null {
   if (budget <= 0) return null;

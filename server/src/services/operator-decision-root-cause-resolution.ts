@@ -1,6 +1,6 @@
 import { and, eq, gt } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { readTargetSnapshot } from "./operator-decision-currentness.js";
 
 // Resolved-root-cause probe. Snapshot values are used only as stable identifiers; every status

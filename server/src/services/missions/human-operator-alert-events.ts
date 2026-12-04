@@ -1,7 +1,7 @@
 import type { ExtractedMissionOwnerDecision } from "./mission-owner-recovery-events.js";
 import { publishLiveEvent } from "../live-events.js";
-import type { Db } from "@paperclipai/db";
-import { activityLog } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 
 export const HUMAN_OPERATOR_REQUEST_ACTION = "mission.owner.human_input_requested";

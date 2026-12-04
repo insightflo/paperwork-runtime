@@ -9,7 +9,7 @@ import {
   missionIssueHandoffs,
   missionAgentRuntimes,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { issueService } from "../services/issues.js";
 import {
   assertMissionRuntimeAcceptsWork,

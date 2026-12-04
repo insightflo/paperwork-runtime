@@ -1,5 +1,5 @@
 import type { CodexAuthAutoBlockInfo } from "./heartbeat-codex-auth-classification.js";
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import type { NoProgressAssessment } from "./heartbeat-no-progress.js";

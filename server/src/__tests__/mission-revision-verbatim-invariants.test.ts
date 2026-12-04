@@ -8,7 +8,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { workflowDefinitions, workflowStepRuns, createDb } from "@paperclipai/db";
+import { workflowDefinitions, workflowStepRuns, createDb } from "@paperwork/db";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createAdmittedWorkflowRun } from "../services/workflow/agent-run-create.js";
@@ -177,7 +177,7 @@ it("[입장 무변] 복사 A 라도 산출물 bytes 변조 후 입장은 여전�
     seedFromRun: { sourceWorkflowRunId: w.sourceRun.id, stepIds: [...w.admitStepIds] } }, w.board))
     .rejects.toThrow(/workflow_seed_/);
   // 거부는 부분 실행을 남기지 않는다(트랜잭션 롤백 — 이 미션에 새 run/스텝런 없음).
-  const { workflowRuns } = await import("@paperclipai/db");
+  const { workflowRuns } = await import("@paperwork/db");
   const newRuns = await db.select({ id: workflowRuns.id }).from(workflowRuns)
     .where(and(eq(workflowRuns.companyId, w.companyId), eq(workflowRuns.missionId, w.revision.id)));
   expect(newRuns).toEqual([]);

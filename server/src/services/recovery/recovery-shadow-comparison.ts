@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { missions, operatorDecisions, recoveryAnalyses, workflowRuns, type Db } from "@paperclipai/db";
-import type { RecoveryOption } from "@paperclipai/shared/validators/recovery-option";
+import { missions, operatorDecisions, recoveryAnalyses, workflowRuns, type Db } from "@paperwork/db";
+import type { RecoveryOption } from "@paperwork/shared/validators/recovery-option";
 import { notFound } from "../../errors.js";
 
 type SourceContext = { missionId?: string; workflowRunId?: string };

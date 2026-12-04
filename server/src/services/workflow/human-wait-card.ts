@@ -4,13 +4,13 @@
 // natural-language parsing here, and decision authority stays in operator_decisions.result
 // (rule 8: the template is preset metadata, never execution authority).
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { operatorDecisions } from "@paperwork/db";
 import type {
   CreateOperatorDecisionInput,
   OperatorDecisionDefinition,
-} from "@paperclipai/shared/types/operator-decision";
-import type { WorkflowHumanWaitDecisionTemplate } from "@paperclipai/shared/validators/workflow";
+} from "@paperwork/shared/types/operator-decision";
+import type { WorkflowHumanWaitDecisionTemplate } from "@paperwork/shared/validators/workflow";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
 import { assertOperatorDecisionMissionsOpen, lockOperatorDecisionMissionFences } from "../missions/operator-decision-mission-scope.js";
 

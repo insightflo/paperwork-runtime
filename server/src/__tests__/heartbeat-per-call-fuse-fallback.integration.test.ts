@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   createDb, agentWakeupRequests, agents, companies, heartbeatRuns, heartbeatRunEvents,
   issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { EXECUTION_TARGET_CONTEXT_KEY } from "../services/heartbeat-failure-fallback.js";
 import { readWorkflowAttemptProof } from "../services/heartbeat-finalization/workflow-attempt-proof.js";
 import { producerAttempt } from "../services/work-products/producer-attempt.js";

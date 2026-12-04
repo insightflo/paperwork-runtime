@@ -4,8 +4,8 @@
 // consumer: supervision.ts · validation-gate-requeue.ts · heartbeat.ts(P4).
 
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { isQaLikeStep } from "./supervision-helpers.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";

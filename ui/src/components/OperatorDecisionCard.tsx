@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import type {
   OperatorDecisionAction,
   OperatorDecisionView,
-} from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/shared/types/operator-decision";
 import type { ResolveOperatorDecisionInput } from "../api/operator-decisions";
 import { timeAgo } from "../lib/timeAgo";
 import { buildOwnerChoiceCardView } from "../lib/owner-choice-card-view";

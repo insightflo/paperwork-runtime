@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   missionPlanTemplates,
@@ -20,7 +20,7 @@ import {
   qualityPolicyUsage,
   qualityPolicyVersions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   qualityEffectSchema,
   qualityPolicySchema,
@@ -31,7 +31,7 @@ import {
   type QualityHumanActor,
   type QualityPolicy,
   type QualityTarget,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { z } from "zod";
 import { conflict, forbidden, notFound, unprocessable } from "../../errors.js";
 import { hashContract, parseEvidence } from "./contract.js";

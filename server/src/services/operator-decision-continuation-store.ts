@@ -1,11 +1,11 @@
 import { and, asc, eq, inArray, lte, or } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
   operatorDecisionContinuations,
   operatorDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const LEASE_MS = 30_000;
 const BATCH_SIZE = 20;

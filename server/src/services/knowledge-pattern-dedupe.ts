@@ -13,8 +13,8 @@
 //   - 회사 스코프 필수(규칙 1) — 모든 조회는 같은 회사로 제한.
 
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companyKnowledgePatterns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companyKnowledgePatterns } from "@paperwork/db";
 
 /** failure_mode 읽기 TTL 기본값(일) — 명시 null이 아니면 기본 검색에 적용. */
 export const DEFAULT_FAILURE_MODE_TTL_DAYS = 30;

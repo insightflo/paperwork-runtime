@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { desc } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import { listExceptionHuddleAuditEntries } from "../services/missions/exception-huddle-audit-query.js";
 
 type AuditRow = {

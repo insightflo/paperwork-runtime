@@ -5,7 +5,7 @@ import path from "node:path";
 import {
   agents, companies, createDb, heartbeatRuns, issues, missions, runDatabaseBackup,
   workflowDefinitions, workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { workProductService } from "../../services/work-products.js";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { companies, createDb, judgmentCalls, judgmentDefinitions } from "@paperclipai/db";
-import type { JudgmentAnswer, JudgmentAskResult, JudgmentDefinitionSnapshot, JudgmentQuestion } from "@paperclipai/shared";
+import { companies, createDb, judgmentCalls, judgmentDefinitions } from "@paperwork/db";
+import type { JudgmentAnswer, JudgmentAskResult, JudgmentDefinitionSnapshot, JudgmentQuestion } from "@paperwork/shared";
 import { createJudgmentService } from "../services/judgment/judgment-service.js";
 import type { JudgmentProvider } from "../services/judgment/provider.js";
 import { AGENT_JUDGMENT_DEFINITION_NAME, buildAgentJudgmentDefinition } from "../services/judgment/agent-judgment-tool.js";

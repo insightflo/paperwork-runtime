@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 import { collectWorkflowRunInputDraft, initialWorkflowRunInputDraft } from "./workflow-run-inputs.js";
 
 function codes(result: { status: string; fieldErrors?: Array<{ key: string; code: string }> }): Array<{ key: string; code: string }> {

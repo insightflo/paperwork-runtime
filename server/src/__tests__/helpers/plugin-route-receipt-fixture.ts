@@ -1,6 +1,6 @@
-import { companies, createDb, pluginToolExecutionReceipts, startEmbeddedPostgresTestDatabase } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
-import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
+import { companies, createDb, pluginToolExecutionReceipts, startEmbeddedPostgresTestDatabase } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
+import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperwork/plugin-sdk";
 import { vi } from "vitest";
 
 export const PLUGIN_ROUTE_RECEIPT_COMPANY_ID = "7b7d8a44-2f0f-4d92-9d92-6a83c0d1b001";

@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { MISSION_REVISION_DELTA_SCHEMA_VERSION, type MissionRevisionDelta } from "@paperclipai/shared/validators/mission-revision";
+import type { Db } from "@paperwork/db";
+import { MISSION_REVISION_DELTA_SCHEMA_VERSION, type MissionRevisionDelta } from "@paperwork/shared/validators/mission-revision";
 import { buildMissionPlanningDescription, type MissionPlanningDescriptionInput } from "./mission-planning-description.js";
 import { buildMissionRevisionContext } from "./mission-revision-context.js";
 import { buildAgentKbTocContext } from "../knowledge/kb-nodes.js";

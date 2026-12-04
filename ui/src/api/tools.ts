@@ -3,7 +3,7 @@ import type {
   ToolDefinition,
   UpdateToolDefinitionRequest,
   ToolTestOutcome,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 export type WorkflowToolOption = {

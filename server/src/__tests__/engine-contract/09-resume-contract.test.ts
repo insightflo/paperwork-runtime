@@ -7,7 +7,7 @@
 // seed: 순수 DB 행 → entry: agentService.resume → assert: agents + heartbeat_runs 최종 행만.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { agents, heartbeatRuns } from "@paperclipai/db";
+import { agents, heartbeatRuns } from "@paperwork/db";
 import { agentService } from "../../services/agents.js";
 import {
   MIN,

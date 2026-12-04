@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { activityLog, issueComments, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, issueComments, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import {
   queueIssueAssignmentWakeup,

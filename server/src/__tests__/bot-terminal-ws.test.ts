@@ -4,8 +4,8 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { clientTerminals, companies, createDb, type Db } from "@paperclipai/db";
-import { personalEndpointBots } from "@paperclipai/db/schema/personal_endpoint_bots";
+import { clientTerminals, companies, createDb, type Db } from "@paperwork/db";
+import { personalEndpointBots } from "@paperwork/db/schema/personal_endpoint_bots";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.js";
 import {
   BOT_WS_MAX_PAYLOAD_BYTES,

@@ -3,11 +3,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse as parseEnvFileContents } from "dotenv";
 import { resolvePaperclipEnvPath } from "./paths.js";
 import { resolvePaperclipInstanceId } from "./home-paths.js";
-import { normalizeAgentApiKeyScope, type AgentApiKeyScope } from "@paperclipai/shared";
-import { readPaperworkBoolEnv, readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { normalizeAgentApiKeyScope, type AgentApiKeyScope } from "@paperwork/shared";
+import { readPaperworkBoolEnv, readPaperworkEnv } from "@paperwork/shared/env-compat";
 
-export { normalizeAgentApiKeyScope } from "@paperclipai/shared";
-export type { AgentApiKeyScope } from "@paperclipai/shared";
+export { normalizeAgentApiKeyScope } from "@paperwork/shared";
+export type { AgentApiKeyScope } from "@paperwork/shared";
 
 interface JwtHeader {
   alg: string;

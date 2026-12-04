@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { missions, operatorDecisions } from "@paperclipai/db";
+import { missions, operatorDecisions } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createDecision, type DecisionRow } from "../services/paperwork-engine-decision.js";
 import type { PaperworkEngineClient } from "../services/paperwork-engine-client.js";

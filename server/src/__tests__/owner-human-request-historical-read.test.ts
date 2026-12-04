@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { OwnerRecoveryApiActor } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { lockOwnerHumanRequestAuthority } from "../services/missions/owner-human-request-authority.js";
 import { readOwnerHumanCurrent, type OwnerHumanCurrentRecord } from "../services/missions/owner-human-request-state.js";

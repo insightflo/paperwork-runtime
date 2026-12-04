@@ -1,4 +1,4 @@
-import { worktreeRules, type Db } from "@paperclipai/db";
+import { worktreeRules, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { knowledgeService } from "./knowledge/base.js";
 import { buildWorkflowKnowledgeQuery, type WorkflowStepKnowledgeContext } from "./heartbeat-workflow-knowledge-context.js";

@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { agents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents } from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { listWorkflowToolCatalog } from "../workflow/tool-catalog.js";
 import type { WorkflowToolPlanningMetadata } from "../workflow/tool-catalog.js";

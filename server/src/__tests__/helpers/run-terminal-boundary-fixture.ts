@@ -23,7 +23,7 @@ import {
   workflowRecoveryAuthorities,
   workflowTerminalEffectIntents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 /** FK 역순 전체 삭제 — 각 테스트 DB 는 임시(임베디드 PG)라 전체 비움이 안전하다. */
 export async function cleanupTerminalBoundaryTables(db: Db): Promise<void> {

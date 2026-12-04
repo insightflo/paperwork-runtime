@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { collabChannels, collabThreads, type Db } from "@paperclipai/db";
+import { collabChannels, collabThreads, type Db } from "@paperwork/db";
 
 const channelMocks = vi.hoisted(() => ({
   getChannelRegistry: vi.fn(),

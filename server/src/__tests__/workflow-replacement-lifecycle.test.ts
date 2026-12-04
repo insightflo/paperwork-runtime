@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, approvals, activityLog } from "@paperclipai/db";
+import { createDb, approvals, activityLog } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedReplacement } from "./helpers/replacement-scenario.js";
 import * as lifecycle from "../services/workflow/replacement-approval.js";

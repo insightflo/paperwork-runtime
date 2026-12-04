@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { createDb, agents, agentWakeupRequests, companies, heartbeatRuns, issues } from "@paperclipai/db";
+import { createDb, agents, agentWakeupRequests, companies, heartbeatRuns, issues } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {

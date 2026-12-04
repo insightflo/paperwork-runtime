@@ -1,5 +1,5 @@
-import { activityLog, issueWorkProducts, type Db } from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { activityLog, issueWorkProducts, type Db } from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import type { registeredProducer } from "./producer-provenance.js";
 import type { ProductionSeal } from "./producer-seal.js";
 

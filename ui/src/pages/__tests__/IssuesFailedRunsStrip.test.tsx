@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import type { HeartbeatRunAttentionItem } from "@paperclipai/shared";
+import type { HeartbeatRunAttentionItem } from "@paperwork/shared";
 import { selectWorkFailedRuns, WORK_FAILED_RUN_PREVIEW_LIMIT } from "../Issues";
 
 function attentionItem(

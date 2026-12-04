@@ -5,7 +5,7 @@ import {
   workflowRunDefinitions,
   workflowRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict, notFound, unprocessable } from "../../errors.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import {

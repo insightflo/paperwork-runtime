@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, lte } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { qaCorrectionFollowupRefSchema, type QaCorrectionFollowupRef } from "../workflow/control-flow/qa-correction-contract.js";
 import type { readIssuedQaCorrectionFollowup } from "../workflow/control-flow/qa-correction-followup.js";

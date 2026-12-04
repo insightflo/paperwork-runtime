@@ -10,7 +10,7 @@
 
 import { Router } from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   buildGraphRagContextPack,
   recommendGraphMode,

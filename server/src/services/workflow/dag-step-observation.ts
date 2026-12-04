@@ -1,7 +1,7 @@
-import { workflowControlNodeResultSchema } from "@paperclipai/shared";
+import { workflowControlNodeResultSchema } from "@paperwork/shared";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { ConditionalStepObservation } from "./conditional-skip-settlement.js";
-import type { workflowStepRuns } from "@paperclipai/db";
+import type { workflowStepRuns } from "@paperwork/db";
 
 export function buildStepRunMap(
   stepRuns: (typeof workflowStepRuns.$inferSelect)[],

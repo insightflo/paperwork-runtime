@@ -1,8 +1,8 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { artifactRelativePathSchema, type WorkflowQaRemediations } from "@paperclipai/shared";
-import { assetDigestSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { artifactRelativePathSchema, type WorkflowQaRemediations } from "@paperwork/shared";
+import { assetDigestSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { digest } from "../artifact-files.js";
 import { requireQaCorrection } from "./qa-correction-authority.js";
 import { QA_REMEDIATION_MAX_FILE_BYTES } from "./qa-remediation-contract.js";

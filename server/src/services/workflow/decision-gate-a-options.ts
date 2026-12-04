@@ -1,5 +1,5 @@
-import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
-import type { HumanReviewPacketInput } from "@paperclipai/shared/validators/human-review";
+import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
+import type { HumanReviewPacketInput } from "@paperwork/shared/validators/human-review";
 import { z } from "zod";
 import {
   buildFailureContextCardOptions,

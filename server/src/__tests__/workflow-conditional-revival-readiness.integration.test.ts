@@ -6,7 +6,7 @@ import {
   heartbeatRuns,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { resetControlNodeBoundary } from "./helpers/workflow-control-node-boundary.js";
 import { installMechanicalQaExecutor, mirrorFixture, seedMirrorWorkflow } from "./helpers/workflow-mirror-dag-fixture.js";

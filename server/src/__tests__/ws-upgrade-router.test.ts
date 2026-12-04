@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { companies, companyMemberships, createDb } from "@paperclipai/db";
+import { companies, companyMemberships, createDb } from "@paperwork/db";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.js";
 import { attachWsUpgradeRouter, rejectUpgrade } from "../realtime/ws-upgrade-router.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

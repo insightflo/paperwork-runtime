@@ -7,8 +7,8 @@
  */
 
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests } from "@paperwork/db";
 import { badRequest, notFound, unprocessable } from "../errors.js";
 
 export const QUEUED_WAKEUP_STATUSES = ["queued", "held_fanout"] as const;

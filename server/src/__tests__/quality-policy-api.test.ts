@@ -1,7 +1,7 @@
 import express, { type Request } from "express";
 import request from "supertest";
 import { eq, sql } from "drizzle-orm";
-import { activityLog, companyMemberships, qualityPolicyVersions, type Db } from "@paperclipai/db";
+import { activityLog, companyMemberships, qualityPolicyVersions, type Db } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { qualityPolicyRoutes } from "../routes/quality-policies.js";
 import { errorHandler } from "../middleware/error-handler.js";

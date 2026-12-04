@@ -1,5 +1,5 @@
-import { recoveryOptionSchema } from "@paperclipai/shared/validators/recovery-option";
-import type { RecoveryExecutor, RecoveryOption, RecoveryRiskClass } from "@paperclipai/shared/validators/recovery-option";
+import { recoveryOptionSchema } from "@paperwork/shared/validators/recovery-option";
+import type { RecoveryExecutor, RecoveryOption, RecoveryRiskClass } from "@paperwork/shared/validators/recovery-option";
 
 export type RecoveryApprover = "policy" | "lead" | "operator";
 

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProviderQuotaResult, QuotaWindow } from "@paperclipai/shared";
+import type { ProviderQuotaResult, QuotaWindow } from "@paperwork/shared";
 import { api } from "../api/client";
 import { costsApi } from "../api/costs";
 import { instanceSettingsApi } from "../api/instanceSettings";

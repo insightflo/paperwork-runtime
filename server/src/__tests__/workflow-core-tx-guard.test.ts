@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDb } from "@paperclipai/db";
+import { createDb } from "@paperwork/db";
 import { isInsideDbTransaction, runInsideDbTransaction } from "../services/workflow/workflow-core-tx-guard.js";
 import {
   resolveWorkflowCoreBin,

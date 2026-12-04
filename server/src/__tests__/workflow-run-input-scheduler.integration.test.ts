@@ -6,8 +6,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowRunSlots,
-} from "@paperclipai/db";
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+} from "@paperwork/db";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 import { countCompanyRunState, seedRunInputWorkflow } from "./helpers/workflow-run-input-fixture.js";
 import {
   getEmbeddedPostgresTestSupport,

@@ -5,7 +5,7 @@ import { eq, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { approvals, assets, issueAttachments, issueWorkProducts, missions, qualityActions, qualityActionGroups,
   qualityPolicyUsage, qualityPolicyVersions, workflowRuns, workflowStepOutputBindings, workflowStepRuns,
-  workflowTerminalDecisions, workflowRecoveryAuthorities, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTerminalDecisions, workflowRecoveryAuthorities, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { commitQaCorrection } from "../services/workflow/control-flow/qa-correction-commit.js";
 import { beginQaCorrection } from "../services/workflow/control-flow/qa-correction-prepare.js";
 import { measureQaCorrectionSources } from "../services/workflow/control-flow/qa-correction-measure.js";

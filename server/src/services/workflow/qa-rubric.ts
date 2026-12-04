@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import type { workflowDefinitions, workflowRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import {
   MISSION_QUALITY_PURPOSE_FITNESS_SENTENCE,

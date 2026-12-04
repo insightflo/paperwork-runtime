@@ -1,5 +1,5 @@
-import type { AdapterModel } from "@paperclipai/adapter-utils";
-import { asString } from "@paperclipai/adapter-utils/server-utils";
+import type { AdapterModel } from "@paperwork/adapter-utils";
+import { asString } from "@paperwork/adapter-utils/server-utils";
 import { listAdapterModels } from "../adapters/registry.js";
 
 export type AdapterModelListFn = (

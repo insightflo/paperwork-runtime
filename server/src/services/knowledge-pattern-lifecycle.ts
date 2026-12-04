@@ -18,8 +18,8 @@
 //   - retired는 체인 말단 — retired 카드를 supersede 대상으로 삼는 것을 거부한다.
 
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, companyKnowledgePatterns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, companyKnowledgePatterns } from "@paperwork/db";
 import {
   assertNoDuplicateSignature,
   DEFECT_SIGNATURE_MAX,

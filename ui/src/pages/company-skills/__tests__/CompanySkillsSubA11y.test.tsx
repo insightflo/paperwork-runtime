@@ -3,7 +3,7 @@
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ToolDefinition, ToolTestOutcome } from "@paperclipai/shared";
+import type { ToolDefinition, ToolTestOutcome } from "@paperwork/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toolDefinitionsApi } from "../../../api/tools";
 import { ToolDefinitionList } from "../ToolDefinitionList";

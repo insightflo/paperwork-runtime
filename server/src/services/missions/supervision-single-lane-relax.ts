@@ -16,7 +16,7 @@
 //   판정은 구조화 필드(operator_decisions.sourceContext, heartbeat_runs 구조 컬럼)만 읽고
 //   카드 본문 자연어는 authority 로 쓰지 않는다(규칙 9).
 import { and, eq, inArray } from "drizzle-orm";
-import { operatorDecisions, type Db } from "@paperclipai/db";
+import { operatorDecisions, type Db } from "@paperwork/db";
 import { classifyHumanCardCause, type HumanCardCauseClass } from "./human-card-cause-classifier.js";
 import { loadSourceTerminalRun } from "./human-card-admission.js";
 

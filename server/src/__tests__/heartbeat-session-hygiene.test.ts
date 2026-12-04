@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { createDb, agents, agentTaskSessions, heartbeatRuns } from "@paperclipai/db";
+import { createDb, agents, agentTaskSessions, heartbeatRuns } from "@paperwork/db";
 import {
 	afterAll,
 	afterEach,
@@ -54,7 +54,7 @@ async function seedSessionHygieneFixture(
 	const issueId = randomUUID();
 	const issuePrefix = `SHY${companyId.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
 
-	const { agents, companies, issues, missions } = await import("@paperclipai/db");
+	const { agents, companies, issues, missions } = await import("@paperwork/db");
 	await db.insert(companies).values({
 		id: companyId,
 		name: "Session Hygiene",

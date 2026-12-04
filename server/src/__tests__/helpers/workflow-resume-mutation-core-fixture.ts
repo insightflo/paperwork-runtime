@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   issues,
   workflowDelegations,
   workflowResumeExecutions,
   workflowResumeRequests,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 type WorkflowStepRunsInsert = typeof workflowStepRuns.$inferInsert;
 type WorkflowDelegationsInsert = typeof workflowDelegations.$inferInsert;

@@ -7,7 +7,7 @@
 //   T1a 공유 계약을 그대로 쓴다 — 패키지 인덱스가 아직 이 계약을 재수출하지 않으므로
 //   저장소 관례(검증자·서버의 validators 하위경로 직접 import)를 따라 규칙 이중 정의를 피한다.
 
-import { normalizeKnowledgePatternEntityPath } from "@paperclipai/shared/validators/knowledge-pattern";
+import { normalizeKnowledgePatternEntityPath } from "@paperwork/shared/validators/knowledge-pattern";
 
 /** 스택트레이스/diff 경로 장식 제거 — `path:12:34`·`path:12`·`path(10,15)` → `path`. */
 export function stripLineColumns(raw: string): string {

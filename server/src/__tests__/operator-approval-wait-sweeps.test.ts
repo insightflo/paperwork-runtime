@@ -14,7 +14,7 @@ import {
   issues,
   operatorDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.ts";
 import { heartbeatService } from "../services/heartbeat.ts";
 import { approvalWaitFixtures } from "./helpers/approval-wait-fixtures.js";

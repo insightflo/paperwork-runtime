@@ -2,7 +2,7 @@ import path from "node:path";
 import { rm } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { agents, agentWakeupRequests, companies, companySecrets, heartbeatRuns, issues, missions, missionSessions, workflowRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, companies, companySecrets, heartbeatRuns, issues, missions, missionSessions, workflowRuns, type Db } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";

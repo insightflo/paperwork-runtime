@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { activityLog, heartbeatRuns, issueComments, issues, missionPlanArtifacts, missionPlanDecisionSubmissions,
-  missionPlanQaVerdicts, operatorDecisions, schedules, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+  missionPlanQaVerdicts, operatorDecisions, schedules, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { MissionRow } from "../missions.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { listMissionScopedWakesAndHeartbeats } from "./governance-wakeup-requests.js";

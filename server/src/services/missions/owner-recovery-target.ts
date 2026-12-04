@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { activityLog, issueComments, issues, missions, operatorDecisions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { activityLog, issueComments, issues, missions, operatorDecisions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import type { OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";
 import { ownerRecoveryRunMatches, ownerRecoveryStepMatches } from "./owner-recovery-submission-guards.js";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agents, companies, createDb, heartbeatRuns, issues, missions,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
 import { issueService } from "../services/issues.js";
 import { createMissionWorkSettlement } from "../services/missions/mission-work-settlement.js";
 import { runMissionTerminalCleanup } from "../services/missions/terminal-cleanup-fence.js";

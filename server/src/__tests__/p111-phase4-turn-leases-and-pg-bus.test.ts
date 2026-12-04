@@ -9,8 +9,8 @@ import {
   sessionTurnLeases,
   startEmbeddedPostgresTestDatabase,
   type Db,
-} from "@paperclipai/db";
-import type { LiveEvent } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { LiveEvent } from "@paperwork/shared";
 import {
   publishLiveEvent,
   registerLiveEventTransport,

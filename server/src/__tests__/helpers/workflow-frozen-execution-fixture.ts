@@ -17,7 +17,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { loadExecutionDefinition } from "../../services/workflow/execution-definition.js";
 import { createWorkflowRun } from "../../services/workflow/workflow-store.js";
 import {

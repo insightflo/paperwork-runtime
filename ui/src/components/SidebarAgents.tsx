@@ -14,8 +14,8 @@ import { cn, agentRouteRef, agentUrl } from "../lib/utils";
 import { resolveAgentWaitState } from "./SidebarWaitChip";
 import { AgentRow, classifyAgentActivity, sortByHierarchy, type AgentEntry } from "./SidebarAgentRow";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import type { Agent } from "@paperclipai/shared";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { Agent } from "@paperwork/shared";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 
 const IDLE_TOGGLE =
   "mt-1 flex w-full items-center rounded-[7px] font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-slate-200/50 hover:text-foreground dark:hover:bg-white/[0.04] dark:hover:text-foreground";

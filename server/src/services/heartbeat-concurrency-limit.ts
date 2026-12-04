@@ -1,4 +1,4 @@
-import type { agents } from "@paperclipai/db";
+import type { agents } from "@paperwork/db";
 import { asBoolean, asNumber, parseObject } from "../adapters/utils.js";
 
 const HEARTBEAT_MAX_CONCURRENT_RUNS_DEFAULT = 1;

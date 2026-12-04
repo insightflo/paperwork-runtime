@@ -4,7 +4,7 @@ import {
   heartbeatRunFinalizations,
   heartbeatRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { allRequiredStages, O_STAGE, STAGE_CLASS } from "../../services/heartbeat-finalization/stage-classifier.js";
 import {
   canonicalHistoryRows,

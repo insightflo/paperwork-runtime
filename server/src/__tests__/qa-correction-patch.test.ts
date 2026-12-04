@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } fro
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { workflowQaRemediationsSchema } from "@paperclipai/shared";
+import { workflowQaRemediationsSchema } from "@paperwork/shared";
 import { captureArtifactRoot, readArtifactBytes } from "../services/workflow/artifact-files.js";
 import { createArtifactDirectory } from "../services/workflow/artifact-writer.js";
 import { readHtmlBundle } from "../services/workflow/qa-html-input.js";

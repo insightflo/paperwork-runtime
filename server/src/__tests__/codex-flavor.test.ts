@@ -1,7 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { stripReservedDriverArgs, type AcpFlavorBuildArgsInput } from "@paperclipai/adapter-utils";
-import { sessionCodec } from "@paperclipai/adapter-codex-local/server";
+import { stripReservedDriverArgs, type AcpFlavorBuildArgsInput } from "@paperwork/adapter-utils";
+import { sessionCodec } from "@paperwork/adapter-codex-local/server";
 import { codexFlavor } from "../../../packages/adapters/codex-local/src/server/codex-flavor.js";
 
 const baseInput: AcpFlavorBuildArgsInput = {

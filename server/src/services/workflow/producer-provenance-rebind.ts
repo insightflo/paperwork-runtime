@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { and, desc, eq } from "drizzle-orm";
-import { heartbeatRuns, issueWorkProducts, missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import { workProductDelegatedProducerSchema, workProductProducerPromotionMarkerSchema, workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { heartbeatRuns, issueWorkProducts, missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { workProductDelegatedProducerSchema, workProductProducerPromotionMarkerSchema, workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { badRequest, conflict } from "../../errors.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";

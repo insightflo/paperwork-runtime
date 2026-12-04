@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { artifactContractSchema, canonicalQaJson, resolveEffectiveQaConfig, selectArtifactValues,
-  type ArtifactContract, type QaCheck, type QaConfig } from "@paperclipai/shared";
+  type ArtifactContract, type QaCheck, type QaConfig } from "@paperwork/shared";
 import { inspectQaDocument } from "./qa-rules-document.js";
 import { qaLinksReachable } from "./qa-links-reachable.js";
 

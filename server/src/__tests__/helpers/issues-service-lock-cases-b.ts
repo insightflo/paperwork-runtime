@@ -4,7 +4,7 @@
 // helpers are injected by the caller so the suite lifecycle stays in one place.
 import { randomUUID } from "node:crypto";
 import { expect, it, beforeAll } from "vitest";
-import { agents, companies, createDb, issueWorkProducts, issues, missions } from "@paperclipai/db";
+import { agents, companies, createDb, issueWorkProducts, issues, missions } from "@paperwork/db";
 import { issueService } from "../../services/issues.ts";
 
 export function registerIssuesServiceLockCasesB(deps: {

@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { knowledgeService } from "./knowledge/base.js";
 import { buildAgentKbTocContext } from "./knowledge/kb-nodes.js";
 import { buildWorkflowStepGraphContext } from "./data-graph/workflow-context-adapter.js";

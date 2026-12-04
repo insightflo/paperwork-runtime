@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict, unprocessable } from "../../errors.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { resumeWorkflowRun } from "./workflow-store.js";

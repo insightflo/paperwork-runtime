@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { activityLog, agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, operatorDecisionContinuations, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  operatorDecisions, operatorDecisionContinuations, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
 import type { MissionServiceDeps } from "../services/missions.js";

@@ -11,7 +11,7 @@ import {
   missionPlanQaVerdicts,
   missions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordMissionPlanQaVerdict } from "../../services/missions/mission-plan-qa-verdicts.js";
 import { requireOwnerPlanQaPass } from "../../services/missions/owner-plan-qa-consumers.js";
 import { hasMissionPlanQaCompletionLedger } from "../../services/missions/mission-plan-qa-completion-gate.js";

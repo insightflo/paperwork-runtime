@@ -19,7 +19,7 @@ import {
   operatorDecisions,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const DEFAULT_SINGLETON_KEY = "default";
 

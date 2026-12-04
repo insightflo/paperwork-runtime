@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { activityLog, workflowQaRebindClaims, workflowRuns, type Db } from "@paperclipai/db";
+import { activityLog, workflowQaRebindClaims, workflowRuns, type Db } from "@paperwork/db";
 import { retryIssueLessToolWorkflowStep } from "./dag-engine.js";
 import { isQaRebindRecoveryEnabled } from "./qa-rebind-recovery-flag.js";
 import { logger } from "../../middleware/logger.js";

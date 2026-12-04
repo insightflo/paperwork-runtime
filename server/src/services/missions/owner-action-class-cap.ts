@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { APPLIED_EVENT } from "./mission-owner-execution-state.js";
 import { conflict } from "../../errors.js";

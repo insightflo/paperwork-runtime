@@ -7,7 +7,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 /**
  * [purpose] Task5a2b fix1 증거 헬퍼: 하나의 workflow run 에 정확히 스코프된 full rows 를

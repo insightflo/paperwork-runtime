@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, missions, workflowRuns,
-  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { loadLatestMissionOwnerDecision, MISSION_OWNER_DECISION_EVENT_TYPE,

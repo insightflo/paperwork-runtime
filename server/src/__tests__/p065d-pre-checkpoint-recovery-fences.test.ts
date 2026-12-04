@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   agents, companies, heartbeatRuns, issues, issueWorkProducts, missions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { continueCheckpointRun, rerunCheckpointStep } from "../services/workflow/checkpoint-coarse-recovery.js";
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";
 import { createCascadeHarness } from "./helpers/failure-cascade-atomicity-fixture.js";

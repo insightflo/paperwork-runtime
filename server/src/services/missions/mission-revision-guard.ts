@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import { missionRevisionUnitSchema } from "@paperclipai/shared/validators/mission-revision";
+import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { missionRevisionUnitSchema } from "@paperwork/shared/validators/mission-revision";
 import { unprocessable } from "../../errors.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { revisionStepHash, type RevisionStep } from "../workflow/revision-step-config.js";

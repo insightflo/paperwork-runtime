@@ -12,7 +12,7 @@ import {
   operatorDecisions,
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { workflowRoutes } from "../routes/workflows.js";
 import { errorHandler } from "../middleware/index.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

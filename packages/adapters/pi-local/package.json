@@ -1,5 +1,5 @@
 {
-  "name": "@paperclipai/adapter-pi-local",
+  "name": "@paperwork/adapter-pi-local",
   "version": "0.3.2",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/insightflo/paperwork-runtime",
@@ -14,18 +14,22 @@
   "type": "module",
   "exports": {
     ".": {
+      "paperwork-dist": "./dist/index.js",
       "paperclip-dist": "./dist/index.js",
       "default": "./src/index.ts"
     },
     "./server": {
+      "paperwork-dist": "./dist/server/index.js",
       "paperclip-dist": "./dist/server/index.js",
       "default": "./src/server/index.ts"
     },
     "./ui": {
+      "paperwork-dist": "./dist/ui/index.js",
       "paperclip-dist": "./dist/ui/index.js",
       "default": "./src/ui/index.ts"
     },
     "./cli": {
+      "paperwork-dist": "./dist/cli/index.js",
       "paperclip-dist": "./dist/cli/index.js",
       "default": "./src/cli/index.ts"
     }
@@ -62,7 +66,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@paperclipai/adapter-utils": "workspace:*",
+    "@paperwork/adapter-utils": "workspace:*",
     "picocolors": "^1.1.1"
   },
   "devDependencies": {

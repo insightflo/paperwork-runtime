@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, approvals, botCapabilities, bots, channelMembers, channels, clientTerminals, teams } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, approvals, botCapabilities, bots, channelMembers, channels, clientTerminals, teams } from "@paperwork/db";
 import { badRequest, forbidden, HttpError, notFound, unauthorized, unprocessable } from "../errors.js";
 import { logActivity } from "./activity-log.js";
 import { heartbeatService } from "./heartbeat.js";

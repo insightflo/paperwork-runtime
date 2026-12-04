@@ -2,8 +2,8 @@ import type {
   AdapterSessionCodec,
   AcpFlavor,
   AcpFlavorBuildArgsInput,
-} from "@paperclipai/adapter-utils";
-import { asBoolean } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { asBoolean } from "@paperwork/adapter-utils/server-utils";
 import { buildCommandCodePermissionArgs } from "./env.js";
 
 function readNonEmptyString(value: unknown): string | null {

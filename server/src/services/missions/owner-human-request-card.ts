@@ -2,8 +2,8 @@
 // The moi2 key is only a lookup hint. Stored authority, immutable input and both sides of the
 // binding are checked before either insertion or replay. API submission/approval are later stages.
 import { and, eq } from "drizzle-orm";
-import { missions, operatorDecisions, workflowTransitionEvents } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import { missions, operatorDecisions, workflowTransitionEvents } from "@paperwork/db";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import { z } from "zod";
 import { conflict } from "../../errors.js";
 import type { OperatorDecisionActor } from "../operator-decision-create.js";

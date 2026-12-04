@@ -19,8 +19,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 
 import {
   getEmbeddedPostgresTestSupport,

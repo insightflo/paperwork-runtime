@@ -3,7 +3,7 @@
 // [purpose] MissionResumeDialog 순수 헬퍼 — 멱등키 생성, 스냅샷 만료 판정, 적용 오류 분류.
 //   상태 없음, DOM 없음.
 import { ApiError } from "../api/client";
-import type { ResumePreview } from "@paperclipai/shared/types/workflow-resume";
+import type { ResumePreview } from "@paperwork/shared/types/workflow-resume";
 
 /** 본문 확정 시점에 정확히 한 번 호출된다. */
 export function newIdempotencyKey(): string {

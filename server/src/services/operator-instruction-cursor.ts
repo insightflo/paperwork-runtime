@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
-import { issueComments, issues, type Db } from "@paperclipai/db";
+import { issueComments, issues, type Db } from "@paperwork/db";
 import { capWakeRecentCommentBody } from "./wake-context-hygiene.js";
 
 export async function assembleIssueCommentContext(

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createInitialExceptionHuddleState } from "../services/missions/exception-huddle-state.js";
 import {
   maybeConveneQaFailureHuddle,

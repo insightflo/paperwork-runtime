@@ -1,4 +1,4 @@
-import type { ProviderQuotaResult } from "@paperclipai/shared";
+import type { ProviderQuotaResult } from "@paperwork/shared";
 import { describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   pending: vi.fn(() => [{ provider: "openai", ok: false, error: "pending", windows: [] }]),

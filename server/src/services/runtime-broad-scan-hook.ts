@@ -17,7 +17,7 @@
 
 import { readdirSync } from "node:fs";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import {
   extractRuntimeCommand,

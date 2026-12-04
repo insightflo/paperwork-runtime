@@ -16,8 +16,8 @@
 //      자동 재시도/폴백은 세대를 갱신하는 공인 경로만 허용한다.
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { effectIntents, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { effectIntents, heartbeatRuns } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 
 export const HEARTBEAT_ADAPTER_EXECUTE_EFFECT_KIND = "heartbeat.adapter_execute";

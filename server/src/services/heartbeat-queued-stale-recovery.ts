@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, agentWakeupRequests, heartbeatRuns, withTxTimeout } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, agentWakeupRequests, heartbeatRuns, withTxTimeout } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { createQueuedStalePromotionFirst } from "./heartbeat-queued-stale-promotion.js";

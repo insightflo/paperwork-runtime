@@ -9,7 +9,7 @@ import {
   workflowDefinitions,
   workflowWebhookConfigs,
   workflowWebhookDeliveries,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { signWorkflowWebhook } from "../services/workflow/webhook-signature.js";
 import { errorHandler } from "../middleware/index.js";
 import { secretService } from "../services/secrets.js";

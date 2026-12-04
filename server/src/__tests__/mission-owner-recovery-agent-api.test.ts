@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { loadLatestMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";
 import { applyReassignSourceIssueDecision } from "../services/missions/mission-owner-reassign-source.js";

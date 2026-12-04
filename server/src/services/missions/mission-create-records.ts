@@ -6,10 +6,10 @@
 
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, missionAgents, missions, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, missionAgents, missions, workflowTransitionEvents } from "@paperwork/db";
 import type { WorkflowDefinition } from "../workflow/types.js";
-import type { MissionRevisionSourceInput } from "@paperclipai/shared/types/mission-revision";
+import type { MissionRevisionSourceInput } from "@paperwork/shared/types/mission-revision";
 import { resolveMissionRevisionSource } from "./mission-revision-source.js";
 
 export type MissionWriteDb = Pick<Db, "insert" | "select">;

@@ -4,10 +4,10 @@ import {
   buildPaperclipRuntimeBrief, buildThinAdapterBaseEnv, createThrottledOutputActivityEmitter,
   inferOpenAiCompatibleBiller, joinPromptSections, renderTemplate,
   type AdapterExecutionContext, type AdapterExecutionResult, type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
-import { asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseJson, parseObject, runChildProcess, runningProcesses } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
+import { asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseJson, parseObject, runChildProcess, runningProcesses } from "@paperwork/adapter-utils/server-utils";
 import { parseCodexJsonl, isCodexUnknownSessionError } from "./parse.js";
 import { prepareManagedCodexHome, resolveManagedCodexHomeDir } from "./codex-home.js";
 import { codexFlavor } from "./codex-flavor.js";

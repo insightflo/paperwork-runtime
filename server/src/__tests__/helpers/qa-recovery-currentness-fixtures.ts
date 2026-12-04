@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import { heartbeatRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 
 export async function seedLaterQaPass(db: Db, seed: {
   companyId: string;

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { issues, missionPlanArtifacts, type Db } from "@paperclipai/db";
+import { issues, missionPlanArtifacts, type Db } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { GATE_CHECK_ID, GATE_DECISION_HASH, readAndVerify, seedGateWorld } from "./helpers/plan-qa-addendum.js";
 import { closePlanQaIssue, requireOwnerPlanQaPass, updatePlanQaRef } from "../services/missions/owner-plan-qa-consumers.js";

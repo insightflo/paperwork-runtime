@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, agentInstructionInjections, companies } from "@paperclipai/db";
-import { applyInstructionInjectionPolicy, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
+import { agents, agentInstructionInjections, companies } from "@paperwork/db";
+import { applyInstructionInjectionPolicy, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 
 export function registerHeartbeatContextBudgetRotationCases({ getDb, heartbeatService, executeSpy, successfulAdapterResult, waitForRunTerminal, waitForWakeupStatus, seedInstructionRotationFixture }: HeartbeatBudgetCaseContext) {

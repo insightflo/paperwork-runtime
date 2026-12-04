@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { MISSION_DECISION_REPORT_INSTRUCTION } from "@paperclipai/adapter-utils/runtime-brief-working-note";
+import { MISSION_DECISION_REPORT_INSTRUCTION } from "@paperwork/adapter-utils/runtime-brief-working-note";
 import { resolvePaperclipInstanceRoot } from "../../home-paths.js";
 
 export const MISSION_WORKING_NOTE_FILENAME = "working.md";

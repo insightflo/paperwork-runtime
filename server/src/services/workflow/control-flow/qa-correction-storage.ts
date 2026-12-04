@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import { captureArtifactRoot, readArtifactBytes, type ArtifactRoot } from "../artifact-files.js";
 import { createArtifactDirectory } from "../artifact-writer.js";
 import { QaCorrectionReadError, parseQaCorrectionPreparationRow, readQaCorrectionReservation,

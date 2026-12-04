@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, AlertTriangle } from "lucide-react";
-import { redactSensitiveText } from "@paperclipai/adapter-utils";
+import { redactSensitiveText } from "@paperwork/adapter-utils";
 import { userErrorDetails } from "../lib/user-errors";
 import { cn } from "../lib/utils";
 

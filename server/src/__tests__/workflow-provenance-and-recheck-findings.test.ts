@@ -21,8 +21,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+} from "@paperwork/db";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

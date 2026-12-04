@@ -7,7 +7,7 @@
 //   무관한 ordinary plan 에는 새로운 보편 승인을 추가하지 않는다. 새 run context(actionId·plan hash)
 //   를 run metadata 에 저장해 후속 admission 이 읽을 수 있게 한다.
 import { and, desc, eq } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { createWorkflowRun } from "./workflow-store.js";
 import { executeWorkflowRun } from "./dag-engine.js";
 import { latestIntentEventId } from "../missions/mission-owner-execution-state.js";

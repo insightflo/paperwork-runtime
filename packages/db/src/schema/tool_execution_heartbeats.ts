@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
-import type { ToolProgressPolicy } from "@paperclipai/shared";
+import type { ToolProgressPolicy } from "@paperwork/shared";
 import { companies } from "./companies.js";
 import { toolDefinitions } from "./tool_definitions.js";
 

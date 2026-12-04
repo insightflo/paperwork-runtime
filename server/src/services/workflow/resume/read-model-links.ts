@@ -1,5 +1,5 @@
 import { inArray, or, type SQL } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperwork/db";
 import { unprocessable } from "../../../errors.js";
 import type { ResumeScopedHistory } from "./read-model-history.js";
 import {

@@ -1,4 +1,4 @@
-import type { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { WorkflowExecutionResult } from "./types.js";
 
 export function mapWorkflowExecutionResult(

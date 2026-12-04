@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { channelMembers, channels, companies, companyMemberships, createDb } from "@paperclipai/db";
+import { channelMembers, channels, companies, companyMemberships, createDb } from "@paperwork/db";
 import { createApp } from "../app.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 

@@ -1,8 +1,8 @@
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperclipai/db";
-import { toolArtifactReceiptSchema } from "@paperclipai/shared/validators/workflow-artifact";
-import { workflowSeedToolOutputSchema, type WorkflowSeedToolOutput } from "@paperclipai/shared/validators/workflow-seed";
+import { workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperwork/db";
+import { toolArtifactReceiptSchema } from "@paperwork/shared/validators/workflow-artifact";
+import { workflowSeedToolOutputSchema, type WorkflowSeedToolOutput } from "@paperwork/shared/validators/workflow-seed";
 import { classifyWorkflowStepRole } from "../workflow-step-role.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { captureArtifactRoot, digest, readArtifactBytes } from "./artifact-files.js";

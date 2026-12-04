@@ -2,7 +2,7 @@
 //   on-demand wakeup 큐(agent_wakeup_requests) 브리지. 순수 ChannelTask 상태머신의
 //   결정론적 결과를 구조화된 DB 쓰기로 반영하며, 댓글·자연어를 실행 권한으로 읽지 않는다.
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import { agents, agentWakeupRequests, collabChannels, collabMessages, collabThreads, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { HttpError, notFound } from "../errors.js";
 import {
   evaluateChannelAction,

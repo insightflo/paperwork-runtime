@@ -9,7 +9,7 @@ import {
   agentToolGrants, agentWakeupRequests, agents, createDb, heartbeatRuns, issues, missions,
   toolDefinitions, workflowDefinitions, workflowRecoveryAuthorities, workflowRuns,
   workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

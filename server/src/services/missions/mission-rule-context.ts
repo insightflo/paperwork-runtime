@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { worktreeRules } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { worktreeRules } from "@paperwork/db";
 
 export type MissionRuleMode = "guidance" | "observation" | "soft_gate" | "approval_gate" | "hard_gate";
 

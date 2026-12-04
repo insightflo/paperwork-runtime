@@ -10,8 +10,8 @@
 // [authority] 내구 레코드만이 권위(규칙 7/8/9). 발견은 읽기 전용이며 수리(claimed 복구)는 없다(D3).
 import { and, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import {
   liveOwnerIsTruePredicate,
   type ChildStartTables,

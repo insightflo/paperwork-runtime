@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { issueWorkProducts, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { issueWorkProducts, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb } from "./helpers/quality-db.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { rmSync } from "node:fs";
 import { ensureToolRecoveryCard } from "../services/missions/tool-recovery-card.js";
-import { missions } from "@paperclipai/db";
+import { missions } from "@paperwork/db";
 import { workProductProducerMismatches } from "../services/workflow/workproduct-producer-comparison.js";
 
 it("a currently matching producer becomes stale under the prospective all-step generation bump", () => {

@@ -10,7 +10,7 @@ import {
   missionAgentRuntimes,
   missions,
   type EmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { mapRuntimeLivenessToGovernanceEvents } from "../services/missions/governance-thread.ts";
 import { listMissionExecutionSourceSnapshots } from "../services/missions/mission-execution-sources.ts";
 import { MISSION_RUNTIME_BUSY_REAP_GRACE_MS_DEFAULT } from "../services/missions/mission-runtime-manager.ts";

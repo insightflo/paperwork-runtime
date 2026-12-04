@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { missionRoutes } from "../routes/missions.js";
 import { validateFlowmap } from "../services/missions/flowmap-validator.js";

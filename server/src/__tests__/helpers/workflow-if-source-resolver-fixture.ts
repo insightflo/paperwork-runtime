@@ -15,12 +15,12 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import {
   startEmbeddedPostgresTestDatabase,
 } from "./embedded-postgres.js";
-import type { WorkflowConditionSource } from "@paperclipai/shared";
+import type { WorkflowConditionSource } from "@paperwork/shared";
 
 export interface ResolverFixture {
   db: Db;

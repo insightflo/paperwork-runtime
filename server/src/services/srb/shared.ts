@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
-import type { Db } from "@paperclipai/db";
-import { srbDeliveryLog } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { srbDeliveryLog } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 
 export type SrbPayload = Record<string, unknown>;

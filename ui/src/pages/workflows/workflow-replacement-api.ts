@@ -1,5 +1,5 @@
-import type { Approval } from "@paperclipai/shared";
-import type { ProposeReplacement } from "@paperclipai/shared/validators/workflow-replacement";
+import type { Approval } from "@paperwork/shared";
+import type { ProposeReplacement } from "@paperwork/shared/validators/workflow-replacement";
 import { coreApiJson } from "./workflow-core-api.js";
 
 // Separate board endpoints: generic approvals cannot authorize replacement execution.

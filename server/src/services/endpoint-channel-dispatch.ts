@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { ensurePersonalEndpointTables, listEndpointsDb, enqueueLocalTaskDb } from "./endpoint-bot-db-store.js";
 import type { EndpointBotPairingService, LocalTask, LocalTaskKind } from "./endpoint-bot-pairing.js";
 

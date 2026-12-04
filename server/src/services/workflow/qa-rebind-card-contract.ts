@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { activityLog, operatorDecisions, workflowQaRebindClaims, type Db } from "@paperclipai/db";
-import { workflowQaRebindExpectedDigestsSchema } from "@paperclipai/shared/validators/workflow-qa-rebind";
+import { activityLog, operatorDecisions, workflowQaRebindClaims, type Db } from "@paperwork/db";
+import { workflowQaRebindExpectedDigestsSchema } from "@paperwork/shared/validators/workflow-qa-rebind";
 import { validateOperatorDecisionResult } from "../operator-decision-result.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { readQaRebindContext } from "./qa-rebind-evidence.js";

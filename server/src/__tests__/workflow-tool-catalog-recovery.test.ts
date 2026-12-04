@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { companies, createDb, pluginEntities, plugins, toolDefinitions } from "@paperclipai/db";
+import { companies, createDb, pluginEntities, plugins, toolDefinitions } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { syncToolRegistryToolsToCore } from "../services/workflow/tool-catalog.js";
 

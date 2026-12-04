@@ -1,5 +1,5 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import { heartbeatRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { loadStructuralGateVerdictByRequest } from "../workflow/control-flow/structural-gate-ledger.js";
 import { isIssueLessToolStep } from "../workflow/issue-less-tool-shape.js";

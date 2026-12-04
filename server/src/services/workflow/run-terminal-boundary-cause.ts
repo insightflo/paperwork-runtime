@@ -3,7 +3,7 @@
 // [run-terminal-boundary v1] 종결 결정의 공개 타입과 원인 조합 검증.
 // 결정/정책/발견 경로 조합은 계약으로 고정되며, 계약 밖 조합은 RangeError 로 조기 실패한다.
 
-import { workflowRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, type Db } from "@paperwork/db";
 import type { RecoveryChannelEvidence } from "./run-terminal-recovery-gate.js";
 
 export type TerminalDecisionValue = "failed" | "cancelled" | "completed";

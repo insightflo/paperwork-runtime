@@ -2,13 +2,13 @@
 // Bridges structured mission-owner requests into operator cards. moi1 binds an event and moi2 a saved lifetime.
 // Only callers that verified a workflowRuns row may set workflowRunId; unresolved anchors fail with 422.
 // Keyed owner submissions materialize cards in the same locked root transaction as the request ledger.
-import type { Db } from "@paperclipai/db";
-import { activityLog, operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, operatorDecisions } from "@paperwork/db";
 import type {
   CreateOperatorDecisionInput,
   OperatorDecisionDefinition,
-} from "@paperclipai/shared/types/operator-decision";
-import type { OperatorDecisionSourceContextJson } from "@paperclipai/db";
+} from "@paperwork/shared/types/operator-decision";
+import type { OperatorDecisionSourceContextJson } from "@paperwork/db";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { unprocessable } from "../../errors.js";
 import { operatorDecisionWriteService } from "../operator-decisions-write.js";

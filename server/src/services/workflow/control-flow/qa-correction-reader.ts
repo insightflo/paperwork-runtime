@@ -4,8 +4,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import {
   assets, heartbeatRuns, issueAttachments, issueWorkProducts, qualityEvidenceRefs,
   workflowStepOutputBindings, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared";
 import { HttpError } from "../../../errors.js";
 import { evidenceContractSchema, hashContract } from "../../quality/contract.js";
 import { producerAttempt } from "../../work-products/producer-attempt.js";

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { operatorDecisions, workflowRuns } from "@paperclipai/db";
+import { operatorDecisions, workflowRuns } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { expectNoCloseout, OLD, seedCloseoutMission, writeCard } from "./mission-superseded-plan-closeout.fixture.js";
 

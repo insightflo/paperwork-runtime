@@ -1,4 +1,4 @@
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 
 const FAVICON_BLOCK_START = "<!-- PAPERWORK_FAVICON_START -->";
 const FAVICON_BLOCK_END = "<!-- PAPERWORK_FAVICON_END -->";
