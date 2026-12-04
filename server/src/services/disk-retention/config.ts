@@ -8,6 +8,7 @@ import type {
 } from "@paperclipai/shared/types/disk-retention";
 import {
   DISK_PRESSURE_BOUNDS,
+  DISK_QUARANTINE_BOUNDS,
   DISK_RETENTION_BOUNDS,
   DISK_RETENTION_DEFAULTS,
   validateDiskPressureThresholdOrder,
@@ -22,6 +23,7 @@ const ZERO_POLICY_STRINGS = new Set(["0", "off", "false", "disabled"]);
 const ALL_NUMERIC_BOUNDS = {
   ...DISK_RETENTION_BOUNDS,
   ...DISK_PRESSURE_BOUNDS,
+  ...DISK_QUARANTINE_BOUNDS,
 } as const;
 
 type NumericPolicyKey = keyof typeof ALL_NUMERIC_BOUNDS;
@@ -131,6 +133,7 @@ const NUMERIC_POLICY_ENV_KEYS: Record<NumericPolicyKey, readonly [string, string
   buildScratchRetentionDays: ["PAPERWORK_DISK_RETENTION_BUILD_SCRATCH_DAYS", "PAPERCLIP_DISK_RETENTION_BUILD_SCRATCH_DAYS"],
   serviceLogRetentionDays: ["PAPERWORK_DISK_RETENTION_SERVICE_LOG_DAYS", "PAPERCLIP_DISK_RETENTION_SERVICE_LOG_DAYS"],
   serviceLogMaxMb: ["PAPERWORK_DISK_RETENTION_SERVICE_LOG_MAX_MB", "PAPERCLIP_DISK_RETENTION_SERVICE_LOG_MAX_MB"],
+  quarantineGraceDays: ["PAPERWORK_DISK_RETENTION_QUARANTINE_GRACE_DAYS", "PAPERCLIP_DISK_RETENTION_QUARANTINE_GRACE_DAYS"],
   diskPressureWarnPercent: ["PAPERWORK_DISK_PRESSURE_WARN_PERCENT", "PAPERCLIP_DISK_PRESSURE_WARN_PERCENT"],
   diskPressureAutoSweepPercent: ["PAPERWORK_DISK_PRESSURE_AUTO_SWEEP_PERCENT", "PAPERCLIP_DISK_PRESSURE_AUTO_SWEEP_PERCENT"],
   diskPressureCriticalPercent: ["PAPERWORK_DISK_PRESSURE_CRITICAL_PERCENT", "PAPERCLIP_DISK_PRESSURE_CRITICAL_PERCENT"],
@@ -179,6 +182,7 @@ export function resolveEffectiveDiskRetentionPolicyFromSettings(
     buildScratchRetentionDays: resolveNumericField("buildScratchRetentionDays", settings?.buildScratchRetentionDays, env),
     serviceLogRetentionDays: resolveNumericField("serviceLogRetentionDays", settings?.serviceLogRetentionDays, env),
     serviceLogMaxMb: resolveNumericField("serviceLogMaxMb", settings?.serviceLogMaxMb, env),
+    quarantineGraceDays: resolveNumericField("quarantineGraceDays", settings?.quarantineGraceDays, env),
     pressureMonitorEnabled: resolveBooleanField(settings?.pressureMonitorEnabled, "PAPERWORK_DISK_PRESSURE_MONITOR_ENABLED", "PAPERCLIP_DISK_PRESSURE_MONITOR_ENABLED", DISK_RETENTION_DEFAULTS.pressureMonitorEnabled, env),
     diskPressureWarnPercent: resolveNumericField("diskPressureWarnPercent", settings?.diskPressureWarnPercent, env),
     diskPressureAutoSweepPercent: resolveNumericField("diskPressureAutoSweepPercent", settings?.diskPressureAutoSweepPercent, env),

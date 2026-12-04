@@ -8,10 +8,15 @@ import type {
 } from "@paperclipai/shared/types/disk-retention";
 import { DISK_RETENTION_POLICY_NAMES } from "@paperclipai/shared/validators/disk-retention";
 import { logger } from "../../middleware/logger.js";
+import { runAgentWorkspacesRetention, type AgentWorkspaceRetentionOptions } from "./agent-workspaces.js";
+import { runBuildScratchRetention, type BuildScratchRetentionOptions } from "./build-scratch.js";
 import { resolveEffectiveDiskRetentionPolicy } from "./config.js";
 import { runDbDumpsRetention, type DbDumpsRetentionOptions } from "./db-dumps.js";
+import { runImagegenCacheRetention, type ImagegenCacheRetentionOptions } from "./imagegen-cache.js";
 import { runProducedWorkMediaRetention, type ProducedWorkMediaOptions } from "./produced-work-media.js";
+import { purgeExpiredQuarantine } from "./quarantine.js";
 import { runRunLogsRetention, type RunLogRetentionOptions } from "./run-logs.js";
+import { runServiceLogsRetention, type ServiceLogRetentionOptions } from "./service-logs.js";
 import { runSessionLogsRetention, type SessionLogRetentionOptions } from "./session-logs.js";
 import { runWorkClonesRetention, type WorkCloneRetentionOptions } from "./work-clones.js";
 
@@ -35,6 +40,11 @@ export interface RunDiskRetentionSweepOptions {
   workClonesOpts?: WorkCloneRetentionOptions;
   producedWorkMediaOpts?: ProducedWorkMediaOptions;
   dbDumpsOpts?: DbDumpsRetentionOptions;
+  imagegenCacheOpts?: ImagegenCacheRetentionOptions;
+  agentWorkspacesOpts?: AgentWorkspaceRetentionOptions;
+  buildScratchOpts?: BuildScratchRetentionOptions;
+  serviceLogsOpts?: ServiceLogRetentionOptions;
+  quarantineOpts?: { instanceRoot?: string };
 }
 
 let inFlightPromise: Promise<DiskRetentionRunReport> | null = null;
@@ -70,6 +80,14 @@ async function runSinglePolicy(
       return runProducedWorkMediaRetention(db, effective, { dryRun, now: opts.now, ...opts.producedWorkMediaOpts });
     case "db_dumps":
       return runDbDumpsRetention(db, effective, { dryRun, ...opts.dbDumpsOpts });
+    case "imagegen_cache":
+      return runImagegenCacheRetention(db, effective, { dryRun, now: opts.now, ...opts.imagegenCacheOpts });
+    case "agent_workspaces":
+      return runAgentWorkspacesRetention(db, effective, { dryRun, now: opts.now, ...opts.agentWorkspacesOpts });
+    case "build_scratch":
+      return runBuildScratchRetention(db, effective, { dryRun, now: opts.now, ...opts.buildScratchOpts });
+    case "service_log":
+      return runServiceLogsRetention(db, effective, { dryRun, now: opts.now, ...opts.serviceLogsOpts });
   }
 }
 
@@ -96,12 +114,30 @@ export async function runDiskRetentionSweep(
           dryRun: report.dryRun,
           candidateFiles: report.candidateFiles,
           deletedFiles: report.deletedFiles,
+          quarantinedFiles: report.quarantinedFiles ?? 0,
           freedBytes: report.freedBytes,
           skippedProtected: report.skippedProtected,
+          permissionDeniedCount: report.permissionDeniedCount ?? 0,
           errors: report.errors,
           ...(report.skippedReason ? { skippedReason: report.skippedReason } : {}),
         },
         "Disk retention policy pass finished",
+      );
+    }
+
+    const quarantineInstanceRoot = opts.quarantineOpts?.instanceRoot ?? opts.agentWorkspacesOpts?.instanceRoot ?? opts.serviceLogsOpts?.instanceRoot;
+    const quarantinePurge = await purgeExpiredQuarantine({
+      instanceRoot: quarantineInstanceRoot,
+      now: opts.now,
+      dryRun,
+    });
+    if (quarantinePurge.permissionDeniedPaths.length > 0) {
+      logger.warn(
+        {
+          permissionDeniedCount: quarantinePurge.permissionDeniedPaths.length,
+          samplePermissionDeniedPaths: quarantinePurge.permissionDeniedPaths.slice(0, 5),
+        },
+        "Disk retention quarantine purge skipped permission-denied paths",
       );
     }
 
@@ -115,11 +151,13 @@ export async function runDiskRetentionSweep(
       effectivePolicy: effective,
       policies: reports,
       totals: {
-        candidateFiles: reports.reduce((acc, r) => acc + r.candidateFiles, 0),
-        deletedFiles: reports.reduce((acc, r) => acc + r.deletedFiles, 0),
-        freedBytes: reports.reduce((acc, r) => acc + r.freedBytes, 0),
-        skippedProtected: reports.reduce((acc, r) => acc + r.skippedProtected, 0),
-        errorCount: reports.reduce((acc, r) => acc + r.errors.length, 0),
+        candidateFiles: reports.reduce((acc, r) => acc + r.candidateFiles, 0) + quarantinePurge.candidateFiles,
+        deletedFiles: reports.reduce((acc, r) => acc + r.deletedFiles, 0) + quarantinePurge.deletedFiles,
+        freedBytes: reports.reduce((acc, r) => acc + r.freedBytes, 0) + quarantinePurge.freedBytes,
+        skippedProtected: reports.reduce((acc, r) => acc + r.skippedProtected, 0) + quarantinePurge.skippedProtected,
+        errorCount: reports.reduce((acc, r) => acc + r.errors.length, 0) + quarantinePurge.errors.length,
+        quarantinedFiles: reports.reduce((acc, r) => acc + (r.quarantinedFiles ?? 0), 0),
+        permissionDeniedCount: reports.reduce((acc, r) => acc + (r.permissionDeniedCount ?? 0), 0) + quarantinePurge.permissionDeniedPaths.length,
       },
     };
     lastRunReport = runReport;
