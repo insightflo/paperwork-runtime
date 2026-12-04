@@ -17,6 +17,16 @@ export const DISK_RETENTION_DEFAULTS = {
   workCloneRetentionHours: 72,
   producedWorkMediaRetentionDays: 14,
   dbDumpKeep: 1,
+  imagegenCacheRetentionHours: 24,
+  agentWorkspaceRetentionDays: 30,
+  buildScratchRetentionDays: 3,
+  serviceLogRetentionDays: 14,
+  serviceLogMaxMb: 256,
+  pressureMonitorEnabled: true,
+  diskPressureWarnPercent: 75,
+  diskPressureAutoSweepPercent: 80,
+  diskPressureCriticalPercent: 85,
+  pressureCooldownMinutes: 30,
 } as const;
 
 export const DISK_RETENTION_BOUNDS = {
@@ -25,41 +35,57 @@ export const DISK_RETENTION_BOUNDS = {
   workCloneRetentionHours: { min: 0, max: 8760 },
   producedWorkMediaRetentionDays: { min: 0, max: 3650 },
   dbDumpKeep: { min: 0, max: 365 },
+  imagegenCacheRetentionHours: { min: 0, max: 720 },
+  agentWorkspaceRetentionDays: { min: 0, max: 3650 },
+  buildScratchRetentionDays: { min: 0, max: 365 },
+  serviceLogRetentionDays: { min: 0, max: 3650 },
+  serviceLogMaxMb: { min: 0, max: 10240 },
+} as const;
+
+export const DISK_PRESSURE_BOUNDS = {
+  diskPressureWarnPercent: { min: 1, max: 97 },
+  diskPressureAutoSweepPercent: { min: 2, max: 98 },
+  diskPressureCriticalPercent: { min: 3, max: 99 },
+  pressureCooldownMinutes: { min: 5, max: 1440 },
 } as const;
 
 export const DISK_RETENTION_OUT_OF_SCOPE = [
   "heartbeat_runs_90d_archive_requires_ceo_approval",
 ] as const;
 
-const sessionLogRetentionDaysSchema = z
-  .number()
-  .int()
-  .min(DISK_RETENTION_BOUNDS.sessionLogRetentionDays.min)
-  .max(DISK_RETENTION_BOUNDS.sessionLogRetentionDays.max);
+function intBoundsSchema(bounds: { min: number; max: number }) {
+  return z.number().int().min(bounds.min).max(bounds.max);
+}
 
-const runLogRetentionDaysSchema = z
-  .number()
-  .int()
-  .min(DISK_RETENTION_BOUNDS.runLogRetentionDays.min)
-  .max(DISK_RETENTION_BOUNDS.runLogRetentionDays.max);
+const sessionLogRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.sessionLogRetentionDays);
+const runLogRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.runLogRetentionDays);
+const workCloneRetentionHoursSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.workCloneRetentionHours);
+const producedWorkMediaRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.producedWorkMediaRetentionDays);
+const dbDumpKeepSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.dbDumpKeep);
+const imagegenCacheRetentionHoursSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.imagegenCacheRetentionHours);
+const agentWorkspaceRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.agentWorkspaceRetentionDays);
+const buildScratchRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.buildScratchRetentionDays);
+const serviceLogRetentionDaysSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.serviceLogRetentionDays);
+const serviceLogMaxMbSchema = intBoundsSchema(DISK_RETENTION_BOUNDS.serviceLogMaxMb);
 
-const workCloneRetentionHoursSchema = z
-  .number()
-  .int()
-  .min(DISK_RETENTION_BOUNDS.workCloneRetentionHours.min)
-  .max(DISK_RETENTION_BOUNDS.workCloneRetentionHours.max);
+const diskPressureWarnPercentSchema = intBoundsSchema(DISK_PRESSURE_BOUNDS.diskPressureWarnPercent);
+const diskPressureAutoSweepPercentSchema = intBoundsSchema(DISK_PRESSURE_BOUNDS.diskPressureAutoSweepPercent);
+const diskPressureCriticalPercentSchema = intBoundsSchema(DISK_PRESSURE_BOUNDS.diskPressureCriticalPercent);
+const pressureCooldownMinutesSchema = intBoundsSchema(DISK_PRESSURE_BOUNDS.pressureCooldownMinutes);
 
-const producedWorkMediaRetentionDaysSchema = z
-  .number()
-  .int()
-  .min(DISK_RETENTION_BOUNDS.producedWorkMediaRetentionDays.min)
-  .max(DISK_RETENTION_BOUNDS.producedWorkMediaRetentionDays.max);
-
-const dbDumpKeepSchema = z
-  .number()
-  .int()
-  .min(DISK_RETENTION_BOUNDS.dbDumpKeep.min)
-  .max(DISK_RETENTION_BOUNDS.dbDumpKeep.max);
+export function validateDiskPressureThresholdOrder(thresholds: {
+  warn: number;
+  autoSweep: number;
+  critical: number;
+}): string | null {
+  if (thresholds.warn >= thresholds.autoSweep) {
+    return "diskPressureWarnPercent must be strictly less than diskPressureAutoSweepPercent";
+  }
+  if (thresholds.autoSweep >= thresholds.critical) {
+    return "diskPressureAutoSweepPercent must be strictly less than diskPressureCriticalPercent";
+  }
+  return null;
+}
 
 export const diskRetentionPolicyNameSchema = z.enum([
   "session_logs",
@@ -78,6 +104,16 @@ export const instanceDiskRetentionSettingsSchema = z
     workCloneRetentionHours: workCloneRetentionHoursSchema.optional(),
     producedWorkMediaRetentionDays: producedWorkMediaRetentionDaysSchema.optional(),
     dbDumpKeep: dbDumpKeepSchema.optional(),
+    imagegenCacheRetentionHours: imagegenCacheRetentionHoursSchema.optional(),
+    agentWorkspaceRetentionDays: agentWorkspaceRetentionDaysSchema.optional(),
+    buildScratchRetentionDays: buildScratchRetentionDaysSchema.optional(),
+    serviceLogRetentionDays: serviceLogRetentionDaysSchema.optional(),
+    serviceLogMaxMb: serviceLogMaxMbSchema.optional(),
+    pressureMonitorEnabled: z.boolean().optional(),
+    diskPressureWarnPercent: diskPressureWarnPercentSchema.optional(),
+    diskPressureAutoSweepPercent: diskPressureAutoSweepPercentSchema.optional(),
+    diskPressureCriticalPercent: diskPressureCriticalPercentSchema.optional(),
+    pressureCooldownMinutes: pressureCooldownMinutesSchema.optional(),
   })
   .strict();
 
@@ -90,8 +126,44 @@ export const patchInstanceDiskRetentionSettingsSchema = z
     workCloneRetentionHours: workCloneRetentionHoursSchema.nullable().optional(),
     producedWorkMediaRetentionDays: producedWorkMediaRetentionDaysSchema.nullable().optional(),
     dbDumpKeep: dbDumpKeepSchema.nullable().optional(),
+    imagegenCacheRetentionHours: imagegenCacheRetentionHoursSchema.nullable().optional(),
+    agentWorkspaceRetentionDays: agentWorkspaceRetentionDaysSchema.nullable().optional(),
+    buildScratchRetentionDays: buildScratchRetentionDaysSchema.nullable().optional(),
+    serviceLogRetentionDays: serviceLogRetentionDaysSchema.nullable().optional(),
+    serviceLogMaxMb: serviceLogMaxMbSchema.nullable().optional(),
+    pressureMonitorEnabled: z.boolean().nullable().optional(),
+    diskPressureWarnPercent: diskPressureWarnPercentSchema.nullable().optional(),
+    diskPressureAutoSweepPercent: diskPressureAutoSweepPercentSchema.nullable().optional(),
+    diskPressureCriticalPercent: diskPressureCriticalPercentSchema.nullable().optional(),
+    pressureCooldownMinutes: pressureCooldownMinutesSchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    const warn = typeof val.diskPressureWarnPercent === "number" ? val.diskPressureWarnPercent : undefined;
+    const autoSweep = typeof val.diskPressureAutoSweepPercent === "number" ? val.diskPressureAutoSweepPercent : undefined;
+    const critical = typeof val.diskPressureCriticalPercent === "number" ? val.diskPressureCriticalPercent : undefined;
+    if (warn !== undefined && autoSweep !== undefined && warn >= autoSweep) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["diskPressureWarnPercent"],
+        message: "diskPressureWarnPercent must be strictly less than diskPressureAutoSweepPercent",
+      });
+    }
+    if (autoSweep !== undefined && critical !== undefined && autoSweep >= critical) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["diskPressureAutoSweepPercent"],
+        message: "diskPressureAutoSweepPercent must be strictly less than diskPressureCriticalPercent",
+      });
+    }
+    if (warn !== undefined && critical !== undefined && warn >= critical) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["diskPressureWarnPercent"],
+        message: "diskPressureWarnPercent must be strictly less than diskPressureCriticalPercent",
+      });
+    }
+  });
 
 export const runDiskRetentionRequestSchema = z
   .object({
