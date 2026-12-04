@@ -101,9 +101,9 @@ export const ARTIFACT_CLASS_REGISTRY: readonly ArtifactClassDefinition[] = [
   },
   {
     id: "build_scratch", label: "Build & Adapter Scratch", kind: "intermediate", scope: "instance",
-    writer: "build/adapter-scratch", rootResolverKey: "build_scratch", retentionUnit: "days",
+    writer: "services/disk-retention/run-scratch+heartbeat-run-workspace-context", rootResolverKey: "build_scratch", retentionUnit: "days",
     policyField: "buildScratchRetentionDays", defaultRetention: 3, reproducible: true,
-    safetyBoundary: "Strictly contained under <instanceRoot>/data/scratch and <instanceRoot>/companies/<id>/scratch (never os.tmpdir() root) with a 1h active-write grace window.",
+    safetyBoundary: "Strictly contained under <instanceRoot>/data/scratch and <instanceRoot>/companies/<id>/scratch/runs/<runId> (never os.tmpdir() root); active/queued/unsettled heartbeat_runs protected (fail-closed on DB guard error), 1h active-write grace, and 2-stage quarantine before purge.",
     enabledByDefault: true, sweepable: true, decommissionAction: "purge_on_archive",
   },
   {

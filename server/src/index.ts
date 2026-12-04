@@ -34,6 +34,7 @@ import { scheduleStaggeredCheckpointBootResume } from "./services/workflow/check
 import { createHeartbeatScheduler } from "./services/heartbeat-scheduler.js";
 import { runExceptionHuddleTimeoutSweep } from "./services/missions/exception-huddle-timeout-db.js";
 import { closeSharedPaperworkEngineClient, runOrderedShutdownSteps } from "./services/paperwork-engine-runtime.js";
+import { flushObservabilityOnShutdown } from "./lib/observability/index.js";
 import { createStorageServiceFromConfig } from "./storage/index.js";
 import { printStartupBanner } from "./startup-banner.js";
 import { getBoardClaimWarningUrl, initializeBoardClaimChallenge } from "./board-claim.js";
@@ -42,16 +43,8 @@ import { runtimeExecutionLifecycle } from "./services/runtime-execution-lifecycl
 import { runScheduledDatabaseBackup } from "./services/database-backup-runner.js";
 import { loadEmbeddedPostgres, type EmbeddedPostgresInstance } from "./runtime/embedded-postgres-loader.js";
 
-type BetterAuthSessionUser = {
-  id: string;
-  email?: string | null;
-  name?: string | null;
-};
-
-type BetterAuthSessionResult = {
-  session: { id: string; userId: string } | null;
-  user: BetterAuthSessionUser | null;
-};
+type BetterAuthSessionUser = { id: string; email?: string | null; name?: string | null };
+type BetterAuthSessionResult = { session: { id: string; userId: string } | null; user: BetterAuthSessionUser | null };
 
 export interface StartedServer {
   server: ReturnType<typeof createServer>;
@@ -190,6 +183,7 @@ async function performServerShutdown(
   const client = (context.db as unknown as { $client?: { end(options: { timeout: number }): Promise<void> } }).$client;
   await runOrderedShutdownSteps([
     () => context.appShutdown!.dispose(),
+    () => flushObservabilityOnShutdown(2000),
     closeSharedPaperworkEngineClient,
     () => {
       if (!client) throw new Error("Database client does not expose the configured close API");

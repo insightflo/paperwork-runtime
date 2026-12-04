@@ -113,6 +113,7 @@ import { buildRequestChangesValidationGateComment, buildMissingWorkflowValidatio
 export { classifyHeartbeatRunFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
 import { missionSessionStore } from "./sessions/mission-session-store.js";
 import { resolveDefaultAgentWorkspaceDir } from "../home-paths.js";
+import { buildHeartbeatWorkspaceContext } from "./heartbeat-run-workspace-context.js";
 import { capHeartbeatRunResultJsonForStorage, summarizeHeartbeatRunResultJson } from "./heartbeat-run-summary.js";
 import {
   attentionHeartbeatRuns,
@@ -3266,31 +3267,13 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           ]
         : []),
     ];
-    context.paperclipWorkspace = {
-      cwd: executionWorkspace.cwd,
-      source: executionWorkspace.source,
-      mode: executionWorkspaceMode,
-      strategy: executionWorkspace.strategy,
-      projectId: executionWorkspace.projectId,
-      workspaceId: executionWorkspace.workspaceId,
-      repoUrl: executionWorkspace.repoUrl,
-      repoRef: executionWorkspace.repoRef,
-      branchName: executionWorkspace.branchName,
-      worktreePath: executionWorkspace.worktreePath,
-      agentHome: await (async () => {
-        const home = resolveDefaultAgentWorkspaceDir(agent.id);
-        // worktree: check file-write before agent home mkdir
-        await worktreeCheck({
-          agent,
-          tool: "file-write",
-          args: { operation: "agent_home_mkdir" },
-          cwd: home,
-          filePath: home,
-        });
-        await fs.mkdir(home, { recursive: true });
-        return home;
-      })(),
-    };
+    context.paperclipWorkspace = await buildHeartbeatWorkspaceContext({
+      agent,
+      runId: run.id,
+      executionWorkspace,
+      executionWorkspaceMode,
+      worktreeCheck,
+    });
     context.paperclipWorkspaces = resolvedWorkspace.workspaceHints;
     // [operator instruction cursor] 최근 코멘트 5개(표시용 창) + 커서 이후 미소비 운영자
     //   지시(보장 전달용)를 함께 조립한다. 반환값은 이번 실행에 포함된 미소비 중 최신

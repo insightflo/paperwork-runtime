@@ -11,6 +11,8 @@ import { resolveWorkflowRunStepOutputDir } from "./remote-tool-context.js";
 import { readObject, result } from "./http-tool-response.js";
 import { callOpenAiCompatibleStructured, LlmStructuredProviderError, resolveLlmStructuredConfig,
   type LlmStructuredTransport } from "./llm-structured-provider.js";
+import { emitGenerationSpan } from "../../lib/observability/emitters.js";
+import { deriveLlmStructuredSpanId, deriveStepSpanId, deriveWorkflowSpanId, readLangfuseConfig, resolveTraceId } from "../../lib/observability/index.js";
 
 const payloadLimit = 120_000;
 const parametersSchema = z.object({
@@ -96,6 +98,10 @@ export async function executeLlmStructuredTool(input: LlmStructuredTransport & {
   adapterConfig: Record<string, unknown>;
   resolvedEnv?: Record<string, string>;
   stepOutputDir?: string | null;
+  companyId?: string;
+  workflowRunId?: string | null;
+  stepId?: string | null;
+  workflowStepRunId?: string | null;
 }): Promise<CoreWorkflowToolExecutionResult> {
   const fail = (status: CoreWorkflowToolExecutionResult["status"], code: string) => result(input.toolName, status, code);
   const validated = parametersSchema.safeParse(input.parameters);
@@ -134,6 +140,46 @@ export async function executeLlmStructuredTool(input: LlmStructuredTransport & {
   } catch {
     return fail(422, "llm_structured_egress_check_failed");
   }
+  const callId = randomUUID();
+  const callStartMs = Date.now();
+  const emitStructuredSpan = (meta: {
+    model?: string; usage?: unknown; attempts?: number; parsedJson?: unknown;
+    artifactWritten?: boolean; errorCode?: string;
+  }) => {
+    const cfg = readLangfuseConfig();
+    if (!cfg.enabled) return;
+    const usage = readObject(meta.usage);
+    emitGenerationSpan({
+      traceId: resolveTraceId({ workflowRunId: input.workflowRunId, contextId: callId, fallbackId: callId }),
+      spanId: deriveLlmStructuredSpanId(callId),
+      parentSpanId: input.workflowStepRunId
+        ? deriveStepSpanId(input.workflowStepRunId)
+        : input.workflowRunId ? deriveWorkflowSpanId(input.workflowRunId) : undefined,
+      name: `llm.structured.${input.toolName}`,
+      sessionId: input.workflowRunId ?? callId,
+      userId: input.companyId ?? "unknown",
+      startTimeMs: callStartMs,
+      endTimeMs: Date.now(),
+      system: "openai-compat",
+      requestModel: config.model,
+      responseModel: meta.model ?? config.model,
+      inputTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
+      outputTokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined,
+      input: cfg.captureContent
+        ? { toolName: input.toolName, schemaName: outbound.schemaName, inputFileCount: files.length, user: outbound.user }
+        : { toolName: input.toolName, schemaName: outbound.schemaName, inputFileCount: files.length },
+      output: cfg.captureContent
+        ? (meta.parsedJson ?? { status: "error", errorCode: meta.errorCode })
+        : { status: meta.errorCode ? "error" : "ok", egressStatus, artifactWritten: Boolean(meta.artifactWritten) },
+      errorMessage: meta.errorCode ?? null,
+      attributes: {
+        "paperwork.llm_kind": "llm_structured", "paperwork.tool_name": input.toolName,
+        "paperwork.schema_name": outbound.schemaName, "paperwork.workflow_run_id": input.workflowRunId ?? undefined,
+        "paperwork.step_id": input.stepId ?? undefined, "paperwork.attempts": meta.attempts,
+        "paperwork.egress_status": egressStatus,
+      },
+    });
+  };
   try {
     const { parsedJson, model, usage, latencyMs, attempts } = await callOpenAiCompatibleStructured({
       ...config, fetchImpl: input.fetchImpl, sleepImpl: input.sleepImpl,
@@ -143,16 +189,25 @@ export async function executeLlmStructuredTool(input: LlmStructuredTransport & {
     });
     if (!parsedJson || typeof parsedJson !== "object" || Object.getPrototypeOf(parsedJson) !== Object.prototype
       || requiredFields?.some((key) => !Object.hasOwn(parsedJson, key) || (parsedJson as Record<string, unknown>)[key] === undefined)) {
+      emitStructuredSpan({ model, usage, attempts, errorCode: "llm_structured_schema_mismatch" });
       return fail(422, "llm_structured_schema_mismatch");
     }
     let artifactPath: string | undefined;
     if (artifactFileName && input.stepOutputDir) {
-      if (path.resolve(input.stepOutputDir, artifactFileName).includes(config.apiKey)) return fail(422, "llm_structured_unsafe_artifact_path");
+      if (path.resolve(input.stepOutputDir, artifactFileName).includes(config.apiKey)) {
+        emitStructuredSpan({ model, usage, attempts, errorCode: "llm_structured_unsafe_artifact_path" });
+        return fail(422, "llm_structured_unsafe_artifact_path");
+      }
       artifactPath = await persistFormattedJson(input.stepOutputDir, artifactFileName, parsedJson);
     }
+    emitStructuredSpan({ model, usage, attempts, parsedJson, artifactWritten: Boolean(artifactPath) });
     return { status: 200, artifactPath, body: { content: JSON.stringify(parsedJson),
       data: { output: parsedJson, model, usage, latencyMs, attempts, egressStatus }, tool: input.toolName, source: "core" } };
   } catch (error) {
+    const code = error instanceof LlmStructuredProviderError
+      ? (error.code === "invalid_response" ? "llm_structured_invalid_response" : error.code === "unsafe_request" ? "llm_structured_egress_blocked" : "llm_structured_provider_failed")
+      : "llm_structured_execution_failed";
+    emitStructuredSpan({ errorCode: code });
     if (error instanceof LlmStructuredProviderError) {
       if (error.code === "invalid_response") return fail(422, "llm_structured_invalid_response");
       if (error.code === "unsafe_request") return fail(403, "llm_structured_egress_blocked");
