@@ -10,12 +10,22 @@
  */
 
 export const MAX_RECOMMENDED_SERIAL_LLM_DEPTH = 5;
-export const CONFIG_HYGIENE_WARNINGS_HEADER = "X-Paperclip-Config-Warnings";
+export const CONFIG_HYGIENE_WARNINGS_HEADER = "X-Paperwork-Config-Warnings";
+export const LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER = "X-Paperclip-Config-Warnings";
 
 export interface ConfigHygieneWarning {
   code: string;
   severity: "warn";
   message: string;
+}
+
+export function setConfigHygieneWarningsHeader(
+  res: { setHeader: (name: string, value: string) => unknown },
+  warnings: readonly ConfigHygieneWarning[],
+): void {
+  const serialized = JSON.stringify(warnings);
+  res.setHeader(CONFIG_HYGIENE_WARNINGS_HEADER, serialized);
+  res.setHeader(LEGACY_CONFIG_HYGIENE_WARNINGS_HEADER, serialized);
 }
 
 /** Steps that are not LLM invocations: tool steps and native control nodes. */

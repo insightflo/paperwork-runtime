@@ -4,6 +4,7 @@ import { parse as parseEnvFileContents } from "dotenv";
 import { resolvePaperclipEnvPath } from "./paths.js";
 import { resolvePaperclipInstanceId } from "./home-paths.js";
 import { normalizeAgentApiKeyScope, type AgentApiKeyScope } from "@paperclipai/shared";
+import { readPaperworkBoolEnv, readPaperworkEnv } from "@paperclipai/shared/env-compat";
 
 export { normalizeAgentApiKeyScope } from "@paperclipai/shared";
 export type { AgentApiKeyScope } from "@paperclipai/shared";
@@ -36,37 +37,44 @@ function parseNumber(value: string | undefined, fallback: number) {
   return Math.floor(parsed);
 }
 
+const DEFAULT_ISSUERS = new Set(["paperwork", "paperclip"]);
+const DEFAULT_AUDIENCES = new Set(["paperwork-api", "paperclip-api"]);
+
 function readSecretFromPaperclipEnvFile(): string | null {
   try {
     const envPath = resolvePaperclipEnvPath();
     if (!existsSync(envPath)) return null;
     const parsed = parseEnvFileContents(readFileSync(envPath, "utf-8"));
-    const value = typeof parsed.PAPERCLIP_AGENT_JWT_SECRET === "string"
-      ? parsed.PAPERCLIP_AGENT_JWT_SECRET.trim()
-      : "";
+    const value = readPaperworkEnv("PAPERWORK_AGENT_JWT_SECRET", "PAPERCLIP_AGENT_JWT_SECRET", parsed)?.trim() ?? "";
     return value || null;
   } catch {
     return null;
   }
 }
 
-function parseBooleanEnv(value: string | undefined): boolean {
-  if (!value) return false;
-  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-}
-
 function jwtConfig() {
-  const secret = process.env.PAPERCLIP_AGENT_JWT_SECRET?.trim() || readSecretFromPaperclipEnvFile();
+  const secret = readPaperworkEnv("PAPERWORK_AGENT_JWT_SECRET")?.trim() || readSecretFromPaperclipEnvFile();
   if (!secret) return null;
 
   return {
     secret,
-    ttlSeconds: parseNumber(process.env.PAPERCLIP_AGENT_JWT_TTL_SECONDS, 60 * 60 * 48),
-    issuer: process.env.PAPERCLIP_AGENT_JWT_ISSUER ?? "paperclip",
-    audience: process.env.PAPERCLIP_AGENT_JWT_AUDIENCE ?? "paperclip-api",
+    ttlSeconds: parseNumber(readPaperworkEnv("PAPERWORK_AGENT_JWT_TTL_SECONDS"), 60 * 60 * 48),
+    issuer: readPaperworkEnv("PAPERWORK_AGENT_JWT_ISSUER") ?? "paperclip",
+    audience: readPaperworkEnv("PAPERWORK_AGENT_JWT_AUDIENCE") ?? "paperclip-api",
     instanceId: resolvePaperclipInstanceId(),
-    disableLegacyFallback: parseBooleanEnv(process.env.PAPERCLIP_AGENT_JWT_DISABLE_LEGACY_FALLBACK),
+    disableLegacyFallback: readPaperworkBoolEnv("PAPERWORK_AGENT_JWT_DISABLE_LEGACY_FALLBACK") ?? false,
   };
+}
+
+function isAcceptedClaim(
+  actual: string | undefined,
+  configured: string,
+  defaults: ReadonlySet<string>,
+  disableLegacyFallback: boolean,
+): boolean {
+  if (!actual) return true;
+  if (actual === configured) return true;
+  return !disableLegacyFallback && defaults.has(configured) && defaults.has(actual);
 }
 
 function deriveCompanySigningKey(masterSecret: string, companyId: string, instanceId: string): string {
@@ -180,8 +188,8 @@ export function verifyLocalAgentJwt(token: string): LocalAgentJwtClaims | null {
 
   const issuer = typeof claims.iss === "string" ? claims.iss : undefined;
   const audience = typeof claims.aud === "string" ? claims.aud : undefined;
-  if (issuer && issuer !== config.issuer) return null;
-  if (audience && audience !== config.audience) return null;
+  if (!isAcceptedClaim(issuer, config.issuer, DEFAULT_ISSUERS, config.disableLegacyFallback)) return null;
+  if (!isAcceptedClaim(audience, config.audience, DEFAULT_AUDIENCES, config.disableLegacyFallback)) return null;
 
   const instanceId = typeof claims.instance_id === "string" ? claims.instance_id : undefined;
   if (instanceId && instanceId !== config.instanceId) return null;
