@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useId, isValidElement, cloneElement } from "react";
+import { useState, useRef, useEffect, useId, isValidElement, cloneElement } from "react";
 import {
   Tooltip,
   TooltipTrigger,
@@ -252,6 +252,24 @@ export function CollapsibleSection({
   );
 }
 
+const SUPPORTS_FIELD_SIZING =
+  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
+function useAutoExpandHeight(value: string, minRows = 3) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const minHeight = minRows * 20;
+
+  useEffect(() => {
+    if (SUPPORTS_FIELD_SIZING) return;
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(minHeight, el.scrollHeight)}px`;
+  }, [value, minHeight]);
+
+  return { ref, style: { minHeight, fieldSizing: "content" } as React.CSSProperties };
+}
+
 export function AutoExpandTextarea({
   value,
   onChange,
@@ -265,29 +283,17 @@ export function AutoExpandTextarea({
   placeholder?: string;
   minRows?: number;
 }) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const rows = minRows ?? 3;
-  const lineHeight = 20;
-  const minHeight = rows * lineHeight;
-
-  const adjustHeight = useCallback(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.max(minHeight, el.scrollHeight)}px`;
-  }, [minHeight]);
-
-  useEffect(() => { adjustHeight(); }, [value, adjustHeight]);
+  const { ref, style } = useAutoExpandHeight(value, minRows);
 
   return (
     <textarea
-      ref={textareaRef}
+      ref={ref}
       className="w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-muted-foreground/40 resize-none overflow-hidden"
       placeholder={placeholder}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
-      style={{ minHeight }}
+      style={style}
     />
   );
 }
@@ -345,24 +351,11 @@ export function DraftTextarea({
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const rows = minRows ?? 3;
-  const lineHeight = 20;
-  const minHeight = rows * lineHeight;
-
-  const adjustHeight = useCallback(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.max(minHeight, el.scrollHeight)}px`;
-  }, [minHeight]);
-
-  useEffect(() => { adjustHeight(); }, [draft, adjustHeight]);
+  const { ref, style } = useAutoExpandHeight(draft, minRows);
 
   return (
     <textarea
-      ref={textareaRef}
+      ref={ref}
       className="w-full rounded-md border border-border px-2.5 py-1.5 bg-transparent outline-none text-sm font-mono placeholder:text-muted-foreground/40 resize-none overflow-hidden"
       placeholder={placeholder}
       value={draft}
@@ -373,7 +366,7 @@ export function DraftTextarea({
       onBlur={() => {
         if (draft !== value) onCommit(draft);
       }}
-      style={{ minHeight }}
+      style={style}
     />
   );
 }

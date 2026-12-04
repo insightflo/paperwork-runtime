@@ -120,7 +120,11 @@ export function AgentPermissionsFoldersTab({
             value={newPath}
             onChange={(e) => setNewPath(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") handleAdd();
+              if (e.key === "Enter") {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                handleAdd();
+              }
             }}
             placeholder="/absolute/path/to/folder"
             className={inputCls}
