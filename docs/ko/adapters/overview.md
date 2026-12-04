@@ -27,7 +27,6 @@ summary: 어댑터가 무엇이며, 에이전트를 papercompany에 연결하는
 | [Antigravity Local](/ko/adapters/antigravity-local) | `antigravity_local` | Antigravity CLI를 로컬에서 실행 |
 | [Hermes Local](/ko/adapters/hermes-local) | `hermes_local` | Hermes를 로컬에서 실행 |
 | OpenCode Local | `opencode_local` | OpenCode CLI를 로컬에서 실행(멀티 프로바이더 `provider/model`) |
-| [OpenClaw Gateway](/ko/adapters/openclaw-gateway) | `openclaw_gateway` | wake 페이로드를 OpenClaw webhook으로 전송 |
 | [Process](/ko/adapters/process) | `process` | 임의의 셸 명령 실행 |
 | [HTTP](/ko/adapters/http) | `http` | 외부 에이전트로 webhook 전송 |
 
@@ -63,5 +62,4 @@ packages/adapters/<name>/
 - **코딩 에이전트가 필요한가요?** `claude_local`, `codex_local`, `gemini_local`, `opencode_local`, `commandcode_local`, `cursor`, `pi_local`, `antigravity_local`, `hermes_local`을 사용하세요.
 - **스크립트나 명령을 실행해야 하나요?** `process`를 사용하세요.
 - **외부 서비스를 호출해야 하나요?** `http`를 사용하세요.
-- **OpenClaw 게이트웨이가 필요한가요?** `openclaw_gateway`를 사용하세요.
 - **커스텀이 필요한가요?** [자체 어댑터 만들기](/ko/adapters/creating-an-adapter) 문서를 참고하세요.
