@@ -37,28 +37,28 @@ importers:
       '@clack/prompts':
         specifier: ^0.10.0
         version: 0.10.1
-      '@paperclipai/adapter-claude-local':
+      '@paperwork/adapter-claude-local':
         specifier: workspace:*
         version: link:../packages/adapters/claude-local
-      '@paperclipai/adapter-codex-local':
+      '@paperwork/adapter-codex-local':
         specifier: workspace:*
         version: link:../packages/adapters/codex-local
-      '@paperclipai/adapter-commandcode-local':
+      '@paperwork/adapter-commandcode-local':
         specifier: workspace:*
         version: link:../packages/adapters/commandcode-local
-      '@paperclipai/adapter-pi-local':
+      '@paperwork/adapter-pi-local':
         specifier: workspace:*
         version: link:../packages/adapters/pi-local
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
-      '@paperclipai/db':
+      '@paperwork/db':
         specifier: workspace:*
         version: link:../packages/db
-      '@paperclipai/server':
+      '@paperwork/server':
         specifier: workspace:*
         version: link:../server
-      '@paperclipai/shared':
+      '@paperwork/shared':
         specifier: workspace:*
         version: link:../packages/shared
       commander:
@@ -98,7 +98,7 @@ importers:
 
   packages/adapters/claude-local:
     dependencies:
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../../adapter-utils
       picocolors:
@@ -114,7 +114,7 @@ importers:
 
   packages/adapters/codex-local:
     dependencies:
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../../adapter-utils
       picocolors:
@@ -130,7 +130,7 @@ importers:
 
   packages/adapters/commandcode-local:
     dependencies:
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../../adapter-utils
       picocolors:
@@ -146,7 +146,7 @@ importers:
 
   packages/adapters/pi-local:
     dependencies:
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../../adapter-utils
       picocolors:
@@ -162,7 +162,7 @@ importers:
 
   packages/db:
     dependencies:
-      '@paperclipai/shared':
+      '@paperwork/shared':
         specifier: workspace:*
         version: link:../shared
       drizzle-orm:
@@ -193,7 +193,7 @@ importers:
 
   packages/plugins/sdk:
     dependencies:
-      '@paperclipai/shared':
+      '@paperwork/shared':
         specifier: workspace:*
         version: link:../../shared
       react:
@@ -234,28 +234,28 @@ importers:
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
-      '@paperclipai/adapter-claude-local':
+      '@paperwork/adapter-claude-local':
         specifier: workspace:*
         version: link:../packages/adapters/claude-local
-      '@paperclipai/adapter-codex-local':
+      '@paperwork/adapter-codex-local':
         specifier: workspace:*
         version: link:../packages/adapters/codex-local
-      '@paperclipai/adapter-commandcode-local':
+      '@paperwork/adapter-commandcode-local':
         specifier: workspace:*
         version: link:../packages/adapters/commandcode-local
-      '@paperclipai/adapter-pi-local':
+      '@paperwork/adapter-pi-local':
         specifier: workspace:*
         version: link:../packages/adapters/pi-local
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
-      '@paperclipai/db':
+      '@paperwork/db':
         specifier: workspace:*
         version: link:../packages/db
-      '@paperclipai/plugin-sdk':
+      '@paperwork/plugin-sdk':
         specifier: workspace:*
         version: link:../packages/plugins/sdk
-      '@paperclipai/shared':
+      '@paperwork/shared':
         specifier: workspace:*
         version: link:../packages/shared
       '@typesafe-ai/sdk':
@@ -409,22 +409,22 @@ importers:
       '@lexical/utils':
         specifier: ^0.35.0
         version: 0.35.0
-      '@paperclipai/adapter-claude-local':
+      '@paperwork/adapter-claude-local':
         specifier: workspace:*
         version: link:../packages/adapters/claude-local
-      '@paperclipai/adapter-codex-local':
+      '@paperwork/adapter-codex-local':
         specifier: workspace:*
         version: link:../packages/adapters/codex-local
-      '@paperclipai/adapter-commandcode-local':
+      '@paperwork/adapter-commandcode-local':
         specifier: workspace:*
         version: link:../packages/adapters/commandcode-local
-      '@paperclipai/adapter-pi-local':
+      '@paperwork/adapter-pi-local':
         specifier: workspace:*
         version: link:../packages/adapters/pi-local
-      '@paperclipai/adapter-utils':
+      '@paperwork/adapter-utils':
         specifier: workspace:*
         version: link:../packages/adapter-utils
-      '@paperclipai/shared':
+      '@paperwork/shared':
         specifier: workspace:*
         version: link:../packages/shared
       '@radix-ui/react-slot':
