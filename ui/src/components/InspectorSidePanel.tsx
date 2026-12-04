@@ -81,7 +81,7 @@ function LiveRunRow({ run, current }: { run: LiveRunForIssue; current?: boolean 
       <span
         data-provider={run.adapterType}
         className="h-2 w-2 rounded-full shrink-0 animate-pulse"
-        style={{ backgroundColor: "var(--openbot-provider-current)" }}
+        style={{ backgroundColor: "var(--pw-token-provider-current)" }}
       />
       <span className="flex-1 min-w-0 truncate font-medium">{run.agentName}</span>
       <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground dark:text-[var(--pw-lime)]">{run.status}</span>
@@ -214,7 +214,7 @@ export function InspectorSidePanel(props: {
   }, [props.panelContent]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground tabular-nums" style={{ width: "var(--openbot-inspector-width)" }}>
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground tabular-nums" style={{ width: "var(--pw-token-inspector-width)" }}>
       <div className="flex shrink-0 items-center justify-between border-b border-border/80 bg-background/80 px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] dark:border-white/[0.065] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
         <div className="flex items-center gap-1">
           {INSPECTOR_TABS.map((t) => (

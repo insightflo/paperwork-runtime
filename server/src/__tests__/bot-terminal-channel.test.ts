@@ -457,7 +457,7 @@ describe("enterprise-bots router", () => {
     await request(app).get("/api/companies/not-a-uuid/teams").set("x-actor", SALES).expect(400);
   });
 
-  it("supports snapshot, OpenBot CRUD, ping (without secret leak), inbound webhook, and approval decisions", async () => {
+  it("supports snapshot, external bot CRUD, ping (without secret leak), inbound webhook, and approval decisions", async () => {
     const activityEvents: Array<Record<string, unknown>> = [];
     const wokenAgents: Array<{ agentId: string; payload: Record<string, unknown> }> = [];
     const createdIssues: Array<{ title: string }> = [];
@@ -509,18 +509,18 @@ describe("enterprise-bots router", () => {
     await request(app).post(`/api/companies/${COMPANY}/bots`).set("x-actor", SALES)
       .send({ kind: "company", name: "External Bot" }).expect(403);
 
-    // Admin creates company OpenBot with webhook & secret
+    // Admin creates company external bot with webhook & secret
     const created = await request(app).post(`/api/companies/${COMPANY}/bots`).set("x-actor", "u-admin")
       .send({
         kind: "company",
-        name: "OpenBot Alpha",
+        name: "Relay Bot Alpha",
         agentId: boundAgentId,
         webhookUrl: "https://bot.example.com/hook",
         tokenSecretId: secretId,
         capabilities: [{ capabilityKey: "alerts.send", callableBy: "company", dataScope: "company" }],
       }).expect(201);
     expect(created.body.inboundToken).toMatch(/^pcp_bot_[0-9a-f]{64}$/);
-    expect(created.body.bot).toMatchObject({ kind: "company", name: "OpenBot Alpha", hasInboundToken: true });
+    expect(created.body.bot).toMatchObject({ kind: "company", name: "Relay Bot Alpha", hasInboundToken: true });
     expect(created.body.bot).not.toHaveProperty("inboundTokenHash");
     const botId = created.body.bot.id as string;
     const inboundToken = created.body.inboundToken as string;

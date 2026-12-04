@@ -147,10 +147,10 @@ describe("pi cli helpers", () => {
 });
 
 describe("InstanceGeneralSettings tabs", () => {
-  it("defaults to the General tab with an accessible 4-tab tablist", () => {
+  it("defaults to the General tab with an accessible 5-tab tablist", () => {
     const html = renderPage();
     expect(html).toContain('role="tablist"');
-    expect(html.match(/role="tab"/g)).toHaveLength(4);
+    expect(html.match(/role="tab"/g)).toHaveLength(5);
     expect(html.match(/role="tabpanel"/g)).toHaveLength(1);
     expect(html).toContain('aria-selected="true"');
     expect(html).toContain("General settings summary");

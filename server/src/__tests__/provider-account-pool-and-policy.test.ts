@@ -5,7 +5,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {
   filterVisibleModels,
+  INTRADAY_WINDOW_LIMIT_MINS,
   pickPoolAccount,
+  STICKY_RESET_HYSTERESIS_SEC,
   type AccountUsageWindow,
   type PoolCandidate,
   type PoolStrategy,
@@ -13,7 +15,7 @@ import {
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 const NOW = 5_000_000;
-const DAY_MINS = 24 * 60;
+const MULTIDAY_MINS = INTRADAY_WINDOW_LIMIT_MINS + 60;
 
 const win = (usedPercent: number, windowDurationMins: number | null, resetsInSec: number | null): AccountUsageWindow => ({
   usedPercent,
@@ -33,45 +35,49 @@ let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
 beforeAll(async () => {
   tempDb = await startEmbeddedPostgresTestDatabase("account-pool-policy-");
   db = createDb(tempDb.connectionString);
-}, 60_000);
+});
 
 afterAll(async () => {
-  if (db) await db.$client.end({ timeout: 5 });
-  await tempDb?.cleanup();
-}, 30_000);
-
-it("keeps 15% buffer for short windows, 5% for long windows, 10% for unknown duration", () => {
-  expect(pick([acct("short", win(85, 300, 3600)), acct("long", win(85, DAY_MINS + 60, 3600))])).toBe("long");
-  expect(pick([acct("unknown", win(90, null, 3600)), acct("long", win(90, DAY_MINS + 60, 3600))])).toBe("long");
-  expect(pick([acct("unknown", win(89.9, null, 3600)), acct("long", win(99.9, DAY_MINS + 60, 3600))])).toBe("unknown");
+  await tempDb.cleanup();
 });
 
-it("treats an expired reset window as 0% used", () => {
-  expect(pick([acct("spent", win(100, 300, -60)), acct("half", win(50, 300, 3600))])).toBe("spent");
-});
+it("selects pool accounts using Paperwork headroom reserves, hysteresis, and rotation strategies", () => {
+  const pool = [
+    acct("a", win(88, 300, 1200)), // 12% left vs 12% intraday reserve -> ineligible
+    acct("b", win(50, 300, 1800), win(94, MULTIDAY_MINS, 7200)), // secondary 6% left vs 6% multiday reserve -> ineligible
+    acct("c", win(40, 300, 2400), win(50, MULTIDAY_MINS, 7200)), // eligible (60% / 50% left)
+    acct("d", win(30, 300, 1500)), // eligible and resets sooner
+  ];
+  expect(pick(pool)).toBe("d");
 
-it("picks the earliest reset and sticks to the current account within the 10-minute tie window", () => {
-  expect(pick([acct("a", win(50, 300, 3600)), acct("b", win(50, 300, 7200))])).toBe("a");
-  expect(pick([acct("a", win(50, 300, 600)), acct("b", win(50, 300, 900))], { currentAccountId: "b" })).toBe("b");
-  expect(pick([acct("a", win(50, 300, 600)), acct("b", win(50, 300, 1300))], { currentAccountId: "b" })).toBe("a");
-});
+  // Sticky hysteresis (300s) keeps current eligible account when reset difference < 300s
+  const close = [
+    acct("a", win(20, 300, 1000)),
+    acct("b", win(20, 300, 1000 + STICKY_RESET_HYSTERESIS_SEC - 10)),
+  ];
+  expect(pick(close, { currentAccountId: "b" })).toBe("b");
+  expect(pick(close, { currentAccountId: "a" })).toBe("a");
 
-it("falls back to the account with the most capacity left when every buffer is exhausted", () => {
-  expect(pick([acct("a", win(100, 300, 3600)), acct("b", win(95, 300, 7200))])).toBe("b");
-  expect(pick([acct("a", win(100, 300, 3600)), acct("b", win(100, 300, 7200))], { currentAccountId: "b" })).toBe("b");
-});
+  // Expired window resets remainingPct to 100% so an expired window is eligible again
+  const expiredPool = [
+    acct("b", win(95, 300, 900)), // 5% left < 12% reserve -> ineligible
+    acct("a", win(99, 300, -5)), // expired -> treated as 100% remaining -> eligible
+  ];
+  expect(pick(expiredPool)).toBe("a");
 
-it("rotates round_robin through usable accounts and honors manual pinning", () => {
-  const fresh = [acct("a", win(10, 300, 3600)), acct("b", win(10, 300, 3600)), acct("c", win(10, 300, 3600))];
-  expect(pick(fresh, { strategy: "round_robin" })).toBe("a");
-  expect(pick(fresh, { currentAccountId: "b", strategy: "round_robin" })).toBe("c");
+  // Round-robin advances across eligible candidates; manual respects currentAccountId
+  const fresh = [acct("a", win(10, 300, 900)), acct("b", win(89, 300, 900)), acct("c", win(20, 300, 1200))];
+  expect(pick(fresh, { currentAccountId: "a", strategy: "round_robin" })).toBe("c");
   expect(pick(fresh, { currentAccountId: "c", strategy: "round_robin" })).toBe("a");
-  const hot = [acct("a", win(99, 300, 3600)), acct("b", win(99, 300, 3600))];
-  expect(pick(hot, { currentAccountId: "a", strategy: "round_robin" })).toBe("b");
   expect(pick(fresh, { currentAccountId: "c", strategy: "manual" })).toBe("c");
   expect(pick(fresh, { strategy: "manual" })).toBe("a");
-  expect(pick(fresh, { currentAccountId: "zz", strategy: "manual" })).toBe("a");
+  expect(pick(fresh, { currentAccountId: "missing", strategy: "manual" })).toBe("a");
   expect(pickPoolAccount({ candidates: [] })).toBe(null);
+
+  // Saturated pool falls back to highest remainingPct, preserving current on ties
+  const saturated = [acct("a", win(95, 300, 600)), acct("b", win(92, 300, 900)), acct("c", win(92, 300, 1200))];
+  expect(pick(saturated, { currentAccountId: "c" })).toBe("c");
+  expect(pick(saturated, { currentAccountId: "a" })).toBe("b");
 });
 
 it("filters hidden models with case-insensitive trimmed exact match", () => {

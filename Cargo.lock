@@ -799,16 +799,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paperclip-log-redactor"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "paperclip-mission-core"
 version = "0.1.0"
 dependencies = [

@@ -2,6 +2,8 @@
 name = "paperclip-runtime-guard-core"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 regex = "1"

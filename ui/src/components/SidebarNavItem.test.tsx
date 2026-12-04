@@ -111,6 +111,6 @@ describe("SidebarNavItem", () => {
 
     expect(html).toContain('title="Human Operator (status stale)"');
     expect(html).toContain('aria-label="Human Operator (status stale)"');
-    expect(html).toContain("var(--openbot-wait-question)");
+    expect(html).toContain("var(--pw-token-wait-question)");
   });
 });

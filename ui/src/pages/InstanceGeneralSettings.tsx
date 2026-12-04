@@ -10,6 +10,7 @@ import { useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { CliRuntimesTab } from "./instance-general/CliRuntimesTab";
 import { ProvidersTab } from "./instance-general/ProvidersTab";
+import { RetentionTab } from "./instance-general/RetentionTab";
 import {
   chip, chipPrimary, cockpitPanel, cockpitSectionHeader, INPUT, PILL_OK, PILL_WARN,
   toGeneralPatch, toJudgmentDraft, useLlmStructuredProviders,
@@ -40,6 +41,7 @@ const TABS = [
   { id: "providers", label: "Providers", hint: "공급자 · 인증" },
   { id: "judgment", label: "Judgment", hint: "판단 연결" },
   { id: "runtimes", label: "CLI Runtimes", hint: "CLI 런타임 · 모델 카탈로그" },
+  { id: "retention", label: "Retention", hint: "디스크 보존 정책" },
 ] as const;
 export type GeneralSettingsTabId = (typeof TABS)[number]["id"];
 const TAB_IDS: readonly string[] = TABS.map(({ id }) => id);
@@ -244,6 +246,8 @@ export function InstanceGeneralSettings() {
       {activeTab === "runtimes" && (
         <CliRuntimesTab canApplyModel={providers.canApplyModel} onApplyModel={providers.applyCatalogModel} />
       )}
+
+      {activeTab === "retention" && <RetentionTab />}
     </div>
   );
 }

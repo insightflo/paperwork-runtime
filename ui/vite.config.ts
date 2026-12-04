@@ -14,7 +14,7 @@ function vendorManualChunks(id: string): string | undefined {
   if (/[\\/]node_modules[\\/]@dnd-kit[\\/]/.test(id)) return "vendor-dnd";
   if (/[\\/]node_modules[\\/](@radix-ui|radix-ui|@floating-ui|react-remove-scroll(-bar)?)[\\/]/.test(id)) return "vendor-radix";
   if (/[\\/]node_modules[\\/](lexical|@lexical[\\/][^\\/]+)[\\/]/.test(id)) return "vendor-lexical";
-  // @mdxeditor/editor 본체(~160kB)와 나머지 의존성은 자동 MarkdownEditor 비동기 청크에 둔다.
+  // CodeMirror는 자동 비동기 청크로 분리한다.
   if (/[\\/]node_modules[\\/](@codemirror[\\/](state|view|commands|language|search|autocomplete|lint|history|fold)|@lezer[\\/](lr|common|highlight)|@marijn[\\/][^\\/]+|crelt|prismjs|style-mod|w3c-keyname)[\\/]/.test(id)) return "vendor-codemirror";
   return undefined;
 }

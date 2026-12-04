@@ -24,10 +24,10 @@ import {
 } from "./bot-governance.js";
 
 /**
- * Enterprise bot B3 + Stage 19 OpenBot server service:
+ * Enterprise bot B3 + Stage 19 Relay Bot server service:
  * - terminal lifecycle (register / heartbeat / command)
  * - channel @mention relay
- * - OpenBot CRUD, outbound webhook ping, inbound token-authenticated webhook, snapshot, and approval decisions.
+ * - External bot CRUD, outbound webhook ping, inbound token-authenticated webhook, snapshot, and approval decisions.
  * Pure service over an injected `EnterpriseBotStore` (`createDrizzleEnterpriseBotStore` binds the schema).
  */
 

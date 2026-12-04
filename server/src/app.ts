@@ -92,10 +92,7 @@ import {
   createDrizzleEnterpriseBotStore,
 } from "./services/bot-terminal-channel.js";
 import { createScheduler } from "./services/scheduler/index.js";
-import { createDeliveryRetryWorker } from "./services/srb/delivery-retry-worker.js";
-import { createNonceCleanupJob } from "./services/srb/nonce-cleanup.js";
-import { createAuditLogCleanupJob } from "./services/audit-log-cleanup.js";
-import { createHeartbeatRunOutputRetentionJob } from "./services/heartbeat-run-output-retention.js";
+import { registerMaintenanceJobs } from "./services/maintenance-jobs.js";
 import { createMissionOwnerSupervisionMonitor } from "./services/mission-owner-supervision-monitor.js";
 import { findExistingWorkflowResumeWake } from "./services/workflow-resume-wake.js";
 import { dispatchSourceIssueNativeResume } from "./services/workflow/source-issue-native-resume.js";
@@ -957,24 +954,7 @@ export async function createApp(
   const stopTelegramAlertMonitor = !stopping ? startAlertMonitor(db) : null;
   if (stopTelegramAlertMonitor) registerStop("telegram-alert-monitor", stopTelegramAlertMonitor);
 
-  const deliveryRetryWorker = createDeliveryRetryWorker(db);
-  registerOwner("srb-delivery-retry", deliveryRetryWorker);
-  if (!stopping) deliveryRetryWorker.start();
-
-  const nonceCleanup = createNonceCleanupJob(db);
-  registerOwner("srb-nonce-cleanup", nonceCleanup);
-  if (!stopping) nonceCleanup.start();
-
-  const auditCleanup = createAuditLogCleanupJob(db);
-  registerOwner("audit-log-cleanup", auditCleanup);
-  if (!stopping) auditCleanup.start();
-
-  // [보존 절단 2026-11-09 승인] 오래된 종결 실행의 result_json stdout/stderr 를
-  // 신규 행 저장 계약과 같은 형식으로 절단하는 하루 1회 정리 작업(기본 7일,
-  // PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS 로 조정·0/off 비활성화).
-  const runOutputRetention = createHeartbeatRunOutputRetentionJob(db);
-  registerOwner("heartbeat-run-output-retention", runOutputRetention);
-  if (!stopping) runOutputRetention.start();
+  registerMaintenanceJobs(db, { registerOwner, stopping });
 
   const missionOwnerMonitor = createMissionOwnerSupervisionMonitor(db, {
     onOwnerActionCreated: ({ mission, issue, sourceIssue, reason }) => {

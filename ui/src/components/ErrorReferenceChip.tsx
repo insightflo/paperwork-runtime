@@ -40,9 +40,9 @@ export function ErrorReferenceChip({
     <div
       className={cn("rounded-md border px-2.5 py-2 text-xs", className)}
       style={{
-        borderColor: "var(--openbot-danger)",
-        backgroundColor: "var(--openbot-danger-soft)",
-        color: "var(--openbot-danger-text)",
+        borderColor: "var(--pw-token-danger)",
+        backgroundColor: "var(--pw-token-danger-soft)",
+        color: "var(--pw-token-danger-text)",
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -55,9 +55,9 @@ export function ErrorReferenceChip({
             title="Copy error reference code"
             className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] transition-opacity hover:opacity-80"
             style={{
-              borderColor: "var(--openbot-border-strong)",
-              backgroundColor: "var(--openbot-bg-surface)",
-              color: "var(--openbot-text-secondary)",
+              borderColor: "var(--pw-token-border-strong)",
+              backgroundColor: "var(--pw-token-bg-surface)",
+              color: "var(--pw-token-text-secondary)",
             }}
           >
             <span>ref:{details.reference}</span>
@@ -78,8 +78,8 @@ export function ErrorReferenceChip({
             <pre
               className="mt-1 max-h-32 overflow-auto rounded p-2 font-mono text-[11px] whitespace-pre-wrap"
               style={{
-                backgroundColor: "var(--openbot-bg-surface)",
-                color: "var(--openbot-text-secondary)",
+                backgroundColor: "var(--pw-token-bg-surface)",
+                color: "var(--pw-token-text-secondary)",
               }}
             >
               {safeDiagnostic}

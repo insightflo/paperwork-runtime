@@ -1,13 +1,13 @@
 //! redactor-core: fail-closed streaming secret redactor.
 //! Line/record-buffered: partial lines and unclosed PEM blocks are never
 //! flushed; buffer/scan limits, invalid UTF-8 and an unclosed PEM block at
-//! finish() degrade to `[redacted-unscanned]` rather than leaking raw input.
+//! finish() degrade to `[unscanned]` rather than leaking raw input.
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 const REDACTED: &str = "[redacted]";
-const UNSCANNED: &str = "[redacted-unscanned]";
+const UNSCANNED: &str = "[unscanned]";
 const MIN_EXTRA_SECRET_LEN: usize = 6;
 macro_rules! re { ($p:expr) => { LazyLock::new(|| Regex::new($p).expect("valid static regex")) } }
 static API_TOKEN_RE: LazyLock<Regex> = re!(r"sk-[A-Za-z0-9._-]{8,}");
@@ -54,7 +54,7 @@ impl StreamingRedactor {
     }
     pub fn push_chunk(&mut self, chunk: &str) -> String { self.buf.push_str(chunk); self.drain() }
     /// Accepts arbitrary bytes: an incomplete UTF-8 tail is held for the next
-    /// call and each invalid sequence fails closed to `[redacted-unscanned]`.
+    /// call and each invalid sequence fails closed to `[unscanned]`.
     pub fn push_bytes(&mut self, bytes: &[u8]) -> String {
         self.pending.extend_from_slice(bytes);
         let mut pending = std::mem::take(&mut self.pending);
@@ -197,26 +197,26 @@ mod tests {
     }
     #[test] fn scan_limit_cuts_mid_match() {
         let line = format!("padpad sk-ant-{}\n", "x".repeat(80));
-        assert_eq!(go(&mut rl(Some(40), None), &[&line]), "padpad [redacted][redacted-unscanned]");
+        assert_eq!(go(&mut rl(Some(40), None), &[&line]), "padpad [redacted][unscanned]");
     }
     #[test] fn buffer_limit_fails_closed() {
         let mut rd = rl(None, Some(10));
         assert_eq!(rd.push_chunk("abcdefghij"), "");
-        assert_eq!(rd.push_chunk("k"), "[redacted-unscanned]");
+        assert_eq!(rd.push_chunk("k"), "[unscanned]");
         assert_eq!(rd.push_chunk("after\n"), "after\n");
     }
     #[test] fn unclosed_pem_fails_closed_at_finish() {
         let mut rd = r(&[]);
         assert_eq!(rd.push_chunk("ok\n-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n"), "ok\n");
-        assert_eq!(rd.finish(), "[redacted-unscanned]");
+        assert_eq!(rd.finish(), "[unscanned]");
     }
     #[test] fn split_utf8_and_invalid_bytes() {
         let mut rd = r(&[]); let mut o = String::new();
         assert_eq!(rd.push_bytes(b"a\xe2\x82"), "");
         o.push_str(&rd.push_bytes(b"\xac\xffb\n"));
-        assert_eq!(o, "a€[redacted-unscanned]b\n");
+        assert_eq!(o, "a€[unscanned]b\n");
         o.push_str(&rd.push_bytes(b"c\xfe"));
         o.push_str(&rd.finish());
-        assert_eq!(o, "a€[redacted-unscanned]b\nc[redacted-unscanned]");
+        assert_eq!(o, "a€[unscanned]b\nc[unscanned]");
     }
 }

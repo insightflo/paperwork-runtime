@@ -5,8 +5,8 @@
  *   접속하지 않고 큐 편집/재정렬/사이드태스크 분리, 턴 중간 steer 게이트, 체크포인트
  *   브랜칭, 컨텍스트 사용량 게이지 판정만 담당한다.
  *
- * [설계 배경] OpenBot QueuePanel / queue-edit-v1 / acp-session-steering /
- *   010-branch-a-conversation / context-usage-v1 준용.
+ * [설계 배경] Paperwork turn queue / mid-turn steering / session branching /
+ *   context usage gauge 규약.
  *
  * [불변식]
  *   - #personTurn: 에이전트는 사람(user)이 시작한 턴을 중간에 steer할 수 없다 —

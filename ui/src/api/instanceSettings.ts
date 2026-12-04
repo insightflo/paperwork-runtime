@@ -4,6 +4,12 @@ import type {
   PatchInstanceGeneralSettings,
   PatchInstanceExperimentalSettings,
 } from "@paperclipai/shared";
+import type {
+  DiskRetentionPolicyName,
+  DiskRetentionRunReport,
+  InstanceDiskRetentionStatusResponse,
+  PatchInstanceDiskRetentionSettings,
+} from "@paperclipai/shared/types/disk-retention";
 import type { CliRuntimeId, PiCliActionResult, PiCliStatusSnapshot } from "@paperclipai/shared/types/instance";
 import type { LoginActionPlan, ProviderAuthId, ProviderAuthStatus } from "../components/ProviderAuthPanel";
 import { api } from "./client";
@@ -79,4 +85,13 @@ export const instanceSettingsApi = {
         `/instance/settings/general/provider-auth/${encodeURIComponent(provider)}/login-plan`,
       )
       .then((res) => res.plan),
+  getDiskRetention: () =>
+    api.get<InstanceDiskRetentionStatusResponse>("/instance/settings/retention"),
+  updateDiskRetention: (patch: PatchInstanceDiskRetentionSettings) =>
+    api.patch<{ effective: InstanceDiskRetentionStatusResponse["effective"] }>(
+      "/instance/settings/retention",
+      patch,
+    ),
+  runDiskRetention: (input: { dryRun: boolean; policies?: DiskRetentionPolicyName[] }) =>
+    api.post<DiskRetentionRunReport>("/instance/settings/retention/run", input),
 };

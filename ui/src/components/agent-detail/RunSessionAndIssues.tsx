@@ -133,7 +133,7 @@ export function RunSessionAndIssues({ run, adapterType }: { run: HeartbeatRun; a
                 <a
                   href={claudeLoginResult.loginUrl}
                   className="block break-all font-mono text-[11px] underline underline-offset-2"
-                  style={{ color: "var(--openbot-accent-text)" }}
+                  style={{ color: "var(--pw-token-accent-text)" }}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

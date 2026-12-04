@@ -27,7 +27,6 @@ When a heartbeat fires, papercompany:
 | [Antigravity Local](/adapters/antigravity-local) | `antigravity_local` | Runs Antigravity CLI locally |
 | [Hermes Local](/adapters/hermes-local) | `hermes_local` | Runs Hermes locally |
 | OpenCode Local | `opencode_local` | Runs OpenCode CLI locally (multi-provider `provider/model`) |
-| [OpenClaw Gateway](/adapters/openclaw-gateway) | `openclaw_gateway` | Sends wake payloads to an OpenClaw webhook |
 | [Process](/adapters/process) | `process` | Executes arbitrary shell commands |
 | [HTTP](/adapters/http) | `http` | Sends webhooks to external agents |
 
@@ -63,5 +62,4 @@ Three registries consume these modules:
 - **Need a coding agent?** Use `claude_local`, `codex_local`, `gemini_local`, `opencode_local`, `commandcode_local`, `cursor`, `pi_local`, `antigravity_local`, or `hermes_local`
 - **Need to run a script or command?** Use `process`
 - **Need to call an external service?** Use `http`
-- **Need an OpenClaw gateway?** Use `openclaw_gateway`
 - **Need something custom?** [Create your own adapter](/adapters/creating-an-adapter)

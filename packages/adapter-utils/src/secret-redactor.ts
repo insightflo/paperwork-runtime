@@ -1,299 +1,284 @@
-const SECRET_LABEL =
-  "[A-Za-z0-9_.-]{0,64}(?:password|passwd|passphrase|secret|token|credential|authorization|cookie|api[_-]?key|private[_-]?key|signing[_-]?key)[A-Za-z0-9_.-]{0,64}";
-const BEARER_SECRET = /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/giu;
-const AUTH_HEADER_SECRET = /(authorization["']?\s*[=:]+\s*)(?:Bearer|Basic|Digest|Token)\s+[A-Za-z0-9._~+/=-]{8,}/giu;
-const CREDENTIAL_ASSIGNMENT = new RegExp(
-  String.raw`(["']?(?:${SECRET_LABEL})["']?\s*[=:]+\s*)(\[redacted\]|"[^"]*"|'[^']*'|[^\s,;)}\]]+)`, "giu");
-const JSON_BARE_KEY = /("keys?"\s*:\s*)(\[redacted\]|"[^"]*"|'[^']*'|[^\s,;)}\]]+)/giu;
-const KNOWN_SECRET_PREFIXES =
-  /(?<![A-Za-z0-9_-])(?:(?:sk-ant|sk-|sk_|xai-|ghp_|gho_|ghu_|ghr_|ghs_|github_pat_|AKIA|xox[abeoprs]-|xapp-|glpat-|rk_live_|rk_test_)[A-Za-z0-9._-]{8,}|whsec_[A-Za-z0-9+/=._-]{8,}|AIza[A-Za-z0-9_-]{30,}|(?:npm|hf|gsk)_[A-Za-z0-9]{30,}|ASIA[A-Z0-9]{16}(?![A-Za-z0-9]))/g;
-const JSON_WEB_TOKEN = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g;
-const PEM_PRIVATE_KEY =
-  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|(?:\\[rn]|\s)*[A-Za-z0-9+/=]{16,}[\s\S]*$)/gu;
-const COOKIE_HEADER =
-  /(\bcookie["']?\s*:\s*["']?)[^\s=;,"'\\]{1,256}=(?:\\.|"[^"\r\n\\]{0,4096}"(?=;|[ \t]*(?:[\r\n]|$))|[^\r\n"'\\])*/giu;
-const QUERY_SECRET =
-  /([?&](?:key|code|ticket|sig)=)(?!\[redacted\])(?=[^&#\s"'<>)\]]{0,256}\d)[^&#\s"'<>)\]]{8,}/giu;
-const EMAIL = /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,24}/giu;
-const SECRET_KEY = new RegExp(`^(?:${SECRET_LABEL}|keys?)$`, "iu");
-const HEADER_KEY = /^headers$/iu;
-
-const MIN_REGISTERED_SECRET_LENGTH = 8;
-const MAX_EMBEDDED_SCANS = 16;
-const MAX_CONVERSION_DEPTH = 32;
-const UNSCANNED = "[redacted-unscanned]";
-const UNSERIALIZABLE = "[unserializable]";
-const HOST = 1;
-const RULE_WORD =
-  /password|passwd|passphrase|secret|token|credential|authorization|cookie|api[_-]?key|private[_-]?key|signing[_-]?key|bearer|basic|digest|headers|keys?/iu;
-const TOKEN_CHARACTER = /[A-Za-z0-9._~+/@%-]/u;
-const URL_HOST = /(?<![A-Za-z0-9+.-])(https?:\/\/(?:[^\s/?#@]*@)?)([\p{L}\p{N}.-]+)/giu;
-const VALUE_MARKER = "__paperclip_registered_value__";
-const LABEL_MARKER = "__paperclip_registered_secret_authorization";
-const MARKERS = new RegExp(`${VALUE_MARKER}|${LABEL_MARKER}`, "gu");
-
-type RedactOptions = { emails?: boolean; keepUnscanned?: boolean };
-
-const registeredSecrets = new Set<string>();
-let registeredSecretPattern: RegExp | null = null;
-
-/** Native driver contract: registration hooks receive raw runtime values and derive
- *  JSON-escaped/URI-encoded forms themselves; literal pushes are exact pre-derived
- *  strings. Matching is longest-first across all registered forms. */
-export interface NativeSecretRedactorDriver {
-  setRegisteredLiteralSecrets: (literals: string[]) => void;
-  registerRuntimeSecrets: (values: string[], allowShort: boolean) => void;
-  clearRegisteredRuntimeSecrets: () => void;
-  redactSensitiveText: (value: string, emails: boolean, keepUnscanned: boolean) => string | null;
-  redactEmbeddedJson: (value: string, emails: boolean, keepUnscanned: boolean) => string | null;
-}
-let nativeDriver: NativeSecretRedactorDriver | null = null;
-let nativeFailureWarned = false;
-function warnNativeOnce(reason: string, err?: unknown): void {
-  if (nativeFailureWarned) return;
-  nativeFailureWarned = true; // only the Error name (never the raw payload, which may reflect secrets) is printed below
-  console.warn(`[secret-redactor] ${reason}${err === undefined ? "" : ` (${err instanceof Error ? err.name : typeof err})`}; falling back to JS`);
-}
-export function setNativeSecretRedactorDriver(driver: NativeSecretRedactorDriver | null): void {
-  try { nativeDriver?.clearRegisteredRuntimeSecrets(); } catch { /* ignore stale driver */ }
-  if (driver) {
-    if ([driver.setRegisteredLiteralSecrets, driver.registerRuntimeSecrets, driver.clearRegisteredRuntimeSecrets, driver.redactSensitiveText, driver.redactEmbeddedJson].some((fn) => typeof fn !== "function")) { warnNativeOnce("rejecting native driver missing required hooks"); nativeDriver = null; return; }
-    try { if (registeredSecrets.size > 0) driver.setRegisteredLiteralSecrets([...registeredSecrets]); } catch (err) { warnNativeOnce("native driver literal sync failed", err); nativeDriver = null; return; } // verbatim push; never leave a half-initialized driver active
-    nativeFailureWarned = false; // a fresh valid driver gets a fresh warning budget
-  }
-  nativeDriver = driver;
-}
-function tryNative(call: (d: NativeSecretRedactorDriver) => string | null): string | null {
-  try { return nativeDriver ? call(nativeDriver) : null; } catch (err) { warnNativeOnce("native driver failed", err); return null; }
+export interface RedactTextOptions {
+  emails?: boolean;
+  keepUnscanned?: boolean;
 }
 
-function uriEncoded(value: string): string | null {
-  try { return encodeURIComponent(value); } catch { return null; }
+interface TextSpan {
+  start: number;
+  end: number;
+  mask: string;
+}
+
+const MASK_SECRET = "[redacted]";
+const MASK_EMAIL = "[redacted-email]";
+const MASK_UNSCANNED = "[unscanned]";
+const MIN_DYNAMIC_SECRET_LEN = 6;
+const MAX_JSON_SEGMENTS = 12;
+const MAX_JSON_DEPTH = 24;
+
+const literalVault = new Set<string>();
+
+function addLiteralVariants(raw: string): void {
+  literalVault.add(raw);
+  try {
+    const encoded = encodeURIComponent(raw);
+    if (encoded !== raw) literalVault.add(encoded);
+  } catch { /* ignore malformed UTF-16 */ }
+  const escaped = JSON.stringify(raw).slice(1, -1);
+  if (escaped !== raw) literalVault.add(escaped);
 }
 
 export function registerRuntimeSecrets(values: Iterable<string>, options: { allowShort?: boolean } = {}): void {
-  const vals = [...values], before = registeredSecrets.size;
-  for (const value of vals) {
-    if (!value || (!options.allowShort && value.length < MIN_REGISTERED_SECRET_LENGTH)) continue;
-    for (const form of [value, JSON.stringify(value).slice(1, -1), uriEncoded(value)]) if (form !== null && form.length > 0) registeredSecrets.add(form);
+  const minLen = options.allowShort ? 1 : MIN_DYNAMIC_SECRET_LEN;
+  for (const entry of values) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (trimmed.length >= minLen) addLiteralVariants(trimmed);
   }
-  if (registeredSecrets.size === before) return;
-  const alternatives = [...registeredSecrets].sort((a, b) => b.length - a.length).map((item) => item.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"));
-  registeredSecretPattern = alternatives.length > 0 ? new RegExp(alternatives.join("|"), "gu") : null;
-  // Forward raw values; the native side derives JSON-escaped/URI-encoded forms itself.
-  try { nativeDriver?.registerRuntimeSecrets(vals, options.allowShort ?? false); } catch (err) { warnNativeOnce("native driver registration failed", err); nativeDriver = null; }
 }
 
 export function clearRegisteredRuntimeSecretsForTests(): void {
-  registeredSecrets.clear();
-  registeredSecretPattern = null;
-  try { nativeDriver?.clearRegisteredRuntimeSecrets(); } catch (err) { warnNativeOnce("native driver registration failed", err); nativeDriver = null; }
+  literalVault.clear();
 }
 
-function urlHosts(value: string): Uint8Array {
-  const flags = new Uint8Array(value.length);
-  for (const match of value.matchAll(URL_HOST)) {
-    const start = (match.index ?? 0) + (match[1] ?? "").length;
-    flags.fill(HOST, start, start + (match[2]?.length ?? 0)); }
-  return flags;
-}
+const CREDENTIAL_LINE_PREFIX_RE =
+  /(?:^|[\s,{])["']?(?:authorization|proxy-authorization|cookie|set-cookie|x-[a-z0-9-]*|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret|password|passwd|token|credential)["']?\s*[:=]\s*["']?(?:bearer\s+|basic\s+|token\s+)?$/i;
+const OPAQUE_TOKEN_CHAR_RE = /[A-Za-z0-9._~+/=-]/;
+const URL_AUTHORITY_PREFIX_RE = /[a-z][a-z0-9+.-]*:\/\/$/i;
 
-function markRegisteredSecrets(value: string): string {
-  const pattern = registeredSecretPattern;
-  if (!pattern) return value;
-  pattern.lastIndex = 0;
-  const ranges: Array<{ start: number; end: number }> = [];
-  let hosts: Uint8Array | null | undefined;
-  for (let match = pattern.exec(value); match !== null; match = pattern.exec(value)) {
-    let start = match.index, end = start + match[0].length;
-    if (hosts === undefined) hosts = value.includes("://") ? urlHosts(value) : null;
-    if (hosts?.subarray(start, end).every((flag) => flag === HOST)) continue;
-    const prev = ranges.at(-1), floor = prev?.end ?? 0;
-    while (start > floor && !hosts?.[start - 1] && TOKEN_CHARACTER.test(value.charAt(start - 1))) start -= 1;
-    if (prev && end <= prev.end) continue;
-    while (end < value.length && !hosts?.[end] && TOKEN_CHARACTER.test(value.charAt(end))) end += 1;
-    if (prev && start <= prev.end) prev.end = end; else ranges.push({ start, end });
+function collectRegisteredSpans(source: string, spans: TextSpan[]): void {
+  if (literalVault.size === 0) return;
+  const literals = [...literalVault].sort((a, b) => b.length - a.length);
+  for (const literal of literals) {
+    let from = 0;
+    while (from < source.length) {
+      const idx = source.indexOf(literal, from);
+      if (idx < 0) break;
+      let end = idx + literal.length;
+      const inUrlAuthority =
+        URL_AUTHORITY_PREFIX_RE.test(source.slice(Math.max(0, idx - 16), idx)) &&
+        (end >= source.length || /[/:?#\s"'>]/.test(source[end] ?? ""));
+      if (!inUrlAuthority) {
+        const lineStart = source.lastIndexOf("\n", idx) + 1;
+        if (CREDENTIAL_LINE_PREFIX_RE.test(source.slice(lineStart, idx))) {
+          while (end < source.length && OPAQUE_TOKEN_CHAR_RE.test(source[end])) end += 1;
+        }
+      }
+      spans.push({ start: idx, end, mask: MASK_SECRET });
+      from = end;
+    }
   }
-  if (ranges.length === 0) return value;
-  let out = "", cursor = 0;
-  for (const { start, end } of ranges) {
-    out += value.slice(cursor, start) + (RULE_WORD.test(value.slice(start, end)) ? LABEL_MARKER : VALUE_MARKER);
-    cursor = end;
+}
+
+function collectPemSpans(source: string, spans: TextSpan[]): void {
+  let cursor = 0;
+  while (cursor < source.length) {
+    const begin = source.indexOf("-----BEGIN ", cursor);
+    if (begin < 0) break;
+    const headerEnd = source.indexOf("-----", begin + 11);
+    if (headerEnd < 0 || headerEnd - begin > 64) { cursor = begin + 11; continue; }
+    if (!source.slice(begin, headerEnd + 5).endsWith("PRIVATE KEY-----")) { cursor = headerEnd + 5; continue; }
+    const endMarker = source.indexOf("-----END ", headerEnd + 5);
+    const closeEnd = endMarker >= 0 ? source.indexOf("-----", endMarker + 9) : -1;
+    if (closeEnd < 0 || closeEnd - endMarker > 64 || !source.slice(endMarker, closeEnd + 5).endsWith("PRIVATE KEY-----")) {
+      spans.push({ start: begin, end: source.length, mask: MASK_UNSCANNED });
+      break;
+    }
+    spans.push({ start: begin, end: closeEnd + 5, mask: MASK_SECRET });
+    cursor = closeEnd + 5;
   }
-  return out + value.slice(cursor);
 }
 
-function redactAssignedValue(_m: string, label: string, val: string): string {
-  const quote = val.startsWith('"') ? '"' : val.startsWith("'") ? "'" : "";
-  return `${label}${quote}[redacted]${quote}`;
-}
+const PATTERN_RULES: Array<[RegExp, number, string]> = [
+  [/\b((?:proxy-)?authorization)\s*:\s*(?:(?:bearer|basic|token|digest|apikey)\s+)?([^\r\n"']+)/gi, 2, MASK_SECRET],
+  [/\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})/gi, 1, MASK_SECRET],
+  [/\b((?:set-)?cookie)\s*:\s*([^\r\n"']+)/gi, 2, MASK_SECRET],
+  [/\b[a-z][a-z0-9+.-]{1,15}:\/\/([^\s/@"':]+:[^\s/@"']+)@/gi, 1, MASK_SECRET],
+  [/([?&](?:access_token|refresh_token|api_key|apikey|token|key|secret|password|passwd|sig|signature|code|auth)=)([^&#\s"'<>]+)/gi, 2, MASK_SECRET],
+  [/\b(?:eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+|(?:pcp_term_|pcp_bot_|pcp_|pwk_|ghp_|gho_|github_pat_|xox[baprs]-|whsec_|glpat-|npm_|AIza)[A-Za-z0-9._~+/=-]{6,}|sk-[A-Za-z0-9._-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b/g, 0, MASK_SECRET],
+  [/((?:^|[\s,{])["']?(?:x-[a-z0-9-]*(?:auth|key|token|secret)|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|signing[_-]?secret|webhook[_-]?secret|private[_-]?key|password|passwd|secret|credential|token)["']?\s*[:=]\s*["']?)([^\s"',;}\r\n]+)/gi, 2, MASK_SECRET],
+];
+const EMAIL_LOCAL_CHAR_RE = /[A-Za-z0-9._%+-]/;
+const EMAIL_DOMAIN_CHAR_RE = /[A-Za-z0-9.-]/;
+const EMAIL_DOMAIN_RE = /^(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b/;
 
-function applyTextRules(value: string, emails: boolean): string {
-  const redacted = value
-    .replace(PEM_PRIVATE_KEY, "[redacted]")
-    .replace(COOKIE_HEADER, "$1[redacted]")
-    .replace(AUTH_HEADER_SECRET, "$1[redacted]")
-    .replace(BEARER_SECRET, "[redacted]")
-    .replace(CREDENTIAL_ASSIGNMENT, redactAssignedValue)
-    .replace(JSON_BARE_KEY, redactAssignedValue)
-    .replace(QUERY_SECRET, "$1[redacted]")
-    .replace(KNOWN_SECRET_PREFIXES, "[redacted]")
-    .replace(JSON_WEB_TOKEN, "[redacted]");
-  return emails ? redacted.replace(EMAIL, "[redacted-email]") : redacted;
-}
-
-function startsLikeJson(value: string, start: number): boolean {
-  const limit = Math.min(value.length, start + 128);
-  for (let i = start + 1; i < limit; i += 1) {
-    const ch = value[i];
-    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "{" || ch === "[") continue;
-    return ch === '"';
+function collectEmailSpans(source: string, spans: TextSpan[]): void {
+  for (let cursor = 0; cursor < source.length;) {
+    const at = source.indexOf("@", cursor);
+    if (at < 0) break;
+    let start = at;
+    while (start > 0 && EMAIL_LOCAL_CHAR_RE.test(source[start - 1])) start -= 1;
+    while (start < at && !/\w/.test(source[start])) start += 1;
+    if (start < at && (start === 0 || !/\w/.test(source[start - 1]))) {
+      let domEnd = at + 1;
+      while (domEnd < source.length && EMAIL_DOMAIN_CHAR_RE.test(source[domEnd])) domEnd += 1;
+      const match = EMAIL_DOMAIN_RE.exec(source.slice(at + 1, domEnd));
+      if (match) {
+        const end = at + 1 + match[0].length;
+        spans.push({ start, end, mask: MASK_EMAIL });
+        cursor = end;
+        continue;
+      }
+    }
+    cursor = at + 1;
   }
-  return false;
 }
 
-function findBalancedEnd(value: string, start: number): number {
-  let depth = 0, inString = false, escaped = false;
-  for (let i = start; i < value.length; i += 1) {
-    const ch = value[i];
+function pushGroupSpan(source: string, re: RegExp, group: number, mask: string, spans: TextSpan[]): void {
+  re.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(source)) !== null) {
+    const val = match[group];
+    if (!val || val === MASK_SECRET || val === MASK_UNSCANNED || val === MASK_EMAIL) continue;
+    const start = match.index + match[0].lastIndexOf(val);
+    spans.push({ start, end: start + val.length, mask });
+  }
+}
+
+const maskPriority = (m: string): number => (m === MASK_UNSCANNED ? 3 : m === MASK_SECRET ? 2 : 1);
+
+function applySpans(source: string, spans: TextSpan[]): string {
+  if (spans.length === 0) return source;
+  spans.sort((a, b) => a.start - b.start || b.end - a.end || maskPriority(b.mask) - maskPriority(a.mask));
+  const merged: TextSpan[] = [];
+  for (const next of spans) {
+    if (next.start >= next.end) continue;
+    const prev = merged[merged.length - 1];
+    if (!prev || next.start > prev.end || (next.start === prev.end && next.mask !== prev.mask)) {
+      merged.push({ ...next });
+      continue;
+    }
+    if (maskPriority(next.mask) > maskPriority(prev.mask)) {
+      if (next.start > prev.start && next.end >= prev.end) {
+        prev.end = next.start;
+        merged.push({ ...next });
+      } else {
+        prev.mask = next.mask;
+        prev.end = Math.max(prev.end, next.end);
+      }
+    } else {
+      prev.end = Math.max(prev.end, next.end);
+    }
+  }
+  let out = "";
+  let pos = 0;
+  for (const span of merged) {
+    out += source.slice(pos, span.start) + span.mask;
+    pos = span.end;
+  }
+  return out + source.slice(pos);
+}
+
+function redactPlainText(source: string, emails: boolean): string {
+  const spans: TextSpan[] = [];
+  collectRegisteredSpans(source, spans);
+  collectPemSpans(source, spans);
+  for (const [re, group, mask] of PATTERN_RULES) pushGroupSpan(source, re, group, mask, spans);
+  if (emails) collectEmailSpans(source, spans);
+  return applySpans(source, spans);
+}
+
+const SENSITIVE_JSON_KEY_RE =
+  /^(?:authorization|proxy-authorization|cookie|set-cookie|x-[a-z0-9-]*(?:auth|key|token|secret)|.*(?:secret|password|passwd|token|api[_-]?key|apikey|credential|private[_-]?key))$/i;
+
+function scrubJsonValue(root: unknown, emails: boolean): unknown {
+  if (typeof root === "string") return redactPlainText(root, emails);
+  if (typeof root !== "object" || root === null) return root;
+  const cloneContainer = (v: object) => (Array.isArray(v) ? [...v] : { ...(v as Record<string, unknown>) });
+  const cloned = cloneContainer(root);
+  const stack: Array<{ target: unknown; depth: number }> = [{ target: cloned, depth: 0 }];
+  while (stack.length > 0) {
+    const { target, depth } = stack.pop()!;
+    const isArr = Array.isArray(target);
+    const keys = isArr ? (target as unknown[]).map((_, i) => i) : Object.keys(target as Record<string, unknown>);
+    const rec = target as Record<string | number, unknown>;
+    for (const k of keys) {
+      const val = rec[k];
+      if (!isArr && SENSITIVE_JSON_KEY_RE.test(String(k)) && (typeof val === "string" || typeof val === "number" || typeof val === "boolean")) {
+        rec[k] = MASK_SECRET;
+      } else if (typeof val === "string") {
+        rec[k] = redactPlainText(val, emails);
+      } else if (typeof val === "object" && val !== null) {
+        if (depth + 1 > MAX_JSON_DEPTH) rec[k] = "[depth-limit]";
+        else {
+          const copy = cloneContainer(val);
+          rec[k] = copy;
+          stack.push({ target: copy, depth: depth + 1 });
+        }
+      }
+    }
+  }
+  return cloned;
+}
+
+function indexJsonBrackets(source: string): Int32Array {
+  const ends = new Int32Array(source.length);
+  const braceStack: number[] = [];
+  const bracketStack: number[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
     if (inString) {
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
+      else if (ch === "\"") inString = false;
       continue;
     }
-    if (ch === '"') inString = true;
-    else if (ch === "{" || ch === "[") depth += 1;
-    else if (ch === "}" || ch === "]") {
-      depth -= 1;
-      if (depth === 0) return i + 1;
-      if (depth < 0) return -1;
+    if (ch === "\"") inString = true;
+    else if (ch === "{") braceStack.push(i);
+    else if (ch === "}") {
+      const open = braceStack.pop();
+      if (open !== undefined) ends[open] = i + 1;
+    } else if (ch === "[") bracketStack.push(i);
+    else if (ch === "]") {
+      const open = bracketStack.pop();
+      if (open !== undefined) ends[open] = i + 1;
     }
   }
-  return -1;
+  return ends;
 }
 
-function redactHeaderStrings(value: unknown): unknown {
-  if (typeof value === "string") return "[redacted]";
-  if (Array.isArray(value)) return value.map(redactHeaderStrings);
-  return value !== null && typeof value === "object"
-    ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactHeaderStrings(v)]))
-    : value;
-}
-
-function convertJsonValue(value: unknown, seen: Set<object>, emails: boolean, depth = 0): unknown {
-  if (typeof value === "string") return redactCore(value, emails, false);
-  if (value !== null && typeof value === "object") {
-    if (seen.has(value)) return "[circular]";
-    if (depth >= MAX_CONVERSION_DEPTH) return "[too deep]";
-    seen.add(value);
-    if (Array.isArray(value)) return value.map((item) => convertJsonValue(item, seen, emails, depth + 1));
-    try {
-      return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
-        const safeKey = redactCore(key, emails, false);
-        if (SECRET_KEY.test(key)) return [safeKey, "[redacted]"];
-        const converted = convertJsonValue(entry, seen, emails, depth + 1);
-        return [safeKey, HEADER_KEY.test(key) && entry !== null && typeof entry === "object" ? redactHeaderStrings(converted) : converted];
-      }));
-    } catch { return UNSERIALIZABLE; }
-  }
-  if (value === undefined || value === null || typeof value === "number" || typeof value === "boolean") return value;
-  return String(value);
-}
-
-function unchangedKeyCount(parsed: unknown, converted: unknown): number {
-  if (parsed === null || typeof parsed !== "object") return parsed === converted ? 0 : -1;
-  if (converted === null || typeof converted !== "object" || Array.isArray(parsed) !== Array.isArray(converted)) return -1;
-  const a = Object.entries(parsed), b = Object.entries(converted);
-  if (a.length !== b.length) return -1;
-  let count = Array.isArray(parsed) ? 0 : a.length;
-  for (const [idx, [k, v]] of a.entries()) {
-    const [ck, cv] = b[idx] ?? [];
-    const inner = k === ck ? unchangedKeyCount(v, cv) : -1;
-    if (inner < 0) return -1;
-    count += inner;
-  }
-  return count;
-}
-
-function writtenKeyCount(text: string): number {
-  let count = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] !== '"') continue;
-    i += 1;
-    while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
-    let next = i + 1;
-    while (text[next] === " " || text[next] === "\t" || text[next] === "\n" || text[next] === "\r") next += 1;
-    if (text[next] === ":") count += 1;
-  }
-  return count;
-}
-
-function parseRedactedJson(candidate: string, emails: boolean): string | null {
-  try {
-    const parsed = JSON.parse(candidate), converted = convertJsonValue(parsed, new Set<object>(), emails);
-    if (unchangedKeyCount(parsed, converted) === writtenKeyCount(candidate)) return candidate;
-    return JSON.stringify(converted) ?? null;
-  } catch { return null; }
-}
-
-export function redactEmbeddedJson(value: string, options: RedactOptions = {}): string {
+export function redactEmbeddedJson(input: string, options: RedactTextOptions = {}): string {
+  if (!input) return input;
   const emails = options.emails ?? false;
   const keepUnscanned = options.keepUnscanned ?? false;
-  const native = tryNative((d) => d.redactEmbeddedJson(value, emails, keepUnscanned));
-  if (native !== null) return native;
-  let result = "", index = 0, scans = 0;
-  while (index < value.length) {
-    let start = value.indexOf("{", index);
-    const bracket = value.indexOf("[", index);
-    if (bracket >= 0 && (start < 0 || bracket < start)) start = bracket;
-    if (start < 0) break;
-    if (!startsLikeJson(value, start)) {
-      let next = start + 1;
-      while (value[next] === "{" || value[next] === "[") next += 1;
-      result += value.slice(index, next);
-      index = next;
+  const bracketEnds = indexJsonBrackets(input);
+  let out = "", pos = 0, segments = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch !== "{" && ch !== "[") continue;
+    const end = bracketEnds[i];
+    if (end === 0) {
+      if (input.slice(i, i + 2) === "{\"" || input.slice(i, i + 2) === "[{") {
+        return out + input.slice(pos, i) + (keepUnscanned ? redactPlainText(input.slice(i), emails) : MASK_UNSCANNED);
+      }
       continue;
     }
-    if (scans >= MAX_EMBEDDED_SCANS) {
-      return keepUnscanned ? result + value.slice(index) : `${result}${value.slice(index, start)}${UNSCANNED}`;
+    let parsed: unknown;
+    try { parsed = JSON.parse(input.slice(i, end)); } catch { continue; }
+    if (++segments > MAX_JSON_SEGMENTS) {
+      return out + input.slice(pos, i) + (keepUnscanned ? redactPlainText(input.slice(i), emails) : MASK_UNSCANNED);
     }
-    scans += 1;
-    const end = findBalancedEnd(value, start);
-    if (end < 0) return `${result}${value.slice(index, start)}${UNSCANNED}`;
-    const parsed = parseRedactedJson(value.slice(start, end), emails);
-    if (parsed === null) {
-      result += value.slice(index, start) + UNSCANNED;
-      index = end;
-      continue;
-    }
-    result += value.slice(index, start) + parsed;
-    index = end;
+    out += input.slice(pos, i) + JSON.stringify(scrubJsonValue(parsed, emails));
+    pos = end;
+    i = end - 1;
   }
-  return result + value.slice(index);
+  return out + input.slice(pos);
 }
 
-function redactCore(value: string, emails: boolean, keepUnscanned: boolean): string {
-  const marked = markRegisteredSecrets(value);
-  const trimmed = marked.trim();
-  const wholeJson = trimmed.startsWith("{") || trimmed.startsWith("[") ? parseRedactedJson(trimmed, emails) : null;
-  const redacted = wholeJson ?? applyTextRules(redactEmbeddedJson(marked, { emails, keepUnscanned }), emails);
-  return marked === value ? redacted : redacted.replace(MARKERS, "[redacted]");
+export function redactSensitiveText(input: string, options: RedactTextOptions = {}): string {
+  if (!input) return input;
+  const withJson = input.includes("{") || input.includes("[") ? redactEmbeddedJson(input, options) : input;
+  return redactPlainText(withJson, options.emails ?? false);
 }
 
-export function redactSensitiveText(value: string, options: RedactOptions = {}): string {
-  const emails = options.emails ?? false;
-  const keepUnscanned = options.keepUnscanned ?? false;
-  const native = tryNative((d) => d.redactSensitiveText(value, emails, keepUnscanned));
-  if (native !== null) return native;
-  return redactCore(value, emails, keepUnscanned);
-}
-
-export function redactBeforeTruncate(value: string, maxChars: number, options: RedactOptions = {}): string {
-  const redacted = redactSensitiveText(value, options);
+export function redactBeforeTruncate(input: string, maxChars: number, options: RedactTextOptions = {}): string {
+  const redacted = redactSensitiveText(input, options);
   if (maxChars <= 0) return "";
   if (redacted.length <= maxChars) return redacted;
-  const code = redacted.charCodeAt(maxChars - 1);
-  const end = code >= 0xd800 && code <= 0xdbff ? maxChars - 1 : maxChars;
-  return `${redacted.slice(0, end)}…`;
+  let end = maxChars;
+  const lastUnit = redacted.charCodeAt(end - 1);
+  if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) end -= 1;
+  return redacted.slice(0, end);
 }

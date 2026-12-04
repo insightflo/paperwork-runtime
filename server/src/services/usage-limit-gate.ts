@@ -1,5 +1,5 @@
 // [usage-limit-gate] 어댑터/프로바이더/모델 단위 사용량 제한·실패 홀드 게이트.
-// OpenBot UsageLimitGate 를 본떠 만든 deterministic in-memory 게이트다.
+// Paperwork의 deterministic in-memory 사용량 제한·실패 홀드 게이트다.
 // - 키는 정규화된 (adapterType, provider, model) 튜플이다(trim, 빈 값 → null).
 // - 홀드는 절대 만료 시각(ms) 하나로 관리하고, 더 긴 기존 홀드를 짧게 줄이지 않는다.
 // - 조회(isBlocked/getSnapshot) 시 만료된 항목을 즉시 정리한다.

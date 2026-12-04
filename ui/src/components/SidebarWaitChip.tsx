@@ -37,10 +37,10 @@ export function resolveAgentWaitState(args: {
 }
 
 const KIND_META: Record<Exclude<AgentWaitKind, "live">, { label: string; Icon: typeof Clock3; fg: string; bg: string }> = {
-  question: { label: "질문", Icon: MessageCircleQuestion, fg: "--openbot-wait-question", bg: "--openbot-wait-question-soft" },
-  approval: { label: "승인", Icon: ShieldAlert, fg: "--openbot-wait-approval", bg: "--openbot-wait-approval-soft" },
-  takeover: { label: "인계", Icon: ArrowRightLeft, fg: "--openbot-wait-takeover", bg: "--openbot-wait-takeover-soft" },
-  quota_reset: { label: "쿼터대기", Icon: Clock3, fg: "--openbot-wait-quota", bg: "--openbot-wait-quota-soft" },
+  question: { label: "질문", Icon: MessageCircleQuestion, fg: "--pw-token-wait-question", bg: "--pw-token-wait-question-soft" },
+  approval: { label: "승인", Icon: ShieldAlert, fg: "--pw-token-wait-approval", bg: "--pw-token-wait-approval-soft" },
+  takeover: { label: "인계", Icon: ArrowRightLeft, fg: "--pw-token-wait-takeover", bg: "--pw-token-wait-takeover-soft" },
+  quota_reset: { label: "쿼터대기", Icon: Clock3, fg: "--pw-token-wait-quota", bg: "--pw-token-wait-quota-soft" },
 };
 
 export function SidebarWaitChip(props: {
@@ -61,15 +61,15 @@ export function SidebarWaitChip(props: {
         <span className="relative flex h-2 w-2">
           <span
             className="animate-pulse absolute inline-flex h-full w-full rounded-full opacity-75"
-            style={{ backgroundColor: "var(--openbot-provider-current)" }}
+            style={{ backgroundColor: "var(--pw-token-provider-current)" }}
           />
           <span
             className="relative inline-flex rounded-full h-2 w-2"
-            style={{ backgroundColor: "var(--openbot-provider-current)" }}
+            style={{ backgroundColor: "var(--pw-token-provider-current)" }}
           />
         </span>
         {!props.compact && (
-          <span className="text-[11px] font-medium" style={{ color: "var(--openbot-provider-current)" }}>
+          <span className="text-[11px] font-medium" style={{ color: "var(--pw-token-provider-current)" }}>
             {state.count} live
           </span>
         )}

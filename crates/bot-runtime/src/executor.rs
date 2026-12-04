@@ -3,7 +3,7 @@
 //! Wires:
 //! - `paperclip-process-supervisor`: `-pgid` process-group confinement + isolated env scrubbing
 //!   (`env_clear`) so `PAPERWORK_TERMINAL_TOKEN` / `PAPERWORK_BOT_TOKEN` can NEVER leak to child processes.
-//! - `paperclip-redactor-core`: `StreamingRedactor` with `[redacted-unscanned]` fail-closed
+//! - `paperclip-redactor-core`: `StreamingRedactor` with `[unscanned]` fail-closed
 //!   redaction seeded with active tokens.
 
 use crate::client::{ENV_BOT_TOKEN, ENV_TERMINAL_TOKEN};
@@ -111,7 +111,7 @@ pub fn build_isolated_env(
 }
 
 /// Redacts arbitrary stream bytes using `paperclip-redactor-core::StreamingRedactor`
-/// seeded with `active_secrets` (plus `[redacted-unscanned]` fail-closed degradation on
+/// seeded with `active_secrets` (plus `[unscanned]` fail-closed degradation on
 /// invalid UTF-8, unclosed PEM blocks, or buffer/scan limits).
 pub fn redact_stream_bytes(
     bytes: &[u8],
@@ -277,10 +277,10 @@ mod tests {
     #[test]
     fn streaming_redactor_fails_closed_on_invalid_utf8_and_buffer_overflow() {
         let invalid = redact_stream_bytes(b"head\xfftail\n", &[], None, None);
-        assert!(invalid.contains("[redacted-unscanned]"));
+        assert!(invalid.contains("[unscanned]"));
 
         let overflow = redact_stream_bytes(b"0123456789abcdef", &[], Some(8), None);
-        assert!(overflow.contains("[redacted-unscanned]"));
+        assert!(overflow.contains("[unscanned]"));
     }
 
     #[test]

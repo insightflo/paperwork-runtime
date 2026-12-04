@@ -2,6 +2,8 @@
 name = "paperwork-engine"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 paperclip-provider-auth-core = { path = "../provider-auth-core" }

@@ -3,6 +3,8 @@ name = "paperwork-bot-runtime"
 version = "0.1.0"
 edition = "2021"
 description = "Native Rust bot governance, token security, and terminal/channel relay runtime for Paperwork"
+license.workspace = true
+repository.workspace = true
 
 [lib]
 name = "paperwork_bot_runtime"
