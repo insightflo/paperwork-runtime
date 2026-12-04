@@ -23,6 +23,7 @@ import {
   assertCompanyAdminAccess,
   getActorInfo,
 } from "./authz.js";
+import { companyDecommissionRoutes } from "./company-decommission.js";
 import { workspaceCapabilitiesRoutes } from "./workspace-capabilities.js";
 
 function normalizeTeamRole(role: unknown): TeamRole | null {
@@ -105,6 +106,7 @@ export function companyRoutes(db: Db, _storage?: StorageService) {
     });
   });
   router.use(workspaceCapabilitiesRoutes(db));
+  router.use(companyDecommissionRoutes(db));
 
   router.get("/:companyId", async (req, res) => {
     const companyId = req.params.companyId as string;
