@@ -285,7 +285,7 @@ describe("claude execute session updates", () => {
       expect(commandNotes.join("\n")).toContain("Director/mission-owner planning run tool restriction");
       expect(invocationPrompt).toContain("Director boundary:");
       expect(invocationPrompt).toContain("internal Agent/Task/WebSearch/WebFetch/Bash as a source-research or report-production substitute");
-      expect(invocationPrompt).toContain("No runtime service assets are listed in this dossier. This is not a Paperclip worker-runtime health signal.");
+      expect(invocationPrompt).toContain("No runtime service assets are listed in this dossier. This is not a Paperwork worker-runtime health signal.");
       expect(invocationPrompt).not.toContain("Runtime services: unavailable");
     } finally {
       await fs.rm(root, { recursive: true, force: true });

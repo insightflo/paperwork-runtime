@@ -108,7 +108,7 @@ describe("heartbeat-execution-prepare", () => {
     expect(prepared.resumeSessionId).toBeNull();
     expect(prepared.disallowedTools).toEqual(["WebSearch", "WebFetch", "Task"]);
     expect(prepared.prompt).toContain("BOOT Planner");
-    expect(prepared.prompt).toContain("Paperclip vision delegation");
+    expect(prepared.prompt).toContain("Paperwork vision delegation");
     expect(prepared.prompt).toContain("DO agent-1");
     expect(prepared.systemPrompt).toContain("Agent Instructions Reference");
     expect(prepared.env.PAPERCLIP_API_KEY).toBe("real-token");
