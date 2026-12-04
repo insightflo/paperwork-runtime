@@ -1,4 +1,4 @@
-//! [파일 목적] `paperclip-workflow-core` bin 의 S22 harness_gate 서브커맨드 end-to-end 테스트 — 컴파일된
+//! [파일 목적] `paperwork-workflow-core` bin 의 S22 harness_gate 서브커맨드 end-to-end 테스트 — 컴파일된
 //!   바이너리를 stdin JSON → stdout JSON 계약으로 실제 실행한다. 유닛 테스트(dispatch.rs)와 달리
 //!   프로세스 경계·exit code·stderr 도 함께 검증한다. 기대값은 하드코딩(라이브러리로 재계산하지
 //!   않음) — CLI 계약이 바뀌면 이 파일이 먼저 깨진다. 대상: main.rs → dispatch.rs → harness_gate/cli.rs.
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_paperclip-workflow-core");
+const BIN: &str = env!("CARGO_BIN_EXE_paperwork-workflow-core");
 
 fn spawn(subcommand: &str, payload: &str) -> Output {
     let mut child = Command::new(BIN)

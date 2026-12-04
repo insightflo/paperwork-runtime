@@ -1,13 +1,12 @@
 // @vitest-environment node
-// Stage 1.1 parity: the paperclip-runtime-guard-core release binary vs the TS
+// Stage 1.1 parity: the paperwork-runtime-guard-core release binary vs the TS
 // reference implementation in runtime-shell-command-utils.ts,
 // runtime-command-extractor.ts and runtime-broad-scan-command-policy.ts.
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   cleanShellToken,
   shellTokenize,
@@ -22,13 +21,9 @@ import {
 } from "../services/runtime-broad-scan-command-policy.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const bin = path.join(repoRoot, "crates/runtime-guard-core/target/release/paperclip-runtime-guard-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargo = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargo, ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/runtime-guard-core/Cargo.toml")], { encoding: "utf8" });
-  if (!existsSync(bin)) throw new Error(`release binary missing: ${bin}`);
+let bin = "";
+beforeAll(async () => {
+  bin = await ensureRustReleaseBinary({ repoRoot, crateDir: "runtime-guard-core", binaryName: "paperwork-runtime-guard-core" });
 }, 120_000);
 
 const rust = (sub: string, payload: unknown): unknown => {

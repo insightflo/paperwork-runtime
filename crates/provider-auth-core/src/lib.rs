@@ -3,7 +3,7 @@
 //! processes, and contains no unsafe code.
 #![forbid(unsafe_code)]
 
-pub use paperclip_provider_runtime_core::ProviderId;
+pub use paperwork_provider_runtime_core::ProviderId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

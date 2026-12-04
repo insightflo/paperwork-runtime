@@ -127,7 +127,7 @@ pub(crate) fn dispatch_with(id: Value, params: Option<&Value>) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{dispatch_with, unix_impl::result_to_json};
-    use paperclip_provider_auth_core::ProbeEnv;
+    use paperwork_provider_auth_core::ProbeEnv;
     use paperwork_engine_heartbeat::{runner::AgentRunResult, RunStatus};
     use serde_json::{json, Value};
 

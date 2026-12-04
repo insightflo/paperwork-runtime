@@ -2,14 +2,14 @@
 //!
 //! Security invariants:
 //! - Control socket directory is preflight-validated with
-//!   `paperclip_ops_control::validate_control_socket_dir` (exact `0700`, owned by euid,
+//!   `paperwork_ops_control::validate_control_socket_dir` (exact `0700`, owned by euid,
 //!   no symlink ancestors).
 //! - Socket file is created with `0600` permissions at
 //!   `$XDG_RUNTIME_DIR/paperwork-bot/<terminal-id>/control.sock` by default.
 //! - JSON-over-UDS commands: `status`, `drain`, `shutdown`.
 
 use crate::client::{ShutdownSignal, PROTOCOL_VERSION};
-use paperclip_ops_control::validate_control_socket_dir;
+use paperwork_ops_control::validate_control_socket_dir;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fmt;
@@ -240,7 +240,7 @@ pub fn default_control_socket_path(terminal_id: &str) -> Result<PathBuf, Control
 }
 
 /// Ensures `dir` exists with `0700` permissions, canonicalizes it, and runs
-/// `paperclip_ops_control::validate_control_socket_dir` fail-closed.
+/// `paperwork_ops_control::validate_control_socket_dir` fail-closed.
 pub fn ensure_and_validate_socket_dir(dir: &Path) -> Result<PathBuf, ControlSockError> {
     if let Some(parent) = dir.parent() {
         if !parent.exists() {

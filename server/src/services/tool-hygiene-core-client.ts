@@ -21,7 +21,7 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => T | null,
   memo?: RustResultMemo,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_TOOL_HYGIENE_CORE_BIN", "tool-hygiene-core", "paperclip-tool-hygiene-core");
+  const bin = resolveRustBinary("PAPERWORK_TOOL_HYGIENE_CORE_BIN", "tool-hygiene-core", "paperwork-tool-hygiene-core");
   const input = JSON.stringify(payload);
   const memoKey = memo === undefined ? null : rustMemoKey(bin, subcommand, input);
   if (memo !== undefined && memoKey !== null) {

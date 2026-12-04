@@ -269,7 +269,7 @@ fn write_dir_tree(
 
 pub(crate) fn run_write(args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
-        return Err("usage: paperclip-artifact-io write".to_string());
+        return Err("usage: paperwork-artifact-io write".to_string());
     }
     let mut input = Vec::new();
     let limit = u64::try_from(MAX_STDIN_BYTES + 1).unwrap_or(u64::MAX);

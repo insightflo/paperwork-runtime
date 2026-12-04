@@ -26,7 +26,7 @@ beforeAll(async () => {
   rustBin = await ensureRustReleaseBinary({
     repoRoot,
     crateDir: "workflow-core",
-    binaryName: "paperclip-workflow-core",
+    binaryName: "paperwork-workflow-core",
   });
 }, 120_000);
 
@@ -141,7 +141,7 @@ function expectBatchParity(nowIso: string, items: BatchItem[]) {
 
 const baseFlags = { stepRunStatus: "failed", retryCount: 0, isControlNode: false, stepTypeSupported: true, isQaStep: false, qaRequestChanges: false, recoveryActive: false };
 
-describe("paperclip-workflow-core Rust parity (Stage 4A: evaluate-conditions & classify-retry-batch)", () => {
+describe("paperwork-workflow-core Rust parity (Stage 4A: evaluate-conditions & classify-retry-batch)", () => {
   it("evaluates every operator family and combines all/any identically", () => {
     const specs: EvalSpec[] = [
       { combinator: "all", conditions: [

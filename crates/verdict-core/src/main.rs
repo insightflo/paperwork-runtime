@@ -1,4 +1,4 @@
-//! paperclip-verdict-core — Stage 2.1 soft-mode port of the pure verdict
+//! paperwork-verdict-core — Stage 2.1 soft-mode port of the pure verdict
 //! helpers in server/src/services/validation-verdict.ts (readExplicitValidationVerdict)
 //! and quality-verdict-routing.ts (resolveQualityVerdictRouting, routing.rs).
 //! Contract: stdin JSON -> stdout JSON, V8 TypeError texts mirrored verbatim.
@@ -216,7 +216,7 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(subcommand) = args.first() else {
         return Err(
-            "usage: paperclip-verdict-core <read-explicit-validation-verdict|resolve-quality-verdict-routing>"
+            "usage: paperwork-verdict-core <read-explicit-validation-verdict|resolve-quality-verdict-routing>"
                 .to_string(),
         );
     };

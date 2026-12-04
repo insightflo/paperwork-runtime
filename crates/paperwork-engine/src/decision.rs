@@ -3,7 +3,7 @@
 //! lookup, idempotent creation, and fenced resolution/cancellation over
 //! heartbeat.rs's hardened direct-PG path (exec_db). Param gates are
 //! fail-closed before PG I/O; reads return Step::Done and writes Step::Commit.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_decision::{validate_object_field, validate_optional_object_field, validate_quality_continuation, validate_request_hash, validate_request_key, validate_resolved_by, validate_source, validate_title, ContinuationMode, DecisionPriority, DecisionRow, DecisionStatus, InteractionType, SQL_CANCEL_OPERATOR_DECISION_FENCED, SQL_CREATE_OPERATOR_DECISION, SQL_GET_OPERATOR_DECISION_BY_ID, SQL_GET_OPERATOR_DECISION_BY_REQUEST_KEY, SQL_LIST_OPERATOR_DECISIONS, SQL_RESOLVE_OPERATOR_DECISION_FENCED, SCHEMA_VERSION};
 use serde::Deserialize;
 use serde_json::{json, Value};

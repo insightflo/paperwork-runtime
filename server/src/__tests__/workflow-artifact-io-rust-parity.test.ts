@@ -1,14 +1,15 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { captureArtifactRoot, digest, readArtifactBytes, readArtifactDigest } from "../services/workflow/artifact-files.js";
 import { createArtifactDirectory, writeArtifactFile } from "../services/workflow/artifact-writer.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/artifact-io/target/release/paperclip-artifact-io");
+let rustBin = "";
 const origBin = process.env.PAPERCLIP_ARTIFACT_IO_BIN;
 const tempDirs: string[] = [];
 
@@ -18,12 +19,8 @@ function makeTemp(): string {
   return dir;
 }
 
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin, ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/artifact-io/Cargo.toml")], {
-    encoding: "utf8",
-  });
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "artifact-io", binaryName: "paperwork-artifact-io" });
 }, 120_000);
 
 afterEach(() => {
@@ -44,7 +41,7 @@ afterAll(() => {
   else process.env.PAPERCLIP_ARTIFACT_IO_BIN = origBin;
 });
 
-describe("paperclip-artifact-io Rust parity", () => {
+describe("paperwork-artifact-io Rust parity", () => {
   it("writes and reads binary files, readonly dirs, and exclusive targets identically", async () => {
     process.env.PAPERCLIP_ARTIFACT_IO_BIN = rustBin;
     const base = makeTemp();

@@ -1,11 +1,11 @@
-//! paperclip-quota-router CLI: JSON-in/JSON-out model failover selection.
-//! Usage: paperclip-quota-router select-model '<json RouteRequest>'
+//! paperwork-quota-router CLI: JSON-in/JSON-out model failover selection.
+//! Usage: paperwork-quota-router select-model '<json RouteRequest>'
 //! Output: RouteResponse JSON on stdout with exit 0; {"error": ...} exit 1.
-use paperclip_quota_router::{route, RouteRequest};
+use paperwork_quota_router::{route, RouteRequest};
 use serde_json::json;
 use std::process;
 
-const USAGE: &str = "usage: paperclip-quota-router select-model '<json>'";
+const USAGE: &str = "usage: paperwork-quota-router select-model '<json>'";
 
 /// Returns (exit code, single JSON output line) so tests can drive it in-process.
 fn cli(args: &[String]) -> (i32, String) {

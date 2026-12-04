@@ -1,17 +1,17 @@
 //! Confined command execution + streaming secret redaction.
 //!
 //! Wires:
-//! - `paperclip-process-supervisor`: `-pgid` process-group confinement + isolated env scrubbing
+//! - `paperwork-process-supervisor`: `-pgid` process-group confinement + isolated env scrubbing
 //!   (`env_clear`) so `PAPERWORK_TERMINAL_TOKEN` / `PAPERWORK_BOT_TOKEN` can NEVER leak to child processes.
-//! - `paperclip-redactor-core`: `StreamingRedactor` with `[unscanned]` fail-closed
+//! - `paperwork-redactor-core`: `StreamingRedactor` with `[unscanned]` fail-closed
 //!   redaction seeded with active tokens.
 
 use crate::client::{ENV_BOT_TOKEN, ENV_TERMINAL_TOKEN};
 use crate::token::redact_secrets;
-use paperclip_process_supervisor::{
+use paperwork_process_supervisor::{
     run_supervised, IsolatedEnvSpec, SupervisedSpawnSpec, SupervisionError,
 };
-use paperclip_redactor_core::{RedactorConfig, StreamingRedactor};
+use paperwork_redactor_core::{RedactorConfig, StreamingRedactor};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
@@ -110,7 +110,7 @@ pub fn build_isolated_env(
     IsolatedEnvSpec { vars }
 }
 
-/// Redacts arbitrary stream bytes using `paperclip-redactor-core::StreamingRedactor`
+/// Redacts arbitrary stream bytes using `paperwork-redactor-core::StreamingRedactor`
 /// seeded with `active_secrets` (plus `[unscanned]` fail-closed degradation on
 /// invalid UTF-8, unclosed PEM blocks, or buffer/scan limits).
 pub fn redact_stream_bytes(
@@ -166,7 +166,7 @@ impl Drop for ActiveChildGuard<'_> {
     }
 }
 
-/// Runs a command under `paperclip-process-supervisor` (`-pgid` process-group confinement +
+/// Runs a command under `paperwork-process-supervisor` (`-pgid` process-group confinement +
 /// isolated env scrubbing) and streams stdout/stderr through `StreamingRedactor`.
 pub fn execute_confined(
     req: &ConfinedExecRequest,

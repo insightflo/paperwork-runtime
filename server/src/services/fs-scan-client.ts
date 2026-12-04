@@ -8,7 +8,7 @@ const MAX_STDERR_BYTES = 64 * 1024;
 type FsScanSubcommand = "file-hashes" | "machine-checks";
 
 export function resolveFsScanBin(): string | null {
-  return resolveRustBinary("PAPERCLIP_FS_SCAN_BIN", "fs-scan", "paperclip-fs-scan");
+  return resolveRustBinary("PAPERWORK_FS_SCAN_BIN", "fs-scan", "paperwork-fs-scan");
 }
 
 function fsScanError(kind: string, subcommand: FsScanSubcommand, detail?: string): Error {
@@ -26,7 +26,7 @@ function hasExpectedResponseShape(subcommand: FsScanSubcommand, response: unknow
 }
 
 /**
- * Invoke `paperclip-fs-scan <subcommand>` with JSON stdin and parse JSON stdout.
+ * Invoke `paperwork-fs-scan <subcommand>` with JSON stdin and parse JSON stdout.
  * The Rust binary is the strict SSOT: spawn, exit, JSON, and shape failures throw.
  */
 export function runFsScanJson<TResponse>(

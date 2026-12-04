@@ -1,11 +1,11 @@
 #![cfg(unix)]
 
-use paperclip_process_supervisor::SupervisedOutcome;
+use paperwork_process_supervisor::SupervisedOutcome;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_paperclip-process-supervisor");
+const BIN: &str = env!("CARGO_BIN_EXE_paperwork-process-supervisor");
 const ECHO_SPEC: &[u8] = br#"{"command":"/bin/echo","args":["ok"],"timeout_ms":5000}"#;
 
 fn run_cli(args: &[&str], input: &[u8]) -> Output {

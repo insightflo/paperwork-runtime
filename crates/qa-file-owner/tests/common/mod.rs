@@ -25,7 +25,7 @@ pub const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_paperclip-qa-file-owner"))
+    PathBuf::from(env!("CARGO_BIN_EXE_paperwork-qa-file-owner"))
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {

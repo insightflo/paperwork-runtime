@@ -1,8 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   classifyHeartbeatRunFailure,
   containsToolLimitLifecycleFailure,
@@ -11,16 +11,9 @@ import {
 import { detectCodexAuthFailureForAutoBlock } from "../services/heartbeat-codex-auth-classification.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/heartbeat-core/target/release/paperclip-heartbeat-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/heartbeat-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "heartbeat-core", binaryName: "paperwork-heartbeat-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };
@@ -52,7 +45,7 @@ function expectParity(t: Outcome, r: Outcome): void {
   if (!t.threw && !r.threw) expect(r.value).toEqual(t.value);
 }
 
-describe("classify-run-failure: TS vs paperclip-heartbeat-core", () => {
+describe("classify-run-failure: TS vs paperwork-heartbeat-core", () => {
   const cases: Array<[string, unknown]> = [
     ["timed_out beats error text", { status: "timed_out", errorMessage: "quota exceeded" }],
     ["cancelled", { status: "cancelled", errorCode: "claude_api_error_529" }],
@@ -102,7 +95,7 @@ describe("classify-run-failure: TS vs paperclip-heartbeat-core", () => {
   }
 });
 
-describe("run-failure-text: TS vs paperclip-heartbeat-core", () => {
+describe("run-failure-text: TS vs paperwork-heartbeat-core", () => {
   const cases: Array<[string, unknown]> = [
     ["joins non-blank fields in order", { errorCode: "E", errorMessage: "m", stdoutExcerpt: "o", stderrExcerpt: "e" }],
     ["kept strings stay untrimmed", { errorCode: "  E  ", stdoutExcerpt: "   " }],
@@ -118,7 +111,7 @@ describe("run-failure-text: TS vs paperclip-heartbeat-core", () => {
   }
 });
 
-describe("contains-tool-limit-failure: TS vs paperclip-heartbeat-core", () => {
+describe("contains-tool-limit-failure: TS vs paperwork-heartbeat-core", () => {
   const cases: Array<[string, unknown]> = [
     ["reached maximum iterations", { stdoutExcerpt: "reached maximum iterations" }],
     ["tool-call limit", { stderrExcerpt: "hit tool-call limit" }],
@@ -147,7 +140,7 @@ describe("contains-tool-limit-failure: TS vs paperclip-heartbeat-core", () => {
   }
 });
 
-describe("detect-codex-auth-failure: TS vs paperclip-heartbeat-core", () => {
+describe("detect-codex-auth-failure: TS vs paperwork-heartbeat-core", () => {
   const cases: Array<[string, unknown]> = [
     ["non-codex adapter -> null", { adapterType: "claude_local", errorMessage: "auth error: 401" }],
     ["missing adapter -> null", { errorMessage: "auth error: 401" }],
@@ -180,7 +173,7 @@ describe("detect-codex-auth-failure: TS vs paperclip-heartbeat-core", () => {
   }
 });
 
-describe("paperclip-heartbeat-core CLI contract", () => {
+describe("paperwork-heartbeat-core CLI contract", () => {
   it("fails closed on unknown subcommand and malformed/oversized/empty stdin", () => {
     for (const out of [
       rustRaw("bogus-subcommand", "{}"),

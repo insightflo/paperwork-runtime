@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { ProviderQuotaResult, QuotaWindow } from "@paperclipai/adapter-utils";
+import { resolveClaudeQuotaPtyBin } from "./quota-pty-bin.js";
+
+export { resolveClaudeQuotaPtyBin };
 
 const execFileAsync = promisify(execFile);
 
@@ -405,29 +406,6 @@ export function parseClaudeCliUsageText(text: string): QuotaWindow[] {
     throw new Error("Could not parse Claude CLI usage output.");
   }
   return windows;
-}
-
-export function resolveClaudeQuotaPtyBin({
-  repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../.."),
-  env = process.env,
-  existsSync: exists = existsSync,
-}: { repoRoot?: string; env?: NodeJS.ProcessEnv; existsSync?: (p: string) => boolean } = {}): string {
-  if (env.PAPERCLIP_CLAUDE_QUOTA_PTY_BIN !== undefined) {
-    const trimmed = env.PAPERCLIP_CLAUDE_QUOTA_PTY_BIN.trim();
-    if (!trimmed || !path.isAbsolute(trimmed)) throw new Error("PAPERCLIP_CLAUDE_QUOTA_PTY_BIN must be a non-empty absolute path.");
-    if (!exists(trimmed)) throw new Error(`PAPERCLIP_CLAUDE_QUOTA_PTY_BIN does not exist: ${trimmed}`);
-    return trimmed;
-  }
-  if (!path.isAbsolute(repoRoot)) throw new Error("Claude quota PTY repoRoot must be an absolute path.");
-  const bin = "paperclip-claude-quota-pty";
-  const candidates = [
-    path.join(repoRoot, "target", "release", bin),
-    path.join(repoRoot, "crates", "claude-quota-pty", "target", "release", bin),
-    path.join(repoRoot, "target", "debug", bin),
-  ];
-  const found = candidates.find((candidate) => exists(candidate));
-  if (!found) throw new Error(`Claude quota PTY binary not found. Searched: ${candidates.join(", ")}`);
-  return found;
 }
 
 export function parseClaudeQuotaPtyOutput(stdout: string): { output: string; timedOut: boolean; truncated: boolean } {

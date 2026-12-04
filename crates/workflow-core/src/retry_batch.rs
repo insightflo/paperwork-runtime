@@ -8,7 +8,7 @@
 //! [외부 연결] consumer: main.rs CLI. CAS/이벤트/run-reopen·품질예산 같은 DB 부수효과는
 //!   TS(step-retry-scheduler.ts) 책임 — 이 모듈은 순수 산출물만 만든다.
 
-use paperclip_workflow_core::{
+use paperwork_workflow_core::{
     append_retry_attempt, classify_workflow_step_retry, normalize_workflow_retry_policy,
     parse_iso8601_millis, sanitize_error_summary, WorkflowRetryPolicy, WorkflowRetryPolicySource,
     WorkflowStepRetryClassificationInput, WorkflowStepRetryDecision,

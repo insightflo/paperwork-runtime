@@ -17,7 +17,7 @@ vi.mock("../services/run-log-rust-client.js", async (importOriginal) => {
   return {
     ...actual,
     openAppendNoCreate: vi.fn(actual.openAppendNoCreate),
-    resolveRunLogBin: vi.fn(() => "/mock/paperclip-run-log"),
+    resolveRunLogBin: vi.fn(() => "/mock/paperwork-run-log"),
     runRustLogFinalize: vi.fn(),
   };
 });

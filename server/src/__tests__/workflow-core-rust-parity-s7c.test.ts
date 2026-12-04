@@ -2,16 +2,14 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { checkStepEligibility } from "../services/workflow/resume/eligibility.js";
 import { sortWorkflowStepsByPriority } from "../services/workflow/dag-step-priority.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 function rust(sub: string, payload: unknown): unknown {
@@ -39,7 +37,7 @@ const sorted = (steps: unknown) =>
   parity("sort-steps-by-priority", { steps }, () => sortedOf(steps));
 const RESUMABLE = ["pending", "failed", "skipped"] as const;
 
-describe("paperclip-workflow-core Rust parity (s7c: resume eligibility + dag step priority)", () => {
+describe("paperwork-workflow-core Rust parity (s7c: resume eligibility + dag step priority)", () => {
   it("check-step-eligibility: status/ownership gates across kinds", () => {
     for (const kind of ["agent", "tool", "control", "cron", 5, null]) {
       elig(hist({ kind, status: "running" }));

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   classifyStepActivation,
   findSkippableSteps,
@@ -12,8 +13,7 @@ import type { WorkflowStep } from "../services/workflow/dag-engine.js";
 import { renderWorkflowToolStepArgsWithResolvedValues } from "../services/workflow/tool-step-template-render.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 function runRust<T>(subcommand: string, payload: unknown): T {
   const stdout = execFileSync(rustBin, [subcommand], {
     input: JSON.stringify(payload),
@@ -22,13 +22,8 @@ function runRust<T>(subcommand: string, payload: unknown): T {
   return JSON.parse(stdout) as T;
 }
 
-beforeAll(() => {
-  const cargoBin = process.env.CARGO || "cargo";
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 afterEach(() => {
@@ -104,7 +99,7 @@ function rustRender(input: {
   );
 }
 
-describe("paperclip-workflow-core Rust parity (Stage 3: readiness & render)", () => {
+describe("paperwork-workflow-core Rust parity (Stage 3: readiness & render)", () => {
   it("matches findRunnableSteps across the launch/readiness filter pipeline", () => {
     const steps: Step[] = [
       { id: "a", type: "agent", dependencies: [] },

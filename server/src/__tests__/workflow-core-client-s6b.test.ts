@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { buildHistoricalQaSourceDefectCard } from "../services/workflow/qa-source-defect-card-historical.js";
 import { buildHistoricalQaSourceDefectCardWithNodeFallback } from "../services/workflow/workflow-core-client-s6b.js";
 
@@ -14,8 +14,7 @@ import { buildHistoricalQaSourceDefectCardWithNodeFallback } from "../services/w
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let wrongShapeBin: string;
@@ -43,11 +42,7 @@ const CANNED_CARD = JSON.stringify({
 });
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s6b-"));
   cannedBin = await writeBin("canned", `cat >/dev/null; echo '${CANNED_CARD}'`);
   wrongShapeBin = await writeBin("wrong-shape", 'cat >/dev/null; echo "{}"');
@@ -137,7 +132,7 @@ describe("buildHistoricalQaSourceDefectCard Rust SSOT wiring", () => {
   });
 
   it("fails closed on a relative env path", async () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "relative/paperclip-workflow-core");
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "relative/paperwork-workflow-core");
     await expect(build(base)).rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
   });
 

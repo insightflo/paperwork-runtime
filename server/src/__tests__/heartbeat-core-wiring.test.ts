@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   classifyHeartbeatRunFailure,
   containsToolLimitLifecycleFailure,
@@ -15,8 +15,7 @@ import { detectCodexAuthFailureForAutoBlock } from "../services/heartbeat-codex-
  * heartbeat-core Rust SSOT wiring tests (TS fallback removed; Rust binary is authoritative).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/heartbeat-core/target/release/paperclip-heartbeat-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let garbageBin: string;
@@ -39,11 +38,7 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/heartbeat-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "heartbeat-core", binaryName: "paperwork-heartbeat-core" });
   dir = await mkdtemp(path.join(tmpdir(), "heartbeat-core-wiring-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
@@ -139,7 +134,7 @@ describe("heartbeat-core Rust SSOT wiring", () => {
   });
 
   it("fails closed on relative env path", () => {
-    vi.stubEnv("PAPERCLIP_HEARTBEAT_CORE_BIN", "relative/paperclip-heartbeat-core");
+    vi.stubEnv("PAPERCLIP_HEARTBEAT_CORE_BIN", "relative/paperwork-heartbeat-core");
     expect(() => classifyHeartbeatRunFailure(CLASSIFY_INPUT)).toThrow(/Invalid PAPERCLIP_HEARTBEAT_CORE_BIN/);
   });
 

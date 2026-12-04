@@ -22,7 +22,7 @@ let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null
 let fakeRustDir: string | null = null;
 beforeAll(async () => {
   fakeRustDir = mkdtempSync(path.join(os.tmpdir(), "p020-run-context-rust-"));
-  const fakeBin = path.join(fakeRustDir, "paperclip-heartbeat-core");
+  const fakeBin = path.join(fakeRustDir, "paperwork-heartbeat-core");
   writeFileSync(fakeBin, `#!/usr/bin/env python3
 import sys,json
 req=json.load(sys.stdin)
@@ -43,6 +43,7 @@ agent=text(req.get("agentName"))
 print(json.dumps({"readNonEmptyString":text(req.get("value")),"taskKey":task_key(),"fallbackAttempt":fallback(),"agentNameKey":agent.lower() if agent else None,"sameTaskScope":req.get("left")==req.get("right")}))
 `);
   chmodSync(fakeBin, 0o755);
+  vi.stubEnv("PAPERWORK_HEARTBEAT_CORE_BIN", fakeBin);
   vi.stubEnv("PAPERCLIP_HEARTBEAT_CORE_BIN", fakeBin);
   tempDb = await startEmbeddedPostgresTestDatabase("mission-terminal-wake-enqueue-lock-");
 }, 60_000);

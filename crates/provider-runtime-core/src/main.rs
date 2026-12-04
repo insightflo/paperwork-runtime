@@ -1,6 +1,6 @@
 //! provider-runtime-core CLI: JSON-in/JSON-out subcommands for the control plane.
 //! Usage: provider-runtime-core <verify-sha256|check-blocklist|stage-commit|inspect> '<json-args>'
-use paperclip_provider_runtime_core::*;
+use paperwork_provider_runtime_core::*;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};

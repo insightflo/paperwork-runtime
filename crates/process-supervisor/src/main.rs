@@ -24,7 +24,7 @@ fn main() -> ExitCode {
         }
     }
     if help {
-        println!("Usage: paperclip-process-supervisor [--help|-h]\nReads one JSON spawn spec (up to 64 KiB) from stdin and writes a JSON outcome.");
+        println!("Usage: paperwork-process-supervisor [--help|-h]\nReads one JSON spawn spec (up to 64 KiB) from stdin and writes a JSON outcome.");
         return ExitCode::SUCCESS;
     }
     run()
@@ -48,7 +48,7 @@ fn normalize_sigchld() -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn run() -> ExitCode {
-    use paperclip_process_supervisor::{run_supervised, take_unreaped_pids, SupervisedSpawnSpec};
+    use paperwork_process_supervisor::{run_supervised, take_unreaped_pids, SupervisedSpawnSpec};
     use std::io::{self, Read, Write};
 
     if let Err(err) = normalize_sigchld() {

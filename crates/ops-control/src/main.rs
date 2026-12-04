@@ -1,8 +1,8 @@
-//! paperclip-ops-control CLI: JSON-in/JSON-out subcommands for the control plane.
-//! Usage: paperclip-ops-control <verify-skills|hold-status> '<json-args>'
+//! paperwork-ops-control CLI: JSON-in/JSON-out subcommands for the control plane.
+//! Usage: paperwork-ops-control <verify-skills|hold-status> '<json-args>'
 //!  - verify-skills '{"root":"/path","lock":{"skills":[{"path":"rel","sha256":"hex"}]}}'
 //!  - hold-status   '{"dir":"/path/to/state"}'
-use paperclip_ops_control::*;
+use paperwork_ops_control::*;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process;
@@ -27,7 +27,7 @@ fn dispatch(cmd: &str, a: &Value) -> Result<Value, String> {
 }
 
 fn run() -> Result<Value, String> {
-    let cmd = std::env::args().nth(1).ok_or("usage: paperclip-ops-control <verify-skills|hold-status> '<json>'")?;
+    let cmd = std::env::args().nth(1).ok_or("usage: paperwork-ops-control <verify-skills|hold-status> '<json>'")?;
     let arg = std::env::args().nth(2).ok_or("missing json arg")?;
     let a: Value = serde_json::from_str(&arg).map_err(|e| format!("bad json arg: {e}"))?;
     dispatch(&cmd, &a)

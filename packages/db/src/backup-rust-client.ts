@@ -1,5 +1,5 @@
 // Shared database-backup utilities plus the safety-gated client for the Rust
-// `paperclip-db-backup` helper. The helper receives its JSON config on stdin
+// `paperwork-db-backup` helper. The helper receives its JSON config on stdin
 // (never argv, so `ps` cannot leak the connection string), runs with a minimal
 // env, and fails closed: once it executes, errors surface as-is and are never
 // retried through the JS fallback. Only a missing binary (ENOENT) or an
@@ -201,7 +201,7 @@ function spawnDbBackup(bin: string, command: "backup" | "restore", config: Recor
     child.on("close", (code) => {
       const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
       if (code === 0) finish({ status: "ok", stdout: Buffer.concat(stdoutChunks).toString("utf8").trim() });
-      else finish({ status: "failed", code, stderr: stderr || `paperclip-db-backup ${command} exited with code ${code}` });
+      else finish({ status: "failed", code, stderr: stderr || `paperwork-db-backup ${command} exited with code ${code}` });
     });
   });
 }
@@ -234,7 +234,7 @@ export async function tryRustDatabaseBackup(opts: RunDatabaseBackupOptions): Pro
     nullifyColumns: opts.nullifyColumns,
   });
   if (stdout === "missing") return { delegated: false };
-  const unreadable = () => new Error(`paperclip-db-backup returned an unreadable result: ${stdout.slice(0, 200)}`);
+  const unreadable = () => new Error(`paperwork-db-backup returned an unreadable result: ${stdout.slice(0, 200)}`);
   let parsed: { backupFile: string; sizeBytes: number };
   try {
     parsed = JSON.parse(stdout) as { backupFile: string; sizeBytes: number };

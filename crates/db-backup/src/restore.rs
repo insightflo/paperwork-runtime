@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn dir_guard_rolls_back_created_dirs_and_partial() {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("paperclip-db-backup-test-{}-{nanos}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("paperwork-db-backup-test-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let deep = root.join("a").join("b").join("c");
         let file = deep.join("backup.partial");

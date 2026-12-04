@@ -1,22 +1,15 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { readExplicitValidationVerdict } from "../services/validation-verdict.js";
 import { resolveQualityVerdictRouting } from "../services/quality-verdict-routing.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/verdict-core/target/release/paperclip-verdict-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/verdict-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "verdict-core", binaryName: "paperwork-verdict-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };
@@ -133,7 +126,7 @@ const routingCases: Array<{ name: string; input: unknown; exactError?: boolean }
   { name: "string input routes to none", input: "needs_evidence" },
 ];
 
-describe("read-explicit-validation-verdict: TS vs paperclip-verdict-core", () => {
+describe("read-explicit-validation-verdict: TS vs paperwork-verdict-core", () => {
   for (const c of verdictCases) {
     it(`parity: ${c.name}`, () => {
       expectParity(
@@ -145,7 +138,7 @@ describe("read-explicit-validation-verdict: TS vs paperclip-verdict-core", () =>
   }
 });
 
-describe("resolve-quality-verdict-routing: TS vs paperclip-verdict-core", () => {
+describe("resolve-quality-verdict-routing: TS vs paperwork-verdict-core", () => {
   for (const c of routingCases) {
     it(`parity: ${c.name}`, () => {
       expectParity(

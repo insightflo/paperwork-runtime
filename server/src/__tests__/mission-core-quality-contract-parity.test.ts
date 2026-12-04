@@ -1,8 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   EVIDENCE_CHAIN_DELIVERABLE_PLANNING_LINE,
   EVIDENCE_CHAIN_FORMAT,
@@ -22,16 +22,9 @@ import {
 } from "../services/missions/mission-quality-contract.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/mission-core/target/release/paperclip-mission-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "mission-core", binaryName: "paperwork-mission-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };
@@ -157,7 +150,7 @@ const staticCases: Array<{ sub: string; fn: () => unknown }> = [
   { sub: "verification-criteria", fn: buildVerificationBeforeCompletionCriteria },
 ];
 
-describe("extract-quality-contract: TS vs paperclip-mission-core", () => {
+describe("extract-quality-contract: TS vs paperwork-mission-core", () => {
   for (const c of extractCases) {
     it(`parity: ${c.name}`, () => {
       expectParity(ts(() => extract(c.input)), rust("extract-quality-contract", c.input), c.exactError);
@@ -165,7 +158,7 @@ describe("extract-quality-contract: TS vs paperclip-mission-core", () => {
   }
 });
 
-describe("render-quality-contract-section: TS vs paperclip-mission-core", () => {
+describe("render-quality-contract-section: TS vs paperwork-mission-core", () => {
   for (const c of sectionCases) {
     it(`parity: ${c.name}`, () => {
       expectParity(
@@ -187,7 +180,7 @@ describe("render-quality-contract-section: TS vs paperclip-mission-core", () => 
   });
 });
 
-describe("render-verification-gate-lines: TS vs paperclip-mission-core", () => {
+describe("render-verification-gate-lines: TS vs paperwork-mission-core", () => {
   for (const c of gateCases) {
     it(`parity: ${c.name}`, () => {
       expectParity(
@@ -199,7 +192,7 @@ describe("render-verification-gate-lines: TS vs paperclip-mission-core", () => {
   }
 });
 
-describe("static quality-contract renderers: TS vs paperclip-mission-core", () => {
+describe("static quality-contract renderers: TS vs paperwork-mission-core", () => {
   for (const c of staticCases) {
     it(`parity: ${c.sub}`, () => {
       expectParity(ts(() => c.fn()), rust(c.sub, {}));

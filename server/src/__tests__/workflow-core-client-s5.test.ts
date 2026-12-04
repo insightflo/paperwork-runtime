@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   classifyStepActivation,
   type EdgeBearingStep,
@@ -19,8 +19,7 @@ import { activateStepsWithNodeFallback } from "../services/workflow/workflow-cor
  *   - missing/relative/bad JSON/bad shape/non-zero exit → TS fallback 없이 fail-closed throw.
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 // entry(no edges) / ok(completed pred) / wait(pending pred) / skip(failed pred, success edge)
 // rescue(failure edge 재발화) / backedge(back-edge 는 forward gate 제외)
 // drwait(completed+dispatchReady=false → waiting) / closed(failed+dr=false+채널 closed → skippable)
@@ -67,11 +66,7 @@ async function writeBin(name: string, body: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s5-"));
   const cannedActivations = steps.map((step) => ({
     stepId: step.id,
@@ -191,7 +186,7 @@ describe("activateStepsWithNodeFallback", () => {
   });
 
   it("fails closed on relative or blank non-empty env paths", async () => {
-    for (const invalid of ["relative/paperclip-workflow-core", "   "]) {
+    for (const invalid of ["relative/paperwork-workflow-core", "   "]) {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
       await expect(activateStepsWithNodeFallback(steps, preds)).rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
     }

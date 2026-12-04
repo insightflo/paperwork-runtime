@@ -1,15 +1,16 @@
 // server/src/__tests__/qa-remediation-file-owner-rust-parity.test.ts
 //
-// C5 — Rust file-owner(paperclip-qa-file-owner)가 Python helper(qa-remediation-file-owner.py)와
+// C5 — Rust file-owner(paperwork-qa-file-owner)가 Python helper(qa-remediation-file-owner.py)와
 //   동일 계약을 지키는지 실제 프로세스·파일시스템으로 검증한다. beforeAll 에서 cargo build --release 로
 //   최신 이진을 보장한다(콜드 CI 러너 포함). FS·커널·프로세스 mock 없음 — 종료 관측, 양성 lock_wait
 //   대기(마감은 실패 감지용), 자식·임시 디렉터리 전량 정리 규칙은 qa-remediation-file-owner.test.ts 와 동일.
 
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createQaFileOwnerRuntime } from "../services/workflow/control-flow/qa-remediation-runtime.js";
@@ -22,7 +23,7 @@ import {
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const helperPath = fileURLToPath(new URL("../services/workflow/control-flow/qa-remediation-file-owner.py", import.meta.url));
-const rustBin = join(repoRoot, "crates/qa-file-owner/target/release/paperclip-qa-file-owner");
+let rustBin = "";
 const BEFORE = "before bytes\n";
 const AFTER = "after bytes\n";
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -31,10 +32,8 @@ const begins: Promise<QaRemediationFileOwner>[] = [];
 const children = new Set<ChildProcess>();
 const workspaces: string[] = [];
 
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin, ["build", "--release", "--manifest-path", join(repoRoot, "crates/qa-file-owner/Cargo.toml")], { encoding: "utf8" });
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "qa-file-owner", binaryName: "paperwork-qa-file-owner" });
 }, 120_000);
 
 const reapChildren = () => {

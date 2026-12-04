@@ -9,8 +9,8 @@
 //!   retry-due 는 Stage-1 is_workflow_retry_due 재사용.
 
 use crate::{edge_step, pred_facts_map};
-use paperclip_workflow_core::control_flow::{classify_step_activation, js_truthy, string_elements};
-use paperclip_workflow_core::{is_workflow_retry_due, parse_iso8601_millis};
+use paperwork_workflow_core::control_flow::{classify_step_activation, js_truthy, string_elements};
+use paperwork_workflow_core::{is_workflow_retry_due, parse_iso8601_millis};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -115,7 +115,7 @@ fn step_id(step: &Value) -> Option<&str> {
 fn is_runnable(
     step: &Value,
     step_runs: &Map<String, Value>,
-    preds: &HashMap<String, paperclip_workflow_core::control_flow::PredFacts>,
+    preds: &HashMap<String, paperwork_workflow_core::control_flow::PredFacts>,
     launched: Option<&HashSet<String>>,
     now_ms: i64,
 ) -> bool {

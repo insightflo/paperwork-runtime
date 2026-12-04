@@ -2,7 +2,7 @@
 //! Domain JSON-RPC dispatch for the extracted engine modules. Each domain owns
 //! its parameter validation and database execution contract; this module only
 //! routes by method prefix and exposes the integrated capability list.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use serde_json::Value;
 
 use crate::heartbeat::err;

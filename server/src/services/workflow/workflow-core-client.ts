@@ -7,7 +7,7 @@ import type { DagValidationResult } from "./types.js";
 import { resolveRustBinary } from "../rust-binary-resolver.js";
 
 /**
- * [목적] Rust workflow-core bin(paperclip-workflow-core) stdin-JSON SSOT 브리지.
+ * [목적] Rust workflow-core bin(paperwork-workflow-core) stdin-JSON SSOT 브리지.
  *   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
  *   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/종료/JSON/shape 오류 시 폴백 없이 즉시 실패한다.
  * [주의] 이 파일은 순수 서브프로세스 브리지다 — zod/drizzle import 금지(계획 §4).
@@ -29,11 +29,11 @@ export function resolveWorkflowCoreBin(configured?: string): string {
   if (configured !== undefined) {
     const trimmed = configured.trim();
     if (!trimmed || !path.isAbsolute(trimmed) || trimmed.includes("\0")) {
-      throw new Error("[workflow-core] invalid PAPERCLIP_WORKFLOW_CORE_BIN override");
+      throw new Error("[workflow-core] invalid PAPERWORK_WORKFLOW_CORE_BIN override");
     }
     return trimmed;
   }
-  return resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core");
+  return resolveRustBinary("PAPERWORK_WORKFLOW_CORE_BIN", "workflow-core", "paperwork-workflow-core");
 }
 
 /** helper 를 신뢰할 수 없다(부재/스폰 실패/비정상 종료/타임아웃) — 폴백 없이 즉시 실패한다. */

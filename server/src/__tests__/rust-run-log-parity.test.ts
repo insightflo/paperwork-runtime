@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { createLocalFileRunLogStore, type RunLogHandle } from "../services/run-log-store.js";
 import { resolveRunLogBin } from "../services/run-log-rust-client.js";
 import {
@@ -13,7 +13,7 @@ import {
 } from "../services/workspace-operation-log-store.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/run-log/target/release/paperclip-run-log");
+let rustBin = "";
 const origBin = process.env.PAPERCLIP_RUN_LOG_BIN;
 const tempDirs: string[] = [];
 type AnyStore = ReturnType<typeof createLocalFileRunLogStore>
@@ -48,14 +48,8 @@ async function pageAll(
   throw new Error("pagination did not terminate");
 }
 
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/run-log/Cargo.toml")],
-    { encoding: "utf8" },
-  );
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "run-log", binaryName: "paperwork-run-log" });
 }, 240_000);
 
 afterEach(() => {
@@ -64,7 +58,7 @@ afterEach(() => {
 });
 afterAll(restoreEnv);
 
-describe("paperclip-run-log Rust parity", () => {
+describe("paperwork-run-log Rust parity", () => {
   it("auto-resolves run-log when unset and rejects invalid overrides before spawning", () => {
     delete process.env.PAPERCLIP_RUN_LOG_BIN;
     expect(resolveRunLogBin()).toBe(rustBin);
@@ -220,7 +214,7 @@ describe("paperclip-run-log Rust parity", () => {
 
     const handle = await store.begin({ companyId: "c1", agentId: "a1", runId: "ok" });
     await store.append(handle, ev("alive\n"));
-    process.env.PAPERCLIP_RUN_LOG_BIN = "/nonexistent/paperclip-run-log";
+    process.env.PAPERCLIP_RUN_LOG_BIN = "/nonexistent/paperwork-run-log";
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await expect(store.read(handle, {})).rejects.toThrow("[run-log] spawn_error (read-range)");

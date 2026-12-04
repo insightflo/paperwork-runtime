@@ -62,7 +62,7 @@ fn run() -> Result<(), RunLogError> {
             let _ = read_stdin_bounded(MAX_STDIN_BYTES);
         }
         return Err(RunLogError::InvalidInput(
-            "usage: paperclip-run-log <finalize|read-range>".to_string(),
+            "usage: paperwork-run-log <finalize|read-range>".to_string(),
         ));
     }
     let raw = read_stdin_bounded(MAX_STDIN_BYTES)?;
@@ -81,7 +81,7 @@ fn run() -> Result<(), RunLogError> {
         }
         // Unreachable: validated above.
         _ => Err(RunLogError::InvalidInput(
-            "usage: paperclip-run-log <finalize|read-range>".to_string(),
+            "usage: paperwork-run-log <finalize|read-range>".to_string(),
         )),
     }
 }

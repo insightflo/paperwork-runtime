@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   computeAgentToolFingerprint,
   hasToolSurfaceChanged,
@@ -24,8 +25,7 @@ import {
 import { isSensitiveToolEnvKey } from "../services/tool-env-sensitivity.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/tool-hygiene-core/target/release/paperclip-tool-hygiene-core");
-
+let rustBin = "";
 type Outcome = { ok: boolean; value?: unknown };
 const tsCall = (fn: () => unknown): Outcome => {
   try { return { ok: true, value: fn() }; } catch { return { ok: false }; }
@@ -43,11 +43,8 @@ const parity = (label: string, ts: Outcome, rs: Outcome) => {
   if (ts.ok && rs.ok) expect(rs.value, `${label}: value`).toEqual(ts.value);
 };
 
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo", [
-    "build", "--release", "--manifest-path",
-    path.join(repoRoot, "crates/tool-hygiene-core/Cargo.toml"),
-  ], { stdio: "inherit" });
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "tool-hygiene-core", binaryName: "paperwork-tool-hygiene-core" });
 }, 120_000);
 
 describe("compute-agent-tool-fingerprint vs computeAgentToolFingerprint", () => {

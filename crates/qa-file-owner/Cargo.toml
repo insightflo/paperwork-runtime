@@ -1,5 +1,5 @@
 [package]
-name = "paperclip-qa-file-owner"
+name = "paperwork-qa-file-owner"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true

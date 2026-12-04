@@ -8,7 +8,7 @@
 //! mismatch => -32602 and domain rejections (invalid window, non-company
 //! scope, illegal transition, out-of-range amounts) fire before any PG I/O.
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_budget::{evaluate_threshold, utc_month_window, validate_incident_transition, BudgetIncidentRow, BudgetIncidentStatus, BudgetPolicyRow, BudgetScopeType, BudgetThresholdType, BudgetWindowKind, CostEventRow, SQL_INSERT_COST_EVENT, SQL_LIST_ACTIVE_POLICIES_FOR_SCOPE, SQL_RESOLVE_INCIDENT_FENCED, SQL_SUM_SCOPE_SPEND_AGENT, SQL_SUM_SCOPE_SPEND_COMPANY, SQL_SUM_SCOPE_SPEND_PROJECT, SQL_UPSERT_OPEN_INCIDENT};
 use serde::Deserialize;
 use serde_json::{json, Value};

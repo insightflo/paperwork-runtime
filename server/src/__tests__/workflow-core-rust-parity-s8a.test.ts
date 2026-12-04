@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { forwardReachable } from "../services/workflow/resume/graph.js";
 import {
   normalizeWorkflowStepContract,
@@ -9,12 +10,9 @@ import {
 } from "../services/workflow/step-contract.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 function rust(sub: string, payload: unknown): unknown {
@@ -46,7 +44,7 @@ const checks = (value: unknown) =>
 const ok = (over: Record<string, unknown> = {}) =>
   ({ id: "a", dependencies: [], conditionalDependencies: [], ...over });
 
-describe("paperclip-workflow-core Rust parity (s8a: resume graph + step contract)", () => {
+describe("paperwork-workflow-core Rust parity (s8a: resume graph + step contract)", () => {
   it("forward-reachable: linear/fork/conditional edges, dedup, UTF-16 sort", () => {
     const graph = [
       { id: "a", dependencies: [], conditionalDependencies: [] },

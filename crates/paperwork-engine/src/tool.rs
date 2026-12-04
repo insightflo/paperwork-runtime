@@ -11,7 +11,7 @@
 //! and a valid idempotency_key before any PG I/O. Unknown tool.* method =>
 //! -32601. Row decode and enum parse failures map to DBERR.
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_tool::{clamp_list_limit, validate_idempotency_key, CompanySkillCompatibility, CompanySkillSourceType, CompanySkillTrustLevel, ToolReceiptStatus, SQL_CLAIM_TOOL_EXECUTION_RECEIPT, SQL_GET_TOOL_DEFINITION, SQL_GET_TOOL_EXECUTION_RECEIPT_BY_IDENTITY, SQL_LIST_COMPANY_SKILLS, SQL_LIST_TOOL_DEFINITIONS, SQL_LIST_TOOL_EXECUTION_RECEIPTS};
 use serde::Deserialize;
 use serde_json::{json, Value};

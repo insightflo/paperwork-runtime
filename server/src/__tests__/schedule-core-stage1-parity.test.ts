@@ -5,24 +5,17 @@
  * field sets, exact thrown error messages, next-run epochs, and the deliberate
  * non-Vixie DOM-AND-DOW semantics the TS implementation keeps.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { nextCronTickFromExpression, parseCron, validateCron } from "../services/cron.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/schedule-core/target/release/paperclip-schedule-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/schedule-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "schedule-core", binaryName: "paperwork-schedule-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };
@@ -157,7 +150,7 @@ const NEXT_RUN_CASES: Array<{ expr: string; afterMs: number }> = [
   { expr: "* * * *", afterMs: 1735689600000 }, // throws identical field-count error
 ];
 
-describe("paperclip-schedule-core stage 4.A parity", () => {
+describe("paperwork-schedule-core stage 4.A parity", () => {
   it.each(VALID_EXPRESSIONS)("validate+parse parity (valid): %s", (expr) => {
     expectParseParity(expr);
   });

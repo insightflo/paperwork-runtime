@@ -24,7 +24,7 @@ export interface RustSettlerRecoverResult {
 }
 
 export function resolveSettlerBin(): string | null {
-  return resolveRustBinary("PAPERCLIP_SETTLER_BIN", "settler", "paperclip-settler");
+  return resolveRustBinary("PAPERWORK_SETTLER_BIN", "settler", "paperwork-settler");
 }
 
 function getPlainTcpPostgresUrl(db: Db): string {
@@ -89,7 +89,7 @@ function recoverResultShape(value: unknown): RustSettlerRecoverResult | null {
 }
 
 /**
- * Delegates terminal-unsettled v1 run recovery to `paperclip-settler`.
+ * Delegates terminal-unsettled v1 run recovery to `paperwork-settler`.
  * The Rust settler is the strict SSOT: unavailable plain-TCP database access,
  * spawn/exit failure, invalid JSON, and response-shape mismatch all throw.
  */

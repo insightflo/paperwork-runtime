@@ -5,7 +5,7 @@
 //! apply-or-reject, DNS permit cap, deadline-gated commit (-32001..-32005),
 //! driver abort. Param gates are fail-closed: non-object params or schema
 //! mismatch => -32602; fenced ops re-validate before any PG I/O.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_mission::{clamp_list_limit, mission_transition_plan, validate_bump_revision, validate_mission_transition, MissionRollingStateRow, MissionRow, MissionSessionRow, MissionStatus, SQL_BUMP_MISSION_ROLLING_STATE_FENCED, SQL_GET_MISSION, SQL_GET_MISSION_ROLLING_STATE, SQL_LIST_MISSIONS_BY_COMPANY, SQL_LIST_MISSION_SESSIONS, SQL_TRANSITION_MISSION_STATUS_FENCED};
 use serde::Deserialize;
 use serde_json::{json, Value};

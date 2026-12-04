@@ -1,8 +1,8 @@
 //! JSON-RPC method handlers for provider auth evidence and quota routing.
 //! Param gates are fail-closed: anything but the documented object shape is
 //! `-32602` before any auth-core or quota-router call runs.
-use paperclip_provider_auth_core::{plan_login, probe_all, ProbeEnv, ProviderId};
-use paperclip_quota_router::{route, RouteRequest};
+use paperwork_provider_auth_core::{plan_login, probe_all, ProbeEnv, ProviderId};
+use paperwork_quota_router::{route, RouteRequest};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

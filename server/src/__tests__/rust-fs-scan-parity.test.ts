@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { countSessionFileMessages } from "@paperclipai/adapter-utils";
 import { buildContextSafeFileViews, evaluateFileViewFreshness } from "../services/context-safe-file-views.js";
 import { resolveFsScanBin, runFsScanJson } from "../services/fs-scan-client.js";
 import { evaluateStepMachineChecks } from "../services/workflow/step-machine-checks.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/fs-scan/target/release/paperclip-fs-scan");
+let rustBin = "";
 const origBin = process.env.PAPERCLIP_FS_SCAN_BIN;
 const origMinBytes = process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES;
 const tempDirs: string[] = [];
@@ -29,12 +29,8 @@ function restoreEnv(): void {
   else process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = origMinBytes;
 }
 
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin, ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/fs-scan/Cargo.toml")], {
-    encoding: "utf8",
-  });
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "fs-scan", binaryName: "paperwork-fs-scan" });
 }, 120_000);
 
 afterEach(() => {
@@ -44,7 +40,7 @@ afterEach(() => {
 
 afterAll(restoreEnv);
 
-describe("paperclip-fs-scan Rust parity", () => {
+describe("paperwork-fs-scan Rust parity", () => {
   it("matches countSessionFileMessages across tricky lines", async () => {
     const dir = makeTemp();
     const file = path.join(dir, "session.jsonl");
@@ -93,7 +89,7 @@ describe("paperclip-fs-scan Rust parity", () => {
     process.env.PAPERCLIP_FS_SCAN_BIN = "relative/not-absolute";
     expect(() => resolveFsScanBin()).toThrow(/Invalid PAPERCLIP_FS_SCAN_BIN/);
 
-    process.env.PAPERCLIP_FS_SCAN_BIN = "/nonexistent/paperclip-fs-scan";
+    process.env.PAPERCLIP_FS_SCAN_BIN = "/nonexistent/paperwork-fs-scan";
     const missingBin = resolveFsScanBin();
     if (missingBin === null) throw new Error("expected explicit fs-scan override");
     await expect(runFsScanJson(missingBin, "file-hashes", { paths: [] }))
