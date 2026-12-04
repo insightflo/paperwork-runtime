@@ -7,9 +7,9 @@
  * Used by: channel/index.ts startup (#30)
  */
 
-import type { Db } from "@paperclipai/db";
 import { and, eq } from "drizzle-orm";
-import { agents, channelConfigs, companies, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { agents, channelConfigs, companies, heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { getChannelRegistry } from "../index.js";
 import { logger } from "../../middleware/logger.js";
 import { summarizeHeartbeatRunResultJson } from "../../services/heartbeat-run-summary.js";
@@ -295,7 +295,7 @@ export function operatorDecisionBoardUrl(baseUrl: string, issuePrefix: string): 
 }
 
 function appPublicBaseUrl(): string | null {
-  const raw = process.env.PAPERCLIP_PUBLIC_URL?.trim();
+  const raw = readPaperworkEnv("PAPERWORK_PUBLIC_URL")?.trim();
   if (!raw) return null;
   try {
     const url = new URL(raw);
