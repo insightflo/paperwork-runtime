@@ -36,9 +36,9 @@ export function sortQuotaProvidersByDepletion(results: readonly ProviderQuotaRes
 }
 
 function ringStrokeVar(usedPercent: number): string {
-  if (usedPercent >= 95) return "var(--openbot-danger)";
-  if (usedPercent >= 80) return "var(--openbot-warning)";
-  return "var(--openbot-provider-current)";
+  if (usedPercent >= 95) return "var(--pw-token-danger)";
+  if (usedPercent >= 80) return "var(--pw-token-warning)";
+  return "var(--pw-token-provider-current)";
 }
 
 function providerShortMark(provider: string): string {
@@ -63,7 +63,7 @@ export function ProviderUsageRingItem({ entry }: { entry: QuotaRingEntry }) {
           role="img"
           aria-label={`${entry.provider} quota ${Math.round(entry.maxUsedPercent)}% used`}
           className="relative flex h-[34px] w-[34px] items-center justify-center rounded-full"
-          style={{ color: "var(--openbot-provider-current)" }}
+          style={{ color: "var(--pw-token-provider-current)" }}
         >
           <svg
             viewBox={`0 0 ${RING.size} ${RING.size}`}
@@ -82,7 +82,7 @@ export function ProviderUsageRingItem({ entry }: { entry: QuotaRingEntry }) {
                     cy={RING.size / 2}
                     r={radius}
                     strokeWidth={RING.stroke}
-                    style={{ stroke: "var(--openbot-border-strong)" }}
+                    style={{ stroke: "var(--pw-token-border-strong)" }}
                   />
                   {remaining > 0 && (
                     <circle
@@ -149,8 +149,8 @@ export function ProviderUsageRings({ companyId }: { companyId: string | null }) 
         <span
           className="rounded-full px-1.5 py-0.5 font-mono text-[10px]"
           style={{
-            backgroundColor: "var(--openbot-bg-surface)",
-            color: "var(--openbot-text-muted)",
+            backgroundColor: "var(--pw-token-bg-surface)",
+            color: "var(--pw-token-text-muted)",
           }}
         >
           +{overflowCount}

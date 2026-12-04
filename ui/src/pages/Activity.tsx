@@ -79,11 +79,11 @@ export function extractActivityDiff(details: Record<string, unknown> | null): Ac
 function DiffBadge({ diff }: { diff: ActivityDiffBadge }) {
   return (
     <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono" title="변경 전 → 변경 후">
-      <span style={{ color: "var(--openbot-diff-before-text)", backgroundColor: "var(--openbot-diff-before-bg)" }} className="rounded px-1">
+      <span style={{ color: "var(--pw-token-diff-before-text)", backgroundColor: "var(--pw-token-diff-before-bg)" }} className="rounded px-1">
         {diff.from}
       </span>
       <span className="text-slate-500 dark:text-muted-foreground">→</span>
-      <span style={{ color: "var(--openbot-diff-after-text)", backgroundColor: "var(--openbot-diff-after-bg)" }} className="rounded px-1">
+      <span style={{ color: "var(--pw-token-diff-after-text)", backgroundColor: "var(--pw-token-diff-after-bg)" }} className="rounded px-1">
         {diff.to}
       </span>
     </span>

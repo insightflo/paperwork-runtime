@@ -48,7 +48,7 @@ function renderCompactIndicator(opts: {
     return (
       <span
         className="absolute right-1 top-1 h-2 w-2 rounded-full shadow-[0_0_0_2px_hsl(var(--background))]"
-        style={{ backgroundColor: "var(--openbot-wait-question)" }}
+        style={{ backgroundColor: "var(--pw-token-wait-question)" }}
       />
     );
   }
