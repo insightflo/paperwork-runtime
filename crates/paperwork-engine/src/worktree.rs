@@ -7,7 +7,7 @@
 //! fail-closed: non-object params or schema mismatch => -32602 and domain
 //! rejections (blank required text, invalid version, non-object JSON fields)
 //! fire before any PG I/O.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_worktree::{CreateWorktreeRuleInput, RuleAction, RuleSeverity, UpdateWorktreeRuleInput, WorktreeRuleRow, SQL_CREATE_WORKTREE_RULE, SQL_DELETE_WORKTREE_RULE, SQL_GET_WORKTREE_RULE_BY_ID, SQL_LIST_WORKTREE_RULES, SQL_TOGGLE_WORKTREE_RULE_ENABLED_FENCED, SQL_UPDATE_WORKTREE_RULE_FENCED};
 use serde::Deserialize;
 use serde_json::{json, Value};

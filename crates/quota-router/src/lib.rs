@@ -1,4 +1,4 @@
-//! paperclip-quota-router: deterministic provider/model failover over observed
+//! paperwork-quota-router: deterministic provider/model failover over observed
 //! quota snapshots.
 //!
 //! Candidates are `[primary] + backup_order`, deduplicated on first occurrence;

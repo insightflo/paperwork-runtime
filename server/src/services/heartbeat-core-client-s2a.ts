@@ -38,7 +38,7 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => T | null,
   memo?: MemoOptions,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_HEARTBEAT_CORE_BIN", "heartbeat-core", "paperclip-heartbeat-core");
+  const bin = resolveRustBinary("PAPERWORK_HEARTBEAT_CORE_BIN", "heartbeat-core", "paperwork-heartbeat-core");
   let input: string;
   try {
     input = JSON.stringify(payload);

@@ -49,7 +49,7 @@ fn run() -> Result<(), String> {
         Some("session-count") => session_count::run_session_count(&args[1..]),
         Some("file-hashes") => session_count::run_file_hashes(&args[1..]),
         Some("machine-checks") => machine_checks::run_machine_checks(&args[1..]),
-        _ => Err("usage: paperclip-fs-scan <session-count|file-hashes|machine-checks> ...".to_string()),
+        _ => Err("usage: paperwork-fs-scan <session-count|file-hashes|machine-checks> ...".to_string()),
     }
 }
 

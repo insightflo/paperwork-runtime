@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   QUOTA_ROUTE_VERDICTS, routeQuotaWithEngine, type QuotaRouteRequest,
 } from "../services/quota-router-engine-client.js";
@@ -62,11 +62,7 @@ async function clearCapture(): Promise<void> {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/quota-router/Cargo.toml")],
-    { stdio: "inherit" });
+  await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "quota-router", binaryName: "paperwork-quota-router" });
   dir = await mkdtemp(path.join(tmpdir(), "quota-router-client-"));
   stub = path.join(dir, "stub.cjs");
   await writeFile(stub, STUB, "utf8");
@@ -243,7 +239,7 @@ describe("routeQuotaWithEngine", () => {
   it("fails closed on missing, relative, or non-executable binary paths", async () => {
     vi.stubEnv(ENV, path.join(dir, "does-not-exist"));
     expect(await routeQuotaWithEngine(req())).toEqual(noEngine);
-    vi.stubEnv(ENV, "relative/paperclip-quota-router");
+    vi.stubEnv(ENV, "relative/paperwork-quota-router");
     expect(await routeQuotaWithEngine(req())).toEqual(noEngine);
     vi.stubEnv(ENV, nonexec);
     expect(await routeQuotaWithEngine(req())).toEqual(noEngine);

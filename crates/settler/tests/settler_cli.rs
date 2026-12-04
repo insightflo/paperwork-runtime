@@ -1,7 +1,7 @@
 use std::process::Command;
 
 fn settler_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_paperclip-settler")
+    env!("CARGO_BIN_EXE_paperwork-settler")
 }
 
 #[test]

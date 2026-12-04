@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   evaluateBotDispatch,
   evaluateCapabilityDataScope,
@@ -29,14 +30,8 @@ function findExistingBinary(): string | null {
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
-function findCargoBin(): string | null {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const candidate = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  return existsSync(candidate) ? candidate : null;
-}
-
-const cargoBin = findCargoBin();
-const canRunRustParity = findExistingBinary() !== null || cargoBin !== null;
+const hasCargo = existsSync(process.env.CARGO || "") || existsSync(path.join(homedir(), ".cargo/bin/cargo"));
+const canRunRustParity = findExistingBinary() !== null || hasCargo;
 
 let rustBin = "";
 
@@ -96,23 +91,17 @@ function assertAllowedParity(
 }
 
 describe.skipIf(!canRunRustParity)("bot-governance: Node vs Rust paperwork-bot eval-policy parity", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     if (process.env.PAPERWORK_BOT_BIN && existsSync(process.env.PAPERWORK_BOT_BIN)) {
       rustBin = process.env.PAPERWORK_BOT_BIN;
       return;
     }
-    if (cargoBin) {
-      execFileSync(
-        cargoBin,
-        ["build", "-p", "paperwork-bot-runtime", "--manifest-path", path.join(repoRoot, "Cargo.toml")],
-        { stdio: "inherit" },
-      );
-    }
-    const resolved = findExistingBinary();
-    if (!resolved) {
-      throw new Error("paperwork-bot binary not found after cargo build");
-    }
-    rustBin = resolved;
+    rustBin = await ensureRustReleaseBinary({
+      repoRoot,
+      crateDir: "bot-runtime",
+      binaryName: "paperwork-bot",
+      locked: true,
+    });
   }, 240_000);
 
   describe("evaluateBotDispatch <-> action: bot_dispatch", () => {

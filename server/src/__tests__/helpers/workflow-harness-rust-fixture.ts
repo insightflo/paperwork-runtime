@@ -1,13 +1,13 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureRustReleaseBinary } from "./ensure-rust-bin.js";
 
 /**
- * [목적] workflow-harness-rust-client 테스트의 공용 fixture — paperclip-workflow-core release bin
- *   탐색·빌드(bot-governance-rust-parity 관례: env override → crates/target → workspace target → cargo build)
+ * [목적] workflow-harness-rust-client 테스트의 공용 fixture — paperwork-workflow-core release bin
+ *   탐색·빌드(env override → ensureRustReleaseBinary)
  *   와 canned bin 스크립트(스폰 카운터 파일 + WF_HARNESS_CANNED 으로 응답 선택).
  * [주의] bin·cargo 부재는 호출자가 skip 판정한다. 빌드는 --locked — Cargo.lock 을 절대 갱신하지 않는다.
  */
@@ -15,32 +15,34 @@ import { fileURLToPath } from "node:url";
 export const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 
 export const workflowCoreBinCandidates = [
+  process.env.PAPERWORK_WORKFLOW_CORE_BIN,
   process.env.PAPERCLIP_WORKFLOW_CORE_BIN,
-  path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core"),
-  path.join(repoRoot, "target/release/paperclip-workflow-core"),
+  path.join(repoRoot, "crates/workflow-core/target/release/paperwork-workflow-core"),
+  path.join(repoRoot, "target/release/paperwork-workflow-core"),
 ].filter((candidate): candidate is string => Boolean(candidate));
 
 export function findWorkflowCoreBinary(): string | null {
   return workflowCoreBinCandidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
-export function findCargoBin(): string | null {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const candidate = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  return existsSync(candidate) ? candidate : null;
+export function canResolveOrBuildWorkflowCore(): boolean {
+  if (findWorkflowCoreBinary() !== null) return true;
+  if (process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true") return false;
+  const cargoCandidate = process.env.CARGO?.trim() || path.join(homedir(), ".cargo/bin/cargo");
+  return existsSync(cargoCandidate);
 }
 
-/** 기존 bin 이 있으면 그것, 없으면 cargo build 후 재탐색 — 실패는 예외로 던진다(skip 대상 아님). */
-export function resolveOrBuildWorkflowCoreBinary(cargo: string | null): string {
-  const existing = findWorkflowCoreBinary();
-  if (existing) return existing;
-  if (!cargo) throw new Error("paperclip-workflow-core binary not found and cargo is absent");
-  execFileSync(cargo,
-    ["build", "--release", "--locked", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
-  const built = findWorkflowCoreBinary();
-  if (!built) throw new Error(`cargo build finished but no binary at ${workflowCoreBinCandidates.join(", ")}`);
-  return built;
+/** 기존 env override 가 있으면 그것, 없으면 ensureRustReleaseBinary 로 비동기 빌드·스테이징한다. */
+export async function resolveOrBuildWorkflowCoreBinary(): Promise<string> {
+  const envBin = [process.env.PAPERWORK_WORKFLOW_CORE_BIN, process.env.PAPERCLIP_WORKFLOW_CORE_BIN]
+    .find((candidate): candidate is string => Boolean(candidate && existsSync(candidate)));
+  if (envBin) return envBin;
+  return ensureRustReleaseBinary({
+    repoRoot,
+    crateDir: "workflow-core",
+    binaryName: "paperwork-workflow-core",
+    locked: true,
+  });
 }
 
 export interface CannedBinDir {

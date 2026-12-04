@@ -8,7 +8,7 @@
 //! params or schema mismatch => -32602 and domain rejections (blank required
 //! text, invalid limit) fire before any PG I/O.
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_wiki::{clamp_list_limit, WikiAudience, WikiEntryRow, WikiStatus, SQL_CLOSE_ENTRY_FENCED, SQL_LIST_WIKI_ENTRIES, SQL_MARK_RESOLVED_FENCED, SQL_RECORD_FAILURE, SQL_SEARCH_RELEVANT, WIKI_INJECTION_FRESH_DAYS};
 use serde::Deserialize;
 use serde_json::{json, Value};

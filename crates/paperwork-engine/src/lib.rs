@@ -24,9 +24,9 @@ mod wiki;
 mod workflow;
 mod worktree;
 
-use paperclip_provider_auth_core::ProbeEnv;
-use paperclip_provider_runtime_core::{validate_name, Blocklist, ProviderId};
-use paperclip_redactor_core::{RedactorConfig, StreamingRedactor};
+use paperwork_provider_auth_core::ProbeEnv;
+use paperwork_provider_runtime_core::{validate_name, Blocklist, ProviderId};
+use paperwork_redactor_core::{RedactorConfig, StreamingRedactor};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};

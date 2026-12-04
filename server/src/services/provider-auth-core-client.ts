@@ -1,4 +1,4 @@
-// [파일 목적] Rust provider-auth-core(paperclip-provider-auth-core) JSON 브리지 — 인증 증거 메타데이터 전용, Node/엔진 폴백 없음(fail-closed).
+// [파일 목적] Rust provider-auth-core(paperwork-provider-auth-core) JSON 브리지 — 인증 증거 메타데이터 전용, Node/엔진 폴백 없음(fail-closed).
 // [외부 연결] provider-auth-core CLI, server/src/routes/instance-settings.ts.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -13,7 +13,7 @@ const MAX_STDOUT_BYTES = 512 * 1024;
 const MAX_STDERR_BYTES = 32 * 1024;
 const DEFAULT_PROVIDER_AUTH_BIN = path.join(
   fileURLToPath(new URL("../../..", import.meta.url)),
-  "crates/provider-auth-core/target/release/paperclip-provider-auth-core",
+  "crates/provider-auth-core/target/release/paperwork-provider-auth-core",
 );
 
 export const PROVIDER_AUTH_IDS = ["claude", "codex", "pi", "commandcode", "devin"] as const;
@@ -53,7 +53,12 @@ export class ProviderAuthClientError extends Error {
 const invalid = () => new ProviderAuthClientError("invalid_json");
 
 function providerAuthBinEnvOverride(): string | undefined {
-  return process.env.PAPERCLIP_PROVIDER_AUTH_CORE_BIN ?? process.env.PAPERCLIP_PROVIDER_AUTH_BIN;
+  return (
+    process.env.PAPERWORK_PROVIDER_AUTH_CORE_BIN
+    ?? process.env.PAPERWORK_PROVIDER_AUTH_BIN
+    ?? process.env.PAPERCLIP_PROVIDER_AUTH_CORE_BIN
+    ?? process.env.PAPERCLIP_PROVIDER_AUTH_BIN
+  );
 }
 
 export function resolveProviderAuthBin(
@@ -73,7 +78,7 @@ export function resolveProviderAuthBin(
     return existsSync(defaultBin) ? defaultBin : null;
   }
   try {
-    return resolveRustBinary("PAPERCLIP_PROVIDER_AUTH_CORE_BIN", "provider-auth-core", "paperclip-provider-auth-core");
+    return resolveRustBinary("PAPERWORK_PROVIDER_AUTH_CORE_BIN", "provider-auth-core", "paperwork-provider-auth-core");
   } catch {
     return null;
   }

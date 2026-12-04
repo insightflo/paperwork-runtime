@@ -11,7 +11,7 @@
 //! fields, updated_at in the predicate as the fence (the domain crate's
 //! decode/update helpers are sync-postgres flavored and do not cross).
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_knowledge::{AgentKbGrantRow, KnowledgeBaseRow, KnowledgeBaseType, KnowledgeNodeRow, KnowledgeNodeStatus, KnowledgeNodeType, NODE_COLUMNS, SQL_GET_KNOWLEDGE_NODE, SQL_LIST_AGENT_KB_GRANTS, SQL_LIST_KNOWLEDGE_BASES, SQL_LIST_KNOWLEDGE_NODES_BY_KB};
 use serde::Deserialize;
 use serde_json::{json, Value};

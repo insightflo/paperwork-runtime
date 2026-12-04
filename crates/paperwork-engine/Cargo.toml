@@ -6,10 +6,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-paperclip-provider-auth-core = { path = "../provider-auth-core" }
-paperclip-provider-runtime-core = { path = "../provider-runtime-core" }
-paperclip-quota-router = { path = "../quota-router" }
-paperclip-redactor-core = { path = "../redactor-core" }
+paperwork-provider-auth-core = { path = "../provider-auth-core" }
+paperwork-provider-runtime-core = { path = "../provider-runtime-core" }
+paperwork-quota-router = { path = "../quota-router" }
+paperwork-redactor-core = { path = "../redactor-core" }
 paperwork-engine-activity = { path = "../engine-activity" }
 paperwork-engine-agent = { path = "../engine-agent" }
 paperwork-engine-approval = { path = "../engine-approval" }

@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { evaluateWorkflowConditionGroup } from "../services/workflow/control-flow/condition-evaluator.js";
 import { WorkProductConditionWaitableError } from "../services/workflow/control-flow/waitable-condition-error.js";
 import {
@@ -21,8 +21,7 @@ import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperclip
  *   - 시맨틱 에러(waitable/evaluation_failed)는 fallback 없이 그대로 전파.
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 let dir: string;
 let okEvalBin: string;
 let waitableBin: string;
@@ -40,11 +39,7 @@ async function writeBin(name: string, body: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s4-"));
   okEvalBin = await writeBin("ok-eval", 'cat >/dev/null; echo \'{"outcome":true,"results":[true]}\'');
   waitableBin = await writeBin("waitable", 'cat >/dev/null; echo \'{"error":{"code":"waitable_type_mismatch","message":"Workflow IF condition failed: rust-side mismatch","sourceStepId":"rust-step","sourceTitle":"rust.json"}}\'');
@@ -180,7 +175,7 @@ describe("evaluateConditionsWithNodeFallback", () => {
 
   it("fails closed on relative or blank non-empty env paths", async () => {
     const group = groupOf(conditions);
-    for (const invalid of ["relative/paperclip-workflow-core", "   "]) {
+    for (const invalid of ["relative/paperwork-workflow-core", "   "]) {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
       await expect(evaluateConditionsWithNodeFallback({ group, resolveSource: resolverFor(roots) }))
         .rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);

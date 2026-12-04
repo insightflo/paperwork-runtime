@@ -6,7 +6,7 @@
 //! fail-closed: non-object params or schema mismatch => -32602 before any I/O.
 use crate::heartbeat::{err, exec_db, ok, pre, DbOp, Fail, OpFut, Step};
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_schedule::{clamp_due_limit, validate_advance_window, SQL_ADVANCE_SCHEDULE_FENCED, SQL_LIST_DUE_SCHEDULES, SQL_SET_SCHEDULE_ENABLED};
 use serde::Deserialize;
 use serde_json::{json, Value};

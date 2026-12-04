@@ -31,7 +31,7 @@ function runRustStrict<T>(
   payload: unknown,
   validateShape: (response: unknown) => T | null,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core");
+  const bin = resolveRustBinary("PAPERWORK_WORKFLOW_CORE_BIN", "workflow-core", "paperwork-workflow-core");
   const result = spawnSync(bin, [subcommand], {
     input: JSON.stringify(payload),
     encoding: "utf8",

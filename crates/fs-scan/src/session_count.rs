@@ -232,7 +232,7 @@ pub(crate) fn run_session_count(args: &[String]) -> Result<(), String> {
 
 pub(crate) fn run_file_hashes(args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
-        return Err("usage: paperclip-fs-scan file-hashes".to_string());
+        return Err("usage: paperwork-fs-scan file-hashes".to_string());
     }
     let raw = read_stdin_bounded(MAX_STDIN_JSON_BYTES)?;
     let req: FileHashesReq = serde_json::from_slice(&raw).map_err(|err| err.to_string())?;

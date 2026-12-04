@@ -6,7 +6,7 @@ import {
 import { isInsideDbTransaction } from "./workflow-core-tx-guard.js";
 
 /**
- * [목적] Rust paperclip-workflow-core 의 하네스 원시 요소(Stage S22-1 harness_gate)를 부르는 씬 Node
+ * [목적] Rust paperwork-workflow-core 의 하네스 원시 요소(Stage S22-1 harness_gate)를 부르는 씬 Node
  *   클라이언트. 서브커맨드 4종: evaluate-dispatch-route(확률 게이트 라우팅) · advisor-required-gate /
  *   advisor-checkpoint(자문 3관문 트리거·체크포인트 계약 검증) · apply-step-attribution(검증 결과 →
  *   EWMA 사전 역귀속). 바이너리 해석(PAPERCLIP_WORKFLOW_CORE_BIN 또는 workspace release/debug 후보)·

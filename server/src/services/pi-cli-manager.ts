@@ -62,7 +62,7 @@ function runRustCliRuntime<TResponse>(
   payload: unknown,
   validateShape: (response: unknown) => TResponse | null,
 ): Promise<TResponse> {
-  const bin = resolveRustBinary("PAPERCLIP_CLI_RUNTIME_BIN", "cli-runtime", "paperclip-cli-runtime");
+  const bin = resolveRustBinary("PAPERWORK_CLI_RUNTIME_BIN", "cli-runtime", "paperwork-cli-runtime");
   return new Promise<TResponse>((resolve, reject) => {
     let input: string;
     try {

@@ -1,12 +1,12 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { errorHandler } from "../middleware/index.js";
 import { instanceSettingsRoutes } from "../routes/instance-settings.js";
 import {
@@ -65,11 +65,7 @@ function createApp(actor: any) {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/provider-auth-core/Cargo.toml")],
-    { stdio: "inherit" });
+  await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "provider-auth-core", binaryName: "paperwork-provider-auth-core" });
   dir = await mkdtemp(path.join(tmpdir(), "pac-client-"));
   stub = path.join(dir, "stub.cjs");
   await writeFile(stub, STUB, "utf8");

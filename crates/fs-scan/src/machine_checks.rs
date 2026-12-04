@@ -239,7 +239,7 @@ fn evaluate_check(check: CheckInput) -> CheckResult {
 
 pub(crate) fn run_machine_checks(args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
-        return Err("usage: paperclip-fs-scan machine-checks".to_string());
+        return Err("usage: paperwork-fs-scan machine-checks".to_string());
     }
     let raw = read_stdin_bounded(MAX_STDIN_BYTES)?;
     let req: MachineChecksReq = serde_json::from_slice(&raw).map_err(|err| err.to_string())?;

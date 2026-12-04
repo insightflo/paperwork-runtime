@@ -2,8 +2,8 @@
 //! Usage: provider-auth-core <probe-all | probe <provider> | plan-login <provider>>
 #![forbid(unsafe_code)]
 
-use paperclip_provider_auth_core::{plan_login, probe_all, probe_provider, ProbeEnv};
-use paperclip_provider_runtime_core::ProviderId;
+use paperwork_provider_auth_core::{plan_login, probe_all, probe_provider, ProbeEnv};
+use paperwork_provider_runtime_core::ProviderId;
 use serde_json::{json, Value};
 
 fn provider(s: Option<&String>) -> Result<ProviderId, String> {
@@ -42,7 +42,7 @@ mod tests {
     }
     #[test]
     fn cli_binary_smoke() {
-        let Some(exe) = option_env!("CARGO_BIN_EXE_paperclip-provider-auth-core") else {
+        let Some(exe) = option_env!("CARGO_BIN_EXE_paperwork-provider-auth-core") else {
             return;
         };
         let out = std::process::Command::new(exe).arg("probe-all").output().unwrap();

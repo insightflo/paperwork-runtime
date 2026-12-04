@@ -1,6 +1,6 @@
 // server/src/services/schedule-core-client.ts
 //
-// [목적] crates/schedule-core (paperclip-schedule-core) stdin/stdout JSON CLI 의 동기(sync)
+// [목적] crates/schedule-core (paperwork-schedule-core) stdin/stdout JSON CLI 의 동기(sync)
 //   Node 브리지. TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
@@ -30,7 +30,7 @@ function runScheduleCoreStrict<T>(
   validateShape: (response: unknown) => T | null,
   memo?: RustResultMemo,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_SCHEDULE_CORE_BIN", "schedule-core", "paperclip-schedule-core");
+  const bin = resolveRustBinary("PAPERWORK_SCHEDULE_CORE_BIN", "schedule-core", "paperwork-schedule-core");
   const input = JSON.stringify(payload);
   const memoKey = memo === undefined ? null : rustMemoKey(bin, subcommand, input);
   if (memo !== undefined && memoKey !== null) {

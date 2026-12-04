@@ -1,9 +1,9 @@
 #[cfg(unix)]
-use paperclip_claude_quota_pty::*;
+use paperwork_claude_quota_pty::*;
 use std::process::ExitCode;
 
 fn fail(code: u8, error: &str) -> ExitCode {
-    eprintln!("paperclip-claude-quota-pty: {error}");
+    eprintln!("paperwork-claude-quota-pty: {error}");
     code.into()
 }
 

@@ -1,4 +1,4 @@
-//! paperclip-tool-hygiene-core — stdin/stdout JSON subcommands mirroring the pure
+//! paperwork-tool-hygiene-core — stdin/stdout JSON subcommands mirroring the pure
 //! parts of server/src/services/tool-fingerprint.ts, tool-result-hygiene.ts and
 //! tool-env-sensitivity.ts. Err(_) mirrors TS TypeError throws: stderr + exit 1.
 use std::io::{self, Read};
@@ -184,7 +184,7 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(subcommand) = args.first().map(String::as_str) else {
         return Err(format!(
-            "usage: paperclip-tool-hygiene-core <{}>",
+            "usage: paperwork-tool-hygiene-core <{}>",
             hygiene::SUBCOMMANDS.join("|")
         ));
     };

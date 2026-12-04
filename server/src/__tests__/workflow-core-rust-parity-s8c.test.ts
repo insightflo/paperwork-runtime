@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   applyRunInputDerivations,
   extractYoutubeVideoId,
@@ -14,12 +15,9 @@ import {
 } from "../services/workflow/definition-step-validation.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 function rust(sub: string, payload: unknown): unknown {
@@ -77,7 +75,7 @@ const drv = (key: string, extra: Record<string, unknown> = {}) =>
 const step = (id: unknown, extra: Record<string, unknown> = {}) => ({ id, ...extra });
 const qa = (rules: Record<string, unknown>) => ({ qaConfig: { rules } });
 
-describe("paperclip-workflow-core Rust parity (s8c: run-input derivations + definition steps)", () => {
+describe("paperwork-workflow-core Rust parity (s8c: run-input derivations + definition steps)", () => {
   it("extract-youtube-video-id: pattern order, 11-char boundary, first-valid wins", () => {
     for (const value of [
       `https://youtu.be/${V}`, `youtu.be/${V}?si=x`, `xyoutu.be/${V}`, `youtu.be/${V}한`,

@@ -7,7 +7,7 @@
 //! commit() is invoked a confirmed Ok wins deadline races and ANY non-Ok =>
 //! -32005 indeterminate/never-retry.
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_heartbeat::{clamp_stale_limit, validate_transition, HeartbeatDbError, RunStatus, SQL_CLAIM_WAKEUP, SQL_LIST_STALE_RUNS, SQL_SELECT_QUEUED_WAKEUP, SQL_TRANSITION_RUN_FENCED};
 use serde::Deserialize;
 use serde_json::{json, Value};

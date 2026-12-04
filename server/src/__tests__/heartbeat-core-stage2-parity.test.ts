@@ -1,28 +1,21 @@
 // Stage 2 differential parity: heartbeat-stability / -run-context /
-// -session-reset / -output-validation (TS) vs paperclip-heartbeat-core (Rust).
+// -session-reset / -output-validation (TS) vs paperwork-heartbeat-core (Rust).
 // TS results are JSON-normalized (NaN->null, undefined keys dropped) so the
 // comparison happens on the same wire representation the Rust CLI emits.
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import * as stab from "../services/heartbeat-stability.js";
 import * as runctx from "../services/heartbeat-run-context.js";
 import * as reset from "../services/heartbeat-session-reset.js";
 import * as outval from "../services/heartbeat-output-validation.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/heartbeat-core/target/release/paperclip-heartbeat-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/heartbeat-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "heartbeat-core", binaryName: "paperwork-heartbeat-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };

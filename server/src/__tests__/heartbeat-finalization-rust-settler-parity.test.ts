@@ -1,10 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   agents,
   companies,
@@ -32,7 +31,7 @@ import { C_STAGE, Q_STAGE, STAGE_CLASS } from "../services/heartbeat-finalizatio
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/settler/target/release/paperclip-settler");
+let rustBin = "";
 const origSettlerBin = process.env.PAPERCLIP_SETTLER_BIN;
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;
@@ -42,7 +41,7 @@ function restoreEnv(): void {
   else process.env.PAPERCLIP_SETTLER_BIN = origSettlerBin;
 }
 
-describeEP("paperclip-settler Rust parity and safety invariants", () => {
+describeEP("paperwork-settler Rust parity and safety invariants", () => {
   let db!: ReturnType<typeof createDb>;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
   let companyId: string;
@@ -51,11 +50,7 @@ describeEP("paperclip-settler Rust parity and safety invariants", () => {
   const recoveryNow = new Date("2026-03-19T00:10:00.000Z");
 
   beforeAll(async () => {
-    const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-    const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-    execFileSync(cargoBin, ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/settler/Cargo.toml")], {
-      encoding: "utf8",
-    });
+    rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "settler", binaryName: "paperwork-settler" });
     tempDb = await startEmbeddedPostgresTestDatabase("rust-settler-parity-");
     db = createDb(tempDb.connectionString);
     companyId = randomUUID();
@@ -224,7 +219,7 @@ describeEP("paperclip-settler Rust parity and safety invariants", () => {
     expect(txRow?.settledAt).toBeNull();
 
     const missingRun = await seedRun();
-    process.env.PAPERCLIP_SETTLER_BIN = "/nonexistent/paperclip-settler-missing";
+    process.env.PAPERCLIP_SETTLER_BIN = "/nonexistent/paperwork-settler-missing";
     await expect(recoverTerminalUnsettledRuns(db, recoveryNow, 5 * 60_000))
       .rejects.toThrow("[settler] spawn_or_exit_error (recover-once)");
     const [missingRow] = await db.select({ settledAt: heartbeatRuns.settledAt }).from(heartbeatRuns).where(eq(heartbeatRuns.id, missingRun.id));

@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-const BIN: &str = env!("CARGO_BIN_EXE_paperclip-fs-scan");
+const BIN: &str = env!("CARGO_BIN_EXE_paperwork-fs-scan");
 
 struct TempDir(PathBuf);
 

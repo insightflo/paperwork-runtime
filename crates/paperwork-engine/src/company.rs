@@ -6,7 +6,7 @@
 //! I/O: non-object/positional params, unknown fields, wrong types, blank
 //! required text, and negative cents => -32602. Reads return Step::Done (tx
 //! dropped, never committed); writes commit under the deadline gate.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_company::{clamp_list_limit, CompanyDefaultLanguage, CompanyKind, CompanyRow, CompanyStatus, SQL_CREATE_COMPANY, SQL_GET_COMPANY_BY_ID, SQL_GET_COMPANY_BY_ISSUE_PREFIX, SQL_LIST_COMPANIES, SQL_NEXT_ISSUE_COUNTER, SQL_PAUSE_COMPANY_FENCED, SQL_RESUME_COMPANY_FENCED, SQL_UPDATE_COMPANY};
 use serde::Deserialize;
 use serde_json::{json, Value};

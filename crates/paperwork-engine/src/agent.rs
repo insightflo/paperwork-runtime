@@ -13,7 +13,7 @@
 //! Divergence vs TS agentsService.terminate: transition_status_fenced with
 //! new_status=terminated performs ONLY the status transition; the
 //! agent_api_keys revocation side effect stays in TS until a cutover wave.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_agent::{validate_agent_transition, AgentRow, AgentStatus, AgentTaskSessionRow, AgentToolGrantRow, SQL_GET_AGENT, SQL_LIST_AGENTS_BY_COMPANY, SQL_LIST_AGENT_TASK_SESSIONS, SQL_LIST_AGENT_TOOL_GRANTS};
 use serde::Deserialize;
 use serde_json::{json, Value};

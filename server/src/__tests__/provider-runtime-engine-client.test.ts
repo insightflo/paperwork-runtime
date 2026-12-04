@@ -1,12 +1,12 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { errorHandler } from "../middleware/index.js";
 import { instanceSettingsRoutes } from "../routes/instance-settings.js";
 import {
@@ -74,11 +74,7 @@ async function readCapture(): Promise<{ sub: string; payload: unknown }> {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/provider-runtime-core/Cargo.toml")],
-    { stdio: "inherit" });
+  await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "provider-runtime-core", binaryName: "paperwork-provider-runtime-core" });
   dir = await mkdtemp(path.join(tmpdir(), "provider-runtime-client-"));
   stub = path.join(dir, "stub.cjs");
   await writeFile(stub, STUB, "utf8");
@@ -170,7 +166,7 @@ describe("checkProviderRuntimeBlocklist service", () => {
   it("fails closed on missing, relative, or non-executable binary paths", async () => {
     vi.stubEnv(ENV, path.join(dir, "does-not-exist"));
     await expect(checkProviderRuntimeBlocklist(VALID_BODY)).rejects.toMatchObject({ reason: "engine_unavailable" });
-    vi.stubEnv(ENV, "relative/paperclip-provider-runtime-core");
+    vi.stubEnv(ENV, "relative/paperwork-provider-runtime-core");
     await expect(checkProviderRuntimeBlocklist(VALID_BODY)).rejects.toMatchObject({ reason: "engine_unavailable" });
     vi.stubEnv(ENV, nonexec);
     await expect(checkProviderRuntimeBlocklist(VALID_BODY)).rejects.toMatchObject({ reason: "rpc_error" });
@@ -202,7 +198,7 @@ describe("POST /instance/settings/provider-runtimes/check-blocklist", () => {
 
   it.each<[string, () => void]>([
     ["missing binary", () => vi.stubEnv(ENV, path.join(dir, "does-not-exist"))],
-    ["relative binary path", () => vi.stubEnv(ENV, "relative/paperclip-provider-runtime-core")],
+    ["relative binary path", () => vi.stubEnv(ENV, "relative/paperwork-provider-runtime-core")],
     ["non-JSON stdout", () => vi.stubEnv("STUB_MODE", "badjson")],
     ["non-zero exit", () => vi.stubEnv("STUB_MODE", "badexit")],
     ["malformed reply", () => {

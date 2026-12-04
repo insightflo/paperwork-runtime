@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -6,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb, type Db } from "@paperclipai/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {
   getPiCliStatus,
@@ -30,15 +30,9 @@ async function tempDir(prefix: string): Promise<string> {
 let db: Db;
 let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/cli-runtime/target/release/paperclip-cli-runtime");
-
+let rustBin = "";
 beforeAll(async () => {
-  if (!fs.existsSync(rustBin)) {
-    const cargoBin = process.env.CARGO || "cargo";
-    execFileSync(cargoBin, ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/cli-runtime/Cargo.toml")], {
-      stdio: "inherit",
-    });
-  }
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "cli-runtime", binaryName: "paperwork-cli-runtime" });
   tempDb = await startEmbeddedPostgresTestDatabase("pi-cli-manager-");
   db = createDb(tempDb.connectionString);
 }, 120_000);
@@ -98,7 +92,7 @@ describe("getPiCliStatus", () => {
     expect(JSON.stringify(status)).not.toContain("solo-secret");
   });
 
-  it("uses the compiled Rust paperclip-cli-runtime binary for multi-CLI status", async () => {
+  it("uses the compiled Rust paperwork-cli-runtime binary for multi-CLI status", async () => {
     const homeDir = await tempDir("rust-cli-home-");
     const agentDir = path.join(homeDir, ".pi", "agent");
     await fsp.mkdir(agentDir, { recursive: true });

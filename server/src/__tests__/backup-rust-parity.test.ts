@@ -1,8 +1,7 @@
 // @vitest-environment node
-// Rust `paperclip-db-backup` parity matrix against the TS implementation:
+// Rust `paperwork-db-backup` parity matrix against the TS implementation:
 // 4-way backup/restore equivalence, fail-closed error handling, snapshot
 // isolation race, URL-param fallback, and a multi-thousand-row benchmark.
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -11,6 +10,7 @@ import { join } from "node:path";
 import { gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { createDb, runDatabaseBackup, runDatabaseRestore } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
@@ -64,10 +64,7 @@ async function waitForChildCountLock(monitor: Sql, database: string, outcome: Pr
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "backup-rust-parity-"));
-  const build = spawnSync("cargo", ["build", "--release", "--manifest-path", join(repoRoot, "crates", "db-backup", "Cargo.toml")], { encoding: "utf8" });
-  if (build.status !== 0) throw new Error(`cargo build failed: ${build.stderr}`);
-  bin = [join(repoRoot, "crates", "db-backup", "target", "release", "paperclip-db-backup"), join(repoRoot, "target", "release", "paperclip-db-backup")].find(existsSync) ?? "";
-  if (!bin) throw new Error("paperclip-db-backup release binary missing after cargo build");
+  bin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "db-backup", binaryName: "paperwork-db-backup" });
   savedBin = process.env.PAPERCLIP_DB_BACKUP_BIN;
   source = await startEmbeddedPostgresTestDatabase("backup-rust-parity-");
   const adminUrl = new URL(source.connectionString);
@@ -88,7 +85,7 @@ afterAll(async () => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-describe("rust paperclip-db-backup parity", () => {
+describe("rust paperwork-db-backup parity", () => {
   it("keeps the 4-way rust/ts matrix identical and honors backup options", async () => {
     await withDatabase(urls.matrix_source, async (sql) => {
       for (const statement of [

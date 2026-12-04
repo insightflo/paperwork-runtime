@@ -12,7 +12,7 @@ const MAX_STDERR_BYTES = 64 * 1024;
 type RunLogSubcommand = "finalize" | "read-range";
 
 export function resolveRunLogBin(): string | null {
-  return resolveRustBinary("PAPERCLIP_RUN_LOG_BIN", "run-log", "paperclip-run-log");
+  return resolveRustBinary("PAPERWORK_RUN_LOG_BIN", "run-log", "paperwork-run-log");
 }
 
 function requireRunLogBin(): string {

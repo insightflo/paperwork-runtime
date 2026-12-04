@@ -1,4 +1,4 @@
-// [파일 목적] Rust provider-runtime-core(paperclip-provider-runtime-core) `check-blocklist` advisory 평가 — 설치 승인이 아닌 dry-run 신호, Node/엔진 폴백 없음(fail-closed).
+// [파일 목적] Rust provider-runtime-core(paperwork-provider-runtime-core) `check-blocklist` advisory 평가 — 설치 승인이 아닌 dry-run 신호, Node/엔진 폴백 없음(fail-closed).
 // [외부 연결] provider-runtime-core CLI, routes/instance-settings.ts.
 import { spawnSync } from "node:child_process";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
@@ -99,10 +99,7 @@ function runProviderRuntimeCore(
 ): unknown {
   let bin: string;
   try {
-    bin = resolveRustBinary(
-      "PAPERCLIP_PROVIDER_RUNTIME_CORE_BIN",
-      "provider-runtime-core",
-      "paperclip-provider-runtime-core",
+    bin = resolveRustBinary("PAPERWORK_PROVIDER_RUNTIME_CORE_BIN", "provider-runtime-core", "paperwork-provider-runtime-core",
     );
   } catch {
     throw new ProviderRuntimeEngineError("engine_unavailable");

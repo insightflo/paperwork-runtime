@@ -1,4 +1,4 @@
-// [파일 목적] Rust quota-router(paperclip-quota-router) `select-model` typed client — Rust quota-router가
+// [파일 목적] Rust quota-router(paperwork-quota-router) `select-model` typed client — Rust quota-router가
 //   라우팅 권위, TS는 fail-closed 경계 검증과 strict spawn 브리지만 담당(resident engine 폴백 없음).
 import { spawnSync } from "node:child_process";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
@@ -154,7 +154,7 @@ class QuotaRouterTransportError extends Error {
 function runQuotaRouter(req: QuotaRouteRequest): unknown {
   let bin: string;
   try {
-    bin = resolveRustBinary("PAPERCLIP_QUOTA_ROUTER_BIN", "quota-router", "paperclip-quota-router");
+    bin = resolveRustBinary("PAPERWORK_QUOTA_ROUTER_BIN", "quota-router", "paperwork-quota-router");
   } catch (error) {
     throw new QuotaRouterTransportError(
       "engine_unavailable",

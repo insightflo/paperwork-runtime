@@ -57,7 +57,7 @@ function runRustStrict<T>(
   payload: unknown,
   validateShape: (response: unknown) => RustOutcome<T> | null,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", "runtime-guard-core", "paperclip-runtime-guard-core");
+  const bin = resolveRustBinary("PAPERWORK_RUNTIME_GUARD_CORE_BIN", "runtime-guard-core", "paperwork-runtime-guard-core");
   cleanupStaleRuntimeGuardInputDirsThrottled();
   let inputDir: string;
   try {

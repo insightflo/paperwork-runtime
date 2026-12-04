@@ -1,4 +1,4 @@
-// paperclip-db-backup: streaming PostgreSQL backup/restore CLI.
+// paperwork-db-backup: streaming PostgreSQL backup/restore CLI.
 // JSON config arrives on stdin (never argv) so `ps` cannot leak the connection string.
 mod backup;
 mod restore;
@@ -72,7 +72,7 @@ fn main() {
     let config = match read_stdin_json() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("paperclip-db-backup: {e}");
+            eprintln!("paperwork-db-backup: {e}");
             exit(2);
         }
     };
@@ -81,7 +81,7 @@ fn main() {
             let req: BackupRequest = match serde_json::from_str(&config) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("paperclip-db-backup: invalid JSON config: {e}");
+                    eprintln!("paperwork-db-backup: invalid JSON config: {e}");
                     exit(2);
                 }
             };
@@ -109,7 +109,7 @@ fn main() {
             let req: RestoreRequest = match serde_json::from_str(&config) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("paperclip-db-backup: invalid JSON config: {e}");
+                    eprintln!("paperwork-db-backup: invalid JSON config: {e}");
                     exit(2);
                 }
             };
@@ -127,7 +127,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: paperclip-db-backup <backup|restore>  (JSON config on stdin)");
+            eprintln!("usage: paperwork-db-backup <backup|restore>  (JSON config on stdin)");
             exit(2);
         }
     }

@@ -1,4 +1,4 @@
-//! paperclip-mission-core — stdin/stdout JSON subcommands mirroring the
+//! paperwork-mission-core — stdin/stdout JSON subcommands mirroring the
 //! server/src/services/missions/* TS modules. Err(_) results mirror TS
 //! TypeError throws: they go to stderr with exit 1.
 use serde_json::{json, Value};
@@ -271,7 +271,7 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(subcommand) = args.first().map(String::as_str) else {
         let subs = [agent_role_boundaries::SUBCOMMANDS, delivery_verification::SUBCOMMANDS, operator_card_summary::SUBCOMMANDS, plan_qa::SUBCOMMANDS, quality_contract::SUBCOMMANDS, revision_plan_declaration_targets::SUBCOMMANDS, revision_reuse::SUBCOMMANDS, structural_materialization::SUBCOMMANDS, structural_topology::SUBCOMMANDS].concat();
-        return Err(format!("usage: paperclip-mission-core <{}>", subs.join("|")));
+        return Err(format!("usage: paperwork-mission-core <{}>", subs.join("|")));
     };
     let raw = read_stdin_bounded(MAX_STDIN_BYTES)?;
     // Lone-surrogate output needs raw print (see module doc).

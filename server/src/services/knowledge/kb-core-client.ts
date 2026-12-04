@@ -1,4 +1,4 @@
-// [파일 목적] Rust kb-core(paperclip-kb-core) stdin-JSON Rust SSOT 브리지.
+// [파일 목적] Rust kb-core(paperwork-kb-core) stdin-JSON Rust SSOT 브리지.
 //   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 // [외부 연결] crates/kb-core, server/src/services/knowledge/kb-auto-compile.ts.
@@ -50,14 +50,14 @@ type KbCoreSubcommand = "score-nodes" | "lint-nodes" | "compile-mission";
 
 function assertAbsoluteBinaryPath(configured: string): string {
   if (configured.includes("\0") || !path.isAbsolute(configured)) {
-    throw new Error(`[rust-ssot] Invalid PAPERCLIP_KB_CORE_BIN: expected absolute path, got "${configured}"`);
+    throw new Error(`[rust-ssot] Invalid PAPERWORK_KB_CORE_BIN: expected absolute path, got "${configured}"`);
   }
   return configured;
 }
 
-export function resolveKbCoreBin(configured = process.env.PAPERCLIP_KB_CORE_BIN): string {
+export function resolveKbCoreBin(configured?: string): string {
   if (configured !== undefined && configured !== "") return assertAbsoluteBinaryPath(configured);
-  return resolveRustBinary("PAPERCLIP_KB_CORE_BIN", "kb-core", "paperclip-kb-core");
+  return resolveRustBinary("PAPERWORK_KB_CORE_BIN", "kb-core", "paperwork-kb-core");
 }
 
 function resolveStrictBinary(subcommand: KbCoreSubcommand, binPath?: string | null): string {

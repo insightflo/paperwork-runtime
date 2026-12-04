@@ -38,11 +38,11 @@ beforeAll(async () => {
   rustBin = await ensureRustReleaseBinary({
     repoRoot,
     crateDir: "workflow-core",
-    binaryName: "paperclip-workflow-core",
+    binaryName: "paperwork-workflow-core",
   });
 }, 120_000);
 
-describe("paperclip-workflow-core Rust parity (retry-policy & retry-metadata)", () => {
+describe("paperwork-workflow-core Rust parity (retry-policy & retry-metadata)", () => {
   it("matches normalizeWorkflowRetryPolicy across edge cases", () => {
     const cases = [
       { onFailure: "retry" },

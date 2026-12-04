@@ -1,8 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   assignReservedQaStepIds,
   buildCanonicalRevisionDelta,
@@ -15,16 +15,9 @@ import {
 } from "../services/missions/revision-reuse-plan.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/mission-core/target/release/paperclip-mission-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "mission-core", binaryName: "paperwork-mission-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };
@@ -185,7 +178,7 @@ const deltaCases: ParityCase[] = [
   { sub: "build-canonical-revision-delta", name: "null rawDelta passthrough", payload: { rawDelta: null, closureUnitIds: ["a"] }, strictShapeRustValue: null },
 ];
 
-describe("revision-reuse-plan: TS vs paperclip-mission-core", () => {
+describe("revision-reuse-plan: TS vs paperwork-mission-core", () => {
   for (const c of [...cases, ...graphCases, ...deltaCases]) {
     it(`parity ${c.sub}: ${c.name}`, () => parity(c.sub, c.payload, c.exact, c.strictShapeRustValue));
   }

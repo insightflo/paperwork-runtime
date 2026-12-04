@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { toPaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import { toLegacyPaperclipEnvKey, toPaperworkEnvKey } from "@paperclipai/shared/env-compat";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const RESOLVED_RUST_BINARY_CACHE = new Map<string, string>();
@@ -20,20 +20,21 @@ export function resolveRustBinary(
   binaryName: string,
 ): string {
   const primaryEnvKey = toPaperworkEnvKey(envKey);
+  const legacyEnvKey = primaryEnvKey !== envKey ? envKey : toLegacyPaperclipEnvKey(primaryEnvKey);
   const rawPrimary = process.env[primaryEnvKey];
-  const rawLegacy = primaryEnvKey !== envKey ? process.env[envKey] : undefined;
+  const rawLegacy = legacyEnvKey !== primaryEnvKey ? process.env[legacyEnvKey] : undefined;
   const resolvedEnv =
     rawPrimary !== undefined && rawPrimary.trim() !== ""
       ? { key: primaryEnvKey, value: rawPrimary }
       : rawLegacy !== undefined && rawLegacy.trim() !== ""
-        ? { key: envKey, value: rawLegacy }
+        ? { key: legacyEnvKey, value: rawLegacy }
         : rawPrimary !== undefined && rawPrimary !== ""
           ? { key: primaryEnvKey, value: rawPrimary }
           : rawLegacy !== undefined && rawLegacy !== ""
-            ? { key: envKey, value: rawLegacy }
+            ? { key: legacyEnvKey, value: rawLegacy }
             : { key: primaryEnvKey, value: undefined };
   const configured = resolvedEnv.value;
-  const cacheKey = `${primaryEnvKey}\0${envKey}\0${resolvedEnv.key}\0${configured}\0${crateDir}\0${binaryName}`;
+  const cacheKey = `${primaryEnvKey}\0${legacyEnvKey}\0${resolvedEnv.key}\0${configured}\0${crateDir}\0${binaryName}`;
   const cached = RESOLVED_RUST_BINARY_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -49,9 +50,11 @@ export function resolveRustBinary(
     return cacheResolved(configured);
   }
 
-  const binaryNames = binaryName.startsWith("paperclip-")
-    ? [`paperwork-${binaryName.slice("paperclip-".length)}`, binaryName]
-    : [binaryName];
+  const binaryNames = binaryName.startsWith("paperwork-")
+    ? [binaryName, `paperclip-${binaryName.slice("paperwork-".length)}`]
+    : binaryName.startsWith("paperclip-")
+      ? [`paperwork-${binaryName.slice("paperclip-".length)}`, binaryName]
+      : [binaryName];
   const baseDirs = [
     path.join(REPO_ROOT, "crates", crateDir, "target", "release"),
     path.join(REPO_ROOT, "target", "release"),
@@ -63,7 +66,7 @@ export function resolveRustBinary(
     if (existsSync(candidate)) return cacheResolved(candidate);
   }
 
-  const checkedKeys = primaryEnvKey === envKey ? envKey : `${primaryEnvKey}/${envKey}`;
+  const checkedKeys = primaryEnvKey === legacyEnvKey ? primaryEnvKey : `${primaryEnvKey}/${legacyEnvKey}`;
   throw new Error(
     `[rust-ssot] Missing Rust engine binary "${binaryName}" (checked ${checkedKeys} and ${candidates.join(", ")})`,
   );

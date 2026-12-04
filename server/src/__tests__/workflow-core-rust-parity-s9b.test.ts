@@ -2,15 +2,13 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { validateDag } from "../services/workflow/dag-validation.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 function rustDag(steps: unknown[]): { valid: boolean; errors: string[]; warnings: string[] } {
@@ -45,7 +43,7 @@ const done = (ifId: string) => ({
   conditionalDependencies: [{ stepId: ifId, when: "condition_true" }],
 });
 
-describe("paperclip-workflow-core Rust parity (s9b: control-node validation residue)", () => {
+describe("paperwork-workflow-core Rust parity (s9b: control-node validation residue)", () => {
   it("conditionGroup zod: strict keys, combinator, count bounds, condition fields", () => {
     for (const g of [
       grp([cnd("a")]),                          // 기준 유효

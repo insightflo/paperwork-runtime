@@ -1,8 +1,9 @@
-import { spawn, spawnSync, type SpawnOptionsWithoutStdio } from "node:child_process";
+import { spawn, type SpawnOptionsWithoutStdio } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   createPaperworkEngineClient, PaperworkEngineError, type PaperworkEngineClient,
 } from "../services/paperwork-engine-client.js";
@@ -228,15 +229,23 @@ const usable = (b: string | null): b is string => {
 
 describe("real paperwork-engine binary (smoke)", () => {
   let bin: string | null = null;
-  beforeAll(() => {
+  beforeAll(async () => {
     bin = resolveDefaultPaperworkEngineBin();
     if (!usable(bin)) bin = null;
-    if (!bin && process.env.PAPERWORK_ENGINE_BIN === undefined
-      && spawnSync("cargo", ["build", "-p", "paperwork-engine"], { cwd: REPO_ROOT }).status === 0) {
-      const rebuilt = resolveDefaultPaperworkEngineBin();
-      bin = usable(rebuilt) ? rebuilt : null;
+    if (!bin && process.env.PAPERWORK_ENGINE_BIN === undefined) {
+      try {
+        const rebuilt = await ensureRustReleaseBinary({
+          repoRoot: REPO_ROOT,
+          crateDir: "paperwork-engine",
+          binaryName: "paperwork-engine",
+          locked: true,
+        });
+        bin = usable(rebuilt) ? rebuilt : null;
+      } catch {
+        bin = null;
+      }
     }
-  });
+  }, 180_000);
   it("approval.* live engine (skips until the binary advertises approval capabilities)", async (ctx) => {
     if (!bin) return ctx.skip();
     const env = { ...process.env };

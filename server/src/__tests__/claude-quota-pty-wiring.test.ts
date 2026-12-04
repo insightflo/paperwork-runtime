@@ -15,17 +15,22 @@ vi.mock("node:child_process", async () => {
 
 describe("resolveClaudeQuotaPtyBin", () => {
   const repoRoot = path.resolve(import.meta.dirname, "../../..");
-  const bin = "paperclip-claude-quota-pty";
-  const candidates = [
-    path.join(repoRoot, "target", "release", bin),
-    path.join(repoRoot, "crates", "claude-quota-pty", "target", "release", bin),
-    path.join(repoRoot, "target", "debug", bin),
+  const bin = "paperwork-claude-quota-pty";
+  const legacyBin = "paperclip-claude-quota-pty";
+  const baseDirs = [
+    path.join(repoRoot, "target", "release"),
+    path.join(repoRoot, "crates", "claude-quota-pty", "target", "release"),
+    path.join(repoRoot, "target", "debug"),
   ];
+  const candidates = [bin, legacyBin].flatMap((name) => baseDirs.map((dir) => path.join(dir, name)));
 
   it.each([
-    ["workspace release", 0],
-    ["staged release", 1],
-    ["workspace debug", 2],
+    ["paperwork workspace release", 0],
+    ["paperwork staged release", 1],
+    ["paperwork workspace debug", 2],
+    ["legacy workspace release", 3],
+    ["legacy staged release", 4],
+    ["legacy workspace debug", 5],
   ] as const)("discovers %s from the module anchor in priority order", (_, index) => {
     const existsSync = vi.fn((p: string) => candidates.slice(index).includes(p));
     expect(resolveClaudeQuotaPtyBin({ env: {}, existsSync })).toBe(candidates[index]);
@@ -44,32 +49,54 @@ describe("resolveClaudeQuotaPtyBin", () => {
     expect(existsSync).not.toHaveBeenCalled();
   });
 
-  it("preserves the exact absolute override after trimming", () => {
-    const override = `${repoRoot}${path.sep}custom${path.sep}..${path.sep}${bin}`;
+  it("prefers PAPERWORK_CLAUDE_QUOTA_PTY_BIN over PAPERCLIP_CLAUDE_QUOTA_PTY_BIN and trims", () => {
+    const pwOverride = `${repoRoot}${path.sep}custom${path.sep}..${path.sep}${bin}`;
+    const pcOverride = `${repoRoot}${path.sep}custom${path.sep}..${path.sep}${legacyBin}`;
     const existsSync = vi.fn(() => true);
-    const env = { PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: `  ${override}  ` };
-    expect(resolveClaudeQuotaPtyBin({ repoRoot, env, existsSync })).toBe(override);
+    expect(
+      resolveClaudeQuotaPtyBin({
+        repoRoot,
+        env: {
+          PAPERWORK_CLAUDE_QUOTA_PTY_BIN: `  ${pwOverride}  `,
+          PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: pcOverride,
+        },
+        existsSync,
+      }),
+    ).toBe(pwOverride);
+    expect(existsSync.mock.calls).toEqual([[pwOverride]]);
+  });
+
+  it("falls back to PAPERCLIP_CLAUDE_QUOTA_PTY_BIN when PAPERWORK_CLAUDE_QUOTA_PTY_BIN is unset or blank", () => {
+    const override = `${repoRoot}${path.sep}custom${path.sep}..${path.sep}${legacyBin}`;
+    const existsSync = vi.fn(() => true);
+    expect(
+      resolveClaudeQuotaPtyBin({
+        repoRoot,
+        env: { PAPERWORK_CLAUDE_QUOTA_PTY_BIN: "   ", PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: `  ${override}  ` },
+        existsSync,
+      }),
+    ).toBe(override);
     expect(existsSync.mock.calls).toEqual([[override]]);
   });
 
   it.each([["empty", ""], ["whitespace-only", "   "]])("rejects an %s override without probing", (_, override) => {
     const existsSync = vi.fn(() => true);
-    const env = { PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: override };
-    expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env, existsSync })).toThrow(/PAPERCLIP_CLAUDE_QUOTA_PTY_BIN.*non-empty absolute path/);
+    expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env: { PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: override }, existsSync })).toThrow(/PAPERCLIP_CLAUDE_QUOTA_PTY_BIN.*non-empty absolute path/);
+    expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env: { PAPERWORK_CLAUDE_QUOTA_PTY_BIN: override }, existsSync })).toThrow(/PAPERWORK_CLAUDE_QUOTA_PTY_BIN.*non-empty absolute path/);
     expect(existsSync).not.toHaveBeenCalled();
   });
 
-  it.each(["target/release/paperclip-claude-quota-pty", bin])("rejects nonabsolute override %s without probing", (override) => {
+  it.each(["target/release/paperwork-claude-quota-pty", bin])("rejects nonabsolute override %s without probing", (override) => {
     const existsSync = vi.fn(() => true);
-    const env = { PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: override };
-    expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env, existsSync })).toThrow(/PAPERCLIP_CLAUDE_QUOTA_PTY_BIN.*absolute/);
+    expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env: { PAPERWORK_CLAUDE_QUOTA_PTY_BIN: override }, existsSync })).toThrow(/PAPERWORK_CLAUDE_QUOTA_PTY_BIN.*absolute/);
+    expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env: { PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: override }, existsSync })).toThrow(/PAPERCLIP_CLAUDE_QUOTA_PTY_BIN.*absolute/);
     expect(existsSync).not.toHaveBeenCalled();
   });
 
   it("rejects a missing absolute override without falling back to an available workspace binary", () => {
     const override = path.join(repoRoot, "missing", bin);
     const existsSync = vi.fn((p: string) => p === candidates[0]);
-    const env = { PAPERCLIP_CLAUDE_QUOTA_PTY_BIN: override };
+    const env = { PAPERWORK_CLAUDE_QUOTA_PTY_BIN: override };
     expect(() => resolveClaudeQuotaPtyBin({ repoRoot, env, existsSync })).toThrow(`does not exist: ${override}`);
     expect(existsSync.mock.calls).toEqual([[override]]);
   });
