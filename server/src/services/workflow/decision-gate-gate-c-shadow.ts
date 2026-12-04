@@ -2,7 +2,7 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import {
   heartbeatRuns, issueWorkProducts, workflowRuns,
   workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import {
   buildCheckpointEvidenceEnvelope,

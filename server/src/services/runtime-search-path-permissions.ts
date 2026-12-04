@@ -1,6 +1,6 @@
 import path from "node:path";
 import { and, asc, eq, inArray, not } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   issueExecutionCards,
   issueWorkProducts,
@@ -8,7 +8,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { BROAD_SEARCH_OVERRIDE, MISSION_SEARCH_SCOPES, defaultMissionSearchScopes, type BroadSearchOverride, missionSearchScopesAllowRepo, normalizeMissionSearchScopes } from "./runtime-search-scopes.js";
 import { isBroadSearchAllowed } from "./runtime-broad-search-flag.js";
 import { resolveWorkProductLocalFilePath } from "./work-products.js";

@@ -2,9 +2,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildThinAdapterBaseEnv, stripReservedDriverArgs, type AdapterExecutionContext, type PreparedAdapterExecution } from "@paperclipai/adapter-utils";
-import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
-import { asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseObject, readPaperclipRuntimeSkillEntries } from "@paperclipai/adapter-utils/server-utils";
+import { buildThinAdapterBaseEnv, stripReservedDriverArgs, type AdapterExecutionContext, type PreparedAdapterExecution } from "@paperwork/adapter-utils";
+import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
+import { asNumber, asString, asStringArray, ensureAbsoluteDirectory, ensureCommandResolvable, parseObject, readPaperclipRuntimeSkillEntries } from "@paperwork/adapter-utils/server-utils";
 import { CLAUDE_RESERVED_ARGS } from "./claude-flavor.js";
 import { resolveClaudeDesiredSkillNames } from "./skills.js";
 

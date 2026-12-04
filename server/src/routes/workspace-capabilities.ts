@@ -5,7 +5,7 @@ import {
   permissionGroups,
   principalPermissionGrants,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   AGENT_TURN_KIND_POLICY,
   PERMISSION_KEYS,
@@ -16,7 +16,7 @@ import {
   type PermissionKey,
   type WorkspaceCapabilitiesSnapshot,
   type WorkspaceTeamRole,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { forbidden } from "../errors.js";
 import { accessService } from "../services/index.js";
 import { assertCompanyAccess } from "./authz.js";

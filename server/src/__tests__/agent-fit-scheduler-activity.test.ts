@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createNativeWorkflowScheduler } from "../services/workflow/native-scheduler.js";
 
 /**

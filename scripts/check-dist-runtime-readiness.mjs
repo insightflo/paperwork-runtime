@@ -8,7 +8,7 @@
  *
  * 하위 검사:
  *   exports — 13개 워크스페이스 패키지 package.json 의 exports 에
- *             "paperclip-dist" 조건이 존재하고 dist 대상 파일이 실재하는지.
+ *             "paperwork-dist" 및 "paperclip-dist" 조건이 존재하고 dist 대상 파일이 실재하는지.
  *   journal — packages/db/dist/migrations/meta/_journal.json 의 entries 수가
  *             src/migrations 저널과 같은지 + 중첩 복사(migrations/migrations)
  *             부재. preflight 수동 명령(동등):
@@ -16,7 +16,7 @@
  *   clean   — server/dist 에 가짜 잔존 파일을 심은 뒤 server build 를 돌려
  *             제거됨을 확인하고, dist 안의 모든 .js 가 src 안의 동일 상대경로
  *             .ts|.tsx 와 1:1 대응함을 감사한다(소스 없는 잔존 = FAIL).
- *   start   — `node --conditions=paperclip-dist dist/index.js` 를 server/ 에서
+ *   start   — `node --conditions=paperwork-dist dist/index.js` 를 server/ 에서
  *             띄워 모듈 해석을 통과하고 기동 전 단계(preflight·기동 로그)까지
  *             도달하는지 관찰한다. 기동 완료·타임아웃 생존도 PASS.
  *
@@ -83,19 +83,21 @@ function checkExports() {
     const entries = Object.entries(pkg.exports ?? {});
     if (entries.length === 0) missing.push(`${dir}: exports 없음`);
     for (const [sub, val] of entries) {
-      const target = typeof val === "object" && val !== null ? val["paperclip-dist"] : null;
-      if (!target) {
-        missing.push(`${dir} ${sub}: paperclip-dist 조건 없음`);
-        continue;
-      }
-      if (target.includes("*")) {
-        const baseDir = join(ROOT, dir, target.slice(0, target.indexOf("*")));
-        const hasAny =
-          existsSync(baseDir) &&
-          readdirSync(baseDir, { recursive: true }).some((f) => String(f).endsWith(".js"));
-        if (!hasAny) missing.push(`${dir} ${sub}: 대상 ${target} 매칭 파일 없음(build 필요?)`);
-      } else if (!existsSync(join(ROOT, dir, target))) {
-        missing.push(`${dir} ${sub}: 대상 ${target} 미존재(build 필요?)`);
+      for (const cond of ["paperwork-dist", "paperclip-dist"]) {
+        const target = typeof val === "object" && val !== null ? val[cond] : null;
+        if (!target) {
+          missing.push(`${dir} ${sub}: ${cond} 조건 없음`);
+          continue;
+        }
+        if (target.includes("*")) {
+          const baseDir = join(ROOT, dir, target.slice(0, target.indexOf("*")));
+          const hasAny =
+            existsSync(baseDir) &&
+            readdirSync(baseDir, { recursive: true }).some((f) => String(f).endsWith(".js"));
+          if (!hasAny) missing.push(`${dir} ${sub} (${cond}): 대상 ${target} 매칭 파일 없음(build 필요?)`);
+        } else if (!existsSync(join(ROOT, dir, target))) {
+          missing.push(`${dir} ${sub} (${cond}): 대상 ${target} 미존재(build 필요?)`);
+        }
       }
     }
   }
@@ -131,7 +133,7 @@ function checkClean() {
   const marker = join(SERVER_DIR, "dist/adapters/__dist_check_stale__.js");
   mkdirSync(join(SERVER_DIR, "dist/adapters"), { recursive: true });
   writeFileSync(marker, "// stale artifact probe\n");
-  const build = spawnSync("pnpm", ["--filter", "@paperclipai/server", "build"], {
+  const build = spawnSync("pnpm", ["--filter", "@paperwork/server", "build"], {
     cwd: ROOT,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -162,7 +164,7 @@ function checkStart(timeoutMs) {
     report("start", false, "server/dist/index.js 없음 — pnpm -r build 먼저");
     return;
   }
-  const child = spawn(process.execPath, ["--conditions=paperclip-dist", "dist/index.js"], {
+  const child = spawn(process.execPath, ["--conditions=paperwork-dist", "dist/index.js"], {
     cwd: SERVER_DIR,
     env: process.env,
     stdio: ["ignore", "pipe", "pipe"],

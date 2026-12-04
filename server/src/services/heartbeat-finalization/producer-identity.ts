@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import type { HeartbeatRun } from "./owner-capability.js";
 import { producerAttempt } from "../work-products/producer-attempt.js";

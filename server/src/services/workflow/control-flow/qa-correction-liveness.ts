@@ -3,7 +3,7 @@
  * SELECT-only DB liveness is not byte validation, delivery, claim or execution authority.
  */
 import { and, eq } from "drizzle-orm";
-import { workflowTransitionEvents, type Db, type workflowRuns } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db, type workflowRuns } from "@paperwork/db";
 import { HttpError } from "../../../errors.js";
 import { assertRunNotReplaced } from "../run-replacement-guard.js";
 import { isTerminalRunStatus, type TerminalDecisionValue, type TerminalFinalizeResult } from "../run-terminal-boundary-cause.js";

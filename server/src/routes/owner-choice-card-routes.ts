@@ -1,8 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { Router, type Request } from "express";
-import type { Db } from "@paperclipai/db";
-import { missions } from "@paperclipai/db";
-import { createMissionOwnerChoiceCardSchema } from "@paperclipai/shared/validators/operator-decision";
+import type { Db } from "@paperwork/db";
+import { missions } from "@paperwork/db";
+import { createMissionOwnerChoiceCardSchema } from "@paperwork/shared/validators/operator-decision";
 import { notFound, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { accessService } from "../services/access.js";

@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { activityLog, agentRuntimeState, agentTaskSessions, agentWakeupRequests, agents, companies, companySkills, createDb, heartbeatRunEvents, heartbeatRuns, issueComments, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { activityLog, agentRuntimeState, agentTaskSessions, agentWakeupRequests, agents, companies, companySkills, createDb, heartbeatRunEvents, heartbeatRuns, issueComments, issues, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { operatorDecisionRoutes } from "../routes/operator-decisions.js";

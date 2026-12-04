@@ -3,7 +3,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   agents, companies, createDb, pluginToolExecutionReceipts, workflowDefinitions, workflowRuns,
   workflowStepInvocations, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {

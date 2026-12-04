@@ -5,7 +5,7 @@ import {
   activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
   operatorDecisions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowRunDefinitions, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";
 import { createWorkflowRunWithDefinition } from "../services/workflow/workflow-run-create.js";

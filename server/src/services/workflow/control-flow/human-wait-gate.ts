@@ -3,8 +3,8 @@
 // structured operator_decisions row (status + result JSON) — there is no natural-language
 // parsing anywhere in this module (rule 8: comments/prose are never execution authority).
 // Unknown or authority-less structured states fail closed instead of resuming.
-import type { Db } from "@paperclipai/db";
-import type { OperatorDecisionResultJson } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import type { OperatorDecisionResultJson } from "@paperwork/db";
 import {
   buildHumanWaitDecisionInput,
   ensureHumanWaitDecisionCard,

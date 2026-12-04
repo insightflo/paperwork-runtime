@@ -1,5 +1,5 @@
-import type { OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import { sameOwnerHumanValue } from "./owner-human-request-contract.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
 import {

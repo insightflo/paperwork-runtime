@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { agentWakeupRequests, agents, companies, createDb } from "@paperclipai/db";
-import { personalEndpointTasks } from "@paperclipai/db/schema/personal_endpoint_bots";
+import { agentWakeupRequests, agents, companies, createDb } from "@paperwork/db";
+import { personalEndpointTasks } from "@paperwork/db/schema/personal_endpoint_bots";
 import { collabChannelsService } from "../services/collab-channels.js";
 import { completePairingDb, issuePairingCodeDb } from "../services/endpoint-bot-db-store.js";
 import { createEndpointBotPairingService } from "../services/endpoint-bot-pairing.js";

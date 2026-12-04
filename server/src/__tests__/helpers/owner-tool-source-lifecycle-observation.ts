@@ -5,7 +5,7 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import {
   activityLog, agentWakeupRequests, heartbeatRuns, issueComments, issues, workflowRecoveryAuthorities,
   workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { seedToolRecoveryScenario } from "./tool-recovery-scenario.js";
 import { captureSixSupervisions, type CapturedSqlWrite } from "./sql-write-capture.js";
 type Scenario = Awaited<ReturnType<typeof seedToolRecoveryScenario>>;

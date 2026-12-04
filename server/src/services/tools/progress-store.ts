@@ -1,6 +1,6 @@
 import { activityLog, agentWakeupRequests, heartbeatRuns, toolDefinitions, toolExecutionHeartbeats as table,
-  workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import { toolProgressEventSchema, toolProgressPolicySchema, type ToolProgressEvent, type ToolProgressPolicy } from "@paperclipai/shared";
+  workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { toolProgressEventSchema, toolProgressPolicySchema, type ToolProgressEvent, type ToolProgressPolicy } from "@paperwork/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { ToolProgressError, validProgressToken } from "./progress-policy.js";
 import { lockProgressScope, progressScopeMatches, type ProgressScope, type ProgressTransaction } from "./progress-scope.js";

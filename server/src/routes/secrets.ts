@@ -1,12 +1,12 @@
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   SECRET_PROVIDERS,
   type SecretProvider,
   createSecretSchema,
   rotateSecretSchema,
   updateSecretSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";
 import { companyWorkProductStorageRoutes } from "./company-work-product-storage.js";

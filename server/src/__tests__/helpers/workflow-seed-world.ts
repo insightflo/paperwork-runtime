@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { admittedProducer } from "./admitted-producer.js";
 import { createWorkflowRun } from "../../services/workflow/workflow-store.js";
 import { createAdmittedWorkflowRun } from "../../services/workflow/agent-run-create.js";

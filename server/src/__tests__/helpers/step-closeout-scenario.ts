@@ -15,8 +15,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { createDb } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { createDb } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { expect } from "vitest";
 import { executeStepCloseoutTool } from "../../services/workflow/step-closeout-tool.js";

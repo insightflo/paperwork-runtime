@@ -1,4 +1,4 @@
-import { toolDefinitions, type Db } from '@paperclipai/db';
+import { toolDefinitions, type Db } from '@paperwork/db';
 import { and, eq } from 'drizzle-orm';
 import { freezeArtifactAttempt, type FrozenArtifactAttempt } from './artifact-contract-runtime.js';
 

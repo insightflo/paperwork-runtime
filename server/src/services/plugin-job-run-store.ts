@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
-import { pluginJobRuns, pluginJobs, type Db } from "@paperclipai/db";
-import type { PluginJobRunStatus, PluginJobRunTrigger } from "@paperclipai/shared";
+import { pluginJobRuns, pluginJobs, type Db } from "@paperwork/db";
+import type { PluginJobRunStatus, PluginJobRunTrigger } from "@paperwork/shared";
 import { admitScheduledRun, finalizeClaimedRun, type ClaimedRunCompletion } from "./plugin-job-scheduled-store.js";
 
 export interface CreateJobRunInput {

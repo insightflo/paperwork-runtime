@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { agentToolGrants, agents, pluginEntities, plugins, toolDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentToolGrants, agents, pluginEntities, plugins, toolDefinitions } from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { toolService } from "../tools/registry.js";
 import { notFound } from "../../errors.js";

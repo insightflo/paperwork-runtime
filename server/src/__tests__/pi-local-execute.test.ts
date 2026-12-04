@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execute } from "@paperclipai/adapter-pi-local/server";
+import { execute } from "@paperwork/adapter-pi-local/server";
 
 type FakeMode = "settle" | "late-settle" | "no-settled" | "reject" | "noop";
 type Capture = { argv: string[]; stdin: string; prompt: { type: string; id?: string; message?: string };

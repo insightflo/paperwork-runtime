@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { missionsApi, type MissionPlanRuntimeSummary, type MissionStatus } from "../api/missions";
 import { activityApi } from "../api/activity";
-import type { ActivityEvent } from "@paperclipai/shared";
+import type { ActivityEvent } from "@paperwork/shared";
 import { agentsApi } from "../api/agents";
 import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { missions, type Db } from "@paperclipai/db";
+import { missions, type Db } from "@paperwork/db";
 import { HttpError } from "../../errors.js";
 import { checkMissionRevisionSteps } from "./mission-revision-guard.js";
 import { buildCompanyWorkflowExecutionSteps } from "../workflow/company-execution-steps.js";

@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
-import { workflowStepRuns, toolDefinitions } from '@paperclipai/db';
+import { workflowStepRuns, toolDefinitions } from '@paperwork/db';
 import path from 'node:path';
 import { freezeArtifactAttempt } from '../services/workflow/artifact-contract-runtime.js';
 import { executeCoreWorkflowTool } from '../services/workflow/core-tool-executor.js';

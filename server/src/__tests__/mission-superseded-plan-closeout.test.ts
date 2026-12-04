@@ -5,7 +5,7 @@ import {
   activityLog, agentWakeupRequests, agents, companies, heartbeatRuns, issueComments, issues,
   missionPlanArtifacts, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions,
   operatorDecisions, schedules, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { settleMissionWithSupersededExecutorPlans } from "../services/missions/superseded-plan-closeout.js";

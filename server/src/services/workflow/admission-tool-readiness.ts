@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowDefinitions, type Db } from "@paperclipai/db";
+import { workflowDefinitions, type Db } from "@paperwork/db";
 import { assertWorkflowToolStepsReady, type WorkflowStep } from "./dag-engine.js";
 import { normalizeWorkflowStepsForExecution } from "./execution-steps.js";
 import { assertWorkflowToolReferencesSelectable } from "./tool-catalog.js";

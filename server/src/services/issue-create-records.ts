@@ -6,8 +6,8 @@
 // [authority] counter 증가는 companies 행 UPDATE 가 직렬화한다. 회사 스코프 조건이 항상 붙는다.
 
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, issueLabels, issues, labels, projectWorkspaces, projects } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies, issueLabels, issues, labels, projectWorkspaces, projects } from "@paperwork/db";
 import { unprocessable } from "../errors.js";
 import {
   defaultIssueExecutionWorkspaceSettingsForProject,

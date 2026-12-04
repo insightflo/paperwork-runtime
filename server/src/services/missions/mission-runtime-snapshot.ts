@@ -4,7 +4,7 @@
 // Comments are display-only; structured runtime records remain the control source.
 
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { DECISION_GATE_LAYER } from "../workflow/decision-gate-store.js";
 import { operatorGuidanceSignals } from "./resume-signals.js";
 import {
@@ -27,7 +27,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 // ---------------------------------------------------------------------------
 // Contract

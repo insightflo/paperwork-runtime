@@ -8,8 +8,8 @@ import { PgTransaction } from "drizzle-orm/pg-core";
 import {
   heartbeatRuns, qualityActionGroups, qualityActions, qualityEvidenceRefs, qualityOccurrences,
   qualityPolicyUsage, qualityPolicyVersions, qualityReviewItems, type Db,
-} from "@paperclipai/db";
-import { nativeBindingSchema, qualityEffectSchema, qualityPolicySchema, qualityTargetSchema, retryEnvelopeSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { nativeBindingSchema, qualityEffectSchema, qualityPolicySchema, qualityTargetSchema, retryEnvelopeSchema } from "@paperwork/shared";
 import { getStorageService } from "../../../storage/index.js";
 import { hashContract } from "../../quality/contract.js";
 import { readVerifiedEvidenceUpload, uploadEvidence } from "../../quality/evidence-store.js";

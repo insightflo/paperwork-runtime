@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { issues, missionPlanArtifacts, type Db } from "@paperclipai/db";
+import { issues, missionPlanArtifacts, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { missionPlanArtifactService } from "../mission-plan-artifacts.js";
 import type { ValidationVerdict } from "../validation-verdict.js";

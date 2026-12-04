@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { loadConfig } from "../config.js";
 import { createReplacementRootNotifications, type ReplacementRootNotifications } from "./issue-assignment-wakeup.js";
 import { createQaFileOwnerRuntime, type QaFileOwnerRuntime } from "./workflow/control-flow/qa-remediation-runtime.js";

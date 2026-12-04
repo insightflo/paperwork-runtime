@@ -2,8 +2,8 @@ import {
   readTurnBudgetContinuationCheckpoint,
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
   type AdapterExecutionResult,
-} from "@paperclipai/adapter-utils";
-import { instructionInjectionRequiresSameSession } from "@paperclipai/adapter-utils/instructions";
+} from "@paperwork/adapter-utils";
+import { instructionInjectionRequiresSameSession } from "@paperwork/adapter-utils/instructions";
 
 export const UNKNOWN_SESSION_ERROR_CODE = "unknown_session" as const;
 

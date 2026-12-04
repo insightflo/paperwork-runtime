@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import { OperatorDecisionCard } from "./OperatorDecisionCard";
 import { CompanyLanguageProvider } from "../lib/companyLanguage";
 

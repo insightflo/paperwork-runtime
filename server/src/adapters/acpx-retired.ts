@@ -1,4 +1,4 @@
-import type { ServerAdapterModule } from "@paperclipai/adapter-utils";
+import type { ServerAdapterModule } from "@paperwork/adapter-utils";
 
 export const RETIRED_ACPX_MESSAGE =
   'The acpx_local adapter has been retired. Migrate existing agents to claude_local or codex_local with adapterConfig.engine="acp".';

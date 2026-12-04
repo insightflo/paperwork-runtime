@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { type Db } from "@paperclipai/db";
-import { QUALITY_VERDICTS } from "@paperclipai/shared";
+import { type Db } from "@paperwork/db";
+import { QUALITY_VERDICTS } from "@paperwork/shared";
 import { qualityService } from "../services/quality.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";

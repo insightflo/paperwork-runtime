@@ -17,9 +17,9 @@
 
 import type { ErrorRequestHandler, Request, Response } from "express";
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowWebhookConfigs, workflowWebhookDeliveries } from "@paperclipai/db";
+import { workflowRuns, workflowWebhookConfigs, workflowWebhookDeliveries } from "@paperwork/db";
 import { logActivity } from "../services/activity-log.js";
 import { logger } from "../middleware/logger.js";
 import { ensureMissionWorkingNote } from "../services/missions/mission-working-note.js";

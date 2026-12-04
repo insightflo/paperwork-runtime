@@ -9,7 +9,7 @@ import {
   instanceSettings,
   issues,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import {
   getEmbeddedPostgresTestSupport,

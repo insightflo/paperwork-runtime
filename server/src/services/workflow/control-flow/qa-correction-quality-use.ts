@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { retryEnvelopeSchema } from "@paperclipai/shared";
+import { retryEnvelopeSchema } from "@paperwork/shared";
 import { getStorageService } from "../../../storage/index.js";
 import { hashContract } from "../../quality/contract.js";
 import { uploadEvidence } from "../../quality/evidence-store.js";

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents, companies, createDb, heartbeatRuns, issues, missions, operatorDecisions,
   workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { executeHttpWorkflowTool } from "../services/workflow/http-tool-adapter.js";
 import { readCollectTargetNotFound } from "../services/workflow/collect-target-fallback.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

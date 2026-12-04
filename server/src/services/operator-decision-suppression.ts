@@ -1,8 +1,8 @@
 // Durable short-window receipt used to suppress identical mission-human card re-issue after resolution.
 import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { operatorDecisions, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { operatorDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { missionHumanCardTargetKey } from "./operator-decision-human-card-target.js";
 
 export const OPERATOR_DECISION_SUPPRESSION_WINDOW_MS = 10 * 60 * 1000;

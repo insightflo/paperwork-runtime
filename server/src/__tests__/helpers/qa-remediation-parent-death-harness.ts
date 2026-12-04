@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Readable } from "node:stream";
 import { createServer, type Server, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 // 자식 프로세스의 cwd 이자 `--import tsx` 해석 기준. vitest 는 저장소 루트에서 실행되므로
 // process.cwd() 를 쓰면 server/node_modules 의 tsx 를 찾지 못해 자식이 즉시 죽는다.

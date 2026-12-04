@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import * as schema from "@paperclipai/db";
+import * as schema from "@paperwork/db";
 import { event, policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 
 let fixture: Awaited<ReturnType<typeof progressDatabase>>;

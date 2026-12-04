@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { RecoveryOption } from "@paperclipai/shared/validators/recovery-option";
+import type { RecoveryOption } from "@paperwork/shared/validators/recovery-option";
 import { companies } from "./companies.js";
 import { missions } from "./missions.js";
 import { workflowRuns } from "./workflow_runs.js";

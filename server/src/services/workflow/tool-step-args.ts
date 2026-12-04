@@ -4,9 +4,9 @@ import { selectQaCorrectionConsumer } from "./control-flow/qa-correction-selecti
 import { resolveSelectedPaths } from "./workproduct-selector.js";
 import { resolveToolResultPaths } from "./artifact-step-result.js";
 import { and, desc, eq, inArray, not } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, issueWorkProducts, workflowStepOutputBindings, workflowStepRuns } from "@paperclipai/db";
-import { artifactContractSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { activityLog, issueWorkProducts, workflowStepOutputBindings, workflowStepRuns } from "@paperwork/db";
+import { artifactContractSchema } from "@paperwork/shared";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 import { assertPinnedProductConsumable } from "./workproduct-pinned-path.js";
 import {

@@ -5,7 +5,7 @@ import {
   activityLog, agents, agentWakeupRequests, companies, createDb, heartbeatRuns,
   issueComments, issues, missions, recoveryAnalyses, workflowDefinitions, workflowRuns,
   workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
 import { missionService } from "../services/missions.js";

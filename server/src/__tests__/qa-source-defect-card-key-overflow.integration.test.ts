@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, operatorDecisions, workflowDefinitions, workflowStepRuns } from "@paperclipai/db";
-import { workflowStepDefinitionSchema } from "@paperclipai/shared/validators/workflow";
+import { createDb, operatorDecisions, workflowDefinitions, workflowStepRuns } from "@paperwork/db";
+import { workflowStepDefinitionSchema } from "@paperwork/shared/validators/workflow";
 import { and, eq } from "drizzle-orm";
 import { buildQaSourceDefectCardRequestKey, ensureQaSourceDefectOwnerCard } from "../services/workflow/qa-source-defect-owner-card.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

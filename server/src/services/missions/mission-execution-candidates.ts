@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentToolGrants, agents, toolDefinitions } from "@paperclipai/db";
-import { readPaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
+import type { Db } from "@paperwork/db";
+import { agentToolGrants, agents, toolDefinitions } from "@paperwork/db";
+import { readPaperclipSkillSyncPreference } from "@paperwork/adapter-utils/server-utils";
 import { RUNNABLE_MISSION_EXECUTION_ASSIGNEE_STATUSES, isMissionExecutionLiaisonAgent } from "./agent-role-boundaries.js";
 import { mergeAgentConfig } from "../agents.js";
 

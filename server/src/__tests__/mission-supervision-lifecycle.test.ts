@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { missionPlanArtifacts, missions, workflowRuns } from "@paperclipai/db";
+import { missionPlanArtifacts, missions, workflowRuns } from "@paperwork/db";
 import { missionService } from "../services/missions.js";
 import { createMissionOwnerSupervisionMonitor } from "../services/mission-owner-supervision-monitor.js";
 import { logger } from "../middleware/logger.js";

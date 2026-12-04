@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { activityLog, assets, issueAttachments, qualityEvidenceRefs, qualityReviewItems, type Db } from "@paperclipai/db";
-import { artifactRefSchema, evidenceScopeSchema, uuidSchema, type ArtifactRef, type EvidenceScope, type SourceAttempt } from "@paperclipai/shared";
+import { activityLog, assets, issueAttachments, qualityEvidenceRefs, qualityReviewItems, type Db } from "@paperwork/db";
+import { artifactRefSchema, evidenceScopeSchema, uuidSchema, type ArtifactRef, type EvidenceScope, type SourceAttempt } from "@paperwork/shared";
 import { getStorageService, type PutFileResult, type StorageService } from "../../storage/index.js";
 import { HttpError } from "../../errors.js";
 import { evidenceContractSchema, evidenceError, hashContract, parseEvidence, type EvidenceContract, type QualityDb, type QualityTx } from "./contract.js";

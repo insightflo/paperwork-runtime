@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, operatorDecisions } from "@paperwork/db";
 
 type DbTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type CancelCard = Pick<typeof operatorDecisions.$inferSelect, "id" | "companyId" | "requestKey">;

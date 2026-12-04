@@ -1,7 +1,7 @@
 import {
   SHARED_EMBEDDED_POSTGRES_ENV_KEYS,
   startSharedEmbeddedPostgresInstance,
-} from "@paperclipai/db/test-embedded-postgres-shared";
+} from "@paperwork/db/test-embedded-postgres-shared";
 
 function errorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);

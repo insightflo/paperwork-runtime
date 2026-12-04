@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, activityLog, companies, issues, missions } from "@paperclipai/db";
+import { agents, activityLog, companies, issues, missions } from "@paperwork/db";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 
 export function registerHeartbeatMaintenanceActivityCases({ getDb, heartbeatService, executeSpy, successfulAdapterResult, waitForRunTerminal }: HeartbeatBudgetCaseContext) {

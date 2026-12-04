@@ -8,7 +8,7 @@
 // [계약] recovery 는 native workflow_resume 또는 report-only. comment 본문은 closeout 권위 아님.
 // [수정시 영향] LIVE_* / FAILED_RUN / failureClass 변경 시 done guard 와 Phase D 정렬 필요.
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, not, or } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
@@ -16,7 +16,7 @@ import {
   issues,
   workflowStepRuns,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { findExistingWorkflowResumeWake } from "../workflow-resume-wake.js";
 import { heartbeatService } from "../heartbeat.js";
 import type { SourceIssueNativeResumeOutcome, SourceIssueNativeResumeReportReason } from "../workflow/source-issue-native-resume.js";

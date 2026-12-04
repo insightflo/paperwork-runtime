@@ -5,7 +5,7 @@
  * Replaces PluginContext with direct database access via Drizzle.
  */
 
-import { type Db, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { type Db, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { eq, and, lt, sql } from "drizzle-orm";
 import { reconcileDeadlockedWorkflowRuns } from "./deadlock-reconciler.js";
 import { reconcileRunnableWorkflowStepWakeups } from "./runnable-step-wakeups-reconciler.js";

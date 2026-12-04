@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { agents, issues, workflowStepRuns } from "@paperclipai/db";
+import { agents, issues, workflowStepRuns } from "@paperwork/db";
 import { insertWorkflowWakeRequest } from "../heartbeat-workflow-wake.js";
 import { asBoolean } from "../../adapters/utils.js";
 import { DEFERRED_WAKE_CONTEXT_KEY } from "../heartbeat.js";

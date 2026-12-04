@@ -1,6 +1,6 @@
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { missions, workflowRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, type Db } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import {
   createReplacementRootNotifications, currentReplacementRootNotifications,

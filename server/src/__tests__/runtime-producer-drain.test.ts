@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@paperclipai/db", () => ({ schedules: {} }));
+vi.mock("@paperwork/db", () => ({ schedules: {} }));
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createHeartbeatScheduler } from "../services/heartbeat-scheduler.js";
 import { createScheduler } from "../services/scheduler/cron-wakeup.js";
 

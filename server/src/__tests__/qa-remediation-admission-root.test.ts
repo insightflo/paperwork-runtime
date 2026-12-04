@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { agentToolGrants, agentWakeupRequests, companies, heartbeatRuns, instanceSettings, issueWorkProducts, issues, missions, workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentToolGrants, agentWakeupRequests, companies, heartbeatRuns, instanceSettings, issueWorkProducts, issues, missions, workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { currentReplacementRootNotifications } from "../services/issue-assignment-wakeup.js";
 import { withQaCorrectionFollowupReconcile } from "../services/workflow/control-flow/qa-correction-followup-reconcile.js";
 import { QaRemediationAdmissionHold, withQaRemediationSharedAdmission } from "../services/workflow/control-flow/qa-remediation-admission-root.js";

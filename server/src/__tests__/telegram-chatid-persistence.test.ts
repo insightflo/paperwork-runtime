@@ -9,7 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("@paperclipai/db", () => ({
+vi.mock("@paperwork/db", () => ({
   channelConfigs: {},
   heartbeatRuns: {},
 }));

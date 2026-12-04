@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, companies, createDb, missions, workflowDefinitions, workflowRuns,
   workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

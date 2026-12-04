@@ -6,7 +6,7 @@ import {
   companies,
   createDb,
   toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { reviewMissionPlanExecutionPlacement } from "../services/missions/mission-plan-execution-placement.js";
 import {
   getEmbeddedPostgresTestSupport,

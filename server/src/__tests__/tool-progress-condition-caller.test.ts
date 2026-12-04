@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { toolExecutionHeartbeats } from "@paperclipai/db";
+import { toolExecutionHeartbeats } from "@paperwork/db";
 import { executeWorkflowConditionToolSource } from "../services/workflow/control-flow/condition-tool-source.js";
 import { httpConfig, policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 

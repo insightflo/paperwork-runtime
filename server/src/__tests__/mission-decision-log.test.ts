@@ -12,7 +12,7 @@ import {
   heartbeatRuns,
   missionRollingState,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   buildMissionIssueHandoffMarkdown,
   buildMissionStateMarkdown,
@@ -25,7 +25,7 @@ import { applyMissionDecisionReports } from "../services/missions/mission-decisi
 import type {
   MissionIssueHandoffDecisionUpdate,
   MissionRollingDecisionRecord,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { isWorkflowRunSupersededByNewerActiveRun } from "../services/missions/terminal-mission-human-operator-alert.js";
 
 const input = {

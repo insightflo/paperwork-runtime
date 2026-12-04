@@ -1,5 +1,5 @@
-import { capabilityEvents, type Db } from "@paperclipai/db";
-import type { RecoveryRiskClass } from "@paperclipai/shared/validators/recovery-option";
+import { capabilityEvents, type Db } from "@paperwork/db";
+import type { RecoveryRiskClass } from "@paperwork/shared/validators/recovery-option";
 
 export interface RecoveryCapabilityActor {
   type: "policy" | "lead" | "operator" | "system" | "owner";

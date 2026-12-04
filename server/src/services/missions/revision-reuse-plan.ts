@@ -8,7 +8,7 @@
 import {
   missionRevisionDeltaSchema,
   missionRevisionIdentityOnlyUnitSchema,
-} from "@paperclipai/shared/validators/mission-revision";
+} from "@paperwork/shared/validators/mission-revision";
 import { classifyWorkflowStepRole } from "../workflow-step-role.js";
 import { resolveEdges } from "../workflow/control-flow/edge-condition.js";
 import type { PersistedWorkflowStep } from "../workflow/execution-steps.js";

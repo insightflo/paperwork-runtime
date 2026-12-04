@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, issues, missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { canonicalUuidText, uuidTextSql } from "./mission-identity.js";
 import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";

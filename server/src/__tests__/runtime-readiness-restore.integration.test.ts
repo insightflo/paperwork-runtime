@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, issueWorkProducts, issues, missions, runDatabaseRestore, workflowRuns } from "@paperclipai/db";
+import { createDb, issueWorkProducts, issues, missions, runDatabaseRestore, workflowRuns } from "@paperwork/db";
 import { missionService } from "../services/missions.js";
 import { startRuntimeReadinessRestoreFixture } from "./helpers/runtime-readiness-restore-fixture.js";
 

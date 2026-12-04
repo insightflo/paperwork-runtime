@@ -3,8 +3,8 @@ import { eq, inArray } from "drizzle-orm";
 import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
-import { workflowResumeExecutions, workflowResumeRequests } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowResumeExecutions, workflowResumeRequests } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   countApplyIssues,

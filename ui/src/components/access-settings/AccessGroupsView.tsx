@@ -1,4 +1,4 @@
-import type { PermissionKey } from "@paperclipai/shared";
+import type { PermissionKey } from "@paperwork/shared";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CompanyAccessMember, PermissionGroup, PermissionGroupDetail } from "../../api/access";

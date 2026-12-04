@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db, issues } from "@paperclipai/db";
-import { activityLog, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import type { Db, issues } from "@paperwork/db";
+import { activityLog, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import { getIssueExecutionCard } from "./store.js";
 import { upsertWorkflowIssueExecutionCard } from "./workflow-upsert.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";

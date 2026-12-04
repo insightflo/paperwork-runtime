@@ -1,4 +1,4 @@
-import type { workflowStepRuns } from "@paperclipai/db";
+import type { workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { PersistedWorkflowStep } from "./execution-steps.js";
 import { isQaLikeStep } from "../missions/supervision-helpers.js";

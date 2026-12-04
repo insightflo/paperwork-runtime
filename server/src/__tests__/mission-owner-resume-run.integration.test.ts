@@ -10,8 +10,8 @@ import {
   agentToolGrants, agentWakeupRequests, agents, approvals, companies, createDb, heartbeatRuns,
   issues, missions, toolDefinitions, workflowRecoveryAuthorities, workflowResumeRequests,
   workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import type { MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { setRunRecoveryFlags } from "./helpers/run-reopen-guard-fixture.js";
 import { drainHeartbeatRuns } from "./helpers/cap-override-fixtures.js";

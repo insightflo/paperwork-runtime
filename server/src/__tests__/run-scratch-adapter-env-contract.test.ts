@@ -7,13 +7,13 @@ import {
   buildPaperclipRuntimeBrief,
   createDefaultSessionCodec,
   type AcpFlavor,
-} from "@paperclipai/adapter-utils";
-import { createManagedProviderDriver } from "@paperclipai/adapter-utils/managed-driver";
+} from "@paperwork/adapter-utils";
+import { createManagedProviderDriver } from "@paperwork/adapter-utils/managed-driver";
 import {
   buildPaperclipExecutionEnv,
   isPaperclipRuntimeEnvKey,
   sanitizeInheritedPaperclipEnv,
-} from "@paperclipai/adapter-utils/paperclip-env";
+} from "@paperwork/adapter-utils/paperclip-env";
 import { buildClaudeRuntimeConfig } from "../../../packages/adapters/claude-local/src/server/runtime-config.js";
 import { buildCommandCodeRunEnv } from "../../../packages/adapters/commandcode-local/src/server/env.js";
 import { getServerAdapter } from "../adapters/registry.js";

@@ -12,7 +12,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 export const MIN = 60_000;
 

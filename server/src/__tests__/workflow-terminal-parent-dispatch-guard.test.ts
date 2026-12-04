@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, createDb, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { activityLog, createDb, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

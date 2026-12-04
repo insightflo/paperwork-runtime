@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, srbIssuePairs, srbLinks } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, srbIssuePairs, srbLinks } from "@paperwork/db";
 import { heartbeatService } from "../heartbeat.js";
 import { issueService } from "../issues.js";
 import { applySrbInboundReceiveSideEffects, createSrbInboundHandler } from "./inbound.js";

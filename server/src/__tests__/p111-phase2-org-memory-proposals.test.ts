@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog, agents, approvals, companies, companyMemberships, createDb, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { resolvePaperclipInstanceRoot } from "../home-paths.js";
 import { errorHandler } from "../middleware/index.js";

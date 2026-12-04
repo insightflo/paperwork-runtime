@@ -1,8 +1,8 @@
 import { collectGateValidatedProducerStepIds } from "./workflow-step-issue.js";
 import { eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { currentQaCorrectionSyncTime, queueCurrentIssuedQaCorrectionTargets } from "./control-flow/qa-correction-followup-reconcile.js";
-import { issues, workflowStepRuns } from "@paperclipai/db";
+import { issues, workflowStepRuns } from "@paperwork/db";
 import { normalizeRecord } from "./dag-metadata-helpers.js";
 import { isValidationGateCandidate } from "./dag-readiness-facts.js";
 import { desiredValidationCheckStepStatus, loadLatestValidationVerdicts, type WorkflowValidationIssueBinding } from "./dag-validation-verdicts.js";

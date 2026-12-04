@@ -14,7 +14,7 @@ import {
   missions,
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordLatestAuthorizedMissionOwnerPlanDecision } from "../services/mission-owner-plan-decisions.js";
 import {
   computePaqoDefinitionHash,

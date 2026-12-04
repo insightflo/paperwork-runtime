@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
+import type { AdapterExecutionContext } from "@paperwork/adapter-utils";
 import {
   agents,
   companies,
@@ -10,7 +10,7 @@ import {
   heartbeatRuns,
   issues,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { successfulAdapterResult, waitForRunTerminal } from "./heartbeat-raw-provider-session-rotation.helpers.js";
 import { approvalWaitFixtures } from "./helpers/approval-wait-fixtures.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

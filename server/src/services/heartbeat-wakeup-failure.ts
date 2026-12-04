@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { agentWakeupRequests, type Db, type heartbeatRuns } from "@paperclipai/db";
+import { agentWakeupRequests, type Db, type heartbeatRuns } from "@paperwork/db";
 import { compactToolErrorOutput } from "./tool-error-compactor.js";
 
 const WAKEUP_FAILURE_COMPACTION_THRESHOLD_CHARS = 4000;

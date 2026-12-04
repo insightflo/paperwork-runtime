@@ -17,7 +17,7 @@ import {
   workflowRuns,
   workflowTerminalDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";

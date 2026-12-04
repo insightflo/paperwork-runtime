@@ -1,5 +1,5 @@
-import { instanceSettings, type Db } from "@paperclipai/db";
-import { instanceExperimentalSettingsSchema } from "@paperclipai/shared";
+import { instanceSettings, type Db } from "@paperwork/db";
+import { instanceExperimentalSettingsSchema } from "@paperwork/shared";
 import { eq } from "drizzle-orm";
 import { logger } from "../middleware/logger.js";
 

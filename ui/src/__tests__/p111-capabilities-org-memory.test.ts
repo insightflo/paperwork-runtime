@@ -9,7 +9,7 @@ import {
   resolveWorkspaceActionMap,
   type WorkspaceCapabilitiesSnapshot,
   type WorkspaceTeamRole,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { ApiError } from "../api/client";
 import { companiesApi } from "../api/companies";
 import { orgMemoryProposalsApi, type OrgMemoryProposal } from "../api/orgMemoryProposals";

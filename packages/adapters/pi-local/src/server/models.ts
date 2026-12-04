@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { AdapterModel } from "@paperclipai/adapter-utils";
-import { asString, runChildProcess } from "@paperclipai/adapter-utils/server-utils";
+import type { AdapterModel } from "@paperwork/adapter-utils";
+import { asString, runChildProcess } from "@paperwork/adapter-utils/server-utils";
 
 // Models list changes rarely (provider auth/config); default TTL is 24h to keep
 // the per-run `pi --list-models` subprocess (~3s) off the hot heartbeat path.

@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
-import type { Db } from "@paperclipai/db";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import type { Db } from "@paperwork/db";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 
 const DEFAULT_ISSUE_TERMINAL_CHILD_GRACE_MS = 250;
 const MAX_ISSUE_TERMINAL_CHILD_GRACE_MS = 5_000;

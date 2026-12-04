@@ -11,8 +11,8 @@ import {
   issues,
   qualityActions,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { SourceAttempt } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { SourceAttempt } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { reviewItemForAction, seedCurrentOutputScenario, type CurrentOutputSeed } from "./helpers/quality-proofs.js";
@@ -146,7 +146,7 @@ import { watch } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { exists, sql } from "drizzle-orm";
-import { companies, heartbeatRunFinalizationSteps, instanceSettings, issueWorkProducts, missions, qualityEvidenceRefs, workflowRuns, workflowTransitionEvents, workflowStepInvocations } from "@paperclipai/db";
+import { companies, heartbeatRunFinalizationSteps, instanceSettings, issueWorkProducts, missions, qualityEvidenceRefs, workflowRuns, workflowTransitionEvents, workflowStepInvocations } from "@paperwork/db";
 import { uploadEvidence, linkEvidence } from "../services/quality/evidence-store.js";
 import { cancelQualityIntent, readQualityCancellation } from "../services/quality/native-delivery.js";
 import { createQaFileOwnerRuntime } from "../services/workflow/control-flow/qa-remediation-runtime.js";

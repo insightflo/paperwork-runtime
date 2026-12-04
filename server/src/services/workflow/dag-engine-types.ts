@@ -4,8 +4,8 @@
  * Type-only module extracted from dag-engine.ts; it has no runtime imports or exports.
  */
 
-import type { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import type { WorkflowConditionGroup, WorkflowStepContract } from "@paperclipai/shared";
+import type { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
+import type { WorkflowConditionGroup, WorkflowStepContract } from "@paperwork/shared";
 import type { DeferredBeforeStart } from "../runtime-execution-lifecycle.js";
 import type { OriginalWorkflowAuthority } from "../plugin-tool-execution-receipt.js";
 import type { ConditionalEdge } from "./control-flow/types.js";

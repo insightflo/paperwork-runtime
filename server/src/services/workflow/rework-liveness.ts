@@ -1,9 +1,9 @@
 import { and, eq, gt, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentWakeupRequests,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { liveStepRunClause } from "./step-run-liveness.js";
 
 export async function hasActiveWorkflowReworkIteration(

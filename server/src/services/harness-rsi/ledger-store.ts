@@ -6,7 +6,7 @@
 // [불변식] 쓰기는 harness_rsi_ledger 단일 테이블로 한정 (라이브 에이전트·워크플로·프롬프트 무변경).
 
 import { and, desc, eq } from "drizzle-orm";
-import { harnessRsiLedger, type Db } from "@paperclipai/db";
+import { harnessRsiLedger, type Db } from "@paperwork/db";
 import { badRequest, notFound } from "../../errors.js";
 import { evaluateProposalCandidate, type ProposalBaseline } from "./proposal-loop.js";
 import type { EditHistoryRecord } from "./rrsi-history.js";

@@ -5,8 +5,8 @@ import {
   activityLog, agents, companies, createDb, issueComments, issues, issueWorkProducts,
   missionPlanArtifacts, missions, operatorDecisionContinuations, operatorDecisions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
-import { operatorDecisionDefinitionSchema } from "@paperclipai/shared/validators/operator-decision";
+} from "@paperwork/db";
+import { operatorDecisionDefinitionSchema } from "@paperwork/shared/validators/operator-decision";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { sessionDb } from "./mission-superseded-plan-closeout.fixture.js";

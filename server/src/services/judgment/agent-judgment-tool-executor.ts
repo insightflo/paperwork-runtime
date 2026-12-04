@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { logger } from "../../middleware/logger.js";
 import { persistArtifact } from "../workflow/http-tool-response.js";
-import type { Db } from "@paperclipai/db";
-import type { JudgmentAnswer, JudgmentAskState, JudgmentQuestion } from "@paperclipai/shared";
-import { judgmentQuestionSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import type { JudgmentAnswer, JudgmentAskState, JudgmentQuestion } from "@paperwork/shared";
+import { judgmentQuestionSchema } from "@paperwork/shared";
 import type { CoreWorkflowToolExecutionResult } from "../workflow/core-tool-executor.js";
 import { createJudgmentService, type JudgmentService } from "./judgment-service.js";
 

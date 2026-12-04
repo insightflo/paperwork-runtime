@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agentRuntimeState, agentWakeupRequests, agents, assets, companies, createDb, heartbeatRunEvents, heartbeatRuns, issueComments, issues, missionDelegations, missionPlanArtifacts, missions, plugins, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, agentRuntimeState, agentWakeupRequests, agents, assets, companies, createDb, heartbeatRunEvents, heartbeatRuns, issueComments, issues, missionDelegations, missionPlanArtifacts, missions, plugins, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { findLatestAuthorizedMissionOwnerPlanDecision, hashOwnerPlanDecision, recordLatestAuthorizedMissionOwnerPlanDecision } from "../services/mission-owner-plan-decisions.js";
 import { recordMissionPlanQaVerdict } from "../services/missions/mission-plan-qa-verdicts.js";
 import { upsertMissionPlanDecisionSubmission } from "../services/missions/mission-plan-decision-ledger.js";

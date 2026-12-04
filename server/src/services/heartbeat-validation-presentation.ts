@@ -1,4 +1,4 @@
-import type { heartbeatRuns, missions, issues } from "@paperclipai/db";
+import type { heartbeatRuns, missions, issues } from "@paperwork/db";
 import { buildMainExecutorBrief } from "./missions/mission-owner-recovery-comments.js";
 import { runText } from "./heartbeat-run-presentation.js";
 

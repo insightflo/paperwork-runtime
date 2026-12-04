@@ -3,7 +3,7 @@
 // [외부 연결] PostgreSQL pg_stat_activity/pg_blocking_pids, quality fixture.
 // [수정시 주의] SQL 문구는 증거가 아니다. 호출자가 통제한 시작 순서와 PID 관계로 lane을 식별한다.
 import { sql } from "drizzle-orm";
-import { agentRuntimeState, type Db } from "@paperclipai/db";
+import { agentRuntimeState, type Db } from "@paperwork/db";
 import type { QualityFixture } from "./quality-fixture.js";
 
 /** 조건 폴링(마감 있는 condition wait) — 고정 sleep 을 증거로 쓰지 않는다. */

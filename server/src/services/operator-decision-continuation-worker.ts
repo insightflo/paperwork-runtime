@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, agents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, agents } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { operatorDecisionContinuationStore } from "./operator-decision-continuation-store.js";
 import { operatorDecisionWriteService } from "./operator-decisions-write.js";

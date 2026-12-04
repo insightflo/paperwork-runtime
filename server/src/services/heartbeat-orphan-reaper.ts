@@ -1,9 +1,9 @@
 // [파일 목적] heartbeat.ts 에서 추출된 고아 런 정리(reaper) 스윕.
 //   heartbeatService 클로저 값과 인스턴스 스코프 스캔 커서는 deps 로 주입받는다.
 import { and, eq, sql } from "drizzle-orm";
-import { heartbeatRuns, issues } from "@paperclipai/db";
-import type { Db, agents, agentWakeupRequests } from "@paperclipai/db";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { heartbeatRuns, issues } from "@paperwork/db";
+import type { Db, agents, agentWakeupRequests } from "@paperwork/db";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import { logger } from "../middleware/logger.js";
 import { runningProcesses } from "../adapters/index.js";
 import type { HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";

@@ -1,5 +1,5 @@
-import { agentWakeupRequests, issueWorkProducts, issues, workflowTransitionEvents } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { agentWakeupRequests, issueWorkProducts, issues, workflowTransitionEvents } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { formatMissionPlanConsumerDiagnostics } from "./mission-plan-consumer-diagnostics.js";
 import { isTerminalIssueStatus, SOURCE_RETRY_WORK_PRODUCT_MAX, type SourceRetryWorkProduct } from "./mission-owner-recovery-comments.js";

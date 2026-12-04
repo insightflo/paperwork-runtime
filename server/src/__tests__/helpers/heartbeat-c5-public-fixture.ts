@@ -1,7 +1,7 @@
 import { chmod, lstat, mkdir, mkdtemp, realpath, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDb, instanceSettings, type Db } from "@paperclipai/db";
+import { createDb, instanceSettings, type Db } from "@paperwork/db";
 import { waitForHeartbeatExecutionsToDrain } from "../../services/heartbeat-execution-tracker.js";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { PYTHON } from "./qa-remediation-parent-death-harness.js";

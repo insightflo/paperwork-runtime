@@ -12,7 +12,7 @@
 //   - resolveAdapterFallbackAttempt 는 0 미만/비유한 값을 0 으로, normalizeAgentNameKey 는
 //     trim+소문자 정규화 결과만 반환한다.
 //   - Rust 스폰/계약 오류는 폴백 없이 호출자에게 그대로 전파된다.
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import { runContextViaRust } from "./heartbeat-core-client-s2a.js";
 
 export function readNonEmptyString(value: unknown): string | null {

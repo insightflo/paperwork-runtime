@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { PreparedAdapterGuardPolicy } from "@paperclipai/adapter-utils";
-import { asNumber, parseObject } from "@paperclipai/adapter-utils/server-utils";
+import type { PreparedAdapterGuardPolicy } from "@paperwork/adapter-utils";
+import { asNumber, parseObject } from "@paperwork/adapter-utils/server-utils";
 import { AnonymousToolCallKeys } from "./anonymous-tool-calls.js";
 import {
   PiPerCallTimeFuse,

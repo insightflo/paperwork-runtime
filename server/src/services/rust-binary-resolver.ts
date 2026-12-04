@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { toLegacyPaperclipEnvKey, toPaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import { toLegacyPaperclipEnvKey, toPaperworkEnvKey } from "@paperwork/shared/env-compat";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const RESOLVED_RUST_BINARY_CACHE = new Map<string, string>();

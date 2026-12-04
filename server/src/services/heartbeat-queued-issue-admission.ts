@@ -1,5 +1,5 @@
 import { and, eq, or, sql } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, issues } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, issues } from "@paperwork/db";
 import type { FollowupTx } from "./heartbeat-followup-promotion.js";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";

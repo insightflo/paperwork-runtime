@@ -8,7 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import {
   activityLog, agents, companies, createDb, issueComments, issues, missions,
   operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   TOOL_FAILURE_OWNER_ACTION_SETTLED_ACTION,
   TOOL_RECOVERY_TARGET_EVENT_TYPE,

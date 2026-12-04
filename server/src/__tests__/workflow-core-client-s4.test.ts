@@ -11,7 +11,7 @@ import {
   evaluateConditionsWithNodeFallback,
   type WorkflowRetryBatchClassifyItem,
 } from "../services/workflow/workflow-core-client-s4.js";
-import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
+import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperwork/shared";
 
 /**
  * [목적] Stage 4 workflow-core-client-s4 strict Rust SSOT wiring 검증.

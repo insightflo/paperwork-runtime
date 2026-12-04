@@ -27,7 +27,7 @@ import { UsageTreemap } from "../components/dashboard/UsageTreemap";
 import { LiveSessionsTable, type LiveSessionRow } from "../components/dashboard/LiveSessionsTable";
 import { DgateMonitorPanel } from "../components/dashboard/DgateMonitorPanel";
 import { PageSkeleton } from "../components/PageSkeleton";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 
 function getRecentIssues(issues: Issue[]): Issue[] {
   return [...issues]

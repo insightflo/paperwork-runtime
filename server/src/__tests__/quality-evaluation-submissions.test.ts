@@ -11,8 +11,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
 import {
   activityLog, agentWakeupRequests, evaluatorCandidateRuns, issues, qualityEvidenceRefs, workflowRuns,
-} from "@paperclipai/db";
-import type { ArtifactRef, CheckResult, QualityAgentActor } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { ArtifactRef, CheckResult, QualityAgentActor } from "@paperwork/shared";
 import { qualityWakeKey } from "../services/quality/native-wake.js";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { checkInVerifier, seedEvaluationFixture, type EvaluationFixture } from "./helpers/quality-evaluation-fixture.js";

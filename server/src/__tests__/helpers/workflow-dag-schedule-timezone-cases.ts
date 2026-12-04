@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect, it, type Mock } from "vitest";
-import { agents, companies, issues, missions, workflowRuns, type createDb } from "@paperclipai/db";
+import { agents, companies, issues, missions, workflowRuns, type createDb } from "@paperwork/db";
 import { workflowService } from "../../services/workflow/engine.js";
 
 export function registerWorkflowDagScheduleTimezoneCases(

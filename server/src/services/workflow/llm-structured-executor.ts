@@ -5,7 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { findSecretOriginPolicyFields, redactForEgress } from "../judgment/redact.js";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { secretService } from "../secrets.js";
 import { resolveWorkflowRunStepOutputDir } from "./remote-tool-context.js";
 import { readObject, result } from "./http-tool-response.js";

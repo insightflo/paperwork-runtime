@@ -3,7 +3,7 @@
  * Branch order and terminal-effect ownership must remain unchanged when extending this boundary.
  */
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, type Db, type workflowStepRuns } from "@paperclipai/db";
+import { workflowRuns, type Db, type workflowStepRuns } from "@paperwork/db";
 import type { WorkflowExecutionContext } from "./dag-engine.js";
 import { isDynamicOwnerPlanWorkflowDefinition, type WorkflowDefinitionExecutionShape } from "./execution-steps.js";
 import { executeTerminalEffectIntents, finalizeRunTerminal, isTerminalRunStatus } from "./run-terminal-boundary.js";

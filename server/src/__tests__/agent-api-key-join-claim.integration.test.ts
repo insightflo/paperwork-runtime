@@ -15,8 +15,8 @@ import {
   invites,
   joinRequests,
   startEmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
-import type { DeploymentMode } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { DeploymentMode } from "@paperwork/shared";
 import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { accessRoutes } from "../routes/access.js";

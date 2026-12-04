@@ -1,7 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { agents, Db, heartbeatRuns } from "@paperclipai/db";
+import type { agents, Db, heartbeatRuns } from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { instanceSettingsRoutes } from "../routes/instance-settings.js";
 import { enqueueAdapterFallbackRun, type HeartbeatRetryEnqueueDeps } from "../services/heartbeat-retry-enqueue.js";
@@ -38,7 +38,7 @@ const enqueueMocks = vi.hoisted(() => {
   return { captured, fakeTx };
 });
 
-vi.mock("@paperclipai/db", async (importOriginal) => ({
+vi.mock("@paperwork/db", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withTxTimeout: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => fn(enqueueMocks.fakeTx),
 }));

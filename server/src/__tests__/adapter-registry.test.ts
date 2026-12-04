@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
+import type { AdapterExecutionContext } from "@paperwork/adapter-utils";
 import * as registry from "../adapters/registry.js";
 
 const requireServerAdapter = (

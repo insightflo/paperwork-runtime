@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { missionPlanTemplates, type Db } from "@paperclipai/db";
-import { operatorDecisionDefinitionSchema } from "@paperclipai/shared/validators/operator-decision";
-import { qualityTargetSchema, type QualityEffect, type QualityPolicy, type QualityTarget } from "@paperclipai/shared";
+import { missionPlanTemplates, type Db } from "@paperwork/db";
+import { operatorDecisionDefinitionSchema } from "@paperwork/shared/validators/operator-decision";
+import { qualityTargetSchema, type QualityEffect, type QualityPolicy, type QualityTarget } from "@paperwork/shared";
 import { z } from "zod";
 import { conflict } from "../../errors.js";
 import { hashContract } from "./contract.js";

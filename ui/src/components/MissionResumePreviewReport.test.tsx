@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ResumePreview, ResumeRequestView } from "@paperclipai/shared/types/workflow-resume";
+import type { ResumePreview, ResumeRequestView } from "@paperwork/shared/types/workflow-resume";
 import { MissionResumePreviewReport } from "./MissionResumePreviewReport";
 import { MissionResumeRequestStatus } from "./MissionResumeRequestStatus";
 

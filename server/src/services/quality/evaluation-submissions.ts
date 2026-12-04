@@ -6,15 +6,15 @@
 //   순수 판정을 쓴다. generic workflow 완료는 전용 근거(후보/판정 영수증) 없이는 단계를 끝내지 못한다.
 
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog, evaluatorCandidateRuns, evaluatorVersions, qualityActions, qualityOccurrences,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   checkResultSchema, evaluationScopeSchema, missingEvidenceSchema, qualityAgentActorSchema,
   qualityKeySchema, uuidSchema, type ArtifactRef, type CheckResult, type EvaluationScope,
   type MissingEvidence, type QualityAgentActor, type QualityKey,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { z } from "zod";
 import { conflict, notFound, unprocessable } from "../../errors.js";
 import { getStorageService } from "../../storage/index.js";

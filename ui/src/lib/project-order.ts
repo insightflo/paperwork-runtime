@@ -1,4 +1,4 @@
-import type { Project } from "@paperclipai/shared";
+import type { Project } from "@paperwork/shared";
 import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
 export const PROJECT_ORDER_UPDATED_EVENT = "paperwork:project-order-updated";

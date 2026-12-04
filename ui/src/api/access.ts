@@ -4,8 +4,8 @@ import type {
   JoinRequest,
   PermissionKey,
   PrincipalPermissionGrant,
-} from "@paperclipai/shared";
-import type { CompanyUserSearchResult } from "@paperclipai/shared";
+} from "@paperwork/shared";
+import type { CompanyUserSearchResult } from "@paperwork/shared";
 import { api } from "./client";
 
 type InviteSummary = {

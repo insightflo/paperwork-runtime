@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { activityLog, assets, issueAttachments, qualityActions, qualityEvidenceRefs, type Db } from "@paperclipai/db";
+import { activityLog, assets, issueAttachments, qualityActions, qualityEvidenceRefs, type Db } from "@paperwork/db";
 import { describeQualityDb } from "./helpers/quality-db.js";
 import { createQaCorrectionTestDb, seedQaCorrection, type CorrectionFixture } from "./helpers/qa-correction-fixture.js";
 import { getStorageService } from "../storage/index.js";

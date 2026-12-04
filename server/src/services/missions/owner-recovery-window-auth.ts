@@ -8,7 +8,7 @@
 //   호출부는 트랜잭션 안에서 불러야 잠금(for update/share)이 유효하다.
 // [수정시 주의] 체크 순서·메시지는 결정 API 계약과 묶여 있다 — 분기 시 결정 라우트 테스트와 함께 검증.
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
 import { conflict, forbidden, unauthorized } from "../../errors.js";
 import { issueService } from "../issues.js";
 import {

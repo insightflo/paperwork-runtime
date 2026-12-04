@@ -5,7 +5,7 @@
 //   회사/전역 설정 언어(en/ko)에 맞춰 렌더한다.
 // [연결] mount: ui/src/pages/AgentWiki.tsx. DTO: api/knowledgePatterns, api/agentWiki.
 import { Activity } from "lucide-react";
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 import type { KnowledgePatternCardDto } from "../api/knowledgePatterns";
 import type { AgentWikiEntryDto } from "../api/agentWiki";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createHermitGateService } from "../services/hermit-gate.js";
 import { searchMissionScope } from "../services/mission-search.js";
 import { opsConsoleTelemetryService } from "../services/ops-console-telemetry.js";

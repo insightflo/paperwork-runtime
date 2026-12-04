@@ -27,7 +27,7 @@
 //   등 판정 저장 로직을 절대 수정하지 않는다. lookback/maxPerTick env 로 관측 비용을 제어한다.
 
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   companies,
   judgmentCalls,
@@ -35,8 +35,8 @@ import {
   missionPlanArtifacts,
   missionPlanQaVerdicts,
   missions,
-} from "@paperclipai/db";
-import type { JudgmentDefinitionSnapshot } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { JudgmentDefinitionSnapshot } from "@paperwork/shared";
 import { logger as defaultLogger } from "../../middleware/logger.js";
 import { createJudgmentService, type JudgmentService } from "./judgment-service.js";
 import { seedAgentJudgmentTool } from "./agent-judgment-tool.js";

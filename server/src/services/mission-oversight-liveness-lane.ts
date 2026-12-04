@@ -1,5 +1,5 @@
 import { inArray } from "drizzle-orm";
-import { missions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { missions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import type { CadenceVerdict } from "./mission-oversight-cadence.js";
 import { evaluateMissionOversightForMission } from "./mission-oversight-shadow.js";

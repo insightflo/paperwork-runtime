@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Agent, EnvBinding } from "@paperclipai/shared";
-import { AGENT_ADAPTER_TYPES } from "@paperclipai/shared";
+import type { Agent, EnvBinding } from "@paperwork/shared";
+import { AGENT_ADAPTER_TYPES } from "@paperwork/shared";
 import type { AdapterModel } from "../api/agents";
 import { agentsApi } from "../api/agents";
 import { instanceSettingsApi } from "../api/instanceSettings";
@@ -10,7 +10,7 @@ import { assetsApi } from "../api/assets";
 import {
   DEFAULT_CODEX_LOCAL_BYPASS_APPROVALS_AND_SANDBOX,
   DEFAULT_CODEX_LOCAL_MODEL,
-} from "@paperclipai/adapter-codex-local";
+} from "@paperwork/adapter-codex-local";
 import { Button } from "@/components/ui/button";
 import { FolderOpen, Heart } from "lucide-react";
 import { cn } from "../lib/utils";
@@ -55,10 +55,10 @@ import {
 
 /* ---- Create mode values ---- */
 
-// Canonical type lives in @paperclipai/adapter-utils; re-exported here
+// Canonical type lives in @paperwork/adapter-utils; re-exported here
 // so existing imports from this file keep working.
-export type { CreateConfigValues } from "@paperclipai/adapter-utils";
-import type { CreateConfigValues } from "@paperclipai/adapter-utils";
+export type { CreateConfigValues } from "@paperwork/adapter-utils";
+import type { CreateConfigValues } from "@paperwork/adapter-utils";
 import {
   AdapterEnvironmentResult,
   AdapterTypeDropdown,

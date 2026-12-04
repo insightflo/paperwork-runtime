@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { and, asc, eq } from "drizzle-orm";
-import { missions, issues, heartbeatRuns, agentWakeupRequests, instanceSettings, workflowStepRuns, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { missions, issues, heartbeatRuns, agentWakeupRequests, instanceSettings, workflowStepRuns, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../../adapters/types.js";
 import { heartbeatService } from "../../services/heartbeat.js";
 import { waitForHeartbeatExecutionsToDrain } from "../../services/heartbeat-execution-tracker.js";

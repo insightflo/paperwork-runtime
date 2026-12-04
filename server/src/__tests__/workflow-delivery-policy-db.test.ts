@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { companies, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from '@paperclipai/db';
+import { companies, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from '@paperwork/db';
 import { completeWorkflowToolStepFromResult } from '../services/workflow/dag-engine.js';
 import { isStructuralGateStep } from '../services/workflow/control-flow/structural-gate.js';
 import { validateStructuralGateReadinessForSteps } from '../services/workflow/control-flow/structural-gate-readiness.js';

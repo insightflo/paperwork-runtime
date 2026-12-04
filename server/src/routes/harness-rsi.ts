@@ -4,7 +4,7 @@
 //   테이블로 한정되며 라이브 에이전트·워크플로·프롬프트는 변경하지 않는다 (dgate soft).
 
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   DIAGNOSIS_DEFAULT_WINDOW_HOURS,
   DIAGNOSIS_MAX_WINDOW_HOURS,

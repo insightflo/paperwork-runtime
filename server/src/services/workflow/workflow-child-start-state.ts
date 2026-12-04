@@ -9,7 +9,7 @@
 import { and, eq, is, sql } from "drizzle-orm";
 import { alias, PgTransaction } from "drizzle-orm/pg-core";
 import { isDeepStrictEqual } from "node:util";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns, type Db } from "@paperwork/db";
 import { loadConfig } from "../../config.js";
 import { readQaRemediationActualDrain } from "../heartbeat-actual-drain.js";
 import { createReplacementRootNotifications } from "../issue-assignment-wakeup.js";

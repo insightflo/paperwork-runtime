@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   agentWakeupRequests, heartbeatRuns, instanceSettings, issues, missions,
   operatorDecisionContinuations, operatorDecisions, workflowRuns, workflowStepRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   applySigner, boardActor, resetReviewedPolicies, resumeApplyBody, seedResumeApplyScenario,

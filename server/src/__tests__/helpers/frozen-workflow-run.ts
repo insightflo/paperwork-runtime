@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperwork/db";
 import { createWorkflowRunWithDefinition } from "../../services/workflow/workflow-run-create.js";
 
 type WorkflowRunRow = typeof workflowRuns.$inferSelect;

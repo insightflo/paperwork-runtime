@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { pluginToolExecutionReceipts, toolDefinitions, workflowQaRebindClaims, workflowRuns,
-  workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { expect, it, vi } from "vitest";
 import { artifactDagFixture } from "./helpers/artifact-dag-fixture.js";
 import { decodeRetainedToolOutcome } from "../services/plugin-tool-execution-receipt.js";

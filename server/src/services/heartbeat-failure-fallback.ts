@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, lt, ne, or } from "drizzle-orm";
-import { agents, heartbeatRuns, type Db } from "@paperclipai/db";
+import { agents, heartbeatRuns, type Db } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import {
   isTerminalAdapterFallbackConfigurationFailure, resolveAdapterFallbackAdapterType,

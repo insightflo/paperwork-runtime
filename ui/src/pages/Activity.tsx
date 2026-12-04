@@ -14,7 +14,7 @@ import { CompactPagination, PAGE_SIZE, PAGE_WINDOW_KEY, pageOffset, splitFetched
 import { OperatorDecisionActivity } from "../components/OperatorDecisionActivity";
 import { History, Search } from "lucide-react";
 import { cn } from "../lib/utils";
-import type { Agent, ActivityEvent } from "@paperclipai/shared";
+import type { Agent, ActivityEvent } from "@paperwork/shared";
 
 export type ActivityCategory = "all" | "agent" | "mission" | "decision" | "worktree";
 

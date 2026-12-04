@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { forwardReachable } from "../services/workflow/resume/graph.js";
 import type { ResumeNode } from "../services/workflow/resume/types.js";

@@ -1,5 +1,5 @@
-import { companies, activityLog, issueComments, issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missions, workflowTransitionEvents } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { companies, activityLog, issueComments, issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missions, workflowTransitionEvents } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { conflict } from "../../errors.js";
 import { lockOwnerHumanRequestAuthority, type OwnerHumanAuthority } from "./owner-human-request-authority.js";

@@ -1,9 +1,9 @@
 // C08 submission orchestration. The API owns the transaction and existing checkout authorizer.
 // No GET, settlement integration, approval, continuation or execution admission is performed here.
-import type { Db } from "@paperclipai/db";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { issues, missions, workflowTransitionEvents } from "@paperclipai/db";
-import { ownerHumanRequestSchema } from "@paperclipai/shared/validators/owner-human-request";
+import type { Db } from "@paperwork/db";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
+import { issues, missions, workflowTransitionEvents } from "@paperwork/db";
+import { ownerHumanRequestSchema } from "@paperwork/shared/validators/owner-human-request";
 import { and, eq } from "drizzle-orm";
 import { conflict, forbidden, unauthorized, unprocessable } from "../../errors.js";
 import type { OwnerRecoveryApiActor } from "./mission-owner-recovery-agent-api.js";

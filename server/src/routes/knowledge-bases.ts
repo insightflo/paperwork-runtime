@@ -1,7 +1,7 @@
 // [파일 목적] 계층형 KB 노드 조회/검색/목차/등록 라우트 (RBAC 적용, 전체조회 비노출).
 // [외부 연결] server/src/services/knowledge/kb-nodes.ts, server/src/app.ts.
 import { Router, type Request } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { badRequest, forbidden, notFound } from "../errors.js";
 import { accessService } from "../services/access.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";

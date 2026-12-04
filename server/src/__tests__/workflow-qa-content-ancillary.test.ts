@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { toolDefinitions, workflowStepRuns } from "@paperclipai/db";
+import { toolDefinitions, workflowStepRuns } from "@paperwork/db";
 import { database, fixture } from "./helpers/qa-receipt-fixture.js";
 import { freezeArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";
 

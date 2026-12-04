@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { issues, workflowDefinitions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { issues, workflowDefinitions, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { wakeExistingWorkflowStepIssue } from "./dag-engine.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { findAcceptedWakeProof, hasCurrentCapOverrideAuthority, validateOwnerDecisionComment } from "./source-issue-cap-override-authority.js";

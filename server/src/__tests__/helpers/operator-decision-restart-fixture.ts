@@ -1,6 +1,6 @@
 import { vi } from "vitest";
-import type { Db } from "@paperclipai/db";
-import type { OperatorDecisionResult } from "@paperclipai/shared/types/operator-decision";
+import type { Db } from "@paperwork/db";
+import type { OperatorDecisionResult } from "@paperwork/shared/types/operator-decision";
 import { validateAndHashOperatorDecisionCreate } from "../../services/operator-decision-result.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "../../services/missions/workflow-restart-option.js";
 

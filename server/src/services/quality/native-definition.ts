@@ -8,9 +8,9 @@
 // [authority] step 배열이 실행 의미 전부다. 표시용 이름·시각은 해시에 들어가지 않는다.
 
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { qualityActions, workflowDefinitions, workflowRuns } from "@paperclipai/db";
-import type { QualityPolicy, QualityTarget } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { qualityActions, workflowDefinitions, workflowRuns } from "@paperwork/db";
+import type { QualityPolicy, QualityTarget } from "@paperwork/shared";
 import { conflict, HttpError } from "../../errors.js";
 import { computePaqoDefinitionHash } from "../workflow/paqo-definition-identity.js";
 import { normalizeWorkflowStepsForExecution, type WorkflowStep } from "../workflow/dag-engine.js";

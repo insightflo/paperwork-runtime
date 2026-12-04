@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import {
   missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
   workflowTerminalDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { HttpError } from "../../errors.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { recoverTerminalRun, type WorkflowRecoveryAuthorityRow } from "./run-recovery-authority.js";

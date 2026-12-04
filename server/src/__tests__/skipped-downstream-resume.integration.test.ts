@@ -5,7 +5,7 @@ import {
   agents, approvals, companies, createDb, missions, toolDefinitions, workflowDefinitions,
   workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { captureExecutionDefinition, type TransactionDb } from "../services/workflow/execution-definition.js";
 import { resumeSkippedDownstream } from "../services/workflow/skipped-downstream-resume.js";

@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { goals } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { goals } from "@paperwork/db";
 
 type GoalReader = Pick<Db, "select">;
 

@@ -1,5 +1,5 @@
 import { and, eq, inArray, is, or } from "drizzle-orm";
-import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { isQaCorrectionRootOwnerRequired } from "./issue-assignment-wakeup.js";
 import { captureQaCorrectionExecutionIdentity, isClaimDiscoveryHold, QaCorrectionClaimRejected, withQaCorrectionClaimRoot,

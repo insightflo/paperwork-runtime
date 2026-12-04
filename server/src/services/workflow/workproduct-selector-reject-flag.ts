@@ -1,4 +1,4 @@
-import { instanceSettings, type Db } from "@paperclipai/db";
+import { instanceSettings, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 
 /**

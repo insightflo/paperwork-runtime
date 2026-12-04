@@ -1,8 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import { agents as agentsTable, companies, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents as agentsTable, companies, heartbeatRuns } from "@paperwork/db";
 import { and, desc, eq, inArray, not, or, sql } from "drizzle-orm";
 import {
   agentSkillSyncSchema,
@@ -22,11 +22,11 @@ import {
   updateAgentInstructionsPathSchema,
   wakeAgentSchema,
   updateAgentSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import {
   readPaperclipSkillSyncPreference,
   writePaperclipSkillSyncPreference,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 import { validate } from "../middleware/validate.js";
 import {
   setConfigHygieneWarningsHeader,
@@ -64,11 +64,11 @@ import {
   safeMarkerForIssue,
 } from "../services/operator-approval-wait.js";
 import { evaluateFileViewFreshness } from "../services/context-safe-file-views.js";
-import { runClaudeLogin } from "@paperclipai/adapter-claude-local/server";
+import { runClaudeLogin } from "@paperwork/adapter-claude-local/server";
 import {
   DEFAULT_CODEX_LOCAL_BYPASS_APPROVALS_AND_SANDBOX,
   DEFAULT_CODEX_LOCAL_MODEL,
-} from "@paperclipai/adapter-codex-local";
+} from "@paperwork/adapter-codex-local";
 import {
   loadDefaultAgentInstructionsBundle,
   resolveDefaultAgentInstructionsBundleRole,

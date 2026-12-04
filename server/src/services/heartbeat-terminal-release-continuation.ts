@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { heartbeatRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { HEARTBEAT_ACTUAL_DRAIN_EVENT_TYPE, type HeartbeatActualDrainIdentity } from "./heartbeat-actual-drain.js";
 import type { HeartbeatRun } from "./heartbeat-finalization/owner-capability.js";
 

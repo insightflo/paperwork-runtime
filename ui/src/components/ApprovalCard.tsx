@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Identity } from "./Identity";
 import { approvalLabel, typeIcon, defaultTypeIcon, ApprovalPayloadRenderer } from "./ApprovalPayload";
 import { timeAgo } from "../lib/timeAgo";
-import type { Approval, Agent } from "@paperclipai/shared";
+import type { Approval, Agent } from "@paperwork/shared";
 import { HumanReviewPacket } from "./HumanReviewPacket";
 import { CardHumanSummary } from "./CardHumanSummary";
 import type { HumanSummaryView } from "@/api/approvals";

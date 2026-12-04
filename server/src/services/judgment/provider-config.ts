@@ -6,7 +6,7 @@
  * TYPESAFE_API_KEY 를 그대로 쓴다. 주입 provider(테스트 목) 경로는 이 모듈을
  * 거치지 않는다(설정 읽기 없음).
  */
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { instanceSettingsService } from "../instance-settings.js";
 
 export interface JudgmentProviderConfig {

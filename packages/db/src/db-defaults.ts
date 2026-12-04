@@ -1,4 +1,4 @@
-import { readPaperworkEnv, type EnvSource } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv, type EnvSource } from "@paperwork/shared/env-compat";
 
 export interface EmbeddedPostgresCredentials {
   user: string;

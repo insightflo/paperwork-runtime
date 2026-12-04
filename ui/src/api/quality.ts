@@ -17,7 +17,7 @@ import type {
   RecordQualityVerdictResponse,
   RequestQualityEvidenceRequest,
   RequestQualityEvidenceResponse,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 export type QualityRsiAxis = "worker" | "qa_self";

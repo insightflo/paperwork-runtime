@@ -6,7 +6,7 @@ import request from "supertest";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { activityLog, agentApiKeys, agents, agentWakeupRequests, companies, createDb,
-  heartbeatRuns, instanceSettings, issues, missions, type Db } from "@paperclipai/db";
+  heartbeatRuns, instanceSettings, issues, missions, type Db } from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import { agentRoutes } from "../routes/agents.js";
 import { heartbeatService } from "../services/heartbeat.js";

@@ -12,7 +12,7 @@ import type {
   FinanceEvent,
   ProviderQuotaResult,
   ProviderModelOutcomeRow,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 function dateParams(from?: string, to?: string): string {

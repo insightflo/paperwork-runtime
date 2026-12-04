@@ -1,4 +1,4 @@
-import type { ApprovalComment } from "@paperclipai/shared";
+import type { ApprovalComment } from "@paperwork/shared";
 import { Link } from "../lib/router";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import { Identity } from "./Identity";

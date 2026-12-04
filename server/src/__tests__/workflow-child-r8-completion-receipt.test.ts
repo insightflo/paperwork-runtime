@@ -7,7 +7,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog, agents, companies, createDb, workflowDefinitions, workflowRuns, workflowStepInvocations, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { reconcileWorkflowChildStepWaits } from "../services/workflow/workflow-child-execution.js";
 import { runWorkflowChildCompletionHook } from "../services/workflow/workflow-child-completion.js";

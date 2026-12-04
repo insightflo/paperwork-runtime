@@ -1,6 +1,6 @@
-import type { Db } from "@paperclipai/db";
-import { activityLog, issues, missions } from "@paperclipai/db";
-import type { HumanOperatorRequestStateV1 } from "@paperclipai/shared/types/human-operator-request-state";
+import type { Db } from "@paperwork/db";
+import { activityLog, issues, missions } from "@paperwork/db";
+import type { HumanOperatorRequestStateV1 } from "@paperwork/shared/types/human-operator-request-state";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { GovernanceThreadEvent } from "./governance-thread.js";
 import { HUMAN_OPERATOR_REQUEST_ACTION, type HumanOperatorRequestPayload } from "./human-operator-alert-events.js";

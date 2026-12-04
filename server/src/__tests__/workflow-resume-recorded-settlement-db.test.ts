@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { createDb, heartbeatRunFinalizationSteps, heartbeatRuns, type Db } from "@paperclipai/db";
+import { createDb, heartbeatRunFinalizationSteps, heartbeatRuns, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { readResumeExecutionHistory } from "../services/workflow/resume/read-model.js";
 import { checkRecordedHeartbeatSettlements } from "../services/workflow/resume/recorded-settlement.js";

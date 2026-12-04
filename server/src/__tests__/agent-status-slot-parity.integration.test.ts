@@ -21,7 +21,7 @@ import {
   instanceSettings,
   issues,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

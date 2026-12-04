@@ -1,5 +1,5 @@
 // Canonical workflow reconciliation; owner callbacks retain their existing settlement scope.
-import { missions, pluginEntities, workflowRuns, type Db } from "@paperclipai/db";
+import { missions, pluginEntities, workflowRuns, type Db } from "@paperwork/db";
 import { and, eq, sql } from "drizzle-orm";
 import { logActivity } from "../activity-log.js";
 import type { MissionRow, MissionStatus } from "../missions.js";

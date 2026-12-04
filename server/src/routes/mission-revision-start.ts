@@ -1,6 +1,6 @@
 import type { Router } from "express";
 import { eq } from "drizzle-orm";
-import { missions, type Db } from "@paperclipai/db";
+import { missions, type Db } from "@paperwork/db";
 import { notFound } from "../errors.js";
 import { assertCompanyAccess } from "./authz.js";
 import { revisionStartOptions } from "../services/missions/revision-start-options.js";

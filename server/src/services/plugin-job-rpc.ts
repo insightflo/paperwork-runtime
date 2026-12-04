@@ -1,8 +1,8 @@
 import {
   createRequest, isJsonRpcSuccessResponse, JsonRpcCallError,
   PLUGIN_RPC_ERROR_CODES, serializeMessage,
-} from "@paperclipai/plugin-sdk";
-import type { HostToWorkerMethodName, HostToWorkerMethods, JsonRpcError, JsonRpcId, JsonRpcResponse } from "@paperclipai/plugin-sdk";
+} from "@paperwork/plugin-sdk";
+import type { HostToWorkerMethodName, HostToWorkerMethods, JsonRpcError, JsonRpcId, JsonRpcResponse } from "@paperwork/plugin-sdk";
 
 export type JobOutcome =
   | { kind: "succeeded" }

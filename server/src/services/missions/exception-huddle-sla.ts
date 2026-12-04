@@ -1,7 +1,7 @@
 import {
   EXCEPTION_HUDDLE_TIMEOUT_MS,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 export interface ExceptionHuddleSlaSnapshot {
   elapsedMs: number;

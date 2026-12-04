@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { heartbeatRuns, issues, issueWorkProducts, missionPlanQaVerdicts, missions, operatorDecisions,
-  workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+  workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { notFound, badRequest } from "../../errors.js";
 import { revisionCurrentHeartbeats } from "./revision-current-heartbeats.js";
 

@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
-import { approvals, type Db } from "@paperclipai/db";
+import { approvals, type Db } from "@paperwork/db";
 import { and, desc, eq } from "drizzle-orm";
-import { addApprovalCommentSchema, createApprovalSchema, requestApprovalRevisionSchema, resolveApprovalSchema, resubmitApprovalSchema } from "@paperclipai/shared";
+import { addApprovalCommentSchema, createApprovalSchema, requestApprovalRevisionSchema, resolveApprovalSchema, resubmitApprovalSchema } from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { logger } from "../middleware/logger.js";
 import { agentService, approvalService, heartbeatService, issueApprovalService, logActivity, secretService } from "../services/index.js";

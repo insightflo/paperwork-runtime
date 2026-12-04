@@ -1,8 +1,8 @@
 import { dependencyToolEvidence } from "./dependency-tool-evidence.js";
 import path from "node:path";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import type { Db, IssueExecutionCardJson, workflowDefinitions, workflowRuns } from "@paperclipai/db";
-import { issueWorkProducts, issues, missionPlanArtifacts, missions, workflowStepRuns } from "@paperclipai/db";
+import type { Db, IssueExecutionCardJson, workflowDefinitions, workflowRuns } from "@paperwork/db";
+import { issueWorkProducts, issues, missionPlanArtifacts, missions, workflowStepRuns } from "@paperwork/db";
 import { renderWorkflowRunTextTemplate } from "./dag-run-text-template.js";
 import { buildWorkflowApiCloseoutLines, buildStepContractDescriptionLines, buildDependencyStepContractLines } from "./dag-contract-description.js";
 import { issueService } from "../issues.js";

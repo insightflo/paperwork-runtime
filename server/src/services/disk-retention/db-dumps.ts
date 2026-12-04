@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import { classifyDumpBundleTier, groupDumpBundleFiles } from "@paperclipai/shared/disk-retention/dump-tiers";
-import type { DiskRetentionPolicyReport, EffectiveDiskRetentionPolicy } from "@paperclipai/shared/types/disk-retention";
+import type { Db } from "@paperwork/db";
+import { classifyDumpBundleTier, groupDumpBundleFiles } from "@paperwork/shared/disk-retention/dump-tiers";
+import type { DiskRetentionPolicyReport, EffectiveDiskRetentionPolicy } from "@paperwork/shared/types/disk-retention";
 import { readConfigFile } from "../../config-file.js";
 import { resolveHomeAwarePath } from "../../home-paths.js";
 import { defaultIsBackupActive } from "../heartbeat-run-output-retention-shared.js";

@@ -5,7 +5,7 @@ import {
   activityLog, agents, companies, createDb, issueComments, issues,
   missionPlanArtifacts, missionPlanDecisionSubmissions, missionPlanQaVerdicts, missions,
   operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { missionFenceIdentity } from "../services/missions/mission-identity.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";

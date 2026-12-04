@@ -1,7 +1,7 @@
 // QA cap owner handoff: append-only lease/fencing claims and verified post-commit wakes.
 import { createHash, randomUUID } from "node:crypto";
-import type { Db } from "@paperclipai/db";
-import { issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, missions, workflowTransitionEvents } from "@paperwork/db";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { MissionRow } from "../missions.js";
 import type { MissionServiceDeps } from "../missions.js";

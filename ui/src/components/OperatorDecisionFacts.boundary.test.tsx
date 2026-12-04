@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { commonDecisionFacts, uniqueDecisionFacts, OperatorDecisionFacts } from "./OperatorDecisionFacts";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 
 type Option = OperatorDecisionView["definition"]["options"][number];
 const known = { label: "Same", value: "Raw fact", status: "known" as const };

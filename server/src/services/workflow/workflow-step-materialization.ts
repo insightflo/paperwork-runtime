@@ -10,8 +10,8 @@ import { randomUUID } from "node:crypto";
 import { seedInitialRows } from "./workflow-seed-materialization.js";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import {
   type ChildStartFence,
   withLockedChildStartIdentity,

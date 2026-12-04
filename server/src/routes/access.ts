@@ -10,13 +10,13 @@ import { Router } from "express";
 import type { Request } from "express";
 import { z } from "zod";
 import { and, eq, isNull, desc } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentApiKeys,
   authUsers,
   invites,
   joinRequests
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   acceptInviteSchema,
   createCliAuthChallengeSchema,
@@ -30,12 +30,12 @@ import {
   updatePermissionGroupSchema,
   updatePermissionGroupMembersSchema,
   updatePermissionGroupGrantsSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import {
   addCompanyMemberSchema,
   searchCompanyUsersQuerySchema,
-} from "@paperclipai/shared/validators/access";
-import type { DeploymentExposure, DeploymentMode } from "@paperclipai/shared";
+} from "@paperwork/shared/validators/access";
+import type { DeploymentExposure, DeploymentMode } from "@paperwork/shared";
 import {
   forbidden,
   conflict,

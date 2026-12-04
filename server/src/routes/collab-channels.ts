@@ -1,8 +1,8 @@
 // collab-channels REST routes: company-scoped channel/thread/huddle APIs.
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { collabChannels, collabMessages, collabThreads, type Db } from "@paperclipai/db";
-import { exceptionHuddleDecisionSchema, exceptionHuddleStatusSchema } from "@paperclipai/shared/validators/exception-huddle";
+import { collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
+import { exceptionHuddleDecisionSchema, exceptionHuddleStatusSchema } from "@paperwork/shared/validators/exception-huddle";
 import { assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";
 import { badRequest, forbidden } from "../errors.js";
 import { accessService, logActivity } from "../services/index.js";

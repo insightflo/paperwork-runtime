@@ -6,12 +6,12 @@
 //   db 는 호출부가 인자로 넘긴다(은닉 모듈 상태 없음).
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 export type WorkflowChildIdentityFixture = {
   companyId: string;

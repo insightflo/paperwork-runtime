@@ -10,7 +10,7 @@ import {
   permissionGroupMembers,
   permissionGroups,
   principalPermissionGrants,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

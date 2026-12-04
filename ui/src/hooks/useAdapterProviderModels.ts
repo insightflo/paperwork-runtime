@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { agentsApi } from "../api/agents.js";
 import { queryKeys } from "../lib/queryKeys.js";
-import type { AdapterModel } from "@paperclipai/adapter-utils";
+import type { AdapterModel } from "@paperwork/adapter-utils";
 
 /**
  * Fetch the model list for a single OpenCode provider via the provider-filtered

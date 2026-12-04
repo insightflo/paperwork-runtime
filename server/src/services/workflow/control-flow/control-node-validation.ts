@@ -7,7 +7,7 @@
  *   where reaching Complete would leave a separately reachable parallel branch active.
  * [links] Consumed by dag-engine.ts validateDag. Depends only on control-flow/types.
  */
-import { workflowConditionGroupSchema } from "@paperclipai/shared";
+import { workflowConditionGroupSchema } from "@paperwork/shared";
 import type { ConditionalEdge, ConditionalEdgeWhen } from "./types.js";
 
 export type ControlNodeValidationStep = {

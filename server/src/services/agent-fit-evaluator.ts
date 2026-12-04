@@ -17,8 +17,8 @@
  */
 
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents } from "@paperwork/db";
 
 export const AGENT_FIT_WINDOW_DAYS = 14;
 export const AGENT_FIT_MIN_RUNS = 5;

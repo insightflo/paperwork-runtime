@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { isWorkflowApiIssue, isDirectWorkflowApiAssignee } from "../services/workflow/issue-api-guards.js";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issues, missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, issues, missions } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import {
   missionOwnerPlanDecisionSubmitSchema,
@@ -13,11 +13,11 @@ import {
   type WorkflowArtifactRegister,
   type WorkflowIssueComplete,
   type WorkflowVerdictSubmit,
-} from "@paperclipai/shared/validators/workflow-agent-api";
+} from "@paperwork/shared/validators/workflow-agent-api";
 import { validate } from "../middleware/validate.js";
 import { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";
-import { ownerSelfReplacementSchema } from "@paperclipai/shared/validators/workflow-replacement";
-import { ownerExecuteApiSchema } from "@paperclipai/shared/validators/mission-owner-authority";
+import { ownerSelfReplacementSchema } from "@paperwork/shared/validators/workflow-replacement";
+import { ownerExecuteApiSchema } from "@paperwork/shared/validators/mission-owner-authority";
 import { ownerSelfReplacement } from "../services/workflow/owner-self-replacement.js";
 import { ownerExecuteDecisionWindow } from "../services/missions/owner-execute-decision-window.js";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "../errors.js";

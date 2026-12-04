@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 
 describe("QA cap acceptance runtime brief", () => {
   it("explains the opt-in cap decision without weakening blocking QA failures", () => {

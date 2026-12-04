@@ -5,8 +5,8 @@ import {
   activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions,
   operatorDecisionContinuations, operatorDecisions, workflowDefinitions, workflowRuns,
   workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";
 import { submitMissionOwnerDecision } from "../services/missions/mission-owner-recovery-agent-api.js";

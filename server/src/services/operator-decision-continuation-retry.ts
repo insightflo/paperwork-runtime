@@ -1,12 +1,12 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
   issues,
   operatorDecisionContinuations,
   operatorDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
 import { loadOperatorDecisionProjection } from "./operator-decision-view.js";

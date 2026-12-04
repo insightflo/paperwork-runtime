@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 
 const DIRECT_LIVE_WAKEUP_STATUSES = ["queued", "claimed", "deferred_issue_execution"] as const;

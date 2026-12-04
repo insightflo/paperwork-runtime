@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { activityLog, agentWakeupRequests, approvals, heartbeatRuns, issueApprovals, issues, missions,
-  operatorDecisions, toolExecutionHeartbeats, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { toolProgressPolicySchema } from "@paperclipai/shared";
+  operatorDecisions, toolExecutionHeartbeats, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { toolProgressPolicySchema } from "@paperwork/shared";
 import { evaluateMissionOversightCadence, inDrainInterruptedLookback, type CadenceSnapshot, type CadenceVerdict } from "./mission-oversight-cadence.js";
 import { loadExecutionDefinition } from "./workflow/execution-definition.js";
 import { classifyStepActivation, resolveEdges } from "./workflow/control-flow/edge-condition.js";

@@ -4,7 +4,7 @@ import {
   normalizeWorkflowStepContractViaRust,
   normalizeWorkflowStepMachineChecksViaRust,
 } from "./workflow-core-client-s8a.js";
-import type { WorkflowStepContract, WorkflowStepMachineCheck } from "@paperclipai/shared";
+import type { WorkflowStepContract, WorkflowStepMachineCheck } from "@paperwork/shared";
 
 export function normalizeWorkflowStepContract(raw: unknown): WorkflowStepContract | null {
   return normalizeWorkflowStepContractViaRust(raw);

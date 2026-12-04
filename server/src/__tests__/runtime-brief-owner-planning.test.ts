@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 
 describe("buildPaperclipRuntimeBrief mission owner planning protocol", () => {
   it("tells planners to omit optional self-improvement candidates unless they have valid objects", () => {

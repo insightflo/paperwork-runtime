@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
-import { createDb, pluginJobRuns, pluginJobs, pluginWebhookDeliveries, plugins, startEmbeddedPostgresTestDatabase, type Db } from "@paperclipai/db";
+import { createDb, pluginJobRuns, pluginJobs, pluginWebhookDeliveries, plugins, startEmbeddedPostgresTestDatabase, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPluginJobScheduler } from "../services/plugin-job-scheduler.js";

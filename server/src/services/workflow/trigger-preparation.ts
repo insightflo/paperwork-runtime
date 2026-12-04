@@ -1,4 +1,4 @@
-import { companies, type Db } from "@paperclipai/db";
+import { companies, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { missionService } from "../missions.js";
 import { resolveWorkflowMissionOwnerAgentId } from "../missions/mission-create-records.js";

@@ -3,15 +3,15 @@ import type { IncomingHttpHeaders } from "node:http";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { toNodeHandler } from "better-auth/node";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   authAccounts,
   authSessions,
   authUsers,
   authVerifications,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { Config } from "../config.js";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { buildBetterAuthSocialProviders } from "./social-providers.js";
 import { createPasswordResetSender, PASSWORD_RESET_EXPIRES_IN_SECONDS } from "./password-reset.js";
 

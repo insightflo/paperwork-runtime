@@ -5,7 +5,7 @@ import {
   agentWakeupRequests, agents, assets, companies, createDb, heartbeatRunFinalizationSteps, heartbeatRuns,
   instanceSettings, issueAttachments, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { attemptFullSettlement } from "../services/heartbeat-finalization/settlement.js";
 import {

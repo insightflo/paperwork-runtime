@@ -7,7 +7,7 @@
 //   스케줄 런 시리즈(사이클마다 새 미션)를 최신순으로 세는 것으로 산출한다.
 //   모든 판정은 내구 테이블 사실만 본다 — 추론·자연어 파싱 없음.
 import { and, desc, eq, isNotNull, or } from "drizzle-orm";
-import { companies, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { companies, workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import { computeNextRun } from "../scheduler/cron-next-run.js";
 
 export type MissionScheduleHorizon = {

@@ -12,7 +12,7 @@ import request from "supertest";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues, missions,
   operatorDecisionContinuations, operatorDecisions, workflowDefinitions,
-  workflowTerminalDecisions } from "@paperclipai/db";
+  workflowTerminalDecisions } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { errorHandler } from "../middleware/index.js";

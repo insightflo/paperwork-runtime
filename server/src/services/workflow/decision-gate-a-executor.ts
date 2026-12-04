@@ -1,4 +1,4 @@
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { HttpError } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { operatorDecisionWriteService } from "../operator-decisions-write.js";

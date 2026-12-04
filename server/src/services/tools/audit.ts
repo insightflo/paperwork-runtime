@@ -4,8 +4,8 @@
  * Provides audit logging for tool invocations with aggregation and analysis.
  */
 
-import type { Db } from "@paperclipai/db";
-import { toolAuditLog, toolDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { toolAuditLog, toolDefinitions } from "@paperwork/db";
 import { eq, and, sql, desc, gte } from "drizzle-orm";
 import type { ToolAuditLogEntry } from "./types.js";
 

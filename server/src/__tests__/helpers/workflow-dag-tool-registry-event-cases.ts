@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { companies, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { companies, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperwork/db";
 import { createPluginEventBus } from "../../services/plugin-event-bus.js";
 import { completeWorkflowToolStepFromResult, executeWorkflowRun, processQueuedWorkflowToolStepRuns, setWorkflowToolStepExecutor } from "../../services/workflow/dag-engine.js";
 import { registerNativeWorkflowToolResultEventHandlers } from "../../services/workflow/tool-result-events.js";

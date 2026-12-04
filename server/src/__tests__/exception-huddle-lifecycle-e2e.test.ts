@@ -13,7 +13,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   conveneExceptionHuddle,
   decideExceptionHuddle,

@@ -11,7 +11,7 @@ import {
   permissionGroups,
   principalPermissionGrants,
   startEmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   AGENT_TURN_KINDS,
   AGENT_TURN_KIND_POLICY,
@@ -22,7 +22,7 @@ import {
   resolveAllowedWorkspaceActions,
   resolveWorkspaceActionMap,
   type WorkspaceActionKey,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { errorHandler } from "../middleware/index.js";
 import { companyRoutes } from "../routes/companies.js";
 

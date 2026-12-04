@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
+import type { AdapterExecutionContext } from "@paperwork/adapter-utils";
 import { execute } from "../adapters/devin-local/execute.js";
 import { startDevinLocalActivityWatcher } from "../adapters/devin-local/activity.js";
 

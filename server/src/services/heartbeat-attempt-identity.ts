@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { QaCorrectionExecutionIdentity } from "./workflow/control-flow/qa-remediation-admission-root.js";
 import type { HeartbeatActualDrainIdentity } from "./heartbeat-actual-drain.js";
-import type { heartbeatRuns, agentWakeupRequests } from "@paperclipai/db";
+import type { heartbeatRuns, agentWakeupRequests } from "@paperwork/db";
 
 export function sameHeartbeatExecutionAttempt(left: typeof heartbeatRuns.$inferSelect,
   right: typeof heartbeatRuns.$inferSelect) {

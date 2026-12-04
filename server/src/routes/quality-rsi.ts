@@ -1,7 +1,7 @@
 // [파일 목적] Quality RSI 라우트 — 실전 QA 성적표·미탐률 조회, 자동 RSI 동기화, 원클릭 표준 규약 승격.
 // [외부 연결] server/src/services/quality-rsi.ts, server/src/app.ts, ui/src/api/quality.ts.
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { badRequest } from "../errors.js";
 import { accessService } from "../services/access.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";

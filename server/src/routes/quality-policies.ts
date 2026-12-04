@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import { uuidSchema, type QualityHumanActor } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { uuidSchema, type QualityHumanActor } from "@paperwork/shared";
 import { forbidden } from "../errors.js";
 import { accessService } from "../services/access.js";
 import { assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";

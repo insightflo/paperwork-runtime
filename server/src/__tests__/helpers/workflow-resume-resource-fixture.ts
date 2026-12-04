@@ -5,7 +5,7 @@ import {
   workspaceOperations,
   workspaceRuntimeServices,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { randomUUID } from "node:crypto";
 import {
   readResumeExecutionHistory,

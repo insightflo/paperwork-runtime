@@ -8,8 +8,8 @@
 // 값·클로저는 반환한다.
 // 원본은 바깥 함수 클로저로 값을 잡았으므로, 여기서는 입력을 MissionPreLoopPhaseInputs 하나로 받는다.
 // 반환 객체의 필드가 바뀌면 supervision-main.ts 의 구조 분해도 함께 고쳐야 한다(타입 검사가 잡는다).
-import { agentWakeupRequests, missionPlanDecisionSubmissions, missions, workflowRuns } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { agentWakeupRequests, missionPlanDecisionSubmissions, missions, workflowRuns } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { existsSync } from "node:fs";
 import path from "node:path";

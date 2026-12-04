@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "@/lib/router";
 import { Check, Copy, X } from "lucide-react";
-import { redactSensitiveText } from "@paperclipai/adapter-utils";
+import { redactSensitiveText } from "@paperwork/adapter-utils";
 import { useToast, type ToastItem, type ToastTone } from "../context/ToastContext";
 import { extractErrorReference } from "../lib/user-errors";
 import { cn } from "../lib/utils";

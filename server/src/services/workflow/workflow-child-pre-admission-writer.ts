@@ -6,7 +6,7 @@
 // 스테일 판정 금지). 0행은 typed no-op, 승자 커밋 후 전이/동기화는 커밋된 handle 로 실행한다.
 // [authority] 내구 DB 레코드만이 권위(규칙 7/8).
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   recordSettlementWin,
   type SettlementWinner,

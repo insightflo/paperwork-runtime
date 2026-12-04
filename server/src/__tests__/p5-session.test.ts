@@ -11,8 +11,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock @paperclipai/db to prevent the postgres transitive import from breaking vitest
-vi.mock("@paperclipai/db", () => ({
+// Mock @paperwork/db to prevent the postgres transitive import from breaking vitest
+vi.mock("@paperwork/db", () => ({
   agents: {},
   companySecrets: {},
   missionSessions: {},
@@ -45,7 +45,7 @@ vi.mock("../routes/metrics.js", () => ({
 }));
 
 // Mock adapter-utils session compaction — default policy disables compaction
-vi.mock("@paperclipai/adapter-utils", () => ({
+vi.mock("@paperwork/adapter-utils", () => ({
   resolveSessionCompactionPolicy: vi.fn(() => ({
     policy: { enabled: false, maxSessionRuns: 0, maxRawInputTokens: 0, maxSessionAgeHours: 0 },
     adapterSessionManagement: null,
@@ -135,7 +135,7 @@ function buildDb({
       insert: insertStub,
       update: updateStub,
       delete: deleteStub,
-    } as unknown as import("@paperclipai/db").Db,
+    } as unknown as import("@paperwork/db").Db,
     stubs: {
       limitStub,
       insertReturningStub,
@@ -314,7 +314,7 @@ describe("missionSessionStore.touch", () => {
   it("recycles the session in place when compaction policy triggers compaction", async () => {
     // Enable compaction policy with maxSessionRuns = 5
     const { resolveSessionCompactionPolicy, hasSessionCompactionThresholds } =
-      await import("@paperclipai/adapter-utils");
+      await import("@paperwork/adapter-utils");
     vi.mocked(resolveSessionCompactionPolicy).mockReturnValueOnce({
       policy: {
         enabled: true,

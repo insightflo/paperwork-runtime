@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import request from "supertest";
 import { eq } from "drizzle-orm";
-import { activityLog, issues, missionPlanQaVerdicts, qualityEvidenceRefs, workflowRuns } from "@paperclipai/db";
+import { activityLog, issues, missionPlanQaVerdicts, qualityEvidenceRefs, workflowRuns } from "@paperwork/db";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { GATE_CHECK_ID, seedGateWorld } from "./helpers/plan-qa-addendum.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns,
-  workflowStepRuns, workflowTransitionEvents, pluginToolExecutionReceipts } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents, pluginToolExecutionReceipts } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { configureWorkflowChildFixtures, createCompanyFixture, insertDefinition,

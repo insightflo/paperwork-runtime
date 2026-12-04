@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { personalEndpointBots as bots, personalEndpointPairingCodes as codes,
-  personalEndpointTasks as tasks } from "@paperclipai/db/schema/personal_endpoint_bots";
+  personalEndpointTasks as tasks } from "@paperwork/db/schema/personal_endpoint_bots";
 import { createEndpointBotPairingService, createMemoryEndpointBotPairingStore,
   type DetectedCli, type LocalTask, type StoredEndpoint } from "./endpoint-bot-pairing.js";
 
@@ -47,7 +47,7 @@ async function activeEndpoint(db: Db | Tx, scope: Scope) {
 }
 /** Replay the packaged migration; serializes concurrent boots without modifying the journal. */
 export async function ensurePersonalEndpointTables(db: Db): Promise<void> {
-  const entry = pathToFileURL(createRequire(import.meta.url).resolve("@paperclipai/db"));
+  const entry = pathToFileURL(createRequire(import.meta.url).resolve("@paperwork/db"));
   const ddl = await readFile(new URL("./migrations/0141_personal_endpoint_bots.sql", entry), "utf8");
   await db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(3500141)`);

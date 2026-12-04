@@ -1,4 +1,4 @@
-import type { ExecutionContext, ExecutionWorkspace } from "@paperclipai/shared";
+import type { ExecutionContext, ExecutionWorkspace } from "@paperwork/shared";
 import { api } from "./client";
 
 export const executionWorkspacesApi = {

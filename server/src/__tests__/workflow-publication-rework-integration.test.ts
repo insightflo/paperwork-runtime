@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { agents, agentToolGrants, companies, toolDefinitions } from "@paperclipai/db";
+import { agents, agentToolGrants, companies, toolDefinitions } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { workflowService } from "../services/workflow/engine.js";
 import { setWorkflowToolStepExecutor } from "../services/workflow/dag-engine.js";

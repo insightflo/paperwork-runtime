@@ -13,8 +13,8 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { eq, desc } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRunEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRunEvents } from "@paperwork/db";
 import type { MissionSearchScope } from "./runtime-search-scopes.js";
 import type { RuntimeSearchPathPermissions } from "./runtime-search-path-permissions.js";
 

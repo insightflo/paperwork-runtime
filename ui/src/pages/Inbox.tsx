@@ -41,7 +41,7 @@ import type {
   HeartbeatRun,
   Issue,
   JoinRequest,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import {
   ACTIONABLE_APPROVAL_STATUSES,
   getApprovalsForTab,

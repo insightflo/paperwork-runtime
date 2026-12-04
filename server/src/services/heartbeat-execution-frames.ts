@@ -1,4 +1,4 @@
-import type { Db, heartbeatRuns } from "@paperclipai/db";
+import type { Db, heartbeatRuns } from "@paperwork/db";
 import type { HeartbeatActualDrainIdentity } from "./heartbeat-actual-drain.js";
 import type { C5NotInvokedProof, QaCorrectionExecutionIdentity } from "./workflow/control-flow/qa-remediation-admission-root.js";
 

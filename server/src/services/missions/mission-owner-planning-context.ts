@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentKbGrants,
   agents,
@@ -8,7 +8,7 @@ import {
   knowledgeBases,
   missionAgents,
   pluginEntities,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { loadPlanningMission as loadMission } from "./mission-planning-mission.js";
 import { buildMissionRevisionContext, type MissionRevisionContext } from "./mission-revision-context.js";
 import { missionPlanArtifactService, summarizeMissionPlanForRuntime } from "../mission-plan-artifacts.js";
@@ -24,7 +24,7 @@ import type { MissionIntent } from "./mission-intent.js";
 import { listCompanyPlanningArtifactTools, type PlanningArtifactTool, selectedArtifactContracts } from "./mission-plan-publication-contract.js";
 import { EVIDENCE_CHAIN_DELIVERABLE_PLANNING_LINE } from "./mission-quality-contract.js";
 import { stat } from "node:fs/promises";
-import { readPaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
+import { readPaperclipSkillSyncPreference } from "@paperwork/adapter-utils/server-utils";
 import { listCompanyExecutionCandidates, type MissionExecutionCandidate } from "./mission-execution-candidates.js";
 
 export const MISSION_OWNER_PLANNING_SOURCE_REF_VOCABULARY = [
@@ -99,7 +99,7 @@ export type MissionOwnerPlanningBoundedAssetSummary = {
     description: string;
     inputSchema: Record<string, unknown>;
     planningMetadata?: WorkflowToolPlanningMetadata;
-    artifactContract?: import("@paperclipai/shared").ArtifactContract;
+    artifactContract?: import("@paperwork/shared").ArtifactContract;
     source: string;
     enabled: boolean;
   }>;

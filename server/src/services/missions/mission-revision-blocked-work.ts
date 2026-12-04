@@ -2,7 +2,7 @@
 // [Q4] 활성 계획 refs(missionPlanArtifacts status="active" 최신 revision — revision-start-options 와 동일 조회)의
 //   차단 단위(revisionBlockedUnits) 잔존 여부 조회. 소비처는 owner-actions 자동 완료 정산 가드뿐이다.
 import { and, desc, eq } from "drizzle-orm";
-import { missionPlanArtifacts, type Db } from "@paperclipai/db";
+import { missionPlanArtifacts, type Db } from "@paperwork/db";
 
 function activePlanBlockedUnitEntries(refs: unknown): unknown[] {
   if (!refs || typeof refs !== "object" || Array.isArray(refs)) return [];

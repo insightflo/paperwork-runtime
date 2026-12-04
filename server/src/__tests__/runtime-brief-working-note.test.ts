@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
-import { buildMissionWorkingNoteBriefLines } from "@paperclipai/adapter-utils/runtime-brief-working-note";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
+import { buildMissionWorkingNoteBriefLines } from "@paperwork/adapter-utils/runtime-brief-working-note";
 import {
   buildMissionWorkingNoteContext,
   MISSION_WORKING_NOTE_INSTRUCTIONS,

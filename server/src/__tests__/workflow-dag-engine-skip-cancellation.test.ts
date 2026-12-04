@@ -8,7 +8,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 // vi.mock registrations must precede the DAG engine graph pulled in by the fixture.
 import "./helpers/workflow-control-node-boundary.js";

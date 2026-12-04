@@ -3,9 +3,9 @@ import { preserveProducerMetadata, type registeredProducer } from "./work-produc
 import { workProductProducerWrite } from "./work-products/producer-write.js";
 import { resolveWorkProductLocalFilePath, type PinnedProducerSealFile } from "./work-products/producer-seal.js";
 export { resolveWorkProductLocalFilePath } from "./work-products/producer-seal.js";
-import type { Db } from "@paperclipai/db";
-import { issueWorkProducts, workflowStepOutputBindings } from "@paperclipai/db";
-import type { IssueWorkProduct } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { issueWorkProducts, workflowStepOutputBindings } from "@paperwork/db";
+import type { IssueWorkProduct } from "@paperwork/shared";
 import { conflict } from "../errors.js";
 import { isPgUniqueViolation } from "./pg-error.js";
 

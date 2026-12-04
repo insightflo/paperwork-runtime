@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { missions, operatorDecisions, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { missions, operatorDecisions, workflowRuns } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { loadQaRecoveryAdviceFacts, qaRecoveryCollectionChoiceAllowed, storedHashMatches } from "./operator-decision-qa-recovery-advice.js";
 import { sameOperatorDecisionResult, validateOperatorDecisionResult } from "./operator-decision-result.js";

@@ -4,7 +4,7 @@
 //   'accepted'는 "실행기 전달 완료"이지 실행 완료가 아니다. 가상의 전달 단계·승인 성공을 만들지 않고
 //   서버가 준 state/code만 보여준다. 승인/게시 버튼은 여기에 존재하지 않는다.
 import { Button } from "@/components/ui/button";
-import type { ResumeRequestView } from "@paperclipai/shared/types/workflow-resume";
+import type { ResumeRequestView } from "@paperwork/shared/types/workflow-resume";
 
 export const ACCEPTED_MESSAGE = "재개 요청이 실행기에 전달되었습니다";
 

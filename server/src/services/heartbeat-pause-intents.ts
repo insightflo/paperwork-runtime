@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, is, or } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions,
-  workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import { producerAttempt } from "./work-products/producer-attempt.js";

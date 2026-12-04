@@ -1,5 +1,5 @@
-import type { agents } from "@paperclipai/db";
-import { resolveSessionCompactionPolicy, type SessionCompactionPolicy } from "@paperclipai/adapter-utils";
+import type { agents } from "@paperwork/db";
+import { resolveSessionCompactionPolicy, type SessionCompactionPolicy } from "@paperwork/adapter-utils";
 import { HttpError } from "../errors.js";
 import { getServerAdapter } from "../adapters/index.js";
 import type { AdapterExecutionResult, AdapterSessionCodec } from "../adapters/index.js";

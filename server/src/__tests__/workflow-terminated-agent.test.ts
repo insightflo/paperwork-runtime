@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import { adapter, database, fixture } from "./helpers/heartbeat-producer-fixture.js";
 import { enqueueAdapterFallbackRun, enqueueProcessLossRetry } from "../services/heartbeat-retry-enqueue.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";

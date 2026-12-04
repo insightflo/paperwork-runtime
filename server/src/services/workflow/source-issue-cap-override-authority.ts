@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, issues, missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, issues, missions } from "@paperwork/db";
 import { loadLatestMissionOwnerDecision } from "../missions/mission-owner-recovery-ledger.js";
 
 const ACCEPTED_QUEUE_STATUSES = new Set(["queued", "claimed", "deferred_issue_execution", "coalesced", "completed"]);

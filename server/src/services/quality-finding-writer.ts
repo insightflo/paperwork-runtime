@@ -1,7 +1,7 @@
 /** Minimal finding writer: no issue service import, wakeup or execution authority from prose. */
 import { and, desc, eq, isNull, notInArray, sql } from "drizzle-orm";
-import { qualityEvidenceRefs, qualityOccurrences, qualityReviewItems, type Db } from "@paperclipai/db";
-import type { ArtifactRef, SourceAttempt } from "@paperclipai/shared";
+import { qualityEvidenceRefs, qualityOccurrences, qualityReviewItems, type Db } from "@paperwork/db";
+import type { ArtifactRef, SourceAttempt } from "@paperwork/shared";
 import { writeOccurrence } from "./quality/occurrences.js";
 
 const CLOSED_STATUSES = ["resolved_pass", "resolved_fail", "dismissed", "closed", "evaluator_promoted", "evaluator_rejected"];

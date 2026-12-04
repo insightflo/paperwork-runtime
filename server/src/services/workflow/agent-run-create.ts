@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { missions, type Db } from "@paperclipai/db";
+import { missions, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { assertAgentReplacementRequired, type TriggerActor } from "./replacement-admission.js";
 import { createWorkflowRun } from "./workflow-store.js";

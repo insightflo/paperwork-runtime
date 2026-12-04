@@ -11,7 +11,7 @@ import {
   missionPlanArtifacts,
   missions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { issueService } from "../services/issues.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";

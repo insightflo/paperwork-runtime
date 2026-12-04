@@ -14,9 +14,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { toolDefinitions } from "@paperclipai/db";
-import type { WorkflowToolJsonSource } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { toolDefinitions } from "@paperwork/db";
+import type { WorkflowToolJsonSource } from "@paperwork/shared";
 import { executeHttpWorkflowTool } from "../http-tool-adapter.js";
 import { secretService } from "../../secrets.js";
 import { resolveWorkflowToolStepArgs } from "../tool-step-args.js";

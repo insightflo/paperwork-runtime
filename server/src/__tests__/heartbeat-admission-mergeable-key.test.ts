@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { agentWakeupRequests, agents, companies, createDb } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, createDb } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { findExistingQualityWakeRow, mergeableWakeupKeyCondition } from "../services/quality/heartbeat-admission.js";
 

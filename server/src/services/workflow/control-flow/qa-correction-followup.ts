@@ -3,8 +3,8 @@ import { and, count, eq, inArray, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, missions, qualityActions,
   qualityActionGroups, qualityEvidenceRefs, qualityPolicyVersions, workflowRuns, workflowStepRuns,
-  workflowStepOutputBindings, workflowTransitionEvents } from "@paperclipai/db";
-import { qualityPolicySchema, retryEnvelopeSchema, workflowValidationVerdictValueSchema } from "@paperclipai/shared";
+  workflowStepOutputBindings, workflowTransitionEvents } from "@paperwork/db";
+import { qualityPolicySchema, retryEnvelopeSchema, workflowValidationVerdictValueSchema } from "@paperwork/shared";
 import { hashContract, evidenceContractSchema } from "../../quality/contract.js";
 import { readPolicyUsageTotals } from "../../quality/policy-usage.js";
 import { captureArtifactRoot, digest, readArtifactBytes } from "../artifact-files.js";

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { agents, companies, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns,
-  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import { buildMissionOwnerHumanInputDecisionCard } from "../../services/missions/mission-owner-human-input-card.js";
 
 export type WriterWorld = {

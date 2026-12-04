@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { asBoolean } from "../../adapters/utils.js";
 import { buildIssueEnvelopePolicy } from "./mission-runtime-manager.js";
 import { ensureMissionRuntimeForHeartbeat } from "./resume-runtime-context.js";

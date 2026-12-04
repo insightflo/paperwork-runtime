@@ -11,7 +11,7 @@ import detectPort from "detect-port";
 import { and, eq } from "drizzle-orm";
 import {
   agentToolGrants, agents, companies, createDb, pluginToolExecutionReceipts, toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveDevTsxLoaderPath } from "../services/plugin-loader.js";
 import { secretService } from "../services/secrets.js";

@@ -1,8 +1,8 @@
 import type {
   PreparedAdapterGuardPolicy,
   PreparedAdapterPerCallTimeFusePolicy,
-} from "@paperclipai/adapter-utils";
-import { asNumber, parseObject } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { asNumber, parseObject } from "@paperwork/adapter-utils/server-utils";
 
 export const DEFAULT_ADAPTER_MAX_TURNS = 60;
 export const DEFAULT_ADAPTER_NO_PROGRESS_REPEAT_LIMIT = 4;

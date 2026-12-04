@@ -2,7 +2,7 @@
 // Metadata is part of the skip UPDATE: persistence errors must abort the outer transaction.
 import { and, eq } from "drizzle-orm";
 import { workflowRecoveryAuthorities, workflowRunDefinitions, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents } from "@paperclipai/db";
+  workflowTransitionEvents } from "@paperwork/db";
 import { stableStringify } from "../issue-execution-cards/hash.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";

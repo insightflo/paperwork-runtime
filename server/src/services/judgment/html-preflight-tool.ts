@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, toolDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies, toolDefinitions } from "@paperwork/db";
 
 export const HTML_PREFLIGHT_TOOL_NAME = "html-preflight";
 

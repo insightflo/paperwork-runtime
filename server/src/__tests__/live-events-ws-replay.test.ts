@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
-import { agentApiKeys, agents, authUsers, companyMemberships } from "@paperclipai/db";
+import { agentApiKeys, agents, authUsers, companyMemberships } from "@paperwork/db";
 import {
   authorizeUpgrade,
   parseHeartbeatReplayCursors,

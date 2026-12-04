@@ -1,5 +1,5 @@
 import { and, count, eq, gte, lt, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   companies,
   companyLogos,
@@ -7,7 +7,7 @@ import {
   agents,
   issues,
   costEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { notFound, unprocessable } from "../errors.js";
 import { purgeCompanyDbRowsInTx } from "./company-decommission/db-purge.js";
 import { missionPlanTemplateService } from "./missions/mission-plan-templates.js";

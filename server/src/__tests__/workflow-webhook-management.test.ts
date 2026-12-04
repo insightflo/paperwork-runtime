@@ -10,7 +10,7 @@ import {
   workflowDefinitions,
   workflowWebhookConfigs,
   workflowWebhookDeliveries,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { workflowRoutes } from "../routes/workflows.js";
 import {

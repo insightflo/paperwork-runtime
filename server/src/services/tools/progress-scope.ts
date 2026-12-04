@@ -1,4 +1,4 @@
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { ToolProgressError } from "./progress-policy.js";
 

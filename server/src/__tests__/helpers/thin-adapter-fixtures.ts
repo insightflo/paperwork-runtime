@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { AdapterSessionCodec, UsageSummary } from "@paperclipai/adapter-utils";
+import type { AdapterSessionCodec, UsageSummary } from "@paperwork/adapter-utils";
 import { getServerAdapter } from "../../adapters/registry.js";
 
 export type LocalCliAdapterType = "claude_local" | "devin_local" | "commandcode_local" | "codex_local" | "pi_local";

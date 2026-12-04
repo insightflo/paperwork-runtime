@@ -1,5 +1,5 @@
 import { and, eq, or } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { readWorkflowAttemptProof } from "../heartbeat-finalization/workflow-attempt-proof.js";
 import { validateQaRemediationCompletionEvidence, qaRemediationCompletionKey } from "./control-flow/qa-remediation-completion-evidence.js";

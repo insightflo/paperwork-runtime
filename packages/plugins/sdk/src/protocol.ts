@@ -21,7 +21,7 @@ import type {
   WorkerToHostMethods,
   WorkerToHostMethodName,
 } from "./protocol-methods.js";
-export type { PluginLauncherRenderContextSnapshot } from "@paperclipai/shared";
+export type { PluginLauncherRenderContextSnapshot } from "@paperwork/shared";
 
 // ---------------------------------------------------------------------------
 // JSON-RPC 2.0 — Core Protocol Types

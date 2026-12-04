@@ -25,7 +25,7 @@ import {
   missions,
   qualityReviewItems,
   workflowDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordLatestAuthorizedMissionOwnerPlanDecision, reopenPlanningIssueForPlanChanges } from "../services/mission-owner-plan-decisions.js";
 import { recordMissionPlanQaVerdict } from "../services/missions/mission-plan-qa-verdicts.js";
 import { recordMissionOwnerPlanDecisionSubmission } from "../services/missions/mission-plan-decision-submissions.js";

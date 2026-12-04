@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { agents, companies, createDb, toolDefinitions, workflowRuns, workflowWebhookConfigs,
-  workflowWebhookDeliveries, workflowWebhookSignedMessages } from "@paperclipai/db";
+  workflowWebhookDeliveries, workflowWebhookSignedMessages } from "@paperwork/db";
 import { seedWebhookFixture } from "./helpers/workflow-run-input-http-fixture.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { startRuntimeShutdownProcessFixture } from "./helpers/runtime-shutdown-process-fixture.js";

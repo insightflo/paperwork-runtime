@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { eq } from "drizzle-orm";
-import { createDb, issueWorkProducts, issues, missions, runDatabaseRestore, workflowRuns } from "@paperclipai/db";
+import { createDb, issueWorkProducts, issues, missions, runDatabaseRestore, workflowRuns } from "@paperwork/db";
 import { missionService } from "../services/missions.js";
 import { startRuntimeReadinessRestoreFixture } from "./helpers/runtime-readiness-restore-fixture.js";
 

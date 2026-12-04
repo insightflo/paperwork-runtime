@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import type { MissionRevisionSourceInput } from "@paperclipai/shared/types/mission-revision";
+import type { MissionRevisionSourceInput } from "@paperwork/shared/types/mission-revision";
 
 interface NewIssueDefaults {
   status?: string;

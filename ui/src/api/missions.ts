@@ -1,7 +1,7 @@
 import { api } from "./client";
-import type { Issue } from "@paperclipai/shared";
-import type { HumanOperatorRequestStateV1 } from "@paperclipai/shared/types/human-operator-request-state";
-import type { MissionRevisionSourceInput } from "@paperclipai/shared/types/mission-revision";
+import type { Issue } from "@paperwork/shared";
+import type { HumanOperatorRequestStateV1 } from "@paperwork/shared/types/human-operator-request-state";
+import type { MissionRevisionSourceInput } from "@paperwork/shared/types/mission-revision";
 
 export type MissionStatus = "planning" | "active" | "paused" | "completed" | "cancelled";
 export type MissionAgentRole = "executor" | "reviewer" | "observer" | "specialist" | "owner";

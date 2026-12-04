@@ -2,9 +2,9 @@ import { and, asc, eq, inArray, is, or, isNotNull, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { isDeepStrictEqual } from "node:util";
 import { agentWakeupRequests, heartbeatRuns, missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
 import { replacementApprovalPayloadSchema, type ReplacementApprovalPayload }
-  from "@paperclipai/shared/validators/workflow-replacement";
+  from "@paperwork/shared/validators/workflow-replacement";
 import { readQaCorrectionWakeRef } from "../../work-products/qa-correction-producer-attempt.js";
 import { readQaRemediationActualDrain } from "../../heartbeat-actual-drain.js";
 import { logger } from "../../../middleware/logger.js";

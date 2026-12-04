@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
-import { missions, workflowRuns, type Db } from "@paperclipai/db";
-import type { MissionRevisionSource, MissionRevisionSourceInput } from "@paperclipai/shared/types/mission-revision";
-import { missionRevisionSourceSchema } from "@paperclipai/shared/validators/mission-revision";
+import { missions, workflowRuns, type Db } from "@paperwork/db";
+import type { MissionRevisionSource, MissionRevisionSourceInput } from "@paperwork/shared/types/mission-revision";
+import { missionRevisionSourceSchema } from "@paperwork/shared/validators/mission-revision";
 import { badRequest } from "../../errors.js";
 
 /** Validate before the first write; pin an omitted run to a deterministic latest source run. */

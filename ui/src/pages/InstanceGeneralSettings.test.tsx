@@ -17,8 +17,8 @@ import {
   toLlmStructuredPatch,
 } from "./InstanceGeneralSettings";
 
-import type { InstanceGeneralSettings as GeneralSettings } from "@paperclipai/shared";
-import type { PiCliStatusSnapshot } from "@paperclipai/shared/types/instance";
+import type { InstanceGeneralSettings as GeneralSettings } from "@paperwork/shared";
+import type { PiCliStatusSnapshot } from "@paperwork/shared/types/instance";
 
 const { queryData, piStatusData } = vi.hoisted(() => ({
   queryData: vi.fn((): GeneralSettings => ({ censorUsernameInLogs: false, llmStructuredApiKeyConfigured: false })),

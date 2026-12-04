@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentConfigurePage } from "../ConfigureViews";
 import { LogViewer } from "../LogViewer";
 import { PromptsTab } from "../PromptsTab";
-import type { Agent, AgentDetail as AgentDetailRecord, HeartbeatRun } from "@paperclipai/shared";
+import type { Agent, AgentDetail as AgentDetailRecord, HeartbeatRun } from "@paperwork/shared";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

@@ -1,4 +1,4 @@
-import type { Agent } from "@paperclipai/shared";
+import type { Agent } from "@paperwork/shared";
 import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
 export const AGENT_ORDER_UPDATED_EVENT = "paperwork:agent-order-updated";

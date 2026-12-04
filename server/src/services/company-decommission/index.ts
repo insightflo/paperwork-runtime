@@ -2,15 +2,15 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents, agentWakeupRequests, companies, executionWorkspaces, heartbeatRuns,
   routines, schedules, workflowRuns, workspaceRuntimeServices,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type {
   CompanyDecommissionActor, CompanyDecommissionBlocker,
   CompanyDecommissionMode, CompanyDecommissionReceipt,
-} from "@paperclipai/shared/types/company-decommission";
+} from "@paperwork/shared/types/company-decommission";
 import { badRequest, conflict, notFound } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { logActivity } from "../activity-log.js";

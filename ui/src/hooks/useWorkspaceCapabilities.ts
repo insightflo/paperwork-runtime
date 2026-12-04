@@ -4,7 +4,7 @@ import {
   isWorkspaceTeamRole,
   type WorkspaceActionKey,
   type WorkspaceCapabilitiesSnapshot,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { companiesApi } from "../api/companies";
 import { queryKeys } from "../lib/queryKeys";
 

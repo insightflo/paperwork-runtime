@@ -1,8 +1,8 @@
 // Versioned persistence contract for C08 lifetimes; existing transition-event storage is reused.
 import { createHash } from "node:crypto";
-import type { Db } from "@paperclipai/db";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
-import { ownerHumanStructuredOptionsSchema } from "@paperclipai/shared/validators/owner-human-request";
+import type { Db } from "@paperwork/db";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
+import { ownerHumanStructuredOptionsSchema } from "@paperwork/shared/validators/owner-human-request";
 import { z } from "zod";
 export { MISSION_OWNER_RECOVERY_LAYER as OWNER_HUMAN_LAYER } from "./mission-owner-decision-contract.js";
 

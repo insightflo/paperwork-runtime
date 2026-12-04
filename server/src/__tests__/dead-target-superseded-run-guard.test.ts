@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { hasNewerActiveMissionWorkflowRun } from "../services/missions/mission-owner-dead-target-loop.js";
 
 function mockDb(rowsBySelect: unknown[][]) {

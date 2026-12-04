@@ -1,5 +1,5 @@
 import { desc, sql } from "drizzle-orm";
-import { workflowRuns } from "@paperclipai/db";
+import { workflowRuns } from "@paperwork/db";
 
 /**
  * Mission latest-run ordering shared with owner human-card admission:

@@ -10,7 +10,7 @@ import {
   activityLog,
   operatorDecisions,
   qualityActions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { hashContract } from "../services/quality/contract.js";
@@ -23,7 +23,7 @@ import {
 
 const reviewer = { userId: "quality-reviewer-1", source: "session" as const, keyId: null };
 
-async function seedEvaluateAction(db: import("@paperclipai/db").Db, f: QualityFixture) {
+async function seedEvaluateAction(db: import("@paperwork/db").Db, f: QualityFixture) {
   const actionId = randomUUID();
   const intentKey = `t5-race-${actionId.slice(0, 8)}`;
   const target = {

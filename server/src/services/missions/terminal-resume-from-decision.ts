@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { workflowRunDefinitions, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRunDefinitions, workflowStepRuns, type Db } from "@paperwork/db";
 import { loadResumeSignerFromEnv } from "../workflow/resume/signer.js";
 import { applyResumeForOperatorDecisionInsideSerialization } from "../workflow/resume/apply.js";
 import type { ResumeMutationTransaction, ResumeSerializationContext } from "../workflow/resume/serialization.js";

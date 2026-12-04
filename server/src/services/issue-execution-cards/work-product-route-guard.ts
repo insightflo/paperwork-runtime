@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { getIssueExecutionCard } from "./store.js";
 
 export type WorkProductRouteGuardReason = "workflow_card_requires_artifact_marker" | "ok";

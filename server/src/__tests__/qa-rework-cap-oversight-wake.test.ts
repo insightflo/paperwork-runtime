@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, createDb, heartbeatRuns, issues } from "@paperclipai/db";
+import { agentWakeupRequests, createDb, heartbeatRuns, issues } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

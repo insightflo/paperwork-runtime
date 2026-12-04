@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { readWorkflowToolArtifactPath } from "./tool-artifact-path.js";
 import { readSeededStepProducts } from "./workflow-seed-evidence.js";
 import { readSeededToolArtifact } from "./workflow-seed-tool-output.js";

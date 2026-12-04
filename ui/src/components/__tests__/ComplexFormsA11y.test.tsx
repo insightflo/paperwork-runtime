@@ -11,7 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ReactNode } from "react";
 import type { Mock } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdapterEnvironmentTestResult, Agent, Company } from "@paperclipai/shared";
+import type { AdapterEnvironmentTestResult, Agent, Company } from "@paperwork/shared";
 import { AgentConfigForm } from "../AgentConfigForm";
 import { OnboardingWizard } from "../OnboardingWizard";
 import { agentsApi } from "../../api/agents";

@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "@paperclipai/shared";
+import type { ToolDefinition } from "@paperwork/shared";
 import { Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageSkeleton } from "../../components/PageSkeleton";

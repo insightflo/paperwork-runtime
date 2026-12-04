@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { activityLog, issues, type Db } from "@paperclipai/db";
+import { activityLog, issues, type Db } from "@paperwork/db";
 import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { validate } from "../middleware/validate.js";
 import { activityService } from "../services/activity.js";

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts, missions } from "@paperclipai/db";
+import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts, missions } from "@paperwork/db";
 import type { QualityDb } from "../quality/contract.js";
 import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
 

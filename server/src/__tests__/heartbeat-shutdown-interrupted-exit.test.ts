@@ -15,7 +15,7 @@ import {
   heartbeatRuns,
   instanceSettings,
   issues,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { RuntimeExecutionLifecycle } from "../services/runtime-execution-lifecycle.js";
 import {
   getEmbeddedPostgresTestSupport,

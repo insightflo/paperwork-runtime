@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { workflowRunSeeds, workflowStepRuns, workflowStepOutputBindings, workflowTransitionEvents, issueWorkProducts, type Db } from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
-import { workflowSeedEvidenceSchema } from "@paperclipai/shared/validators/workflow-seed";
+import { workflowRunSeeds, workflowStepRuns, workflowStepOutputBindings, workflowTransitionEvents, issueWorkProducts, type Db } from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
+import { workflowSeedEvidenceSchema } from "@paperwork/shared/validators/workflow-seed";
 import { lockProducerSelection } from "../work-products/producer-selection-lock.js";
 import { logActivity } from "../activity-log.js";
 import { appendWorkflowAuthorityTransition } from "./authority/transitions.js";

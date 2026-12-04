@@ -5,8 +5,8 @@
  * Replaces plugin entity storage with direct Drizzle ORM queries.
  */
 
-import type { Db } from "@paperclipai/db";
-import { knowledgeBases, agentKbGrants, agents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { knowledgeBases, agentKbGrants, agents } from "@paperwork/db";
 import { eq, and, desc, sql } from "drizzle-orm";
 import type {
   KnowledgeBase,

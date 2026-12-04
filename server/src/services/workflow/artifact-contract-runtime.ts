@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
-import { workflowRuns, workflowStepRuns, type Db } from '@paperclipai/db';
-import { artifactContractSchema, qaConfigSchema, resolveEffectiveQaConfig } from '@paperclipai/shared';
+import { workflowRuns, workflowStepRuns, type Db } from '@paperwork/db';
+import { artifactContractSchema, qaConfigSchema, resolveEffectiveQaConfig } from '@paperwork/shared';
 import { hashArtifactContract, hashQaConfig } from './qa-rules.js';
 import { readObject } from './core-tool-context.js';
 import { loadExecutionDefinition } from './execution-definition.js';

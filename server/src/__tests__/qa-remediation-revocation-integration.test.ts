@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { agentWakeupRequests, agents, companies, heartbeatRuns, instanceSettings, issueWorkProducts, issues, missionAgentRuntimes, missions, workflowDefinitions, workflowRuns, workflowStepInvocations, workflowStepRuns, workflowTransitionEvents, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, heartbeatRuns, instanceSettings, issueWorkProducts, issues, missionAgentRuntimes, missions, workflowDefinitions, workflowRuns, workflowStepInvocations, workflowStepRuns, workflowTransitionEvents, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../adapters/types.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { freezeHeartbeatActualDrainIdentity, readQaRemediationActualDrain } from "../services/heartbeat-actual-drain.js";

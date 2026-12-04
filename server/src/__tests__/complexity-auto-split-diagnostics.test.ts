@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyComplexityAutoSplitExpansion, evaluateComplexityAutoSplit } from "../services/missions/complexity-auto-split.js";
 import { assertRevisionReuseUnchanged } from "../services/missions/revision-reuse-materialization.js";
 import { stableStringify } from "../services/issue-execution-cards/hash.js";
-import { missionOwnerPlanDecisionSubmitSchema } from "@paperclipai/shared/validators/workflow-agent-api";
+import { missionOwnerPlanDecisionSubmitSchema } from "@paperwork/shared/validators/workflow-agent-api";
 import { buildMissionOwnerPlanRevisionDraft } from "../services/mission-owner-plan-decisions.js";
 import { buildPaqoWorkflowSteps } from "../services/missions/paqo-workflow-steps.js";
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";

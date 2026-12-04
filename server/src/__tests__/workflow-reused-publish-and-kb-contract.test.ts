@@ -3,7 +3,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 import { issueWorkProducts, missions, toolDefinitions, workflowRuns, workflowRunSeeds,
-  workflowStepOutputBindings, workflowStepRuns } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowStepRuns } from "@paperwork/db";
 import { fixture, database } from "./helpers/qa-receipt-fixture.js";
 import { legacyHtmlManualPublicationContract } from "./helpers/legacy-html-manual.js";
 import { HttpError } from "../errors.js";

@@ -4,7 +4,7 @@ import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { companies, companyMemberships, createDb } from "@paperclipai/db";
+import { companies, companyMemberships, createDb } from "@paperwork/db";
 import { createApp as createServerApp } from "../app.js";
 import { errorHandler } from "../middleware/index.js";
 import { createWorkflowHarnessFleetRouter as makeFleetRouter,

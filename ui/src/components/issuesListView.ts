@@ -1,4 +1,4 @@
-import type { Issue, IssueStatus } from "@paperclipai/shared";
+import type { Issue, IssueStatus } from "@paperwork/shared";
 import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 
 /* ── IssuesList view state ──

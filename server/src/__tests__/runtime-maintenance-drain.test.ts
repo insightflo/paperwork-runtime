@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeliveryRetryWorker } from "../services/srb/delivery-retry-worker.js";
 import { createNonceCleanupJob, cleanupExpiredNonces } from "../services/srb/nonce-cleanup.js";
@@ -32,7 +32,7 @@ const fakes = vi.hoisted(() => ({
   logError: vi.fn(),
 }));
 
-vi.mock("@paperclipai/db", () => fakes.schema);
+vi.mock("@paperwork/db", () => fakes.schema);
 vi.mock("drizzle-orm", () => fakes.drizzle);
 vi.mock("../services/secrets.js", () => ({ secretService: () => ({ resolveSecretValue: fakes.resolveSecretValue }) }));
 vi.mock("../services/srb/shared.js", async () => {

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { QualityPolicy } from "@paperclipai/shared";
+import type { QualityPolicy } from "@paperwork/shared";
 import { companies } from "./companies.js";
 
 /**

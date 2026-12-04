@@ -5,7 +5,7 @@
 //   기존 테스트 파일은 수정하지 않는다.
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, issueWorkProducts, workflowStepRuns } from "@paperclipai/db";
+import { createDb, issueWorkProducts, workflowStepRuns } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

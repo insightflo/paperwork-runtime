@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { describe, expect, it } from "vitest";
 import { classifyWorkflowExecutionHint, hasWorkflowExecutionHint } from "../services/workflow/control-flow/qa-workflow-hint.js";
 

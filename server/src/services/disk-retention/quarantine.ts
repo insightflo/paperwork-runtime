@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { ArtifactClassId } from "@paperclipai/shared/disk-retention/artifact-registry";
-import type { DiskRetentionErrorCategory } from "@paperclipai/shared/types/disk-retention";
+import type { ArtifactClassId } from "@paperwork/shared/disk-retention/artifact-registry";
+import type { DiskRetentionErrorCategory } from "@paperwork/shared/types/disk-retention";
 import { assertRegisteredArtifactClass, resolveEffectiveInstanceRoot } from "./artifact-resolver.js";
 import { classifyFsError } from "./error-telemetry.js";
 import { assertContainedEntry, measureContainedDirectory, pruneEmptySubdirs, resolveAllowlistedRoot, safeUnlinkFile } from "./path-guard.js";

@@ -13,8 +13,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import {
   autoPredicate,
   deadPredicate,

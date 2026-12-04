@@ -1,6 +1,6 @@
 // C08 producer: mission/run/heartbeat/sorted issues precede the current pointer and card.
 // Creation uses the caller's transaction; notifications run only after it commits.
-import { heartbeatRuns, issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { conflict } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";

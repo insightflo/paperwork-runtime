@@ -13,9 +13,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import {
   agentToolGrants, issues, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
-import type { MissionOwnerAction, MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
+import type { MissionOwnerAction, MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import { projectOwnerActionResult, stable, type OwnerActionResult } from "./mission-owner-execution-state.js";
 import {
   dispatchOwnerExactRetry, OwnerActionRefusalError, projectIssueActionResult, type OwnerExecutionContext,

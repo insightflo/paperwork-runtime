@@ -1,4 +1,4 @@
-import { asNumber, asString, parseJson } from "@paperclipai/adapter-utils/server-utils";
+import { asNumber, asString, parseJson } from "@paperwork/adapter-utils/server-utils";
 export { extractRunEndRecovery, extractRunTailRecovery, type RunEndRecovery } from "./parse-recovery.js";
 
 export type CommandCodeResultSubtype = "success" | "error" | "max_turns";

@@ -9,8 +9,8 @@ import {
   judgmentCalls,
   judgmentDefinitions,
   toolDefinitions,
-} from "@paperclipai/db";
-import type { JudgmentAskInput, JudgmentAskResult } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { JudgmentAskInput, JudgmentAskResult } from "@paperwork/shared";
 import { createTypesafeProvider, type JudgmentProvider } from "../services/judgment/provider.js";
 import { createJudgmentService, type JudgmentService } from "../services/judgment/judgment-service.js";
 import { seedAgentJudgmentTool } from "../services/judgment/agent-judgment-tool.js";

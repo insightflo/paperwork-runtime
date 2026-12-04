@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { instanceSettings, type Db } from "@paperclipai/db";
+import { instanceSettings, type Db } from "@paperwork/db";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import { instanceExperimentalSettingsSchema, patchInstanceExperimentalSettingsSchema } from "@paperclipai/shared";
+import { instanceExperimentalSettingsSchema, patchInstanceExperimentalSettingsSchema } from "@paperwork/shared";
 
 type Row = Record<string, unknown>;
 

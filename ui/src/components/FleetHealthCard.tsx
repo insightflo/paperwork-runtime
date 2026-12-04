@@ -1,6 +1,6 @@
 import { Link } from "@/lib/router";
 import { agentUrl } from "../lib/utils";
-import type { Agent } from "@paperclipai/shared";
+import type { Agent } from "@paperwork/shared";
 import { budgetUtilization, budgetUtilizationTone } from "./BudgetBurnCard";
 
 const AGENT_HEALTH_ORDER: Record<string, number> = { error: 0, running: 1, paused: 2, active: 3, idle: 3 };

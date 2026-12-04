@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { runMissionTerminalCleanup } from "../services/missions/terminal-cleanup-fence.js";
 import { missionService } from "../services/missions.js";
 import { readTerminal, schema, seedTerminal, terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";

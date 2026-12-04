@@ -1,6 +1,6 @@
 import { and, count, eq, inArray, ne } from "drizzle-orm";
-import { activityLog, heartbeatRuns, issueWorkProducts, workflowStepRuns, type Db } from "@paperclipai/db";
-import { workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { activityLog, heartbeatRuns, issueWorkProducts, workflowStepRuns, type Db } from "@paperwork/db";
+import { workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { conflict } from "../../errors.js";
 import { workProductService } from "../work-products.js";
 import { autoResealStaleProducerWorkProductsOnDone } from "../work-products/auto-reseal-on-done.js";

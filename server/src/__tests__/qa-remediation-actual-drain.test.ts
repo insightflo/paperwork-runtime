@@ -5,7 +5,7 @@ import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, instanceSettings,
-  issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../adapters/types.js";
 import { registeredProducer } from "../services/work-products/producer-provenance.js";

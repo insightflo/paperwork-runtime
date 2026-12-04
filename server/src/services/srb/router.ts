@@ -8,9 +8,9 @@
  * This is the entry point for all SRB processing.
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
-import { srbLinks } from "@paperclipai/db";
+import { srbLinks } from "@paperwork/db";
 
 /**
  * Dispatch path determined by the router.

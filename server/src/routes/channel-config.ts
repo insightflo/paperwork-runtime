@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { and, eq } from "drizzle-orm";
-import { channelConfigs, type Db } from "@paperclipai/db";
+import { channelConfigs, type Db } from "@paperwork/db";
 import { assertCompanyAccess, assertCompanyAdminAccess, getActorInfo } from "./authz.js";
 import { logActivity, secretService } from "../services/index.js";
 import { accessService } from "../services/access.js";

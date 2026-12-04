@@ -19,11 +19,11 @@
 // [수정시 주의] 예상 진단만 반환하고 예외를 삼키지 않는다. 스냅샷 해시는 워크플로 정의 동결 규칙
 //   (computePaqoDefinitionHash, 키 순서 무관)을 그대로 재사용한다.
 import { and, eq } from "drizzle-orm";
-import { workflowDefinitions, type Db } from "@paperclipai/db";
+import { workflowDefinitions, type Db } from "@paperwork/db";
 import {
   MISSION_REVISION_DELTA_SCHEMA_VERSION,
   missionRevisionDeltaSchema,
-} from "@paperclipai/shared/validators/mission-revision";
+} from "@paperwork/shared/validators/mission-revision";
 import { collectRevisionCollectionScopeDiagnostics } from "./revision-plan-collection-scope.js";
 import { computePaqoDefinitionHash } from "../workflow/paqo-definition-identity.js";
 import { selectedUnitToolNames, type PlanningArtifactTool } from "./mission-plan-publication-contract.js";

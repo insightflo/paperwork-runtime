@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, issues, missions } from "@paperclipai/db";
-import { pluginManifestV1Schema } from "@paperclipai/shared";
+import { agents, companies, createDb, issues, missions } from "@paperwork/db";
+import { pluginManifestV1Schema } from "@paperwork/shared";
 import { missionService } from "../services/missions.js";
 import { missionPluginManifest } from "./helpers/mission-service-fixtures.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

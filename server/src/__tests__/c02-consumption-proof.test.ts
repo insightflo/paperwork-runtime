@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, heartbeatRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { verifyQaArtifact } from "../services/workflow/qa-artifact-receipt.js";
 import { qaCorrectionConsumptionSchema, qaCorrectionConsumptionKey } from "../services/workflow/control-flow/qa-correction-contract.js";
 import { readIssuedQaCorrection } from "../services/workflow/control-flow/qa-correction-reader.js";

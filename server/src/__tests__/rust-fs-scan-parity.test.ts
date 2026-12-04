@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
-import { countSessionFileMessages } from "@paperclipai/adapter-utils";
+import { countSessionFileMessages } from "@paperwork/adapter-utils";
 import { buildContextSafeFileViews, evaluateFileViewFreshness } from "../services/context-safe-file-views.js";
 import { resolveFsScanBin, runFsScanJson } from "../services/fs-scan-client.js";
 import { evaluateStepMachineChecks } from "../services/workflow/step-machine-checks.js";

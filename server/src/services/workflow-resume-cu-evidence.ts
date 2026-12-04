@@ -1,5 +1,5 @@
 import { and, asc, eq, gt } from "drizzle-orm";
-import { activityLog, workflowCuObservations, workflowLateEvidenceSubmissions, type Db } from "@paperclipai/db";
+import { activityLog, workflowCuObservations, workflowLateEvidenceSubmissions, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { registerPersistedCuResult } from "./workflow/cu-result-registration.js";
 import path from "node:path";

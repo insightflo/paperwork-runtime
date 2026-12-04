@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createAppWorkflowToolStepExecutor } from "../app.js";
 import type { WorkflowToolStepExecutionRequest } from "../services/workflow/dag-engine.js";
 

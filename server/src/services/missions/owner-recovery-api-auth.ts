@@ -1,8 +1,8 @@
 // Owner-recovery authorization preserves the existing lock, validation and checkout order.
 // Submission normalization is supplied by the API; this module does not write decisions.
-import type { Db } from "@paperclipai/db";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { agents, heartbeatRuns, issues, missions, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
+import { agents, heartbeatRuns, issues, missions, workflowTransitionEvents } from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { conflict, forbidden, unauthorized } from "../../errors.js";
 import { issueService } from "../issues.js";

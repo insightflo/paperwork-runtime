@@ -5,8 +5,8 @@
  * Provides create, trigger, cancel, and query operations for workflows.
  */
 
-import type { Db } from "@paperclipai/db";
-import { companies } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { executeWorkflowRun, syncWorkflowRunState, getWorkflowExecutionResultSnapshot, syncWorkflowRunForIssue, cancelWorkflowRunWithCleanup } from "./dag-engine.js";
 import { QaRemediationWorkflowHoldError } from "./control-flow/qa-correction-followup-reconcile.js";

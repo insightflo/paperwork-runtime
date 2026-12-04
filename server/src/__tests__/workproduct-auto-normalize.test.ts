@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createIssueWorkProductSchema,
   updateIssueWorkProductSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 const base = { provider: "local", title: "A work product" };
 

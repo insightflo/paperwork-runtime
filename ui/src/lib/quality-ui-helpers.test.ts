@@ -19,7 +19,7 @@ import {
   replaySentence,
   triggerReason,
 } from "./quality-ui-helpers";
-import type { QualityReviewItemListItem } from "@paperclipai/shared";
+import type { QualityReviewItemListItem } from "@paperwork/shared";
 
 function item(overrides: Partial<QualityReviewItemListItem> = {}): QualityReviewItemListItem {
   return {

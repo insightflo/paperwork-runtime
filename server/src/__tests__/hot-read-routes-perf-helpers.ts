@@ -1,6 +1,6 @@
 import express from "express";
 import { vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { sidebarBadgeRoutes } from "../routes/sidebar-badges.js";
 
 export type DeferredQuery = {

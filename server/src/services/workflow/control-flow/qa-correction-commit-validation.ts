@@ -2,7 +2,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { qualityActions, type Db } from "@paperclipai/db";
+import { qualityActions, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { captureArtifactRoot, readArtifactBytes } from "../artifact-files.js";
 import { readQaCorrectionVerdict, requireQaCorrection, type QaCorrectionDb } from "./qa-correction-authority.js";

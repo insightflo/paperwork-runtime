@@ -1,9 +1,9 @@
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import type { DiskRetentionPolicyReport, EffectiveDiskRetentionPolicy } from "@paperclipai/shared/types/disk-retention";
-import { DISK_RETENTION_DEFAULTS } from "@paperclipai/shared/validators/disk-retention";
+import type { Db } from "@paperwork/db";
+import type { DiskRetentionPolicyReport, EffectiveDiskRetentionPolicy } from "@paperwork/shared/types/disk-retention";
+import { DISK_RETENTION_DEFAULTS } from "@paperwork/shared/validators/disk-retention";
 import { resolveArtifactClassRoots, resolveEffectiveInstanceRoot } from "./artifact-resolver.js";
 import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";
 import {

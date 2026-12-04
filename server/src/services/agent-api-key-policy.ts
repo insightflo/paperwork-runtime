@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { authUsers, companyMemberships, instanceUserRoles } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { authUsers, companyMemberships, instanceUserRoles } from "@paperwork/db";
 import { forbidden } from "../errors.js";
 
 export type AgentApiKeyResponsibilityAuthority =

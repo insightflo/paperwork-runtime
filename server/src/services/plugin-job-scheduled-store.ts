@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull, or } from "drizzle-orm";
-import { pluginJobRuns, pluginJobs, type Db } from "@paperclipai/db";
+import { pluginJobRuns, pluginJobs, type Db } from "@paperwork/db";
 import { notFound } from "../errors.js";
 import { nextCronTick, parseCron, validateCron } from "./cron.js";
 

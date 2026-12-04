@@ -1,7 +1,7 @@
 import {
   and, eq, inArray, isNotNull, isNull, notInArray, or, sql,
 } from "drizzle-orm";
-import { pluginJobRuns, pluginWebhookDeliveries, type Db } from "@paperclipai/db";
+import { pluginJobRuns, pluginWebhookDeliveries, type Db } from "@paperwork/db";
 import { HttpError, notFound } from "../errors.js";
 
 type PurgeTx = Parameters<Parameters<Db["transaction"]>[0]>[0];

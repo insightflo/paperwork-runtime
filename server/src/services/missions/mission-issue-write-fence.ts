@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { missions } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { TERMINAL_MISSION_STATUSES } from "../issue-update-completion-guards.js";
 import { missionFenceIdentity } from "./mission-identity.js";

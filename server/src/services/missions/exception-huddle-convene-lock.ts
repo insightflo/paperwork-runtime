@@ -6,7 +6,7 @@
 //   the same mission row. Taking the fence here closes an AB/BA cycle with those callers.
 
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 export type ExceptionHuddleTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type ExceptionHuddleDbOrTx = Db | ExceptionHuddleTx;

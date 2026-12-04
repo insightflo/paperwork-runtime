@@ -1,5 +1,5 @@
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 
 const EXCEPTION_HUDDLE_EVENT_PREFIX = "exception_huddle";
 const EXCEPTION_HUDDLE_DECISION_EVENT_TYPE = "exception_huddle_decision";

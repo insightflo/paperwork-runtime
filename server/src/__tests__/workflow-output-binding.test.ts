@@ -2,7 +2,7 @@ import { isPgUniqueViolation } from "../services/pg-error.js";
 import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, issueWorkProducts, issues, workflowStepOutputBindings, type Db } from "@paperclipai/db";
+import { createDb, issueWorkProducts, issues, workflowStepOutputBindings, type Db } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

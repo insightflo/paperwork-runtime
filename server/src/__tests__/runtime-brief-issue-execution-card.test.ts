@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 
 // [목적] runtime brief 가 issue execution card 를 hash+booleans 한 줄이 아니라
 //   구조화된 bullet(workProduct/verdict/delivery/workflow/tool/evidence)로 노출하는지 검증.

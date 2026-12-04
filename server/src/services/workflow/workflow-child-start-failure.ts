@@ -7,8 +7,8 @@
 //   삭제됐다(D3). 경합(55P03/40P01/40001)은 정산하지 않고 busy 로 호출자에 전달한다(설계 §3).
 import { and, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import {
   ownerPredicate,
   type ChildStartTables,

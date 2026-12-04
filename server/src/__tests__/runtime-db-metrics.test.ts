@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, companySecrets, createDb, heartbeatRuns, missionSessions, missions,
   srbDeliveryLog, srbLinks, workflowDefinitions, workflowRuns, worktreeRules,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { metricsRoutes } from "../routes/metrics.js";
 import { createDbMetricsMonitor, createRuntimeMetricsMonitor, createTelegramMetricsSender } from "../services/runtime-metrics-monitor.js";

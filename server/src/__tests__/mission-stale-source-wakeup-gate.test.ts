@@ -17,7 +17,7 @@ import {
   operatorDecisionContinuations,
   operatorDecisions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
 import { missionService } from "../services/missions.js";

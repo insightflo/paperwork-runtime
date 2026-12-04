@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, eq } from "drizzle-orm";
-import { activityLog, issueWorkProducts, workflowQaRebindClaims, type Db } from "@paperclipai/db";
-import { workflowQaRebindExpectedDigestsSchema } from "@paperclipai/shared/validators/workflow-qa-rebind";
+import { activityLog, issueWorkProducts, workflowQaRebindClaims, type Db } from "@paperwork/db";
+import { workflowQaRebindExpectedDigestsSchema } from "@paperwork/shared/validators/workflow-qa-rebind";
 import { classifyQaRebindCandidate } from "./qa-rebind-candidate.js";
 import { readQaRebindContext } from "./qa-rebind-evidence.js";
 import { consumerDependsOnProducer, PRODUCER_REBIND_ELIGIBLE_DISPATCH_ERRORS, rebindProducerProvenance } from "./producer-provenance-rebind.js";

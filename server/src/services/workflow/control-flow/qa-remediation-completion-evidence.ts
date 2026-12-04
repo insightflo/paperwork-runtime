@@ -4,8 +4,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   agentWakeupRequests, assets, issueAttachments, qualityEvidenceRefs, qualityReviewItems, workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
-import { sha256HexSchema, type EvidenceScope } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { sha256HexSchema, type EvidenceScope } from "@paperwork/shared";
 import { z } from "zod";
 import { HttpError } from "../../../errors.js";
 import { hashQaCorrectionPayload, qaCorrectionAttemptSchema, qaCorrectionVerdictAuthoritySchema } from "./qa-correction-contract.js";

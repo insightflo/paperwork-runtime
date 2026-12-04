@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   knowledgePatternEntitiesSchema,
   normalizeKnowledgePatternEntityPath,
-} from "@paperclipai/shared/validators/knowledge-pattern";
+} from "@paperwork/shared/validators/knowledge-pattern";
 import {
   extractFileRefs,
   isKnowledgeStopword,

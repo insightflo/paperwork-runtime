@@ -1,4 +1,4 @@
-import { agents, heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
+import { agents, heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 

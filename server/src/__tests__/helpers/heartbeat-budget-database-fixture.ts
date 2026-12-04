@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { startEmbeddedPostgresTestDatabase } from "@paperclipai/db";
+import { startEmbeddedPostgresTestDatabase } from "@paperwork/db";
 
 export type EmbeddedPostgresInstance = {
   stop(): Promise<void>;

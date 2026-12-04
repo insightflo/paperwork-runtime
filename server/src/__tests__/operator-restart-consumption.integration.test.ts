@@ -7,7 +7,7 @@ import { and, eq, ne } from "drizzle-orm";
 import {
   agentToolGrants, agents, companies, createDb, heartbeatRuns, issues, missions, operatorDecisions,
   toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "../services/missions/workflow-restart-option.js";

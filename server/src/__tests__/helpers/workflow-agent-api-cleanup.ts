@@ -2,7 +2,7 @@ import {
   activityLog, agentWakeupRequests, agents, assets, companies, heartbeatRuns, issueComments, issueWorkProducts,
   issues, missionPlanArtifacts, missionPlanQaVerdicts, missions, workflowDefinitions,
   workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 // Only for the caller-owned, isolated workflow-agent API test database.
 // T7 PLAN-QA pinning now creates attachments/assets; issue deletion cascades attachment links.

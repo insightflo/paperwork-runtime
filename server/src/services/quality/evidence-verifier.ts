@@ -1,7 +1,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { activityLog, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, qualityActions, qualityEvidenceRefs, missionPlanArtifacts, evaluatorCandidateRuns } from "@paperclipai/db";
-import { evidenceScopeSchema, sourceAttemptSchema, uuidSchema, type EvidenceScope, type SourceAttempt } from "@paperclipai/shared";
+import { activityLog, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, qualityActions, qualityEvidenceRefs, missionPlanArtifacts, evaluatorCandidateRuns } from "@paperwork/db";
+import { evidenceScopeSchema, sourceAttemptSchema, uuidSchema, type EvidenceScope, type SourceAttempt } from "@paperwork/shared";
 import { evidenceContractSchema, evidenceError, hashContract, parseEvidence, type EvidenceContract, type QualityDb } from "./contract.js";
 import { conflict } from "../../errors.js";
 

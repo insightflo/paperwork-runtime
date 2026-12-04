@@ -10,8 +10,8 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { plugins } from "./plugins.js";
-import type { PluginJobStatus, PluginJobRunStatus, PluginJobRunTrigger } from "@paperclipai/shared";
-import type { PluginJobRunCompletionUncertainty } from "@paperclipai/shared/types/plugin";
+import type { PluginJobStatus, PluginJobRunStatus, PluginJobRunTrigger } from "@paperwork/shared";
+import type { PluginJobRunCompletionUncertainty } from "@paperwork/shared/types/plugin";
 
 /**
  * `plugin_jobs` table — registration and runtime configuration for

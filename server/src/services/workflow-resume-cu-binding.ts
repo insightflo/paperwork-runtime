@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { activityLog, issues, missions, workflowCuJobs, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { activityLog, issues, missions, workflowCuJobs, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { bytes, decode, equal, fail, identifier, integer, jobSchema, originalKey, parse, scopeOf, sha,
   AGGREGATE_CAP, JSON_CAP, OBJECT_CAP, type CuJob, type CuInputs } from "./workflow-resume-cu-contract.js";

@@ -1,6 +1,6 @@
-import type { Db } from "@paperclipai/db";
-import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
-import type { ToolRunContext } from "@paperclipai/plugin-sdk";
+import type { Db } from "@paperwork/db";
+import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperwork/plugin-sdk";
+import type { ToolRunContext } from "@paperwork/plugin-sdk";
 import { condenseDuplicateToolErrorBody } from "./tool-result-hygiene.js";
 import { logger } from "../middleware/logger.js";
 import type { PluginToolDispatcher } from "./plugin-tool-dispatcher.js";

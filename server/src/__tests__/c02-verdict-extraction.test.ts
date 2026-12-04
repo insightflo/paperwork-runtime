@@ -6,8 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { WorkflowVerdictSubmit } from "@paperclipai/shared/validators/workflow-agent-api";
+} from "@paperwork/db";
+import type { WorkflowVerdictSubmit } from "@paperwork/shared/validators/workflow-agent-api";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createFrozenRun } from "./helpers/workflow-frozen-execution-fixture.js";
 import { errorHandler } from "../middleware/index.js";

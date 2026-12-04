@@ -78,15 +78,15 @@ describe("planTypecheckTasks on the real repo", () => {
   });
   it("prebuilds plugin-sdk once (its build compiles shared) and splits incremental vs fallback correctly", () => {
     const sdkBuild = JSON.parse(readFileSync(join(repoRoot, "packages/plugins/sdk/package.json"), "utf8")).scripts.build;
-    expect(sdkBuild).toContain("@paperclipai/shared build");
-    expect(plan.prebuilds).toEqual(["@paperclipai/plugin-sdk"]);
-    for (const n of ["@paperclipai/server"]) {
+    expect(sdkBuild).toContain("@paperwork/shared build");
+    expect(plan.prebuilds).toEqual(["@paperwork/plugin-sdk"]);
+    for (const n of ["@paperwork/server"]) {
       expect(task(plan, n).cmd, n).toContain("tsc --noEmit --incremental --tsBuildInfoFile");
     }
-    expect(task(plan, "@paperclipai/ui").cmd).toBe("pnpm --filter @paperclipai/ui typecheck");
-    expect(task(plan, "@paperclipai/db").deps).toEqual(["@paperclipai/shared"]);
-    expect(task(plan, "@paperclipai/server").deps).toContain("@paperclipai/db");
-    expect(task(plan, "paperclipai").deps).toContain("@paperclipai/server");
+    expect(task(plan, "@paperwork/ui").cmd).toBe("pnpm --filter @paperwork/ui typecheck");
+    expect(task(plan, "@paperwork/db").deps).toEqual(["@paperwork/shared"]);
+    expect(task(plan, "@paperwork/server").deps).toContain("@paperwork/db");
+    expect(task(plan, "@paperwork/cli").deps).toContain("@paperwork/server");
   });
 });
 describe("planTypecheckTasks fixtures", () => {

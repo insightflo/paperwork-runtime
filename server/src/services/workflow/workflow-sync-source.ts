@@ -1,7 +1,7 @@
 import { and, count, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
-import { issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
 import { recordDecisionGateOutcome } from "./decision-gate-outcome-backprop.js";

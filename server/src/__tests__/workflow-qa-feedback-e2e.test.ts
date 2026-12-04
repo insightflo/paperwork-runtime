@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { issues, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { issues, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { database, fixture } from "./helpers/qa-receipt-fixture.js";
 import { completeWorkflowToolStepFromResult, syncWorkflowRunState, type WorkflowStep } from "../services/workflow/dag-engine.js";
 import { freezeArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";

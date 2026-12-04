@@ -10,13 +10,13 @@
 // [authority] 모든 판정은 구조화 DB 레코드만 읽는다(규칙 7/8, 텍스트→int 캐스트 금지).
 import { and, asc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowDefinitions,
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { TERMINAL_WORKFLOW_STATUSES } from "../missions/mission-runtime-manager.js";
 
 export type ChildRecoveryKind =

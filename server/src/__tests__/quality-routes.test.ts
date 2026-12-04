@@ -20,7 +20,7 @@ import {
   qualityEvidenceRefs,
   qualityReviewItems,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { qualityRoutes } from "../routes/quality.js";
 import { qualityService } from "../services/quality.js";

@@ -9,7 +9,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { agentWakeupRequests, agents, companies, heartbeatRuns, issueWorkProducts, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, heartbeatRuns, issueWorkProducts, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
 import { runningProcesses } from "../../adapters/index.js";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../../adapters/types.js";
 import { heartbeatService } from "../../services/heartbeat.js";

@@ -18,7 +18,7 @@ import {
   qualityPolicyVersions,
   qualityReviewItems,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createQualityTestDb, describeQualityDb } from "./helpers/quality-db.js";
 

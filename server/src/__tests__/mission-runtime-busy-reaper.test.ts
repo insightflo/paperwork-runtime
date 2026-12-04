@@ -12,7 +12,7 @@ import {
   missions,
   agents,
   type EmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   MISSION_RUNTIME_BUSY_REAP_GRACE_MS_DEFAULT,
   reapStaleBusyMissionRuntimes,

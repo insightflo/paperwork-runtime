@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { issues } from "@paperclipai/db";
+import { issues } from "@paperwork/db";
 import { seedSupervisionLifecycle } from "./helpers/mission-supervision-lifecycle.js";
 import { seedTerminalTransaction, terminalState } from "./helpers/mission-terminal-transaction.js";
 import { startRuntimeReadinessMissionFixture } from "./helpers/runtime-readiness-mission-fixture.js";

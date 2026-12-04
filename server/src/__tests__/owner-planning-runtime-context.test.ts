@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildStepInputManifest } from "../services/step-input-manifest.js";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 
 describe("owner planning runtime context surfaces", () => {
   it("summarizes owner-planning context in the Step Input Manifest without exposing raw execution-unit refs", () => {

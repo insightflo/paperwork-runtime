@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import { decisionGateVerdictPayloadSchema, type DecisionGateOutcomeClass, type DecisionGateOutcomeVerification, type DecisionGateVerdictPayload, type IsolatedOutcomeReason } from "./decision-gate-promotion.js";
 import { DECISION_GATE_LAYER, DECISION_GATE_VERDICT_EVENT_TYPE, insertDecisionGateOutcome, type DecisionGateLedgerDb } from "./decision-gate-store.js";

@@ -1,4 +1,4 @@
-import { humanReviewPacketSchema, type Approval, type HumanReviewPacket } from "@paperclipai/shared";
+import { humanReviewPacketSchema, type Approval, type HumanReviewPacket } from "@paperwork/shared";
 
 import { replacementHumanReview } from "./replacement-human-review";
 

@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   agentWakeupRequests, issues, missions, toolDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict, HttpError, unprocessable } from "../../errors.js";
 import { assertExecutableWakeMissionAdmission } from "../heartbeat-workflow-wake.js";
 import { operatorDecisionWriteService } from "../operator-decisions-write.js";

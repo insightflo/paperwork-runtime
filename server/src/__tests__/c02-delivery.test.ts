@@ -8,7 +8,7 @@ import {
   activityLog, costEvents, heartbeatRuns, issueComments, issueWorkProducts, issues, missions,
   workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowTerminalDecisions,
   agents, agentWakeupRequests, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 const { heartbeatWakeup, actualDelivery, adapter } = vi.hoisted(() => ({
   heartbeatWakeup: vi.fn(), actualDelivery: { enabled: false }, adapter: vi.fn(),

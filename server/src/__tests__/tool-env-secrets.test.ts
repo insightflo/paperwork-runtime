@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import request from "supertest";
-import { activityLog, companies, companySecrets, companySecretVersions, createDb, toolDefinitions, startEmbeddedPostgresTestDatabase } from "@paperclipai/db";
+import { activityLog, companies, companySecrets, companySecretVersions, createDb, toolDefinitions, startEmbeddedPostgresTestDatabase } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

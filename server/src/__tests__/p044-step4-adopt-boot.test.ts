@@ -15,7 +15,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";

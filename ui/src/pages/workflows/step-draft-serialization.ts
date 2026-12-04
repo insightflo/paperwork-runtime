@@ -4,7 +4,7 @@ import {
   type WorkflowGraphEdgeMetadataRecord,
 } from "./workflow-graph.js";
 import type { StepDraft, WorkflowStepDraftInput } from "./step-draft-types.js";
-import type { WorkflowHumanWaitDecisionTemplate } from "@paperclipai/shared/types/workflow";
+import type { WorkflowHumanWaitDecisionTemplate } from "@paperwork/shared/types/workflow";
 import {
   parseDecisionTemplateTimeoutMinutes,
   parseOptionalGraphPosition,

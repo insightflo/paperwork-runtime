@@ -12,8 +12,8 @@
 //   - Bounded diagnostics: per-item 200 chars, total 2000 chars.
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { withSeedReworkBindings } from "../seed-rework-bindings.js";
-import type { Db } from "@paperclipai/db";
-import { issueComments, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db"; import { normalizeSystemLanguage } from "../../missions/system-language.js";
+import type { Db } from "@paperwork/db";
+import { issueComments, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db"; import { normalizeSystemLanguage } from "../../missions/system-language.js";
 import { resolveEdges } from "./edge-condition.js";
 import {
   buildWorkflowReworkContract,

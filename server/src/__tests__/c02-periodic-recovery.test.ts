@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   agents, agentWakeupRequests, costEvents, heartbeatRuns, issues, missions,
   workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createNativeWorkflowReconciler } from "../services/workflow/native-reconciler.js";
 import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { hasWorkflowValidationCompletionLedger } from "../services/workflow/validation-verdict-ledger.js";

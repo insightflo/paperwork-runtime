@@ -37,7 +37,7 @@ import {
   toggleInArray,
   type IssueViewState,
 } from "./issuesListView";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 
 /* ── Component ── */
 

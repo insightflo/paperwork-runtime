@@ -1,4 +1,4 @@
-import type { Approval } from "@paperclipai/shared";
+import type { Approval } from "@paperwork/shared";
 
 type CheckEntry = { name?: unknown; status?: unknown; conclusion?: unknown };
 

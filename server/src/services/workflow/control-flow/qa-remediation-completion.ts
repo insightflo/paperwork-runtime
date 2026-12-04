@@ -37,7 +37,7 @@ import { and, eq, inArray, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import {
   agentWakeupRequests, heartbeatRuns, issues, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { QaRemediationFilePublication } from "./qa-remediation-publication.js";
 import { QA_REMEDIATION_PREPARATION_SCHEMA_VERSION_V3, parseQaRemediationPreparation,
   type QaRemediationEventRow, type QaRemediationPreparation } from "./qa-remediation-preparation-contract.js";

@@ -8,8 +8,8 @@
 //   행 존재, queued 문자열만으로 수락을 만들지 않는다.
 
 import { and, asc, eq, like, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, agentWakeupRequests } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, agentWakeupRequests } from "@paperwork/db";
 import type { FollowupTx } from "../heartbeat-followup-promotion.js";
 import { QA_CORRECTION_WAKE_PREFIX } from "../work-products/qa-correction-producer-attempt.js";
 // [operator decision wake] 연산자 결정 후속 continuation wake. 활성 run 에 coalesce 되면 해당

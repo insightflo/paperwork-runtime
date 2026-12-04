@@ -28,7 +28,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { hashOwnerPlanDecision } from "../../services/mission-owner-plan-decisions.js";
 import { missionPlanArtifactService } from "../../services/mission-plan-artifacts.js";
 import { upsertMissionPlanDecisionSubmission } from "../../services/missions/mission-plan-decision-ledger.js";

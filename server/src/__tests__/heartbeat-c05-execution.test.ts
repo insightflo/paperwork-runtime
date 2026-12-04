@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, qualityActions, qualityActionGroups, qualityPolicyUsage,
-  workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, type Db } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, type Db } from "@paperwork/db";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { createCommitSourceHarness } from "./helpers/c02-fixture.js";
 import { createClaimFixture } from "./helpers/c02-claim-race-fixture.js";

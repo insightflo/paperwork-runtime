@@ -9,12 +9,12 @@
 // 법정 술어를 재평가한다(분류 후 상태 변경 방어).
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowRuns,
   workflowStepInvocations,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { logActivity } from "../activity-log.js";
 import { syncWorkflowRunState } from "./dag-engine.js";
 import { recordWorkflowStepStatusTransition } from "./workflow-sync-source.js";

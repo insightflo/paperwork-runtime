@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions,
   workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { captureExecutionDefinition, type TransactionDb } from "../services/workflow/execution-definition.js";
 import { executeMissionOwnerAction, getMissionOwnerActionResult } from "../services/missions/mission-owner-execute.js";

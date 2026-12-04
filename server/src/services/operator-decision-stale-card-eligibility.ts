@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { operatorDecisions } from "@paperclipai/db";
+import { operatorDecisions } from "@paperwork/db";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
 
 function readString(value: unknown): string | null {

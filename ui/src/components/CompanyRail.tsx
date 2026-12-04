@@ -13,7 +13,7 @@ import { useLocation, useNavigate } from "@/lib/router";
 import { matchesPaperworkStorageEventKey } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { Company } from "@paperclipai/shared";
+import type { Company } from "@paperwork/shared";
 import { PapercompanyLogoIcon } from "./PapercompanyLogoIcon";
 import { ProviderUsageRings } from "./ProviderUsageRings";
 import {

@@ -13,8 +13,8 @@ import { and, eq } from "drizzle-orm";
 import {
   evaluatorCandidateRuns, evaluatorVersions, heartbeatRuns, issues, missionPlanArtifacts, missions,
   qualityConsumerBindings,
-} from "@paperclipai/db";
-import type { ArtifactRef, CheckResult, QualityAgentActor } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { ArtifactRef, CheckResult, QualityAgentActor } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { checkInVerifier, seedEvaluationFixture, type EvaluationFixture } from "./helpers/quality-evaluation-fixture.js";
 import { evaluationContract, openQualityCase, readQualityCheck } from "../services/quality/evaluation-reader.js";

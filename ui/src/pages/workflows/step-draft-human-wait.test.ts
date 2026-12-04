@@ -9,7 +9,7 @@ import {
   parseDecisionTemplateTimeoutMinutes,
   parseOptionalDecisionTemplate,
 } from "./step-draft-parsers.js";
-import { workflowHumanWaitDecisionTemplateSchema } from "@paperclipai/shared/validators/workflow";
+import { workflowHumanWaitDecisionTemplateSchema } from "@paperwork/shared/validators/workflow";
 
 describe("emptyStep decisionTemplate draft defaults", () => {
   it("initializes every decisionTemplate draft field", () => {

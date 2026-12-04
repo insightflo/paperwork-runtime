@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { workflowTransitionEvents } from "@paperclipai/db";
+import { workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { assertAgentAssignments } from "./helpers/workflow-control-node-boundary.js";
 import { getStepRun, getStepRuns, installMechanicalQaExecutor, mirrorFixture, processOneMechanicalQa, seedMirrorWorkflow, updateDecision } from "./helpers/workflow-mirror-dag-fixture.js";

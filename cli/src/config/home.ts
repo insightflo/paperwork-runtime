@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 
 const DEFAULT_INSTANCE_ID = "default";
 const INSTANCE_ID_RE = /^[a-zA-Z0-9_-]+$/;

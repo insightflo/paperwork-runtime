@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { condenseDuplicateToolErrorBody } from "./tool-result-hygiene.js";
 import { completeToolExecutionReceipt, releaseToolExecutionReceipt } from "./plugin-tool-execution-receipt.js";
 import { deferredBeforeStartSchema, type RuntimeExecutionIdentity } from "./runtime-execution-lifecycle.js";

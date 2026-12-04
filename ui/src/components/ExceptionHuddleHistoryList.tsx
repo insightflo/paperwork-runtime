@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
+import type { ExceptionHuddleMetadata } from "@paperwork/shared/validators/exception-huddle";
 import { cn, formatDateTime } from "@/lib/utils";
 import { ExceptionHuddleBadge } from "./ExceptionHuddleBadge";
 

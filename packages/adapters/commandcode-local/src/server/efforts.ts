@@ -1,4 +1,4 @@
-import { asString, runChildProcess } from "@paperclipai/adapter-utils/server-utils";
+import { asString, runChildProcess } from "@paperwork/adapter-utils/server-utils";
 import { discoveryCacheKey, firstNonEmptyLine, normalizeEnv, resolveCommandCodeCommand } from "./models.js";
 
 const EFFORTS_CACHE_TTL_MS = 300_000;

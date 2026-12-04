@@ -6,7 +6,7 @@
 //   newer state 를 보존한다. rollback 성공 시 issue 도 포함해 전체 원복.
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { issues, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { issues, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { buildCapOverridePriorSnapshot, casRestoreCapOverrideSnapshot } from "../services/workflow/source-issue-cap-override-snapshot.js";
 import { buildCapOverrideAuditPayload, drainHeartbeatRuns, FORWARD_APPLIED_AT, PRODUCER, reloadRun, reloadStepRun, seedCapExhaustedRun, startCapOverrideTestDb } from "./helpers/cap-override-fixtures.js";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import {
   evaluateExceptionHuddleReopenGuard,
   type ActiveHuddleCandidate,

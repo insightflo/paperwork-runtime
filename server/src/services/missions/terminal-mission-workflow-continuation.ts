@@ -6,11 +6,11 @@
 //   IF control-node outcome, qa_request_changes back-edge, control-node contract 실패까지 정확히 평가한다.
 //   engine semantics 를 변경하지 않는 읽기 전용 관측자. 불확실하면 fail-closed(continuation 으로 suppress).
 import { and, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowTransitionEvents } from "@paperwork/db";
 import { classifyStepActivation, resolveEdges, type EdgeBearingStep, type PredFacts, type PredStatus, type StepActivation } from "../workflow/control-flow/edge-condition.js";
 import { activateStepsWithNodeFallback } from "../workflow/workflow-core-client-s5.js";
-import { workflowControlNodeResultSchema } from "@paperclipai/shared";
+import { workflowControlNodeResultSchema } from "@paperwork/shared";
 import { isQaLikeStep } from "../workflow-step-role.js";
 import { isStepRunAwaitingRetry } from "../workflow/retry-policy.js";
 

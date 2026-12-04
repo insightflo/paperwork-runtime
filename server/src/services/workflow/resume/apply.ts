@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { assertRunNotReplaced } from "../run-replacement-guard.js";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, missions, workflowResumeRequests, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, missions, workflowResumeRequests, workflowRuns } from "@paperwork/db";
 import type { Express } from "express";
-import { resumeRequestSchema, type ResumeRequestBody } from "@paperclipai/shared/validators/workflow-resume";
+import { resumeRequestSchema, type ResumeRequestBody } from "@paperwork/shared/validators/workflow-resume";
 import { conflict, forbidden, unauthorized } from "../../../errors.js";
 import { hashStructuredValue } from "../../issue-execution-cards/hash.js";
 import {

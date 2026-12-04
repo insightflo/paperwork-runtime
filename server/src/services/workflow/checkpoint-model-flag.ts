@@ -1,6 +1,6 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { heartbeatRuns, type Db } from "@paperwork/db";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { missionDedupExemptOversightReviewClause } from "../heartbeat-mission-dedup.js";
 import { canonicalUuidText, uuidAwareTextEqualitySql } from "../missions/mission-identity.js";
 import type { DecisionGatePromotionConfig } from "./decision-gate-promotion.js";

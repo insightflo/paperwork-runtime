@@ -1,4 +1,4 @@
-import type { PaperclipPluginManifestV1 } from "@paperclipai/shared";
+import type { PaperclipPluginManifestV1 } from "@paperwork/shared";
 
 // Persisted metadata only: these mission tests never load a plugin worker.
 export function missionPluginManifest(

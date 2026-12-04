@@ -2,10 +2,10 @@ import { isDeepStrictEqual as same } from "node:util";
 import path from "node:path";
 import { and, eq, inArray, is, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { workProductProducerSchema } from "@paperclipai/shared";
+import { workProductProducerSchema } from "@paperwork/shared";
 import { loadConfig } from "../config.js";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, issueWorkProducts, missions,
-  qualityActions, workflowRuns, workflowStepRuns, workflowStepOutputBindings, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  qualityActions, workflowRuns, workflowStepRuns, workflowStepOutputBindings, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
 import type { BudgetEnforcementScope } from "./budgets.js";
 import { readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";

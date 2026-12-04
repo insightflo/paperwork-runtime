@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { classifyStepActivation, workflowHasConditionalEdges } from "./control-flow/edge-condition.js";
 import {

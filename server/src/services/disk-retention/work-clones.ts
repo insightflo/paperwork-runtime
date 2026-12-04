@@ -1,11 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type {
   DiskRetentionPolicyReport,
   EffectiveDiskRetentionPolicy,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { resolvePaperclipInstanceRoot } from "../../home-paths.js";
 import { extractRows } from "../heartbeat-run-output-retention-shared.js";
 import { cleanupExecutionWorkspaceArtifacts } from "../workspace-runtime.js";

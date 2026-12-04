@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { agents, agentWakeupRequests, heartbeatRuns, missionAgentRuntimes, missions, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, missionAgentRuntimes, missions, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { compileMissionRunContext } from "../services/missions/mission-context-compiler.js";
 import { buildMissionRuntimeKey, ensureMissionAgentRuntime, markMissionRuntimeBootstrapInjected } from "../services/missions/mission-runtime-manager.js";
 import { ensureResumeMissionRuntimes } from "../services/workflow/resume/mission-lifecycle.js";

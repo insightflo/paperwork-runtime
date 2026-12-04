@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 const { executeWorkflowRunMock, shutdown } = vi.hoisted(() => ({
   executeWorkflowRunMock: vi.fn(),

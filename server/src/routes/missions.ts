@@ -19,7 +19,7 @@
  */
 import { Router } from "express";
 import { mountMissionRevisionStart } from "./mission-revision-start.js";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperwork/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { missionService } from "../services/missions.js";
 import { issueService } from "../services/issues.js";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, agents, companies, costEvents, heartbeatRuns } from "@paperclipai/db";
+import { agentWakeupRequests, agents, companies, costEvents, heartbeatRuns } from "@paperwork/db";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { budgetService } from "../services/budgets.js";
 import { heartbeatService } from "../services/heartbeat.js";

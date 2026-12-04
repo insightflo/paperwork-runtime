@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { activityLog, approvals, missions, workflowRuns, workflowRecoveryAuthorities, workflowRunDefinitions, type Db } from "@paperclipai/db";
+import { activityLog, approvals, missions, workflowRuns, workflowRecoveryAuthorities, workflowRunDefinitions, type Db } from "@paperwork/db";
 import type { Express } from "express";
-import { replacementIntentSchema, replacementApprovalPayloadSchema } from "@paperclipai/shared/validators/workflow-replacement";
+import { replacementIntentSchema, replacementApprovalPayloadSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { conflict, forbidden } from "../../errors.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { normalizeWorkflowRunInputs } from "./run-input-normalization.js";

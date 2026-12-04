@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PaperclipPluginManifestV1 } from "@paperclipai/shared";
+import type { PaperclipPluginManifestV1 } from "@paperwork/shared";
 import { createTestHarness } from "./testing.js";
 
 const manifest: PaperclipPluginManifestV1 = {

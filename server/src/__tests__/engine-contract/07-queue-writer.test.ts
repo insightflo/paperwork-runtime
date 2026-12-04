@@ -10,7 +10,7 @@ import {
   agentWakeupRequests,
   heartbeatRunFinalizations,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   requeueCoalescedWakeupsForFinishedRun,
   setHeartbeatRunStatus,

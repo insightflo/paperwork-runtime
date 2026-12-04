@@ -2,7 +2,7 @@ import type {
   CreateToolDefinitionRequest,
   ToolDefinition,
   ToolDefinitionAdapterType,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 export type ToolFormState = {
   name: string;

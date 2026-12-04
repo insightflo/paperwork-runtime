@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { toolDefinitions, workflowRunDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { toolDefinitions, workflowRunDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import { bindingResolves } from "../workflow/resume/preview-policy.js";
 import { previewResume } from "../workflow/resume/preview.js";
 import { REVIEWED_RESUME_POLICIES, type ReviewedResumePolicy } from "../workflow/resume/reviewed-policy.js";

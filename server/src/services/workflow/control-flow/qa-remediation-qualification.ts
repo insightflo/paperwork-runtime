@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { EdgeBearingStep } from "./edge-condition.js";
 import { isStructuralGateStep } from "./structural-gate.js";
 import { isDeliveryReadbackStep } from "../delivery-verification-gate.js";

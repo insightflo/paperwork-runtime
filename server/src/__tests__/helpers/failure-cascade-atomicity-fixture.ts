@@ -6,7 +6,7 @@ import {
   activityLog, agentWakeupRequests, createDb, heartbeatRuns, issueComments, issues,
   missionAgentRuntimes, missions, workflowRuns, workflowStepRuns, workflowTerminalDecisions,
   workflowTerminalEffectIntents, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { seedBoundaryIntegrationRun } from "./run-terminal-boundary-integration-fixtures.js";
 import { waitForHeartbeatExecutionsToDrain } from "../../services/heartbeat-execution-tracker.js";

@@ -1,6 +1,6 @@
 // 기존 트랜잭션 안에서 대기 요청을 run에 연결한다. 선점·외부 실행은 호출자 책임이다.
 import { and, eq, inArray } from "drizzle-orm";
-import { activityLog, agents, agentWakeupRequests, heartbeatRuns, issues, type Db } from "@paperclipai/db";
+import { activityLog, agents, agentWakeupRequests, heartbeatRuns, issues, type Db } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
 import { logger } from "../middleware/logger.js";
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";

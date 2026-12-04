@@ -7,8 +7,8 @@
 // [counter] waiting 은 accepted 에 합산한다(거절이 아니라 전달이 살아 있는 상태).
 
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { qualityActions, qualityPolicyVersions, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { qualityActions, qualityPolicyVersions, workflowRuns } from "@paperwork/db";
 import { deliverQualityIntent } from "./native-delivery.js";
 
 const TERMINAL_WORKFLOW_RUN = new Set(["completed", "cancelled", "aborted", "failed", "timed-out"]);

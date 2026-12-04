@@ -1,4 +1,4 @@
-import type { ProviderQuotaResult } from "@paperclipai/shared";
+import type { ProviderQuotaResult } from "@paperwork/shared";
 import { logger } from "../middleware/logger.js";
 import { createQuotaWindowsRefreshPendingResults, fetchAllQuotaWindows } from "./quota-windows.js";
 

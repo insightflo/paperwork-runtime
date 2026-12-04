@@ -2,9 +2,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { readPaperclipRuntimeSkillEntries } from "@paperclipai/adapter-utils/server-utils";
+import { readPaperclipRuntimeSkillEntries } from "@paperwork/adapter-utils/server-utils";
 import { materializeIsolatedSkillsDir } from "../services/heartbeat-skill-materializer.js";
-import { ensureCodexSkillsInjected } from "@paperclipai/adapter-codex-local/server";
+import { ensureCodexSkillsInjected } from "@paperwork/adapter-codex-local/server";
 import { readLocalSkillImportFromDirectory } from "../services/company-skills.js";
 import { evaluateContextBudgetPreflight } from "../services/context-budget-preflight.js";
 

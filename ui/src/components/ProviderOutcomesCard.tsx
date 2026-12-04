@@ -1,4 +1,4 @@
-import type { ProviderModelOutcomeRow } from "@paperclipai/shared";
+import type { ProviderModelOutcomeRow } from "@paperwork/shared";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn, formatCents, providerDisplayName } from "../lib/utils";
 

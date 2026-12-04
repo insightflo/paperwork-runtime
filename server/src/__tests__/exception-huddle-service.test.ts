@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, agentWakeupRequests, collabChannels, collabMessages, collabThreads, companies, issues, missions,
   workflowDefinitions, workflowRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";
 import { errorHandler } from "../middleware/index.js";
 import {

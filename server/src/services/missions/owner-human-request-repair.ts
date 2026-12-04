@@ -1,6 +1,6 @@
 // One-time, idempotent repair for tool-step human lifetimes persisted before recoveryTarget became mandatory.
 import { and, eq } from "drizzle-orm";
-import { activityLog, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import {
   OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, ownerHumanCurrentKey, ownerHumanCurrentSchema,
   ownerHumanEndKey, ownerHumanLifetimeSchema, type OwnerHumanEnd, type OwnerHumanLifetime, type OwnerHumanTx,

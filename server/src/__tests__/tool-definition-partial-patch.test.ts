@@ -9,7 +9,7 @@ import express from 'express';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { companies, toolDefinitions } from '@paperclipai/db';
+import { companies, toolDefinitions } from '@paperwork/db';
 import { eq } from 'drizzle-orm';
 import { errorHandler } from '../middleware/index.js';
 import { toolDefinitionRoutes } from '../routes/tool-definitions.js';

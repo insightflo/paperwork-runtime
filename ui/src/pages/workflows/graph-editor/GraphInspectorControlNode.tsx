@@ -8,7 +8,7 @@ import {
   type WorkflowConditionGroup,
   type WorkflowConditionOperator,
   type WorkflowConditionSource,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { StepDraft } from "../step-draft.js";
 import {
   cloneWorkflowConditionGroup,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import type { ToolDefinition, ToolTestOutcome } from "@paperclipai/shared";
+import type { ToolDefinition, ToolTestOutcome } from "@paperwork/shared";
 import { AlertCircle, CheckCircle2, Loader2, Play, XCircle } from "lucide-react";
 import { toolDefinitionsApi } from "../../api/tools";
 import { Button } from "@/components/ui/button";

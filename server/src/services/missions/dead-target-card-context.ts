@@ -11,7 +11,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { interpretFailureCause } from "../failure-interpretation.js";
 import { compactToolErrorOutput } from "../tool-error-compactor.js";
 import { truncateToolOutput } from "../tool-output-truncator.js";

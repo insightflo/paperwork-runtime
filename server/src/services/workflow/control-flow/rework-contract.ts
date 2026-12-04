@@ -1,5 +1,5 @@
 import { buildQaReworkArtifactInstructionLine } from "../../work-products/artifact-registration-instructions.js";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 
 export const WORKFLOW_REWORK_CONTRACT_KIND = "workflow_qa_rework";
 

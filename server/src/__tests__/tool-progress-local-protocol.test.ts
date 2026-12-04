@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { toolExecutionHeartbeats as table } from "@paperclipai/db";
+import { toolExecutionHeartbeats as table } from "@paperwork/db";
 import { executeLocalToolWithProgress } from "../services/workflow/local-tool-progress-executor.js";
 import { policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 

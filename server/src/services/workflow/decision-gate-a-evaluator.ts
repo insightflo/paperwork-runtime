@@ -2,9 +2,9 @@ import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import {
   heartbeatRuns, issues, issueWorkProducts, missions, workflowRuns,
   workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { z } from "zod";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { logger } from "../../middleware/logger.js";
 import { TERMINAL_MISSION_STATUSES } from "../missions/mission-runtime-manager.js";
 import { loadMissionLatestCompletedRunProof } from "../missions/operator-decision-mission-scope.js";

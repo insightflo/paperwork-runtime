@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { agentToolGrants, agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues, missions, toolDefinitions,
-  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { drainHeartbeatRuns } from "./helpers/cap-override-fixtures.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
@@ -24,7 +24,7 @@ import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";
 import { completeLinkedWorkflowStepRunsForIssue } from "../services/workflow/issue-step-closeout.js";
 import { missionPlanArtifactService } from "../services/mission-plan-artifacts.js";
 import { submitMissionPlanQaVerdict } from "../services/missions/mission-plan-qa-agent-api.js";
-import { missionOwnerExecuteSchema } from "@paperclipai/shared/validators/mission-owner-authority";
+import { missionOwnerExecuteSchema } from "@paperwork/shared/validators/mission-owner-authority";
 import { getMissionOwnerActionResult } from "../services/missions/mission-owner-execute.js";
 import { recordWorkflowValidationVerdict } from "../services/workflow/validation-verdict-ledger.js";
 import { workProductService } from "../services/work-products.js";

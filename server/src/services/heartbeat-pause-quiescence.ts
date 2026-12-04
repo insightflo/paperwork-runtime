@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, or } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, qualityActions as qualityActionRows, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, qualityActions as qualityActionRows, workflowStepRuns, type Db } from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import { conflict } from "../errors.js";
 import { logger } from "../middleware/logger.js";

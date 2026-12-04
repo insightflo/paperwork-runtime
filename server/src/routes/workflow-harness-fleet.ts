@@ -5,8 +5,8 @@
 // stall / route / advisor-gate counts. It never touches execution control.
 
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { desc, eq, inArray } from "drizzle-orm";
 import {
   buildWorkflowRunHarnessSummary,

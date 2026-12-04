@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 
 /** New admission identity is independent of optional lifecycle finalization. */

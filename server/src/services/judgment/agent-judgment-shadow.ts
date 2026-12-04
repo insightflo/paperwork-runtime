@@ -10,9 +10,9 @@
 //   ("workflow_step:" + contextId)의 섀도 행 존재 시 skip. plan-qa 미러.
 
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, judgmentCalls, judgmentDefinitions } from "@paperclipai/db";
-import type { JudgmentDefinitionSnapshot, JudgmentQuestion } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { companies, judgmentCalls, judgmentDefinitions } from "@paperwork/db";
+import type { JudgmentDefinitionSnapshot, JudgmentQuestion } from "@paperwork/shared";
 import { logger as defaultLogger } from "../../middleware/logger.js";
 import { createJudgmentService, type JudgmentService } from "./judgment-service.js";
 import { AGENT_JUDGMENT_DEFINITION_NAME } from "./agent-judgment-tool.js";

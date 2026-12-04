@@ -1,6 +1,6 @@
 // [파일 목적] Quality RSI 요약 지표 바 + 양방향 자가개선(QA 자체 미탐 보강 + 작업자 반복 반려) 패널.
 // [외부 연결] ui/src/pages/Quality.tsx, ui/src/lib/companyLanguage.ts.
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import type { QualityRsiCluster, QualityRsiOverview } from "../api/quality";
 

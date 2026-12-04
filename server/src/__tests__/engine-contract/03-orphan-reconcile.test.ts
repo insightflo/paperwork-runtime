@@ -8,7 +8,7 @@ import {
   workflowStepInvocations,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { cancelMissionWorkflowRuns } from "../../services/workflow/workflow-cancellation.js";
 import { reconcileStuckWorkflowRuns } from "../../services/workflow/reconciler.js";
 import {

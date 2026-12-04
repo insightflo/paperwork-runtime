@@ -9,7 +9,7 @@ import {
   issues,
   srbIssuePairs,
   srbLinks,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

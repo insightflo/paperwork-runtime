@@ -8,14 +8,14 @@
 //   연결 없는 과거 행은 구형 동작·열람을 유지한다(새 자동 적용 권위로 받지 않는다).
 
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   evaluatorCandidateRuns,
   evaluatorVersions,
   operatorDecisions,
   qualityActions,
   qualityOccurrences,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict, unprocessable } from "../../errors.js";
 
 export type QualityWriteSubject = "decision" | "review" | "candidate_run" | "evaluator_version" | "adoption";

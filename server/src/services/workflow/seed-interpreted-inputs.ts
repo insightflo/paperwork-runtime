@@ -15,8 +15,8 @@
 // 게이트 그대로, 완화 없음). 토큰 리터럴은 tool-step-args.ts 와 동일하게 유지하고 prose 는 절대 파싱하지 않는다.
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { issueWorkProducts, workflowStepOutputBindings, type Db } from "@paperclipai/db";
-import { workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { issueWorkProducts, workflowStepOutputBindings, type Db } from "@paperwork/db";
+import { workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildThinAdapterBaseEnv } from "@paperclipai/adapter-utils";
+import { buildThinAdapterBaseEnv } from "@paperwork/adapter-utils";
 import {
   agents,
   agentWakeupRequests,
@@ -12,7 +12,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conveneExceptionHuddle } from "../services/missions/exception-huddle-service.js";
 import {
   promoteQueuedWakeupRequestsForAgent,

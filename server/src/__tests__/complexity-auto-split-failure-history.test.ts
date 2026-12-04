@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { activityLog, createDb, heartbeatRuns, issues, missionPlanArtifacts, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, createDb, heartbeatRuns, issues, missionPlanArtifacts, missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {

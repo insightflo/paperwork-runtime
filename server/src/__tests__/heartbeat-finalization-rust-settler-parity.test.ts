@@ -22,7 +22,7 @@ import {
   workflowTransitionEvents,
   workspaceOperations,
   workspaceRuntimeServices,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { ensureFinalization, recordStage } from "../services/heartbeat-finalization/finalization-state.js";
 import { recoverTerminalUnsettledRuns } from "../services/heartbeat-finalization/recovery.js";

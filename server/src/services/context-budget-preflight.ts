@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { buildPaperclipRuntimeBrief, joinPromptSections, renderTemplate } from "@paperclipai/adapter-utils";
-import { buildPaperclipEnv } from "@paperclipai/adapter-utils/server-utils";
+import { buildPaperclipRuntimeBrief, joinPromptSections, renderTemplate } from "@paperwork/adapter-utils";
+import { buildPaperclipEnv } from "@paperwork/adapter-utils/server-utils";
 import { asBoolean, asNumber, parseObject } from "../adapters/utils.js";
 
 export interface ContextBudgetPreflightPolicy {

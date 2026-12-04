@@ -7,7 +7,7 @@ import {
   createDb, qualityActionGroups, qualityActions, qualityPolicyUsage,
   qualityPolicyVersions, startEmbeddedPostgresTestDatabase, workflowRuns, workflowStepRuns, type Db,
   type EmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { seedQualityFixture } from "./helpers/quality-fixture.js";
 import { hashContract } from "../services/quality/contract.js";
 import { lockQualityAttemptBudget, reserveQualityRetryUsage } from "../services/quality/retry-budget.js";

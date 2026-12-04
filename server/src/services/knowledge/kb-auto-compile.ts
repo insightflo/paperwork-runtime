@@ -11,7 +11,7 @@ import {
   knowledgeNodes,
   missions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { badRequest, notFound } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { compileMissionViaRust, lintNodesViaRust } from "./kb-core-client.js";

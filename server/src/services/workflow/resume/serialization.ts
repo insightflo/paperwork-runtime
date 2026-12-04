@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { badRequest, notFound } from "../../../errors.js";
 
 /**

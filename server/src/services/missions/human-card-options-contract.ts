@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { OperatorDecisionDefinition, OperatorDecisionOption } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionDefinition, OperatorDecisionOption } from "@paperwork/shared/types/operator-decision";
 import { unprocessable } from "../../errors.js";
 import { interpretFailureCause, interpretTargetFailureStatusSentence } from "../failure-interpretation.js";
 import { isCmsPublishIntentFailure, REPLAY_PUBLISH_INTENT_OPTION_ID, RESET_PUBLISH_INTENT_OPTION_ID } from "./cms-publish-owner-actions.js";

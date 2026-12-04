@@ -1,8 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { heartbeatRuns, issues, issueWorkProducts, missions, workflowRuns,
-  workflowStepOutputBindings, workflowStepRuns, type Db } from "@paperclipai/db";
-import type { MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
-import { workProductDelegatedProducerSchema, workProductProducerPromotionMarkerSchema, workProductProducerSchema, workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+  workflowStepOutputBindings, workflowStepRuns, type Db } from "@paperwork/db";
+import type { MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
+import { workProductDelegatedProducerSchema, workProductProducerPromotionMarkerSchema, workProductProducerSchema, workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { HttpError } from "../../errors.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { consumerDependsOnProducer, promoteDelegatedProducerProvenance } from "../workflow/producer-provenance-rebind.js";

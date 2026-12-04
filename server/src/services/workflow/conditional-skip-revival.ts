@@ -1,5 +1,5 @@
 import { and, eq, inArray, ne } from "drizzle-orm";
-import { workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { WorkflowExecutionContext, WorkflowStep } from "./dag-engine.js";
 import { buildStepRunMap, toConditionalStepObservation } from "./dag-step-observation.js";
 import { buildPredFactsMap, type ValidationVerdictObservation } from "./dag-readiness-facts.js";

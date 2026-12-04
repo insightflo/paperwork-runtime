@@ -1,4 +1,4 @@
-import type { agents, heartbeatRuns } from "@paperclipai/db";
+import type { agents, heartbeatRuns } from "@paperwork/db";
 import { enqueueAdapterFallbackRun, type HeartbeatRetryEnqueueDeps } from "./heartbeat-retry-enqueue.js";
 import type { resolveDevinLocalRoutingRecovery } from "./heartbeat-adapter-routing.js";
 

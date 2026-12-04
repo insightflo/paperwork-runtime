@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, companies, issues, missions, pluginEntities, plugins, type createDb } from "@paperclipai/db";
+import { agents, companies, issues, missions, pluginEntities, plugins, type createDb } from "@paperwork/db";
 import { missionService } from "../../services/missions.js";
 import { issueService } from "../../services/issues.js";
 import { missionPluginManifest } from "./mission-service-fixtures.js";

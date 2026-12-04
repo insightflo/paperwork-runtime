@@ -13,7 +13,7 @@
 // interpretation 필드만 바꾸는 후처리이며, 대조 후보에는 원인 적용본과 바이트-동일 원본을 함께
 // 둔다 — 패턴에 맞는 사유를 가진 구형 pending 카드가 해시 불일치로 409 되지 않게 한다.
 // 입력 스펙에 이후 추가되는 필드(예: prerequisiteNotice)는 당시 없던 값이므로 본체는 읽지 않는다.
-import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
+import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
 import { z } from "zod";
 import { unprocessable } from "../../errors.js";
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";

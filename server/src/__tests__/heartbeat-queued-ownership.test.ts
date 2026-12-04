@@ -2,7 +2,7 @@ import { calls, database, peerDatabase, drainOwner, drainPeer, evidence, finish,
   queuedWorld, readIssue, readRun, readWake, started, startQa } from "./heartbeat-queued-ownership-fixture.js";
 import { eq, sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { agents, agentWakeupRequests, heartbeatRuns, issues } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import { lockQueuedIssueAdmission } from "../services/heartbeat-queued-issue-admission.js";
 

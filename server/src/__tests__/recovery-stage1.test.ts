@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recoveryOptionSchema } from "@paperclipai/shared/validators/recovery-option";
+import { recoveryOptionSchema } from "@paperwork/shared/validators/recovery-option";
 import {
   RECOVERY_RISK_TABLE,
   lookupRecoveryRisk,

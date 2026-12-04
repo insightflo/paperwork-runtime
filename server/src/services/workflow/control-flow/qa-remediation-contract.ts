@@ -1,9 +1,9 @@
 // server/src/services/workflow/control-flow/qa-remediation-contract.ts
 
 import { and, count, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowTransitionEvents, workflowStepRuns } from "@paperclipai/db";
-import type { WorkflowQaRemediations, WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { workflowTransitionEvents, workflowStepRuns } from "@paperwork/db";
+import type { WorkflowQaRemediations, WorkflowVerdictFinding } from "@paperwork/shared";
 import type { EdgeBearingStep } from "./edge-condition.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;

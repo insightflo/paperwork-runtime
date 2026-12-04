@@ -7,11 +7,11 @@
 //   기존 structured-first 원장을 읽는다. hasMissionPlanQaCompletionLedger 는 issueService/heartbeat
 //   완료 게이트가 같은 영수증을 확인하게 한다. 표식이 있는데 명세가 사라지면 fail-closed(구형 fallback 금지).
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog, heartbeatRuns, issueComments, issues, missionPlanArtifacts, missionPlanQaVerdicts,
-} from "@paperclipai/db";
-import { planQaGateVerdictSchema as storedGateVerdictSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { planQaGateVerdictSchema as storedGateVerdictSchema } from "@paperwork/shared";
 import type { ValidationVerdict } from "../validation-verdict.js";
 import type { QualityDb } from "../quality/contract.js";
 import { readVerifiedPlanQaGate } from "./plan-qa-verified-gate.js";

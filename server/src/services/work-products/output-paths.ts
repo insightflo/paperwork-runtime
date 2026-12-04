@@ -1,7 +1,7 @@
 import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, projectWorkspaces } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies, projectWorkspaces } from "@paperwork/db";
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { SourceAttempt } from "@paperclipai/shared";
+import type { SourceAttempt } from "@paperwork/shared";
 import { companies } from "./companies.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
 import { qualityReviewItems } from "./quality_review_items.js";

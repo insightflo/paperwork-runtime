@@ -6,7 +6,7 @@ import {
   updateIssueSchema,
   type Issue,
   type IssueComment,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import {
   addCommonClientOptions,
   formatInlineRecord,

@@ -4,7 +4,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { activityLog, toolExecutionHeartbeats as table } from "@paperclipai/db";
+import { activityLog, toolExecutionHeartbeats as table } from "@paperwork/db";
 import { executeHttpWorkflowTool } from "../services/workflow/http-tool-adapter.js";
 import { event, httpConfig, policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 import { httpFixtures } from "./helpers/tool-progress-http.js";

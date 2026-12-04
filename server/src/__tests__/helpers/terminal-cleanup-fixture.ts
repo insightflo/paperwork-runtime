@@ -4,14 +4,14 @@ import type { ChildProcess } from "node:child_process";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
-import * as schema from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import * as schema from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { runningProcesses } from "../../adapters/utils.js";
 
 export async function terminalDatabase() {
   const require = createRequire(import.meta.url);
   const ormRequire = createRequire(require.resolve("drizzle-orm"));
-  const dbRequire = createRequire(require.resolve("@paperclipai/db"));
+  const dbRequire = createRequire(require.resolve("@paperwork/db"));
   const { PGlite } = await import(ormRequire.resolve("@electric-sql/pglite"));
   const { generateDrizzleJson, generateMigration } = dbRequire("drizzle-kit/api");
   const client = new PGlite();

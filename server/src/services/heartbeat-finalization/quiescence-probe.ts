@@ -1,6 +1,6 @@
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, missionAgentRuntimes, workspaceOperations, workspaceRuntimeServices } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, missionAgentRuntimes, workspaceOperations, workspaceRuntimeServices } from "@paperwork/db";
 import type { HeartbeatRun } from "./owner-capability.js";
 import { Q_STAGE } from "./stage-classifier.js";
 

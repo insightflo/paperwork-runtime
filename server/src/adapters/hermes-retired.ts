@@ -1,4 +1,4 @@
-import type { ServerAdapterModule } from "@paperclipai/adapter-utils";
+import type { ServerAdapterModule } from "@paperwork/adapter-utils";
 
 export const RETIRED_HERMES_MESSAGE =
   "The hermes_local adapter has been retired. Migrate existing agents to the Paperwork runtime or a supported local adapter (codex_local, claude_local, pi_local, commandcode_local).";

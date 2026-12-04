@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { and, desc, eq } from "drizzle-orm";
-import { agents, companies, heartbeatRuns, issues, missions, toolDefinitions, workflowStepRuns } from "@paperclipai/db";
+import { agents, companies, heartbeatRuns, issues, missions, toolDefinitions, workflowStepRuns } from "@paperwork/db";
 import { secretService } from "../../services/secrets.js";
 import { missionService } from "../../services/missions.js";
 import { issueService } from "../../services/issues.js";

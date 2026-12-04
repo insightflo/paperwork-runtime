@@ -4,7 +4,7 @@ vi.mock("../services/workflow/resume/reviewed-policy.js", async () => {
   const helper = await import("./helpers/workflow-resume-apply-fixture.js");
   return { REVIEWED_RESUME_POLICIES: helper.TEST_REVIEWED_POLICIES };
 });
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   applySigner,

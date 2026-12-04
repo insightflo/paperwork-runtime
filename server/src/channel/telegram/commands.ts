@@ -5,9 +5,9 @@
  * Wires up with channel registry via registerTelegramHandler().
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
-import { agents, approvals, issues, missions } from "@paperclipai/db";
+import { agents, approvals, issues, missions } from "@paperwork/db";
 import { getChannelRegistry } from "../index.js";
 import { persistChatId, registerChatId } from "./outbound.js";
 import {

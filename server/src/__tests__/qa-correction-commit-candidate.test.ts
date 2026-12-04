@@ -4,7 +4,7 @@ import { chmod, lstat, readFile, readlink, rename, symlink, unlink, writeFile } 
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { assets, issueAttachments, qualityActions, qualityPolicyUsage,
-  workflowStepOutputBindings, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowTransitionEvents } from "@paperwork/db";
 import { getStorageService, type PutFileResult } from "../storage/index.js";
 import * as artifactFiles from "../services/workflow/artifact-files.js";
 import { readVerifiedEvidenceUpload } from "../services/quality/evidence-store.js";

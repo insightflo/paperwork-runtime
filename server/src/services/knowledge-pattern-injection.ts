@@ -18,8 +18,8 @@
 
 import { createHash } from "node:crypto";
 import { and, or, gte, isNull, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companyKnowledgePatterns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companyKnowledgePatterns } from "@paperwork/db";
 import { selectRelatedKnowledgePatterns } from "./knowledge-pattern-relevance.js";
 
 export const PATTERN_INJECTION_LIMIT = 2;

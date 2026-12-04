@@ -5,9 +5,9 @@
 //   stdout, stderr, and prose are never execution authority.
 
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, missions, workflowTransitionEvents } from "@paperclipai/db";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { issues, missions, workflowTransitionEvents } from "@paperwork/db";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import {
   maybeConveneQaFailureHuddle,
   type MaybeConveneQaFailureHuddleResult,

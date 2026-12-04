@@ -17,8 +17,8 @@
 //   실행 프롬프트 주입은 별도 계약(관련도+게이트+측정 롤아웃 — knowledge-pattern-injection)으로만.
 
 import { and, eq, isNull, ne } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, companyKnowledgePatterns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, companyKnowledgePatterns } from "@paperwork/db";
 import type { AdoptionAssetRegistryEntry } from "./self-improvement-adoption-planner.js";
 import type { RelatedKnowledgePattern } from "./knowledge-pattern-relevance.js";
 import { findFuzzyDuplicateActivePattern } from "./knowledge-pattern-dedupe.js";

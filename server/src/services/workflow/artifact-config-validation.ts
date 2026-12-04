@@ -1,4 +1,4 @@
-import { artifactContractSchema, qaConfigSchema } from '@paperclipai/shared';
+import { artifactContractSchema, qaConfigSchema } from '@paperwork/shared';
 import { badRequest } from '../../errors.js';
 import { z } from 'zod';
 const policySchema = z.object({ deliveryVerification: z.literal('required').optional(), capAcceptance: z.literal('blocked').optional(), qaConfig: qaConfigSchema.optional() });

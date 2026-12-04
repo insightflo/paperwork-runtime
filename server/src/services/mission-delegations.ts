@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql, getTableColumns } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   companies,
@@ -8,7 +8,7 @@ import {
   issues,
   missionDelegations,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { badRequest, notFound, unprocessable } from "../errors.js";
 import { issueService } from "./issues.js";
 import { missionService, type MissionStatus } from "./missions.js";

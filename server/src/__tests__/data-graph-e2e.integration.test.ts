@@ -10,11 +10,11 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents, companies, issueWorkProducts, issues, missions, operatorDecisions, toolDefinitions,
   type OperatorDecisionDefinitionJson,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { appendOptionalDataGraphContext } from "../services/heartbeat-workflow-knowledge-context.js";
 import { DATA_GRAPH_QUERY_TOOL_SPEC, seedDataGraphQueryTool } from "../services/data-graph/data-graph-tool.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

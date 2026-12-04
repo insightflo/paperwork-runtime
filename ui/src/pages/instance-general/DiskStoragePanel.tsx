@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ARTIFACT_CLASS_BY_ID } from "@paperclipai/shared/disk-retention/artifact-registry";
+import { ARTIFACT_CLASS_BY_ID } from "@paperwork/shared/disk-retention/artifact-registry";
 import type {
   DiskPressureLevel,
   DiskStorageBreakdownReport,
   EffectiveDiskRetentionPolicy,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";

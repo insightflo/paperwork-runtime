@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
-import { companies, createDb, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { companies, createDb, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -56,7 +56,7 @@ describeEP("knowledge pattern injection (audience + freshness + relevance + roll
     createdAtOffsetDays?: number;
     supersededById?: string;
   }) {
-    const [card] = await db.insert((await import("@paperclipai/db")).companyKnowledgePatterns).values({
+    const [card] = await db.insert((await import("@paperwork/db")).companyKnowledgePatterns).values({
       companyId,
       kind: input.kind ?? "failure_mode",
       title: input.title,
@@ -70,9 +70,9 @@ describeEP("knowledge pattern injection (audience + freshness + relevance + roll
       supersededById: input.supersededById ?? null,
     }).returning();
     if (input.createdAtOffsetDays) {
-      await db.update((await import("@paperclipai/db")).companyKnowledgePatterns)
+      await db.update((await import("@paperwork/db")).companyKnowledgePatterns)
         .set({ createdAt: new Date(Date.now() - input.createdAtOffsetDays * 24 * 60 * 60 * 1000) })
-        .where(eq((await import("@paperclipai/db")).companyKnowledgePatterns.id, card!.id));
+        .where(eq((await import("@paperwork/db")).companyKnowledgePatterns.id, card!.id));
     }
     return card!;
   }
@@ -178,7 +178,7 @@ describeEP("knowledge pattern injection (audience + freshness + relevance + roll
 
   it("approve with audience='agent' curates the card for injection; default approval stays 'ops'", async () => {
     const svc = knowledgePatternsService(db);
-    const [createdOps] = await db.insert((await import("@paperclipai/db")).companyKnowledgePatterns).values({
+    const [createdOps] = await db.insert((await import("@paperwork/db")).companyKnowledgePatterns).values({
       companyId, kind: "failure_mode", title: "승인 기본 카드", summary: "ops 유지 검증",
       scopeTags: [], source: "auto_rework_draft", status: "draft", audience: "ops",
     }).returning();
@@ -186,7 +186,7 @@ describeEP("knowledge pattern injection (audience + freshness + relevance + roll
     expect(approved.status).toBe("active");
     expect(approved.audience).toBe("ops");
 
-    const [createdAgent] = await db.insert((await import("@paperclipai/db")).companyKnowledgePatterns).values({
+    const [createdAgent] = await db.insert((await import("@paperwork/db")).companyKnowledgePatterns).values({
       companyId, kind: "failure_mode", title: "주입 큐레이션 카드", summary: "agent 승인 검증",
       scopeTags: [], source: "operator", status: "draft", audience: "ops",
     }).returning();

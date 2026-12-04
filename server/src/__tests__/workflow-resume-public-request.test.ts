@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { workflowResumeRequests, type Db } from "@paperclipai/db";
+import { workflowResumeRequests, type Db } from "@paperwork/db";
 import {
   seedPreviewGraph, seedPreviewResumeRequest, startExecutionDefinitionFixture,
   type ExecutionDefinitionFixture, type PreviewGraph,

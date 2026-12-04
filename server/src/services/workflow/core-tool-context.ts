@@ -1,4 +1,4 @@
-import { heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 

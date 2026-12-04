@@ -13,6 +13,7 @@ const keyUserFacingFiles = [
 ];
 
 const technicalIdentifierPatterns = [
+  /^@paperwork\/\S*$/,
   /^@paperclipai\/\S*$/,
   /^paperclip[.:]\S*$/,
   /^paperclipai\/paperclip\/\S*$/,

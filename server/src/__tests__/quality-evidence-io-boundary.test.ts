@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { activityLog, assets, heartbeatRuns, issueAttachments, qualityActions,
-  qualityEvidenceRefs, qualityReviewItems } from "@paperclipai/db";
+  qualityEvidenceRefs, qualityReviewItems } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQaCorrection, type CorrectionFixture } from "./helpers/qa-correction-fixture.js";
 import { getStorageService } from "../storage/index.js";

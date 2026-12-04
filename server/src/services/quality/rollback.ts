@@ -9,12 +9,12 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog, evaluatorCandidateRuns, evaluatorVersions, qualityActions,
   qualityConsumerBindings,
-} from "@paperclipai/db";
-import { uuidSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { uuidSchema } from "@paperwork/shared";
 import { conflict, notFound } from "../../errors.js";
 import { getStorageService } from "../../storage/index.js";
 import { evidenceError, parseEvidence } from "./contract.js";

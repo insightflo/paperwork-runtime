@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, type Db, type heartbeatRuns } from "@paperclipai/db";
+import { agentWakeupRequests, type Db, type heartbeatRuns } from "@paperwork/db";
 import { readQaCorrectionWakeRef } from "./work-products/qa-correction-producer-attempt.js";
 
 export async function isCorrectionRun(execDb: Db, run: typeof heartbeatRuns.$inferSelect) {

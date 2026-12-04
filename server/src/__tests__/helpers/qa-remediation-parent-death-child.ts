@@ -1,4 +1,4 @@
-import { createDb } from "@paperclipai/db";
+import { createDb } from "@paperwork/db";
 import { QaRemediationFileOwner } from "../../services/workflow/control-flow/qa-remediation-file-owner.js";
 import type { QaFileOwnerRuntime } from "../../services/workflow/control-flow/qa-remediation-runtime.js";
 import { reconcileQaRemediationReservation } from "../../services/workflow/control-flow/qa-remediation-reconcile.js";

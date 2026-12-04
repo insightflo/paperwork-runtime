@@ -1,5 +1,5 @@
 import { describe } from "vitest";
-import { createDb, type Db } from "@paperclipai/db";
+import { createDb, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 
 export type QualityTestDb = { db: Db; close(): Promise<void> };

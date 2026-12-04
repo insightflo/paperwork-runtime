@@ -13,8 +13,8 @@
 // [authority] 내구 DB 레코드만이 권위(규칙 7/8, 파싱 권위 없음).
 import { sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import {
   recordSettlementWin,
   type SettlementTxResult,

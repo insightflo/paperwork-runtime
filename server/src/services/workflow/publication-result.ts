@@ -1,8 +1,8 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { artifactContractSchema, selectArtifactValues, type ArtifactContract, type ArtifactPublicationConfig } from "@paperclipai/shared";
-import { assetDigestSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { artifactContractSchema, selectArtifactValues, type ArtifactContract, type ArtifactPublicationConfig } from "@paperwork/shared";
+import { assetDigestSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { captureArtifactRoot, digest, readArtifactBytes, type ArtifactRoot } from "./artifact-files.js";
 import { isPathInsideOrEqual } from "../work-products/output-paths.js";
 import { writeArtifactFile } from "./artifact-writer.js";

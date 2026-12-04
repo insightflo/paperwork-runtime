@@ -1,4 +1,4 @@
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import { stringifyRunResultJson } from "./heartbeat-run-result-text.js";
 import { extractClaimedArtifactPathsFromText, isActionableClaimedArtifactPath, stripArtifactTokenPunctuation } from "./work-products/artifact-claim-paths.js";
 import path from "node:path";

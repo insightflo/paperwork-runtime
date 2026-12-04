@@ -5,8 +5,8 @@
 import { and, desc, eq } from "drizzle-orm";
 import {
   missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import type { MissionOwnerAction } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import type { MissionOwnerAction } from "@paperwork/shared/validators/mission-owner-authority";
 import { OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE } from "./owner-human-request-contract.js";
 export type OwnerActionResult = {
   schemaVersion: 1; actionId: string; operation: MissionOwnerAction["operation"];

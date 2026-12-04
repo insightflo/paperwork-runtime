@@ -1,4 +1,4 @@
-import { heartbeatRuns, type createDb } from "@paperclipai/db";
+import { heartbeatRuns, type createDb } from "@paperwork/db";
 import { recordMissionOwnerDecision, type MissionOwnerDecisionSubmission } from "../../services/missions/mission-owner-recovery-ledger.js";
 
 export function createMissionOwnerDecisionFixture(getDb: () => ReturnType<typeof createDb>) {

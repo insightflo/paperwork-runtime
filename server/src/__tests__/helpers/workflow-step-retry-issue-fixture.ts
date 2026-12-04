@@ -9,7 +9,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type createDb,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { syncWorkflowRunState } from "../../services/workflow/dag-engine.js";
 
 export type TestDb = ReturnType<typeof createDb>;

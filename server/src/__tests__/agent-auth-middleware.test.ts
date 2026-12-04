@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agentApiKeys, agents, authUsers, boardApiKeys, companyMemberships } from "@paperclipai/db";
+import { activityLog, agentApiKeys, agents, authUsers, boardApiKeys, companyMemberships } from "@paperwork/db";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
 import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";

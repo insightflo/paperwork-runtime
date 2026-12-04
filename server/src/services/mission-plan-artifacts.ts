@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { missionPlanArtifacts, missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { missionPlanArtifacts, missions } from "@paperwork/db";
 import { notFound } from "../errors.js";
 
 export type MissionPlanArtifact = typeof missionPlanArtifacts.$inferSelect;

@@ -20,7 +20,7 @@ import {
   agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issueWorkProducts, issues, missions,
   startEmbeddedPostgresTestDatabase, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordWorkflowValidationVerdict } from "../services/workflow/validation-verdict-ledger.js";
 import { seedInternalAdmissionWorld, executeAdmissionFixtureAdapter } from "./helpers/qa-remediation-admission-public-fixture.js";
 vi.mock("../adapters/index.js", async original => ({ ...await original<typeof import("../adapters/index.js")>(),

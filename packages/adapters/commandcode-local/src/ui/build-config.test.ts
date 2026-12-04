@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CreateConfigValues } from "@paperclipai/adapter-utils";
+import type { CreateConfigValues } from "@paperwork/adapter-utils";
 import { buildCommandCodeLocalConfig } from "./build-config.js";
 
 function baseValues(overrides: Partial<CreateConfigValues> = {}): CreateConfigValues {

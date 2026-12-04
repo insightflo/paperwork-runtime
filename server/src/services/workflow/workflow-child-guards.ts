@@ -4,11 +4,11 @@
 //   스텝 판별, CYCLE DFS(정의 그래프; 자기참조 거부, diamond 허용), DEPTH 보행,
 //   strict 토큰 검출 정규식. 모든 판정은 구조화 레코드만 읽는다(규칙 7/8).
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 
 /** 자식 run 체인 깊이 상한(부모=1, 자식=2, …). 초과 시 child_depth_exceeded. */

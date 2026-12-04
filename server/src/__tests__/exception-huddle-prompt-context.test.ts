@@ -3,7 +3,7 @@ import {
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleDecision,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import { buildExceptionHuddlePromptContext } from "../services/missions/exception-huddle-prompt-context.js";
 
 const baseMetadata = {

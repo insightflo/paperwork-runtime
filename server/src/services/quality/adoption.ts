@@ -6,15 +6,15 @@
 // [ordering] §3.3: policy usage → group → action → binding 잠금. 회사·정확한 template/base 조건만 쓴다.
 
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog, evaluatorVersions, qualityActionGroups, qualityActions, qualityConsumerBindings,
   qualityOccurrences, qualityPolicyUsage, qualityPolicyVersions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   addendumCheckSchema, evaluationScopeSchema, qualityKeySchema, qualityPolicySchema, retryEnvelopeSchema,
   uuidSchema, type AddendumCheck, type QualityKey,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { z } from "zod";
 import { conflict, forbidden, notFound } from "../../errors.js";
 import { getStorageService } from "../../storage/index.js";

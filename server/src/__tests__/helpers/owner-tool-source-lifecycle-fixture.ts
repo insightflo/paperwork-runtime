@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import type { AdapterExecutionResult } from "@paperclipai/adapter-utils";
+import type { AdapterExecutionResult } from "@paperwork/adapter-utils";
 import {
   heartbeatRuns, issues, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
   workflowTerminalDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
 import { seedToolRecoveryScenario } from "./tool-recovery-scenario.js";
 import { buildMissionSupervisionContext } from "../../services/missions/mission-supervision-context.js";
 import { recordMissionOwnerDecision } from "../../services/missions/mission-owner-recovery-ledger.js";

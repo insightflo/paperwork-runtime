@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, agentToolGrants, companies, createDb, heartbeatRuns, issues, issueWorkProducts,
   missions, toolDefinitions, workflowDefinitions, workflowRecoveryAuthorities, workflowRuns,
-  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createFrozenRun } from "./helpers/workflow-frozen-execution-fixture.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
@@ -15,7 +15,7 @@ import { completeWorkflowToolStepFromResult, processQueuedWorkflowToolStepRuns,
 import { getMissionOwnerActionResult } from "../services/missions/mission-owner-execute.js";
 import { selectOfficialWorkProduct } from "../services/workflow/workproduct-selector.js";
 import { promoteDelegatedProducerProvenance } from "../services/workflow/producer-provenance-rebind.js";
-import { missionOwnerExecuteSchema } from "@paperclipai/shared/validators/mission-owner-authority";
+import { missionOwnerExecuteSchema } from "@paperwork/shared/validators/mission-owner-authority";
 import { buildToolStepRecoveryDescription } from "../services/missions/tool-step-recovery-description.js";
 
 let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: ReturnType<typeof createDb>;

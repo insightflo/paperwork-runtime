@@ -10,7 +10,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { database } from "./helpers/qa-receipt-fixture.js";
 import { agentArtifactFixture } from "./helpers/agent-artifact-tool-fixture.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";

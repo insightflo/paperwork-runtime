@@ -1,6 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
-import { missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import type { OriginalWorkflowAuthority } from "../plugin-tool-execution-receipt.js";
 import type { WorkflowStep } from "./dag-engine.js";
 

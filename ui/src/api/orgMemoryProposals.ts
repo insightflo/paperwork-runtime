@@ -2,7 +2,7 @@ import type {
   Approval,
   ApprovalStatus,
   CompanyInstructionFileDetail,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 export interface OrgMemoryProposalPayload {

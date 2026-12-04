@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { missionPlanTemplates } from "@paperclipai/db";
-import type { CreateMissionPlanTemplate, DuplicateMissionPlanTemplate, UpdateMissionPlanTemplate } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { missionPlanTemplates } from "@paperwork/db";
+import type { CreateMissionPlanTemplate, DuplicateMissionPlanTemplate, UpdateMissionPlanTemplate } from "@paperwork/shared";
 import { notFound, unprocessable } from "../../errors.js";
 import { DEFAULT_MISSION_PLAN_TEMPLATES } from "./mission-plan-template-defaults.js";
 

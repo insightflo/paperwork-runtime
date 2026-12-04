@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { effectIntents, missions, toolDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { effectIntents, missions, toolDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict, HttpError } from "../../errors.js";
 import { TERMINAL_MISSION_STATUSES } from "../missions/mission-runtime-manager.js";
 import { loadMissionLatestCompletedRunProof } from "../missions/operator-decision-mission-scope.js";

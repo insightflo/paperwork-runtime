@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PaperclipPluginManifestV1, PluginRecord } from "@paperclipai/shared";
+import type { PaperclipPluginManifestV1, PluginRecord } from "@paperwork/shared";
 import type { PluginRuntimeServices } from "../services/plugin-loader.js";
 
 const mockRegistry = vi.hoisted(() => ({

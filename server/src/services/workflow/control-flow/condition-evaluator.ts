@@ -18,7 +18,7 @@ import {
   type WorkflowCondition,
   type WorkflowConditionGroup,
   type WorkflowConditionSource,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { WorkProductConditionWaitableError } from "./waitable-condition-error.js";
 
 const ERROR_PREFIX = "Workflow IF condition failed:";

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { Router, type Request } from "express";
-import type { Db } from "@paperclipai/db";
-import { issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues } from "@paperwork/db";
 import {
   cancelOperatorDecisionSchema,
   createOperatorDecisionSchema,
@@ -9,7 +9,7 @@ import {
   operatorDecisionOutcomeInputSchema,
   operatorDecisionResolveInputSchema,
   retryOperatorDecisionContinuationSchema,
-} from "@paperclipai/shared/validators/operator-decision";
+} from "@paperwork/shared/validators/operator-decision";
 import { forbidden, unauthorized } from "../errors.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { logActivity } from "../services/activity-log.js";

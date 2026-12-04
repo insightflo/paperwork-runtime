@@ -1,4 +1,4 @@
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import {
   runtimeExecutionIdentitySchema,

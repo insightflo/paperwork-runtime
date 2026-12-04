@@ -8,8 +8,8 @@
 //   은 plain authorization 이 아니다. 수리/수동 resume 경로는 존재하지 않는다(D3/D5).
 // [authority] 모든 판정은 구조화 DB 레코드만 읽는다(규칙 7/8).
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations } from "@paperwork/db";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { isWorkflowChildStep } from "./workflow-child-guards.js";
 import {

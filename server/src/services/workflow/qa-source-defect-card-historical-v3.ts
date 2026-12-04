@@ -1,7 +1,7 @@
 // Frozen v3 card identity builder. This code reproduces baseline 208ceb36 only for matching
 // already-persisted decisions; it is never used to route or execute current findings.
 import { createHash } from "node:crypto";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import type { SystemLanguage } from "../missions/system-language.js";
 
 const QA_SOURCE_DEFECT_CARD_SOURCE_TYPE = "workflow_qa_rejection";

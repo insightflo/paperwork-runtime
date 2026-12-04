@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { agents, agentToolGrants, companies, issues, missions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentToolGrants, companies, issues, missions, toolDefinitions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { admittedProducer } from "./admitted-producer.js";
 import { workProductService } from "../../services/work-products.js";
 import { workflowService } from "../../services/workflow/engine.js";

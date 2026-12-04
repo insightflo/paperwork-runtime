@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ProviderQuotaResult, QuotaWindow } from "@paperclipai/shared";
+import type { ProviderQuotaResult, QuotaWindow } from "@paperwork/shared";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProviderUsageRingItem, sortQuotaProvidersByDepletion } from "./ProviderUsageRings";
 

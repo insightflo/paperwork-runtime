@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("../services/public-https-request.js", () => ({ requestPublicHttps: transport.request }));

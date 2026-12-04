@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { eq } from "drizzle-orm";
-import { createDb, agents, agentWakeupRequests, companies, heartbeatRuns, instanceSettings, issues } from "@paperclipai/db";
+import { createDb, agents, agentWakeupRequests, companies, heartbeatRuns, instanceSettings, issues } from "@paperwork/db";
 import { runningProcesses } from "../../adapters/index.ts";
 import { setHeartbeatRunStatus } from "../../services/heartbeat.ts";
 import { createHeartbeatQueuedStaleRecovery } from "../../services/heartbeat-queued-stale-recovery.ts";

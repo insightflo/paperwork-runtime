@@ -2,8 +2,8 @@ import { isDeepStrictEqual as same } from "node:util";
 import { and, eq, inArray, is, or } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, qualityActions,
-  qualityActionGroups, qualityPolicyVersions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import { qualityPolicySchema, retryEnvelopeSchema } from "@paperclipai/shared";
+  qualityActionGroups, qualityPolicyVersions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { qualityPolicySchema, retryEnvelopeSchema } from "@paperwork/shared";
 import { conflict } from "../errors.js";
 import { budgetBlockers } from "./workflow/resume/preview-facts.js";
 import { budgetService } from "./budgets.js";

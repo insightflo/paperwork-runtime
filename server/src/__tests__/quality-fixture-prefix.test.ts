@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { inArray } from "drizzle-orm";
-import { companies } from "@paperclipai/db";
+import { companies } from "@paperwork/db";
 import { createQaCorrectionTestDb } from "./helpers/qa-correction-fixture.js";
 import { seedQualityFixture } from "./helpers/quality-fixture.js";
 

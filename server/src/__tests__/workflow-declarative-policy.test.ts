@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { workflowStepDefinitionSchema } from '@paperclipai/shared';
+import { workflowStepDefinitionSchema } from '@paperwork/shared';
 import { classifyWorkflowStepRole } from '../services/workflow-step-role.js';
 import { isDeliveryReadbackStep, isDeliveryRelevantStep } from '../services/workflow/delivery-verification-gate.js';
 import { buildWorkflowExecutionSteps } from '../services/workflow/execution-steps.js';

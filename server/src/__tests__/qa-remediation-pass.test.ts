@@ -33,7 +33,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { applyBackEdgeReworkPass } from "../services/workflow/control-flow/loop-driver.js";
 import { loadLatestQaRemediations } from "../services/workflow/validation-verdict-ledger.js";

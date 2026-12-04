@@ -3,7 +3,7 @@ import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { companies, toolDefinitions, workflowStepRuns } from "@paperclipai/db";
+import { companies, toolDefinitions, workflowStepRuns } from "@paperwork/db";
 import { database, fixture } from "./helpers/qa-receipt-fixture.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import { freezeArtifactAttempt } from "../services/workflow/artifact-contract-runtime.js";

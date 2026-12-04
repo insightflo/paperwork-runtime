@@ -3,7 +3,7 @@ import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck, GitBranch } from "lucide
 import { formatCents } from "../lib/utils";
 import { ReplacementApprovalPayload } from "./ReplacementApprovalPayload";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 import { humanLabel } from "../lib/humanLabels";
 
 const VIEWER_CLASS =

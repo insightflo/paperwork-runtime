@@ -14,7 +14,7 @@ The deployment is intentionally server-side:
 6. A1 checks the internal and public health endpoints.
 
 Running `pnpm build` on A1 includes the UI build because the workspace build runs
-the `@paperclipai/ui` package build.
+the `@paperwork/ui` package build.
 
 ## Required GitHub Secrets
 

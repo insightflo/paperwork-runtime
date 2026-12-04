@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { InstanceExperimentalSettings, PatchInstanceExperimentalSettings } from "@paperclipai/shared";
+import type { InstanceExperimentalSettings, PatchInstanceExperimentalSettings } from "@paperwork/shared";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { agentsApi } from "../api/agents";

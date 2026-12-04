@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { and, eq, ne } from "drizzle-orm";
-import { heartbeatRuns, issueWorkProducts, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issueWorkProducts, type Db } from "@paperwork/db";
 import { workProductProducerRebindMarkerSchema, workProductProducerSchema,
-  type WorkProductSelectors } from "@paperclipai/shared/validators/workflow-artifact";
+  type WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { badRequest, conflict } from "../../errors.js";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 import { producerAttempt } from "../work-products/producer-attempt.js";

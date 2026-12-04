@@ -7,7 +7,7 @@ import {
   createDb,
   workflowDefinitions,
   workflowWebhookDeliveries,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { freshCompany } from "./helpers/bounded-reads-test-utils.js";
 import { secretService } from "../services/secrets.js";
 import {

@@ -1,6 +1,6 @@
-import type { HumanOperatorRequestStateV1 } from "@paperclipai/shared/types/human-operator-request-state";
+import type { HumanOperatorRequestStateV1 } from "@paperwork/shared/types/human-operator-request-state";
 import type { MissionHumanOperatorRequest, MissionListItem, MissionStatus } from "../api/missions";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 
 export type HumanOperatorLifecycle = "active" | "paused" | "terminal" | "unknown" | "unscoped";
 export type HumanOperatorRequestStateProblem = "legacy" | "malformed" | "scope-conflict" | "card-conflict" | "duplicate-decision";

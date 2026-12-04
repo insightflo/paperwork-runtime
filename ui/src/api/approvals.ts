@@ -1,4 +1,4 @@
-import type { Approval, ApprovalComment, Issue } from "@paperclipai/shared";
+import type { Approval, ApprovalComment, Issue } from "@paperwork/shared";
 import { api } from "./client";
 
 /** [휴먼카드 해석] 표시 전용 해석 스냅숋 — 서버 card_human_summaries 뷰. */

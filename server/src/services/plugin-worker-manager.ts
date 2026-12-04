@@ -21,7 +21,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface, type Interface as ReadlineInterface } from "node:readline";
-import type { PaperclipPluginManifestV1 } from "@paperclipai/shared";
+import type { PaperclipPluginManifestV1 } from "@paperwork/shared";
 import {
   JSONRPC_VERSION,
   JSONRPC_ERROR_CODES,
@@ -32,7 +32,7 @@ import {
   isJsonRpcRequest,
   isJsonRpcNotification,
   JsonRpcParseError,
-} from "@paperclipai/plugin-sdk";
+} from "@paperwork/plugin-sdk";
 import type {
   JsonRpcResponse,
   JsonRpcRequest,
@@ -42,7 +42,7 @@ import type {
   WorkerToHostMethodName,
   WorkerToHostMethods,
   InitializeParams,
-} from "@paperclipai/plugin-sdk";
+} from "@paperwork/plugin-sdk";
 import { logger } from "../middleware/logger.js";
 import { createJobRetention, createWorkerRpc, type ObservedJob, type ObservedTool, type PendingRequest } from "./plugin-job-rpc.js";
 import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";

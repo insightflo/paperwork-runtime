@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { toolDefinitions, workflowStepRuns, type Db } from "@paperclipai/db";
+import { toolDefinitions, workflowStepRuns, type Db } from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createFrozenRun,

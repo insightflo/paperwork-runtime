@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, missions, operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, missions, operatorDecisions } from "@paperwork/db";
 import {
   loadApplyRequestRows,
   loadApplyRunRow,

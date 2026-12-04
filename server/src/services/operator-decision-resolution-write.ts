@@ -1,7 +1,7 @@
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, companies, issues, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import type { Db } from "@paperwork/db";
+import { activityLog, companies, issues, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { normalizeSystemLanguage, type SystemLanguage } from "./missions/system-language.js";

@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { companies, companyMemberships, type Db } from "@paperclipai/db";
-import { LIVE_EVENT_TYPES, type LiveEvent } from "@paperclipai/shared";
+import { companies, companyMemberships, type Db } from "@paperwork/db";
+import { LIVE_EVENT_TYPES, type LiveEvent } from "@paperwork/shared";
 import { publishLiveEvent } from "../services/live-events.js";
 import { createSessionTurnRegistry } from "../services/session-turn-registry.js";
 import {

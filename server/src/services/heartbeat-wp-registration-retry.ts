@@ -7,8 +7,8 @@
 //   1회 큐잉하며, 두 번째 적중부터는 heartbeat.ts 의 기존 blocked + 오너 에스컬레이션 경로를 그대로
 //   따른다. 산출물 등록 게이트 자체(work-product DB 레코드 권위)는 변경하지 않는다.
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import type { WakeupOptions } from "./heartbeat-wake-context.js";
 

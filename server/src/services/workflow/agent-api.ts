@@ -1,11 +1,11 @@
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import { issues, issueWorkProducts } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, issueWorkProducts } from "@paperwork/db";
 import { and, eq, ne } from "drizzle-orm";
 import type {
   WorkflowArtifactRegister,
   WorkflowIssueComplete,
-} from "@paperclipai/shared/validators/workflow-agent-api";
+} from "@paperwork/shared/validators/workflow-agent-api";
 import { notFound, unprocessable } from "../../errors.js";
 import { issueService } from "../issues.js";
 import { toIssueWorkProduct, workProductService } from "../work-products.js";

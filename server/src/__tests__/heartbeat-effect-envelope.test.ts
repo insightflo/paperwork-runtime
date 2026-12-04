@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { agents, companies, createDb, effectIntents, heartbeatRuns } from "@paperclipai/db";
+import { agents, companies, createDb, effectIntents, heartbeatRuns } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

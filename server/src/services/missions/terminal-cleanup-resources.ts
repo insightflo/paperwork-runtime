@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   agentRuntimeState,
@@ -8,7 +8,7 @@ import {
   issues,
   missionAgentRuntimes,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { MissionTerminalCleanupDb, MissionTerminalCleanupInput } from "./terminal-cleanup-fence.js";
 import { ACTIVE_MISSION_RUNTIME_STATUSES } from "./mission-runtime-manager.js";
 import { captureMissionTerminalProcesses } from "./terminal-cleanup-processes.js";

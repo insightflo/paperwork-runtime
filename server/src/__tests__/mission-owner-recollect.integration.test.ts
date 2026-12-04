@@ -16,7 +16,7 @@ import {
   agentToolGrants, agents, companies, createDb, heartbeatRuns, issueComments, issues,
   missionPlanDecisionSubmissions, missions, toolDefinitions, workflowDefinitions,
   workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { board } from "./helpers/workflow-seed-world.js";
 import { paqoDefinitionSteps, slice1Decision, slice1Unit, slice1World } from "./helpers/mission-revision-slice1-world.js";

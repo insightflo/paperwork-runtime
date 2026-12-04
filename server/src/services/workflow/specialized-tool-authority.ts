@@ -1,6 +1,6 @@
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { jsonEqual, validRequest, type RetainedToolRequest, type SpecializedToolAuthority } from "../plugin-tool-receipt-envelope.js";
 import { isStructuralGateStep, readStructuralGateProducerToken, sameStructuralGateProducerToken } from "./control-flow/structural-gate.js";
 import { loadExecutionDefinition, type TransactionDb } from "./execution-definition.js";

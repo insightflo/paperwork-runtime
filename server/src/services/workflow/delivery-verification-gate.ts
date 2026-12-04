@@ -3,7 +3,7 @@
 
 import type { WorkflowStep } from "./dag-engine.js";
 import { buildVerificationBeforeCompletionCriteria } from "../missions/mission-quality-contract.js";
-import { artifactContractSchema } from '@paperclipai/shared';
+import { artifactContractSchema } from '@paperwork/shared';
 
 const DELIVERY_CRITERIA_MARKER = "Delivery Verification:";
 export interface DeliveryPolicyStep {

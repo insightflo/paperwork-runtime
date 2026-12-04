@@ -9,9 +9,9 @@ import {
   type AdapterExecutionContext,
   type AdapterExecutionResult,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
-import { asBoolean, asNumber, asString, parseJson, parseObject, runChildProcess, runningProcesses } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
+import { asBoolean, asNumber, asString, parseJson, parseObject, runChildProcess, runningProcesses } from "@paperwork/adapter-utils/server-utils";
 import { buildClaudeArgs, buildClaudeVisionDelegationBrief } from "./claude-flavor.js";
 import { detectClaudeLoginRequired, isClaudeUnknownSessionError, parseClaudeStreamJson } from "./parse.js";
 import { createClaudeSessionReporter, isClaudeApiOverloaded, readApiErrorStatus, toClaudeAdapterResult, type ClaudeSessionContext } from "./result-mapping.js";

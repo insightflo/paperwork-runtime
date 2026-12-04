@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { and, eq, isNull, or } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, heartbeatRuns, documents, issueComments, issueDocuments, issueWorkProducts, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, heartbeatRuns, documents, issueComments, issueDocuments, issueWorkProducts, issues } from "@paperwork/db";
 import { completeLinkedWorkflowStepRunsForIssue } from "./workflow/issue-step-closeout.js";
 import { isPathInsideOrEqual } from "./work-products/output-paths.js";
 import { extractExplicitArtifactPaths, extractExplicitArtifactUrls, isActionableClaimedArtifactPath } from "./work-products/artifact-claim-paths.js";

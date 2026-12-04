@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { SQL } from "drizzle-orm";
 import {
   activityLog,
@@ -13,7 +13,7 @@ import {
   toolAuditLog,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { and, eq, inArray, or } from "drizzle-orm";
 import type { MissionExecutionUnit, MissionExecutionStatus, MissionRuntimeLivenessEntry } from "./mission-execution-sources.js";
 import { listMissionExecutionSourceSnapshots, normalizeMissionExecutionStatus } from "./mission-execution-sources.js";

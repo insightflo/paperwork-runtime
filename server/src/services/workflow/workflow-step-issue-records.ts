@@ -7,10 +7,10 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { conflict } from "../../errors.js";
-import type { NativeBinding } from "@paperclipai/shared";
+import type { NativeBinding } from "@paperwork/shared";
 
 export type WorkflowStepIssueDb = Pick<Db, "select" | "insert" | "update">;
 

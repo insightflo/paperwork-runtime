@@ -21,8 +21,8 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { SourceAttempt } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { SourceAttempt } from "@paperwork/shared";
 
 const { executeSpy } = vi.hoisted(() => ({ executeSpy: vi.fn() }));
 vi.mock("../adapters/index.js", () => ({

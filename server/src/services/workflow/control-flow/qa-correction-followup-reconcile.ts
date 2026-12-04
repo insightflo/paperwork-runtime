@@ -9,9 +9,9 @@ import { isDeepStrictEqual as same } from "node:util";
 import { and, eq, inArray, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, missions, workflowRuns,
-  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { loadConfig } from "../../../config.js";
-import { workProductProducerSchema, type WorkflowVerdictFinding } from "@paperclipai/shared";
+import { workProductProducerSchema, type WorkflowVerdictFinding } from "@paperwork/shared";
 import { createReplacementRootNotifications, currentReplacementRootNotifications,
   validateAndRegisterQaCorrectionRootDrain, withReplacementRootNotificationDb,
   type ReplacementRootNotifications } from "../../issue-assignment-wakeup.js";

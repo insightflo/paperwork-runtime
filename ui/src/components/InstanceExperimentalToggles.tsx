@@ -1,4 +1,4 @@
-import type { InstanceExperimentalSettings, PatchInstanceExperimentalSettings } from "@paperclipai/shared";
+import type { InstanceExperimentalSettings, PatchInstanceExperimentalSettings } from "@paperwork/shared";
 import { cn } from "../lib/utils";
 
 const toggles = [

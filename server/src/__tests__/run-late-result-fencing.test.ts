@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, issues, workflowStepRuns, type Db } from "@paperclipai/db";
+import { createDb, issues, workflowStepRuns, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { cleanupTerminalBoundaryTables, seedBoundaryWorld, stepRunsOf, type BoundaryWorld } from "./helpers/run-terminal-boundary-fixture.js";
 import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";

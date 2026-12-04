@@ -2,9 +2,9 @@ import { z } from "zod";
 import {
   activityLog, agentWakeupRequests, heartbeatRuns, issueWorkProducts,
   toolExecutionHeartbeats, workflowRuns, workflowStepRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import {
   readWorkflowAttemptProof, workflowAttemptProofSchema,
 } from "./heartbeat-finalization/workflow-attempt-proof.js";

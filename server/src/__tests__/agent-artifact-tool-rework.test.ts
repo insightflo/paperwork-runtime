@@ -5,7 +5,7 @@ import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
 import * as toolContext from '../services/workflow/core-tool-context.js';
-import { heartbeatRuns, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from '@paperclipai/db';
+import { heartbeatRuns, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from '@paperwork/db';
 import { agentArtifactFixture } from './helpers/agent-artifact-tool-fixture.js';
 import { admittedProducer } from './helpers/admitted-producer.js';
 import { resetStepRunForRework } from '../services/workflow/control-flow/step-reset.js';

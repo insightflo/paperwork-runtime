@@ -1,5 +1,5 @@
-import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missionPlanArtifacts, missionPlanQaVerdicts } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { revisionBoardWaitingMissionIds } from "./revision-board-wait.js";
 import { asRecord, trimmedString } from "./supervision-helpers.js";

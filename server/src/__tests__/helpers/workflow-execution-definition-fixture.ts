@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createDb, type Db } from "@paperclipai/db";
+import { createDb, type Db } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

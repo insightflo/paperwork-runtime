@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
-import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict } from "../../../errors.js";
 import { readAdmittedWorkflowIdentity } from "../../heartbeat-finalization/producer-identity.js";
 import { readWorkflowAttemptProof, withoutWorkflowAttemptProof } from "../../heartbeat-finalization/workflow-attempt-proof.js";

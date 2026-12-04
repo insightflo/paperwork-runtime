@@ -1,5 +1,5 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import type { CompanyWorkProductStorageConfig } from "@paperclipai/shared/validators/company-work-product-storage";
+import type { CompanyWorkProductStorageConfig } from "@paperwork/shared/validators/company-work-product-storage";
 import { sha, fail } from "../workflow-resume-cu-contract.js";
 import { safeWorkProductPathSegment } from "../work-products/output-paths.js";
 import type { WorkflowArtifactMirrorDeps, WorkflowArtifactStorageMirror } from "./artifact-mirror.js";

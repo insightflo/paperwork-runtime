@@ -5,11 +5,11 @@
 //   추가됐다: required 정책 대상인데 추가 항목이 철회·비활성된 템플릿의 신규 검토 실행은 차단된다.
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { issueAttachments, issues, type Db } from "@paperclipai/db";
+import { issueAttachments, issues, type Db } from "@paperwork/db";
 import {
   addendumCheckSchema, artifactRefSchema, planQaScopeSchema, uuidSchema,
   type AddendumCheck, type ArtifactRef, type PlanQaScope,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { unprocessable } from "../../errors.js";
 import { readVerifiedArtifact } from "../quality/evidence-store.js";
 import { verifyEvidenceScope } from "../quality/evidence-verifier.js";

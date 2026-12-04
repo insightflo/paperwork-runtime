@@ -6,7 +6,7 @@
 //   에이전트에 대한 쓰기는 절대 없다 (관찰·진단 전용).
 
 import { and, eq, gte, ne } from "drizzle-orm";
-import { agents, heartbeatRuns, workflowDefinitions, type Db } from "@paperclipai/db";
+import { agents, heartbeatRuns, workflowDefinitions, type Db } from "@paperwork/db";
 import {
   collectAgentConfigHygieneWarnings,
   collectWorkflowAuthoringWarnings,

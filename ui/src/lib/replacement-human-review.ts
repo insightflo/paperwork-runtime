@@ -1,5 +1,5 @@
-import { humanReviewPacketSchema, type Approval } from "@paperclipai/shared";
-import { replacementApprovalPayloadSchema } from "@paperclipai/shared/validators/workflow-replacement";
+import { humanReviewPacketSchema, type Approval } from "@paperwork/shared";
+import { replacementApprovalPayloadSchema } from "@paperwork/shared/validators/workflow-replacement";
 
 export function replacementHumanReview(approval: Approval) {
   const result = replacementApprovalPayloadSchema.safeParse(approval.payload);

@@ -1,4 +1,4 @@
-import type { PermissionKey } from "@paperclipai/shared";
+import type { PermissionKey } from "@paperwork/shared";
 import type { AccessGrantInput, CompanyAccessMember } from "../../api/access";
 
 export type GrantLike = {

@@ -1,7 +1,7 @@
 import { adapter, database, drain, fixture, flag, stopped } from "./helpers/heartbeat-producer-fixture.js";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agentWakeupRequests, workflowStepRuns } from "@paperclipai/db";
+import { agentWakeupRequests, workflowStepRuns } from "@paperwork/db";
 import { claimHeartbeatWithRecoveryGuard } from "../services/heartbeat-recovery-guard.js";
 import { resetStepRunForRework } from "../services/workflow/control-flow/step-reset.js";
 import { enqueueAdapterFallbackRun } from "../services/heartbeat-retry-enqueue.js";

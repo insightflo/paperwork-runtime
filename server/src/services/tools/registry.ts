@@ -4,8 +4,8 @@
  * Manages tool definitions, audit logging, and tool dispatch with worktree integration.
  */
 
-import type { Db } from "@paperclipai/db";
-import { toolDefinitions, toolAuditLog, agents, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { toolDefinitions, toolAuditLog, agents, issues } from "@paperwork/db";
 import { eq, and, desc } from "drizzle-orm";
 import crypto from "node:crypto";
 import { validateToolArtifactContract } from '../workflow/artifact-config-validation.js';

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
-import { agents, companies, type createDb } from "@paperclipai/db";
+import { agents, companies, type createDb } from "@paperwork/db";
 import { missionService } from "../../services/missions.js";
 
 export function registerMissionOwnerCreationCase(getDb: () => ReturnType<typeof createDb>) {

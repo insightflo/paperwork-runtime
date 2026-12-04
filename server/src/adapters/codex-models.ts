@@ -1,5 +1,5 @@
 import type { AdapterModel } from "./types.js";
-import { models as codexFallbackModels } from "@paperclipai/adapter-codex-local";
+import { models as codexFallbackModels } from "@paperwork/adapter-codex-local";
 import { readConfigFile } from "../config-file.js";
 import { dedupeAdapterModels, discoverModelsFromLocalCli } from "./local-cli-models.js";
 

@@ -4,11 +4,11 @@ import {
   collabMessages,
   collabThreads,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import {
   sweepTimedOutExceptionHuddles,
   type ExceptionHuddleTimeoutChairWakeup,

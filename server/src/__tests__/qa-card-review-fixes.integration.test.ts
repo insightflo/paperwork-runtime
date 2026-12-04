@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import { activityLog, companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import { eq } from "drizzle-orm";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import * as decisionWrites from "../services/operator-decisions-write.js";

@@ -1,11 +1,11 @@
-import type { Db } from "@paperclipai/db";
-import { companies, instanceSettings } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies, instanceSettings } from "@paperwork/db";
 import {
   type InstanceGeneralSettings, type InstanceExperimentalSettings, instanceExperimentalSettingsSchema, judgmentBaseUrlSchema,
   judgmentModelIdSchema, type PatchInstanceGeneralSettings, type PatchInstanceExperimentalSettings, type InstanceSettings,
-} from "@paperclipai/shared";
-import type { LlmStructuredConnectionTestResult } from "@paperclipai/shared/types/instance";
-import { hiddenModelsSchema, llmStructuredProviderFieldsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema, type LlmStructuredTestConnectionInput } from "@paperclipai/shared/validators/instance";
+} from "@paperwork/shared";
+import type { LlmStructuredConnectionTestResult } from "@paperwork/shared/types/instance";
+import { hiddenModelsSchema, llmStructuredProviderFieldsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema, type LlmStructuredTestConnectionInput } from "@paperwork/shared/validators/instance";
 import { eq } from "drizzle-orm";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import type { StoredSecretVersionMaterial } from "../secrets/types.js";

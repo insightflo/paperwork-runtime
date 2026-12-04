@@ -6,7 +6,7 @@ import type {
   MissionPlanTemplate,
   MissionPlanTemplateList,
   UpdateMissionPlanTemplateRequest,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 function companyInstructionsPath(companyId: string, suffix = "") {

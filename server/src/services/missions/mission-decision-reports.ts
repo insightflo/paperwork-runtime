@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db, MissionRollingDecisionRecord } from "@paperclipai/db";
-import { missionRollingState } from "@paperclipai/db";
+import type { Db, MissionRollingDecisionRecord } from "@paperwork/db";
+import { missionRollingState } from "@paperwork/db";
 import { unprocessable } from "../../errors.js";
 import { buildMissionStateMarkdown, mergeDecisionRecords } from "./mission-runtime-manager.js";
 import { applyMissionDecisionEvidenceStaleness } from "./mission-decision-evidence-staleness.js";

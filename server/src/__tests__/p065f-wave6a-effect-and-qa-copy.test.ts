@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb, effectIntents } from "@paperclipai/db";
-import { artifactContractSchema, type ArtifactContract } from "@paperclipai/shared";
+import { companies, createDb, effectIntents } from "@paperwork/db";
+import { artifactContractSchema, type ArtifactContract } from "@paperwork/shared";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   CMS_PUBLISH_EFFECT_KIND,

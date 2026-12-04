@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { CadenceVerdict } from "../services/mission-oversight-cadence.js";
 import { createMissionOversightFailureLane } from "../services/mission-oversight-failure-lane.js";
 

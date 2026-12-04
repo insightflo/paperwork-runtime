@@ -1,7 +1,7 @@
 /** Accepts tool callbacks; issued QA completion, proof and consumption commit atomically before sync. */
 import { isDeepStrictEqual as same } from "node:util";
 import { and, eq } from "drizzle-orm";
-import { missions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { WorkflowExecutionResult } from "./types.js";
 import { recordWorkflowStepStatusTransition, type WorkflowSyncSource } from "./workflow-sync-source.js";

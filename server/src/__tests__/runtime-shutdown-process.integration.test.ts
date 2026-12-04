@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   heartbeatRuns, issueWorkProducts, missions, pluginToolExecutionReceipts, plugins, workflowDefinitions,
   workflowRuns, workflowStepOutputBindings, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { decodeRetainedToolOutcome } from "../services/plugin-tool-execution-receipt.js";
 import { seedSupervisionLifecycle } from "./helpers/mission-supervision-lifecycle.js";
 import { startRuntimeShutdownProcessFixture } from "./helpers/runtime-shutdown-process-fixture.js";

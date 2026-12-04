@@ -7,7 +7,7 @@
  * Architecture Plan §3.4: claim-then-run pattern
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { sql } from "drizzle-orm";
 import { computeNextRun } from "./cron-next-run.js";
 import { batchUpdateScheduleNextRuns } from "./schedule-next-run-batch.js";

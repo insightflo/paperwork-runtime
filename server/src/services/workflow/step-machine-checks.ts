@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { WorkflowStepMachineCheck } from "@paperclipai/shared";
+import type { WorkflowStepMachineCheck } from "@paperwork/shared";
 import { resolveFsScanBin, runFsScanJson } from "../fs-scan-client.js";
 import { normalizeWorkflowStepMachineChecksWithNodeFallback } from "./workflow-core-client-s8a.js";
 

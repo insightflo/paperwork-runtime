@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { agentWakeupRequests } from "@paperclipai/db";
+import type { agentWakeupRequests } from "@paperwork/db";
 import { conflict } from "../errors.js";
 
 /** Non-executing server records. Public wake source validators deliberately stay unchanged. */

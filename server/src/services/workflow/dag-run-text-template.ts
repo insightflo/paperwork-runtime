@@ -1,4 +1,4 @@
-import { workflowRuns } from "@paperclipai/db";
+import { workflowRuns } from "@paperwork/db";
 import { stringifyWorkflowRunMetadataValue } from "./tool-step-args.js";
 
 const RUN_METADATA_TEXT_TOKEN = /\{\$runMetadata\.([A-Za-z0-9_]+)\}/g;

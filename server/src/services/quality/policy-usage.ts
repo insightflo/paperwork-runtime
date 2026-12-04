@@ -1,6 +1,6 @@
 import { and, eq, gt, lt, sql } from "drizzle-orm";
-import { qualityPolicyUsage, type Db } from "@paperclipai/db";
-import { uuidSchema } from "@paperclipai/shared";
+import { qualityPolicyUsage, type Db } from "@paperwork/db";
+import { uuidSchema } from "@paperwork/shared";
 import type { QualityTx } from "./targets.js";
 
 /** Company-period totals deliberately span policy versions so replacement cannot reset spend.

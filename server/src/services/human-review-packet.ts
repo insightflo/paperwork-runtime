@@ -1,4 +1,4 @@
-import { humanReviewPacketSchema, type HumanReviewPacketInput } from "@paperclipai/shared";
+import { humanReviewPacketSchema, type HumanReviewPacketInput } from "@paperwork/shared";
 import { unprocessable } from "../errors.js";
 
 type Payload = Record<string, unknown>;

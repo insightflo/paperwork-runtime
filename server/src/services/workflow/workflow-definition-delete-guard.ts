@@ -10,8 +10,8 @@
 //   잠금 경합(55P03/40P01/40001)은 busy(structured 409) — 보관/삭제는 없다.
 // [authority] 내구 레코드만이 권위(규칙 7/8). 구조화 SQLSTATE 만 경합으로 분류한다(텍스트 금지).
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowDefinitions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowDefinitions } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 
 /** [D6] 활성 invocation 존재 시의 typed 거부 코드(공개 409 계약). */

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, missions } from "@paperclipai/db";
+import { agents, companies, createDb, missions } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -112,7 +112,7 @@ describeEP("agent wiki injection gate (audience + freshness + length caps)", () 
     });
     // 15일 전으로 lastSeenAt 되돌리기 — 재발 없으면 주입도 멈춘다(markResolved 의존 제거)
     const { eq } = await import("drizzle-orm");
-    const { agentWikiEntries } = await import("@paperclipai/db");
+    const { agentWikiEntries } = await import("@paperwork/db");
     await db.update(agentWikiEntries)
       .set({ lastSeenAt: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000) })
       .where(eq(agentWikiEntries.errorCode, "stale_lesson"));

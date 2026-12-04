@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   activityLog, agents, companies, createDb, issueComments, issues, missions,
   operatorDecisionContinuations, operatorDecisions, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { emitMissionOwnerChoiceCard, OWNER_CHOICE_CARD_REQUESTED_ACTION, type EmitMissionOwnerChoiceCardInput }
   from "../services/missions/owner-choice-card-emit.js";

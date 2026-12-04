@@ -1,5 +1,5 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepInvocations, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepInvocations, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { completeRetainedToolReceipt, decodeRetainedToolActual, decodeRetainedToolOutcome, insertInternalToolReceipt } from "../plugin-tool-execution-receipt.js";
 import { jsonEqual, requestForRow, validRequest, type RetainedDisposition, type RetainedToolRequest, type SpecializedToolAuthority } from "../plugin-tool-receipt-envelope.js";
 import type { ToolOutcome } from "./tool-execution-types.js";

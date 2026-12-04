@@ -1,4 +1,4 @@
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { CHECKPOINT_MAX_STEP_ATTEMPTS } from "./checkpoint-model-flag.js";
 import { classifyStepActivation } from "./control-flow/edge-condition.js";
 import type { WorkflowStep } from "./dag-engine.js";

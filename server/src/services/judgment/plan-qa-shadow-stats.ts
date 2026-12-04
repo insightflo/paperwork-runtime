@@ -20,9 +20,9 @@
 //   수정요구 계열 = request_changes + missing_evidence.
 
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { judgmentCalls, missionPlanQaVerdicts } from "@paperclipai/db";
-import type { JudgmentAnswer } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { judgmentCalls, missionPlanQaVerdicts } from "@paperwork/db";
+import type { JudgmentAnswer } from "@paperwork/shared";
 
 /** verdict 정답측 값 중 수정요구 계열(오탐/누락 위험 판정 기준). */
 export const PLAN_QA_REVISION_FAMILY_VERDICTS = new Set(["request_changes", "missing_evidence"]);

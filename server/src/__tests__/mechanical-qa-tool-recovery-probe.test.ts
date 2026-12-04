@@ -12,7 +12,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { probeActiveMechanicalQaRework } from "../services/missions/tool-step-recovery-authority.js";
 import { buildWorkflowReworkContract } from "../services/workflow/control-flow/rework-contract.js";

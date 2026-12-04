@@ -9,9 +9,9 @@
 import { Router, type Request } from "express";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import { operatorDecisions, qualityActions } from "@paperclipai/db";
-import { uuidSchema, type QualityHumanActor } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { operatorDecisions, qualityActions } from "@paperwork/db";
+import { uuidSchema, type QualityHumanActor } from "@paperwork/shared";
 import { forbidden, notFound } from "../errors.js";
 import { accessService } from "../services/access.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";

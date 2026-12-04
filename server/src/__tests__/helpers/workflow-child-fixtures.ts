@@ -4,14 +4,14 @@
 //   run/step-run 생성기. db 는 호출부가 넘긴다(파일별 독립 인스턴스). 자식 상태 삽입(linked/
 //   tombstone/materialized/임대/grandchild)은 workflow-child-invocation-fixtures.ts 전용.
 import { randomUUID } from "node:crypto";
-import type { createDb } from "@paperclipai/db";
+import type { createDb } from "@paperwork/db";
 import {
   agents,
   companies,
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+} from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 
 type TestDb = ReturnType<typeof createDb>;
 

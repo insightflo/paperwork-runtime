@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import {
   agents, agentWakeupRequests, companies, createDb, heartbeatRunEvents,
   heartbeatRuns, instanceSettings, issues,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";

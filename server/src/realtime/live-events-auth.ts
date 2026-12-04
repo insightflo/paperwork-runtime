@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@paperclipai/db";
-import type { DeploymentMode } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@paperwork/db";
+import type { DeploymentMode } from "@paperwork/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { loadAgentApiKeyResponsibleUser } from "../services/agent-api-key-policy.js";
 

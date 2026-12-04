@@ -15,7 +15,7 @@
 //   - comments are display/audit only and never decide recovery action.
 //   - operatorComment는 한국어 paste-ready. plan 회수 시 템플릿만 교체.
 import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { buildRecoveryDraft } from "./system-comment-display.js";
 import { normalizeSystemLanguage, type SystemLanguage } from "./system-language.js";
 import {
@@ -27,7 +27,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 
 export type RecoveryDecision =

@@ -8,8 +8,8 @@
  */
 
 import { and, eq } from "drizzle-orm";
-import { agents, channelConfigs, companies, heartbeatRuns, issues, missions, type Db } from "@paperclipai/db";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { agents, channelConfigs, companies, heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { getChannelRegistry } from "../index.js";
 import { logger } from "../../middleware/logger.js";
 import { summarizeHeartbeatRunResultJson } from "../../services/heartbeat-run-summary.js";

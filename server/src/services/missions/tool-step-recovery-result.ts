@@ -1,5 +1,5 @@
-import { activityLog, issueWorkProducts, issues } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { activityLog, issueWorkProducts, issues } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, desc, eq } from "drizzle-orm";
 import { loadLatestMissionOwnerDecision } from "./mission-owner-recovery-ledger.js";
 

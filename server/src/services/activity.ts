@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, agentWakeupRequests, heartbeatRuns, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, agentWakeupRequests, heartbeatRuns, issues } from "@paperwork/db";
 
 export interface ActivityFilters {
   companyId: string;

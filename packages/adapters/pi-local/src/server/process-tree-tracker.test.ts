@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createPiProcessOwnershipTracker } from "@paperclipai/adapter-utils/process-tree-tracker";
-import type { ProcessTableEntry } from "@paperclipai/adapter-utils/process-tree-table";
+import { createPiProcessOwnershipTracker } from "@paperwork/adapter-utils/process-tree-tracker";
+import type { ProcessTableEntry } from "@paperwork/adapter-utils/process-tree-table";
 
 function entry(
   pid: number,

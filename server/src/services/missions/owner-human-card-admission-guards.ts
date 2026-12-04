@@ -1,7 +1,7 @@
 import { and, eq, gte, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { agents, agentToolGrants, issues, toolDefinitions, workflowRecoveryAuthorities, workflowRuns,
-  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";

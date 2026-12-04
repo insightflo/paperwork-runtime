@@ -1,4 +1,4 @@
-import { createDb, plugins, startEmbeddedPostgresTestDatabase, type Db } from "@paperclipai/db";
+import { createDb, plugins, startEmbeddedPostgresTestDatabase, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginLifecycleManager } from "../services/plugin-lifecycle.js";

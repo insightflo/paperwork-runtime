@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
-import { agentWakeupRequests, createDb, heartbeatRuns, type Db } from "@paperclipai/db";
-import { HEARTBEAT_RUN_STATUSES } from "@paperclipai/shared";
+import { agentWakeupRequests, createDb, heartbeatRuns, type Db } from "@paperwork/db";
+import { HEARTBEAT_RUN_STATUSES } from "@paperwork/shared";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { readResumeExecutionHistory } from "../services/workflow/resume/read-model.js";
 import {

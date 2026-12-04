@@ -1,6 +1,6 @@
-import { operatorDecisions, type Db } from "@paperclipai/db";
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
-import { createOperatorDecisionSchema } from "@paperclipai/shared/validators/operator-decision";
+import { operatorDecisions, type Db } from "@paperwork/db";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
+import { createOperatorDecisionSchema } from "@paperwork/shared/validators/operator-decision";
 import { and, eq, like, ne } from "drizzle-orm";
 import { conflict, HttpError } from "../../errors.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";

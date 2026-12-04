@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CompanySecret } from "@paperclipai/shared";
-import type { CompanyDataStorageConfig } from "@paperclipai/shared/validators/company-data-storage";
+import type { CompanySecret } from "@paperwork/shared";
+import type { CompanyDataStorageConfig } from "@paperwork/shared/validators/company-data-storage";
 import { CheckCircle2, Database, Plus, XCircle } from "lucide-react";
 import { dataStorageApi, type DataStorageConnectionTest } from "../api/company-data-storage";
 import { secretsApi } from "../api/secrets";

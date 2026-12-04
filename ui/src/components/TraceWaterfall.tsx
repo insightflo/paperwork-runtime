@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Pause, Play, RotateCcw, Clock } from "lucide-react";
-import type { HeartbeatRun } from "@paperclipai/shared";
+import type { HeartbeatRun } from "@paperwork/shared";
 import { heartbeatsApi } from "../api/heartbeats";
 import {
   buildRunTraceSpans,

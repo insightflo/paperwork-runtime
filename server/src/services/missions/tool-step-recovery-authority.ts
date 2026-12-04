@@ -1,5 +1,5 @@
 import { and, eq, gte, inArray } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperwork/db";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { mechanicalQaRejectionSummary, resolveEdges } from "../workflow/control-flow/edge-condition.js";
 import { readWorkflowReworkContract, type WorkflowReworkContract } from "../workflow/control-flow/rework-contract.js";

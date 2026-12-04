@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { seedWorkflowRun } from "./helpers/workflow-execution-definition-fixture.js";
 import {
   seedFenceGraph,

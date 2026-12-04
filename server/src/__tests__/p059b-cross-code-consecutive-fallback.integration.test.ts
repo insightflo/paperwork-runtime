@@ -4,8 +4,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, agentWakeupRequests, agents, companies, heartbeatRuns, heartbeatRunEvents, issues, missions } from "@paperclipai/db";
-import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperclipai/adapter-utils";
+import { createDb, agentWakeupRequests, agents, companies, heartbeatRuns, heartbeatRunEvents, issues, missions } from "@paperwork/db";
+import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperwork/adapter-utils";
 import { EXECUTION_TARGET_CONTEXT_KEY } from "../services/heartbeat-failure-fallback.js";
 import {
   TURN_BUDGET_CONTINUATION_ADMISSION_KEY,

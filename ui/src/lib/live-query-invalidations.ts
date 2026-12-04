@@ -1,5 +1,5 @@
 import { hashKey, type QueryClient } from "@tanstack/react-query";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 import { queryKeys } from "./queryKeys";
 
 export const LIVE_INVALIDATION_COALESCE_MS = 200;

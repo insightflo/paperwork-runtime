@@ -1,4 +1,4 @@
-import { missionPlanDecisionSubmissions, type Db } from "@paperclipai/db";
+import { missionPlanDecisionSubmissions, type Db } from "@paperwork/db";
 
 export type MissionPlanDecisionLedgerStatus = "submitted" | "plan_qa_pending" | "rejected" | "recorded";
 

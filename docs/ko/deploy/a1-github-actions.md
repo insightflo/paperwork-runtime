@@ -12,7 +12,7 @@
 5. A1이 `papercompany-runtime.service`를 재시작합니다.
 6. A1이 내부 및 공개 헬스 엔드포인트를 확인합니다.
 
-A1에서 `pnpm build`를 실행하면 워크스페이스 빌드가 `@paperclipai/ui` 패키지 빌드를 실행하므로 UI 빌드도 포함됩니다.
+A1에서 `pnpm build`를 실행하면 워크스페이스 빌드가 `@paperwork/ui` 패키지 빌드를 실행하므로 UI 빌드도 포함됩니다.
 
 ## 필수 GitHub Secrets
 

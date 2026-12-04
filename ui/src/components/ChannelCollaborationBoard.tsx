@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownRight, MoveRight, Plus, Send } from "lucide-react";
-import type { Agent } from "@paperclipai/shared";
+import type { Agent } from "@paperwork/shared";
 import { agentsApi } from "../api/agents";
 import { issuesApi } from "../api/issues";
 import { queryKeys } from "../lib/queryKeys";

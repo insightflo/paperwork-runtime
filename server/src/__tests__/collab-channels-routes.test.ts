@@ -7,7 +7,7 @@ import express from "express";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, agentWakeupRequests, collabMessages, collabThreads, companies, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, collabMessages, collabThreads, companies, type Db } from "@paperwork/db";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";
 import { collabChannelsService } from "../services/collab-channels.js";
 import { errorHandler } from "../middleware/index.js";

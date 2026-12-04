@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
-import { activityLog, agents, companies, companyKnowledgePatterns, companyMemberships, createDb, workflowDefinitions, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agents, companies, companyKnowledgePatterns, companyMemberships, createDb, workflowDefinitions, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -120,8 +120,8 @@ describeEP("company knowledge patterns (append-only curated incident cards)", ()
     const original = await svc.create(sampleCard({ title: "구버전 판단" }));
     const replacement = await svc.create(sampleCard({ title: "정정된 판단", supersedeId: original.id }));
     expect(replacement.supersededById).toBeNull();
-    const [updatedOriginal] = await db.select().from((await import("@paperclipai/db")).companyKnowledgePatterns)
-      .where((await import("drizzle-orm")).eq((await import("@paperclipai/db")).companyKnowledgePatterns.id, original.id));
+    const [updatedOriginal] = await db.select().from((await import("@paperwork/db")).companyKnowledgePatterns)
+      .where((await import("drizzle-orm")).eq((await import("@paperwork/db")).companyKnowledgePatterns.id, original.id));
     expect(updatedOriginal.supersededById).toBe(replacement.id);
 
     const search = await svc.search({ companyId });

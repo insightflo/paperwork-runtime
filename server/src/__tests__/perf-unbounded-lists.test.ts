@@ -11,7 +11,7 @@ import {
   plugins,
   startEmbeddedPostgresTestDatabase,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { companyService } from "../services/companies.js";
 import { pluginRegistryService } from "../services/plugin-registry.js";
 

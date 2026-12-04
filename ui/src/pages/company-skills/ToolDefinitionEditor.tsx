@@ -2,7 +2,7 @@ import { useState } from "react";
 import type {
   ToolDefinition,
   ToolDefinitionAdapterType,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { Check, FlaskConical, Pencil, Plus, Power, PowerOff, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

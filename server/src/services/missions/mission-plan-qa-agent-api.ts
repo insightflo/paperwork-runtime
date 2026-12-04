@@ -6,12 +6,12 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { Request, RequestHandler, Router } from "express";
 import type { ZodSchema } from "zod";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, missionPlanArtifacts, type issues } from "@paperclipai/db";
-import type { QualityAgentActor } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, missionPlanArtifacts, type issues } from "@paperwork/db";
+import type { QualityAgentActor } from "@paperwork/shared";
 import {
   missionPlanQaVerdictSubmitV2Schema, planQaCheckReadSchema, type MissionPlanQaVerdictSubmitV2,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { conflict, forbidden, notFound, unauthorized, unprocessable } from "../../errors.js";
 import { assertCompanyAccess, getActorInfo } from "../../routes/authz.js";
 import { issueService } from "../issues.js";

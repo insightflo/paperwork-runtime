@@ -1,7 +1,7 @@
 import { is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import type { Db } from "@paperwork/db";
+import { workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { lockProducerSelection } from "../work-products/producer-selection-lock.js";
 import { assertQaCorrectionSelectionUnchanged, lockQaCorrectionSelections,
   readSelectedQaCorrections } from "./control-flow/qa-correction-selection.js";

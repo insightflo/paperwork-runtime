@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 const getIssueExecutionCardMock = vi.fn();
 vi.mock("../services/issue-execution-cards/store.js", () => ({

@@ -8,7 +8,7 @@ import type {
   WorkflowStepRetryDecision,
 } from "./retry-policy.js";
 import { resolveRustBinary } from "../rust-binary-resolver.js";
-import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
+import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperwork/shared";
 
 /**
  * [목적] crates/workflow-core Stage 4A 서브커맨드(evaluate-conditions ·

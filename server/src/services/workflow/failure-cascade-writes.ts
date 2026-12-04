@@ -1,7 +1,7 @@
 // C04: all writes use the caller's transaction; this module never commits or executes effects.
 import { randomUUID } from "node:crypto";
-import type { Db } from "@paperclipai/db";
-import { issueComments, issues, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issueComments, issues, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { and, asc, eq, like, sql } from "drizzle-orm";
 import { stableStringify } from "../issue-execution-cards/hash.js";
 import { isTerminalRunStatus, type TerminalStepRunRef } from "./run-terminal-boundary.js";

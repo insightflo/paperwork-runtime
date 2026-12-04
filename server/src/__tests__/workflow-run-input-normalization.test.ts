@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { workflowRunInputErrorDetailsSchema } from "@paperclipai/shared/workflow-run-input-values";
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+import { workflowRunInputErrorDetailsSchema } from "@paperwork/shared/workflow-run-input-values";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 import {
   normalizeWorkflowRunInputs,
   WorkflowRunInputValidationError,

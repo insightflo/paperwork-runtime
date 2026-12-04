@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
-import { approvals, activityLog, type Db } from "@paperclipai/db";
+import { approvals, activityLog, type Db } from "@paperwork/db";
 import type { Express } from "express";
-import { proposeReplacementSchema, replacementApprovalPayloadSchema, replacementDecisionSchema, resubmitReplacementSchema } from "@paperclipai/shared/validators/workflow-replacement";
+import { proposeReplacementSchema, replacementApprovalPayloadSchema, replacementDecisionSchema, resubmitReplacementSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { conflict, forbidden } from "../../errors.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { lockReplacementScope, lockReplacementDefinition } from "./replacement-scope.js";

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTypesafeProvider } from "../services/judgment/provider.js";
-import type { JudgmentQuestion } from "@paperclipai/shared";
+import type { JudgmentQuestion } from "@paperwork/shared";
 
 // B-2: 수제 fetch 클라이언트 → 공식 @typesafe-ai/sdk 전환.
 // 목은 SDK 가 주입받은 fetch 수준에서 동작한다(실 Response 객체 반환).

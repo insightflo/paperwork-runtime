@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { workProductSelectorsSchema, type WorkProductSelectors } from "@paperclipai/shared/validators/workflow-artifact";
+import type { Db } from "@paperwork/db";
+import { workProductSelectorsSchema, type WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { selectSameRunWorkProduct } from "./workproduct-same-run.js";
 import { findWorkflowSeed, readSeededStepProducts, seedError } from "./workflow-seed-evidence.js";
 import { parseToolSeedEvidence } from "./workflow-seed-tool-output.js";

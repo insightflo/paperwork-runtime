@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, heartbeatRuns, issues, missions, qualityActions,
-  workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { createConsumptionHarness } from "./helpers/c02-consumption-fixture.js";
 import { commitBuffers, commitDbState, makeCommitSource, type CommitSourceCase } from "./qa-correction-commit-fixture.js";

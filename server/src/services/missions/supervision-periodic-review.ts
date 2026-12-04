@@ -3,7 +3,7 @@
 // [수정시 주의] 오너 주기 리뷰 깨움 게이트. 회귀 시 missions-service.test.ts 의 주기 리뷰 케이스 필수.
 // supervision-main.ts 의 runMainExecutorSupervision 에 있던 주기 리뷰 블록을 분리했다.
 import { createHash } from "node:crypto";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import type { MissionServiceDeps } from "../missions.js";
 import type { CadenceVerdict } from "../mission-oversight-cadence.js";

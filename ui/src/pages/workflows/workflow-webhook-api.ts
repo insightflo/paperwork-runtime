@@ -12,7 +12,7 @@ import {
   type WorkflowWebhookDisableResponse,
   type WorkflowWebhookEnableResponse,
   type WorkflowWebhookStatusResponse,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { apiBaseUrl } from "./workflow-page-api.js";
 
 /** 상태 코드를 보존하는 구조화 fetch 오류 — 404를 포함한 모든 오류는 조회 실패다. */

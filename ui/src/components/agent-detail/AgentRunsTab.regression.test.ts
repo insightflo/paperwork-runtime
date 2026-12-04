@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HeartbeatRunSummary } from "@paperclipai/shared";
+import type { HeartbeatRunSummary } from "@paperwork/shared";
 import { createDirectLinkedRunStub } from "../../lib/heartbeat-run-stub";
 
 describe("createDirectLinkedRunStub", () => {

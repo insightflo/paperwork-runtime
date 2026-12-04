@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { and, eq, sql } from "drizzle-orm";
 import { agentWakeupRequests, assets, heartbeatRuns, issueAttachments, issues, issueWorkProducts,
   missions, qualityActions, workflowDefinitions, workflowRuns, workflowStepOutputBindings,
-  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import * as artifactFiles from "../services/workflow/artifact-files.js";
 import * as artifactWriter from "../services/workflow/artifact-writer.js";
 import * as sourceBytes from "../services/workflow/control-flow/qa-correction-source-bytes.js";

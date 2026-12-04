@@ -2,7 +2,7 @@ import path from "node:path";
 import { z } from "zod";
 import {
   nativeBindingSchema, retryEnvelopeSchema, sha256HexSchema, sourceAttemptSchema, STORAGE_PROVIDERS, uuidSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { hashContract } from "../../quality/contract.js";
 
 const count = z.number().int().safe().nonnegative();
