@@ -1,172 +1,185 @@
 import { redactSensitiveText } from "@paperclipai/adapter-utils";
 
-export type UserErrorKind =
-  | "auth"
-  | "permission"
-  | "file-permission"
-  | "rate-limit"
-  | "network"
-  | "timeout"
-  | "storage"
-  | "not-found"
-  | "read-only"
-  | "conflict"
-  | "service"
-  | "unknown";
+export type PaperworkErrorCategory =
+  | "authentication"
+  | "authorization"
+  | "quota_throttled"
+  | "connectivity"
+  | "storage_io"
+  | "timed_out"
+  | "runtime_fault";
 
-const USER_ERROR_COPY: Record<Exclude<UserErrorKind, "unknown">, string> = {
-  network: "Could not reach the runtime or remote service. Check connectivity and retry.",
-  timeout: "The operation timed out before completing. Retry or inspect the run trace.",
-  storage: "Disk storage limit reached. Free space before retrying.",
-  "file-permission": "Access to a required workspace file was denied by OS permissions.",
-  "not-found": "The requested resource or session could not be found.",
-  "read-only": "The target filesystem or resource is read-only.",
-  conflict: "A conflicting update or lock is active for this resource.",
-  auth: "Authentication expired or credentials are invalid. Re-authenticate and retry.",
-  permission: "Permission denied by the provider or policy control plane.",
-  "rate-limit": "Provider capacity or quota limit reached. Wait for reset or switch provider.",
-  service: "Upstream provider or backend service returned an internal error.",
-};
-
-const NETWORK_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "ERR_NETWORK",
-  "ERR_INTERNET_DISCONNECTED",
-]);
-
-const NETWORK_MESSAGE =
-  /^(?:TypeError: )?(?:Failed to fetch|fetch failed|Network request failed|Load failed|NetworkError when attempting to fetch resource\.)$/iu;
-const MESSAGE_PREFIX =
-  /^(?:(?:Error invoking remote method '[^']+':|(?!(?:Type|Syntax|Reference|Range)Error:)(?:[A-Z]\w*)?Error(?:\[ref:[^\]\s]*\])?:)\s*)+/u;
-const REFERENCE_PATTERN = /^(?=.{3,64}$)[a-z][a-z0-9_-]{0,15}(?:\/[A-Za-z0-9_.-]{1,40}){1,3}$/u;
-const REFERENCE_PART = /^[A-Za-z0-9_.-]{1,40}$/u;
-const REFERENCE_CARRIER = /(?:^|\s)(?:[A-Z]\w*)?Error\[ref:([^\]\s]{1,64})\]:/u;
-const AUTH_SIGNALS =
-  /\b401\s+unauthorized\b|\bunauthorized\s*\(\s*401\s*\)|\bhttp\s*401\b|"status"\s*:\s*401\b|\binvalid_api_key\b|\bnot authenticated\b|antigravity_auth_required|claude_auth_required|verification required/iu;
-const RATE_LIMIT_SIGNALS =
-  /\b429\s+too many requests\b|\blast status:\s*429\b|"status"\s*:\s*429\b|provider_quota_exhausted|provider_overloaded|usage limit reached|model_capacity_exhausted/iu;
-const TECHNICAL_OUTPUT =
-  /(?:\bSQLITE_\w+|\bERR_\w+|^E[A-Z_]+:|^Command failed|^spawn |\n\s*at |\[object Object\]|^\s*[<{[]|\/(?:Users|home|srv|tmp|private|var|etc|usr)\/|[A-Za-z]:\\)/u;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-export function normalizeErrorMessage(error: unknown): string {
-  const raw =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : isRecord(error) && typeof error.message === "string"
-          ? error.message
-          : "";
-  return raw.trim().replace(MESSAGE_PREFIX, "");
-}
-
-function errnoCode(message: string): string | undefined {
-  return message.match(/^(?:[a-z]+\s+)?(E[A-Z_]+)(?=[:\s]|$)/u)?.[1];
-}
-
-export function safeReference(value: unknown): string | null {
-  return typeof value === "string" && REFERENCE_PATTERN.test(value) ? value : null;
-}
-
-export function referenceFrom(...parts: readonly (string | number | null | undefined)[]): string | null {
-  const safe = parts
-    .map((p) => (typeof p === "number" ? String(p) : p))
-    .filter((p): p is string => typeof p === "string" && REFERENCE_PART.test(p));
-  return safe.length > 0 ? safeReference(safe.join("/")) : null;
-}
-
-export function referenceCarrierName(reference: string): string {
-  return `Error[ref:${reference}]`;
-}
-
-function codeToReference(code: string): string | null {
-  if (/^SQLITE_[A-Z_]+$/u.test(code)) return referenceFrom("sqlite", code);
-  if (/^(?:E[A-Z_]+|ERR_[A-Z_]+)$/u.test(code)) return referenceFrom("errno", code);
-  return referenceFrom("code", code);
-}
-
-export function extractErrorReference(error: unknown, explicitCode?: string | null): string | null {
-  if (isRecord(error)) {
-    const directRef = safeReference(error.reference);
-    if (directRef) return directRef;
-    const status = typeof error.status === "number" && Number.isInteger(error.status) ? error.status : undefined;
-    const code = typeof error.code === "string" && REFERENCE_PART.test(error.code) ? error.code : null;
-    if (status !== undefined) return referenceFrom("http", status, code);
-    if (code) return codeToReference(code);
-  }
-  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  const carried = raw.match(REFERENCE_CARRIER)?.[1];
-  if (carried && safeReference(carried)) return carried;
-
-  const message = normalizeErrorMessage(error);
-  const token =
-    errnoCode(message) ?? message.match(/\b(SQLITE_[A-Z_]+|ERR_[A-Z_]+|E(?:CONN|NOT|AI_|TIMEDOUT)[A-Z_]*)\b/u)?.[1];
-  if (token) return codeToReference(token);
-  const httpStatus = message.match(/^(?:HTTP )?([1-5]\d\d)(?:\b|:)/u)?.[1];
-  if (httpStatus) return referenceFrom("http", httpStatus);
-  if (NETWORK_MESSAGE.test(message)) return "network/fetch";
-  if (explicitCode && REFERENCE_PART.test(explicitCode)) return codeToReference(explicitCode);
-  return null;
-}
-
-export function classifyUserError(error: unknown, explicitCode?: string | null): UserErrorKind {
-  const combined = `${normalizeErrorMessage(error)} ${explicitCode ?? ""}`.trim();
-  const code = errnoCode(combined);
-
-  if (NETWORK_MESSAGE.test(combined) || (code && NETWORK_CODES.has(code))) return "network";
-  if (code === "ETIMEDOUT" || code === "ERR_CONNECTION_TIMED_OUT" || explicitCode === "timed_out" || (error instanceof Error && error.name === "TimeoutError")) {
-    return "timeout";
-  }
-  if (code === "ENOSPC") return "storage";
-  if (code === "EACCES" || code === "EPERM") return "file-permission";
-  if (code === "ENOENT") return "not-found";
-  if (code === "EROFS") return "read-only";
-  if (code === "EEXIST") return "conflict";
-  if (/^(?:HTTP )?401(?:\b|:)/u.test(combined)) return "auth";
-  if (/^(?:HTTP )?403(?:\b|:)/u.test(combined)) return "permission";
-  if (/^(?:HTTP )?429(?:\b|:)/u.test(combined) || RATE_LIMIT_SIGNALS.test(combined)) return "rate-limit";
-  if (/^(?:HTTP )?5\d\d(?:\b|:)/u.test(combined)) return "service";
-  if (AUTH_SIGNALS.test(combined)) return "auth";
-  return "unknown";
-}
-
-export function userErrorMessage(error: unknown, fallback: string, explicitCode?: string | null): string {
-  const kind = classifyUserError(error, explicitCode);
-  if (kind !== "unknown") return USER_ERROR_COPY[kind];
-
-  const message = normalizeErrorMessage(error);
-  if (
-    !message ||
-    message.length > 400 ||
-    /^(?:TypeError|SyntaxError|ReferenceError|RangeError):/u.test(message) ||
-    error instanceof TypeError ||
-    error instanceof SyntaxError ||
-    error instanceof ReferenceError ||
-    error instanceof RangeError ||
-    TECHNICAL_OUTPUT.test(message)
-  ) {
-    return fallback;
-  }
-  return redactSensitiveText(message);
-}
+export type DiagnosticDomain = "HTTP" | "SYS" | "DB" | "APP";
 
 export interface UserErrorDetails {
-  kind: UserErrorKind;
+  category: PaperworkErrorCategory;
   message: string;
   reference: string | null;
 }
 
-export function userErrorDetails(error: unknown, fallback: string, explicitCode?: string | null): UserErrorDetails {
+interface ErrorShape {
+  status: number | null;
+  code: string | null;
+  message: string;
+}
+
+const CATEGORY_COPY: Record<Exclude<PaperworkErrorCategory, "runtime_fault">, string> = {
+  authentication:
+    "Authentication expired or rejected. Re-authenticate the provider or workspace session.",
+  authorization:
+    "Access denied for this action. Verify workspace role or bot permissions.",
+  quota_throttled:
+    "Upstream rate limit or quota reached. Wait for reset or switch provider account.",
+  connectivity:
+    "Unable to reach the service endpoint. Check network connectivity and server health.",
+  storage_io:
+    "Storage write failed or disk quota exhausted. Free disk space and retry.",
+  timed_out:
+    "Operation timed out before completion. Check runtime logs and retry.",
+};
+
+const EMBEDDED_DIAG_RE = /\[diag:(PW-[A-Z0-9_-]{2,61})\]/;
+const ERRNO_TOKEN_RE = /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ENOSPC|EDQUOT|EROFS|ETIMEDOUT|ABORT_ERR)\b/;
+const SQLITE_CODE_RE = /\b(SQLITE_[A-Z0-9_]+)\b/;
+const PG_SQLSTATE_RE = /\bSQLSTATE\[([0-9A-Z]{5})\]|\bcode[:=]\s*["']?([0-9]{2}[0-9A-Z]{3})\b/i;
+
+const SYS_ERRNO_SET = new Set([
+  "ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH",
+  "ENOSPC", "EDQUOT", "EROFS", "ETIMEDOUT", "ABORT_ERR",
+]);
+
+function sanitizeToken(raw: string | number | null | undefined): string {
+  if (raw === null || raw === undefined) return "";
+  return String(raw)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export function formatDiagnosticId(
+  domain: DiagnosticDomain,
+  ...segments: Array<string | number | null | undefined>
+): string | null {
+  const clean = segments.map(sanitizeToken).filter(Boolean);
+  if (clean.length === 0) return null;
+  return `PW-${domain}-${clean.join("-")}`.slice(0, 64);
+}
+
+function inspectErrorShape(error: unknown, explicitCode?: string | null): ErrorShape {
+  if (typeof error === "string") {
+    return { status: null, code: explicitCode?.trim() || null, message: error.trim() };
+  }
+  if (error instanceof Error) {
+    const rec = error as Error & { status?: unknown; code?: unknown; body?: { error?: unknown; code?: unknown } };
+    const status = typeof rec.status === "number" ? rec.status : null;
+    const rawCode = rec.code ?? rec.body?.code ?? rec.body?.error ?? explicitCode;
+    const code = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim() : null;
+    return { status, code, message: rec.message.trim() };
+  }
+  if (typeof error === "object" && error !== null) {
+    const rec = error as { status?: unknown; code?: unknown; message?: unknown; body?: { error?: unknown; code?: unknown } };
+    const status = typeof rec.status === "number" ? rec.status : null;
+    const rawCode = rec.code ?? rec.body?.code ?? rec.body?.error ?? explicitCode;
+    const code = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim() : null;
+    const message = typeof rec.message === "string" ? rec.message.trim() : "";
+    return { status, code, message };
+  }
+  return { status: null, code: explicitCode?.trim() || null, message: "" };
+}
+
+export function classifyPaperworkError(
+  error: unknown,
+  explicitCode?: string | null,
+): PaperworkErrorCategory {
+  const { status, code, message } = inspectErrorShape(error, explicitCode);
+  if (status === 401) return "authentication";
+  if (status === 403) return "authorization";
+  if (status === 429) return "quota_throttled";
+  if (status === 408 || status === 504) return "timed_out";
+  if (status === 502 || status === 503) return "connectivity";
+
+  const upperCode = code?.toUpperCase() ?? "";
+  if (upperCode === "ECONNREFUSED" || upperCode === "ECONNRESET" || upperCode === "ENOTFOUND" || upperCode === "EHOSTUNREACH" || upperCode === "ENETUNREACH") {
+    return "connectivity";
+  }
+  if (upperCode === "ENOSPC" || upperCode === "EDQUOT" || upperCode === "EROFS" || upperCode === "SQLITE_FULL") {
+    return "storage_io";
+  }
+  if (upperCode === "ETIMEDOUT" || upperCode === "ABORT_ERR") return "timed_out";
+
+  if (status === null && !upperCode && message) {
+    if (/\b(?:unauthorized|invalid token|expired token|authentication failed)\b/i.test(message)) return "authentication";
+    if (/\b(?:forbidden|permission denied|access denied)\b/i.test(message)) return "authorization";
+    if (/\b(?:rate limit|too many requests|quota exceeded)\b/i.test(message)) return "quota_throttled";
+    if (/\b(?:econnrefused|econnreset|enotfound|ehostunreach|network error|failed to fetch)\b/i.test(message)) return "connectivity";
+    if (/\b(?:enospc|edquot|no space left|disk full|sqlite_full)\b/i.test(message)) return "storage_io";
+    if (/\b(?:etimedout|timed out|timeout exceeded|aborted)\b/i.test(message)) return "timed_out";
+  }
+  return "runtime_fault";
+}
+
+export function extractErrorReference(
+  error: unknown,
+  explicitCode?: string | null,
+): string | null {
+  const { status, code, message } = inspectErrorShape(error, explicitCode);
+  const embedded = EMBEDDED_DIAG_RE.exec(message);
+  if (embedded) return embedded[1];
+
+  if (status !== null && status >= 400) {
+    return formatDiagnosticId("HTTP", status, code);
+  }
+  const upperCode = code?.toUpperCase() ?? "";
+  if (upperCode) {
+    if (SYS_ERRNO_SET.has(upperCode)) return formatDiagnosticId("SYS", upperCode);
+    if (upperCode.startsWith("SQLITE_") || /^[0-9]{2}[0-9A-Z]{3}$/.test(upperCode)) {
+      return formatDiagnosticId("DB", upperCode);
+    }
+    return formatDiagnosticId("APP", upperCode);
+  }
+  const errnoMatch = ERRNO_TOKEN_RE.exec(message);
+  if (errnoMatch) return formatDiagnosticId("SYS", errnoMatch[1]);
+  const sqliteMatch = SQLITE_CODE_RE.exec(message);
+  if (sqliteMatch) return formatDiagnosticId("DB", sqliteMatch[1]);
+  const pgMatch = PG_SQLSTATE_RE.exec(message);
+  if (pgMatch) return formatDiagnosticId("DB", pgMatch[1] ?? pgMatch[2]);
+  return null;
+}
+
+function containsInternalLeak(message: string): boolean {
+  if (!message) return false;
+  if (/\bat\s+[^\n]+:\d+(?::\d+)?/.test(message)) return true;
+  if (/(?:\/Users\/|\/home\/|\/srv\/|\/var\/|\/etc\/|[A-Za-z]:\\)/.test(message)) return true;
+  if (/\b(?:SELECT|INSERT|UPDATE|DELETE)\b.*\b(?:FROM|INTO|WHERE)\b/i.test(message)) return true;
+  if (/\b(?:postgres|pg_catalog|sqlite_master|drizzle)\b/i.test(message)) return true;
+  const trimmed = message.trim();
+  return (trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"));
+}
+
+function resolveSafeErrorMessage(
+  category: PaperworkErrorCategory,
+  rawMessage: string,
+  fallback: string,
+): string {
+  if (category !== "runtime_fault") return CATEGORY_COPY[category];
+  const cleaned = rawMessage.replace(EMBEDDED_DIAG_RE, "").replace(/^\s*[:\-]\s*/, "").trim();
+  if (!cleaned || cleaned.length > 280 || containsInternalLeak(cleaned)) {
+    return fallback;
+  }
+  return redactSensitiveText(cleaned);
+}
+
+export function userErrorDetails(
+  error: unknown,
+  fallback: string,
+  explicitCode?: string | null,
+): UserErrorDetails {
+  const shape = inspectErrorShape(error, explicitCode);
+  const category = classifyPaperworkError(error, explicitCode);
   return {
-    kind: classifyUserError(error, explicitCode),
-    message: userErrorMessage(error, fallback, explicitCode),
+    category,
+    message: resolveSafeErrorMessage(category, shape.message, fallback),
     reference: extractErrorReference(error, explicitCode),
   };
 }
