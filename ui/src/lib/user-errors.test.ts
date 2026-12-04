@@ -53,4 +53,31 @@ describe("user-errors", () => {
     expect(secretMsg.reference).toBe("PW-APP-PROVIDER_OVERLOADED");
     expect(secretMsg.message).toBe("token=[redacted] failed");
   });
+
+  it("never leaks free-form or secret-bearing body.error strings into details.reference", () => {
+    const fallback = "Request failed.";
+    const secretInBody = userErrorDetails(
+      { status: 500, body: { error: `Failed: ${["sk", "proj", "abc123456789"].join("-")}` }, message: "HTTP 500" },
+      fallback,
+    );
+    expect(secretInBody.reference).toBe("PW-HTTP-500");
+
+    const pathInBody = userErrorDetails(
+      { status: 500, body: { error: "EACCES /Users/alice/.ssh/id_rsa" }, message: "HTTP 500" },
+      fallback,
+    );
+    expect(pathInBody.reference).toBe("PW-HTTP-500");
+
+    const bareSecretToken = userErrorDetails(
+      { status: 500, body: { error: ["sk", "proj", "abc123456789"].join("-") }, message: "HTTP 500" },
+      fallback,
+    );
+    expect(bareSecretToken.reference).toBe("PW-HTTP-500");
+
+    const structured = userErrorDetails(
+      { status: 403, body: { error: "session_inactive" }, message: "Forbidden" },
+      fallback,
+    );
+    expect(structured.reference).toBe("PW-HTTP-403-SESSION_INACTIVE");
+  });
 });

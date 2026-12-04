@@ -91,13 +91,38 @@ function collectPemSpans(source: string, spans: TextSpan[]): void {
 
 const PATTERN_RULES: Array<[RegExp, number, string]> = [
   [/\b((?:proxy-)?authorization)\s*:\s*(?:(?:bearer|basic|token|digest|apikey)\s+)?([^\r\n"']+)/gi, 2, MASK_SECRET],
-  [/\b((?:set-)?cookie)\s*:\s*([^\r\n]+)/gi, 2, MASK_SECRET],
-  [/\b[a-z][a-z0-9+.-]{1,15}:\/\/([^\s/@"']+:[^\s/@"']+)@/gi, 1, MASK_SECRET],
+  [/\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})/gi, 1, MASK_SECRET],
+  [/\b((?:set-)?cookie)\s*:\s*([^\r\n"']+)/gi, 2, MASK_SECRET],
+  [/\b[a-z][a-z0-9+.-]{1,15}:\/\/([^\s/@"':]+:[^\s/@"']+)@/gi, 1, MASK_SECRET],
   [/([?&](?:access_token|refresh_token|api_key|apikey|token|key|secret|password|passwd|sig|signature|code|auth)=)([^&#\s"'<>]+)/gi, 2, MASK_SECRET],
   [/\b(?:eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+|(?:pcp_term_|pcp_bot_|pcp_|pwk_|ghp_|gho_|github_pat_|xox[baprs]-|whsec_|glpat-|npm_|AIza)[A-Za-z0-9._~+/=-]{6,}|sk-[A-Za-z0-9._-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16})\b/g, 0, MASK_SECRET],
   [/((?:^|[\s,{])["']?(?:x-[a-z0-9-]*(?:auth|key|token|secret)|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|signing[_-]?secret|webhook[_-]?secret|private[_-]?key|password|passwd|secret|credential|token)["']?\s*[:=]\s*["']?)([^\s"',;}\r\n]+)/gi, 2, MASK_SECRET],
 ];
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const EMAIL_LOCAL_CHAR_RE = /[A-Za-z0-9._%+-]/;
+const EMAIL_DOMAIN_CHAR_RE = /[A-Za-z0-9.-]/;
+const EMAIL_DOMAIN_RE = /^(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b/;
+
+function collectEmailSpans(source: string, spans: TextSpan[]): void {
+  for (let cursor = 0; cursor < source.length;) {
+    const at = source.indexOf("@", cursor);
+    if (at < 0) break;
+    let start = at;
+    while (start > 0 && EMAIL_LOCAL_CHAR_RE.test(source[start - 1])) start -= 1;
+    while (start < at && !/\w/.test(source[start])) start += 1;
+    if (start < at && (start === 0 || !/\w/.test(source[start - 1]))) {
+      let domEnd = at + 1;
+      while (domEnd < source.length && EMAIL_DOMAIN_CHAR_RE.test(source[domEnd])) domEnd += 1;
+      const match = EMAIL_DOMAIN_RE.exec(source.slice(at + 1, domEnd));
+      if (match) {
+        const end = at + 1 + match[0].length;
+        spans.push({ start, end, mask: MASK_EMAIL });
+        cursor = end;
+        continue;
+      }
+    }
+    cursor = at + 1;
+  }
+}
 
 function pushGroupSpan(source: string, re: RegExp, group: number, mask: string, spans: TextSpan[]): void {
   re.lastIndex = 0;
@@ -149,7 +174,7 @@ function redactPlainText(source: string, emails: boolean): string {
   collectRegisteredSpans(source, spans);
   collectPemSpans(source, spans);
   for (const [re, group, mask] of PATTERN_RULES) pushGroupSpan(source, re, group, mask, spans);
-  if (emails) pushGroupSpan(source, EMAIL_RE, 0, MASK_EMAIL, spans);
+  if (emails) collectEmailSpans(source, spans);
   return applySpans(source, spans);
 }
 
@@ -186,11 +211,13 @@ function scrubJsonValue(root: unknown, emails: boolean): unknown {
   return cloned;
 }
 
-function findJsonSegmentEnd(source: string, start: number): number {
-  const open = source[start];
-  const close = open === "{" ? "}" : "]";
-  let depth = 0, inString = false, escaped = false;
-  for (let i = start; i < source.length; i += 1) {
+function indexJsonBrackets(source: string): Int32Array {
+  const ends = new Int32Array(source.length);
+  const braceStack: number[] = [];
+  const bracketStack: number[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < source.length; i += 1) {
     const ch = source[i];
     if (inString) {
       if (escaped) escaped = false;
@@ -199,22 +226,30 @@ function findJsonSegmentEnd(source: string, start: number): number {
       continue;
     }
     if (ch === "\"") inString = true;
-    else if (ch === open) depth += 1;
-    else if (ch === close && --depth === 0) return i + 1;
+    else if (ch === "{") braceStack.push(i);
+    else if (ch === "}") {
+      const open = braceStack.pop();
+      if (open !== undefined) ends[open] = i + 1;
+    } else if (ch === "[") bracketStack.push(i);
+    else if (ch === "]") {
+      const open = bracketStack.pop();
+      if (open !== undefined) ends[open] = i + 1;
+    }
   }
-  return -1;
+  return ends;
 }
 
 export function redactEmbeddedJson(input: string, options: RedactTextOptions = {}): string {
   if (!input) return input;
   const emails = options.emails ?? false;
   const keepUnscanned = options.keepUnscanned ?? false;
+  const bracketEnds = indexJsonBrackets(input);
   let out = "", pos = 0, segments = 0;
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i];
     if (ch !== "{" && ch !== "[") continue;
-    const end = findJsonSegmentEnd(input, i);
-    if (end < 0) {
+    const end = bracketEnds[i];
+    if (end === 0) {
       if (input.slice(i, i + 2) === "{\"" || input.slice(i, i + 2) === "[{") {
         return out + input.slice(pos, i) + (keepUnscanned ? redactPlainText(input.slice(i), emails) : MASK_UNSCANNED);
       }

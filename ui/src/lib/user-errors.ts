@@ -66,22 +66,35 @@ export function formatDiagnosticId(
   return `PW-${domain}-${clean.join("-")}`.slice(0, 64);
 }
 
+const STRUCTURED_BODY_ERROR_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/;
+
+function normalizeBodyErrorCode(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!STRUCTURED_BODY_ERROR_RE.test(trimmed)) return null;
+  return redactSensitiveText(trimmed) === trimmed ? trimmed : null;
+}
+
+function pickStructuredCode(
+  rawCode: unknown,
+  bodyCode: unknown,
+  bodyError: unknown,
+  explicitCode?: string | null,
+): string | null {
+  for (const candidate of [rawCode, bodyCode]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return normalizeBodyErrorCode(bodyError) ?? (explicitCode?.trim() || null);
+}
+
 function inspectErrorShape(error: unknown, explicitCode?: string | null): ErrorShape {
   if (typeof error === "string") {
     return { status: null, code: explicitCode?.trim() || null, message: error.trim() };
   }
-  if (error instanceof Error) {
-    const rec = error as Error & { status?: unknown; code?: unknown; body?: { error?: unknown; code?: unknown } };
-    const status = typeof rec.status === "number" ? rec.status : null;
-    const rawCode = rec.code ?? rec.body?.code ?? rec.body?.error ?? explicitCode;
-    const code = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim() : null;
-    return { status, code, message: rec.message.trim() };
-  }
   if (typeof error === "object" && error !== null) {
     const rec = error as { status?: unknown; code?: unknown; message?: unknown; body?: { error?: unknown; code?: unknown } };
     const status = typeof rec.status === "number" ? rec.status : null;
-    const rawCode = rec.code ?? rec.body?.code ?? rec.body?.error ?? explicitCode;
-    const code = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim() : null;
+    const code = pickStructuredCode(rec.code, rec.body?.code, rec.body?.error, explicitCode);
     const message = typeof rec.message === "string" ? rec.message.trim() : "";
     return { status, code, message };
   }

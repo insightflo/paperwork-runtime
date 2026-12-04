@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { redactSensitiveText } from "@paperclipai/adapter-utils";
@@ -102,11 +102,13 @@ export function renderConversationHandoff(input: ConversationHandoffInput): stri
   const recentBudget = Math.floor(bodyBudget * SECTION_WEIGHTS.recent);
   const archiveBudget = Math.max(0, bodyBudget - headerBudget - stepsBudget - recentBudget - 16);
 
-  const headerRaw = [
-    `# Handoff: ${sanitizeHandoffText(input.agentName)}`,
-    `route=${input.fromAdapter ?? "unknown"}->${input.toAdapter ?? "unknown"}`,
-    `reason=${input.reason ?? "unspecified"} turns=${input.messages.length}`,
-  ].join(" | ");
+  const headerRaw = sanitizeHandoffText(
+    [
+      `# Handoff: ${input.agentName}`,
+      `route=${input.fromAdapter ?? "unknown"}->${input.toAdapter ?? "unknown"}`,
+      `reason=${input.reason ?? "unspecified"} turns=${input.messages.length}`,
+    ].join(" | "),
+  );
   const header = trimToGraphemeBudget(headerRaw, headerBudget);
 
   const stepLines = input.messages
@@ -157,7 +159,7 @@ export async function writeHandoffPacketBeforeBind<T>(params: {
   mkdirSync(params.directory, { recursive: true });
   const filePath = handoffFilePath(params.directory, params.sessionKey);
   const sha256 = sha256Hex(packet);
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}`;
   const payload = JSON.stringify({
     version: 1,
     sessionKey: params.sessionKey,

@@ -79,4 +79,44 @@ describe("secret-redactor", () => {
     const cut = redactBeforeTruncate("abc🚀def", 4);
     expect(cut).toBe("abc");
   });
+
+  it("redacts standalone Bearer and Basic auth schemes without Authorization prefix", () => {
+    expect(redactSensitiveText("Bearer secret_token_123456 failed")).toBe(
+      "Bearer [redacted] failed",
+    );
+    expect(redactSensitiveText("Basic dXNlcjpwYXNzMTIz failed")).toBe(
+      "Basic [redacted] failed",
+    );
+  });
+
+  it("preserves valid JSON when Cookie or Set-Cookie headers appear inside JSON strings", () => {
+    const cookieJson = redactSensitiveText('{"msg":"Cookie: session=abc123; theme=dark","ok":true}');
+    expect(JSON.parse(cookieJson)).toEqual({ msg: "Cookie: [redacted]", ok: true });
+
+    const setCookieJson = redactSensitiveText(
+      '{"msg":"Set-Cookie: sid=xyz999; HttpOnly","status":200}',
+    );
+    expect(JSON.parse(setCookieJson)).toEqual({ msg: "Set-Cookie: [redacted]", status: 200 });
+  });
+
+  it("stays linear O(N) on pathological URL userinfo, email, and unclosed-brace inputs", () => {
+    const nestedSecret = ["sk", "1234567890"].join("-");
+    const urlPayload = `http://${"a:".repeat(25000)}x`;
+    const emailPayload = `a@${"a.".repeat(5000)}1`;
+    const bracePayload = `${"{ ".repeat(10000)}${JSON.stringify({ token: nestedSecret })}`;
+
+    const t0 = performance.now();
+    expect(redactSensitiveText(urlPayload)).toBe(urlPayload);
+    const t1 = performance.now();
+    expect(redactSensitiveText(emailPayload, { emails: true })).toBe(emailPayload);
+    const t2 = performance.now();
+    const redactedBrace = redactSensitiveText(bracePayload);
+    const t3 = performance.now();
+
+    expect(redactedBrace).not.toContain(nestedSecret);
+    expect(redactedBrace).toContain('{"token":"[redacted]"}');
+    expect(t1 - t0).toBeLessThan(50);
+    expect(t2 - t1).toBeLessThan(50);
+    expect(t3 - t2).toBeLessThan(50);
+  });
 });
