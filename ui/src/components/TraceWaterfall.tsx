@@ -16,17 +16,17 @@ const REPLAY_SPEEDS = [1, 2, 5, 10] as const;
 function spanBarColor(kind: TraceSpanKind): string {
   switch (kind) {
     case "model":
-      return "var(--openbot-span-model)";
+      return "var(--pw-token-span-model)";
     case "tool":
-      return "var(--openbot-span-tool)";
+      return "var(--pw-token-span-tool)";
     case "waiting":
-      return "var(--openbot-span-wait)";
+      return "var(--pw-token-span-wait)";
     case "handoff":
-      return "var(--openbot-span-handoff)";
+      return "var(--pw-token-span-handoff)";
     case "error":
-      return "var(--openbot-span-error)";
+      return "var(--pw-token-span-error)";
     default:
-      return "var(--openbot-span-lifecycle)";
+      return "var(--pw-token-span-lifecycle)";
   }
 }
 
@@ -85,39 +85,39 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
       data-provider={adapterType}
       className="rounded-lg border overflow-hidden"
       style={{
-        borderColor: "var(--openbot-border-strong)",
-        backgroundColor: "var(--openbot-bg-surface)",
+        borderColor: "var(--pw-token-border-strong)",
+        backgroundColor: "var(--pw-token-bg-surface)",
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b" style={{ borderColor: "var(--openbot-border)" }}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b" style={{ borderColor: "var(--pw-token-border)" }}>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="inline-flex items-center gap-1.5 text-xs font-medium hover:opacity-80"
-          style={{ color: "var(--openbot-text-primary)" }}
+          style={{ color: "var(--pw-token-text-primary)" }}
         >
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           <span>Trace Waterfall</span>
           <span
             className="rounded px-1.5 py-0.5 font-mono text-[10px]"
-            style={{ backgroundColor: "var(--openbot-accent-soft)", color: "var(--openbot-accent-text)" }}
+            style={{ backgroundColor: "var(--pw-token-accent-soft)", color: "var(--pw-token-accent-text)" }}
           >
             {visibleSummary.totalSteps} steps
           </span>
           {visibleSummary.toolCalls > 0 && (
-            <span className="text-[11px]" style={{ color: "var(--openbot-text-muted)" }}>
+            <span className="text-[11px]" style={{ color: "var(--pw-token-text-muted)" }}>
               · {visibleSummary.toolCalls} tools
             </span>
           )}
           {visibleSummary.errors > 0 && (
-            <span className="text-[11px]" style={{ color: "var(--openbot-danger-text)" }}>
+            <span className="text-[11px]" style={{ color: "var(--pw-token-danger-text)" }}>
               · {visibleSummary.errors} errors
             </span>
           )}
         </button>
 
         <div className="flex items-center gap-1.5">
-          <span className="font-mono text-[11px]" style={{ color: "var(--openbot-text-muted)" }}>
+          <span className="font-mono text-[11px]" style={{ color: "var(--pw-token-text-muted)" }}>
             <Clock className="mr-1 inline h-3 w-3" />
             {formatDurationMs(playheadMs ?? fullSummary.totalDurationMs)}
           </span>
@@ -129,12 +129,12 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
             }}
             aria-label={playing ? "Pause trace replay" : "Play trace replay"}
             className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] hover:opacity-80"
-            style={{ borderColor: "var(--openbot-border-strong)", color: "var(--openbot-text-secondary)" }}
+            style={{ borderColor: "var(--pw-token-border-strong)", color: "var(--pw-token-text-secondary)" }}
           >
             {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             <span>{playing ? "Pause" : "Replay"}</span>
           </button>
-          <div className="inline-flex rounded border overflow-hidden" style={{ borderColor: "var(--openbot-border-strong)" }}>
+          <div className="inline-flex rounded border overflow-hidden" style={{ borderColor: "var(--pw-token-border-strong)" }}>
             {REPLAY_SPEEDS.map((s) => (
               <button
                 key={s}
@@ -143,8 +143,8 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
                 className={cn("px-1.5 py-0.5 font-mono text-[10px]", s === speed && "font-semibold")}
                 style={
                   s === speed
-                    ? { backgroundColor: "var(--openbot-accent-soft)", color: "var(--openbot-accent-text)" }
-                    : { color: "var(--openbot-text-muted)" }
+                    ? { backgroundColor: "var(--pw-token-accent-soft)", color: "var(--pw-token-accent-text)" }
+                    : { color: "var(--pw-token-text-muted)" }
                 }
               >
                 {s}x
@@ -160,7 +160,7 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
               }}
               aria-label="Reset trace replay"
               className="rounded p-1 hover:opacity-80"
-              style={{ color: "var(--openbot-text-muted)" }}
+              style={{ color: "var(--pw-token-text-muted)" }}
             >
               <RotateCcw className="h-3 w-3" />
             </button>
@@ -169,7 +169,7 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
       </div>
 
       {open && (
-        <div className="max-h-64 overflow-y-auto divide-y" style={{ borderColor: "var(--openbot-border)" }}>
+        <div className="max-h-64 overflow-y-auto divide-y" style={{ borderColor: "var(--pw-token-border)" }}>
           {visibleSpans.map((span) => {
             const leftPct = Math.min(98, (span.startOffsetMs / totalMs) * 100);
             const widthPct = Math.max(2, ((span.endOffsetMs - span.startOffsetMs) / totalMs) * 100);
@@ -183,19 +183,19 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
                     className="h-2 w-2 rounded-full shrink-0"
                     style={{ backgroundColor: spanBarColor(span.kind) }}
                   />
-                  <span className="truncate font-mono text-[11px]" style={{ color: "var(--openbot-text-secondary)" }}>
+                  <span className="truncate font-mono text-[11px]" style={{ color: "var(--pw-token-text-secondary)" }}>
                     {span.label}
                   </span>
                   {span.isSlowest && (
                     <span
                       className="rounded px-1 py-0.5 text-[9px] font-semibold uppercase shrink-0"
-                      style={{ backgroundColor: "var(--openbot-warning-soft)", color: "var(--openbot-warning-text)" }}
+                      style={{ backgroundColor: "var(--pw-token-warning-soft)", color: "var(--pw-token-warning-text)" }}
                     >
                       Slowest
                     </span>
                   )}
                 </div>
-                <div className="relative h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: "var(--openbot-bg-surface-raised)" }}>
+                <div className="relative h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: "var(--pw-token-bg-surface-raised)" }}>
                   <div
                     className={cn("absolute top-0 bottom-0 rounded-full", span.running && "animate-pulse")}
                     style={{
@@ -205,7 +205,7 @@ export function TraceWaterfall({ run, adapterType }: { run: HeartbeatRun; adapte
                     }}
                   />
                 </div>
-                <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums shrink-0" style={{ color: "var(--openbot-text-muted)" }}>
+                <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums shrink-0" style={{ color: "var(--pw-token-text-muted)" }}>
                   <span>{formatDurationMs(span.durationMs)}</span>
                   {span.subtreeTokens > 0 && <span>{formatTokens(span.subtreeTokens)} tok</span>}
                   {span.subtreeCostUsd > 0 && <span>${span.subtreeCostUsd.toFixed(4)}</span>}
