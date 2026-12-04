@@ -25,7 +25,7 @@ require_command pnpm
 PLUGINS_PATH="${A1_PLUGIN_DEPLOY_PATH:-/srv/papercompany/papercompany-plugins}"
 EXPECTED_SHA="${A1_PLUGIN_DEPLOY_EXPECTED_SHA:-}"
 APPROVAL_ID="${A1_PLUGIN_DEPLOY_APPROVAL_ID:-}"
-PAPERCLIP_API_URL="${PAPERCLIP_API_URL:-https://papercompany.showk.ing}"
+PAPERCLIP_API_URL="${PAPERCLIP_API_URL:-https://paperwork.insightflo.si}"
 PAPERCLIP_AUTH_PATH="${PAPERCLIP_AUTH_PATH:-/home/opc/.paperclip/auth.json}"
 COMPANY_ID="${PAPERCLIP_COMPANY_ID:-148e635e-d728-432d-9346-b92ff93b8e70}"
 PLUGIN_STABLE_KEY="insightflo.github-repository-bridge"

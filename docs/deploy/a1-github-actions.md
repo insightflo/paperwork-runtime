@@ -42,7 +42,7 @@ These repository variables can override the production defaults:
 - `A1_DEPLOY_PATH`: default `/srv/papercompany/papercompany-runtime`
 - `A1_SERVICE_NAME`: default `papercompany-runtime.service`
 - `A1_INTERNAL_HEALTH_URL`: default `http://127.0.0.1:3100/api/health`
-- `A1_PUBLIC_HEALTH_URL`: default `https://papercompany.showk.ing/api/health`
+- `A1_PUBLIC_HEALTH_URL`: default `https://paperwork.insightflo.si/api/health`
 - `A1_HEALTH_TIMEOUT_SECONDS`: default `120`
 - `A1_HEALTH_INTERVAL_SECONDS`: default `3`
 

@@ -37,7 +37,7 @@ sudo -n systemctl restart papercompany-runtime.service
 - `A1_DEPLOY_PATH`: 기본값 `/srv/papercompany/papercompany-runtime`
 - `A1_SERVICE_NAME`: 기본값 `papercompany-runtime.service`
 - `A1_INTERNAL_HEALTH_URL`: 기본값 `http://127.0.0.1:3100/api/health`
-- `A1_PUBLIC_HEALTH_URL`: 기본값 `https://papercompany.showk.ing/api/health`
+- `A1_PUBLIC_HEALTH_URL`: 기본값 `https://paperwork.insightflo.si/api/health`
 - `A1_HEALTH_TIMEOUT_SECONDS`: 기본값 `120`
 - `A1_HEALTH_INTERVAL_SECONDS`: 기본값 `3`
 
