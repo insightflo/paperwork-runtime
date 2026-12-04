@@ -23,6 +23,7 @@ import {
   resolveHomeAwarePath,
 } from "./home-paths.js";
 import { loadSocialAuthProviders, type SocialAuthProvider } from "./auth/social-providers.js";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 
 const PAPERCLIP_ENV_FILE_PATH = resolvePaperclipEnvPath();
 if (existsSync(PAPERCLIP_ENV_FILE_PATH)) {
@@ -37,11 +38,7 @@ if (!isSameFile && existsSync(CWD_ENV_PATH)) {
   loadDotenv({ path: CWD_ENV_PATH, override: false, quiet: true });
 }
 
-function readAuthEnvironmentValue(paperworkKey: string, paperclipKey: string): string | undefined {
-  const paperworkValue = process.env[paperworkKey];
-  if (paperworkValue !== undefined && paperworkValue.trim() !== "") return paperworkValue;
-  return process.env[paperclipKey];
-}
+const env = (key: string) => readPaperworkEnv(key);
 
 type DatabaseMode = "embedded-postgres" | "postgres";
 
@@ -95,13 +92,13 @@ export function loadConfig(): Config {
   const fileDatabaseBackup = fileConfig?.database.backup;
   const fileSecrets = fileConfig?.secrets;
   const fileStorage = fileConfig?.storage;
-  const strictModeFromEnv = process.env.PAPERCLIP_SECRETS_STRICT_MODE;
+  const strictModeFromEnv = env("PAPERWORK_SECRETS_STRICT_MODE");
   const secretsStrictMode =
     strictModeFromEnv !== undefined
       ? strictModeFromEnv === "true"
       : (fileSecrets?.strictMode ?? false);
 
-  const providerFromEnvRaw = process.env.PAPERCLIP_SECRETS_PROVIDER;
+  const providerFromEnvRaw = env("PAPERWORK_SECRETS_PROVIDER");
   const providerFromEnv =
     providerFromEnvRaw && SECRET_PROVIDERS.includes(providerFromEnvRaw as SecretProvider)
       ? (providerFromEnvRaw as SecretProvider)
@@ -109,33 +106,34 @@ export function loadConfig(): Config {
   const providerFromFile = fileSecrets?.provider;
   const secretsProvider: SecretProvider = providerFromEnv ?? providerFromFile ?? "local_encrypted";
 
-  const storageProviderFromEnvRaw = process.env.PAPERCLIP_STORAGE_PROVIDER;
+  const storageProviderFromEnvRaw = env("PAPERWORK_STORAGE_PROVIDER");
   const storageProviderFromEnv =
     storageProviderFromEnvRaw && STORAGE_PROVIDERS.includes(storageProviderFromEnvRaw as StorageProvider)
       ? (storageProviderFromEnvRaw as StorageProvider)
       : null;
   const storageProvider: StorageProvider = storageProviderFromEnv ?? fileStorage?.provider ?? "local_disk";
   const storageLocalDiskBaseDir = resolveHomeAwarePath(
-    process.env.PAPERCLIP_STORAGE_LOCAL_DIR ??
+    env("PAPERWORK_STORAGE_LOCAL_DIR") ??
       fileStorage?.localDisk?.baseDir ??
       resolveDefaultStorageDir(),
   );
-  const storageS3Bucket = process.env.PAPERCLIP_STORAGE_S3_BUCKET ?? fileStorage?.s3?.bucket ?? "paperclip";
-  const storageS3Region = process.env.PAPERCLIP_STORAGE_S3_REGION ?? fileStorage?.s3?.region ?? "us-east-1";
-  const storageS3Endpoint = process.env.PAPERCLIP_STORAGE_S3_ENDPOINT ?? fileStorage?.s3?.endpoint ?? undefined;
-  const storageS3Prefix = process.env.PAPERCLIP_STORAGE_S3_PREFIX ?? fileStorage?.s3?.prefix ?? "";
+  const storageS3Bucket = env("PAPERWORK_STORAGE_S3_BUCKET") ?? fileStorage?.s3?.bucket ?? "paperclip";
+  const storageS3Region = env("PAPERWORK_STORAGE_S3_REGION") ?? fileStorage?.s3?.region ?? "us-east-1";
+  const storageS3Endpoint = env("PAPERWORK_STORAGE_S3_ENDPOINT") ?? fileStorage?.s3?.endpoint ?? undefined;
+  const storageS3Prefix = env("PAPERWORK_STORAGE_S3_PREFIX") ?? fileStorage?.s3?.prefix ?? "";
+  const s3ForcePathStyleEnv = env("PAPERWORK_STORAGE_S3_FORCE_PATH_STYLE");
   const storageS3ForcePathStyle =
-    process.env.PAPERCLIP_STORAGE_S3_FORCE_PATH_STYLE !== undefined
-      ? process.env.PAPERCLIP_STORAGE_S3_FORCE_PATH_STYLE === "true"
+    s3ForcePathStyleEnv !== undefined
+      ? s3ForcePathStyleEnv === "true"
       : (fileStorage?.s3?.forcePathStyle ?? false);
 
-  const deploymentModeFromEnvRaw = process.env.PAPERCLIP_DEPLOYMENT_MODE;
+  const deploymentModeFromEnvRaw = env("PAPERWORK_DEPLOYMENT_MODE");
   const deploymentModeFromEnv =
     deploymentModeFromEnvRaw && DEPLOYMENT_MODES.includes(deploymentModeFromEnvRaw as DeploymentMode)
       ? (deploymentModeFromEnvRaw as DeploymentMode)
       : null;
   const deploymentMode: DeploymentMode = deploymentModeFromEnv ?? fileConfig?.server.deploymentMode ?? "local_trusted";
-  const deploymentExposureFromEnvRaw = process.env.PAPERCLIP_DEPLOYMENT_EXPOSURE;
+  const deploymentExposureFromEnvRaw = env("PAPERWORK_DEPLOYMENT_EXPOSURE");
   const deploymentExposureFromEnv =
     deploymentExposureFromEnvRaw &&
     DEPLOYMENT_EXPOSURES.includes(deploymentExposureFromEnvRaw as DeploymentExposure)
@@ -145,18 +143,15 @@ export function loadConfig(): Config {
     deploymentMode === "local_trusted"
       ? "private"
       : (deploymentExposureFromEnv ?? fileConfig?.server.exposure ?? "private");
-  const authBaseUrlModeFromEnvRaw = readAuthEnvironmentValue(
-    "PAPERWORK_AUTH_BASE_URL_MODE",
-    "PAPERCLIP_AUTH_BASE_URL_MODE",
-  );
+  const authBaseUrlModeFromEnvRaw = env("PAPERWORK_AUTH_BASE_URL_MODE");
   const authBaseUrlModeFromEnv =
     authBaseUrlModeFromEnvRaw &&
     AUTH_BASE_URL_MODES.includes(authBaseUrlModeFromEnvRaw as AuthBaseUrlMode)
       ? (authBaseUrlModeFromEnvRaw as AuthBaseUrlMode)
       : null;
-  const publicUrlFromEnv = process.env.PAPERCLIP_PUBLIC_URL;
+  const publicUrlFromEnv = env("PAPERWORK_PUBLIC_URL");
   const authPublicBaseUrlRaw =
-    readAuthEnvironmentValue("PAPERWORK_AUTH_PUBLIC_BASE_URL", "PAPERCLIP_AUTH_PUBLIC_BASE_URL") ??
+    env("PAPERWORK_AUTH_PUBLIC_BASE_URL") ??
     process.env.BETTER_AUTH_URL ??
     process.env.BETTER_AUTH_BASE_URL ??
     publicUrlFromEnv ??
@@ -166,16 +161,13 @@ export function loadConfig(): Config {
     authBaseUrlModeFromEnv ??
     fileConfig?.auth?.baseUrlMode ??
     (authPublicBaseUrl ? "explicit" : "auto");
-  const disableSignUpFromEnv = readAuthEnvironmentValue(
-    "PAPERWORK_AUTH_DISABLE_SIGN_UP",
-    "PAPERCLIP_AUTH_DISABLE_SIGN_UP",
-  );
+  const disableSignUpFromEnv = env("PAPERWORK_AUTH_DISABLE_SIGN_UP");
   const authDisableSignUp: boolean =
     disableSignUpFromEnv !== undefined
       ? disableSignUpFromEnv === "true"
       : (fileConfig?.auth?.disableSignUp ?? false);
   const authSocialProviders = loadSocialAuthProviders();
-  const allowedHostnamesFromEnvRaw = process.env.PAPERCLIP_ALLOWED_HOSTNAMES;
+  const allowedHostnamesFromEnvRaw = env("PAPERWORK_ALLOWED_HOSTNAMES");
   const allowedHostnamesFromEnv = allowedHostnamesFromEnvRaw
     ? allowedHostnamesFromEnvRaw
       .split(",")
@@ -201,29 +193,30 @@ export function loadConfig(): Config {
         .filter(Boolean),
     ),
   );
-  const companyDeletionEnvRaw = process.env.PAPERCLIP_ENABLE_COMPANY_DELETION;
+  const companyDeletionEnvRaw = env("PAPERWORK_ENABLE_COMPANY_DELETION");
   const companyDeletionEnabled =
     companyDeletionEnvRaw !== undefined
       ? companyDeletionEnvRaw === "true"
       : deploymentMode === "local_trusted";
+  const dbBackupEnabledEnv = env("PAPERWORK_DB_BACKUP_ENABLED");
   const databaseBackupEnabled =
-    process.env.PAPERCLIP_DB_BACKUP_ENABLED !== undefined
-      ? process.env.PAPERCLIP_DB_BACKUP_ENABLED === "true"
+    dbBackupEnabledEnv !== undefined
+      ? dbBackupEnabledEnv === "true"
       : (fileDatabaseBackup?.enabled ?? true);
   const databaseBackupIntervalMinutes = Math.max(
     1,
-    Number(process.env.PAPERCLIP_DB_BACKUP_INTERVAL_MINUTES) ||
+    Number(env("PAPERWORK_DB_BACKUP_INTERVAL_MINUTES")) ||
       fileDatabaseBackup?.intervalMinutes ||
       24 * 60,
   );
   const databaseBackupRetentionDays = Math.max(
     1,
-    Number(process.env.PAPERCLIP_DB_BACKUP_RETENTION_DAYS) ||
+    Number(env("PAPERWORK_DB_BACKUP_RETENTION_DAYS")) ||
       fileDatabaseBackup?.retentionDays ||
       3,
   );
   const databaseBackupDir = resolveHomeAwarePath(
-    process.env.PAPERCLIP_DB_BACKUP_DIR ??
+    env("PAPERWORK_DB_BACKUP_DIR") ??
       fileDatabaseBackup?.dir ??
       resolveDefaultBackupDir(),
   );
@@ -252,12 +245,12 @@ export function loadConfig(): Config {
       process.env.SERVE_UI !== undefined
         ? process.env.SERVE_UI === "true"
         : fileConfig?.server.serveUi ?? true,
-    uiDevMiddleware: process.env.PAPERCLIP_UI_DEV_MIDDLEWARE === "true",
+    uiDevMiddleware: env("PAPERWORK_UI_DEV_MIDDLEWARE") === "true",
     secretsProvider,
     secretsStrictMode,
     secretsMasterKeyFilePath:
       resolveHomeAwarePath(
-        process.env.PAPERCLIP_SECRETS_MASTER_KEY_FILE ??
+        env("PAPERWORK_SECRETS_MASTER_KEY_FILE") ??
           fileSecrets?.localEncrypted.keyFilePath ??
           resolveDefaultSecretsKeyFilePath(),
       ),
@@ -270,13 +263,13 @@ export function loadConfig(): Config {
     storageS3ForcePathStyle,
     heartbeatSchedulerEnabled: process.env.HEARTBEAT_SCHEDULER_ENABLED !== "false",
     heartbeatSchedulerIntervalMs: Math.max(10000, Number(process.env.HEARTBEAT_SCHEDULER_INTERVAL_MS) || 30000),
-    qaFileOwnerLockRoot: process.env.PAPERCLIP_QA_FILE_OWNER_LOCK_ROOT,
-    qaFileOwnerPython: process.env.PAPERCLIP_QA_FILE_OWNER_PYTHON,
+    qaFileOwnerLockRoot: env("PAPERWORK_QA_FILE_OWNER_LOCK_ROOT"),
+    qaFileOwnerPython: env("PAPERWORK_QA_FILE_OWNER_PYTHON"),
     // [checkpoint+graceful shutdown] 종료 플러시(내구 마킹+재시도 대기열)의 독립 데드라인.
     // 이중 타이머의 flush 측 — 초과분은 스킵하고 로그(미마킹 런은 기존 reaper 가 회수).
     // 0이면 플러시 비활성(기존 동작). 기본 3초: 총 종료시간 ≈ max(child grace 2s, 3s)+PG stop ≪ systemd 기본 90s.
     shutdownFlushTimeoutMs: (() => {
-      const raw = process.env.PAPERCLIP_SHUTDOWN_FLUSH_TIMEOUT_MS;
+      const raw = env("PAPERWORK_SHUTDOWN_FLUSH_TIMEOUT_MS");
       if (raw === undefined || raw === "" || Number.isNaN(Number(raw))) return 3000;
       return Math.max(0, Math.min(60000, Number(raw)));
     })(),

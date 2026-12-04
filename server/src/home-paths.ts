@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readPaperworkEnv, resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
 
 const DEFAULT_INSTANCE_ID = "default";
 const INSTANCE_ID_RE = /^[a-zA-Z0-9_-]+$/;
@@ -13,15 +15,18 @@ function expandHomePrefix(value: string): string {
 }
 
 export function resolvePaperclipHomeDir(): string {
-  const envHome = process.env.PAPERCLIP_HOME?.trim();
+  const envHome = readPaperworkEnv("PAPERWORK_HOME")?.trim();
   if (envHome) return path.resolve(expandHomePrefix(envHome));
+  const paperworkDir = path.resolve(os.homedir(), ".paperwork");
+  if (fs.existsSync(paperworkDir)) return paperworkDir;
   return path.resolve(os.homedir(), ".paperclip");
 }
 
 export function resolvePaperclipInstanceId(): string {
-  const raw = process.env.PAPERCLIP_INSTANCE_ID?.trim() || DEFAULT_INSTANCE_ID;
+  const resolved = resolvePaperworkEnvKey("PAPERWORK_INSTANCE_ID");
+  const raw = resolved.value?.trim() || DEFAULT_INSTANCE_ID;
   if (!INSTANCE_ID_RE.test(raw)) {
-    throw new Error(`Invalid PAPERCLIP_INSTANCE_ID '${raw}'.`);
+    throw new Error(`Invalid ${resolved.key} '${raw}'.`);
   }
   return raw;
 }
