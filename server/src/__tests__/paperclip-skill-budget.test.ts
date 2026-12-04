@@ -53,12 +53,14 @@ describe("paperclip skill token budget", () => {
       "Setting an agent instructions path is allowed only for the target agent itself or an ancestor manager",
       "Company skill installation/assignment is restricted to authorized managers",
       "../im-human/SKILL.md",
-      "Co-Authored-By: Paperclip <noreply@paperclip.ing>",
     ];
 
     for (const phrase of requiredPhrases) {
       expect(skill).toContain(phrase);
     }
+
+    expect(skill).not.toContain("paperclip.ing");
+    expect(skill).not.toContain("Co-Authored-By: Paperclip");
   });
 
   it("preserves progressive-disclosure pointers and moved reference material", async () => {

@@ -79,7 +79,6 @@ If blocked at any point, PATCH the issue to `blocked` before exiting, with a com
 - **Budget:** auto-pause happens at 100%; above 80%, focus on critical tasks only.
 - **Escalate** through `chainOfCommand` when stuck: comment the blocker, then reassign to or create a task for the manager.
 - **Hiring:** use the `paperclip-create-agent` skill for new-agent workflows.
-- **Commit co-author:** every git commit you make must end with `Co-Authored-By: Paperclip <noreply@paperclip.ing>`.
 
 ## Governance, Permissions, and Approvals
 
