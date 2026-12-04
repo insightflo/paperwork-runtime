@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
-TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}"
-RELEASE_DIR="$TARGET_DIR/release"
+CARGO_TARGET_DIR="$(bash "$SCRIPT_DIR/resolve-shared-cargo-target.sh")"
+export CARGO_TARGET_DIR
+RELEASE_DIR="$CARGO_TARGET_DIR/release"
 
 cargo build --release --workspace --locked
 
@@ -45,7 +47,7 @@ ARTIFACTS=(
 for entry in "${ARTIFACTS[@]}"; do
   crate_dir="${entry%%:*}"
   artifact="${entry#*:}"
-  src="$RELEASE_DIR/$artifact"
+  src="$CARGO_TARGET_DIR/release/$artifact"
   if [ ! -f "$src" ]; then
     echo "ERROR: expected release artifact missing: $src" >&2
     exit 1
