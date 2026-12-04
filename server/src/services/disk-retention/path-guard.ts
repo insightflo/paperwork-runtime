@@ -69,24 +69,108 @@ export async function assertContainedEntry(
   return { ok: true, lstat, realCandidate };
 }
 
+export interface SafeUnlinkResult {
+  ok: boolean;
+  deleted: boolean;
+  bytes: number;
+  reason?: string;
+  errorCode?: string;
+}
+
+export interface SafeRemoveDirResult {
+  ok: boolean;
+  removed: boolean;
+  reason?: string;
+  errorCode?: string;
+}
+
+const PERMISSION_DENIED_CODES = new Set(["EACCES", "EPERM"]);
+const BUSY_OR_LOCKED_CODES = new Set(["EBUSY", "EAGAIN", "ETXTBSY"]);
+
+function classifyNonFatalFsCode(err: unknown): { reason: "permission_denied" | "busy_or_locked" | "missing"; errorCode: string } | null {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  if (!code) return null;
+  if (code === "ENOENT") return { reason: "missing", errorCode: code };
+  if (PERMISSION_DENIED_CODES.has(code)) return { reason: "permission_denied", errorCode: code };
+  if (BUSY_OR_LOCKED_CODES.has(code)) return { reason: "busy_or_locked", errorCode: code };
+  return null;
+}
+
+async function safeAssertContained(
+  realRoot: string,
+  targetPath: string,
+): Promise<ContainedEntryResult | { ok: false; reason: string; errorCode: string }> {
+  try {
+    return await assertContainedEntry(realRoot, targetPath);
+  } catch (err) {
+    const classified = classifyNonFatalFsCode(err);
+    if (classified) return { ok: false, ...classified };
+    throw err;
+  }
+}
+
 export async function safeUnlinkFile(
   realRoot: string,
   filePath: string,
   dryRun: boolean,
-): Promise<{ ok: boolean; deleted: boolean; bytes: number; reason?: string }> {
-  const check = await assertContainedEntry(realRoot, filePath);
+): Promise<SafeUnlinkResult> {
+  const check = await safeAssertContained(realRoot, filePath);
   if (!check.ok) {
-    return { ok: false, deleted: false, bytes: 0, reason: check.reason };
+    return {
+      ok: false,
+      deleted: false,
+      bytes: 0,
+      reason: check.reason,
+      ...("errorCode" in check ? { errorCode: check.errorCode } : {}),
+    };
   }
   if (!check.lstat.isFile()) {
     return { ok: false, deleted: false, bytes: 0, reason: "not_file" };
   }
   const bytes = check.lstat.size;
-  if (dryRun) {
-    return { ok: true, deleted: false, bytes };
+  if (dryRun) return { ok: true, deleted: false, bytes };
+  try {
+    await fs.unlink(check.realCandidate);
+    return { ok: true, deleted: true, bytes };
+  } catch (err) {
+    const classified = classifyNonFatalFsCode(err);
+    if (classified) return { ok: false, deleted: false, bytes: 0, ...classified };
+    throw err;
   }
-  await fs.unlink(check.realCandidate);
-  return { ok: true, deleted: true, bytes };
+}
+
+export async function safeRemoveDirIfEmpty(
+  realRoot: string,
+  dirPath: string,
+  dryRun: boolean,
+): Promise<SafeRemoveDirResult> {
+  const check = await safeAssertContained(realRoot, dirPath);
+  if (!check.ok) {
+    return {
+      ok: false,
+      removed: false,
+      reason: check.reason,
+      ...("errorCode" in check ? { errorCode: check.errorCode } : {}),
+    };
+  }
+  if (!check.lstat.isDirectory()) {
+    return { ok: false, removed: false, reason: "not_directory" };
+  }
+  try {
+    const remaining = await fs.readdir(check.realCandidate);
+    if (remaining.length > 0) return { ok: false, removed: false, reason: "not_empty" };
+    if (dryRun) return { ok: true, removed: false };
+    await fs.rmdir(check.realCandidate);
+    return { ok: true, removed: true };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOTEMPTY" || code === "EEXIST") {
+      return { ok: false, removed: false, reason: "not_empty", errorCode: code };
+    }
+    const classified = classifyNonFatalFsCode(err);
+    if (classified) return { ok: false, removed: false, ...classified };
+    throw err;
+  }
 }
 
 export async function pruneEmptySubdirs(
