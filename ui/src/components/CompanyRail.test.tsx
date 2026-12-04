@@ -107,6 +107,7 @@ function railItem(companyId: string): HTMLElement {
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  window.localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -114,6 +115,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  window.localStorage.clear();
   host.remove();
 });
 
@@ -189,5 +191,41 @@ describe("CompanyRail", () => {
     expect(scrollRail?.className).toContain("gap-1.5");
     expect(scrollRail?.className).toContain("py-2");
     expect(host.querySelector('button[aria-label="회사 추가"]')).not.toBeNull();
+  });
+
+  it("preserves paperwork.companyOrder when cross-tab StorageEvent cleans up legacy paperclip.companyOrder", async () => {
+    window.localStorage.setItem("paperwork.companyOrder", JSON.stringify(["company-beta", "company-alpha"]));
+    await renderRail();
+
+    const renderedOrder = () =>
+      Array.from(host.querySelectorAll<HTMLElement>("[data-company-rail-item]")).map(
+        (el) => el.dataset.companyRailItem,
+      );
+
+    expect(renderedOrder()).toEqual(["company-beta", "company-alpha"]);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "paperclip.companyOrder",
+          oldValue: JSON.stringify(["company-beta", "company-alpha"]),
+          newValue: null,
+        }),
+      );
+    });
+
+    expect(renderedOrder()).toEqual(["company-beta", "company-alpha"]);
+
+    // Primary paperwork.companyOrder always takes precedence over legacy payloads.
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "paperclip.companyOrder",
+          newValue: JSON.stringify(["company-alpha", "company-beta"]),
+        }),
+      );
+    });
+
+    expect(renderedOrder()).toEqual(["company-beta", "company-alpha"]);
   });
 });

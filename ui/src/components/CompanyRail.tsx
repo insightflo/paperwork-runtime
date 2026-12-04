@@ -19,6 +19,7 @@ import { ProviderUsageRings } from "./ProviderUsageRings";
 import {
   COMPANY_ORDER_STORAGE_KEY,
   SortableCompanyItem,
+  getStoredCompanyOrder,
   saveCompanyOrder,
   sortCompaniesByStoredOrder,
 } from "./CompanyRailItem";
@@ -81,11 +82,7 @@ export function CompanyRail({ onToggleSidebar }: CompanyRailProps = {}) {
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
       if (!matchesPaperworkStorageEventKey(e.key, COMPANY_ORDER_STORAGE_KEY)) return;
-      try {
-        setOrderedIds(e.newValue ? JSON.parse(e.newValue) : []);
-      } catch {
-        // Ignore malformed cross-tab payloads.
-      }
+      setOrderedIds(getStoredCompanyOrder());
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
