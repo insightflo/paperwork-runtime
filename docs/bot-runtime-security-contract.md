@@ -22,13 +22,13 @@ KO
 ## 2. Secret redaction ownership / 비밀값 마스킹 책임
 
 EN
-- Authoritative for raw terminal environment and child output: the Rust daemon. `executor.rs::redact_stream_bytes` runs every stdout/stderr chunk through `paperclip_redactor_core::StreamingRedactor` (seeded with the active `PAPERWORK_TERMINAL_TOKEN` / `PAPERWORK_BOT_TOKEN` values, fail-closed to `[redacted-unscanned]` on invalid UTF-8 or scan-limit overrun) and then applies `token.rs::redact_secrets` (`pcp_term_*`, `pcp_bot_*`, `Bearer *`). Child processes are spawned with `env_clear`, so token env vars never reach them.
+- Authoritative for raw terminal environment and child output: the Rust daemon. `executor.rs::redact_stream_bytes` runs every stdout/stderr chunk through `paperclip_redactor_core::StreamingRedactor` (seeded with the active `PAPERWORK_TERMINAL_TOKEN` / `PAPERWORK_BOT_TOKEN` values, fail-closed to `[unscanned]` on invalid UTF-8 or scan-limit overrun) and then applies `token.rs::redact_secrets` (`pcp_term_*`, `pcp_bot_*`, `Bearer *`). Child processes are spawned with `env_clear`, so token env vars never reach them.
 - Defense-in-depth only: the TypeScript server. `server/src/services/bot-terminal-channel.ts` keeps `RAW_TOKEN_VALUE_PATTERN` (`pcp_term_|pcp_bot_`) and an `AUDIT_SENSITIVE_KEY_PATTERN` for audit payloads. This never substitutes for daemon-side redaction; it must not be relaxed on the assumption that the daemon "already handled it".
 - Tokens are never accepted as CLI arguments (`main.rs::cmd_verify_token` rejects `--token` and any argv starting with `pcp_`), never printed, and `state.json` refuses to persist anything matching a raw token or bearer value (`state.rs::contains_forbidden_secret`).
 - Verification: SHA-256 hex digest, constant-time compare (`token.rs::verify_token_sha256`).
 
 KO
-- 원천 터미널 환경·자식 프로세스 출력의 마스킹은 Rust 데몬이 권위자다. `executor.rs::redact_stream_bytes`는 모든 stdout/stderr 청크를 `StreamingRedactor`(활성 토큰 값을 시드로 사용, 잘못된 UTF-8이나 스캔 한도 초과 시 `[redacted-unscanned]`으로 실패 폐쇄)에 통과시킨 뒤 `token.rs::redact_secrets`(`pcp_term_*`, `pcp_bot_*`, `Bearer *`)을 적용한다. 자식 프로세스는 `env_clear`로 실행되어 토큰 환경변수를 받지 못한다.
+- 원천 터미널 환경·자식 프로세스 출력의 마스킹은 Rust 데몬이 권위자다. `executor.rs::redact_stream_bytes`는 모든 stdout/stderr 청크를 `StreamingRedactor`(활성 토큰 값을 시드로 사용, 잘못된 UTF-8이나 스캔 한도 초과 시 `[unscanned]`으로 실패 폐쇄)에 통과시킨 뒤 `token.rs::redact_secrets`(`pcp_term_*`, `pcp_bot_*`, `Bearer *`)을 적용한다. 자식 프로세스는 `env_clear`로 실행되어 토큰 환경변수를 받지 못한다.
 - TypeScript 서버(`bot-terminal-channel.ts`의 `RAW_TOKEN_VALUE_PATTERN`, `AUDIT_SENSITIVE_KEY_PATTERN`)는 심층 방어일 뿐이며 데몬 쪽 마스킹을 대체하지 않는다. "데몬이 이미 처리했다"는 이유로 완화하지 않는다.
 - 토큰은 CLI 인자로 받지 않고(`--token`, `pcp_`로 시작하는 인자 거부), 출력하지 않으며, `state.json`도 원본 토큰·Bearer 값을 포함하면 저장을 거부한다.
 - 검증은 SHA-256 hex 다이제스트 + 상수 시간 비교(`verify_token_sha256`)다.
