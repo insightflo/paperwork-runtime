@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolvePaperworkEnvKey, toPaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import { toPaperworkEnvKey } from "@paperclipai/shared/env-compat";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const RESOLVED_RUST_BINARY_CACHE = new Map<string, string>();
@@ -20,7 +20,18 @@ export function resolveRustBinary(
   binaryName: string,
 ): string {
   const primaryEnvKey = toPaperworkEnvKey(envKey);
-  const resolvedEnv = resolvePaperworkEnvKey(primaryEnvKey, envKey);
+  const rawPrimary = process.env[primaryEnvKey];
+  const rawLegacy = primaryEnvKey !== envKey ? process.env[envKey] : undefined;
+  const resolvedEnv =
+    rawPrimary !== undefined && rawPrimary.trim() !== ""
+      ? { key: primaryEnvKey, value: rawPrimary }
+      : rawLegacy !== undefined && rawLegacy.trim() !== ""
+        ? { key: envKey, value: rawLegacy }
+        : rawPrimary !== undefined && rawPrimary !== ""
+          ? { key: primaryEnvKey, value: rawPrimary }
+          : rawLegacy !== undefined && rawLegacy !== ""
+            ? { key: envKey, value: rawLegacy }
+            : { key: primaryEnvKey, value: undefined };
   const configured = resolvedEnv.value;
   const cacheKey = `${primaryEnvKey}\0${envKey}\0${resolvedEnv.key}\0${configured}\0${crateDir}\0${binaryName}`;
   const cached = RESOLVED_RUST_BINARY_CACHE.get(cacheKey);

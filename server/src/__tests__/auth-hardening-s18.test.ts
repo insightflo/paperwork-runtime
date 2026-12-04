@@ -67,8 +67,10 @@ describe("Stage 18 Auth Rate Limiter", () => {
 describe("Stage 18 Better Auth Fail-Closed Secret & Session Config", () => {
   it("fails closed when deploymentMode is authenticated and no auth secret is configured", () => {
     const prevBetter = process.env.BETTER_AUTH_SECRET;
+    const prevPwJwt = process.env.PAPERWORK_AGENT_JWT_SECRET;
     const prevJwt = process.env.PAPERCLIP_AGENT_JWT_SECRET;
     delete process.env.BETTER_AUTH_SECRET;
+    delete process.env.PAPERWORK_AGENT_JWT_SECRET;
     delete process.env.PAPERCLIP_AGENT_JWT_SECRET;
     try {
       const config = {
@@ -81,18 +83,21 @@ describe("Stage 18 Better Auth Fail-Closed Secret & Session Config", () => {
       } as unknown as Config;
 
       expect(() => createBetterAuthInstance({} as Db, config)).toThrow(
-        /BETTER_AUTH_SECRET or PAPERCLIP_AGENT_JWT_SECRET/,
+        /BETTER_AUTH_SECRET or (?:PAPERWORK_AGENT_JWT_SECRET \/ )?PAPERCLIP_AGENT_JWT_SECRET/,
       );
     } finally {
       if (prevBetter !== undefined) process.env.BETTER_AUTH_SECRET = prevBetter;
+      if (prevPwJwt !== undefined) process.env.PAPERWORK_AGENT_JWT_SECRET = prevPwJwt;
       if (prevJwt !== undefined) process.env.PAPERCLIP_AGENT_JWT_SECRET = prevJwt;
     }
   });
 
   it("preserves local_trusted fallback and sets minPasswordLength + session TTL", () => {
     const prevBetter = process.env.BETTER_AUTH_SECRET;
+    const prevPwJwt = process.env.PAPERWORK_AGENT_JWT_SECRET;
     const prevJwt = process.env.PAPERCLIP_AGENT_JWT_SECRET;
     delete process.env.BETTER_AUTH_SECRET;
+    delete process.env.PAPERWORK_AGENT_JWT_SECRET;
     delete process.env.PAPERCLIP_AGENT_JWT_SECRET;
     try {
       const config = {
@@ -109,6 +114,7 @@ describe("Stage 18 Better Auth Fail-Closed Secret & Session Config", () => {
       expect(auth.options.session?.updateAge).toBe(60 * 60 * 24);
     } finally {
       if (prevBetter !== undefined) process.env.BETTER_AUTH_SECRET = prevBetter;
+      if (prevPwJwt !== undefined) process.env.PAPERWORK_AGENT_JWT_SECRET = prevPwJwt;
       if (prevJwt !== undefined) process.env.PAPERCLIP_AGENT_JWT_SECRET = prevJwt;
     }
   });

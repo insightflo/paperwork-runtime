@@ -92,6 +92,18 @@ describe("paperwork env-compat wiring", () => {
     vi.unstubAllGlobals();
   });
 
+  it("resolveRustBinary fails closed on whitespace-only PAPERWORK_*_BIN and PAPERCLIP_*_BIN", () => {
+    delete process.env.PAPERWORK_WORKFLOW_CORE_BIN;
+    process.env.PAPERCLIP_WORKFLOW_CORE_BIN = "   ";
+    expect(() => resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core"))
+      .toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN: expected absolute path/);
+
+    process.env.PAPERWORK_WORKFLOW_CORE_BIN = "   ";
+    delete process.env.PAPERCLIP_WORKFLOW_CORE_BIN;
+    expect(() => resolveRustBinary("PAPERCLIP_WORKFLOW_CORE_BIN", "workflow-core", "paperclip-workflow-core"))
+      .toThrow(/Invalid PAPERWORK_WORKFLOW_CORE_BIN: expected absolute path/);
+  });
+
   it("resolves home dir and config paths with .paperwork precedence and .paperclip fallback", () => {
     const fakeHome = makeTempDir("pc-home-");
     vi.spyOn(os, "homedir").mockReturnValue(fakeHome);
