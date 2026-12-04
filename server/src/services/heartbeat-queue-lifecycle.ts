@@ -8,6 +8,7 @@ import { maybeRecordTerminalFinalization } from "./heartbeat-finalization/shadow
 import { isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
 import { OPERATOR_DECISION_WAKE_PREFIX } from "./operator-decision-continuation-store.js";
 import { triggerShadowValidateHeartbeatTransition } from "./paperwork-engine-heartbeat-shadow.js";
+import { emitHeartbeatRunObservability } from "../lib/observability/emitters.js";
 
 export async function recordHeartbeatQueueTransitionEvent(db: Db, input: {
   companyId: string;
@@ -182,6 +183,7 @@ export async function setHeartbeatRunStatus(
   // [Task 6C] queue_run_completed event for terminal status
   if (updated) await recordHeartbeatRunTerminalTransitionEvent(db, updated);
   if (updated) await maybeRecordTerminalFinalization(db, updated, new Date());
+  if (updated) emitHeartbeatRunObservability(updated);
 
   if (expectedStatuses) triggerShadowValidateHeartbeatTransition({ runId, expectedStatuses, nextStatus: status, tsApplied: Boolean(updated) });
   return updated;

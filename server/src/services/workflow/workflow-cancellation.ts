@@ -8,6 +8,7 @@ import { logActivity } from "../activity-log.js";
 import { cancelDescendantWorkflowRunWithChildFence, cancelWorkflowRunWithChildFence, logWorkflowRunCancellationRefused, type CancelledRunRef } from "./workflow-cancel-bridge.js";
 import { syncStepRunsFromIssueState } from "./workflow-issue-state-sync.js";
 import { closeStaleToolFailureOwnerActions } from "./tool-failure-owner-action-closeout.js";
+import { emitWorkflowRunObservability } from "../../lib/observability/emitters.js";
 
 export async function cancelOutstandingWorkflowIssues(
   db: Db,
@@ -147,6 +148,7 @@ async function cleanupCancelledWorkflowRun(
       reason: `workflow ${run.id} cancelled`,
     });
   }
+  emitWorkflowRunObservability({ ...run, status: "cancelled", completedAt: new Date() });
 }
 
 /**
