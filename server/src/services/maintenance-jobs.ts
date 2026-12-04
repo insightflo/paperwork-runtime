@@ -1,5 +1,6 @@
 import type { Db } from "@paperclipai/db";
 import { createAuditLogCleanupJob } from "./audit-log-cleanup.js";
+import { createDiskPressureWatcherJob } from "./disk-retention/disk-pressure.js";
 import { createDiskRetentionJob } from "./disk-retention/index.js";
 import { createHeartbeatRunOutputRetentionJob } from "./heartbeat-run-output-retention.js";
 import { createDeliveryRetryWorker } from "./srb/delivery-retry-worker.js";
@@ -23,6 +24,7 @@ export function registerMaintenanceJobs(
     ["audit-log-cleanup", createAuditLogCleanupJob(db)],
     ["heartbeat-run-output-retention", createHeartbeatRunOutputRetentionJob(db)],
     ["disk-retention", createDiskRetentionJob(db)],
+    ["disk-pressure-watcher", createDiskPressureWatcherJob(db)],
   ];
   for (const [name, job] of jobs) {
     opts.registerOwner(name, job);

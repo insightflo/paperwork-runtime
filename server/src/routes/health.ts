@@ -5,6 +5,7 @@ import { heartbeatRuns, instanceUserRoles, invites } from "@paperclipai/db";
 import type { DeploymentExposure, DeploymentMode } from "@paperclipai/shared";
 import { readPersistedDevServerStatus, toDevServerHealthStatus } from "../dev-server-status.js";
 import { buildRuntimeCompatibility } from "../services/compatibility.js";
+import { getHealthDiskPressureSummary } from "../services/disk-retention/disk-pressure.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { getRustCoreCutoverStatus } from "../services/rust-cutover-registry.js";
 import { serverVersion } from "../version.js";
@@ -80,6 +81,7 @@ export function healthRoutes(
     }
 
     const rustCoreCutoverStatus = getRustCoreCutoverStatus();
+    const diskPressure = getHealthDiskPressureSummary();
 
     res.json({
       status: "ok",
@@ -98,6 +100,7 @@ export function healthRoutes(
         enabledCount: rustCoreCutoverStatus.enabled.length,
         total: rustCoreCutoverStatus.total,
       },
+      ...(diskPressure ? { diskPressure } : {}),
       ...(devServer ? { devServer } : {}),
     });
   });
