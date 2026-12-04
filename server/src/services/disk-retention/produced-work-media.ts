@@ -7,6 +7,7 @@ import type {
 } from "@paperclipai/shared/types/disk-retention";
 import { resolveCompanyWorkProductRoot } from "../work-products/output-paths.js";
 import { loadTerminalExpiredMissions, type TerminalExpiredMissionRecord } from "./active-guards.js";
+import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";
 import { assertContainedEntry, pruneEmptySubdirs, resolveAllowlistedRoot, safeUnlinkFile } from "./path-guard.js";
 
 export interface ProducedWorkMediaOptions {
@@ -112,10 +113,20 @@ async function sweepStepDir(
   report: DiskRetentionPolicyReport,
 ): Promise<void> {
   const walk = async (currentDir: string): Promise<void> => {
-    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch((err) => {
+      recordPolicyFsError(report, err, currentDir);
+      return [];
+    });
     for (const entry of entries) {
       const candidatePath = path.join(currentDir, entry.name);
-      const check = await assertContainedEntry(realMissionDir, candidatePath);
+      let check;
+      try {
+        check = await assertContainedEntry(realMissionDir, candidatePath);
+      } catch (err) {
+        recordPolicyFsError(report, err, candidatePath);
+        report.skippedProtected += 1;
+        continue;
+      }
       if (!check.ok) {
         if (check.reason === "symlink" || check.reason === "outside_root") report.skippedProtected += 1;
         continue;
@@ -144,6 +155,9 @@ async function sweepStepDir(
       report.candidateFiles += 1;
       const outcome = await safeUnlinkFile(realMissionDir, candidatePath, dryRun);
       if (!outcome.ok) {
+        if (outcome.reason === "permission_denied" || outcome.reason === "busy_or_locked") {
+          recordPolicyFsError(report, outcome.errorCode ?? outcome.reason, candidatePath);
+        }
         report.skippedProtected += 1;
         continue;
       }
@@ -198,6 +212,7 @@ export async function runProducedWorkMediaRetention(
     deletedFiles: 0,
     freedBytes: 0,
     skippedProtected: 0,
+    permissionDeniedCount: 0,
     errors: [],
   };
 
@@ -226,10 +241,11 @@ export async function runProducedWorkMediaRetention(
       try {
         await sweepMissionDir(path.join(missionsDir, entry.name), mission, dryRun, report);
       } catch (err) {
-        report.errors.push(err instanceof Error ? err.message : String(err));
+        recordPolicyFsError(report, err, path.join(missionsDir, entry.name));
       }
     }
   }
 
+  emitPolicyErrorSummaryWarning(report);
   return report;
 }

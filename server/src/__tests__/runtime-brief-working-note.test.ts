@@ -89,13 +89,13 @@ function makeContext(note: Record<string, unknown> | null, missionId: unknown = 
 
 // Other sections are fixed base output, including Allowed versus Available tools.
 const PREFIX = [
-  "Paperclip runtime brief:",
-  "Mission Search (server-side scoped discovery — use BEFORE any raw scan):\n\n- Available scopes this run: mission.\n\n- Canonical request, auth, and scope rules live in the Paperclip runtime skill (missionSearch); do not hand-roll a competing curl recipe here.",
+  "Paperwork runtime brief:",
+  "Mission Search (server-side scoped discovery — use BEFORE any raw scan):\n\n- Available scopes this run: mission.\n\n- Canonical request, auth, and scope rules live in the Paperwork runtime skill (missionSearch); do not hand-roll a competing curl recipe here.",
   "- User-facing language: write issue descriptions, comments, and operator-facing summaries in ko. Keep tool calls, code, identifiers, JSON, and other machine-facing control-plane data in English.",
   "- Use im-human for new human-facing issue comments and final output; read its bundled SKILL.md and follow company language.",
   "- Task key: issue-1",
   "- Workspace: available (project) [ws-1]",
-  "- No runtime service assets are listed in this dossier. This is not a Paperclip worker-runtime health signal.",
+  "- No runtime service assets are listed in this dossier. This is not a Paperwork worker-runtime health signal.",
   "- Allowed tools: publish",
 ];
 const SUFFIX = [
@@ -253,7 +253,7 @@ function freezeDeep(value: unknown): void {
     expect(buildPaperclipRuntimeBrief({ agent: {}, runtime: {}, context: makeContext(makeNote()) })).toBe([
       "- Use im-human for new human-facing issue comments and final output; read its bundled SKILL.md and follow company language.",
       "- Workspace: unavailable",
-      "- No runtime service assets are listed in this dossier. This is not a Paperclip worker-runtime health signal.",
+      "- No runtime service assets are listed in this dossier. This is not a Paperwork worker-runtime health signal.",
     ].join("\n"));
   });
 

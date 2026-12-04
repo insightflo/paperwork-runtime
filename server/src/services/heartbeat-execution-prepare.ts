@@ -19,7 +19,7 @@ import { asBoolean, asString, asStringArray, parseObject } from "@paperclipai/ad
 import { resolvePreparedAdapterGuardPolicy } from "./heartbeat-execution-guards.js";
 
 export const DEFAULT_HEARTBEAT_PROMPT_TEMPLATE =
-  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work. Follow the Paperclip heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
+  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperwork work. Follow the Paperwork heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
 
 const DEFAULT_PLANNING_RUN_DISALLOWED_TOOLS = ["WebSearch", "WebFetch", "Task"];
 
@@ -77,7 +77,7 @@ export function buildVisionDelegationBrief(input: {
   const visionHelperCommand = input.visionCommand?.trim() || "$PAPERCLIP_VISION_COMMAND";
   const visionModelHint = input.visionModel?.trim() || "$PAPERCLIP_VISION_MODEL";
   return joinPromptSections([
-    "Paperclip vision delegation (CRITICAL): the primary model may be text-only, so never use Read on .png, .jpg, .jpeg, .webp, or .gif paths.",
+    "Paperwork vision delegation (CRITICAL): the primary model may be text-only, so never use Read on .png, .jpg, .jpeg, .webp, or .gif paths.",
     `- Delegate image inspection to the vision helper via Bash and continue from its text result: ${visionHelperCommand} <image-path> "<specific visual question>" (model hint: ${visionModelHint}).`,
     "- If the helper is unavailable, block with a clear setup error instead of sending image input to the primary model.",
   ]);

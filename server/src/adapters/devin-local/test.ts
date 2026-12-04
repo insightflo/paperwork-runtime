@@ -182,7 +182,7 @@ function addHeadlessProbeCheck(checks: AdapterEnvironmentCheck[], probe: ProbeOu
       level: "warn",
       message: "Devin CLI help probe failed while checking headless readiness.",
       ...(detail ? { detail } : {}),
-      hint: "Paperclip runs Devin non-interactively with `-p`/`--print`. Confirm `devin --help` lists that flag.",
+      hint: "Paperwork runs Devin non-interactively with `-p`/`--print`. Confirm `devin --help` lists that flag.",
     });
     return;
   }
@@ -200,7 +200,7 @@ function addHeadlessProbeCheck(checks: AdapterEnvironmentCheck[], probe: ProbeOu
     code: "devin_headless_flag_missing",
     level: "warn",
     message: "Devin CLI help did not advertise non-interactive print mode (`-p`/`--print`).",
-    hint: "Upgrade Devin CLI or point adapterConfig.command at a build whose help lists `-p`/`--print`; Paperclip cannot use an interactive-only CLI.",
+    hint: "Upgrade Devin CLI or point adapterConfig.command at a build whose help lists `-p`/`--print`; Paperwork cannot use an interactive-only CLI.",
   });
 }
 

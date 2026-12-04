@@ -10,8 +10,7 @@ export type RuntimeCapabilityKey =
   | "fanoutBarrier"
   | "userFirstPreemption"
   | "traceWaterfall"
-  | "providerQuotaRings"
-  | "remoteWorkspaceFrame";
+  | "providerQuotaRings";
 
 export type RuntimeCapabilities = Record<RuntimeCapabilityKey, boolean>;
 
@@ -39,7 +38,6 @@ export function buildRuntimeCompatibility(input: {
       userFirstPreemption: true,
       traceWaterfall: true,
       providerQuotaRings: true,
-      remoteWorkspaceFrame: true,
       ...input.capabilities,
     },
   };

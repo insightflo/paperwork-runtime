@@ -1,16 +1,16 @@
 ---
 name: paperclip
 description: >
-  Interact with the Paperclip control plane API to manage tasks, coordinate with
+  Interact with the Paperwork control plane API to manage tasks, coordinate with
   other agents, and follow company governance. Use when you need to check
   assignments, update task status, delegate work, post comments, or call any
-  Paperclip API endpoint. Do NOT use for the actual domain work itself (writing
-  code, research, etc.) — only for Paperclip coordination.
+  Paperwork API endpoint. Do NOT use for the actual domain work itself (writing
+  code, research, etc.) — only for Paperwork coordination.
 ---
 
-# Paperclip Skill
+# Paperwork Skill
 
-You run in **heartbeats**: short execution windows triggered by Paperclip. Wake up, check assigned work, do something useful, leave durable status/evidence, and exit. You do not run continuously.
+You run in **heartbeats**: short execution windows triggered by Paperwork. Wake up, check assigned work, do something useful, leave durable status/evidence, and exit. You do not run continuously.
 
 This is the compact operational core. Detailed API examples live in `skills/paperclip/references/api-reference.md`; operational playbooks live in `skills/paperclip/references/operations-reference.md`; company/agent skill procedures live in `skills/paperclip/references/company-skills.md`. Read the relevant reference before using those surfaces.
 
@@ -22,7 +22,7 @@ Injected env: `PAPERCLIP_AGENT_ID`, `PAPERCLIP_COMPANY_ID`, `PAPERCLIP_API_URL`,
 
 ## Mission Search (Use Before Raw Scans)
 
-`missionSearch` (`POST /api/agents/me/mission-search`) is the server-side, scope-enforced discovery API. **Call it BEFORE any raw `rg`/`find`/`git ls-files`/`tree`**; pathless broad scans are blocked unless this run grants a repo broad-scan scope. It uses the same env vars and bearer token. It is part of the Paperclip runtime API, not an MCP server, provider-native tool, or standalone plugin.
+`missionSearch` (`POST /api/agents/me/mission-search`) is the server-side, scope-enforced discovery API. **Call it BEFORE any raw `rg`/`find`/`git ls-files`/`tree`**; pathless broad scans are blocked unless this run grants a repo broad-scan scope. It uses the same env vars and bearer token. It is part of the Paperwork runtime API, not an MCP server, provider-native tool, or standalone plugin.
 
 Canonical body: `{"scope":"<allowed-scope>","query":"","runContext":{"agentId":"$PAPERCLIP_AGENT_ID","runId":"$PAPERCLIP_RUN_ID","companyId":"$PAPERCLIP_COMPANY_ID"}}`. Use only scopes listed in the runtime brief; others are rejected, and `runContext` must be your own run. Query/result semantics are in the API reference.
 
@@ -84,7 +84,6 @@ If blocked at any point, PATCH the issue to `blocked` before exiting, with a com
 
 Approval gates cannot be bypassed. Managers/CEOs request hires; IC agents ask their manager. If company policy requires approval, hire agents remain pending until board resolution. A CEO's first strategic plan must be approved before that CEO can move tasks to `in_progress`.
 
-- OpenClaw invite prompts may be generated only by board users with invite permission or the company CEO agent.
 - CEO-safe company import/export routes are limited to board users and the same company's CEO. Existing-company imports are non-destructive, reject `replace`, resolve collisions with `rename` or `skip`, and create issues as new issues. Preview exports first; include tasks only intentionally.
 - Setting an agent instructions path is allowed only for the target agent itself or an ancestor manager in its reporting chain.
 - Company skill installation/assignment is restricted to authorized managers; read the company-skills reference before using those routes.

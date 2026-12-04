@@ -7,6 +7,7 @@ import type {
 import type {
   DiskRetentionPolicyName,
   DiskRetentionRunReport,
+  DiskStorageBreakdownReport,
   InstanceDiskRetentionStatusResponse,
   PatchInstanceDiskRetentionSettings,
 } from "@paperclipai/shared/types/disk-retention";
@@ -87,6 +88,10 @@ export const instanceSettingsApi = {
       .then((res) => res.plan),
   getDiskRetention: () =>
     api.get<InstanceDiskRetentionStatusResponse>("/instance/settings/retention"),
+  getDiskStorageBreakdown: (refresh = false) =>
+    api.get<DiskStorageBreakdownReport>(
+      refresh ? "/instance/settings/retention/storage?refresh=1" : "/instance/settings/retention/storage",
+    ),
   updateDiskRetention: (patch: PatchInstanceDiskRetentionSettings) =>
     api.patch<{ effective: InstanceDiskRetentionStatusResponse["effective"] }>(
       "/instance/settings/retention",

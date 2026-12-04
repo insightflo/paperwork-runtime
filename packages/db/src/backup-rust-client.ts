@@ -5,8 +5,9 @@
 // retried through the JS fallback. Only a missing binary (ENOENT) or an
 // unsupported connection string falls back to the JS implementation.
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { basename, isAbsolute, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { buildDumpMetaFilename, classifyDumpBundleTier, groupDumpBundleFiles } from "@paperclipai/shared/disk-retention/dump-tiers";
 import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import type { RunDatabaseBackupOptions, RunDatabaseBackupResult, RunDatabaseRestoreOptions } from "./backup-lib.js";
 
@@ -27,33 +28,65 @@ export function pruneOldBackups(
   const safeRetention = Math.max(1, Math.trunc(retentionDays));
   const safeMinKeep = Math.max(0, Math.trunc(minKeep));
   const cutoff = Date.now() - safeRetention * 24 * 60 * 60 * 1000;
-  const entries: Array<{ name: string; fullPath: string; mtimeMs: number; size: number }> = [];
+  const realDir = resolve(backupDir);
+  const files: Array<{ name: string; fullPath: string; mtimeMs: number; size: number }> = [];
 
-  for (const name of readdirSync(backupDir)) {
-    if (!name.startsWith(`${filenamePrefix}-`) || !(name.endsWith(".sql") || name.endsWith(".sql.gz"))) continue;
-    const fullPath = resolve(backupDir, name);
-    const stat = statSync(fullPath);
-    if (!stat.isFile()) continue;
-    entries.push({ name, fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
+  for (const name of readdirSync(realDir)) {
+    const fullPath = resolve(realDir, name);
+    const stat = lstatSync(fullPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) continue;
+    files.push({ name, fullPath, mtimeMs: stat.mtimeMs, size: stat.size });
   }
 
-  const protectedPaths = new Set(
-    entries
-      .filter((entry) => entry.size > 0)
-      .sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name))
+  const dailyValid: Array<{ stem: string; primary: (typeof files)[number]; sidecars: typeof files }> = [];
+  const prunableZeroByte: Array<{ primary: (typeof files)[number]; sidecars: typeof files }> = [];
+
+  for (const group of groupDumpBundleFiles(files)) {
+    if (!group.primary || !group.primary.name.startsWith(`${filenamePrefix}-`)) continue;
+    if (group.primary.size <= 0) {
+      prunableZeroByte.push({ primary: group.primary, sidecars: group.sidecars });
+      continue;
+    }
+    let rawMetaJson: string | undefined;
+    let metaReadError = false;
+    if (group.metaEntry) {
+      try {
+        rawMetaJson = readFileSync(group.metaEntry.fullPath, "utf8");
+      } catch {
+        metaReadError = true;
+      }
+    }
+    const tierInfo = classifyDumpBundleTier({ filename: group.primary.name, rawMetaJson, metaReadError });
+    if (tierInfo.protected) continue;
+    dailyValid.push({ stem: group.stem, primary: group.primary, sidecars: group.sidecars });
+  }
+
+  const protectedStems = new Set(
+    dailyValid
+      .sort((a, b) => (b.primary.mtimeMs - a.primary.mtimeMs) || b.stem.localeCompare(a.stem))
       .slice(0, safeMinKeep)
-      .map((entry) => entry.fullPath),
+      .map((bundle) => bundle.stem),
   );
 
   let pruned = 0;
-  for (const entry of entries) {
-    if (protectedPaths.has(entry.fullPath)) continue;
-    if (entry.mtimeMs < cutoff) {
-      unlinkSync(entry.fullPath);
-      pruned++;
+  const pruneBundle = (members: typeof files) => {
+    for (const m of members) {
+      const rel = relative(realDir, m.fullPath);
+      if (!rel || rel.startsWith("..") || isAbsolute(rel)) return;
+      const st = lstatSync(m.fullPath);
+      if (st.isSymbolicLink() || !st.isFile()) return;
     }
-  }
+    for (const m of members) unlinkSync(m.fullPath);
+    pruned += 1;
+  };
 
+  for (const bundle of prunableZeroByte) {
+    if (bundle.primary.mtimeMs < cutoff) pruneBundle([bundle.primary, ...bundle.sidecars]);
+  }
+  for (const bundle of dailyValid) {
+    if (protectedStems.has(bundle.stem)) continue;
+    if (bundle.primary.mtimeMs < cutoff) pruneBundle([bundle.primary, ...bundle.sidecars]);
+  }
   return pruned;
 }
 
@@ -211,6 +244,11 @@ export async function tryRustDatabaseBackup(opts: RunDatabaseBackupOptions): Pro
   if (!parsed || typeof parsed.backupFile !== "string" || typeof parsed.sizeBytes !== "number" || !Number.isInteger(parsed.sizeBytes) || parsed.sizeBytes < 0) {
     throw unreadable();
   }
+  try {
+    writeFileSync(resolve(dirname(parsed.backupFile), buildDumpMetaFilename(basename(parsed.backupFile))), JSON.stringify({
+      schemaVersion: 1, tier: "daily", createdAt: new Date().toISOString(), protected: false, source: "scheduled_backup",
+    }, null, 2));
+  } catch { /* best-effort metadata sidecar */ }
   return { delegated: true, value: { backupFile: parsed.backupFile, sizeBytes: parsed.sizeBytes, prunedCount: pruneOldBackups(opts.backupDir, retentionDays, filenamePrefix) } };
 }
 

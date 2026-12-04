@@ -51,7 +51,7 @@ function buildTargetMissionDescription(input: {
     "Delivery contract:",
     "- Complete the delegated mission through its own mission/issues/workflow structure.",
     "- Register official deliverables as issue workProducts before marking the target mission completed.",
-    "- When the target mission is completed, Paperclip copies those workProducts back to the source tracker issue.",
+    "- When the target mission is completed, Paperwork copies those workProducts back to the source tracker issue.",
   ].filter((line): line is string => line !== null && line !== undefined).join("\n");
 }
 

@@ -71,6 +71,15 @@ export function InstanceGeneralSettings() {
     queryFn: () => instanceSettingsApi.getGeneral(),
   });
 
+  const storageQuery = useQuery({
+    queryKey: queryKeys.instance.diskStorageBreakdown,
+    queryFn: () => instanceSettingsApi.getDiskStorageBreakdown(false),
+    staleTime: 60_000,
+  });
+  const pressureLevel = storageQuery.data?.pressureLevel;
+  const pressurePercent = storageQuery.data?.filesystem?.physicalUsedPercent;
+  const showDiskBadge = Boolean(pressureLevel && pressureLevel !== "ok" && typeof pressurePercent === "number");
+
   useEffect(() => {
     if (generalQuery.data) setJudgmentDraft(toJudgmentDraft(generalQuery.data));
   }, [generalQuery.data]);
@@ -139,6 +148,11 @@ export function InstanceGeneralSettings() {
               aria-controls={`panel-${id}`} className={cn(activeTab === id ? chipPrimary : chip, "font-semibold")}
               onClick={() => selectTab(id)}>
               {label}<span className="ml-1.5 font-normal opacity-70">{hint}</span>
+              {id === "retention" && showDiskBadge && (
+                <span className={cn("ml-1.5", pressureLevel === "critical" ? "rounded-full border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive" : PILL_WARN)}>
+                  Disk {Math.round(pressurePercent!)}%
+                </span>
+              )}
             </button>
           ))}
         </div>

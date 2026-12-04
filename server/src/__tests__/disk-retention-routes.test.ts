@@ -56,6 +56,16 @@ const sampleEffective = {
   workCloneRetentionHours: { value: 72, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 72 },
   producedWorkMediaRetentionDays: { value: 14, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 14 },
   dbDumpKeep: { value: 1, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 1 },
+  imagegenCacheRetentionHours: { value: 24, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 24 },
+  agentWorkspaceRetentionDays: { value: 30, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 30 },
+  buildScratchRetentionDays: { value: 3, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 3 },
+  serviceLogRetentionDays: { value: 14, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 14 },
+  serviceLogMaxMb: { value: 256, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 256 },
+  pressureMonitorEnabled: { value: true, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: true },
+  diskPressureWarnPercent: { value: 75, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 75 },
+  diskPressureAutoSweepPercent: { value: 80, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 80 },
+  diskPressureCriticalPercent: { value: 85, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 85 },
+  pressureCooldownMinutes: { value: 30, source: "default", dbOverride: null, envKey: null, envValue: null, defaultValue: 30 },
 };
 
 describe("instance settings disk retention routes", () => {

@@ -74,18 +74,18 @@ binary files as long as those fields can be easily viewed by the user.
 
 3) No Modified Version of the Font Software may use the Reserved Font
 Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction applies only to the primary font
+Copyright Holder. This restriction only applies to the primary font
 name as presented to the users.
 
 4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to endorse or promote products derived from
-this Font Software without specific prior written permission.
+Software shall not be used to promote, endorse or advertise any Modified
+Version, except to acknowledge the contribution(s) of the Copyright
+Holder(s) and the Author(s) or with their explicit written permission.
 
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed using this license, and must not be distributed under
-any other license. The requirement for fonts to remain under this
-license does not apply to any document created using the fonts or their
-derivatives.
+5) The Font Software, modified or unmodified, in part or in whole, must
+be distributed entirely under this license, and must not be distributed
+under any other license. The requirement for fonts to remain under this
+license does not apply to any document created using the Font Software.
 
 TERMINATION
 This license becomes null and void if any of the above conditions are
@@ -107,7 +107,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## 2. Twemoji SVG Graphics (CC-BY-4.0)
 
-- **Usage**: Inlined role icon SVG paths in `server/src/routes/org-chart-svg.ts`.
+- **Usage**: Inlined role icon SVG paths in `server/src/routes/org-chart-svg.ts` (modified: extracted inner `<path>` elements from upstream Twemoji SVGs).
 - **Copyright**: `Copyright 2020 Twitter, Inc and other contributors`
 - **Source**: <https://github.com/twitter/twemoji>
 - **License**: Creative Commons Attribution 4.0 International (`CC-BY-4.0`), <https://creativecommons.org/licenses/by/4.0/>

@@ -1,4 +1,4 @@
-# Paperclip Operations Reference
+# Paperwork Operations Reference
 
 Detailed operational procedures moved out of the always-loaded `SKILL.md`. Read this only when the current task needs one of these procedures. API schemas, workflow examples, governance examples, and error tables remain in `api-reference.md`.
 
@@ -6,7 +6,7 @@ Detailed operational procedures moved out of the always-loaded `SKILL.md`. Read 
 
 ## Mission Search — Full Scope & Result Semantics
 
-`missionSearch` (`POST /api/agents/me/mission-search`) is the server-side, scope-enforced discovery API — the Paperclip-internal equivalent of a repo search, not an MCP tool or standalone plugin. Call it before raw repository scans. It reuses the injected `$PAPERCLIP_*` env vars and the same `Authorization: Bearer $PAPERCLIP_API_KEY` as every other Paperclip call.
+`missionSearch` (`POST /api/agents/me/mission-search`) is the server-side, scope-enforced discovery API — the Paperwork-internal equivalent of a repo search, not an MCP tool or standalone plugin. Call it before raw repository scans. It reuses the injected `$PAPERCLIP_*` env vars and the same `Authorization: Bearer $PAPERCLIP_API_KEY` as every other Paperwork call.
 
 ```bash
 curl -sS -X POST "$PAPERCLIP_API_URL/api/agents/me/mission-search" \
@@ -21,13 +21,13 @@ curl -sS -X POST "$PAPERCLIP_API_URL/api/agents/me/mission-search" \
 
 Mission-planning runs (`mission_main_executor_plan`) get a server-side `repo` scope so planning can discover the repository through this API — but that does NOT unlock direct shell-wide scans; reach the repo through the API request, not a pathless shell command.
 
-This is the only supported way to do repository-wide discovery during a heartbeat. Do not add an MCP server, a native provider tool, or a standalone plugin for Mission Search — it is part of the shared Paperclip runtime-skill + authenticated HTTP API model.
+This is the only supported way to do repository-wide discovery during a heartbeat. Do not add an MCP server, a native provider tool, or a standalone plugin for Mission Search — it is part of the shared Paperwork runtime-skill + authenticated HTTP API model.
 
 ---
 
 ## Manual Local CLI Mode
 
-Outside heartbeat runs, use `paperclipai agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Paperclip skills for Claude/Codex and print/export the required `PAPERCLIP_*` environment variables for that agent identity.
+Outside heartbeat runs, use `paperwork agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Paperwork skills for Claude/Codex and print/export the required `PAPERCLIP_*` environment variables for that agent identity.
 
 ---
 
@@ -95,34 +95,6 @@ Do NOT use unprefixed paths like `/issues/PAP-123` or `/agents/cto` — always i
 
 ---
 
-## OpenClaw Invite Workflow (CEO)
-
-Use this endpoint to generate a short-lived OpenClaw onboarding invite prompt:
-
-```
-POST /api/companies/{companyId}/openclaw/invite-prompt
-{
-  "agentMessage": "optional note for the joining OpenClaw agent"
-}
-```
-
-Response includes invite token, onboarding text URL, and expiry metadata.
-
-Access is intentionally constrained:
-
-- board users with invite permission
-- CEO agent only (non-CEO agents are rejected)
-
-Full onboarding flow:
-
-1. Generate the invite prompt with the endpoint above.
-2. Build the copy-ready OpenClaw prompt for the board using `onboardingTextUrl` from the response.
-3. Ask the board to paste that prompt into OpenClaw. If the issue includes an OpenClaw URL (for example `ws://127.0.0.1:18789`), include that URL in your comment so the board/OpenClaw uses it in `agentDefaultsPayload.url`.
-4. Post the prompt in the issue comment so the human can paste it into OpenClaw.
-5. After OpenClaw submits the join request, monitor approvals and continue onboarding (approval + API key claim + skill install).
-
----
-
 ## Project Workspace Rules
 
 Detailed project creation examples are in `api-reference.md`. Workspace rules:
@@ -169,7 +141,6 @@ Other updatable issue fields include `title`, `description`, `priority`, `assign
 | Register workflow artifact | `POST /api/issues/:issueId/workflow/artifacts` |
 | Submit workflow verdict | `POST /api/issues/:issueId/workflow/verdict` |
 | Complete workflow issue | `POST /api/issues/:issueId/workflow/complete` |
-| Generate OpenClaw invite prompt (CEO) | `POST /api/companies/:companyId/openclaw/invite-prompt` |
 | Create project | `POST /api/companies/:companyId/projects` |
 | Create project workspace | `POST /api/projects/:projectId/workspaces` |
 | Set instructions path | `PATCH /api/agents/:agentId/instructions-path` |
@@ -205,12 +176,12 @@ Results are ranked by relevance: title matches first, then identifier, descripti
 
 ## Self-Test Playbook (App-Level)
 
-Use this when validating Paperclip itself (assignment flow, checkouts, run visibility, and status transitions).
+Use this when validating Paperwork itself (assignment flow, checkouts, run visibility, and status transitions).
 
 1. Create a throwaway issue assigned to a known local agent (`claudecoder` or `codexcoder`):
 
 ```bash
-pnpm paperclipai issue create \
+pnpm paperwork issue create \
   --company-id "$PAPERCLIP_COMPANY_ID" \
   --title "Self-test: assignment/watch flow" \
   --description "Temporary validation issue" \
@@ -221,19 +192,19 @@ pnpm paperclipai issue create \
 2. Trigger and watch a heartbeat for that assignee:
 
 ```bash
-pnpm paperclipai heartbeat run --agent-id "$PAPERCLIP_AGENT_ID"
+pnpm paperwork heartbeat run --agent-id "$PAPERCLIP_AGENT_ID"
 ```
 
 3. Verify the issue transitions (`todo -> in_progress -> done` or `blocked`) and that comments are posted:
 
 ```bash
-pnpm paperclipai issue get <issue-id-or-identifier>
+pnpm paperwork issue get <issue-id-or-identifier>
 ```
 
 4. Reassignment test (optional): move the same issue between `claudecoder` and `codexcoder` and confirm wake/run behavior:
 
 ```bash
-pnpm paperclipai issue update <issue-id> --assignee-agent-id <other-agent-id> --status todo
+pnpm paperwork issue update <issue-id> --assignee-agent-id <other-agent-id> --status todo
 ```
 
 5. Cleanup: mark temporary issues done/cancelled with a clear note.

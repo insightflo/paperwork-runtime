@@ -84,7 +84,7 @@ export function buildClaudeVisionDelegationBrief(input: {
 }): string {
   const visionHelperCommand = input.visionCommand || "$PAPERCLIP_VISION_COMMAND";
   return joinPromptSections([
-    "Paperclip vision delegation (CRITICAL): the primary model may be text-only, so never use Read on .png, .jpg, .jpeg, .webp, or .gif paths.",
+    "Paperwork vision delegation (CRITICAL): the primary model may be text-only, so never use Read on .png, .jpg, .jpeg, .webp, or .gif paths.",
     `- Delegate image inspection to the vision helper via Bash and continue from its text result: ${visionHelperCommand} <image-path> "<specific visual question>" (model hint: ${input.visionModel || "$PAPERCLIP_VISION_MODEL" || "vision-capable model"}).`,
     "- If the helper is unavailable, block with a clear setup error instead of sending image input to the primary model.",
   ]);

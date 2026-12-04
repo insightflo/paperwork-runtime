@@ -107,7 +107,7 @@ export async function listPaperclipSkillEntries(
         runtimeName: entry.name,
         source: path.join(scan.root, entry.name),
         required: true,
-        requiredReason: "Bundled Paperclip skills are always available for local adapters.",
+        requiredReason: "Bundled Paperwork skills are always available for local adapters.",
       }));
   } catch {
     skillEntriesScanCache.delete(cacheKey);

@@ -356,7 +356,6 @@ export {
 
 export {
   createCompanyInviteSchema,
-  createOpenClawInvitePromptSchema,
   acceptInviteSchema,
   listJoinRequestsQuerySchema,
   claimJoinRequestApiKeySchema,
@@ -372,7 +371,6 @@ export {
   updatePermissionGroupMembersSchema,
   updatePermissionGroupGrantsSchema,
   type CreateCompanyInvite,
-  type CreateOpenClawInvitePrompt,
   type AcceptInvite,
   type ListJoinRequestsQuery,
   type ClaimJoinRequestApiKey,

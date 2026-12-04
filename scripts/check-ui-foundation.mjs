@@ -30,12 +30,12 @@ const TARGET_FILES = [
   "ui/src/pages/Activity.tsx",
 ];
 
-const BAN_SCAN_DIRS = ["ui/src", "scripts"];
+const BAN_SCAN_DIRS = ["ui/src", "scripts", "server/src"];
 const BAN_EXEMPT_FILES = new Set([
   "ui/src/pages/EnterpriseBots.test.tsx",
   "scripts/check-ui-foundation.mjs",
 ]);
-const BANNED_TOKEN_PATTERN = /--openbot-|\.openbot-|openbot:toggle-inspector|\bopenbot\b/i;
+const BANNED_TOKEN_PATTERN = /--openbot-|\.openbot-|openbot:toggle-inspector|\bopenbot\b|\bremoteWorkspaceFrame\b/i;
 
 function collectDeclaredPaperworkTokens(cssPath) {
   const css = readFileSync(path.join(ROOT, cssPath), "utf8");
@@ -65,6 +65,7 @@ function scanBannedOpenbotIdentifiers(failures) {
   const files = [
     ...walkFiles(BAN_SCAN_DIRS[0], [".ts", ".tsx", ".css"]),
     ...walkFiles(BAN_SCAN_DIRS[1], [".mjs", ".sh"]),
+    ...walkFiles(BAN_SCAN_DIRS[2], [".ts", ".tsx", ".js", ".mjs"]),
   ];
   for (const relPath of files) {
     if (BAN_EXEMPT_FILES.has(relPath)) continue;

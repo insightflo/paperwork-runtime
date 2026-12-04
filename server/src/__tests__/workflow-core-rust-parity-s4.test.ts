@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { evaluateWorkflowConditionGroup } from "../services/workflow/control-flow/condition-evaluator.js";
 import { WorkProductConditionWaitableError } from "../services/workflow/control-flow/waitable-condition-error.js";
 import {
@@ -14,17 +15,19 @@ import {
 import type { WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
+let rustBin = "";
 
 function runRust<T>(subcommand: string, payload: unknown): T {
   const stdout = execFileSync(rustBin, [subcommand], { input: JSON.stringify(payload), encoding: "utf8" });
   return JSON.parse(stdout) as T;
 }
 
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({
+    repoRoot,
+    crateDir: "workflow-core",
+    binaryName: "paperclip-workflow-core",
+  });
 }, 120_000);
 
 // ── evaluate-conditions ──────────────────────────────────────────────

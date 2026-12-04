@@ -111,7 +111,7 @@ fn write_dump(tx: &mut Transaction<'_>, out: &mut Out, p: &BackupParams) -> Resu
     // sql_identifier/name[] domain types (WrongType errors).
     tx.batch_execute("SET LOCAL timezone = 'UTC'; SET LOCAL datestyle = 'ISO, YMD';")?;
     let include = p.include_migration_journal;
-    out.emit("-- Paperclip database backup")?;
+    out.emit("-- Paperwork database backup")?;
     out.emit(&format!("-- Created: {}", Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)))?;
     out.emit("")?;
     out.stmt("BEGIN;")?;

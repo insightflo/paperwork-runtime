@@ -17,7 +17,7 @@ Apply this skill to **new human-facing issue comments and final output**. Do not
 
 Use concise Markdown in this order: **status → reason/impact → next action → necessary evidence**. Omit irrelevant sections. Lead with a one-line explanation of what changed or what is blocked and why it matters to the operator.
 
-Use a readable label plus the original identifier/link for internal IDs. Explain jargon on first use in plain language; add a short everyday analogy only when it helps. Preserve the original IDs and links so the operator can inspect the source. Follow the Paperclip skill's company-prefixed ticket and evidence linking rules.
+Use a readable label plus the original identifier/link for internal IDs. Explain jargon on first use in plain language; add a short everyday analogy only when it helps. Preserve the original IDs and links so the operator can inspect the source. Follow the Paperwork skill's company-prefixed ticket and evidence linking rules.
 
 For a long task, briefly cover the original problem, actual approach, changes, checks, current outcome, and remaining checks. Do not invent missing intermediate steps. Keep unverified live behavior, deployment, and user comprehension separate from local test results.
 

@@ -232,7 +232,7 @@ export async function evaluateSessionCompaction(db: Db, input: {
     ?? readNonEmptyString(latestSummary?.message) ?? readNonEmptyString(latestRun.error);
   const decisionLogPointer = input.missionId ? await resolveMissionDecisionLogPointer(db, input.missionId) : null;
   const handoffMarkdown = [
-    "Paperclip session handoff:", `- Previous session: ${sessionId}`, issueId ? `- Issue: ${issueId}` : "", `- Rotation reason: ${reason}`,
+    "Paperwork session handoff:", `- Previous session: ${sessionId}`, issueId ? `- Issue: ${issueId}` : "", `- Rotation reason: ${reason}`,
     latestTextSummary ? `- Last run summary: ${latestTextSummary}` : "",
     decisionLogPointer ? `- Mission decision log: mission ${decisionLogPointer.missionId} rolling state revision ${decisionLogPointer.revision} (authoritative decision statuses: confirmed/under_review/retired)` : "",
     "Continue from the current task state. Rebuild only the minimum context you need.",

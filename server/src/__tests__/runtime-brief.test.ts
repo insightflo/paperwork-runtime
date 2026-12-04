@@ -221,8 +221,8 @@ describe("buildPaperclipRuntimeBrief", () => {
     // Per-run availability/scopes sit at the top of the brief, before the main task/instruction body.
     expect(brief.indexOf("Mission Search")).toBeLessThan(brief.indexOf("Task key:"));
     expect(brief).toContain("Available scopes this run: workProduct, missionOutput");
-    // Points to the Paperclip runtime skill for the canonical request.
-    expect(brief).toContain("Paperclip runtime skill");
+    // Points to the Paperwork runtime skill for the canonical request.
+    expect(brief).toContain("Paperwork runtime skill");
     // The brief must NOT duplicate a competing standalone curl recipe.
     expect(brief).not.toContain("$PAPERCLIP_API_BASE_URL/agents/me/mission-search");
     expect(brief).not.toContain("missionSearch API (callable): curl");
@@ -365,7 +365,7 @@ describe("buildPaperclipRuntimeBrief", () => {
     expect(brief).toContain("- Session: session-1");
     expect(brief).toContain("- Title: Find old report");
     expect(brief).toContain("This is a free-form operations chat, not a mission or issue assignment.");
-    expect(brief).toContain("Current Paperclip page:");
+    expect(brief).toContain("Current Paperwork page:");
     expect(brief).toContain("Current page issue evidence:");
     expect(brief).toContain("Selected work item: RES-163");
     expect(brief).toContain("Source Coverage Audit [document/active] provider=local ref=/var/lib/paperwork/projects/sample-company/source_coverage.md");
@@ -502,7 +502,7 @@ describe("buildPaperclipRuntimeBrief", () => {
       paperclipSessionHandoffMarkdown: "# old markdown fallback",
     });
 
-    expect(brief).toContain("Paperclip runtime brief:");
+    expect(brief).toContain("Paperwork runtime brief:");
     expect(brief).toContain("Task key: issue:123");
     expect(brief).toContain("Issue: issue-1");
     expect(brief).toContain("Broad scans: disallowed");
@@ -534,7 +534,7 @@ describe("buildPaperclipRuntimeBrief", () => {
     expect(brief).toContain("Mission decision log: report mission-level decisions via POST /api/missions/mission-1/decision-reports");
     expect(brief).toContain("Owner planning protocol:");
     expect(brief).toContain("Produce a Mission Planning Assessment before acting beyond status discovery.");
-    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperclip worker runtime is down.");
+    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperwork worker runtime is down.");
     expect(brief).toContain("`research_needed`: name missing evidence and the intended delegation/escalation path.");
     expect(brief).toContain("`blocked`: name the missing input, authority, runtime path, or escalation path.");
     expect(brief).toContain("`ready_to_plan`: emit the structured JSON block below.");
@@ -545,7 +545,7 @@ describe("buildPaperclipRuntimeBrief", () => {
     expect(brief).toContain('"assessment"');
     expect(brief).toContain('"selectedExecutionUnits": []');
     expect(brief).toContain("Do not mark the planning issue done until a structured plan decision has been posted and materialized as mission-level sibling issues");
-    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperclip worker runtime is down.");
+    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperwork worker runtime is down.");
     expect(brief).toContain("mission-level siblings by default");
     expect(brief).toContain("Planning dossier asset-count summary: workflows 2, tools 0, runtime service assets 0, rules 2, KB 1, agents 3, files 0, execution source units 7.");
     expect(brief).toContain("Planning dossier gaps: 2 total, 1 severe/blocking-or-research gaps.");
@@ -556,9 +556,9 @@ describe("buildPaperclipRuntimeBrief", () => {
     expect(brief).toContain("If there is no valid escalation path, end blocked/error");
     expect(brief).toContain("it is not a source-research or report-production worker");
     expect(brief).toContain("OVERSIGHT instead of using internal Agent/Task/WebSearch/WebFetch/Bash as a source-research or report-production substitute");
-    expect(brief).toContain("Bash remains for in-scope Paperclip API/status/file inspection only");
+    expect(brief).toContain("Bash remains for in-scope Paperwork API/status/file inspection only");
     expect(brief).toContain("Dynamic workflow means reducing uncertainty with evidence gates, not adding subagents or parallelism by default.");
-    expect(brief).toContain("Paperclip child issues are the delegation mechanism for mission work");
+    expect(brief).toContain("Paperwork child issues are the delegation mechanism for mission work");
     expect(brief).toContain("Report slice completion separately from end-to-end completion.");
     expect(brief).toContain('"missionInvariant": []');
     expect(brief).not.toContain('"selfImprovementCandidates": []');

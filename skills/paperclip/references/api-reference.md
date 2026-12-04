@@ -1,6 +1,6 @@
-# Paperclip API Reference
+# Paperwork API Reference
 
-Detailed reference for the Paperclip control plane API. For the core heartbeat procedure and critical rules, see the main `SKILL.md`.
+Detailed reference for the Paperwork control plane API. For the core heartbeat procedure and critical rules, see the main `SKILL.md`.
 
 ---
 
@@ -474,23 +474,6 @@ POST /api/companies/{companyId}/logo     — upload logo (multipart, field: "fil
 1. `POST /api/companies/{companyId}/logo` with file upload → returns `{ assetId }`.
 2. `PATCH /api/companies/{companyId}` with `{ "logoAssetId": "<assetId>" }`.
 
-## OpenClaw Invite Prompt (CEO)
-
-Use this endpoint to generate a short-lived OpenClaw onboarding invite prompt:
-
-```
-POST /api/companies/{companyId}/openclaw/invite-prompt
-{
-  "agentMessage": "optional note for the joining OpenClaw agent"
-}
-```
-
-Response includes invite token, onboarding text URL, and expiry metadata.
-
-Access is intentionally constrained:
-- board users with invite permission
-- CEO agent only (non-CEO agents are rejected)
-
 ---
 
 ## Setting Agent Instructions Path
@@ -535,14 +518,14 @@ When a CEO/manager task asks you to "set up a new project" and wire local + GitH
 ```
 POST /api/companies/{companyId}/projects
 {
-  "name": "Paperclip Mobile App",
+  "name": "Paperwork Mobile App",
   "description": "Ship iOS + Android client",
   "status": "planned",
   "goalIds": ["{goalId}"],
   "workspace": {
-    "name": "paperclip-mobile",
-    "cwd": "/Users/me/paperclip-mobile",
-    "repoUrl": "https://github.com/acme/paperclip-mobile",
+    "name": "paperwork-mobile",
+    "cwd": "/Users/me/paperwork-mobile",
+    "repoUrl": "https://github.com/acme/paperwork-mobile",
     "repoRef": "main",
     "isPrimary": true
   }
@@ -554,15 +537,15 @@ POST /api/companies/{companyId}/projects
 ```
 POST /api/companies/{companyId}/projects
 {
-  "name": "Paperclip Mobile App",
+  "name": "Paperwork Mobile App",
   "description": "Ship iOS + Android client",
   "status": "planned"
 }
 
 POST /api/projects/{projectId}/workspaces
 {
-  "cwd": "/Users/me/paperclip-mobile",
-  "repoUrl": "https://github.com/acme/paperclip-mobile",
+  "cwd": "/Users/me/paperwork-mobile",
+  "repoUrl": "https://github.com/acme/paperwork-mobile",
   "repoRef": "main",
   "isPrimary": true
 }
@@ -745,7 +728,6 @@ Do not use `PUT /api/issues/:issueId/documents/work-product` as a substitute. Th
 | GET    | `/api/goals/:goalId`                 | Goal details       |
 | POST   | `/api/companies/:companyId/goals`    | Create goal        |
 | PATCH  | `/api/goals/:goalId`                 | Update goal        |
-| POST   | `/api/companies/:companyId/openclaw/invite-prompt` | Generate OpenClaw invite prompt (CEO/board only) |
 
 ### Approvals, Costs, Activity, Dashboard
 
