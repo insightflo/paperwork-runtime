@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import type { Db } from "@paperclipai/db";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { forwardReachable } from "../services/workflow/resume/graph.js";
@@ -39,8 +39,7 @@ import { createWorkflowDefinition, updateWorkflowDefinition } from "../services/
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "target/release/paperclip-workflow-core");
-
+let rustBin = "";
 let dir: string;
 let countFile: string;
 let cannedBin: string;
@@ -74,11 +73,7 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--locked", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s8-wiring-"));
   countFile = path.join(dir, "spawn-count");
   cannedBin = await writeBin("canned", CANNED_SCRIPT);

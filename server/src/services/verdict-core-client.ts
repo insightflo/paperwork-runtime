@@ -16,7 +16,7 @@ function runRustStrict<T>(
   payload: unknown,
   validateShape: (response: unknown) => T | null,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_VERDICT_CORE_BIN", "verdict-core", "paperclip-verdict-core");
+  const bin = resolveRustBinary("PAPERWORK_VERDICT_CORE_BIN", "verdict-core", "paperwork-verdict-core");
   const result = spawnSync(bin, [subcommand], {
     input: JSON.stringify(payload),
     encoding: "utf8",

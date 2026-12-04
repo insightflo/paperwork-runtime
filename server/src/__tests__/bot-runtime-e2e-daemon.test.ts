@@ -1,4 +1,4 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { errorHandler } from "../middleware/index.js";
 import {
   createEnterpriseBotsRouter,
@@ -41,19 +42,9 @@ function findBinary(): string | null {
   return candidates.find((v) => existsSync(v)) ?? null;
 }
 
-function findCargo(): string | null {
-  if (process.env.CARGO && existsSync(process.env.CARGO)) return process.env.CARGO;
-  const which = spawnSync("which", ["cargo"], { encoding: "utf8" });
-  if (which.status === 0) {
-    const found = which.stdout.trim().split("\n")[0];
-    if (found && existsSync(found)) return found;
-  }
-  const cargoHome = path.join(process.env.HOME ?? "", ".cargo/bin/cargo");
-  return existsSync(cargoHome) ? cargoHome : null;
-}
-
-const cargoBin = findCargo();
-const hasRustE2EPrereqs = Boolean(cargoBin || findBinary());
+const hasCargo = Boolean(process.env.CARGO && existsSync(process.env.CARGO))
+  || existsSync(path.join(process.env.HOME ?? "", ".cargo/bin/cargo"));
+const hasRustE2EPrereqs = Boolean(findBinary() || hasCargo);
 let botBin = findBinary();
 
 function memoryStore() {
@@ -143,13 +134,15 @@ let wakes: Array<{ agentId: string; payload: Record<string, unknown> }> = [];
 let activityEvents: Array<Record<string, unknown>> = [];
 
 describe.skipIf(!hasRustE2EPrereqs)("paperwork-bot daemon E2E over real HTTP", () => {
-  beforeAll(() => {
-    if (cargoBin) {
-      execFileSync(cargoBin, ["build", "-p", "paperwork-bot-runtime", "--manifest-path", path.join(repoRoot, "Cargo.toml")], { stdio: "inherit" });
+  beforeAll(async () => {
+    if (!botBin) {
+      botBin = await ensureRustReleaseBinary({
+        repoRoot,
+        crateDir: "bot-runtime",
+        binaryName: "paperwork-bot",
+        locked: true,
+      });
     }
-    const resolved = findBinary();
-    if (!resolved) throw new Error("paperwork-bot binary not found after cargo build");
-    botBin = resolved;
   }, 240_000);
 
   beforeAll(async () => {

@@ -29,7 +29,7 @@ function runRustStrict<T>(
   validateShape: (response: unknown) => T | null,
   options?: { preserveStderrOnExit1?: boolean },
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_MISSION_CORE_BIN", "mission-core", "paperclip-mission-core");
+  const bin = resolveRustBinary("PAPERWORK_MISSION_CORE_BIN", "mission-core", "paperwork-mission-core");
   let result: ReturnType<typeof spawnSync>;
   try {
     result = spawnSync(bin, [subcommand], {

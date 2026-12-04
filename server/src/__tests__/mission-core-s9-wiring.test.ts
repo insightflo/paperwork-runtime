@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { formatOperatorDecisionSummary } from "../services/missions/operator-card-summary.js";
 import { readStepDeclaredDependencyUnitIds } from "../services/missions/revision-plan-declaration-targets.js";
 import {
@@ -24,8 +24,7 @@ import { resetMissionCoreS9FallbackWarningsForTests } from "../services/missions
  *   전수 parity 는 mission-core-*-parity.test.ts 계열이 담당한다(범위 밖).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/mission-core/target/release/paperclip-mission-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let garbageBin: string;
@@ -48,11 +47,7 @@ const CANNED_SCRIPT = `case "$1" in
 esac`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "mission-core", binaryName: "paperwork-mission-core" });
   dir = await mkdtemp(path.join(tmpdir(), "mission-core-s9-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');

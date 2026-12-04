@@ -2,16 +2,16 @@
  * schedule-core Rust SSOT wiring tests (TS fallback removed; Rust binary is authoritative).
  * Full expression parity remains owned by schedule-core-stage1-parity.test.ts.
  */
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { nextCronTick, nextCronTickFromExpression, parseCron, validateCron } from "../services/cron.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "target/release/paperclip-schedule-core");
+let rustBin = "";
 const ENV = "PAPERCLIP_SCHEDULE_CORE_BIN";
 
 let dir: string;
@@ -56,11 +56,7 @@ function expectValidateCronError(pattern: RegExp): void {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/schedule-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "schedule-core", binaryName: "paperwork-schedule-core" });
   dir = await mkdtemp(path.join(tmpdir(), "schedule-core-wiring-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   cannedInvalidBin = await writeBin(
@@ -159,7 +155,7 @@ describe("schedule-core Rust SSOT wiring", () => {
   });
 
   it("fails closed on a relative binary path", () => {
-    vi.stubEnv(ENV, "relative/paperclip-schedule-core");
+    vi.stubEnv(ENV, "relative/paperwork-schedule-core");
     for (const call of throwingEntrypointCalls()) {
       expect(call).toThrow(/Invalid PAPERCLIP_SCHEDULE_CORE_BIN/);
     }

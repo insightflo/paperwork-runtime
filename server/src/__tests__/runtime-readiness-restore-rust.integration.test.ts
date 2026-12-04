@@ -1,13 +1,12 @@
 // @vitest-environment node
-// Runtime-readiness restore parity through the Rust `paperclip-db-backup`
+// Runtime-readiness restore parity through the Rust `paperwork-db-backup`
 // helper: snapshot() and runDatabaseRestore both delegate while
 // PAPERCLIP_DB_BACKUP_BIN points at the freshly built release binary.
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { eq } from "drizzle-orm";
 import { createDb, issueWorkProducts, issues, missions, runDatabaseRestore, workflowRuns } from "@paperclipai/db";
 import { missionService } from "../services/missions.js";
@@ -20,10 +19,7 @@ describe("runtime readiness rust backup restore", () => {
   let savedBin: string | undefined;
 
   beforeAll(async () => {
-    const build = spawnSync("cargo", ["build", "--release", "--manifest-path", join(repoRoot, "crates", "db-backup", "Cargo.toml")], { encoding: "utf8" });
-    if (build.status !== 0) throw new Error(`cargo build failed: ${build.stderr}`);
-    const bin = [join(repoRoot, "crates", "db-backup", "target", "release", "paperclip-db-backup"), join(repoRoot, "target", "release", "paperclip-db-backup")].find(existsSync);
-    if (!bin) throw new Error("paperclip-db-backup release binary missing after cargo build");
+    const bin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "db-backup", binaryName: "paperwork-db-backup" });
     savedBin = process.env.PAPERCLIP_DB_BACKUP_BIN;
     process.env.PAPERCLIP_DB_BACKUP_BIN = bin;
     fixture = await startRuntimeReadinessRestoreFixture();

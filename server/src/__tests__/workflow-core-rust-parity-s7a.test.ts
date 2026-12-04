@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   collectAncestorStepIds,
   collectArtifactReferences,
@@ -15,12 +16,9 @@ import {
 import { getStructuralTopologyErrors } from "../services/workflow/control-flow/structural-topology.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 function rust(sub: string, payload: unknown): unknown {
@@ -50,7 +48,7 @@ const topoOf = (steps: unknown) => ({ errors: getStructuralTopologyErrors(steps 
 const GATE = (id: string, dependencies: unknown, extra: Record<string, unknown> = {}) =>
   ({ id, type: "tool", qaType: "structural", toolNames: ["check"], dependencies, ...extra });
 
-describe("paperclip-workflow-core Rust parity (s7a: artifact refs + structural gate)", () => {
+describe("paperwork-workflow-core Rust parity (s7a: artifact refs + structural gate)", () => {
   it("artifact-references: token scan order, dedup, nesting, non-strings", () => {
     const values: unknown[] = [
       { t: "{$steps.a.workProductPath} {$steps.b.siblingAssetsDir} {$steps.a.workProductDir}" },

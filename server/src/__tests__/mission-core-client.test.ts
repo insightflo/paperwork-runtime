@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   buildCanonicalMissionRevisionDeltaWithNodeFallback,
   extractMissionQualityContractWithNodeFallback,
@@ -23,8 +23,7 @@ import {
  *   전수 패리티는 mission-core-*-parity.test.ts 계열이 담당한다(여기서 범위 밖).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/mission-core/target/release/paperclip-mission-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let garbageBin: string;
@@ -69,13 +68,7 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(
-    cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
-    { stdio: "inherit" },
-  );
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "mission-core", binaryName: "paperwork-mission-core" });
   dir = await mkdtemp(path.join(tmpdir(), "mission-core-client-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
@@ -247,7 +240,7 @@ describe("mission-core strict Rust SSOT wiring", () => {
   });
 
   it("fails closed on relative or blank non-empty env paths", async () => {
-    for (const invalid of ["relative/paperclip-mission-core", "   "]) {
+    for (const invalid of ["relative/paperwork-mission-core", "   "]) {
       vi.stubEnv("PAPERCLIP_MISSION_CORE_BIN", invalid);
       await expect(isMissionPlanUnitMaterializedWithNodeFallback({ id: "u" }))
         .rejects.toThrow(/Invalid PAPERCLIP_MISSION_CORE_BIN/);

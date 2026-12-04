@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   findRunnableStepsWithNodeFallback,
   findSkippableStepsWithNodeFallback,
@@ -27,8 +27,7 @@ import type { WorkflowStep } from "../services/workflow/dag-engine.js";
  *   결과 패리티는 workflow-core-rust-parity.test.ts 계열이 담당한다(여기서 범위 밖).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 const steps: WorkflowStep[] = [
   { id: "s1", name: "s1", agentId: "g1", dependencies: [] },
   { id: "s2", name: "s2", agentId: "g1", dependencies: ["s1"] },
@@ -50,11 +49,7 @@ async function writeBin(name: string, body: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-client-"));
   okBin = await writeBin("ok", [
     'sub="$1"; cat >/dev/null',
@@ -99,7 +94,7 @@ describe("resolveWorkflowCoreBin", () => {
   });
 
   it("accepts explicit absolute paths and env absolute paths", () => {
-    expect(resolveWorkflowCoreBin("  /opt/bin/paperclip-workflow-core  ")).toBe("/opt/bin/paperclip-workflow-core");
+    expect(resolveWorkflowCoreBin("  /opt/bin/paperwork-workflow-core  ")).toBe("/opt/bin/paperwork-workflow-core");
     vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", rustBin);
     expect(resolveWorkflowCoreBin()).toBe(rustBin);
   });
@@ -109,8 +104,8 @@ describe("resolveWorkflowCoreBin", () => {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
       expect(() => resolveWorkflowCoreBin()).toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
     }
-    expect(() => resolveWorkflowCoreBin("bin/relative")).toThrow(/invalid PAPERCLIP_WORKFLOW_CORE_BIN override/);
-    expect(() => resolveWorkflowCoreBin("/opt/bin/pa\0th")).toThrow(/invalid PAPERCLIP_WORKFLOW_CORE_BIN override/);
+    expect(() => resolveWorkflowCoreBin("bin/relative")).toThrow(/invalid PAPERWORK_WORKFLOW_CORE_BIN override/);
+    expect(() => resolveWorkflowCoreBin("/opt/bin/pa\0th")).toThrow(/invalid PAPERWORK_WORKFLOW_CORE_BIN override/);
   });
 });
 
@@ -163,7 +158,7 @@ describe("fail-closed transport and contract errors", () => {
   });
 
   it("fails closed on relative or blank non-empty env paths", async () => {
-    for (const invalid of ["relative/paperclip-workflow-core", "   "]) {
+    for (const invalid of ["relative/paperwork-workflow-core", "   "]) {
       vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", invalid);
       await expect(validateDagWithNodeFallback(steps)).rejects.toThrow(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
     }

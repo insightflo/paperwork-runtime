@@ -1,12 +1,12 @@
 // [목적] tool-hygiene-core Rust SSOT wiring 검증.
 //   TS fallback 은 제거됐다. env 미설정이면 workspace Rust 바이너리를 자동 해석하고,
 //   깨진/없는/상대 경로와 spawn/exit/JSON/shape 계약 오류는 전부 fail-closed throw 다.
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   computeAgentToolFingerprint,
   hasToolSurfaceChanged,
@@ -20,8 +20,7 @@ import {
 import { isSensitiveToolEnvKey } from "../services/tool-env-sensitivity.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/tool-hygiene-core/target/release/paperclip-tool-hygiene-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let garbageBin: string;
@@ -47,11 +46,7 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/tool-hygiene-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "tool-hygiene-core", binaryName: "paperwork-tool-hygiene-core" });
   dir = await mkdtemp(path.join(tmpdir(), "tool-hygiene-core-wiring-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   garbageBin = await writeBin("garbage", 'cat >/dev/null; echo "not-json"');
@@ -159,7 +154,7 @@ describe("tool-hygiene-core Rust SSOT wiring", () => {
   });
 
   it("fails closed on relative env path", () => {
-    vi.stubEnv("PAPERCLIP_TOOL_HYGIENE_CORE_BIN", "relative/paperclip-tool-hygiene-core");
+    vi.stubEnv("PAPERCLIP_TOOL_HYGIENE_CORE_BIN", "relative/paperwork-tool-hygiene-core");
     expect(() => computeAgentToolFingerprint(FP_INPUT)).toThrow(/Invalid PAPERCLIP_TOOL_HYGIENE_CORE_BIN/);
     expect(() => normalizeToolErrorSignature(NORM_TEXT)).toThrow(/Invalid PAPERCLIP_TOOL_HYGIENE_CORE_BIN/);
   });

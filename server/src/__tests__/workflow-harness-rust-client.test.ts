@@ -15,9 +15,8 @@ import {
   type HarnessStepVerdictAttribution,
 } from "../services/workflow/workflow-harness-rust-client.js";
 import {
+  canResolveOrBuildWorkflowCore,
   createCannedBinDir,
-  findCargoBin,
-  findWorkflowCoreBinary,
   resolveOrBuildWorkflowCoreBinary,
   type CannedBinDir,
 } from "./helpers/workflow-harness-rust-fixture.js";
@@ -31,8 +30,7 @@ import {
  *     4개 서브커맨드를 두드린다. bin·cargo 부재 시 skip.
  */
 
-const cargoBin = findCargoBin();
-const canRunRustParity = findWorkflowCoreBinary() !== null || cargoBin !== null;
+const canRunRustParity = canResolveOrBuildWorkflowCore();
 let rustBin = "";
 
 const ROUTE_INPUT = { successProbability: 0.94, riskLevel: "low", consecutiveErrors: 0 } as const;
@@ -158,9 +156,9 @@ describe("workflow-harness-rust-client: fail-closed gates (no Node fallback)", (
   });
 });
 
-describe.skipIf(!canRunRustParity)("workflow-harness-rust-client: live paperclip-workflow-core (harness_gate)", () => {
-  beforeAll(() => {
-    rustBin = resolveOrBuildWorkflowCoreBinary(cargoBin);
+describe.skipIf(!canRunRustParity)("workflow-harness-rust-client: live paperwork-workflow-core (harness_gate)", () => {
+  beforeAll(async () => {
+    rustBin = await resolveOrBuildWorkflowCoreBinary();
   }, 180_000);
 
   beforeEach(() => {

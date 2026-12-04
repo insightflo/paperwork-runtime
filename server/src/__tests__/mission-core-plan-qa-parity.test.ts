@@ -1,8 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { reviewPlanAgainstIntentViaRust } from "../services/missions/mission-core-client-s9.js";
 import { reviewQaToolInputContract } from "../services/missions/mission-plan-publication-contract.js";
 import { publicationContract } from "./helpers/mission-publication-fixture.js";
@@ -13,14 +13,9 @@ import {
 } from "../services/missions/mission-plan-qa.js";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/mission-core/target/release/paperclip-mission-core");
-
-beforeAll(() => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/mission-core/Cargo.toml")],
-    { stdio: "inherit" });
+let rustBin = "";
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "mission-core", binaryName: "paperwork-mission-core" });
 }, 240_000);
 
 type Outcome = { threw: false; value: unknown } | { threw: true; error: string };
@@ -245,7 +240,7 @@ const buildCases: Array<{ sub: Sub; name: string; payload: unknown; exact?: bool
   { sub: B, name: "scenario code missing matchedSignals throws filter text", payload: { diagnostics: [{ code: "missing_scenario_taxonomy", severity: "needs_clarification" }], intent: intent({ matchedSignals: undefined }) }, exact: true },
 ];
 
-describe("mission-plan-qa: TS vs paperclip-mission-core", () => {
+describe("mission-plan-qa: TS vs paperwork-mission-core", () => {
   for (const c of [...cases, ...reviewCases, ...buildCases]) {
     it(`parity ${c.sub}: ${c.name}`, () => {
       const out = parity(c.sub, c.payload, c.exact);

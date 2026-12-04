@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { readExplicitValidationVerdict } from "../services/validation-verdict.js";
 import { resolveQualityVerdictRouting } from "../services/quality-verdict-routing.js";
 
@@ -11,8 +11,7 @@ import { resolveQualityVerdictRouting } from "../services/quality-verdict-routin
  * verdict-core Rust SSOT wiring tests (TS fallback removed; Rust binary is authoritative).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/verdict-core/target/release/paperclip-verdict-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let cannedNullBin: string;
@@ -34,11 +33,7 @@ esac`;
 const CANNED_NULL_SCRIPT = "cat >/dev/null; echo null";
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/verdict-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "verdict-core", binaryName: "paperwork-verdict-core" });
   dir = await mkdtemp(path.join(tmpdir(), "verdict-core-wiring-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   cannedNullBin = await writeBin("canned-null", CANNED_NULL_SCRIPT);
@@ -110,7 +105,7 @@ describe("verdict-core Rust SSOT wiring", () => {
   });
 
   it("fails closed on relative env path", () => {
-    vi.stubEnv("PAPERCLIP_VERDICT_CORE_BIN", "relative/paperclip-verdict-core");
+    vi.stubEnv("PAPERCLIP_VERDICT_CORE_BIN", "relative/paperwork-verdict-core");
     expect(() => readExplicitValidationVerdict("The build failed.\n\nREQUEST_CHANGES")).toThrow(/Invalid PAPERCLIP_VERDICT_CORE_BIN/);
   });
 });

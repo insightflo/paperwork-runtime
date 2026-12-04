@@ -11,7 +11,7 @@ const ARTIFACT_IO_TIMEOUT_MS = 10_000;
 const MAX_STDERR_BYTES = 64 * 1024;
 
 export function resolveArtifactIoBin(): string | null {
-  return resolveRustBinary("PAPERCLIP_ARTIFACT_IO_BIN", "artifact-io", "paperclip-artifact-io");
+  return resolveRustBinary("PAPERWORK_ARTIFACT_IO_BIN", "artifact-io", "paperwork-artifact-io");
 }
 
 export async function captureArtifactRoot(root: string): Promise<ArtifactRoot> {

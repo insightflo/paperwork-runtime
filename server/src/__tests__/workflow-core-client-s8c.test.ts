@@ -1,9 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import {
   applyRunInputDerivations,
   extractYoutubeVideoId,
@@ -30,8 +30,7 @@ import {
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 let dir: string;
 let cannedBin: string;
 let errArmBin: string;
@@ -62,11 +61,7 @@ case "$1" in
 esac`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
   dir = await mkdtemp(path.join(tmpdir(), "wf-core-s8c-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   errArmBin = await writeBin("err-arm", ERR_ARM_SCRIPT);
@@ -192,7 +187,7 @@ describe("workflow-core-client-s8c Rust SSOT wiring", () => {
   });
 
   it("fails closed on a relative env path for all six subcommands", async () => {
-    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "relative/paperclip-workflow-core");
+    vi.stubEnv("PAPERCLIP_WORKFLOW_CORE_BIN", "relative/paperwork-workflow-core");
     await expectAllCasesToReject(/Invalid PAPERCLIP_WORKFLOW_CORE_BIN/);
   });
 

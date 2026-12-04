@@ -26,7 +26,7 @@ function runRustStrict<T>(
   payload: unknown,
   validateShape: (response: unknown) => Shape<T> | null,
 ): T {
-  const bin = resolveRustBinary("PAPERCLIP_MISSION_CORE_BIN", "mission-core", "paperclip-mission-core");
+  const bin = resolveRustBinary("PAPERWORK_MISSION_CORE_BIN", "mission-core", "paperwork-mission-core");
   const result = spawnSync(bin, [subcommand], {
     input: JSON.stringify(payload),
     encoding: "utf8",

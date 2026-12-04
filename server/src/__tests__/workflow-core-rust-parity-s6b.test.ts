@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { buildHistoricalQaSourceDefectCard } from "../services/workflow/qa-source-defect-card-historical.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const rustBin = path.join(repoRoot, "crates/workflow-core/target/release/paperclip-workflow-core");
-
+let rustBin = "";
 function runRust(payload: unknown): unknown {
   const stdout = execFileSync(rustBin, ["qa-defect-card-historical"], {
     input: JSON.stringify(payload),
@@ -15,10 +15,8 @@ function runRust(payload: unknown): unknown {
   return JSON.parse(stdout);
 }
 
-beforeAll(() => {
-  execFileSync(process.env.CARGO || "cargo",
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/workflow-core/Cargo.toml")],
-    { stdio: "inherit" });
+beforeAll(async () => {
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "workflow-core", binaryName: "paperwork-workflow-core" });
 }, 120_000);
 
 const base = {
@@ -41,7 +39,7 @@ function parityThrow(input: unknown) {
   expect(() => runRust(input)).toThrow();
 }
 
-describe("paperclip-workflow-core Rust parity (s6b: qa-source-defect-card-historical)", () => {
+describe("paperwork-workflow-core Rust parity (s6b: qa-source-defect-card-historical)", () => {
   it("matches the full card across layer mixes and promoted markers", () => {
     parity({ ...base, findings: [], qaRefs: [] });
     parity({ ...base, findings: [finding("f-1")], qaRefs: [qaRef("qa-1")] });

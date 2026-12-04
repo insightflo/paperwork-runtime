@@ -1,11 +1,12 @@
 // @vitest-environment node
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import { findRuntimeBroadScanCommand } from "../services/runtime-broad-scan-command-policy.js";
 import { extractRuntimeCommand } from "../services/runtime-command-extractor.js";
 import { cleanupStaleRuntimeGuardInputDirs } from "../services/runtime-guard-core-client.js";
@@ -14,8 +15,7 @@ import { cleanupStaleRuntimeGuardInputDirs } from "../services/runtime-guard-cor
  * runtime-guard-core Rust SSOT wiring tests (TS fallback removed; Rust binary is authoritative).
  */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "crates/runtime-guard-core/target/release/paperclip-runtime-guard-core");
-
+let rustBin = "";
 const j = JSON.stringify;
 type ScanIn = Parameters<typeof findRuntimeBroadScanCommand>[0];
 const scan = (command: string, extra: Partial<ScanIn> = {}): ScanIn => ({
@@ -74,11 +74,7 @@ bytes=$(wc -c < "$3" | tr -d " ")
 echo null`;
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--manifest-path", path.join(repoRoot, "crates/runtime-guard-core/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({ repoRoot: repoRoot, crateDir: "runtime-guard-core", binaryName: "paperwork-runtime-guard-core" });
   dir = await mkdtemp(path.join(tmpdir(), "runtime-guard-core-wiring-"));
   cannedBin = await writeBin("canned", CANNED_SCRIPT);
   cannedNullBin = await writeBin("canned-null", CANNED_NULL_SCRIPT);
@@ -150,7 +146,7 @@ describe("runtime-guard-core Rust SSOT wiring", () => {
   });
 
   it("fails closed on relative env path", () => {
-    vi.stubEnv("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", "relative/paperclip-runtime-guard-core");
+    vi.stubEnv("PAPERCLIP_RUNTIME_GUARD_CORE_BIN", "relative/paperwork-runtime-guard-core");
     expect(() => extractRuntimeCommand("codex_local", CODEX_LINE)).toThrow(/Invalid PAPERCLIP_RUNTIME_GUARD_CORE_BIN/);
   });
 
