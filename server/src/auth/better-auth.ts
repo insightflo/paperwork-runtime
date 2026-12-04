@@ -11,6 +11,7 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { buildBetterAuthSocialProviders } from "./social-providers.js";
 import { createPasswordResetSender, PASSWORD_RESET_EXPIRES_IN_SECONDS } from "./password-reset.js";
 
@@ -70,16 +71,16 @@ export function deriveAuthTrustedOrigins(config: Config): string[] {
 export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins?: string[]): BetterAuthInstance {
   const baseUrl = config.authBaseUrlMode === "explicit" ? config.authPublicBaseUrl : undefined;
   const configuredSecret =
-    process.env.BETTER_AUTH_SECRET?.trim() || process.env.PAPERCLIP_AGENT_JWT_SECRET?.trim() || "";
+    process.env.BETTER_AUTH_SECRET?.trim() || readPaperworkEnv("PAPERWORK_AGENT_JWT_SECRET")?.trim() || "";
   if (config.deploymentMode === "authenticated" && !configuredSecret) {
     throw new Error(
-      "BETTER_AUTH_SECRET or PAPERCLIP_AGENT_JWT_SECRET must be set when deploymentMode is 'authenticated'",
+      "BETTER_AUTH_SECRET or PAPERWORK_AGENT_JWT_SECRET / PAPERCLIP_AGENT_JWT_SECRET must be set when deploymentMode is 'authenticated'",
     );
   }
   const secret = configuredSecret || "paperclip-dev-secret";
   const effectiveTrustedOrigins = trustedOrigins ?? deriveAuthTrustedOrigins(config);
 
-  const publicUrl = process.env.PAPERCLIP_PUBLIC_URL ?? baseUrl;
+  const publicUrl = readPaperworkEnv("PAPERWORK_PUBLIC_URL") ?? baseUrl;
   const isHttpOnly = publicUrl ? publicUrl.startsWith("http://") : false;
   const socialProviders = buildBetterAuthSocialProviders(config.authSocialProviders, config.authDisableSignUp);
 
