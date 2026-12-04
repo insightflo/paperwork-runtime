@@ -1,7 +1,7 @@
 FROM ubuntu:24.04
 
 ARG NODE_MAJOR=24
-ARG PAPERWORK_CLI_PACKAGE=paperwork
+ARG PAPERWORK_CLI_PACKAGE=paperclipai
 ARG PAPERCLIPAI_VERSION=latest
 ARG HOST_UID=10001
 
@@ -39,4 +39,4 @@ WORKDIR /home/paperclip/workspace
 EXPOSE 3100
 USER paperclip
 
-CMD ["bash", "-lc", "set -euo pipefail; mkdir -p \"$PAPERCLIP_HOME\"; npx --yes \"${PAPERWORK_CLI_PACKAGE}@${PAPERCLIPAI_VERSION}\" onboard --yes --data-dir \"$PAPERCLIP_HOME\""]
+CMD ["bash", "-lc", "set -euo pipefail; mkdir -p \"$PAPERCLIP_HOME\"; npx --yes --package=\"${PAPERWORK_CLI_PACKAGE}@${PAPERCLIPAI_VERSION}\" paperwork onboard --yes --data-dir \"$PAPERCLIP_HOME\""]
