@@ -11,9 +11,9 @@ import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { TablePlugin } from "@lexical/react/LexicalTablePlugin";
 import { cn } from "../lib/utils";
 import {
-  EDITOR_TRANSFORMERS, ImagePastePlugin, ImperativeEditorPlugin, LEXICAL_EDITOR_NODES,
-  MarkdownSyncPlugin, MentionDeletionPlugin, type EditorImperativeApi,
+  ImagePastePlugin, ImperativeEditorPlugin, MarkdownSyncPlugin, MentionDeletionPlugin, type EditorImperativeApi,
 } from "./markdown-editor/lexical-markdown-plugins";
+import { EDITOR_TRANSFORMERS, MARKDOWN_EDITOR_NODES, sanitizeImageUrl } from "./markdown-editor/markdown-nodes";
 import {
   applyMention, decorateProjectMentions, detectMention, type MentionOption, type MentionState,
 } from "./markdown-editor/mention-helpers";
@@ -91,9 +91,14 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
     const handler = imageUploadHandlerRef.current;
     if (!handler) return;
     try {
-      const src = await handler(file);
+      const rawSrc = await handler(file);
+      const safeSrc = sanitizeImageUrl(rawSrc);
+      if (!safeSrc) {
+        setUploadError("Invalid image URL");
+        return;
+      }
       setUploadError(null);
-      apiRef.current?.insertImage(src, "image");
+      apiRef.current?.insertImage(safeSrc, "image");
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Image upload failed");
     }
@@ -152,7 +157,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorRef, MarkdownEditorProps>
 
   const initialConfig = useMemo(() => ({
     namespace: "paperwork-markdown-editor",
-    nodes: LEXICAL_EDITOR_NODES,
+    nodes: MARKDOWN_EDITOR_NODES,
     theme: EDITOR_THEME,
     editorState: initialValueRef.current ? () => $convertFromMarkdownString(initialValueRef.current, EDITOR_TRANSFORMERS) : undefined,
     onError: (err: Error) => console.error("Lexical editor error:", err),
