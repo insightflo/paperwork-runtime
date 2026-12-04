@@ -59,7 +59,6 @@ function stripAllowedTechnicalReferences(text: string, relativePath: string): st
   if (technicalIdentifierPatterns.some((pattern) => pattern.test(value))) return "";
   if (/^\[paperclip\]\s+/i.test(value)) return "";
   return value
-    .replace(/\bpaperclip-[a-z0-9-]+/gi, "")
     .replace(/\bPAPERCLIP_[A-Z0-9_*]+/g, "");
 }
 
@@ -125,5 +124,13 @@ describe("Paperwork branding guard", () => {
 
     expect(properties).toContain('placeholder=".paperwork/worktrees"');
     expect(properties).not.toContain('placeholder=".paperclip/');
+  });
+
+  it("keeps index.css and component/page sources free of paperclip-* CSS classes and variables", () => {
+    expect(readUiFile("src/index.css")).not.toMatch(/paperclip-/i);
+
+    const files = sourceRoots.flatMap((root) => collectSourceFiles(root));
+    const cssOffenders = files.filter((file) => /\bpaperclip-[a-z0-9-]+/i.test(readUiFile(file)));
+    expect(cssOffenders).toEqual([]);
   });
 });
