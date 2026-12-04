@@ -595,7 +595,7 @@ describe("enterprise-bots router", () => {
         "terminal.telemetry.v1",
         "bot.capabilities_matrix.v1",
         "channel.invoke_preview.v1",
-        "bot.audit.v1",
+        "bot.audit.v1", "terminal.outbound_wss.v1",
       ],
     });
 

@@ -7,6 +7,9 @@ import { logActivity } from "./activity-log.js";
 import { heartbeatService } from "./heartbeat.js";
 import { issueService } from "./issues.js";
 import { secretService } from "./secrets.js";
+import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
+import { sanitizeAuditDetails } from "./bot-audit-sanitize.js";
+export { sanitizeAuditDetails };
 import {
   evaluateCapabilityDataScope,
   evaluateChannelInvoke,
@@ -85,6 +88,7 @@ export const ENTERPRISE_BOTS_COMPATIBILITY = {
     "bot.capabilities_matrix.v1",
     "channel.invoke_preview.v1",
     "bot.audit.v1",
+    "terminal.outbound_wss.v1",
   ],
 } as const;
 
@@ -368,32 +372,6 @@ function sanitizePingError(err: unknown, secretValue: string | null): string {
   return raw;
 }
 
-const AUDIT_SENSITIVE_KEY_PATTERN = /token|secret|password|authorization|apikey|api_key|credential/i;
-const RAW_TOKEN_VALUE_PATTERN = /\bpcp_(?:(?:term_|bot_)[0-9a-zA-Z_-]+|[0-9a-zA-Z_-]{16,})/g; // bare legacy pcp_<16+ chars> too; short ids like pcp_id pass
-
-function sanitizeAuditValue(value: unknown, depth = 0): unknown {
-  if (depth > 6 || value === null || value === undefined) return value;
-  if (typeof value === "string") {
-    return value.replace(RAW_TOKEN_VALUE_PATTERN, "[REDACTED]");
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeAuditValue(item, depth + 1));
-  }
-  if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = AUDIT_SENSITIVE_KEY_PATTERN.test(k) ? "[REDACTED]" : sanitizeAuditValue(v, depth + 1);
-    }
-    return out;
-  }
-  return value;
-}
-
-export function sanitizeAuditDetails(details: Record<string, unknown> | null): Record<string, unknown> | null {
-  if (!details || typeof details !== "object") return null;
-  return sanitizeAuditValue(details) as Record<string, unknown>;
-}
-
 export function createBotTerminalChannelService(
   store: EnterpriseBotStore,
   options: BotTerminalChannelServiceOptions = {},
@@ -493,8 +471,10 @@ export function createBotTerminalChannelService(
     if (action === "revoke") {
       const revokedAt = now();
       await store.revokeTerminal(terminal.id, revokedAt);
+      globalBotTerminalWsRegistry.revokeTerminalSocket(terminal.id);
       return { terminal: { ...terminal, status: "revoked" as const, revokedAt }, action, decision };
     }
+    globalBotTerminalWsRegistry.pushTerminalCommand(terminal.id, { companyId: terminal.companyId, action });
     return { terminal, action, decision };
   }
 
