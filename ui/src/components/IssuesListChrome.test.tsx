@@ -222,24 +222,26 @@ describe("prefetchIssuePage", () => {
 });
 
 describe("IssuesList filter reporting", () => {
-  it("reports the active client-side filter count so the page can leave paging mode and reset the page", async () => {
-    // Seeded persisted view state: one status filter active before first render.
+  it("reports the active client-side filter count and hydrates legacy paperclip view state", async () => {
+    // Seeded persisted legacy view state: one status filter active before first render.
     localStorage.setItem("paperclip:issues-view:company-1", JSON.stringify({ statuses: ["backlog"] }));
     const onFiltersChange = vi.fn();
     await act(async () => root.render(
       <IssuesList
         issues={[]}
-        viewStateKey="paperclip:issues-view"
+        viewStateKey="paperwork:issues-view"
         onFiltersChange={onFiltersChange}
         onUpdateIssue={vi.fn()}
       />,
     ));
     expect(onFiltersChange).toHaveBeenLastCalledWith(1);
+    expect(localStorage.getItem("paperwork:issues-view:company-1")).toContain("backlog");
 
-    // The trigger's clear (X) control drops every client filter.
+    // The trigger's clear (X) control drops every client filter and cleans up legacy key on save.
     const clear = host.querySelector<HTMLButtonElement>("button > svg.lucide-x");
     expect(clear).not.toBeNull();
     await click(clear!);
     expect(onFiltersChange).toHaveBeenLastCalledWith(0);
+    expect(localStorage.getItem("paperclip:issues-view:company-1")).toBeNull();
   });
 });
