@@ -67,6 +67,21 @@ function strAttr(attrs: SpanAttributeInput, key: string): string | undefined {
   return typeof val === "string" && val.length > 0 ? val : undefined;
 }
 
+/**
+ * Decide whether a finished span should be suppressed from the Langfuse bridge.
+ * Errors (`statusCode !== 1`) are never suppressed.
+ */
+export function shouldSkipLangfuseSpan(
+  spanName: string,
+  attrs: SpanAttributeInput,
+  statusCode: 1 | 2,
+): boolean {
+  if (statusCode !== 1) return false;
+  if (attrs["paperwork.observability.skip_if_ok"] === true) return true;
+  if (spanName === "scheduler.claimAndWakeup" && attrs["scheduler.claimed_count"] === 0) return true;
+  return false;
+}
+
 export async function withSpan<T>(
   spanName: string,
   attrs: Attributes,
@@ -93,7 +108,7 @@ export async function withSpan<T>(
       throw err;
     } finally {
       span.end();
-      if (langfuseActive) {
+      if (langfuseActive && !shouldSkipLangfuseSpan(spanName, collected, statusCode)) {
         spanCounter += 1;
         const fallbackSeed = `tracer:${spanName}:${startTimeMs}:${spanCounter}`;
         enqueueObservabilitySpan({
