@@ -213,10 +213,10 @@ Paperwork handles the hard orchestration details correctly.
 Open source. Self-hosted. No Paperwork account required.
 
 ```bash
-npx paperclipai onboard --yes
+npx paperwork onboard --yes
 ```
 
-The public CLI package is still named `paperclipai` for compatibility with the upstream Paperclip distribution.
+The `paperwork` CLI also supports the legacy `paperclipai` command alias for backward compatibility.
 
 Or manually:
 
