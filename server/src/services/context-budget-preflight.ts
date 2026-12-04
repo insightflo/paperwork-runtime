@@ -30,7 +30,7 @@ export interface ContextBudgetPreflightResult {
 }
 
 const DEFAULT_HEARTBEAT_PROMPT =
-  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work. Follow the Paperclip heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. Never claim work by PATCHing an issue to in_progress; only POST /api/issues/{issueId}/checkout may move work into in_progress. Do not invent alternate completion routes; use PATCH /api/issues/{issueId} for done/blocked updates and POST /api/issues/{issueId}/release only to give work back. If no assignments are returned, exit the heartbeat.";
+  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperwork work. Follow the Paperwork heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. Never claim work by PATCHing an issue to in_progress; only POST /api/issues/{issueId}/checkout may move work into in_progress. Do not invent alternate completion routes; use PATCH /api/issues/{issueId} for done/blocked updates and POST /api/issues/{issueId}/release only to give work back. If no assignments are returned, exit the heartbeat.";
 
 export function parseContextBudgetPreflightPolicy(runtimeConfig: unknown): ContextBudgetPreflightPolicy | null {
   const runtime = parseObject(runtimeConfig);
@@ -247,7 +247,7 @@ function estimateRuntimeNoteChars(input: {
   const runtimeNote = paperclipKeys.length === 0
     ? ""
     : [
-        "Paperclip runtime note:",
+        "Paperwork runtime note:",
         `The following PAPERCLIP_* environment variables are available in this run: ${paperclipKeys.join(", ")}`,
         "Do not assume these variables are missing without checking your shell environment.",
         "",

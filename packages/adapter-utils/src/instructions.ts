@@ -77,7 +77,7 @@ function compactInstructionsContent(
     `Entry path: ${loaded.entryPath}`,
     `Content hash: ${policy.contentHash ?? "unknown"}`,
     "",
-    "Use the active session plus the Paperclip issue execution card, handoff, and ledgers as the primary context.",
+    "Use the active session plus the Paperwork issue execution card, handoff, and ledgers as the primary context.",
     "If a rule is needed again, read the entry path or referenced paths directly instead of restating the whole manual.",
     "",
     loaded.includedPaths.length > 0 ? "Referenced instruction paths:" : null,
