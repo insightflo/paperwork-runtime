@@ -7,8 +7,8 @@
  * 검증하는 수동 실행 검사. 근거: reboot-1107/a1-opt-plan.md §2.1-§2.3.
  *
  * 하위 검사:
- *   exports — 13개 워크스페이스 패키지 package.json 의 exports 에
- *             "paperwork-dist" 및 "paperclip-dist" 조건이 존재하고 dist 대상 파일이 실재하는지.
+ *   exports — 8개 워크스페이스 패키지 package.json 의 exports 에
+ *             "paperwork-dist" 조건이 존재하고 retired 조건("paperclip-dist")이 부재하며 dist 대상 파일이 실재하는지.
  *   journal — packages/db/dist/migrations/meta/_journal.json 의 entries 수가
  *             src/migrations 저널과 같은지 + 중첩 복사(migrations/migrations)
  *             부재. preflight 수동 명령(동등):
@@ -83,21 +83,23 @@ function checkExports() {
     const entries = Object.entries(pkg.exports ?? {});
     if (entries.length === 0) missing.push(`${dir}: exports 없음`);
     for (const [sub, val] of entries) {
-      for (const cond of ["paperwork-dist", "paperclip-dist"]) {
-        const target = typeof val === "object" && val !== null ? val[cond] : null;
-        if (!target) {
-          missing.push(`${dir} ${sub}: ${cond} 조건 없음`);
-          continue;
-        }
-        if (target.includes("*")) {
-          const baseDir = join(ROOT, dir, target.slice(0, target.indexOf("*")));
-          const hasAny =
-            existsSync(baseDir) &&
-            readdirSync(baseDir, { recursive: true }).some((f) => String(f).endsWith(".js"));
-          if (!hasAny) missing.push(`${dir} ${sub} (${cond}): 대상 ${target} 매칭 파일 없음(build 필요?)`);
-        } else if (!existsSync(join(ROOT, dir, target))) {
-          missing.push(`${dir} ${sub} (${cond}): 대상 ${target} 미존재(build 필요?)`);
-        }
+      const cond = "paperwork-dist";
+      const target = typeof val === "object" && val !== null ? val[cond] : null;
+      if (typeof val === "object" && val !== null && "paperclip-dist" in val) {
+        missing.push(`${dir} ${sub}: retired paperclip-dist 조건 잔존`);
+      }
+      if (!target) {
+        missing.push(`${dir} ${sub}: ${cond} 조건 없음`);
+        continue;
+      }
+      if (target.includes("*")) {
+        const baseDir = join(ROOT, dir, target.slice(0, target.indexOf("*")));
+        const hasAny =
+          existsSync(baseDir) &&
+          readdirSync(baseDir, { recursive: true }).some((f) => String(f).endsWith(".js"));
+        if (!hasAny) missing.push(`${dir} ${sub} (${cond}): 대상 ${target} 매칭 파일 없음(build 필요?)`);
+      } else if (!existsSync(join(ROOT, dir, target))) {
+        missing.push(`${dir} ${sub} (${cond}): 대상 ${target} 미존재(build 필요?)`);
       }
     }
   }
