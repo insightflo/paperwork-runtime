@@ -7,7 +7,7 @@ import { insertInternalToolReceipt, completeRetainedToolReceipt, decodeRetainedT
   decodeRetainedToolOutcome, stageRetainedToolOutcome, type OriginalWorkflowAuthority,
   type RetainedDisposition, type RetainedToolRequest } from "../plugin-tool-execution-receipt.js";
 import { jsonEqual, requestForRow, validRequest } from "../plugin-tool-receipt-envelope.js";
-import type { ToolOutcome } from "../plugin-job-rpc.js";
+import type { ToolOutcome } from "./tool-execution-types.js";
 import { loadExecutionDefinition, type TransactionDb } from "./execution-definition.js";
 import { isStructuralGateStep } from "./control-flow/structural-gate.js";
 import { isWorkflowChildStep } from "./workflow-child-guards.js";
