@@ -4,12 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { countSessionFileMessages } from "@paperclipai/adapter-utils";
 import { companies, createDb, startEmbeddedPostgresTestDatabase, toolDefinitions } from "@paperclipai/db";
 import { loadConfig } from "../config.js";
 import { resolvePaperclipHomeDir } from "../home-paths.js";
 import { resolvePaperclipConfigPath } from "../paths.js";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import { resolveRustBinary } from "../services/rust-binary-resolver.js";
+import { captureArtifactRoot } from "../services/workflow/artifact-files.js";
+import { writeArtifactFile } from "../services/workflow/artifact-writer.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -134,6 +137,49 @@ describe("paperwork env-compat wiring", () => {
     await expect(localEncryptedProvider.createVersion({ value: "x" } as never)).rejects.toThrow(/PAPERWORK_SECRETS_MASTER_KEY/);
     await expect(localEncryptedProvider.createVersion({ value: "x" } as never)).rejects.not.toThrow(new RegExp(sentinel));
   });
+
+  it("artifact-writer dual-reads PAPERWORK_ARTIFACT_IO_BIN over PAPERCLIP_ARTIFACT_IO_BIN", async () => {
+    const dir = fs.realpathSync(makeTempDir("pc-aw-"));
+    const marker = path.join(dir, "calls.log");
+    const mkBin = (name: string, tag: string) => {
+      const p = path.join(dir, name);
+      fs.writeFileSync(p, `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(marker)},${JSON.stringify(`${tag}\n`)});process.stdout.write(JSON.stringify({dev:1,ino:1}));\n`, { mode: 0o755 });
+      return p;
+    };
+    const [pwBin, pcBin] = [mkBin("pw-io.cjs", "pw"), mkBin("pc-io.cjs", "pc")];
+    const root = await captureArtifactRoot(dir);
+    process.env.PAPERWORK_ARTIFACT_IO_BIN = pwBin;
+    process.env.PAPERCLIP_ARTIFACT_IO_BIN = pcBin;
+    await writeArtifactFile(root, "a.txt", Buffer.from("a"));
+    process.env.PAPERWORK_ARTIFACT_IO_BIN = "   ";
+    await writeArtifactFile(root, "b.txt", Buffer.from("b"));
+    expect(fs.readFileSync(marker, "utf8")).toBe("pw\npc\n");
+    process.env.PAPERWORK_ARTIFACT_IO_BIN = "relative/bin";
+    await expect(writeArtifactFile(root, "c.txt", Buffer.from("c"))).rejects.toThrow("artifact_io_bin_invalid");
+  });
+
+  it("session-file-stats dual-reads PAPERWORK_FS_SCAN_BIN and PAPERWORK_FS_SCAN_MIN_JSONL_BYTES", async () => {
+    const dir = makeTempDir("pc-fs-");
+    const file = path.join(dir, "session.jsonl");
+    fs.writeFileSync(file, '{"type":"message"}\n', "utf8");
+    const mkBin = (name: string, count: number) => {
+      const p = path.join(dir, name);
+      fs.writeFileSync(p, `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({count:${count}}));\n`, { mode: 0o755 });
+      return p;
+    };
+    const [pwBin, pcBin] = [mkBin("pw-fs.cjs", 101), mkBin("pc-fs.cjs", 202)];
+    process.env.PAPERWORK_FS_SCAN_BIN = pwBin;
+    process.env.PAPERCLIP_FS_SCAN_BIN = pcBin;
+    process.env.PAPERWORK_FS_SCAN_MIN_JSONL_BYTES = "10";
+    process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = "999999";
+    expect(await countSessionFileMessages(file)).toBe(101);
+    process.env.PAPERWORK_FS_SCAN_BIN = "  ";
+    process.env.PAPERWORK_FS_SCAN_MIN_JSONL_BYTES = "  ";
+    process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES = "10";
+    expect(await countSessionFileMessages(file)).toBe(202);
+    process.env.PAPERWORK_FS_SCAN_MIN_JSONL_BYTES = "999999";
+    expect(await countSessionFileMessages(file)).toBe(1);
+  });
 });
 
 describe("core-tool-executor 4-key master secret scrub", () => {
@@ -190,5 +236,44 @@ describe("core-tool-executor 4-key master secret scrub", () => {
       pcKey: false,
       pcFile: false,
     });
+  });
+
+  it("startServer resolves PAPERWORK_AGENT_JWT_SECRET in authenticated mode when BETTER_AUTH_SECRET is unset or blank", async () => {
+    const beforeSigint = new Set(process.listeners("SIGINT"));
+    const beforeSigterm = new Set(process.listeners("SIGTERM"));
+    vi.doMock("../auth/better-auth.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../auth/better-auth.js")>();
+      return {
+        ...actual,
+        createBetterAuthInstance: (...args: Parameters<typeof actual.createBetterAuthInstance>) => {
+          actual.createBetterAuthInstance(...args);
+          throw new Error("BETTER_AUTH_SECRET_REACHED");
+        },
+      };
+    });
+    try {
+      process.env.PAPERWORK_CONFIG = path.join(makeTempDir("pc-auth-cfg-"), "missing", "config.json");
+      process.env.DATABASE_URL = tempDb.connectionString;
+      process.env.PAPERWORK_DEPLOYMENT_MODE = "authenticated";
+      process.env.PAPERWORK_HOST = "127.0.0.1";
+      delete process.env.BETTER_AUTH_SECRET;
+      delete process.env.PAPERWORK_AGENT_JWT_SECRET;
+      delete process.env.PAPERCLIP_AGENT_JWT_SECRET;
+      const { startServer } = await import("../index.js");
+
+      process.env.BETTER_AUTH_SECRET = "   ";
+      await expect(startServer()).rejects.toThrow(/PAPERWORK_AGENT_JWT_SECRET \/ PAPERCLIP_AGENT_JWT_SECRET/);
+
+      delete process.env.BETTER_AUTH_SECRET;
+      process.env.PAPERWORK_AGENT_JWT_SECRET = "pw-jwt-secret-test-value-32bytes";
+      await expect(startServer()).rejects.toThrow("BETTER_AUTH_SECRET_REACHED");
+
+      process.env.BETTER_AUTH_SECRET = "   ";
+      await expect(startServer()).rejects.toThrow("BETTER_AUTH_SECRET_REACHED");
+    } finally {
+      vi.doUnmock("../auth/better-auth.js");
+      for (const fn of process.listeners("SIGINT")) if (!beforeSigint.has(fn)) process.off("SIGINT", fn);
+      for (const fn of process.listeners("SIGTERM")) if (!beforeSigterm.has(fn)) process.off("SIGTERM", fn);
+    }
   });
 });
