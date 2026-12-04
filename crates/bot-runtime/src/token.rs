@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 pub const TERMINAL_TOKEN_PREFIX: &str = "pcp_term_";
 pub const BOT_TOKEN_PREFIX: &str = "pcp_bot_";
+pub const PWK_TOKEN_PREFIX: &str = "pwk_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,29 +72,24 @@ fn is_token_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+' | b'/' | b'=')
 }
 
-/// Redacts `pcp_term_*`, `pcp_bot_*`, and `Bearer *` tokens from arbitrary log or payload text.
+/// Redacts `pcp_term_*`, `pcp_bot_*`, `pwk_*`, and `Bearer *` tokens from arbitrary log or payload text.
 pub fn redact_secrets(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
 
     while i < bytes.len() {
-        // Check `pcp_term_`
-        if bytes[i..].starts_with(TERMINAL_TOKEN_PREFIX.as_bytes()) {
-            out.push_str(TERMINAL_TOKEN_PREFIX);
-            out.push_str("[REDACTED]");
-            i += TERMINAL_TOKEN_PREFIX.len();
-            while i < bytes.len() && is_token_byte(bytes[i]) {
-                i += 1;
+        let mut matched_prefix = None;
+        for prefix in [TERMINAL_TOKEN_PREFIX, BOT_TOKEN_PREFIX, PWK_TOKEN_PREFIX] {
+            if bytes[i..].starts_with(prefix.as_bytes()) {
+                matched_prefix = Some(prefix);
+                break;
             }
-            continue;
         }
-
-        // Check `pcp_bot_`
-        if bytes[i..].starts_with(BOT_TOKEN_PREFIX.as_bytes()) {
-            out.push_str(BOT_TOKEN_PREFIX);
+        if let Some(prefix) = matched_prefix {
+            out.push_str(prefix);
             out.push_str("[REDACTED]");
-            i += BOT_TOKEN_PREFIX.len();
+            i += prefix.len();
             while i < bytes.len() && is_token_byte(bytes[i]) {
                 i += 1;
             }
@@ -209,14 +205,16 @@ mod tests {
 
     #[test]
     fn redact_secrets_masks_all_token_patterns_without_leaking() {
-        let raw = "Authorization: Bearer eyJhbGciOi.secret_123 | term=pcp_term_s3cr3t-99 bot=pcp_bot_top_42 ok=true";
+        let raw = "Authorization: Bearer eyJhbGciOi.secret_123 | term=pcp_term_s3cr3t-99 bot=pcp_bot_top_42 cli=pwk_cli_secret99 ok=true";
         let redacted = redact_secrets(raw);
         assert!(!redacted.contains("eyJhbGciOi"));
         assert!(!redacted.contains("s3cr3t-99"));
         assert!(!redacted.contains("top_42"));
+        assert!(!redacted.contains("cli_secret99"));
         assert!(redacted.contains("Bearer [REDACTED]"));
         assert!(redacted.contains("pcp_term_[REDACTED]"));
         assert!(redacted.contains("pcp_bot_[REDACTED]"));
+        assert!(redacted.contains("pwk_[REDACTED]"));
         assert!(redacted.ends_with("ok=true"));
     }
 

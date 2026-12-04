@@ -53,11 +53,11 @@ fn redact_bearer(input: &str) -> String {
     splice(input, &cuts)
 }
 
-/// Replaces the value of provider keys starting with `sk-`, `ghp_`, or `xoxb-` with
-/// `[REDACTED]` (prefix preserved for readability). Requires a non-word character before
-/// the prefix, so ordinary words like `task-` never match.
+/// Replaces the value of provider and Paperwork keys starting with `sk-`, `ghp_`, `xoxb-`,
+/// `pcp_term_`, `pcp_bot_`, or `pwk_` with `[REDACTED]` (prefix preserved for readability).
+/// Requires a non-word character before the prefix, so ordinary words like `task-` never match.
 fn redact_prefixed_keys(input: &str) -> String {
-    const PREFIXES: [&str; 3] = ["sk-", "ghp_", "xoxb-"];
+    const PREFIXES: [&str; 6] = ["sk-", "ghp_", "xoxb-", "pcp_term_", "pcp_bot_", "pwk_"];
     let bytes = input.as_bytes();
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     for prefix in PREFIXES {
