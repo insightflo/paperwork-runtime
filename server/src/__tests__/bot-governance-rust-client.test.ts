@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
 import type {
   BotDispatchInput,
   ChannelInvokeInput,
@@ -19,7 +19,7 @@ import {
 
 /** Strict paperwork-bot Rust SSOT wiring tests — the TS governance functions are never a fallback. */
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
-const rustBin = path.join(repoRoot, "target/release/paperwork-bot");
+let rustBin = "";
 
 let dir: string;
 let cannedBin: string;
@@ -78,11 +78,12 @@ async function payloadFromCapture(): Promise<Record<string, unknown>> {
 }
 
 beforeAll(async () => {
-  const which = String(spawnSync("which", ["cargo"], { encoding: "utf8" }).stdout ?? "").trim();
-  const cargoBin = process.env.CARGO || which || path.join(homedir(), ".cargo/bin/cargo");
-  execFileSync(cargoBin,
-    ["build", "--release", "--locked", "--manifest-path", path.join(repoRoot, "crates/bot-runtime/Cargo.toml")],
-    { stdio: "inherit" });
+  rustBin = await ensureRustReleaseBinary({
+    repoRoot,
+    crateDir: "bot-runtime",
+    binaryName: "paperwork-bot",
+    locked: true,
+  });
   dir = await mkdtemp(path.join(tmpdir(), "bot-governance-rust-wiring-"));
   inputCapture = path.join(dir, "input.json");
   subcommandCapture = path.join(dir, "subcommand.txt");
