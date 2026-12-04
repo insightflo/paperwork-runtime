@@ -9,7 +9,9 @@ mod endpoint_http;
 #[allow(dead_code)]
 mod endpoint_protocol;
 
-use endpoint_http::{HttpTransportConfig, HttpResponse, parse_json_response, post_json};
+use endpoint_http::{build_curl_config, HttpTransportConfig, HttpResponse, parse_json_response, post_json};
+use paperwork_bot_runtime::endpoint_audit::redact_sensitive;
+use paperwork_bot_runtime::token::redact_secrets;
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -165,4 +167,65 @@ fn reports_transport_failure_fail_closed() {
     let config = plain_config(&format!("http://{addr}"));
     let err = post_json(&config, &format!("http://{addr}/x"), "{}").expect_err("connection refused must fail");
     assert!(err.contains("curl"), "transport error expected: {err}");
+}
+
+#[test]
+fn rejects_prefix_spoofed_server_url() {
+    let config = plain_config("https://paperwork.example.com");
+    let err = post_json(&config, "https://paperwork.example.com.evil.com/api/endpoints/pair", "{}")
+        .expect_err("lookalike domain must be rejected");
+    assert!(err.contains("server_url"), "unexpected err: {err}");
+}
+
+#[test]
+fn enforces_tlsv12_no_redirects_and_proto_in_curl_config() {
+    let remote_cfg = build_curl_config(
+        "https://paperwork.example.com/api/endpoints/pair",
+        "{}",
+        &[("Content-Type".into(), "application/json".into())],
+        10,
+    ).expect("remote config");
+    assert!(remote_cfg.contains("--tlsv1.2\n"), "{remote_cfg}");
+    assert!(remote_cfg.contains("max-redirs = 0\n"), "{remote_cfg}");
+    assert!(remote_cfg.contains("proto = \"=https\"\n"), "{remote_cfg}");
+
+    let local_cfg = build_curl_config(
+        "http://127.0.0.1:3100/api/endpoints/pair",
+        "{}",
+        &[("Content-Type".into(), "application/json".into())],
+        10,
+    ).expect("local config");
+    assert!(local_cfg.contains("proto = \"=http,https\"\n"), "{local_cfg}");
+    assert!(local_cfg.contains("max-redirs = 0\n"), "{local_cfg}");
+}
+
+#[test]
+fn curl_q_ignores_poisoned_home_curlrc() {
+    let tmp = std::env::temp_dir().join(format!("pwork-curlrc-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("mkdir");
+    // If curl read ~/.curlrc, this bogus directive would make curl exit non-zero (exit code 2).
+    std::fs::write(tmp.join(".curlrc"), "insecure\nthis-invalid-curlrc-directive-must-fail\n").expect("write curlrc");
+    let prev_home = std::env::var_os("HOME");
+    std::env::set_var("HOME", &tmp);
+    let (base, server) = loopback_server(http_ok_response("{\"ok\":true,\"value\":7}"));
+    let res = post_json(&plain_config(&base), &format!("{base}/api/test"), "{}");
+    match prev_home {
+        Some(v) => std::env::set_var("HOME", v),
+        None => std::env::remove_var("HOME"),
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    let resp = res.expect("curl -q must ignore poisoned HOME/.curlrc");
+    assert_eq!(resp.status, 200);
+    let _ = server.join();
+}
+
+#[test]
+fn redacts_pwk_and_pcp_tokens_across_helpers() {
+    let raw = "Bearer top_secret pcp_term_abc123 pcp_bot_def456 pwk_ghi789";
+    for out in [redact_secrets(raw), redact_sensitive(raw)] {
+        assert!(!out.contains("top_secret"), "{out}");
+        assert!(!out.contains("abc123"), "{out}");
+        assert!(!out.contains("def456"), "{out}");
+        assert!(!out.contains("ghi789"), "{out}");
+    }
 }

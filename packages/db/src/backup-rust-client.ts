@@ -7,6 +7,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import type { RunDatabaseBackupOptions, RunDatabaseBackupResult, RunDatabaseRestoreOptions } from "./backup-lib.js";
 
 const STDERR_TAIL_LIMIT = 256 * 1024;
@@ -62,7 +63,7 @@ export function sanitizeRestoreErrorMessage(error: unknown): string {
 }
 
 export function resolveDbBackupBin(): string | null {
-  const configured = process.env.PAPERCLIP_DB_BACKUP_BIN?.trim() ?? "";
+  const configured = readPaperworkEnv("PAPERWORK_DB_BACKUP_BIN", "PAPERCLIP_DB_BACKUP_BIN")?.trim() ?? "";
   if (configured.length === 0 || !isAbsolute(configured) || configured.includes("\0")) return null;
   return configured;
 }

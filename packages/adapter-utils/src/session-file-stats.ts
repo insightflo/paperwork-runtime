@@ -6,9 +6,9 @@ import readline from "node:readline";
 const DEFAULT_MIN_JSONL_BYTES = 256 * 1024;
 
 function resolveFsScanSessionBin(fileSizeBytes: number): string | null {
-  const configured = process.env.PAPERCLIP_FS_SCAN_BIN?.trim() ?? "";
+  const configured = process.env.PAPERWORK_FS_SCAN_BIN?.trim() || process.env.PAPERCLIP_FS_SCAN_BIN?.trim() || "";
   if (!configured || !path.isAbsolute(configured) || configured.includes("\0")) return null;
-  const rawMin = process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES?.trim();
+  const rawMin = process.env.PAPERWORK_FS_SCAN_MIN_JSONL_BYTES?.trim() || process.env.PAPERCLIP_FS_SCAN_MIN_JSONL_BYTES?.trim();
   const parsedMin = rawMin !== undefined && rawMin !== "" ? Number(rawMin) : NaN;
   const minBytes = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : DEFAULT_MIN_JSONL_BYTES;
   return fileSizeBytes >= minBytes ? configured : null;

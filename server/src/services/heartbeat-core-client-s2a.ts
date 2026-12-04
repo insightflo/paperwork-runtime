@@ -8,6 +8,7 @@
 //   TS 이중 구현은 제거됨(archive/ts-engines-pre-rust-removal-20261129 백업 참조).
 //   Rust 바이너리가 단일 진실 공급원(SSOT)이며, 스폰/계약 오류 시 폴백 없이 즉시 실패한다.
 import { spawnSync } from "node:child_process";
+import { toPaperworkEnvKey } from "@paperclipai/shared/env-compat";
 import { resolveRustBinary } from "./rust-binary-resolver.js";
 import { createRustResultMemo, rustMemoKey, type RustResultMemo } from "./rust-result-memo.js";
 
@@ -115,7 +116,12 @@ export function stabilityEnvViaRust(input: { env: unknown; adapterConfig?: unkno
   if (input.env !== process.env) payload.env = input.env;
   if (input.adapterConfig !== undefined) payload.adapterConfig = input.adapterConfig;
   const extraKey = input.env === process.env
-    ? JSON.stringify(STABILITY_PROCESS_ENV_KEYS.map((key) => process.env[key]))
+    ? JSON.stringify(
+        STABILITY_PROCESS_ENV_KEYS.flatMap((key) => [
+          process.env[toPaperworkEnvKey(key)],
+          process.env[key],
+        ]),
+      )
     : "";
   return runRustStrict("stability-env", payload, asStabilityEnvBundle, {
     cache: S2A_PURE_RESULT_MEMO,

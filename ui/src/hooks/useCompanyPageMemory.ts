@@ -7,12 +7,13 @@ import {
   isRememberableCompanyPath,
   sanitizeRememberedPathForCompany,
 } from "../lib/company-page-memory";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 
-const STORAGE_KEY = "paperclip.companyPaths";
+const STORAGE_KEY = "paperwork.companyPaths";
 
 function getCompanyPaths(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = readPaperworkStorageItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch {
     /* ignore */
@@ -23,7 +24,7 @@ function getCompanyPaths(): Record<string, string> {
 function saveCompanyPath(companyId: string, path: string) {
   const paths = getCompanyPaths();
   paths[companyId] = path;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(paths));
+  writePaperworkStorageItem(STORAGE_KEY, JSON.stringify(paths));
 }
 
 /**

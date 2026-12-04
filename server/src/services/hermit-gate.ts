@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { badRequest, unprocessable } from "../errors.js";
 import type {
   ChangeVerificationInput, ClaimRequest, ClaimResult, CompanyGateState,
@@ -70,14 +71,12 @@ function persistCompanyState(stateDir: string, companyId: string, state: Company
 }
 
 export function createHermitGateService(options?: { stateDir?: string }) {
-  if (!options?.stateDir && !process.env.PAPERCLIP_HERMIT_STATE_DIR && !process.env.PAPERCLIP_HOME && !warnedTmpFallback) {
+  const envStateDir = readPaperworkEnv("PAPERWORK_HERMIT_STATE_DIR"), envHome = readPaperworkEnv("PAPERWORK_HOME");
+  if (!options?.stateDir && !envStateDir && !envHome && !warnedTmpFallback) {
     warnedTmpFallback = true;
-    console.warn("[hermit-gate] PAPERCLIP_HOME unset; falling back to volatile tmpdir state directory");
+    console.warn("[hermit-gate] PAPERWORK_HOME/PAPERCLIP_HOME unset; falling back to volatile tmpdir state directory");
   }
-  const stateDir =
-    options?.stateDir ??
-    process.env.PAPERCLIP_HERMIT_STATE_DIR ??
-    (process.env.PAPERCLIP_HOME ? path.join(process.env.PAPERCLIP_HOME, "hermit-gate") : path.join(os.tmpdir(), "paperclip-hermit-gate"));
+  const stateDir = options?.stateDir ?? envStateDir ?? (envHome ? path.join(envHome, "hermit-gate") : path.join(os.tmpdir(), "paperclip-hermit-gate"));
   const locks = new Map<string, Promise<unknown>>();
 
   /** 회사별 직렬화 — 선행 작업 성공/실패와 무관하게 순차 실행하고 꼬리를 정리한다. */

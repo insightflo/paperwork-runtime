@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { agents, approvals, companies, createDb, missions, pluginToolExecutionReceipts, workflowDefinitions,
   workflowRecoveryAuthorities, workflowRuns, workflowStepInvocations, workflowStepRuns, workflowTerminalDecisions,
   workflowTransitionEvents, type Db } from "@paperclipai/db";
-import type { ToolRunContext } from "@paperclipai/plugin-sdk";
+import type { ToolRunContext } from "../services/workflow/tool-execution-types.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { childStep, configureWorkflowChildFixtures, insertDefinition, insertRunWithWorkflowStepRun } from "./helpers/workflow-child-fixtures.js";

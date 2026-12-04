@@ -1,3 +1,5 @@
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+
 const FAVICON_BLOCK_START = "<!-- PAPERCLIP_FAVICON_START -->";
 const FAVICON_BLOCK_END = "<!-- PAPERCLIP_FAVICON_END -->";
 const RUNTIME_BRANDING_BLOCK_START = "<!-- PAPERCLIP_RUNTIME_BRANDING_START -->";
@@ -145,7 +147,7 @@ function createFaviconDataUrl(_background: string, _foreground: string): string 
 }
 
 export function isWorktreeUiBrandingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return isTruthyEnvValue(env.PAPERCLIP_IN_WORKTREE);
+  return isTruthyEnvValue(readPaperworkEnv("PAPERWORK_IN_WORKTREE", "PAPERCLIP_IN_WORKTREE", env));
 }
 
 export function getWorktreeUiBranding(env: NodeJS.ProcessEnv = process.env): WorktreeUiBranding {
@@ -159,8 +161,13 @@ export function getWorktreeUiBranding(env: NodeJS.ProcessEnv = process.env): Wor
     };
   }
 
-  const name = nonEmpty(env.PAPERCLIP_WORKTREE_NAME) ?? nonEmpty(env.PAPERCLIP_INSTANCE_ID) ?? "worktree";
-  const color = normalizeHexColor(env.PAPERCLIP_WORKTREE_COLOR) ?? deriveColorFromSeed(name);
+  const name =
+    nonEmpty(readPaperworkEnv("PAPERWORK_WORKTREE_NAME", "PAPERCLIP_WORKTREE_NAME", env)) ??
+    nonEmpty(readPaperworkEnv("PAPERWORK_INSTANCE_ID", "PAPERCLIP_INSTANCE_ID", env)) ??
+    "worktree";
+  const color =
+    normalizeHexColor(readPaperworkEnv("PAPERWORK_WORKTREE_COLOR", "PAPERCLIP_WORKTREE_COLOR", env)) ??
+    deriveColorFromSeed(name);
   const textColor = pickReadableTextColor(color);
 
   return {
@@ -185,11 +192,18 @@ export function renderFaviconLinks(branding: WorktreeUiBranding): string {
 export function renderRuntimeBrandingMeta(branding: WorktreeUiBranding): string {
   if (!branding.enabled || !branding.name || !branding.color || !branding.textColor) return "";
 
+  const name = escapeHtmlAttribute(branding.name);
+  const color = escapeHtmlAttribute(branding.color);
+  const textColor = escapeHtmlAttribute(branding.textColor);
   return [
+    '<meta name="paperwork-worktree-enabled" content="true" />',
+    `<meta name="paperwork-worktree-name" content="${name}" />`,
+    `<meta name="paperwork-worktree-color" content="${color}" />`,
+    `<meta name="paperwork-worktree-text-color" content="${textColor}" />`,
     '<meta name="paperclip-worktree-enabled" content="true" />',
-    `<meta name="paperclip-worktree-name" content="${escapeHtmlAttribute(branding.name)}" />`,
-    `<meta name="paperclip-worktree-color" content="${escapeHtmlAttribute(branding.color)}" />`,
-    `<meta name="paperclip-worktree-text-color" content="${escapeHtmlAttribute(branding.textColor)}" />`,
+    `<meta name="paperclip-worktree-name" content="${name}" />`,
+    `<meta name="paperclip-worktree-color" content="${color}" />`,
+    `<meta name="paperclip-worktree-text-color" content="${textColor}" />`,
   ].join("\n");
 }
 

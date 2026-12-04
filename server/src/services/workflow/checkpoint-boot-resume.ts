@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
 import { logger as serverLogger } from "../../middleware/logger.js";
 import {
@@ -130,8 +131,8 @@ export async function scheduleStaggeredCheckpointBootResume(
   const ttlHours = options.ttlHours ?? CHECKPOINT_PAUSE_TTL_HOURS;
   const log = options.logger ?? serverLogger;
   const ttlMs = ttlHours * 60 * 60 * 1000;
-  const modelConfigured = ["1", "true"].includes((process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED ?? "").trim().toLowerCase())
-    || (process.env.PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS ?? "").trim().length > 0;
+  const modelConfigured = ["1", "true"].includes((readPaperworkEnv("PAPERWORK_CHECKPOINT_MODEL_ENABLED") ?? "").trim().toLowerCase())
+    || (readPaperworkEnv("PAPERWORK_CHECKPOINT_MODEL_CANARY_MISSIONS") ?? "").trim().length > 0;
   if (!modelConfigured) {
     return { scheduledCount: 0, skippedNonCanaryCount: 0, skippedExpiredCount: 0, stop() {} };
   }

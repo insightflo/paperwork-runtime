@@ -1,27 +1,28 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { missionDedupExemptOversightReviewClause } from "../heartbeat-mission-dedup.js";
 import { canonicalUuidText, uuidAwareTextEqualitySql } from "../missions/mission-identity.js";
 import type { DecisionGatePromotionConfig } from "./decision-gate-promotion.js";
 
 function positiveIntegerEnv(name: string, fallback: number): number {
-  const raw = process.env[name];
+  const raw = readPaperworkEnv(name);
   if (raw === undefined || raw.trim() === "") return fallback;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export const CHECKPOINT_MAX_STEP_ATTEMPTS = positiveIntegerEnv("PAPERCLIP_CHECKPOINT_MAX_STEP_ATTEMPTS", 5);
-export const CHECKPOINT_PAUSE_TTL_HOURS = positiveIntegerEnv("PAPERCLIP_CHECKPOINT_PAUSE_TTL_HOURS", 72);
-export const CHECKPOINT_BOOT_RESUME_PER_MIN = positiveIntegerEnv("PAPERCLIP_CHECKPOINT_BOOT_RESUME_PER_MIN", 3);
+export const CHECKPOINT_MAX_STEP_ATTEMPTS = positiveIntegerEnv("PAPERWORK_CHECKPOINT_MAX_STEP_ATTEMPTS", 5);
+export const CHECKPOINT_PAUSE_TTL_HOURS = positiveIntegerEnv("PAPERWORK_CHECKPOINT_PAUSE_TTL_HOURS", 72);
+export const CHECKPOINT_BOOT_RESUME_PER_MIN = positiveIntegerEnv("PAPERWORK_CHECKPOINT_BOOT_RESUME_PER_MIN", 3);
 
 function enabledGlobally(): boolean {
-  const value = process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED?.trim().toLowerCase();
+  const value = readPaperworkEnv("PAPERWORK_CHECKPOINT_MODEL_ENABLED")?.trim().toLowerCase();
   return value === "1" || value === "true";
 }
 
 function normalizedCanaryMissionIds(): Set<string> {
-  return new Set((process.env.PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS ?? "")
+  return new Set((readPaperworkEnv("PAPERWORK_CHECKPOINT_MODEL_CANARY_MISSIONS") ?? "")
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter((value) => value.length > 0));
@@ -160,14 +161,14 @@ export type DecisionGatePluginMode = "off" | "shadow" | "on";
 /** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
 export function getDecisionGateSharpMode(missionId: string | null | undefined): DecisionGateSharpMode {
   if (!isCheckpointModelEnabledForMission(missionId)) return "off";
-  const raw = process.env.PAPERCLIP_DECISION_GATE_SHARP_MODE?.trim().toLowerCase();
+  const raw = readPaperworkEnv("PAPERWORK_DECISION_GATE_SHARP_MODE")?.trim().toLowerCase();
   return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
 }
 
 /** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
 export function getDecisionGatePluginMode(missionId: string | null | undefined): DecisionGatePluginMode {
   if (!isCheckpointModelEnabledForMission(missionId)) return "off";
-  const raw = process.env.PAPERCLIP_DECISION_GATE_PLUGIN_MODE?.trim().toLowerCase();
+  const raw = readPaperworkEnv("PAPERWORK_DECISION_GATE_PLUGIN_MODE")?.trim().toLowerCase();
   return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
 }
 
@@ -184,13 +185,13 @@ export type DecisionGateAMode = "off" | "shadow" | "on";
 /** Dynamic env read: always forced OFF when the mission's checkpoint master canary is OFF. */
 export function getDecisionGateAMode(missionId: string | null | undefined): DecisionGateAMode {
   if (!isCheckpointModelEnabledForMission(missionId)) return "off";
-  const raw = process.env.PAPERCLIP_DECISION_GATE_A_MODE?.trim().toLowerCase();
+  const raw = readPaperworkEnv("PAPERWORK_DECISION_GATE_A_MODE")?.trim().toLowerCase();
   return raw === "shadow" || raw === "on" || raw === "off" ? raw : "off";
 }
 
 /** Secondary double-lock env flag required before Gate A can execute live mutations ("on"). */
 export function isDecisionGateAExecuteUnlocked(): boolean {
-  const raw = process.env.PAPERCLIP_DECISION_GATE_A_EXECUTE_ENABLED?.trim().toLowerCase();
+  const raw = readPaperworkEnv("PAPERWORK_DECISION_GATE_A_EXECUTE_ENABLED")?.trim().toLowerCase();
   return raw === "1" || raw === "true";
 }
 
@@ -203,7 +204,7 @@ export function getEffectiveDecisionGateAMode(missionId: string | null | undefin
 }
 
 function clampedIntEnv(name: string, fallback: number, min: number, max: number): number {
-  const raw = process.env[name]?.trim();
+  const raw = readPaperworkEnv(name)?.trim();
   if (!raw) return fallback;
   const parsed = Number(raw);
   if (!Number.isSafeInteger(parsed)) return fallback;
@@ -215,7 +216,7 @@ function unitIntervalEnv(
   fallback: number,
   bounds: { min: number; max: number; minInclusive: boolean; maxInclusive: boolean; clampHigh?: boolean },
 ): number {
-  const raw = process.env[name]?.trim();
+  const raw = readPaperworkEnv(name)?.trim();
   if (!raw) return fallback;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed)) return fallback;
@@ -228,21 +229,21 @@ function unitIntervalEnv(
 
 /** Dynamic env read with fail-closed bounds for Tier-3 sharp promotion thresholds. */
 export function getDecisionGateSharpPromotionConfig(): DecisionGatePromotionConfig {
-  const promoteEwma = unitIntervalEnv("PAPERCLIP_DECISION_GATE_SHARP_PROMOTE_EWMA", 0.85, {
+  const promoteEwma = unitIntervalEnv("PAPERWORK_DECISION_GATE_SHARP_PROMOTE_EWMA", 0.85, {
     min: 0, max: 1, minInclusive: false, maxInclusive: true, clampHigh: true,
   });
-  let demoteEwma = unitIntervalEnv("PAPERCLIP_DECISION_GATE_SHARP_DEMOTE_EWMA", 0.70, {
+  let demoteEwma = unitIntervalEnv("PAPERWORK_DECISION_GATE_SHARP_DEMOTE_EWMA", 0.70, {
     min: 0, max: 1, minInclusive: true, maxInclusive: false,
   });
   if (demoteEwma >= promoteEwma) demoteEwma = Math.min(0.70, promoteEwma * 0.85);
   return {
-    minSamples: clampedIntEnv("PAPERCLIP_DECISION_GATE_SHARP_MIN_SAMPLES", 5, 1, 100),
+    minSamples: clampedIntEnv("PAPERWORK_DECISION_GATE_SHARP_MIN_SAMPLES", 5, 1, 100),
     promoteEwma,
     demoteEwma,
-    alpha: unitIntervalEnv("PAPERCLIP_DECISION_GATE_SHARP_ALPHA", 0.20, {
+    alpha: unitIntervalEnv("PAPERWORK_DECISION_GATE_SHARP_ALPHA", 0.20, {
       min: 0, max: 1, minInclusive: false, maxInclusive: true, clampHigh: true,
     }),
-    cooldownTier2Wins: clampedIntEnv("PAPERCLIP_DECISION_GATE_SHARP_COOLDOWN_WINS", 3, 1, 20),
-    trailingWindow: clampedIntEnv("PAPERCLIP_DECISION_GATE_SHARP_TRAILING_WINDOW", 5, 1, 100),
+    cooldownTier2Wins: clampedIntEnv("PAPERWORK_DECISION_GATE_SHARP_COOLDOWN_WINS", 3, 1, 20),
+    trailingWindow: clampedIntEnv("PAPERWORK_DECISION_GATE_SHARP_TRAILING_WINDOW", 5, 1, 100),
   };
 }

@@ -10,6 +10,7 @@ import { agentsApi } from "../api/agents";
 import { authApi } from "../api/auth";
 import { assetsApi } from "../api/assets";
 import { queryKeys } from "../lib/queryKeys";
+import { readPaperworkStorageItem, removePaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 import { useProjectOrder } from "../hooks/useProjectOrder";
 import { getRecentAssigneeIds, sortAgentsByRecency, trackRecentAssignee } from "../lib/recent-assignees";
 import { useToast } from "../context/ToastContext";
@@ -55,7 +56,7 @@ import { InlineEntitySelector, type InlineEntityOption } from "./InlineEntitySel
 import { useAdapterModelEfforts } from "../hooks/useAdapterModelEfforts";
 import { buildCommandCodeEffortOptions, shouldResetCommandCodeEffort } from "../lib/commandcode-efforts";
 
-const DRAFT_KEY = "paperclip:issue-draft";
+const DRAFT_KEY = "paperwork:issue-draft";
 const DEBOUNCE_MS = 800;
 
 /** Return black or white hex based on background luminance (WCAG perceptual weights). */
@@ -165,7 +166,7 @@ function buildAssigneeAdapterOverrides(input: {
 
 function loadDraft(): IssueDraft | null {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
+    const raw = readPaperworkStorageItem(DRAFT_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as IssueDraft;
   } catch {
@@ -173,13 +174,8 @@ function loadDraft(): IssueDraft | null {
   }
 }
 
-function saveDraft(draft: IssueDraft) {
-  localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-}
-
-function clearDraft() {
-  localStorage.removeItem(DRAFT_KEY);
-}
+const saveDraft = (draft: IssueDraft) => writePaperworkStorageItem(DRAFT_KEY, JSON.stringify(draft));
+const clearDraft = () => removePaperworkStorageItem(DRAFT_KEY);
 
 function isTextDocumentFile(file: File) {
   const name = file.name.toLowerCase();

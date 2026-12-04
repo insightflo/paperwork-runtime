@@ -1,4 +1,5 @@
 import type { Issue, IssueStatus } from "@paperclipai/shared";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 
 /* ── IssuesList view state ──
  * Pure helpers for the list's client-side filters, sort and persisted view state.
@@ -60,14 +61,14 @@ export const quickFilterPresets = [
 
 export function getViewState(key: string): IssueViewState {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readPaperworkStorageItem(key);
     if (raw) return { ...defaultViewState, ...JSON.parse(raw) };
   } catch { /* ignore */ }
   return { ...defaultViewState };
 }
 
 export function saveViewState(key: string, state: IssueViewState) {
-  localStorage.setItem(key, JSON.stringify(state));
+  writePaperworkStorageItem(key, JSON.stringify(state));
 }
 
 export function arraysEqual(a: string[], b: string[]): boolean {

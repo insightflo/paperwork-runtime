@@ -15,6 +15,7 @@ import { useSidebar } from "../context/SidebarContext";
 import { useToast } from "../context/ToastContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 import { ProjectProperties, type ProjectConfigFieldKey, type ProjectFieldSaveState } from "../components/ProjectProperties";
 import { InlineEditor } from "../components/InlineEditor";
 import { StatusBadge } from "../components/StatusBadge";
@@ -228,7 +229,7 @@ function ProjectIssuesList({ projectId, companyId }: { projectId: string; compan
       agents={agents}
       liveIssueIds={liveIssueIds}
       projectId={projectId}
-      viewStateKey={`paperclip:project-view:${projectId}`}
+      viewStateKey={`paperwork:project-view:${projectId}`}
       onUpdateIssue={(id, data) => updateIssue.mutate({ id, data })}
     />
   );
@@ -462,10 +463,7 @@ export function ProjectDetail() {
 
   // Redirect bare /projects/:id to cached tab or default /issues
   if (routeProjectRef && activeTab === null) {
-    let cachedTab: string | null = null;
-    if (project?.id) {
-      try { cachedTab = localStorage.getItem(`paperclip:project-tab:${project.id}`); } catch {}
-    }
+    const cachedTab = project?.id ? readPaperworkStorageItem(`paperwork:project-tab:${project.id}`) : null;
     const cachedPath = PROJECT_TABS.find((item) => item.value === cachedTab)?.path ?? "issues";
     return <Navigate to={`/projects/${canonicalProjectRef}/${cachedPath}`} replace />;
   }
@@ -477,9 +475,7 @@ export function ProjectDetail() {
 
   const handleTabChange = (tab: ProjectTab) => {
     // Cache the active tab per project
-    if (project?.id) {
-      try { localStorage.setItem(`paperclip:project-tab:${project.id}`, tab); } catch {}
-    }
+    if (project?.id) writePaperworkStorageItem(`paperwork:project-tab:${project.id}`, tab);
     const path = PROJECT_TABS.find((item) => item.value === tab)?.path ?? "issues";
     navigate(`/projects/${canonicalProjectRef}/${path}`);
   };

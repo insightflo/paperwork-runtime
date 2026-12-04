@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readPaperworkEnv, resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
 import { formatDatabaseBackupResult, runDatabaseBackup } from "./backup-lib.js";
+import { buildEmbeddedPostgresUrls, resolveDatabaseUrl, resolveDbBackupFilenamePrefix } from "./db-defaults.js";
 
 type PartialConfig = {
   database?: {
@@ -22,15 +24,18 @@ function expandHomePrefix(value: string): string {
 }
 
 function resolvePaperclipHomeDir(): string {
-  const envHome = process.env.PAPERCLIP_HOME?.trim();
+  const envHome = readPaperworkEnv("PAPERWORK_HOME")?.trim();
   if (envHome) return path.resolve(expandHomePrefix(envHome));
+  const paperworkDir = path.resolve(os.homedir(), ".paperwork");
+  if (existsSync(paperworkDir)) return paperworkDir;
   return path.resolve(os.homedir(), ".paperclip");
 }
 
 function resolvePaperclipInstanceId(): string {
-  const raw = process.env.PAPERCLIP_INSTANCE_ID?.trim() || "default";
+  const resolved = resolvePaperworkEnvKey("PAPERWORK_INSTANCE_ID");
+  const raw = resolved.value?.trim() || "default";
   if (!/^[a-zA-Z0-9_-]+$/.test(raw)) {
-    throw new Error(`Invalid PAPERCLIP_INSTANCE_ID '${raw}'.`);
+    throw new Error(`Invalid ${resolved.key} '${raw}'.`);
   }
   return raw;
 }
@@ -60,7 +65,7 @@ function resolveEmbeddedPort(config: PartialConfig | null): number {
 }
 
 function resolveConnectionString(config: PartialConfig | null): string {
-  const envUrl = process.env.DATABASE_URL?.trim();
+  const envUrl = resolveDatabaseUrl();
   if (envUrl) return envUrl;
 
   if (config?.database?.mode === "postgres" && typeof config.database.connectionString === "string") {
@@ -68,8 +73,7 @@ function resolveConnectionString(config: PartialConfig | null): string {
     if (trimmed) return trimmed;
   }
 
-  const port = resolveEmbeddedPort(config);
-  return `postgres://paperclip:paperclip@127.0.0.1:${port}/paperclip`;
+  return buildEmbeddedPostgresUrls(resolveEmbeddedPort(config)).connectionString;
 }
 
 function resolveDefaultBackupDir(): string {
@@ -104,7 +108,7 @@ async function main() {
       connectionString,
       backupDir,
       retentionDays,
-      filenamePrefix: "paperclip",
+      filenamePrefix: resolveDbBackupFilenamePrefix(),
     });
 
     console.log(`Backup saved: ${formatDatabaseBackupResult(result)}`);

@@ -49,17 +49,24 @@ function pickReadableTextColor(background: string): string {
   return whiteContrast >= blackContrast ? "#f8fafc" : "#111827";
 }
 
-export function getWorktreeUiBranding(): WorktreeUiBranding | null {
-  if (readMetaContent("paperclip-worktree-enabled") !== "true") return null;
+function readWorktreeMetaContent(suffix: string): string | null {
+  return (
+    readMetaContent(`paperwork-worktree-${suffix}`) ??
+    readMetaContent(`paperclip-worktree-${suffix}`)
+  );
+}
 
-  const name = readMetaContent("paperclip-worktree-name");
-  const color = normalizeHexColor(readMetaContent("paperclip-worktree-color"));
+export function getWorktreeUiBranding(): WorktreeUiBranding | null {
+  if (readWorktreeMetaContent("enabled") !== "true") return null;
+
+  const name = readWorktreeMetaContent("name");
+  const color = normalizeHexColor(readWorktreeMetaContent("color"));
   if (!name || !color) return null;
 
   return {
     enabled: true,
     name,
     color,
-    textColor: normalizeHexColor(readMetaContent("paperclip-worktree-text-color")) ?? pickReadableTextColor(color),
+    textColor: normalizeHexColor(readWorktreeMetaContent("text-color")) ?? pickReadableTextColor(color),
   };
 }

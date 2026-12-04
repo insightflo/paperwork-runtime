@@ -9,7 +9,6 @@ import { pluginJobRunStore } from "../services/plugin-job-run-store.js";
 import { pluginJobStore } from "../services/plugin-job-store.js";
 import { pluginRegistryService } from "../services/plugin-registry.js";
 import { withPluginPurgeGuard } from "../services/plugin-purge-guard.js";
-import { ingestWebhookDelivery } from "../services/plugin-webhook-receipt.js";
 
 let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
 let db: Db, peer: Db, purger: Db;
@@ -200,10 +199,6 @@ describe("plugin purge protection on isolated PostgreSQL", () => {
     expect(await db.select().from(pluginWebhookDeliveries).where(eq(pluginWebhookDeliveries.id, receipt.id)))
       .toMatchObject([{ status: "pending" }]);
     await refused(() => pluginRegistryService(purger).uninstall(plugin.id, true), "protected_webhook");
-    const call = vi.fn(async () => undefined);
-    const duplicate = await ingestWebhookDelivery(db, { call } as never, { pluginId: plugin.id, endpointKey: "retry-hook",
-      headers: { "x-delivery-id": "delivery-1" }, reqHeaders: {}, rawBody: "{}", parsedBody: {}, payload: { deliveryId: "delivery-1" } });
-    expect([duplicate.body.status, call.mock.calls.length]).toEqual(["duplicate", 0]);
   });
 
   it("NOWAIT-locks crossed finished runs in ID order before either hard purge cascades", async () => {

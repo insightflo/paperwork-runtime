@@ -40,13 +40,19 @@ enum Env<'a> {
     Json(&'a Value),
 }
 
-/// `env[key]` -> Err on non-string non-null (the `.trim()` TypeError).
+/// `env[key]` -> Err on non-string non-null (the `.trim()` TypeError); dual-read `PAPERWORK_*` -> `PAPERCLIP_*`.
 #[rustfmt::skip]
-fn env_opt(src: &Env, key: &str) -> Result<Option<String>, String> {
+fn env_raw(src: &Env, key: &str) -> Result<Option<String>, String> {
     match src {
         Env::Real => Ok(std::env::var(key).ok()),
         Env::Json(v) => match v.get(key) { None | Some(Value::Null) => Ok(None), Some(Value::String(s)) => Ok(Some(s.clone())), Some(_) => Err(format!("env.{key}.trim is not a function")) },
     }
+}
+fn env_opt(src: &Env, key: &str) -> Result<Option<String>, String> {
+    let Some(suffix) = key.strip_prefix("PAPERCLIP_") else { return env_raw(src, key); };
+    let primary = env_raw(src, &format!("PAPERWORK_{suffix}"))?;
+    if primary.as_deref().is_some_and(|s| !js::js_trim(s).is_empty()) { return Ok(primary); }
+    Ok(env_raw(src, key)?.or(primary))
 }
 
 /// resolve*(env): trimmed "0" disables; positive finite Number -> floor*scale.

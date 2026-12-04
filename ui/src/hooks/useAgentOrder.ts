@@ -7,6 +7,7 @@ import {
   sortAgentsByStoredOrder,
   writeAgentOrder,
 } from "../lib/agent-order";
+import { matchesPaperworkStorageEventKey } from "../lib/storage-keys";
 
 type UseAgentOrderParams = {
   agents: Agent[];
@@ -58,7 +59,7 @@ export function useAgentOrder({ agents, companyId, userId }: UseAgentOrderParams
     };
 
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== storageKey) return;
+      if (!matchesPaperworkStorageEventKey(event.key, storageKey)) return;
       syncFromIds(readAgentOrder(storageKey));
     };
     const onCustomEvent = (event: Event) => {

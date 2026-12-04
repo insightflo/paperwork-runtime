@@ -180,23 +180,6 @@ export type {
   SecretProviderDescriptor,
 } from "./secrets.js";
 export type {
-  Routine,
-  RecurringProcedure,
-  RecurringProcedureListItem,
-  RoutineTrigger,
-  RecurringProcedureTrigger,
-  RoutineRun,
-  RecurringProcedureRun,
-  RoutineTriggerSecretMaterial,
-  RecurringProcedureTriggerSecretMaterial,
-  RoutineDetail,
-  RecurringProcedureDetail,
-  RoutineRunSummary,
-  RecurringProcedureRunSummary,
-  RoutineExecutionIssueOrigin,
-  RoutineListItem,
-} from "./routine.js";
-export type {
   WorkflowDefinitionStatus,
   WorkflowExecutionMode,
   WorkflowTriggerSource,
@@ -259,33 +242,6 @@ export type {
   InstanceUserRoleGrant,
 } from "./access.js";
 export type { QuotaWindow, ProviderQuotaResult } from "./quota.js";
-export type {
-  CompanyPortabilityInclude,
-  CompanyPortabilityEnvInput,
-  CompanyPortabilityFileEntry,
-  CompanyPortabilityCompanyManifestEntry,
-  CompanyPortabilityAgentManifestEntry,
-  CompanyPortabilitySkillManifestEntry,
-  CompanyPortabilityProjectManifestEntry,
-  CompanyPortabilityIssueManifestEntry,
-  CompanyPortabilityManifest,
-  CompanyPortabilityExportResult,
-  CompanyPortabilityExportPreviewFile,
-  CompanyPortabilityExportPreviewResult,
-  CompanyPortabilitySource,
-  CompanyPortabilityImportTarget,
-  CompanyPortabilityAgentSelection,
-  CompanyPortabilityCollisionStrategy,
-  CompanyPortabilityPreviewRequest,
-  CompanyPortabilityPreviewAgentPlan,
-  CompanyPortabilityPreviewProjectPlan,
-  CompanyPortabilityPreviewIssuePlan,
-  CompanyPortabilityPreviewResult,
-  CompanyPortabilityAdapterOverride,
-  CompanyPortabilityImportRequest,
-  CompanyPortabilityImportResult,
-  CompanyPortabilityExportRequest,
-} from "./company-portability.js";
 export type {
   JsonSchema,
   PluginJobDeclaration,

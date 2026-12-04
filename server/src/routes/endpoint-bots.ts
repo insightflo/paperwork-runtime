@@ -15,6 +15,7 @@ import {
   ensurePersonalEndpointTables, listEndpointsDb, issuePairingCodeDb, completePairingByCodeDb,
   verifyDeviceTokenDb, recordHeartbeatDb, enqueueLocalTaskDb, pollPendingTasksDb, ackTaskResultDb,
 } from "../services/endpoint-bot-db-store.js";
+import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 
 const endpointTablesReady = new WeakMap<Db, Promise<void>>();
 
@@ -195,6 +196,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       const task = await serviceCall(() => service.enqueueLocalTask({
         companyId, deviceId, kind: body.kind, targetPath: body.targetPath, command: body.command, args: body.args,
       }));
+      globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(companyId, deviceId, task.taskId);
       await auditTask(companyId, deviceId, "enqueued", task,
         `enqueued ${body.kind} ${body.targetPath}${body.command ? ` via ${body.command}` : ""}`, auditActorId(req));
       res.status(201).json(task);

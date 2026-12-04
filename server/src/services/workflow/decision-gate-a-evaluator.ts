@@ -4,6 +4,7 @@ import {
   workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db,
 } from "@paperclipai/db";
 import { z } from "zod";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import { logger } from "../../middleware/logger.js";
 import { TERMINAL_MISSION_STATUSES } from "../missions/mission-runtime-manager.js";
 import { loadMissionLatestCompletedRunProof } from "../missions/operator-decision-mission-scope.js";
@@ -51,10 +52,10 @@ function supportedRetryStepType(step: WorkflowStep | undefined): boolean {
 }
 
 function isGateAEnvPotentiallyEnabled(): boolean {
-  const master = ["1", "true"].includes((process.env.PAPERCLIP_CHECKPOINT_MODEL_ENABLED ?? "").trim().toLowerCase())
-    || (process.env.PAPERCLIP_CHECKPOINT_MODEL_CANARY_MISSIONS ?? "").trim().length > 0;
-  const mode = (process.env.PAPERCLIP_DECISION_GATE_A_MODE ?? "").trim().toLowerCase();
-  const sharp = (process.env.PAPERCLIP_DECISION_GATE_SHARP_MODE ?? "").trim().toLowerCase();
+  const master = ["1", "true"].includes((readPaperworkEnv("PAPERWORK_CHECKPOINT_MODEL_ENABLED") ?? "").trim().toLowerCase())
+    || (readPaperworkEnv("PAPERWORK_CHECKPOINT_MODEL_CANARY_MISSIONS") ?? "").trim().length > 0;
+  const mode = (readPaperworkEnv("PAPERWORK_DECISION_GATE_A_MODE") ?? "").trim().toLowerCase();
+  const sharp = (readPaperworkEnv("PAPERWORK_DECISION_GATE_SHARP_MODE") ?? "").trim().toLowerCase();
   return master && (mode === "shadow" || mode === "on") && (sharp === "shadow" || sharp === "on");
 }
 

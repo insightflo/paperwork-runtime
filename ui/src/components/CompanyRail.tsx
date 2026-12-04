@@ -10,6 +10,7 @@ import { sidebarBadgesApi } from "../api/sidebarBadges";
 import { heartbeatsApi } from "../api/heartbeats";
 import { useAfterInitialPaint } from "../hooks/useAfterInitialPaint";
 import { useLocation, useNavigate } from "@/lib/router";
+import { matchesPaperworkStorageEventKey } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Company } from "@paperclipai/shared";
@@ -18,6 +19,7 @@ import { ProviderUsageRings } from "./ProviderUsageRings";
 import {
   COMPANY_ORDER_STORAGE_KEY,
   SortableCompanyItem,
+  getStoredCompanyOrder,
   saveCompanyOrder,
   sortCompaniesByStoredOrder,
 } from "./CompanyRailItem";
@@ -79,12 +81,8 @@ export function CompanyRail({ onToggleSidebar }: CompanyRailProps = {}) {
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      if (e.key !== COMPANY_ORDER_STORAGE_KEY) return;
-      try {
-        setOrderedIds(e.newValue ? JSON.parse(e.newValue) : []);
-      } catch {
-        // Ignore malformed cross-tab payloads.
-      }
+      if (!matchesPaperworkStorageEventKey(e.key, COMPANY_ORDER_STORAGE_KEY)) return;
+      setOrderedIds(getStoredCompanyOrder());
     };
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);

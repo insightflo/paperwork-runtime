@@ -3,8 +3,7 @@ import { PgTransaction } from "drizzle-orm/pg-core";
 import { missions, pluginToolExecutionReceipts, workflowRecoveryAuthorities, workflowRuns,
   workflowStepRuns, type Db } from "@paperclipai/db";
 import { z } from "zod";
-import { TOOL_NAMESPACE_SEPARATOR } from "../plugin-tool-registry.js";
-import type { ObservedToolExecution } from "../plugin-tool-observation.js";
+import { TOOL_NAMESPACE_SEPARATOR, type ObservedToolExecution } from "./tool-execution-types.js";
 import { encodeRetainedToolRequest, jsonEqual, requestForRow, validRequest,
   type OriginalWorkflowAuthority, type RetainedToolRequest } from "../plugin-tool-receipt-envelope.js";
 import { deferredBeforeStartSchema, runtimeExecutionIdentitySchema } from "../runtime-execution-lifecycle.js";

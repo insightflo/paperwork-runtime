@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { toolProgressPolicySchema, type ToolProgressPolicy } from "@paperclipai/shared";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 
 export class ToolProgressError extends Error {
   constructor(public readonly status: 400 | 401 | 404 | 409 | 422 | 500, public readonly reason: string) {
@@ -22,7 +23,7 @@ export function validProgressToken(tokenHash: string | null, token: unknown): bo
   return timingSafeEqual(Buffer.from(candidate, "hex"), Buffer.from(expected, "hex")) && tokenHash !== null;
 }
 export function progressCallbackBase(injected?: string): string {
-  const raw = injected ?? process.env.PAPERCLIP_PUBLIC_URL;
+  const raw = injected ?? readPaperworkEnv("PAPERWORK_PUBLIC_URL");
   try {
     if (!raw) throw new Error();
     const url = new URL(raw);

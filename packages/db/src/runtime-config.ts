@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readPaperworkEnv, resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
+import { resolveDatabaseUrl } from "./db-defaults.js";
 
 const DEFAULT_INSTANCE_ID = "default";
 const CONFIG_BASENAME = "config.json";
@@ -42,15 +44,18 @@ function expandHomePrefix(value: string): string {
 }
 
 function resolvePaperclipHomeDir(): string {
-  const envHome = process.env.PAPERCLIP_HOME?.trim();
+  const envHome = readPaperworkEnv("PAPERWORK_HOME")?.trim();
   if (envHome) return path.resolve(expandHomePrefix(envHome));
+  const paperworkDir = path.resolve(os.homedir(), ".paperwork");
+  if (existsSync(paperworkDir)) return paperworkDir;
   return path.resolve(os.homedir(), ".paperclip");
 }
 
 function resolvePaperclipInstanceId(): string {
-  const raw = process.env.PAPERCLIP_INSTANCE_ID?.trim() || DEFAULT_INSTANCE_ID;
+  const resolved = resolvePaperworkEnvKey("PAPERWORK_INSTANCE_ID");
+  const raw = resolved.value?.trim() || DEFAULT_INSTANCE_ID;
   if (!INSTANCE_ID_RE.test(raw)) {
-    throw new Error(`Invalid PAPERCLIP_INSTANCE_ID '${raw}'.`);
+    throw new Error(`Invalid ${resolved.key} '${raw}'.`);
   }
   return raw;
 }
@@ -76,8 +81,10 @@ function findConfigFileFromAncestors(startDir: string): string | null {
   let currentDir = path.resolve(startDir);
 
   while (true) {
-    const candidate = path.resolve(currentDir, ".paperclip", CONFIG_BASENAME);
-    if (existsSync(candidate)) return candidate;
+    for (const dirName of [".paperwork", ".paperclip"]) {
+      const candidate = path.resolve(currentDir, dirName, CONFIG_BASENAME);
+      if (existsSync(candidate)) return candidate;
+    }
 
     const nextDir = path.resolve(currentDir, "..");
     if (nextDir === currentDir) return null;
@@ -86,8 +93,9 @@ function findConfigFileFromAncestors(startDir: string): string | null {
 }
 
 function resolvePaperclipConfigPath(): string {
-  if (process.env.PAPERCLIP_CONFIG?.trim()) {
-    return path.resolve(process.env.PAPERCLIP_CONFIG.trim());
+  const envConfig = readPaperworkEnv("PAPERWORK_CONFIG")?.trim();
+  if (envConfig) {
+    return path.resolve(envConfig);
   }
   return findConfigFileFromAncestors(process.cwd()) ?? resolveDefaultConfigPath();
 }
@@ -217,7 +225,7 @@ export function resolveDatabaseTarget(): ResolvedDatabaseTarget {
   const envPath = resolvePaperclipEnvPath(configPath);
   const envEntries = readEnvEntries(envPath);
 
-  const envUrl = process.env.DATABASE_URL?.trim();
+  const envUrl = resolveDatabaseUrl();
   if (envUrl) {
     return {
       mode: "postgres",
@@ -228,7 +236,7 @@ export function resolveDatabaseTarget(): ResolvedDatabaseTarget {
     };
   }
 
-  const fileEnvUrl = envEntries.DATABASE_URL?.trim();
+  const fileEnvUrl = resolveDatabaseUrl(envEntries);
   if (fileEnvUrl) {
     return {
       mode: "postgres",

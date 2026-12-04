@@ -1,6 +1,6 @@
 import pc from "picocolors";
 
-const PAPERCLIP_ART = [
+const PAPERWORK_ART = [
   "██████╗  █████╗ ██████╗ ███████╗██████╗ ██╗    ██╗ ██████╗ ██████╗ ██╗  ██╗",
   "██╔══██╗██╔══██╗██╔══██╗██╔════╝██╔══██╗██║    ██║██╔═══██╗██╔══██╗██║ ██╔╝",
   "██████╔╝███████║██████╔╝█████╗  ██████╔╝██║ █╗ ██║██║   ██║██████╔╝█████╔╝ ",
@@ -11,10 +11,10 @@ const PAPERCLIP_ART = [
 
 const TAGLINE = "Open-source orchestration for zero-human companies";
 
-export function printPaperclipCliBanner(): void {
+export function printPaperworkCliBanner(): void {
   const lines = [
     "",
-    ...PAPERCLIP_ART.map((line) => pc.cyan(line)),
+    ...PAPERWORK_ART.map((line) => pc.cyan(line)),
     pc.blue("  ───────────────────────────────────────────────────────"),
     pc.bold(pc.white(`  ${TAGLINE}`)),
     "",
@@ -22,3 +22,5 @@ export function printPaperclipCliBanner(): void {
 
   console.log(lines.join("\n"));
 }
+
+export const printPaperclipCliBanner = printPaperworkCliBanner;

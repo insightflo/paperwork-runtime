@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import type { ArtifactRoot } from "./artifact-files.js";
 
 type Directory = { name: string; exclusive: boolean; readonly: boolean; target: boolean;
@@ -133,7 +134,7 @@ export async function writeArtifactFile(root: ArtifactRoot, name: string, bytes:
 }
 
 function resolveArtifactWriterBin(): string | null {
-  const configured = process.env.PAPERCLIP_ARTIFACT_IO_BIN?.trim() ?? "";
+  const configured = readPaperworkEnv("PAPERWORK_ARTIFACT_IO_BIN", "PAPERCLIP_ARTIFACT_IO_BIN")?.trim() ?? "";
   if (!configured) return null;
   if (!path.isAbsolute(configured) || configured.includes("\0")) {
     throw new Error("artifact_io_bin_invalid");
