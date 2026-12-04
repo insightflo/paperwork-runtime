@@ -161,7 +161,7 @@ export function DashboardCommandHeader(props: { companyId: string; kpis?: Comman
         </div>
       </div>
 
-      <div className="openbot-kpi-grid">
+      <div className="pw-kpi-grid">
         {tiles.map((tile) => (
           <Link
             key={tile.label}
