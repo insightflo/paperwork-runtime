@@ -186,7 +186,7 @@ describe("codex execute", () => {
       expect(logs).toContainEqual(
         expect.objectContaining({
           stream: "stdout",
-          chunk: expect.stringContaining("Using Paperclip-managed Codex home"),
+          chunk: expect.stringContaining("Using Paperwork-managed Codex home"),
         }),
       );
     } finally {
@@ -507,7 +507,7 @@ describe("codex execute", () => {
 
       expect(result.exitCode).toBe(0);
       const capture = JSON.parse(await fs.readFile(capturePath, "utf8")) as CapturePayload;
-      expect(capture.prompt).toContain("Paperclip runtime brief:");
+      expect(capture.prompt).toContain("Paperwork runtime brief:");
       expect(capture.prompt).toContain("Task key: issue:123");
       expect(capture.prompt).toContain("Previous session: sess-1");
       expect(capture.prompt).not.toContain("# raw handoff markdown should not appear");

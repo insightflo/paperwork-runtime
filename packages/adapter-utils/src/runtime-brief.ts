@@ -401,7 +401,7 @@ function buildHermesChatBrief(value: unknown) {
     ...instructions.slice(0, 10).map((instruction) => `- ${instruction}`),
     ...(recoveryAdviceLines ?? []),
     ...currentPageIssueEvidenceLines,
-    currentPage ? "Current Paperclip page:" : null,
+    currentPage ? "Current Paperwork page:" : null,
     asString(currentPage?.kind) ? `- Kind: ${asString(currentPage?.kind)}` : null,
     asString(currentPage?.path) ? `- Path: ${asString(currentPage?.path)}` : null,
     asString(currentPage?.title) ? `- Title: ${asString(currentPage?.title)}` : null,
@@ -464,7 +464,7 @@ function buildMissionOwnerPlanningProtocol(missionOwnerPlanningContext: Record<s
     `Mission owner planning context: mission ${missionId}, planning issue ${planningIssueId}, active plan ${activePlanState}, selected units ${asNumber(missionOwnerPlanningContext.selectedExecutionUnitCount)}, execution source units ${asNumber(missionOwnerPlanningContext.executionSourceUnitCount)}.`,
     "Owner planning protocol:",
     "Produce a Mission Planning Assessment before acting beyond status discovery.",
-    "Use dossier asset counts as pointers only. Missing tool/runtime-service assets do not prove that the Paperclip worker runtime is down.",
+    "Use dossier asset counts as pointers only. Missing tool/runtime-service assets do not prove that the Paperwork worker runtime is down.",
     assetCountsLine,
     ...buildMissionOwnerPlanningToolDetails(missionOwnerPlanningContext),
     ...renderMissionRevisionContext(missionOwnerPlanningContext.revisionContext),
@@ -478,9 +478,9 @@ function buildMissionOwnerPlanningProtocol(missionOwnerPlanningContext: Record<s
     "Mission issue grouping is WBS-style: `[PLAN]` issues produce the work structure and then close; `[ACTION]`, `[QA]`, and `[OVERSIGHT]` issues are mission-level siblings by default, not children of the PLAN issue.",
     "When materializing plan output, create `[ACTION] ...`, `[QA] ...`, and `[OVERSIGHT] ...` issues with missionId set and parentId empty. Use parent-child only to decompose a single ACTION into smaller action sub-issues.",
     "After handing off bounded mission-level ACTION/QA work, do not wait by doing the child work yourself. If child runtime health is unclear or unavailable, escalate or block via OVERSIGHT instead of using internal Agent/Task/WebSearch/WebFetch/Bash as a source-research or report-production substitute.",
-    "Bash remains for in-scope Paperclip API/status/file inspection only; do not use it to bypass role boundaries.",
+    "Bash remains for in-scope Paperwork API/status/file inspection only; do not use it to bypass role boundaries.",
     "Dynamic workflow means reducing uncertainty with evidence gates, not adding subagents or parallelism by default.",
-    "Paperclip child issues are the delegation mechanism for mission work; internal local-agent delegation is not a replacement for out-of-scope work.",
+    "Paperwork child issues are the delegation mechanism for mission work; internal local-agent delegation is not a replacement for out-of-scope work.",
     "Report slice completion separately from end-to-end completion.",
     "When planning steps, declare each step's expected precondition and postcondition so execution and QA verify against the declared contract instead of re-deriving intent.",
     "Choose exactly one branch:",
@@ -602,8 +602,8 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
 
   const runtimeServicesLine =
     runtimeServices?.available === true
-      ? `- Runtime service assets listed in dossier: ${Number(runtimeServices.count ?? 0)}${asString(runtimeServices.primaryUrl) ? ` (${asString(runtimeServices.primaryUrl)})` : ""}. This is not a Paperclip worker-runtime health signal.`
-      : "- No runtime service assets are listed in this dossier. This is not a Paperclip worker-runtime health signal.";
+      ? `- Runtime service assets listed in dossier: ${Number(runtimeServices.count ?? 0)}${asString(runtimeServices.primaryUrl) ? ` (${asString(runtimeServices.primaryUrl)})` : ""}. This is not a Paperwork worker-runtime health signal.`
+      : "- No runtime service assets are listed in this dossier. This is not a Paperwork worker-runtime health signal.";
 
   const fileViewsLine =
     fileViews?.available === true
@@ -751,7 +751,7 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
     ? joinPromptSections([
         "Mission Search (server-side scoped discovery — use BEFORE any raw scan):",
         `- Available scopes this run: ${missionSearchScopes.join(", ")}.`,
-        `- Canonical request, auth, and scope rules live in the Paperclip runtime skill (missionSearch); do not hand-roll a competing curl recipe here.`,
+        `- Canonical request, auth, and scope rules live in the Paperwork runtime skill (missionSearch); do not hand-roll a competing curl recipe here.`,
       ])
     : null;
   const issueExecutionCardLines = issueExecutionCard
@@ -790,7 +790,7 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
       : null;
   const brief = joinPromptSections([
     taskKey || issueId || projectId || allowedKeys.length > 0 || handoffSummary || prehydratedBundleLines.length > 0
-      ? "Paperclip runtime brief:"
+      ? "Paperwork runtime brief:"
       : null,
     // [operator instruction cursor] 커서 이후 미소비 운영자 지시를 rework 헤더보다 앞선 최상단에.
     unconsumedOperatorInstructionsLine,

@@ -129,7 +129,7 @@ function duplicateFingerprint(
 
 function duplicateNote(toolName: string, omittedBytes: number): string {
   const tool = sliceUtf8Head(toolName.trim() || "unknown", 32);
-  return `[Paperclip output budget: duplicate of earlier ${tool} result above; ${omittedBytes} identical bytes omitted]`;
+  return `[Paperwork output budget: duplicate of earlier ${tool} result above; ${omittedBytes} identical bytes omitted]`;
 }
 
 function createPiToolOutputBudgetHandler(budgets: PiToolOutputBudgets, dedupEnabled: boolean): PiToolResultHandler {

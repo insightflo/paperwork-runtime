@@ -48,7 +48,6 @@ describe("paperclip skill token budget", () => {
       "`pass`, `request_changes`, `insufficient_evidence`",
       "[ARTIFACT]: <absolute path>",
       "Approval gates cannot be bypassed",
-      "OpenClaw invite prompts may be generated only by board users with invite permission or the company CEO agent",
       "CEO-safe company import/export routes are limited to board users and the same company's CEO",
       "Setting an agent instructions path is allowed only for the target agent itself or an ancestor manager",
       "Company skill installation/assignment is restricted to authorized managers",
@@ -61,6 +60,8 @@ describe("paperclip skill token budget", () => {
 
     expect(skill).not.toContain("paperclip.ing");
     expect(skill).not.toContain("Co-Authored-By: Paperclip");
+    expect(skill.replace(/X-Paperclip-Run-Id/g, "")).not.toMatch(/\bPaperclip\b/);
+    expect(skill).not.toMatch(/openclaw/i);
   });
 
   it("preserves progressive-disclosure pointers and moved reference material", async () => {

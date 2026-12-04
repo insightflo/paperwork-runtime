@@ -67,7 +67,7 @@ describe("buildPrehydratedBundleBriefLines", () => {
 
 it("renders a bundle-only runtime brief with its normal header", () => {
   const brief = buildPaperclipRuntimeBrief({ paperclipPrehydratedBundle: bundle });
-  expect(brief).toMatch(/^Paperclip runtime brief:\n/);
+  expect(brief).toMatch(/^Paperwork runtime brief:\n/);
   expect(brief).toContain("- Pre-hydrated step input bundle");
   expect(brief).toContain("### Contract (contract.md)\nWork within scope.");
 });

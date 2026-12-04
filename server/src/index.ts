@@ -850,7 +850,7 @@ function isMainModule(metaUrl: string): boolean {
 
 if (isMainModule(import.meta.url)) {
   void startServer().catch((err) => {
-    logger.error({ err }, "Paperclip server failed to start");
+    logger.error({ err }, "Paperwork server failed to start");
     if (runtimeExecutionLifecycle.shutdownState()) {
       process.exitCode = 1;
       logger.error({ shutdown: runtimeExecutionLifecycle.shutdownState() },

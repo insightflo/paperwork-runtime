@@ -161,7 +161,7 @@ export function registerHeartbeatContextCases({ getDb, heartbeatService, execute
     expect(injectedPromptTemplate).toContain("Create the concrete source plan and first research request for today.");
     expect(injectedPromptTemplate).not.toContain("{{taskId}}");
     expect(injectedPromptTemplate).not.toContain("{{#taskId}}");
-    expect(injectedPromptTemplate).toContain("Use Paperclip API env vars for lifecycle updates or evidence/blocker comments when needed.");
+    expect(injectedPromptTemplate).toContain("Use Paperwork API env vars for lifecycle updates or evidence/blocker comments when needed.");
     expect(injectedPromptTemplate).toContain("Mark this issue done after its scoped evidence is posted");
   });
 

@@ -9,6 +9,7 @@ import type {
 } from "@paperclipai/shared/types/disk-retention";
 import { resolvePaperclipInstanceId, resolvePaperclipInstanceRoot } from "../../home-paths.js";
 import { isSessionFileProtected, loadProtectedSessionSet } from "./active-guards.js";
+import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";
 import { assertContainedEntry, pruneEmptySubdirs, resolveAllowlistedRoot, safeUnlinkFile } from "./path-guard.js";
 
 export interface SessionLogRetentionOptions {
@@ -120,6 +121,7 @@ export async function runSessionLogsRetention(
     deletedFiles: 0,
     freedBytes: 0,
     skippedProtected: 0,
+    permissionDeniedCount: 0,
     errors: [],
   };
 
@@ -128,17 +130,27 @@ export async function runSessionLogsRetention(
     try {
       realRoot = await resolveAllowlistedRoot(rawRoot);
     } catch (err) {
-      report.errors.push(err instanceof Error ? err.message : String(err));
+      recordPolicyFsError(report, err, rawRoot);
       continue;
     }
     if (!realRoot || visitedRealRoots.has(realRoot)) continue;
     visitedRealRoots.add(realRoot);
 
     const walk = async (dirPath: string): Promise<void> => {
-      const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => []);
+      const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch((err) => {
+        recordPolicyFsError(report, err, dirPath);
+        return [];
+      });
       for (const entry of entries) {
         const entryPath = path.join(dirPath, entry.name);
-        const check = await assertContainedEntry(realRoot!, entryPath);
+        let check;
+        try {
+          check = await assertContainedEntry(realRoot!, entryPath);
+        } catch (err) {
+          recordPolicyFsError(report, err, entryPath);
+          report.skippedProtected += 1;
+          continue;
+        }
         if (!check.ok) {
           if (check.reason === "symlink" || check.reason === "outside_root") report.skippedProtected += 1;
           continue;
@@ -156,6 +168,9 @@ export async function runSessionLogsRetention(
         report.candidateFiles += 1;
         const outcome = await safeUnlinkFile(realRoot!, entryPath, dryRun);
         if (!outcome.ok) {
+          if (outcome.reason === "permission_denied" || outcome.reason === "busy_or_locked") {
+            recordPolicyFsError(report, outcome.errorCode ?? outcome.reason, entryPath);
+          }
           report.skippedProtected += 1;
           continue;
         }
@@ -170,9 +185,10 @@ export async function runSessionLogsRetention(
         await pruneEmptySubdirs(realRoot, realRoot, false);
       }
     } catch (err) {
-      report.errors.push(err instanceof Error ? err.message : String(err));
+      recordPolicyFsError(report, err, realRoot);
     }
   }
 
+  emitPolicyErrorSummaryWarning(report);
   return report;
 }

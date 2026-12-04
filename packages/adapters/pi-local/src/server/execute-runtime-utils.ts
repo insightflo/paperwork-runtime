@@ -17,7 +17,7 @@ import type { PiTurnLoopGuardAbort } from "./turn-loop-guard.js";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PROMPT_TEMPLATE =
-  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperclip work. Follow the Paperclip heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
+  "You are agent {{agent.id}} ({{agent.name}}). Continue your Paperwork work. Follow the Paperwork heartbeat procedure exactly. For assignments, use GET /api/agents/me/inbox-lite first. Fall back only to the company issues endpoint filtered by assigneeAgentId with statuses todo,in_progress,blocked. Do not improvise alternate issue query parameters such as status=open, assigneeId, or agentId. If no assignments are returned, exit the heartbeat.";
 const LIFECYCLE_EVENTS = new Set(["turn_start", "turn_end", "tool_execution_start", "tool_execution_end"]);
 const CODE_1302_RE = /"code"\s*:\s*"?1302"?/;
 const RATE_LIMIT_429_1302_RE = /\b429\b[^\r\n]{0,300}?\b1302\b/i;

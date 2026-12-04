@@ -65,7 +65,7 @@ export function sliceUtf8Tail(text: string, maxBytes: number): string {
 }
 
 function truncationMarker(originalBytes: number, omittedBytes: number): string {
-  return `\n\n[Paperclip output budget: original ${originalBytes} bytes; omitted ${omittedBytes} bytes from the middle.]\n\n`;
+  return `\n\n[Paperwork output budget: original ${originalBytes} bytes; omitted ${omittedBytes} bytes from the middle.]\n\n`;
 }
 
 export function capUtf8Text(text: string, maxBytes: number): { text: string; truncated: boolean } {
@@ -98,7 +98,7 @@ export function capUtf8Text(text: string, maxBytes: number): { text: string; tru
 
 function imageOmissionNote(mimeType: unknown, dataBytes: number): string {
   const mime = typeof mimeType === "string" && mimeType.trim().length > 0 ? mimeType : "unknown mime type";
-  return `[Paperclip output budget] omitted ${dataBytes} bytes of inline image data (${mime}). The file remains available on disk; inspect metadata or create a smaller crop if visual inspection is required.`;
+  return `[Paperwork output budget] omitted ${dataBytes} bytes of inline image data (${mime}). The file remains available on disk; inspect metadata or create a smaller crop if visual inspection is required.`;
 }
 
 export function capContentBlock(block: unknown, budgets: PiToolOutputBudgets): { block: unknown; changed: boolean } {
@@ -130,7 +130,7 @@ export function capStructuredValue(
 ): unknown {
   const textLimit = options?.textLimitBytes ?? budgets.structuredTextBytes;
   if (typeof value === "string") return capUtf8Text(value, textLimit).text;
-  if (depth >= 8) return "[Paperclip output budget: omitted deeply nested value]";
+  if (depth >= 8) return "[Paperwork output budget: omitted deeply nested value]";
   if (Array.isArray(value)) {
     let changed = false;
     const next = value.map((entry) => {

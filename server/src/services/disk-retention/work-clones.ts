@@ -10,6 +10,7 @@ import { resolvePaperclipInstanceRoot } from "../../home-paths.js";
 import { extractRows } from "../heartbeat-run-output-retention-shared.js";
 import { cleanupExecutionWorkspaceArtifacts } from "../workspace-runtime.js";
 import { loadActiveWorkCloneGuards } from "./active-guards.js";
+import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";
 import {
   assertContainedEntry,
   measureContainedDirectory,
@@ -176,6 +177,7 @@ export async function runWorkClonesRetention(
     deletedFiles: 0,
     freedBytes: 0,
     skippedProtected: 0,
+    permissionDeniedCount: 0,
     errors: [],
   };
 
@@ -229,7 +231,7 @@ export async function runWorkClonesRetention(
         `);
         report.deletedFiles += measured.files;
       } catch (err) {
-        report.errors.push(err instanceof Error ? err.message : String(err));
+        recordPolicyFsError(report, err, worktreePath);
       }
     }
   }
@@ -244,9 +246,12 @@ export async function runWorkClonesRetention(
     const entries = await fs.readdir(realRoot, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const candidatePath = path.join(realRoot, entry.name);
-      const check = await assertContainedEntry(realRoot, candidatePath);
-      if (!check.ok) {
-        if (check.reason === "symlink" || check.reason === "outside_root") report.skippedProtected += 1;
+      const check = await assertContainedEntry(realRoot, candidatePath).catch((err) => {
+        recordPolicyFsError(report, err, candidatePath);
+        return null;
+      });
+      if (!check || !check.ok) {
+        if (check && (check.reason === "symlink" || check.reason === "outside_root")) report.skippedProtected += 1;
         continue;
       }
       if (!check.lstat.isDirectory() || check.lstat.mtimeMs >= cutoffMs) continue;
@@ -262,11 +267,12 @@ export async function runWorkClonesRetention(
           await fs.rm(check.realCandidate, { recursive: true, force: false });
           report.deletedFiles += measured.files;
         } catch (err) {
-          report.errors.push(err instanceof Error ? err.message : String(err));
+          recordPolicyFsError(report, err, candidatePath);
         }
       }
     }
   }
 
+  emitPolicyErrorSummaryWarning(report);
   return report;
 }

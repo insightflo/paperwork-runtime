@@ -138,6 +138,7 @@ export const queryKeys = {
     schedulerHeartbeats: ["instance", "scheduler-heartbeats"] as const,
     experimentalSettings: ["instance", "experimental-settings"] as const,
     diskRetention: ["instance", "disk-retention"] as const,
+    diskStorageBreakdown: ["instance", "disk-storage-breakdown"] as const,
   },
   health: ["health"] as const,
   secrets: {

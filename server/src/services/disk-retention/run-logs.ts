@@ -7,6 +7,7 @@ import type {
 } from "@paperclipai/shared/types/disk-retention";
 import { resolvePaperclipInstanceRoot } from "../../home-paths.js";
 import { isRunLogFileProtected, loadProtectedRunLogSet } from "./active-guards.js";
+import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";
 import { assertContainedEntry, pruneEmptySubdirs, resolveAllowlistedRoot, safeUnlinkFile } from "./path-guard.js";
 
 export interface RunLogRetentionOptions {
@@ -68,6 +69,7 @@ export async function runRunLogsRetention(
     deletedFiles: 0,
     freedBytes: 0,
     skippedProtected: 0,
+    permissionDeniedCount: 0,
     errors: [],
   };
 
@@ -75,17 +77,27 @@ export async function runRunLogsRetention(
   try {
     realRoot = await resolveAllowlistedRoot(baseDir);
   } catch (err) {
-    report.errors.push(err instanceof Error ? err.message : String(err));
+    recordPolicyFsError(report, err, baseDir);
     return report;
   }
   if (!realRoot) return report;
 
   const cutoffMs = (opts?.now ?? new Date()).getTime() - retentionDays * 24 * 60 * 60 * 1000;
   const walk = async (dirPath: string): Promise<void> => {
-    const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => []);
+    const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch((err) => {
+      recordPolicyFsError(report, err, dirPath);
+      return [];
+    });
     for (const entry of entries) {
       const entryPath = path.join(dirPath, entry.name);
-      const check = await assertContainedEntry(realRoot!, entryPath);
+      let check;
+      try {
+        check = await assertContainedEntry(realRoot!, entryPath);
+      } catch (err) {
+        recordPolicyFsError(report, err, entryPath);
+        report.skippedProtected += 1;
+        continue;
+      }
       if (!check.ok) {
         if (check.reason === "symlink" || check.reason === "outside_root") report.skippedProtected += 1;
         continue;
@@ -104,6 +116,9 @@ export async function runRunLogsRetention(
       report.candidateFiles += 1;
       const outcome = await safeUnlinkFile(realRoot!, entryPath, dryRun);
       if (!outcome.ok) {
+        if (outcome.reason === "permission_denied" || outcome.reason === "busy_or_locked") {
+          recordPolicyFsError(report, outcome.errorCode ?? outcome.reason, entryPath);
+        }
         report.skippedProtected += 1;
         continue;
       }
@@ -118,8 +133,9 @@ export async function runRunLogsRetention(
       await pruneEmptySubdirs(realRoot, realRoot, false);
     }
   } catch (err) {
-    report.errors.push(err instanceof Error ? err.message : String(err));
+    recordPolicyFsError(report, err, realRoot);
   }
 
+  emitPolicyErrorSummaryWarning(report);
   return report;
 }

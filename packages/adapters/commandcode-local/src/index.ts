@@ -20,7 +20,7 @@ Adapter: commandcode_local
 Runs Command Code (\`cmd\`) locally as the agent runtime.
 
 Use when:
-- You want Paperclip to run the Command Code CLI headlessly on this machine
+- You want Paperwork to run the Command Code CLI headlessly on this machine
 - You want one-shot non-interactive runs (\`cmd -p\`) with machine-readable NDJSON
 - You need per-run model (\`--model\`) and reasoning effort (\`--effort\`) control
 
