@@ -482,12 +482,10 @@ function treeBounds(ln: LayoutNode): { minX: number; minY: number; maxX: number;
   return { minX, minY, maxX, maxY };
 }
 
-// Paperclip logo: scaled icon (~16px) + wordmark (13px), vertically centered
+// Paperwork logo: scaled folded-sheet + seal icon (~16px) + wordmark (13px)
 const PAPERCLIP_LOGO_SVG = `<g>
-  <g transform="scale(0.72)" transform-origin="0 0">
-    <path stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" d="m18 4-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>
-  </g>
-      <text x="22" y="11.5" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="currentColor">Paperwork</text>
+  <g transform="scale(0.26)" transform-origin="0 0"><path d="M11 4.5h33.5L57 17v42.5H11zM44.5 4.5V17H57M19 28h26M19 36h26M19 44h14" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/><circle cx="46" cy="49" r="8" fill="currentColor"/></g>
+  <text x="22" y="11.5" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="currentColor">Paperwork</text>
 </g>`;
 
 // ── Public API ───────────────────────────────────────────────────

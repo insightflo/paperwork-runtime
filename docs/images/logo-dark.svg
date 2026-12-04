@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="206" height="36" viewBox="0 0 206 36" fill="none">
-  <path d="M4 3h18l10 10v20H4z" fill="#fafafa"/>
-  <path d="M22 3v10h10" fill="#e4e4e7"/>
-  <path d="M4 3h18l10 10v20H4z" stroke="#e4e4e7" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M22 3v10h10" stroke="#e4e4e7" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M16 13 5 24 5 29 9 33 14 33 25 22 25 17 22 14 17 14 7 24 7 29 10 32 14 32 24 22" stroke="#a1a1aa" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M16 13 5 24 5 29 9 33 14 33 25 22 25 17 22 14 17 14 7 24 7 29 10 32 14 32 24 22" stroke="#e4e4e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="43" y="25" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="650" fill="#e4e4e7">papercompany</text>
+  <g transform="translate(2 2) scale(0.5)">
+    <path d="M11 4.5h33.5L57 17v42.5H11z" fill="#27272a"/>
+    <path d="M44.5 4.5V17H57" fill="#3f3f46"/>
+    <path d="M11 4.5h33.5L57 17v42.5H11z" stroke="#e4e4e7" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M44.5 4.5V17H57" stroke="#e4e4e7" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M19 28h26M19 36h26M19 44h14" stroke="#e4e4e7" stroke-opacity=".65" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="46" cy="49" r="8" fill="#9a3b2e"/>
+    <circle cx="46" cy="49" r="4" stroke="#f6f1e7" stroke-width="1.6"/>
+  </g>
+  <text x="43" y="25" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="650" fill="#e4e4e7">Paperwork</text>
 </svg>
