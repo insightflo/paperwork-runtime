@@ -138,7 +138,7 @@ export function StickyLiveRunDock(props: { companyId: string | null; companyPref
     >
       <span
         className="h-2 w-2 rounded-full animate-pulse shrink-0"
-        style={{ backgroundColor: "var(--openbot-provider-current)" }}
+        style={{ backgroundColor: "var(--pw-token-provider-current)" }}
       />
       <Activity className="h-3.5 w-3.5 shrink-0 text-primary" />
       <span className="font-medium truncate max-w-[180px]">

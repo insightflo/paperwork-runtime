@@ -190,7 +190,7 @@ export function ChannelCollaborationBoard(props: { companyId: string }) {
 
   return (
     <div className="space-y-3 tabular-nums">
-      <div className="tactile-card rounded-[12px] border-slate-200/90 p-3 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-white/[0.08] dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)] [--openbot-surface-25d-bg:var(--pw-card)] space-y-2" style={{ backgroundColor: "var(--openbot-surface-25d-bg)" }}>
+      <div className="tactile-card rounded-[12px] border-slate-200/90 p-3 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-white/[0.08] dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)] [--pw-token-surface-25d-bg:var(--pw-card)] space-y-2" style={{ backgroundColor: "var(--pw-token-surface-25d-bg)" }}>
         <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={2} placeholder="메시지를 입력하고 @에이전트를 멘션하세요…" className="w-full resize-y rounded-[10px] border border-slate-200/90 bg-white px-2.5 py-2 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-white/[0.09] dark:bg-background dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-[var(--pw-cobalt)] dark:focus:ring-[var(--pw-cobalt)]/20" aria-label="채널 메시지" />
         {routing.mentioned.length > 0 && (
           <p className="font-mono text-[11px] font-medium text-blue-700 dark:text-[var(--pw-cobalt)]">라우팅: {routing.mentioned.map((a) => `@${a.name}`).join(", ")}</p>

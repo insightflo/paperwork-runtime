@@ -265,7 +265,7 @@ export function Layout() {
                 isMobile
                   ? undefined
                   : {
-                      ["--openbot-kpi-cols" as string]: slide.metrics.visibleKpiColumns,
+                      ["--pw-token-kpi-cols" as string]: slide.metrics.visibleKpiColumns,
                     }
               }
             >

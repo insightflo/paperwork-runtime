@@ -91,11 +91,11 @@ export function BoundaryDragHandle(props: {
     >
       <span
         className="my-3 w-[3px] rounded-full transition-colors group-hover:brightness-110 group-focus-visible:brightness-110"
-        style={{ backgroundColor: "var(--openbot-drag-handle-bg)" }}
+        style={{ backgroundColor: "var(--pw-token-drag-handle-bg)" }}
       />
       <span
         className="pointer-events-none absolute left-1/2 top-1/2 flex h-7 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-        style={{ backgroundColor: "var(--openbot-drag-handle-hover)", color: "var(--openbot-drag-handle-fg)" }}
+        style={{ backgroundColor: "var(--pw-token-drag-handle-hover)", color: "var(--pw-token-drag-handle-fg)" }}
       >
         <MoveHorizontal className="h-3 w-3" />
       </span>
