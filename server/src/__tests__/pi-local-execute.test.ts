@@ -98,7 +98,7 @@ describe("pi execute", () => {
       expect(capture.stdin.endsWith("\n")).toBe(true); expect(capture.promptCount).toBe(1);
       expect(capture.argv).not.toContain(invocationPrompt); expect(capture.stdinEndedWhenSettled).toBe(false);
       expect(capture.events).toContain("agent_settled");
-      expect(capture.prompt.message).toContain("Paperclip runtime brief:");
+      expect(capture.prompt.message).toContain("Paperwork runtime brief:");
       expect(capture.prompt.message).toContain("Previous session: sess-1");
       expect(capture.prompt.message).not.toContain("# raw handoff markdown should not appear");
     } finally { await fs.rm(root, { recursive: true, force: true }); }

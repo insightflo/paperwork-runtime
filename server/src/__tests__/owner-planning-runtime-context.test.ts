@@ -120,7 +120,7 @@ describe("owner planning runtime context surfaces", () => {
     expect(brief).toContain("Mission owner planning context: mission mission-1, planning issue issue-plan-1, active plan yes, selected units 2, execution source units 1.");
     expect(brief).toContain("Owner planning protocol:");
     expect(brief).toContain("Produce a Mission Planning Assessment before acting beyond status discovery.");
-    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperclip worker runtime is down.");
+    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperwork worker runtime is down.");
     expect(brief).toContain("Common operating boundary:");
     expect(brief).toContain("Director boundary:");
     expect(brief).toContain("internal Agent/Task/WebSearch/WebFetch/Bash as a source-research or report-production substitute");
@@ -142,7 +142,7 @@ describe("owner planning runtime context surfaces", () => {
     expect(brief).toContain('"kbRefs": []');
     expect(brief).toContain("mission-level sibling issues");
     expect(brief).toContain("Do not mark the planning issue done until a structured plan decision has been posted and materialized as mission-level sibling issues");
-    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperclip worker runtime is down.");
+    expect(brief).toContain("Missing tool/runtime-service assets do not prove that the Paperwork worker runtime is down.");
     expect(brief).toContain("Planning dossier asset-count summary: workflows 2, tools 0, runtime service assets 0, rules 1, KB 1, agents 2, files 0, execution source units 1.");
     expect(brief).toContain("Planning dossier gaps: 2 total, 1 severe/blocking-or-research gaps.");
     expect(JSON.stringify(brief)).not.toContain("raw private rationale");

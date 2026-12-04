@@ -31,7 +31,7 @@ describe("pi tool output budget extension", () => {
 
     expect(capped.truncated).toBe(true);
     expect(byteLength(capped.text)).toBeLessThanOrEqual(12_000);
-    expect(capped.text).toContain("[Paperclip output budget:");
+    expect(capped.text).toContain("[Paperwork output budget:");
     expect(capped.text).toContain("bytes from the middle");
     expect(capped.text.startsWith("head-head-")).toBe(true);
     expect(capped.text.endsWith("tail-tail-")).toBe(true);
