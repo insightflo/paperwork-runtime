@@ -8,6 +8,7 @@ import { buildQaCapAcceptanceBriefLines } from "./runtime-brief-qa-cap-section.j
 import { buildQaRecheckFindingsBriefLines } from "./runtime-brief-recheck-findings-section.js";
 import { buildMissionWorkingNoteBriefLines } from "./runtime-brief-working-note.js";
 import { buildPrehydratedBundleBriefLines } from "./runtime-brief-prehydrate.js";
+import { buildWorkspaceAndScratchBriefLines } from "./runtime-brief-workspace-section.js";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -591,14 +592,7 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
     : [];
   const guardrails = asRecord(manifest?.guardrails);
 
-  const workspaceLine =
-    workspace?.available === true
-      ? [
-          "- Workspace: available",
-          asString(workspace.source) ? `(${asString(workspace.source)})` : "",
-          asString(workspace.workspaceId) ? `[${asString(workspace.workspaceId)}]` : "",
-        ].filter(Boolean).join(" ")
-      : "- Workspace: unavailable";
+  const workspaceLines = buildWorkspaceAndScratchBriefLines(workspace, context);
 
   const runtimeServicesLine =
     runtimeServices?.available === true
@@ -807,7 +801,7 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
     issueId ? `- Issue: ${issueId}` : null,
     projectId ? `- Project: ${projectId}` : null,
     allowedKeys.length > 0 ? `- Allowed context keys: ${allowedKeys.join(", ")}` : null,
-    workspaceLine,
+    ...workspaceLines,
     runtimeServicesLine,
     toolsLine,
     knowledgeLine,
