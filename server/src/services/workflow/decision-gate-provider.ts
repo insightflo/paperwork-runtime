@@ -8,6 +8,8 @@ import {
 import type { DecisionGateProvider } from "./decision-gate-plugin.js";
 import { decisionGateActionSchema } from "./decision-gate-promotion.js";
 import { normalizeProposedOptions, PROPOSED_OPTIONS_JSON_SCHEMA } from "./decision-gate-a-options.js";
+import { emitGenerationSpan } from "../../lib/observability/emitters.js";
+import { deriveDecisionGateSpanId, deriveStepSpanId, readLangfuseConfig, resolveTraceId } from "../../lib/observability/index.js";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const MIN_TIMEOUT_MS = 1_000;
@@ -141,6 +143,48 @@ export function createHttpDecisionGateProvider(
   return {
     id: config.providerId,
     async decide(input) {
+      const startTimeMs = Date.now();
+      const st = input.evidence.state;
+      const eligibleActions = input.evidence.availableActions.filter((a) => a.eligible).map((a) => a.action);
+      const retryCount = input.evidence.attempts.retryCount;
+      const execGen = st.executionGeneration ?? 0;
+      const emitDecisionSpan = (meta: {
+        verdict?: { action: string; confidence?: number; reason?: string };
+        responseModel?: string; usage?: Record<string, unknown>; error?: string; unsafe?: boolean;
+      }) => {
+        const cfg = readLangfuseConfig();
+        if (!cfg.enabled) return;
+        const usage = meta.usage ?? {};
+        emitGenerationSpan({
+          traceId: resolveTraceId({ workflowRunId: st.workflowRunId, missionId: st.missionId, fallbackId: st.workflowStepRunId }),
+          spanId: deriveDecisionGateSpanId(input.gate, st.workflowStepRunId, execGen, retryCount),
+          parentSpanId: deriveStepSpanId(st.workflowStepRunId),
+          name: `llm.decision_gate.${input.gate}`,
+          sessionId: st.missionId ?? st.workflowRunId,
+          userId: st.companyId,
+          startTimeMs,
+          endTimeMs: Date.now(),
+          system: config.providerId,
+          requestModel: config.model,
+          responseModel: meta.responseModel ?? config.model,
+          inputTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
+          outputTokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined,
+          secretBlocked: meta.unsafe === true,
+          input: cfg.captureContent && !meta.unsafe
+            ? input.evidence
+            : { gate: input.gate, stepId: st.stepId, stepStatus: st.stepStatus, errorCode: input.evidence.error.code, eligibleActions },
+          output: meta.unsafe ? undefined : (meta.verdict ?? (meta.error ? { error: meta.error } : undefined)),
+          errorMessage: meta.error ?? null,
+          attributes: {
+            "paperwork.llm_kind": "decision_gate", "paperwork.gate": input.gate,
+            "paperwork.step_id": st.stepId, "paperwork.step_run_id": st.workflowStepRunId,
+            "paperwork.workflow_run_id": st.workflowRunId, "paperwork.decision_action": meta.verdict?.action,
+            "paperwork.decision_confidence": meta.verdict?.confidence,
+            "paperwork.error_code": input.evidence.error.code ?? meta.error,
+          },
+        });
+      };
+
       const summary = formatEvidenceSummaryLines(input.evidence).join("\n");
       const structured = JSON.stringify({
         gate: input.gate,
@@ -151,7 +195,10 @@ export function createHttpDecisionGateProvider(
         { role: "system", content: input.gate === "A" ? `${SYSTEM_PROMPT}${GATE_A_PROMPT_SUFFIX}` : SYSTEM_PROMPT },
         { role: "user", content: `${summary}\n\n${structured}` },
       ];
-      if (containsKey(messages, config.apiKey)) throw new DecisionGateProviderError("unsafe_request");
+      if (containsKey(messages, config.apiKey)) {
+        emitDecisionSpan({ error: "unsafe_request", unsafe: true });
+        throw new DecisionGateProviderError("unsafe_request");
+      }
 
       const body = JSON.stringify({
         model: config.model,
@@ -175,37 +222,54 @@ export function createHttpDecisionGateProvider(
           redirect: "error",
         });
       } catch (err) {
-        throw new DecisionGateProviderError("unavailable", err instanceof Error ? err.name : "fetch_failed");
+        const detail = err instanceof Error ? err.name : "fetch_failed";
+        emitDecisionSpan({ error: `unavailable:${detail}` });
+        throw new DecisionGateProviderError("unavailable", detail);
       }
 
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
+        emitDecisionSpan({ error: `unavailable:http_${response.status}` });
         throw new DecisionGateProviderError("unavailable", `http_${response.status}`);
       }
 
       let envelope: Record<string, unknown>;
       try { envelope = readObject(await response.json()); } catch {
+        emitDecisionSpan({ error: "invalid_response:json_decode" });
         throw new DecisionGateProviderError("invalid_response", "json_decode");
       }
-      if (containsKey(envelope, config.apiKey)) throw new DecisionGateProviderError("unsafe_response");
+      if (containsKey(envelope, config.apiKey)) {
+        emitDecisionSpan({ error: "unsafe_response", unsafe: true });
+        throw new DecisionGateProviderError("unsafe_response");
+      }
 
       const choice = Array.isArray(envelope.choices) ? readObject(envelope.choices[0]) : {};
       const message = readObject(choice.message);
+      const responseModel = typeof envelope.model === "string" ? envelope.model : undefined;
+      const usage = readObject(envelope.usage);
       if (typeof message.content !== "string" || message.refusal || choice.finish_reason === "length") {
+        emitDecisionSpan({ responseModel, usage, error: "invalid_response:missing_content" });
         throw new DecisionGateProviderError("invalid_response", "missing_content");
       }
 
       let rawVerdict: unknown;
       try { rawVerdict = JSON.parse(message.content.trim()); } catch {
+        emitDecisionSpan({ responseModel, usage, error: "invalid_response:verdict_json" });
         throw new DecisionGateProviderError("invalid_response", "verdict_json");
       }
-      if (containsKey(rawVerdict, config.apiKey)) throw new DecisionGateProviderError("unsafe_response");
+      if (containsKey(rawVerdict, config.apiKey)) {
+        emitDecisionSpan({ responseModel, usage, error: "unsafe_response", unsafe: true });
+        throw new DecisionGateProviderError("unsafe_response");
+      }
 
       const parsed = providerVerdictSchema.safeParse(rawVerdict);
-      if (!parsed.success) throw new DecisionGateProviderError("invalid_response", "schema_validation");
+      if (!parsed.success) {
+        emitDecisionSpan({ responseModel, usage, error: "invalid_response:schema_validation" });
+        throw new DecisionGateProviderError("invalid_response", "schema_validation");
+      }
 
       const proposedOptions = normalizeProposedOptions(parsed.data.proposedOptions);
-      return {
+      const verdict = {
         action: parsed.data.action,
         reason: parsed.data.reason,
         ...(parsed.data.confidence != null ? { confidence: parsed.data.confidence } : {}),
@@ -213,6 +277,8 @@ export function createHttpDecisionGateProvider(
         ...(parsed.data.proposedActionSummary != null ? { proposedActionSummary: parsed.data.proposedActionSummary } : {}),
         ...(proposedOptions ? { proposedOptions } : {}),
       };
+      emitDecisionSpan({ verdict, responseModel, usage });
+      return verdict;
     },
   };
 }

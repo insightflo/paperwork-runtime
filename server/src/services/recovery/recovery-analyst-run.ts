@@ -14,6 +14,8 @@ import {
   type RecoveryAnalysisTarget,
   type RecoveryAnalystInput,
 } from "./recovery-analyst-collect.js";
+import { emitGenerationSpan } from "../../lib/observability/emitters.js";
+import { deriveRecoveryAnalystSpanId, deriveWorkflowSpanId, readLangfuseConfig, resolveTraceId } from "../../lib/observability/index.js";
 
 const BUDGET_MS = 300_000;
 const HUMAN_NEEDED_ACTIONS = new Set(["cancel_mission", "modify_execution_input", "expand_cms_destination"]);
@@ -195,47 +197,74 @@ export async function runRecoveryAnalysis(
     const finish = async (fields: Partial<typeof recoveryAnalyses.$inferInsert>) => {
       await db.update(recoveryAnalyses).set({ ...fields, updatedAt: new Date() }).where(eq(recoveryAnalyses.id, claim.id));
     };
+    const callStartMs = Date.now();
+    let promptUserContent: string | undefined;
+    const emitRecoverySpan = (meta: {
+      responseModel?: string; usage?: unknown; options?: RecoveryOption[];
+      droppedCount?: number; errorMessage?: string;
+    }) => {
+      const cfg = readLangfuseConfig();
+      if (!cfg.enabled) return;
+      const usage = meta.usage && typeof meta.usage === "object" ? meta.usage as Record<string, unknown> : {};
+      emitGenerationSpan({
+        traceId: resolveTraceId({ workflowRunId: input.target.workflowRunId, missionId: target.missionId, fallbackId: claim.id }),
+        spanId: deriveRecoveryAnalystSpanId(claim.id),
+        parentSpanId: input.target.workflowRunId ? deriveWorkflowSpanId(input.target.workflowRunId) : undefined,
+        name: "llm.recovery_analyst",
+        sessionId: target.missionId ?? input.target.workflowRunId,
+        userId: target.companyId,
+        startTimeMs: callStartMs,
+        endTimeMs: Date.now(),
+        system: "openai-compat",
+        requestModel: modelConfig.model,
+        responseModel: meta.responseModel ?? modelConfig.model,
+        inputTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
+        outputTokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined,
+        input: cfg.captureContent && promptUserContent
+          ? { missionId: target.missionId, workflowRunId: input.target.workflowRunId, fingerprint, shadow: deps.shadow !== false, userContent: promptUserContent }
+          : { missionId: target.missionId, workflowRunId: input.target.workflowRunId, fingerprint, shadow: deps.shadow !== false },
+        output: cfg.captureContent && meta.options
+          ? { status: meta.errorMessage ? "failed" : "completed", options: meta.options, droppedCount: meta.droppedCount ?? 0 }
+          : { status: meta.errorMessage ? "failed" : "completed", optionCount: meta.options?.length ?? 0, droppedCount: meta.droppedCount ?? 0 },
+        errorMessage: meta.errorMessage ?? null,
+        attributes: {
+          "paperwork.llm_kind": "recovery_analyst", "paperwork.analysis_id": claim.id,
+          "paperwork.mission_id": target.missionId, "paperwork.workflow_run_id": input.target.workflowRunId,
+          "paperwork.fingerprint": fingerprint, "paperwork.shadow": deps.shadow !== false,
+          "paperwork.option_count": meta.options?.length ?? 0, "paperwork.dropped_option_count": meta.droppedCount ?? 0,
+        },
+      });
+    };
     try {
       if (!modelConfig.baseUrl || !modelConfig.apiKey || !modelConfig.model) throw new Error("structured_llm_not_configured");
       const elapsedMs = now() - started;
       if (elapsedMs >= BUDGET_MS) throw new Error("recovery_analysis_budget_exceeded");
       const prompt = buildRecoveryAnalystPrompt(input);
+      promptUserContent = prompt.userContent;
       const completion = await callModel({
-        baseUrl: modelConfig.baseUrl,
-        apiKey: modelConfig.apiKey,
-        model: modelConfig.model,
-        timeoutMs: Math.max(1, Math.ceil(BUDGET_MS - elapsedMs)),
-        maxRetries: 0,
-        systemPrompt: prompt.systemPrompt,
-        userContent: prompt.userContent,
-        jsonSchema: prompt.jsonSchema,
-        schemaName: prompt.schemaName,
-        responseFormatMode: "json_object",
-        stream: false,
-        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
-        ...(deps.sleepImpl ? { sleepImpl: deps.sleepImpl } : {}),
+        baseUrl: modelConfig.baseUrl, apiKey: modelConfig.apiKey, model: modelConfig.model,
+        timeoutMs: Math.max(1, Math.ceil(BUDGET_MS - elapsedMs)), maxRetries: 0,
+        systemPrompt: prompt.systemPrompt, userContent: prompt.userContent, jsonSchema: prompt.jsonSchema,
+        schemaName: prompt.schemaName, responseFormatMode: "json_object", stream: false,
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), ...(deps.sleepImpl ? { sleepImpl: deps.sleepImpl } : {}),
       });
       const object = completion.parsedJson !== null && typeof completion.parsedJson === "object"
         ? completion.parsedJson as { options?: unknown } : {};
-      const candidates = Array.isArray(object.options) ? object.options : [];
-      const validation = validateShadowRecoveryOptions(candidates, input);
+      const validation = validateShadowRecoveryOptions(Array.isArray(object.options) ? object.options : [], input);
       const durationMs = Math.max(0, Math.round(now() - started));
       if (validation.dropped.length > 0) {
         logger.info({ missionId: target.missionId, fingerprint, dropped: validation.dropped }, "shadow recovery analyst dropped invalid options");
       }
-      await finish({
-        options: validation.options,
-        model: completion.model || modelConfig.model,
-        durationMs,
-        status: "completed",
-        error: null,
-      });
+      await finish({ options: validation.options, model: completion.model || modelConfig.model, durationMs, status: "completed", error: null });
+      emitRecoverySpan({ responseModel: completion.model || modelConfig.model, usage: completion.usage, options: validation.options, droppedCount: validation.dropped.length });
       return { status: "completed", deduplicated: false, analysisId: claim.id, fingerprint, optionCount: validation.options.length };
     } catch (error) {
       const durationMs = Math.max(0, Math.round(now() - started));
-      await finish({ durationMs, status: "failed", error: errorText(error) }).catch(() => undefined);
+      const msg = errorText(error);
+      await finish({ durationMs, status: "failed", error: msg }).catch(() => undefined);
+      emitRecoverySpan({ errorMessage: msg });
       logger.warn({ err: error, missionId: target.missionId, fingerprint }, "shadow recovery analysis failed");
-      return { status: "failed", deduplicated: false, analysisId: claim.id, fingerprint, error: errorText(error) };
+      return { status: "failed", deduplicated: false, analysisId: claim.id, fingerprint, error: msg };
     }
   } catch (error) {
     if (isMissingParentRace(error)) {
