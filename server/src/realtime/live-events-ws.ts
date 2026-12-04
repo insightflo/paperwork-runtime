@@ -23,6 +23,7 @@ import {
   type UpgradeContext,
 } from "./live-events-auth.js";
 import { attachWsUpgradeRouter, rejectUpgrade, type WsUpgradeHandler } from "./ws-upgrade-router.js";
+import { createBotTerminalWsServer } from "./bot-terminal-ws.js";
 
 export { authorizeUpgrade, parseHeartbeatReplayCursors } from "./live-events-auth.js";
 export type { HeartbeatReplayCursor, UpgradeContext } from "./live-events-auth.js";
@@ -194,6 +195,7 @@ export function setupLiveEventsWebSocketServer(
   },
 ) {
   const wss = new WebSocketServer({ noServer: true });
+  const botTerminalWs = createBotTerminalWsServer(db);
   const cleanupByClient = new Map<WsSocket, () => void>();
   const aliveByClient = new Map<WsSocket, boolean>();
   const unsubscribeRevocation = subscribeGlobalLiveEvents((event) => {
@@ -267,9 +269,13 @@ export function setupLiveEventsWebSocketServer(
     clearInterval(pingInterval);
     unsubscribeRevocation();
     void stopPgBus?.();
+    botTerminalWs.close();
   });
 
-  attachWsUpgradeRouter(server, [createLiveEventsUpgradeHandler(wss, db, opts)]);
+  attachWsUpgradeRouter(server, [
+    createLiveEventsUpgradeHandler(wss, db, opts),
+    botTerminalWs.handleUpgrade,
+  ]);
 
   return wss;
 }
