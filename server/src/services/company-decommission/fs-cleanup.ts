@@ -3,8 +3,9 @@ import path from "node:path";
 import { sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import type { CompanyDecommissionMode } from "@paperclipai/shared/types/company-decommission";
-import { resolveCompanyScopedArtifactRoots, resolveEffectiveInstanceRoot, resolveManagedArtifactDir } from "../disk-retention/artifact-resolver.js";
-import { assertContainedEntry, resolveAllowlistedRoot, safeRemoveDirIfEmpty, safeUnlinkFile } from "../disk-retention/path-guard.js";
+import { resolveCompanyScopedArtifactRoots, resolveEffectiveInstanceRoot } from "../disk-retention/artifact-resolver.js";
+import { resolveAllowlistedRoot, safeAssertContained, safeRemoveDirIfEmpty, safeUnlinkFile } from "../disk-retention/path-guard.js";
+import { preserveCompanyCodexConfigSnapshot } from "../disk-retention/quarantine.js";
 import { extractRows } from "../heartbeat-run-output-retention-shared.js";
 
 export interface CleanupCompanyFilesOptions {
@@ -29,7 +30,6 @@ const ARCHIVE_PRESERVED_FILES = new Set([
 ]);
 const ARCHIVE_PRESERVED_DIRS = new Set(["plan-qa", "sources", "source", "citations", "references", "final", "deliverables", "published"]);
 const ARCHIVE_PRESERVED_EXTS = new Set([".json", ".jsonl", ".md", ".markdown", ".html", ".htm", ".txt", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".pdf", ".docx", ".pptx", ".xlsx", ".svg"]);
-const CODEX_CONFIG_FILES = ["config.toml", "plugins-manifest.json"] as const;
 
 const isInside = (candidate: string, parent: string) => {
   const rel = path.relative(path.resolve(parent), path.resolve(candidate));
@@ -40,27 +40,51 @@ const isSameOrInside = (candidate: string, parent: string) => {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
-async function preserveCodexHomeConfigs(companyId: string, instanceRoot: string, env: NodeJS.ProcessEnv | undefined, dryRun: boolean): Promise<string[]> {
-  const codexHomeDir = path.join(instanceRoot, "companies", companyId, "codex-home");
-  const lst = await fs.lstat(codexHomeDir).catch(() => null);
-  if (!lst || lst.isSymbolicLink() || !lst.isDirectory()) return [];
-  const realCodexHome = await resolveAllowlistedRoot(codexHomeDir).catch(() => null);
-  if (!realCodexHome) return [];
-  const snapshotDir = path.join(resolveManagedArtifactDir("final_deliverables_and_audit", { instanceRoot, env }), `${companyId}-config`);
-  const preserved: string[] = [];
-  for (const filename of CODEX_CONFIG_FILES) {
-    const check = await assertContainedEntry(realCodexHome, path.join(realCodexHome, filename));
-    if (!check.ok || !check.lstat.isFile()) continue;
-    const dest = path.join(snapshotDir, filename);
-    if (!dryRun) {
-      await fs.mkdir(snapshotDir, { recursive: true });
-      const tmp = `${dest}.tmp-${process.pid}-${Date.now()}`;
-      await fs.writeFile(tmp, await fs.readFile(check.realCandidate));
-      await fs.rename(tmp, dest);
+async function resolvePathVariants(targetPath: string): Promise<string[]> {
+  const resolved = path.resolve(targetPath);
+  const real = await fs.realpath(resolved).catch(() => null);
+  return real && real !== resolved ? [resolved, real] : [resolved];
+}
+
+function pathsOverlap(variantsA: Iterable<string>, variantsB: Iterable<string>): boolean {
+  for (const a of variantsA) {
+    for (const b of variantsB) {
+      if (isSameOrInside(a, b) || isSameOrInside(b, a)) return true;
     }
-    preserved.push(dest);
   }
-  return preserved;
+  return false;
+}
+
+const isPermErr = (err: unknown) => {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EPERM";
+};
+const isMissingErr = (err: unknown) => {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+async function preserveCodexSnapshotSafely(
+  companyId: string,
+  instanceRoot: string,
+  dryRun: boolean,
+  permissionDeniedPaths: string[],
+): Promise<string[]> {
+  const codexHomeDir = path.join(instanceRoot, "companies", companyId, "codex-home");
+  try {
+    const lst = await fs.lstat(codexHomeDir);
+    if (lst.isSymbolicLink() || !lst.isDirectory()) return [];
+    const snap = await preserveCompanyCodexConfigSnapshot({ instanceRoot, companyId, codexHomeDir, dryRun });
+    if (!snap.configTomlPreserved && snap.pluginCount === 0) return [];
+    return [
+      ...(snap.configTomlPreserved ? [path.join(snap.snapshotDir, "config.toml")] : []),
+      path.join(snap.snapshotDir, "plugins-manifest.json"),
+    ];
+  } catch (err) {
+    if (isPermErr(err)) { permissionDeniedPaths.push(codexHomeDir); return []; }
+    if (isMissingErr(err)) return [];
+    throw err;
+  }
 }
 
 async function collectResolvedPaths(db: Db, query: ReturnType<typeof sql>): Promise<Set<string>> {
@@ -86,9 +110,15 @@ async function loadCompanyContext(db: Db, companyId: string, workProductRoot: st
   `);
   let sharedWorkProductRoot = false;
   if (workProductRoot) {
-    const resolvedWp = path.resolve(workProductRoot);
+    const wpVariants = await resolvePathVariants(workProductRoot);
     const otherRows = extractRows(await db.execute(sql`SELECT work_product_root FROM companies WHERE id <> ${companyId}::uuid AND work_product_root IS NOT NULL`));
-    sharedWorkProductRoot = otherRows.some((r) => typeof r.work_product_root === "string" && isSameOrInside(resolvedWp, r.work_product_root));
+    for (const r of otherRows) {
+      if (typeof r.work_product_root !== "string" || !r.work_product_root.trim()) continue;
+      if (pathsOverlap(wpVariants, await resolvePathVariants(r.work_product_root.trim()))) {
+        sharedWorkProductRoot = true;
+        break;
+      }
+    }
   }
   return { projectCwds, sharedWorkProductRoot, registeredPaths };
 }
@@ -104,61 +134,61 @@ async function purgeDirectoryTree(
     removeRootIfEmpty: boolean;
   },
 ): Promise<number> {
-  const lst = await fs.lstat(dirPath).catch(() => null);
-  if (!lst) return 0;
-  if (lst.isSymbolicLink() || !lst.isDirectory()) {
-    opts.skippedExternalPaths.push(dirPath);
+  let lst;
+  try { lst = await fs.lstat(dirPath); } catch (err) {
+    if (isPermErr(err)) opts.permissionDeniedPaths.push(dirPath);
     return 0;
   }
-  const realRoot = await resolveAllowlistedRoot(dirPath).catch(() => null);
-  if (!realRoot) {
-    opts.skippedExternalPaths.push(dirPath);
-    return 0;
+  if (lst.isSymbolicLink() || !lst.isDirectory()) { opts.skippedExternalPaths.push(dirPath); return 0; }
+  let realRoot: string | null = null;
+  try { realRoot = await resolveAllowlistedRoot(dirPath); } catch (err) {
+    if (isPermErr(err)) { opts.permissionDeniedPaths.push(dirPath); return 0; }
   }
+  if (!realRoot) { opts.skippedExternalPaths.push(dirPath); return 0; }
   let freed = 0;
   let kept = false;
+  const noteBlocked = (reason: string | undefined, target: string) => {
+    if (reason === "missing") return;
+    if (reason === "symlink" || reason === "outside_root") opts.skippedExternalPaths.push(target);
+    else if (reason === "permission_denied") opts.permissionDeniedPaths.push(target);
+    kept = true;
+  };
   const walk = async (cur: string, relParts: string[]): Promise<void> => {
-    const entries = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+    let entries;
+    try { entries = await fs.readdir(cur, { withFileTypes: true }); } catch (err) {
+      if (isPermErr(err)) { opts.permissionDeniedPaths.push(cur); kept = true; return; }
+      if (isMissingErr(err)) return;
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === "EBUSY" || code === "EAGAIN" || code === "ETXTBSY") { kept = true; return; }
+      throw err;
+    }
     for (const entry of entries) {
       const childPath = path.join(cur, entry.name);
-      const check = await assertContainedEntry(realRoot, childPath);
-      if (!check.ok) {
-        if (check.reason === "symlink" || check.reason === "outside_root") {
-          opts.skippedExternalPaths.push(childPath);
-          kept = true;
-        }
-        continue;
-      }
+      const check = await safeAssertContained(realRoot, childPath);
+      if (!check.ok) { noteBlocked(check.reason, childPath); continue; }
       const nextRel = [...relParts, entry.name];
       if (check.lstat.isDirectory()) {
         await walk(check.realCandidate, nextRel);
-        if (!opts.dryRun) await safeRemoveDirIfEmpty(realRoot, check.realCandidate, false);
+        if (!opts.dryRun) {
+          const rmDir = await safeRemoveDirIfEmpty(realRoot, check.realCandidate, false);
+          if (!rmDir.ok) noteBlocked(rmDir.reason, check.realCandidate);
+        }
       } else if (check.lstat.isFile()) {
-        if (opts.shouldDeleteFile && !opts.shouldDeleteFile(check.realCandidate, nextRel)) {
-          kept = true;
-          continue;
-        }
+        if (opts.shouldDeleteFile && !opts.shouldDeleteFile(check.realCandidate, nextRel)) { kept = true; continue; }
         const res = await safeUnlinkFile(realRoot, check.realCandidate, opts.dryRun);
-        if (res.ok) {
-          freed += res.bytes;
-          opts.deletedPaths.push(check.realCandidate);
-        } else if (res.reason === "permission_denied") {
-          opts.permissionDeniedPaths.push(check.realCandidate);
-          kept = true;
-        } else if (res.reason !== "missing") {
-          kept = true;
-        }
+        if (res.ok) { freed += res.bytes; opts.deletedPaths.push(check.realCandidate); }
+        else noteBlocked(res.reason, check.realCandidate);
       }
     }
   };
   await walk(realRoot, []);
   if (opts.removeRootIfEmpty && !kept) {
-    if (opts.dryRun) {
-      opts.deletedPaths.push(realRoot);
-    } else if ((await fs.readdir(realRoot).catch(() => ["x"])).length === 0) {
-      const rmErr = await fs.rmdir(realRoot).then(() => null, (err: NodeJS.ErrnoException) => err);
-      if (!rmErr) opts.deletedPaths.push(realRoot);
-      else if (rmErr.code === "EACCES" || rmErr.code === "EPERM") opts.permissionDeniedPaths.push(realRoot);
+    if (opts.dryRun) { opts.deletedPaths.push(realRoot); } else {
+      try {
+        if ((await fs.readdir(realRoot)).length === 0) { await fs.rmdir(realRoot); opts.deletedPaths.push(realRoot); }
+      } catch (err) {
+        if (isPermErr(err)) opts.permissionDeniedPaths.push(realRoot);
+      }
     }
   }
   return freed;
@@ -177,15 +207,15 @@ export async function cleanupCompanyFiles(db: Db, companyId: string, opts: Clean
   const instanceRoot = resolveEffectiveInstanceRoot({ instanceRoot: opts.instanceRoot, env: opts.env });
   const realInst = (await fs.realpath(instanceRoot).catch(() => null)) ?? path.resolve(instanceRoot);
   const groups = await resolveCompanyScopedArtifactRoots(db, companyId, { instanceRoot, env: opts.env });
-  const preservedConfigPaths = await preserveCodexHomeConfigs(companyId, instanceRoot, opts.env, opts.dryRun);
-  const storageRoot = path.resolve(path.join(instanceRoot, "data", "storage", companyId));
-  const workProductRoot = groups.find((g) => g.classId === "produced_work_media")?.paths.find((p) => path.resolve(p) !== storageRoot) ?? null;
-  const ctx = await loadCompanyContext(db, companyId, workProductRoot);
-
   const deletedPaths: string[] = [];
   const skippedExternalPaths: string[] = [];
   const permissionDeniedPaths: string[] = [];
   const ownedInstanceDirs: string[] = [];
+  const preservedConfigPaths = await preserveCodexSnapshotSafely(companyId, instanceRoot, opts.dryRun, permissionDeniedPaths);
+  const storageRoot = path.resolve(path.join(instanceRoot, "data", "storage", companyId));
+  const workProductRoot = groups.find((g) => g.classId === "produced_work_media")?.paths.find((p) => path.resolve(p) !== storageRoot) ?? null;
+  const ctx = await loadCompanyContext(db, companyId, workProductRoot);
+
   let freedBytes = 0;
   const purgeOwned = async (dir: string, trackResidual = true, shouldDeleteFile?: (f: string, rel: string[]) => boolean) => {
     if (trackResidual) ownedInstanceDirs.push(dir);
@@ -199,7 +229,7 @@ export async function cleanupCompanyFiles(db: Db, companyId: string, opts: Clean
     if (group.classId === "imagegen_cache" || group.classId === "build_scratch" || group.classId === "session_logs") continue;
     for (const target of group.paths) {
       const resolved = path.resolve(target);
-      if (group.classId === "work_clones" && (ctx.projectCwds.has(resolved) || (!isInside(resolved, realInst) && !isInside(resolved, instanceRoot)))) {
+      if (group.classId === "work_clones" && (pathsOverlap(await resolvePathVariants(target), ctx.projectCwds) || (!isInside(resolved, realInst) && !isInside(resolved, instanceRoot)))) {
         if (await fs.lstat(resolved).catch(() => null)) skippedExternalPaths.push(resolved);
         continue;
       }
@@ -212,7 +242,7 @@ export async function cleanupCompanyFiles(db: Db, companyId: string, opts: Clean
           if (opts.mode === "purge") await purgeOwned(resolved);
           continue;
         }
-        if (ctx.sharedWorkProductRoot || ctx.projectCwds.has(resolved)) {
+        if (ctx.sharedWorkProductRoot || pathsOverlap(await resolvePathVariants(target), ctx.projectCwds)) {
           skippedExternalPaths.push(resolved);
         } else if (opts.mode === "purge") {
           await purgeOwned(resolved);

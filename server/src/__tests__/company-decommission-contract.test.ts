@@ -112,7 +112,7 @@ describeDb("company decommission & ephemeral test guard contracts", () => {
 
     await Promise.all([
       write(path.join(instanceRoot, "companies", companyId, "codex-home", "config.toml"), "model = \"gpt-5\"\n"),
-      write(path.join(instanceRoot, "companies", companyId, "codex-home", "plugins-manifest.json"), "{\"v\":1}\n"),
+      write(path.join(instanceRoot, "companies", companyId, "codex-home", "plugins", "paperclip-plugin", "manifest.json"), "{\"v\":1}\n"),
       write(path.join(instanceRoot, "companies", companyId, "codex-home", "sessions", "s1.jsonl"), "{}\n"),
       write(path.join(instanceRoot, "companies", companyId, "services", "svc.log"), "log"),
       write(path.join(instanceRoot, "skills", companyId, "skill.md"), "# skill"),
@@ -182,7 +182,10 @@ describeDb("company decommission & ephemeral test guard contracts", () => {
 
     await expect(fs.stat(a.finalContent)).resolves.toBeDefined();
     await expect(fs.stat(a.citationsFile)).resolves.toBeDefined();
-    await expect(fs.stat(path.join(instanceRoot, "data", "audit", "company-decommissions", `${a.companyId}-config`, "config.toml"))).resolves.toBeDefined();
+    const configAuditDir = path.join(instanceRoot, "data", "audit", "company-configs", a.companyId);
+    await expect(fs.stat(path.join(configAuditDir, "config.toml"))).resolves.toBeDefined();
+    const manifestA = JSON.parse(await fs.readFile(path.join(configAuditDir, "plugins-manifest.json"), "utf8"));
+    expect(manifestA.plugins.map((p: { name: string }) => p.name)).toContain("paperclip-plugin");
     await expect(fs.stat(a.attemptMedia)).rejects.toThrow();
     await expect(fs.stat(a.imgCache)).rejects.toThrow();
     await expect(fs.stat(path.join(instanceRoot, "companies", a.companyId))).rejects.toThrow();
@@ -212,10 +215,16 @@ describeDb("company decommission & ephemeral test guard contracts", () => {
 
     expect(await db.select().from(companies).where(eq(companies.id, a.companyId))).toHaveLength(0);
     await expect(fs.stat(a.wpRoot)).rejects.toThrow();
-    await expect(fs.stat(path.join(instanceRoot, "data", "audit", "company-decommissions", `${a.companyId}-config`, "config.toml"))).resolves.toBeDefined();
+    const configAuditDir = path.join(instanceRoot, "data", "audit", "company-configs", a.companyId);
+    await expect(fs.stat(path.join(configAuditDir, "config.toml"))).resolves.toBeDefined();
+    const manifestA = JSON.parse(await fs.readFile(path.join(configAuditDir, "plugins-manifest.json"), "utf8"));
+    expect(manifestA.plugins.map((p: { name: string }) => p.name)).toContain("paperclip-plugin");
 
-    const auditPrefix = path.resolve(path.join(instanceRoot, "data", "audit", "company-decommissions"));
-    const leaked = (await walkAllPaths(instanceRoot)).filter((p) => !p.startsWith(auditPrefix) && (p.includes(a.companyId) || p.includes(a.agentId)));
+    const auditDecommPrefix = path.resolve(path.join(instanceRoot, "data", "audit", "company-decommissions"));
+    const auditConfigPrefix = path.resolve(path.join(instanceRoot, "data", "audit", "company-configs"));
+    const leaked = (await walkAllPaths(instanceRoot)).filter(
+      (p) => !p.startsWith(auditDecommPrefix) && !p.startsWith(auditConfigPrefix) && (p.includes(a.companyId) || p.includes(a.agentId)),
+    );
     expect(leaked).toEqual([]);
     expect(await db.select().from(companies).where(eq(companies.id, b.companyId))).toHaveLength(1);
     await expect(fs.stat(b.finalContent)).resolves.toBeDefined();

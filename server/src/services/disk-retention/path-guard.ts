@@ -96,10 +96,10 @@ function classifyNonFatalFsCode(err: unknown): { reason: "permission_denied" | "
   return null;
 }
 
-async function safeAssertContained(
+export async function safeAssertContained(
   realRoot: string,
   targetPath: string,
-): Promise<ContainedEntryResult | { ok: false; reason: string; errorCode: string }> {
+): Promise<ContainedEntryResult | { ok: false; reason: "permission_denied" | "busy_or_locked" | "missing"; errorCode: string }> {
   try {
     return await assertContainedEntry(realRoot, targetPath);
   } catch (err) {
@@ -181,14 +181,11 @@ export async function pruneEmptySubdirs(
   const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     const childPath = path.join(dirPath, entry.name);
-    const check = await assertContainedEntry(realRoot, childPath);
+    const check = await safeAssertContained(realRoot, childPath);
     if (!check.ok || !check.lstat.isDirectory()) continue;
     await pruneEmptySubdirs(realRoot, check.realCandidate, dryRun);
     if (!dryRun) {
-      const remaining = await fs.readdir(check.realCandidate).catch(() => ["nonempty"]);
-      if (remaining.length === 0) {
-        await fs.rmdir(check.realCandidate).catch(() => undefined);
-      }
+      await safeRemoveDirIfEmpty(realRoot, check.realCandidate, false);
     }
   }
 }
@@ -203,7 +200,7 @@ export async function measureContainedDirectory(
     const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const childPath = path.join(currentDir, entry.name);
-      const check = await assertContainedEntry(realRoot, childPath);
+      const check = await safeAssertContained(realRoot, childPath);
       if (!check.ok) continue;
       if (check.lstat.isDirectory()) {
         await walk(check.realCandidate);
