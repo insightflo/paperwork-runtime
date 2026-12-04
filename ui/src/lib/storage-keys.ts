@@ -8,9 +8,9 @@
  */
 
 function safeLocalStorage(): Storage | null {
-  if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    if (typeof window !== "undefined") return window.localStorage ?? null;
+    return (globalThis as { localStorage?: Storage }).localStorage ?? null;
   } catch {
     return null;
   }
