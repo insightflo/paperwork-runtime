@@ -382,7 +382,6 @@ Returns scheduler heartbeat state (instance admin).
 
 ```
 GET /api/companies/{companyId}/org.svg
-GET /api/companies/{companyId}/org.png
 ```
 
-Returns the org chart as an SVG or PNG image.
+Returns the org chart as an SVG image (`org.png` is discontinued and returns `410 Gone`).

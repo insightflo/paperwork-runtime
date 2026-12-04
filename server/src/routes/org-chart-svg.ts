@@ -1,7 +1,7 @@
 /**
  * Server-side SVG renderer for Paperclip org charts.
  * Supports 5 visual styles: monochrome, nebula, circuit, warmth, schematic.
- * Pure SVG output — no browser/Playwright needed. PNG via sharp.
+ * Pure SVG output — no browser/Playwright needed.
  */
 
 export interface OrgNode {
@@ -539,15 +539,4 @@ export function renderOrgChartSvg(orgTree: OrgNode[], style: OrgChartStyle = "wa
     ${renderCards(layout, theme)}
   </g>
 </svg>`;
-}
-
-export async function renderOrgChartPng(orgTree: OrgNode[], style: OrgChartStyle = "warmth"): Promise<Buffer> {
-  const svg = renderOrgChartSvg(orgTree, style);
-  const sharpModule = await import("sharp");
-  const sharp = sharpModule.default;
-  // Render at 2x density for retina quality, resize to exact target dimensions
-  return sharp(Buffer.from(svg), { density: 144 })
-    .resize(TARGET_W, TARGET_H)
-    .png()
-    .toBuffer();
 }

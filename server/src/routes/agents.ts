@@ -57,7 +57,7 @@ import type { AgentApiKeyResponsibilityContext } from "../services/agent-api-key
 import { logger } from "../middleware/logger.js";
 import { redactEventPayload } from "../redaction.js";
 import { redactCurrentUserValue } from "../log-redaction.js";
-import { renderOrgChartSvg, renderOrgChartPng, type OrgNode, type OrgChartStyle, ORG_CHART_STYLES } from "./org-chart-svg.js";
+import { renderOrgChartSvg, type OrgNode, type OrgChartStyle, ORG_CHART_STYLES } from "./org-chart-svg.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {
   NOT_WAITING_ON_OPERATOR_APPROVAL,
@@ -969,16 +969,9 @@ export function agentRoutes(db: Db) {
     res.send(svg);
   });
 
-  router.get("/companies/:companyId/org.png", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
-    const style = (ORG_CHART_STYLES.includes(req.query.style as OrgChartStyle) ? req.query.style : "warmth") as OrgChartStyle;
-    const tree = await svc.orgForCompany(companyId);
-    const leanTree = tree.map((node) => toLeanOrgNode(node as Record<string, unknown>));
-    const png = await renderOrgChartPng(leanTree as unknown as OrgNode[], style);
-    res.setHeader("Content-Type", "image/png");
-    res.setHeader("Cache-Control", "no-cache");
-    res.send(png);
+  router.get("/companies/:companyId/org.png", (req, res) => {
+    assertCompanyAccess(req, req.params.companyId as string);
+    res.status(410).json({ error: "PNG org chart export is no longer supported; use GET /api/companies/:companyId/org.svg" });
   });
 
   router.get("/companies/:companyId/agent-configurations", async (req, res) => {
