@@ -1,7 +1,8 @@
 import type { Project } from "@paperclipai/shared";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
-export const PROJECT_ORDER_UPDATED_EVENT = "paperclip:project-order-updated";
-const PROJECT_ORDER_STORAGE_PREFIX = "paperclip.projectOrder";
+export const PROJECT_ORDER_UPDATED_EVENT = "paperwork:project-order-updated";
+const PROJECT_ORDER_STORAGE_PREFIX = "paperwork.projectOrder";
 const ANONYMOUS_USER_ID = "anonymous";
 
 type ProjectOrderUpdatedDetail = {
@@ -26,7 +27,7 @@ export function getProjectOrderStorageKey(companyId: string, userId: string | nu
 
 export function readProjectOrder(storageKey: string): string[] {
   try {
-    const raw = localStorage.getItem(storageKey);
+    const raw = readPaperworkStorageItem(storageKey);
     if (!raw) return [];
     return normalizeIdList(JSON.parse(raw));
   } catch {
@@ -36,11 +37,7 @@ export function readProjectOrder(storageKey: string): string[] {
 
 export function writeProjectOrder(storageKey: string, orderedIds: string[]) {
   const normalized = normalizeIdList(orderedIds);
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(normalized));
-  } catch {
-    // Ignore storage write failures in restricted browser contexts.
-  }
+  writePaperworkStorageItem(storageKey, JSON.stringify(normalized));
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent<ProjectOrderUpdatedDetail>(PROJECT_ORDER_UPDATED_EVENT, {

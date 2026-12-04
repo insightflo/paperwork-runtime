@@ -7,6 +7,7 @@ import {
   sortProjectsByStoredOrder,
   writeProjectOrder,
 } from "../lib/project-order";
+import { matchesPaperworkStorageEventKey } from "../lib/storage-keys";
 
 type UseProjectOrderParams = {
   projects: Project[];
@@ -58,7 +59,7 @@ export function useProjectOrder({ projects, companyId, userId }: UseProjectOrder
     };
 
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== storageKey) return;
+      if (!matchesPaperworkStorageEventKey(event.key, storageKey)) return;
       syncFromIds(readProjectOrder(storageKey));
     };
     const onCustomEvent = (event: Event) => {

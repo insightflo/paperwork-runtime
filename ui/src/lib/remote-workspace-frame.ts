@@ -26,7 +26,8 @@ export interface RemoteWorkspaceFrame {
 
 export type FrameStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
-const FRAME_KEY_PREFIX = "paperclip:remote-frame:v1:";
+const FRAME_KEY_PREFIX = "paperwork:remote-frame:v1:";
+const LEGACY_FRAME_KEY_PREFIX = "paperclip:remote-frame:v1:";
 const RECENT_AGENTS_CAP = 4;
 export const FRAME_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -34,8 +35,8 @@ function defaultStorage(): FrameStorage | null {
   return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
 }
 
-function frameKey(accountId: string, serverId: string): string {
-  return `${FRAME_KEY_PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(serverId)}`;
+function frameKey(accountId: string, serverId: string, prefix = FRAME_KEY_PREFIX): string {
+  return `${prefix}${encodeURIComponent(accountId)}:${encodeURIComponent(serverId)}`;
 }
 
 function asOptionalString(value: unknown): string | null | undefined {
@@ -107,9 +108,21 @@ export function readRemoteWorkspaceFrame(
   nowMs: number = Date.now(),
 ): RemoteWorkspaceFrame | null {
   if (!storage) return null;
+  const primaryKey = frameKey(accountId, serverId);
   try {
-    const encoded = storage.getItem(frameKey(accountId, serverId));
-    return encoded ? decodeFrame(JSON.parse(encoded), nowMs) : null;
+    const encoded = storage.getItem(primaryKey);
+    if (encoded !== null) return decodeFrame(JSON.parse(encoded), nowMs);
+    const legacyEncoded = storage.getItem(frameKey(accountId, serverId, LEGACY_FRAME_KEY_PREFIX));
+    if (legacyEncoded === null) return null;
+    const decoded = decodeFrame(JSON.parse(legacyEncoded), nowMs);
+    if (decoded) {
+      try {
+        storage.setItem(primaryKey, legacyEncoded);
+      } catch {
+        // Best-effort in-place migration.
+      }
+    }
+    return decoded;
   } catch {
     return null;
   }
@@ -151,6 +164,7 @@ export function saveRemoteWorkspaceFrame(
   };
   try {
     storage.setItem(frameKey(accountId, serverId), JSON.stringify(frame));
+    storage.removeItem(frameKey(accountId, serverId, LEGACY_FRAME_KEY_PREFIX));
   } catch {
     return frame;
   }
@@ -163,12 +177,27 @@ export function deleteRemoteWorkspaceFrames(
   storage: FrameStorage | null = defaultStorage(),
 ): void {
   if (!storage) return;
-  const accountPrefix = accountId === null ? FRAME_KEY_PREFIX : `${FRAME_KEY_PREFIX}${encodeURIComponent(accountId)}:`;
-  const keepKeys = new Set(accountId === null ? [] : keepServerIds.map((id) => frameKey(accountId, id)));
+  const encodedAccount = accountId === null ? "" : `${encodeURIComponent(accountId)}:`;
+  const accountPrefix = `${FRAME_KEY_PREFIX}${encodedAccount}`;
+  const legacyAccountPrefix = `${LEGACY_FRAME_KEY_PREFIX}${encodedAccount}`;
+  const keepKeys = new Set(
+    accountId === null
+      ? []
+      : keepServerIds.flatMap((id) => [
+          frameKey(accountId, id),
+          frameKey(accountId, id, LEGACY_FRAME_KEY_PREFIX),
+        ]),
+  );
   const keysToDelete: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
-    if (key && key.startsWith(accountPrefix) && !keepKeys.has(key)) keysToDelete.push(key);
+    if (
+      key &&
+      (key.startsWith(accountPrefix) || key.startsWith(legacyAccountPrefix)) &&
+      !keepKeys.has(key)
+    ) {
+      keysToDelete.push(key);
+    }
   }
   for (const key of keysToDelete) storage.removeItem(key);
 }
