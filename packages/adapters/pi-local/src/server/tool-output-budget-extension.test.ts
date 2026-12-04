@@ -144,3 +144,76 @@ describe("pi exact-duplicate tool output memoization", () => {
     expect(await handler(textEvent(text))).toBeUndefined();
   });
 });
+
+describe("pi tool result details byte cap", () => {
+  it("defaults detailsTextBytes to 2KB and prioritizes PAPERWORK_* over PAPERCLIP_*", () => {
+    expect(resolvePiToolOutputBudgets({}).detailsTextBytes).toBe(2_000);
+    expect(resolvePiToolOutputBudgets({
+      PAPERWORK_PI_TOOL_DETAILS_MAX_BYTES: "1500",
+      PAPERCLIP_PI_TOOL_DETAILS_MAX_BYTES: "3000",
+    }).detailsTextBytes).toBe(1_500);
+    expect(resolvePiToolOutputBudgets({
+      PAPERCLIP_PI_TOOL_DETAILS_MAX_BYTES: "2500",
+    }).detailsTextBytes).toBe(2_500);
+  });
+
+  it("caps 51KB details.truncation.content while preserving fullOutputPath and scalar counts", () => {
+    const fullOutputPath = "/tmp/paperwork/full-output-12345.log";
+    const patch = budgetToolResultPayload({
+      content: [{ type: "text", text: "short summary" }],
+      details: {
+        fullOutputPath,
+        truncation: {
+          content: "z".repeat(52_000),
+          truncated: false,
+          truncatedBy: "bytes",
+          totalLines: 900,
+          totalBytes: 52_000,
+          outputLines: 120,
+          outputBytes: 51_200,
+          maxLines: 2000,
+          maxBytes: 51200,
+          lastLinePartial: false,
+          firstLineExceedsLimit: false,
+        },
+      },
+    });
+
+    expect(patch).not.toBeNull();
+    expect(patch?.content).toBeUndefined();
+    const details = patch?.details as {
+      fullOutputPath: string;
+      truncation: Record<string, unknown>;
+    };
+    expect(details.fullOutputPath).toBe(fullOutputPath);
+    expect(byteLength(String(details.truncation.content))).toBeLessThanOrEqual(2_000);
+    expect(details.truncation.truncated).toBe(true);
+    expect(details.truncation.truncatedBy).toBe("bytes");
+    expect(details.truncation.totalLines).toBe(900);
+    expect(details.truncation.totalBytes).toBe(52_000);
+    expect(details.truncation.outputLines).toBe(120);
+    expect(details.truncation.outputBytes).toBe(51_200);
+  });
+
+  it("caps 50KB edit diff/patch strings while preserving firstChangedLine and caps details on duplicate hit", async () => {
+    const handler = createToolResultHarness();
+    const text = largeText("same-edit-output-");
+    const bigDetails = {
+      diff: "+".repeat(50_000),
+      patch: "-".repeat(50_000),
+      firstChangedLine: 42,
+    };
+
+    const first = await handler(textEvent(text, { details: bigDetails }));
+    const firstDetails = first?.details as { diff: string; patch: string; firstChangedLine: number };
+    expect(byteLength(firstDetails.diff)).toBeLessThanOrEqual(2_000);
+    expect(byteLength(firstDetails.patch)).toBeLessThanOrEqual(2_000);
+    expect(firstDetails.firstChangedLine).toBe(42);
+
+    const dup = await handler(textEvent(text, { details: bigDetails }));
+    const dupDetails = dup?.details as { diff: string; patch: string; firstChangedLine: number };
+    expect(byteLength(dupDetails.diff)).toBeLessThanOrEqual(2_000);
+    expect(byteLength(dupDetails.patch)).toBeLessThanOrEqual(2_000);
+    expect(dupDetails.firstChangedLine).toBe(42);
+  });
+});
