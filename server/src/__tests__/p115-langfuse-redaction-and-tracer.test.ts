@@ -12,7 +12,7 @@ import {
   SECRET_ORIGIN_REDACTED_MARKER,
   toUnixNanoString,
 } from "../lib/observability/index.js";
-import { withSpan } from "../lib/tracer.js";
+import { shouldSkipLangfuseSpan, withSpan } from "../lib/tracer.js";
 
 const ENV_KEYS = [
   "PAPERWORK_LANGFUSE_ENABLED",
@@ -137,5 +137,67 @@ describe("P1-15 redaction, UTF-8 byte cap, deterministic IDs, and tracer bridge"
     expect(enqueueSpy).toHaveBeenCalledTimes(2);
     expect(enqueueSpy.mock.calls[1][0].statusCode).toBe(2);
     expect(enqueueSpy.mock.calls[1][0].statusMessage).toContain("boom");
+  });
+
+  it("suppresses idle scheduler.claimAndWakeup and skip_if_ok OK spans while preserving active and error spans", async () => {
+    process.env.PAPERWORK_LANGFUSE_ENABLED = "1";
+    process.env.LANGFUSE_PUBLIC_KEY = "pk-test";
+    process.env.LANGFUSE_SECRET_KEY = "sk-test";
+    process.env.LANGFUSE_BASE_URL = "http://127.0.0.1:3000";
+
+    const exporter = getObservabilityExporter();
+    const enqueueSpy = vi.spyOn(exporter, "enqueueSpan").mockImplementation(() => {});
+
+    // 1. Idle scheduler.claimAndWakeup (claimed_count = 0, OK) -> suppressed
+    await withSpan("scheduler.claimAndWakeup", {}, async (span) => {
+      span.setAttribute("scheduler.claimed_count", 0);
+    });
+    expect(enqueueSpy).not.toHaveBeenCalled();
+
+    // 2. Active scheduler.claimAndWakeup (claimed_count = 2, OK) -> emitted
+    await withSpan("scheduler.claimAndWakeup", {}, async (span) => {
+      span.setAttribute("scheduler.claimed_count", 2);
+    });
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueSpy.mock.calls[0][0].name).toBe("scheduler.claimAndWakeup");
+    expect(enqueueSpy.mock.calls[0][0].attributes["scheduler.claimed_count"]).toBe(2);
+    expect(enqueueSpy.mock.calls[0][0].statusCode).toBe(1);
+
+    // 3. Idle scheduler.claimAndWakeup throwing error -> ALWAYS emitted
+    await expect(
+      withSpan("scheduler.claimAndWakeup", {}, async (span) => {
+        span.setAttribute("scheduler.claimed_count", 0);
+        throw new Error("db timeout");
+      }),
+    ).rejects.toThrow("db timeout");
+    expect(enqueueSpy).toHaveBeenCalledTimes(2);
+    expect(enqueueSpy.mock.calls[1][0].statusCode).toBe(2);
+    expect(enqueueSpy.mock.calls[1][0].statusMessage).toContain("db timeout");
+
+    // 4. Generic skip_if_ok attribute suppresses OK span but emits on error
+    await withSpan("any.poll", {}, async (span) => {
+      span.setAttribute("paperwork.observability.skip_if_ok", true);
+    });
+    expect(enqueueSpy).toHaveBeenCalledTimes(2);
+
+    await expect(
+      withSpan("any.poll", {}, async (span) => {
+        span.setAttribute("paperwork.observability.skip_if_ok", true);
+        throw new Error("poll failed");
+      }),
+    ).rejects.toThrow("poll failed");
+    expect(enqueueSpy).toHaveBeenCalledTimes(3);
+    expect(enqueueSpy.mock.calls[2][0].statusCode).toBe(2);
+  });
+
+  it("evaluates shouldSkipLangfuseSpan rules deterministically", () => {
+    expect(shouldSkipLangfuseSpan("scheduler.claimAndWakeup", { "scheduler.claimed_count": 0 }, 1)).toBe(true);
+    expect(shouldSkipLangfuseSpan("scheduler.claimAndWakeup", { "scheduler.claimed_count": 1 }, 1)).toBe(false);
+    expect(shouldSkipLangfuseSpan("scheduler.claimAndWakeup", {}, 1)).toBe(false);
+    expect(shouldSkipLangfuseSpan("scheduler.claimAndWakeup", { "scheduler.claimed_count": 0 }, 2)).toBe(false);
+    expect(shouldSkipLangfuseSpan("any.poll", { "paperwork.observability.skip_if_ok": true }, 1)).toBe(true);
+    expect(shouldSkipLangfuseSpan("any.poll", { "paperwork.observability.skip_if_ok": true }, 2)).toBe(false);
+    expect(shouldSkipLangfuseSpan("any.poll", { "paperwork.observability.skip_if_ok": false }, 1)).toBe(false);
+    expect(shouldSkipLangfuseSpan("heartbeat.run", {}, 1)).toBe(false);
   });
 });
