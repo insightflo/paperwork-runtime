@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
-  agents, agentWakeupRequests, companies, executionWorkspaces,
+  agents, agentWakeupRequests, companies, executionWorkspaces, heartbeatRuns,
   routines, schedules, workflowRuns, workspaceRuntimeServices,
 } from "@paperclipai/db";
 import type {
@@ -15,7 +15,9 @@ import { badRequest, conflict, notFound } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { logActivity } from "../activity-log.js";
 import { resolveEffectiveInstanceRoot, resolveManagedArtifactDir } from "../disk-retention/artifact-resolver.js";
+import { setHeartbeatRunStatus } from "../heartbeat-queue-lifecycle.js";
 import { extractRows } from "../heartbeat-run-output-retention-shared.js";
+import { updateWorkflowRunStatus } from "../workflow/workflow-store.js";
 import { stopRuntimeServicesForExecutionWorkspace } from "../workspace-runtime.js";
 import { purgeCompanyDbRowsInTx } from "./db-purge.js";
 import { cleanupCompanyFiles } from "./fs-cleanup.js";
@@ -88,23 +90,54 @@ async function quiesceCompanyExecution(db: Db, companyId: string, cancelInFlight
   let cancelledRuns = 0;
   const now = new Date();
   if (cancelInFlightRuns) {
-    const cancelledRes = extractRows(await db.execute(sql`
-      UPDATE heartbeat_runs SET status = 'cancelled', finished_at = COALESCE(finished_at, ${now.toISOString()}::timestamptz),
-        settled_at = CASE WHEN finalization_version > 0 AND settled_at IS NULL THEN ${now.toISOString()}::timestamptz ELSE settled_at END,
-        terminal_outcome = COALESCE(terminal_outcome, 'cancelled'),
-        terminal_decided_at = COALESCE(terminal_decided_at, ${now.toISOString()}::timestamptz),
-        terminal_decision_source = COALESCE(terminal_decision_source, 'company_decommission'),
-        error = COALESCE(error, 'Company decommissioned'), updated_at = ${now.toISOString()}::timestamptz
-      WHERE company_id = ${companyId}::uuid AND (status IN ('queued', 'running') OR (finalization_version > 0 AND settled_at IS NULL))
-      RETURNING id
-    `));
-    cancelledRuns = cancelledRes.length;
+    const runsToCancel = await db
+      .select({
+        id: heartbeatRuns.id,
+        status: heartbeatRuns.status,
+        finishedAt: heartbeatRuns.finishedAt,
+        finalizationVersion: heartbeatRuns.finalizationVersion,
+        settledAt: heartbeatRuns.settledAt,
+        terminalOutcome: heartbeatRuns.terminalOutcome,
+        terminalDecidedAt: heartbeatRuns.terminalDecidedAt,
+        terminalDecisionSource: heartbeatRuns.terminalDecisionSource,
+        error: heartbeatRuns.error,
+      })
+      .from(heartbeatRuns)
+      .where(and(
+        eq(heartbeatRuns.companyId, companyId),
+        or(
+          inArray(heartbeatRuns.status, ["queued", "running"]),
+          and(gt(heartbeatRuns.finalizationVersion, 0), isNull(heartbeatRuns.settledAt)),
+        ),
+      ));
+    for (const run of runsToCancel) {
+      const nextStatus = run.status === "queued" || run.status === "running" ? "cancelled" : run.status;
+      const updated = await setHeartbeatRunStatus(
+        db,
+        run.id,
+        nextStatus,
+        {
+          finishedAt: run.finishedAt ?? now,
+          settledAt: run.finalizationVersion > 0 && !run.settledAt ? now : run.settledAt,
+          terminalOutcome: run.terminalOutcome ?? "cancelled",
+          terminalDecidedAt: run.terminalDecidedAt ?? now,
+          terminalDecisionSource: run.terminalDecisionSource ?? "company_decommission",
+          error: run.error ?? "Company decommissioned",
+        },
+        { expectedStatuses: [run.status], deferLiveEvent: true },
+      );
+      if (updated) cancelledRuns += 1;
+    }
     await db.update(agentWakeupRequests)
       .set({ status: "cancelled", finishedAt: now, error: "Company decommissioned", updatedAt: now })
       .where(and(eq(agentWakeupRequests.companyId, companyId), inArray(agentWakeupRequests.status, ["queued", "claimed", "deferred_issue_execution"])));
-    await db.update(workflowRuns)
-      .set({ status: "cancelled", completedAt: now })
+    const openWorkflowRuns = await db
+      .select({ id: workflowRuns.id })
+      .from(workflowRuns)
       .where(and(eq(workflowRuns.companyId, companyId), inArray(workflowRuns.status, ["pending", "running"])));
+    for (const wf of openWorkflowRuns) {
+      await updateWorkflowRunStatus(db, wf.id, "cancelled");
+    }
   }
   const stoppedRuntimeServices = await stopCompanyRuntimeServices(db, companyId);
   const counts = await db.transaction(async (tx) => {
