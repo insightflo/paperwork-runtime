@@ -848,7 +848,7 @@ export async function createApp(
       const indexHtml = applyUiBranding(fs.readFileSync(path.join(uiDist, "index.html"), "utf-8"));
       mountStaticUi(app, uiDist, indexHtml);
     } else {
-      console.warn("[paperclip] UI dist not found; running in API-only mode");
+      console.warn("[paperwork] UI dist not found; running in API-only mode");
     }
   }
 
