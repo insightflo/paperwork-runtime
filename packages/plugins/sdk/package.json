@@ -1,7 +1,7 @@
 {
   "name": "@paperclipai/plugin-sdk",
   "version": "1.0.0",
-  "description": "Stable public API for Paperclip plugins — worker-side context and UI bridge hooks",
+  "description": "Stable public API for Paperwork plugins — worker-side context and UI bridge hooks",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/insightflo/paperwork-runtime",
   "bugs": {

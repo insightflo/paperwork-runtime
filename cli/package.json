@@ -1,14 +1,14 @@
 {
   "name": "paperclipai",
   "version": "0.3.2",
-  "description": "Paperclip CLI — orchestrate AI agent teams to run a business",
+  "description": "Paperwork CLI — orchestrate AI agent teams to run a business",
   "type": "module",
   "bin": {
     "paperclipai": "./dist/index.js",
     "paperwork": "./dist/index.js"
   },
   "keywords": [
-    "paperclip",
+    "paperwork",
     "ai",
     "agents",
     "orchestration",
