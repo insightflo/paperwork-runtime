@@ -125,7 +125,11 @@ export async function runDiskRetentionSweep(
       );
     }
 
-    const quarantineInstanceRoot = opts.quarantineOpts?.instanceRoot ?? opts.agentWorkspacesOpts?.instanceRoot ?? opts.serviceLogsOpts?.instanceRoot;
+    const quarantineInstanceRoot =
+      opts.quarantineOpts?.instanceRoot ??
+      opts.agentWorkspacesOpts?.instanceRoot ??
+      opts.serviceLogsOpts?.instanceRoot ??
+      opts.buildScratchOpts?.instanceRoot;
     const quarantinePurge = await purgeExpiredQuarantine({
       instanceRoot: quarantineInstanceRoot,
       now: opts.now,
