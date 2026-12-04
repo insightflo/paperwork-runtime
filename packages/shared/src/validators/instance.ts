@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  instanceDiskRetentionSettingsSchema,
+  patchInstanceDiskRetentionSettingsSchema,
+} from "./disk-retention.js";
 
 /** 판단(Jev) 엔드포인트 오버라이드 — http(s) 만, userinfo/query/fragment 금지, 2048자 이하. null 은 해제. */
 export const judgmentBaseUrlSchema = z
@@ -84,6 +88,7 @@ export const instanceGeneralSettingsSchema = z.object({
   hiddenModels: hiddenModelsSchema.optional(),
   promptCacheTtl: promptCacheTtlSchema.optional(),
   providerAccountPoolStrategy: providerAccountPoolStrategySchema.optional(),
+  diskRetention: instanceDiskRetentionSettingsSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
@@ -91,6 +96,7 @@ export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
     llmStructuredApiKeyConfigured: true,
     judgmentApiKeyConfigured: true,
     llmStructuredProviders: true,
+    diskRetention: true,
   })
   .partial()
   .extend({
@@ -101,6 +107,7 @@ export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
     llmStructuredProviders: z.array(llmStructuredProviderPatchItemSchema).max(20)
       .refine((items) => new Set(items.map(({ id }) => id)).size === items.length, "Provider IDs must be unique").optional(),
     llmStructuredDefaultProviderId: llmStructuredProviderIdSchema.nullable().optional(),
+    diskRetention: patchInstanceDiskRetentionSettingsSchema.nullable().optional(),
   });
 
 export const instanceExperimentalSettingsSchema = z.object({

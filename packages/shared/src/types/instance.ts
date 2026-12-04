@@ -1,3 +1,5 @@
+import type { InstanceDiskRetentionSettings } from "./disk-retention.js";
+
 export interface LlmStructuredProvider {
   id: string;
   name: string;
@@ -33,6 +35,8 @@ export interface InstanceGeneralSettings {
   promptCacheTtl?: "default" | "5m" | "1h";
   /** 제공자 계정 풀 선택 전략. 미설정(undefined)이면 earliest_reset. */
   providerAccountPoolStrategy?: "earliest_reset" | "round_robin" | "manual";
+  /** 디스크 보존 정책 오버라이드. 미설정(undefined)이면 환경변수/제품 기본값 사용. */
+  diskRetention?: InstanceDiskRetentionSettings;
 }
 
 export interface InstanceExperimentalSettings {
