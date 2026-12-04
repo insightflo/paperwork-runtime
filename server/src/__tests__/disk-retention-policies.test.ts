@@ -47,7 +47,7 @@ describe("disk retention config precedence and disable semantics", () => {
     } as unknown as NodeJS.ProcessEnv;
 
     const effective = resolveEffectiveDiskRetentionPolicyFromSettings(
-      { sessionLogRetentionDays: 15, dbDumpKeep: 0 },
+      { sessionLogRetentionDays: 15, dbDumpKeep: 0, quarantineGraceDays: 0 },
       env,
     );
 
@@ -62,6 +62,8 @@ describe("disk retention config precedence and disable semantics", () => {
     expect(effective.includeSharedCliSessions.value).toBe(false);
     expect(effective.dbDumpKeep.value).toBe(0);
     expect(effective.dbDumpKeep.source).toBe("db");
+    expect(effective.quarantineGraceDays?.value).toBe(0);
+    expect(effective.quarantineGraceDays?.source).toBe("db");
   });
 });
 
