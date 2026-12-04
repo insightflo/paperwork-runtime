@@ -534,8 +534,8 @@ export interface PluginLoader {
  * @see PLUGIN_SPEC.md §10 — Package Contract
  */
 export function isPluginPackageName(name: string): boolean {
-  if (name.startsWith(NPM_PLUGIN_PACKAGE_PREFIX)) return true;
-  // Also accept scoped packages like @acme/plugin-linear or @paperclipai/plugin-*
+  if (name.startsWith("paperwork-plugin-") || name.startsWith(NPM_PLUGIN_PACKAGE_PREFIX)) return true;
+  // Also accept scoped packages like @acme/plugin-linear or @paperwork/plugin-*
   if (name.includes("/")) {
     const localPart = name.split("/")[1] ?? "";
     return localPart.startsWith("plugin-");
@@ -557,31 +557,30 @@ async function readPackageJson(dir: string): Promise<Record<string, unknown> | n
   }
 }
 
+function resolvePluginPackageField(
+  pkgJson: Record<string, unknown>,
+): Record<string, unknown> | null {
+  for (const key of ["paperworkPlugin", "paperclipPlugin"] as const) {
+    const candidate = pkgJson[key];
+    if (candidate !== null && typeof candidate === "object" && !Array.isArray(candidate)) {
+      return candidate as Record<string, unknown>;
+    }
+  }
+  return null;
+}
+
 /**
  * Resolve the manifest entrypoint from a package.json and package root.
- *
- * The spec defines a "paperclipPlugin" key in package.json with a "manifest"
- * subkey pointing to the manifest module.  This helper resolves the path.
- *
- * @see PLUGIN_SPEC.md §10 — Package Contract
+ * Checks "paperworkPlugin" first, falling back to legacy "paperclipPlugin".
  */
 function resolveManifestPath(
   packageRoot: string,
   pkgJson: Record<string, unknown>,
 ): string | null {
-  const paperclipPlugin = pkgJson["paperclipPlugin"];
-  if (
-    paperclipPlugin !== null &&
-    typeof paperclipPlugin === "object" &&
-    !Array.isArray(paperclipPlugin)
-  ) {
-    const manifestRelPath = (paperclipPlugin as Record<string, unknown>)[
-      "manifest"
-    ];
+  const pluginMeta = resolvePluginPackageField(pkgJson);
+  if (pluginMeta) {
+    const manifestRelPath = pluginMeta["manifest"];
     if (typeof manifestRelPath === "string") {
-      // NOTE: the resolved path is returned as-is even if the file does not yet
-      // exist on disk (e.g. the package has not been built).  Callers MUST guard
-      // with existsSync() before passing the path to loadManifestFromPath().
       return path.resolve(packageRoot, manifestRelPath);
     }
   }
@@ -992,7 +991,7 @@ export function pluginLoader(
     const version = typeof pkgJson["version"] === "string" ? pkgJson["version"] : "0.0.0";
 
     // Determine if this is a plugin package at all
-    const hasPaperclipPlugin = "paperclipPlugin" in pkgJson;
+    const hasPaperclipPlugin = "paperworkPlugin" in pkgJson || "paperclipPlugin" in pkgJson;
     const nameMatchesConvention = isPluginPackageName(packageName);
 
     if (!hasPaperclipPlugin && !nameMatchesConvention) {
@@ -1271,7 +1270,7 @@ export function pluginLoader(
       const pkgJson = await readPackageJson(packagePath);
       if (!pkgJson) return null;
 
-      const hasPaperclipPlugin = "paperclipPlugin" in pkgJson;
+      const hasPaperclipPlugin = "paperworkPlugin" in pkgJson || "paperclipPlugin" in pkgJson;
       const packageName = typeof pkgJson["name"] === "string" ? pkgJson["name"] : "";
       const nameMatchesConvention = isPluginPackageName(packageName);
 

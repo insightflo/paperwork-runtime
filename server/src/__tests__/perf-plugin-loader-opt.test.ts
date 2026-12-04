@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@paperwork/db";
-import { pluginLoader } from "../services/plugin-loader.js";
+import { isPluginPackageName, pluginLoader } from "../services/plugin-loader.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -70,18 +70,21 @@ interface PluginPackageOptions {
   packageName: string;
   pluginId: string;
   modulePrefix?: string;
+  packageMeta?: Record<string, unknown>;
+  manifestFile?: string;
 }
 
 async function writePluginPackage(options: PluginPackageOptions): Promise<string> {
   const packagePath = path.join(options.rootDir, ...options.packageName.split("/"));
-  await mkdir(path.join(packagePath, "dist"), { recursive: true });
+  const manifestFile = options.manifestFile ?? "dist/manifest.js";
+  await mkdir(path.join(packagePath, path.dirname(manifestFile)), { recursive: true });
   await writeFile(
     path.join(packagePath, "package.json"),
     JSON.stringify({
       name: options.packageName,
       version: "1.0.0",
       type: "module",
-      paperclipPlugin: { manifest: "./dist/manifest.js" },
+      ...(options.packageMeta ?? { paperclipPlugin: { manifest: `./${manifestFile}` } }),
     }),
     "utf8",
   );
@@ -98,7 +101,7 @@ async function writePluginPackage(options: PluginPackageOptions): Promise<string
     entrypoints: { worker: "dist/worker.js" },
   };
   await writeFile(
-    path.join(packagePath, "dist", "manifest.js"),
+    path.join(packagePath, manifestFile),
     `${options.modulePrefix ?? ""}\nexport default ${JSON.stringify(manifest, null, 2)};\n`,
     "utf8",
   );
@@ -204,5 +207,49 @@ probe.events.push("npm:end");`,
     const packageJsonReads = readFileMock.mock.calls.filter(([file]) => String(file) === packageJsonPath);
     expect(packageJsonReads).toHaveLength(1);
     expect(existsSyncMock.mock.calls.some(([file]) => String(file) === packageJsonPath)).toBe(false);
+  });
+
+  it("loads manifests via paperworkPlugin and legacy paperclipPlugin with paperworkPlugin precedence", async () => {
+    const dir = await tempDir("dual-plugin-meta-");
+    const loader = createLoader(dir);
+
+    const paperworkPkg = await writePluginPackage({
+      rootDir: dir,
+      packageName: "custom-paperwork-meta",
+      pluginId: "dual.paperwork",
+      packageMeta: { paperworkPlugin: { manifest: "./dist/manifest.js" } },
+    });
+    const legacyPkg = await writePluginPackage({
+      rootDir: dir,
+      packageName: "custom-legacy-meta",
+      pluginId: "dual.legacy",
+      packageMeta: { paperclipPlugin: { manifest: "./dist/manifest.js" } },
+    });
+    const dualPkg = await writePluginPackage({
+      rootDir: dir,
+      packageName: "custom-precedence-meta",
+      pluginId: "dual.winner",
+      manifestFile: "dist/paperwork-manifest.js",
+      packageMeta: {
+        paperworkPlugin: { manifest: "./dist/paperwork-manifest.js" },
+        paperclipPlugin: { manifest: "./dist/legacy-manifest.js" },
+      },
+    });
+    await writeFile(
+      path.join(dualPkg, "dist", "legacy-manifest.js"),
+      `export default { id: "dual.legacy-loser", apiVersion: 1, version: "1.0.0", displayName: "loser", description: "loser", author: "papercompany", categories: [], capabilities: [], entrypoints: { worker: "dist/worker.js" } };\n`,
+      "utf8",
+    );
+
+    expect((await loader.loadManifest(paperworkPkg))?.id).toBe("dual.paperwork");
+    expect((await loader.loadManifest(legacyPkg))?.id).toBe("dual.legacy");
+    expect((await loader.loadManifest(dualPkg))?.id).toBe("dual.winner");
+  });
+
+  it("accepts paperwork-plugin-*, paperclip-plugin-*, and @scope/plugin-* package names", () => {
+    expect(isPluginPackageName("paperwork-plugin-foo")).toBe(true);
+    expect(isPluginPackageName("paperclip-plugin-foo")).toBe(true);
+    expect(isPluginPackageName("@insightflo/plugin-foo")).toBe(true);
+    expect(isPluginPackageName("unrelated-package")).toBe(false);
   });
 });
