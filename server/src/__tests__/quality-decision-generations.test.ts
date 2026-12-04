@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { operatorDecisions, qualityActions, type Db } from "@paperclipai/db";
+import { operatorDecisions, qualityActions, type Db } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { hashContract } from "../services/quality/contract.js";

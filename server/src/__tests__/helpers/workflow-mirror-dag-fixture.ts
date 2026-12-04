@@ -14,7 +14,7 @@ import {
   toolDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   completeWorkflowToolStepFromResult,
   executeWorkflowRun,

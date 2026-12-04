@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 
 import { lockCapRecovery } from "./cap-recovery-safety.js";
 

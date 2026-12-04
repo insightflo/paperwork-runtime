@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createOperatorDecisionSchema } from "@paperclipai/shared/validators/operator-decision";
+import { createOperatorDecisionSchema } from "@paperwork/shared/validators/operator-decision";
 import {
   buildMissionOwnerHumanInputDecisionCard,
   hasConcreteHumanCardReason,

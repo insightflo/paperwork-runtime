@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { missionPlanQaVerdicts } from "@paperclipai/db";
-import { checkResultSchema, planQaScopeSchema, planQaVerdictStateSchema } from "@paperclipai/shared";
+import { missionPlanQaVerdicts } from "@paperwork/db";
+import { checkResultSchema, planQaScopeSchema, planQaVerdictStateSchema } from "@paperwork/shared";
 import { hashContract, type QualityDb } from "../quality/contract.js";
 import { readPlanQaGateEvidence } from "./plan-qa-evidence-registry.js";
 import { combinePlanQa, type VerifiedPlanQaGate } from "./plan-qa-addendum-gate.js";

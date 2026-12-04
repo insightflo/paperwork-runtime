@@ -8,7 +8,7 @@
 // [안전 경계] 결과는 judgment_calls 감사행뿐 — 어떤 판정·이슈·상태도 변경하지 않는다.
 //   PAPERCLIP_JUDGMENT_ENABLED off 면 app.ts 가 이 팩터리를 호출하지 않는다(완전 inert).
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { JudgmentService } from "./judgment-service.js";
 import {
   resolveAgentShadowConfig,

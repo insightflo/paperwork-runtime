@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, companies, companyMemberships, createDb, executionWorkspaces, heartbeatRuns,
   issues, issueWorkProducts, projects, routines, schedules, workspaceRuntimeServices,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { companyRoutes } from "../routes/companies.js";
 import { decommissionCompany } from "../services/company-decommission/index.js";

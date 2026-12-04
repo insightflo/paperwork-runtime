@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { agentWakeupRequests, approvals, companies, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, approvals, companies, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { buildCapOverrideAuditPayload, FORWARD_APPLIED_AT, MAX_ITER, seedCapExhaustedRun, startCapOverrideTestDb, testWake } from "./helpers/cap-override-fixtures.js";
 import { dispatchCapOverrideWake } from "../services/workflow/source-issue-cap-override-dispatch.js";
 import { casRestoreCapOverrideSnapshot, parseCapOverridePriorSnapshot } from "../services/workflow/source-issue-cap-override-snapshot.js";

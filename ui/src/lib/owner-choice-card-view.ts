@@ -1,4 +1,4 @@
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 
 /** [owner-choice-card Stage 2] normal-flow choice 카드(`sourceContext.decisionKind === "choice"`)의
  *  표시 상태를 원본 decision 에서 순수하게 정규화한다. choice 페이로드(decisionKind·choiceOptions·

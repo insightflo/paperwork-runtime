@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issues, missions,
   operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";

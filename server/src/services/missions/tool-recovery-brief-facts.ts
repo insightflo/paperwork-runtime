@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { toolDefinitions, type Db, type missions, type issues, type workflowRuns, type workflowStepRuns } from "@paperclipai/db";
+import { toolDefinitions, type Db, type missions, type issues, type workflowRuns, type workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { getWorkflowStepToolNames } from "./tool-step-failure.js";
 import { findRelatedKnowledgePatterns } from "./mission-owner-related-patterns.js";

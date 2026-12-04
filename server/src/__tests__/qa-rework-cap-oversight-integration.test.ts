@@ -6,7 +6,7 @@
 //   the real heartbeat callback and workflow engine participate.
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, heartbeatRuns, issues, missions } from "@paperclipai/db";
+import { createDb, heartbeatRuns, issues, missions } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -77,7 +77,7 @@ describeEP("QA cap oversight producer retry target resolution (scope: target onl
       workflowName: "Cap WF", createIssue,
       onOwnerActionCreated: async (input) => {
         if (input.reason !== "qa_rework_cap_oversight_created") return { id: "other" };
-        const { agentWakeupRequests } = await import("@paperclipai/db");
+        const { agentWakeupRequests } = await import("@paperwork/db");
         await db.insert(agentWakeupRequests).values({
           companyId: base.companyId, agentId: base.agentId,
           source: "assignment", status: "queued", reason: "mission_main_executor_unblock",

@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents } from "@paperclipai/db";
+  workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { issueService } from "../services/issues.js";

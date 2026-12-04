@@ -1,6 +1,6 @@
 import { and, eq, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { HttpError } from "../../errors.js";
 import type { createWorkflowStepIssue } from "./workflow-step-issue.js";
 import type { WorkflowStep } from "./dag-engine.js";

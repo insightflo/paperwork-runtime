@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { wakeExistingWorkflowStepIssue, type WorkflowStep } from "./dag-engine.js";
 import { findAcceptedWakeProof } from "./source-issue-cap-override-authority.js";
 import { queueCapRecovery } from "./cap-recovery-queue.js";

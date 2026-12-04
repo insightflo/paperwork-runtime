@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { Db } from '@paperclipai/db';
+import type { Db } from '@paperwork/db';
 import { insertActivityRecord } from '../activity-log-records.js';
 import { logger } from '../../middleware/logger.js';
 

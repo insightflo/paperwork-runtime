@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MissionRollingDecisionRecord } from "@paperclipai/db";
+import type { MissionRollingDecisionRecord } from "@paperwork/db";
 import { sweepStaleDecisionEvidence } from "../services/missions/mission-decision-evidence-staleness.js";
 import { buildMissionStateMarkdown } from "../services/missions/mission-runtime-manager.js";
 

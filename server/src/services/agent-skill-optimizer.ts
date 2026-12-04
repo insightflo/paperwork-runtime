@@ -20,8 +20,8 @@
 //   진화가 활성화 전(AGENT_WIKI_EVOLUTION_ENABLED off)이면 app.ts 가 loop 자체를 생성하지 않아 완전 inert.
 
 import { and, desc, eq, gte } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, agentWikiEntries, agentWikiEditProposals } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, agentWikiEntries, agentWikiEditProposals } from "@paperwork/db";
 import { logger as defaultLogger } from "../middleware/logger.js";
 import { agentService, mergeAgentConfig } from "./agents.js";
 

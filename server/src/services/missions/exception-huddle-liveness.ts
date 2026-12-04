@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { collabMessages, collabThreads, workflowTransitionEvents } from "@paperclipai/db";
-import { exceptionHuddleMetadataSchema } from "@paperclipai/shared/validators/exception-huddle";
+import { collabMessages, collabThreads, workflowTransitionEvents } from "@paperwork/db";
+import { exceptionHuddleMetadataSchema } from "@paperwork/shared/validators/exception-huddle";
 import type { TerminalBoundaryDb } from "../workflow/run-terminal-boundary-cause.js";
 
 export const EXCEPTION_HUDDLE_DECISION_GRACE_MS = 10 * 60 * 1000;

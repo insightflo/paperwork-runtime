@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { syncWorkflowRunForIssue, type WorkflowExecutionContext } from "../services/workflow/dag-engine.js";
 import { finalizeWorkflowRunState } from "../services/workflow/workflow-run-finalization.js";

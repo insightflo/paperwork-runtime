@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createDb, issues, missionPlanDecisionSubmissions, missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, issues, missionPlanDecisionSubmissions, missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   activePlanRefs, diagnosticsOf, findPaqoDefinition, grantSlice1Tool, openPlanQaIssueIds, paqoDefinitionSteps, registerSlice1Tool,

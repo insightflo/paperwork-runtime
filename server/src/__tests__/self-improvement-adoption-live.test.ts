@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
 import { eq, inArray } from "drizzle-orm";
-import { activityLog, companies, companyMemberships, companySkills, createDb, issueComments, issues, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import { activityLog, companies, companyMemberships, companySkills, createDb, issueComments, issues, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -253,7 +253,7 @@ describeEP("self-improvement adoption live wiring (planner→executor→ledger)"
 
   it("materializes peer gate verdicts: hash-scoped, anti-self-certification, agent inline rejection", async () => {
     const svc = selfImprovementAdoptionService(db);
-    const { agents: agentsTable } = await import("@paperclipai/db");
+    const { agents: agentsTable } = await import("@paperwork/db");
     const peerAgentId = randomUUID();
     const ownerAgentId2 = randomUUID();
     await db.insert(agentsTable).values([
@@ -362,7 +362,7 @@ describeEP("self-improvement adoption live wiring (planner→executor→ledger)"
   // [같은 주체 상관오류] 패치를 생산한 에이전트가 남긴 판정은 그 후보에 자격이 없다.
   it("disqualifies verdicts recorded by the candidate producer (same-entity re-review)", async () => {
     const svc = selfImprovementAdoptionService(db);
-    const { agents: agentsTable } = await import("@paperclipai/db");
+    const { agents: agentsTable } = await import("@paperwork/db");
     const producerAgentId = randomUUID();
     const submitterAgentId = randomUUID();
     await db.insert(agentsTable).values([

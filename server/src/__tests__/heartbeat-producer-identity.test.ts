@@ -2,7 +2,7 @@ import { adapter, database, drain, fixture, flag, stopped } from "./helpers/hear
 import { randomUUID } from "node:crypto";
 import { and, count, eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { claimHeartbeatWithRecoveryGuard } from "../services/heartbeat-recovery-guard.js";
 import { lifecycleActiveClause } from "../services/heartbeat-finalization/lifecycle-active.js";
 

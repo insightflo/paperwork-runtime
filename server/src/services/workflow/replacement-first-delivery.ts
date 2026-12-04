@@ -1,6 +1,6 @@
 import { and, eq, is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { missions, workflowRecoveryAuthorities, workflowRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRecoveryAuthorities, workflowRuns, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { validReplacementStart } from "./replacement-start-evidence.js";
 import { runInsideDbTransaction } from "./workflow-core-tx-guard.js";

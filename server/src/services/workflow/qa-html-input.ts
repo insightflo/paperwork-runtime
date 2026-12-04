@@ -1,7 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
-import { artifactContractSchema, type ArtifactContract } from "@paperclipai/shared";
-import { assetDigestSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { artifactContractSchema, type ArtifactContract } from "@paperwork/shared";
+import { assetDigestSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { digest, readArtifactBytes, type ArtifactRoot } from "./artifact-files.js";
 
 const name = z.string().max(512).refine(s => s.split("/").every(p => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(p) && ![".", ".."].includes(p)));

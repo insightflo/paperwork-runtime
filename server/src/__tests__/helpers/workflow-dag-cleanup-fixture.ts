@@ -1,4 +1,4 @@
-import { instanceSettings, workflowTransitionEvents, activityLog, heartbeatRuns, agentWakeupRequests, issueWorkProducts, workflowDelegations, workflowStepRuns, workflowRuns, workflowDefinitions, pluginEntities, plugins, issueComments, issues, missionPlanArtifacts, missions, agents, companies, type createDb } from "@paperclipai/db";
+import { instanceSettings, workflowTransitionEvents, activityLog, heartbeatRuns, agentWakeupRequests, issueWorkProducts, workflowDelegations, workflowStepRuns, workflowRuns, workflowDefinitions, pluginEntities, plugins, issueComments, issues, missionPlanArtifacts, missions, agents, companies, type createDb } from "@paperwork/db";
 
 export async function cleanWorkflowDagFixture(db: ReturnType<typeof createDb>) {
     await db.delete(instanceSettings);

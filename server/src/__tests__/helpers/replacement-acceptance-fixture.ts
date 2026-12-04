@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { createDb } from "@paperclipai/db";
+import { createDb } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { seedReplacement } from "./replacement-scenario.js";
 import { setRunRecoveryFlags } from "./run-reopen-guard-fixture.js";

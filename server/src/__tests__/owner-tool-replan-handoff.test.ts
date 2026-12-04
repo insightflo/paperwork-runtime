@@ -10,8 +10,8 @@ import {
   workflowStepRuns,
   workflowTerminalDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { missionService, type MissionServiceDeps } from "../services/missions.js";

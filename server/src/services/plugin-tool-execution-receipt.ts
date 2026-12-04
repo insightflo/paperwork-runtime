@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, is, isNull, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { pluginToolExecutionReceipts } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { pluginToolExecutionReceipts } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import {
   decodeRetainedToolOutcome, encodeRetainedToolRequest, jsonEqual, requestForRow, ToolReceiptPersistenceError, validRequest,
   type JsonValue, type OriginalWorkflowAuthority, type ReceiptDb, type RetainedToolRequest,

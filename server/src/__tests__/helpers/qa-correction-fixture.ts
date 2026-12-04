@@ -4,8 +4,8 @@ import {
   agentWakeupRequests, agents, assets, companies, createDb, heartbeatRuns, issueAttachments,
   issueWorkProducts, issues, missions, qualityActions, qualityEvidenceRefs, workflowDefinitions,
   workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import type { SourceAttempt, WorkflowQaRemediations } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { SourceAttempt, WorkflowQaRemediations } from "@paperwork/shared";
 import { recordWorkflowValidationVerdict } from "../../services/workflow/validation-verdict-ledger.js";
 import { hashContract } from "../../services/quality/contract.js";
 import {

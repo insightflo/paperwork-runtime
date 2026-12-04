@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
@@ -10,7 +10,7 @@ import {
   issues,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   applySigner,

@@ -3,7 +3,7 @@
 //   절대 바꾸지 않는다.
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, workflowStepRuns } from "@paperclipai/db";
+import { createDb, workflowStepRuns } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

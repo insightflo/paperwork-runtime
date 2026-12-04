@@ -1,4 +1,4 @@
-import { activityLog, type Db, type operatorDecisions } from "@paperclipai/db";
+import { activityLog, type Db, type operatorDecisions } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 

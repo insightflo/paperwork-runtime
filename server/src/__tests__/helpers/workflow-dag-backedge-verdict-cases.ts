@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { expect, it, type Mock } from "vitest";
-import { issueComments, issues, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { issueComments, issues, workflowStepRuns, type createDb } from "@paperwork/db";
 import { loadWorkflowApiFeedback } from "../../services/workflow/validation-verdict-ledger.js";
 import { syncWorkflowRunForIssue } from "../../services/workflow/dag-engine.js";
 import { createWorkflowBackedgeFixture } from "./workflow-backedge-fixture.js";

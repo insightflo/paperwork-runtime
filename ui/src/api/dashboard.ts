@@ -1,4 +1,4 @@
-import type { DashboardSummary } from "@paperclipai/shared";
+import type { DashboardSummary } from "@paperwork/shared";
 import { api } from "./client";
 
 export type DashboardTelemetryWindow = "10m" | "1h" | "6h" | "24h";

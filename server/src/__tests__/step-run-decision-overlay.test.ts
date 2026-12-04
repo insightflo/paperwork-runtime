@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   companies, createDb, issues, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns,
   type Db, type OperatorDecisionResultJson,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { attachStepRunHumanWaitDecisions } from "../services/workflow/step-run-decision-overlay.js";
 import type { OperatorDecisionOverlayRow, StepRunHumanWaitStatus } from "../services/workflow/step-run-decision-overlay.js";

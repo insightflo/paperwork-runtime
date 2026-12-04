@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import { approvals } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { approvals } from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
 import { computeLineDiff } from "./agent-memory-review.js";
 import {

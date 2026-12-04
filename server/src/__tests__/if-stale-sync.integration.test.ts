@@ -22,7 +22,7 @@ import {
   issueWorkProducts,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { useControlNodeFixture } from "./helpers/workflow-control-node-fixture.js";
 import { issueService } from "../services/issues.js";

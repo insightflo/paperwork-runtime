@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   agents, companies, createDb, heartbeatRuns, instanceSettings, issueExecutionCards,
   issues, missions, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { buildRuntimeSearchPathPermissions } from "../services/runtime-search-path-permissions.js";
 import { buildWorkflowIssueExecutionCard } from "../services/issue-execution-cards/builder.js";

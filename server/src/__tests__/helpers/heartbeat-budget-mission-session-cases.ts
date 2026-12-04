@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, companies, companySecretVersions, companySecrets, missions, missionSessions, agentTaskSessions } from "@paperclipai/db";
+import { agents, companies, companySecretVersions, companySecrets, missions, missionSessions, agentTaskSessions } from "@paperwork/db";
 import { secretService } from "../../services/secrets.ts";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 

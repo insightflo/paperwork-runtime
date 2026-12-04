@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { agentWakeupRequests, heartbeatRuns, issues, qualityActions,
   workflowStepRuns,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { toolArtifactReceiptSchema } from "@paperclipai/shared/validators/workflow-artifact";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
+import { toolArtifactReceiptSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { hashContract } from "../../services/quality/contract.js";
 import { beginQaCorrection } from "../../services/workflow/control-flow/qa-correction-prepare.js";
 import { readIssuedQaCorrection } from "../../services/workflow/control-flow/qa-correction-reader.js";

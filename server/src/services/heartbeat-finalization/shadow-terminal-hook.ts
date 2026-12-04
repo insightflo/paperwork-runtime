@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import { isHeartbeatFinalizationV1Enabled } from "./flag.js";

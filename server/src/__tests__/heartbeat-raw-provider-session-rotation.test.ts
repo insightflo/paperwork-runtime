@@ -1,4 +1,4 @@
-import { createDb, missionSessions } from "@paperclipai/db";
+import { createDb, missionSessions } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import {
 	afterAll,

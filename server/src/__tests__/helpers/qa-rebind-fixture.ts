@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
-import { missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { artifactDagFixture } from "./artifact-dag-fixture.js";
 import { captureExecutionDefinition } from "../../services/workflow/execution-definition.js";
 import { classifyQaRebindCandidate, persistQaRebindCandidate } from "../../services/workflow/qa-rebind-candidate.js";

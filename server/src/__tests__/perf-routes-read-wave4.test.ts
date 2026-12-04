@@ -1,7 +1,7 @@
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { collabMessages, collabThreads, type Db } from "@paperclipai/db";
+import { collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";
 

@@ -3,7 +3,7 @@
  *
  * Split out of `protocol.ts` (#T16d) so both modules stay under the 1000-line limit.
  * Every declaration here is re-exported from `./protocol.js`, so the public
- * `@paperclipai/plugin-sdk/protocol` surface is unchanged.
+ * `@paperwork/plugin-sdk/protocol` surface is unchanged.
  */
 
 import type {
@@ -21,7 +21,7 @@ import type {
   Goal,
   Approval,
   ApprovalType,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type {
   PluginEvent,
   PluginJobContext,

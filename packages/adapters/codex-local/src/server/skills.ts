@@ -1,14 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AdapterExecutionContext, AdapterSkillContext } from "@paperclipai/adapter-utils";
+import type { AdapterExecutionContext, AdapterSkillContext } from "@paperwork/adapter-utils";
 import {
   buildProviderNativeSkillSnapshot,
   ensurePaperclipSkillSymlink,
   readPaperclipRuntimeSkillEntries,
   resolvePaperclipDesiredSkillNames,
   syncProviderNativeSkills,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 import { pathExists } from "./codex-home.js";
 
 const __moduleDir = path.dirname(fileURLToPath(import.meta.url));

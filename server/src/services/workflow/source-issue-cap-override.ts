@@ -12,8 +12,8 @@
 import { createHash } from "node:crypto";
 import { lockCapRecovery } from "./cap-recovery-safety.js";
 import { and, desc, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { wakeExistingWorkflowStepIssue, type WorkflowStep } from "./dag-engine.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { resolveEdges } from "./control-flow/edge-condition.js";

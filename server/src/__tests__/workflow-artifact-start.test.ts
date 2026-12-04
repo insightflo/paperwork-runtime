@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import { companies, toolDefinitions, workflowDefinitions, workflowStepRuns } from '@paperclipai/db';
+import { companies, toolDefinitions, workflowDefinitions, workflowStepRuns } from '@paperwork/db';
 import { eq } from 'drizzle-orm';
 import { progressDatabase } from './helpers/tool-progress.js';
 import { setupWorkflow } from './helpers/workflow-step-retry-fixtures.js';

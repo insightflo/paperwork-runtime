@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import type { HeartbeatRun } from "@paperclipai/shared";
+import type { HeartbeatRun } from "@paperwork/shared";
 import { agentsApi, type ClaudeLoginResult } from "../../api/agents";
 import { activityApi } from "../../api/activity";
 import { heartbeatsApi } from "../../api/heartbeats";

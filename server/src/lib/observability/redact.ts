@@ -1,4 +1,4 @@
-import { redactSensitiveText } from "@paperclipai/adapter-utils";
+import { redactSensitiveText } from "@paperwork/adapter-utils";
 import { sanitizeRecord } from "../../redaction.js";
 import { redactLargeBase64Blobs } from "../../services/base64-blob-redactor.js";
 import { readLangfuseConfig } from "./config.js";

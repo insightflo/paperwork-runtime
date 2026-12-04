@@ -1,7 +1,7 @@
 /**
  * [파일 목적] Quality Board UI 순수 헬퍼. 사람이 읽는 문장/판단 안내/보고서 해석.
  *   React 의존 없이 순수 함수 → unit test 가능. pages/Quality.tsx 가 소비.
- * [외부 연결] @paperclipai/shared Quality* 타입.
+ * [외부 연결] @paperwork/shared Quality* 타입.
  * [수정시 주의] recommendAction 은 보수적·상태파생만(LLM 없음). 과단정 금지.
  */
 import type {
@@ -9,7 +9,7 @@ import type {
   QualityEvaluatorAnchorCase,
   QualityReviewItemListItem,
   QualityVerdict,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 export const UNRESOLVED_EVIDENCE_STATUSES = ["missing", "failed", "stale", "insufficient"];
 

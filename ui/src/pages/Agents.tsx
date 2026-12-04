@@ -32,7 +32,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { AGENT_ROLE_LABELS, type Agent, type HeartbeatRun } from "@paperclipai/shared";
+import { AGENT_ROLE_LABELS, type Agent, type HeartbeatRun } from "@paperwork/shared";
 
 const adapterLabels: Record<string, string> = {
   claude_local: "Claude",

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import type { WorkflowExecutionResult } from "./types.js";
 import { assertRunNotReplaced } from "./run-replacement-guard.js";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";

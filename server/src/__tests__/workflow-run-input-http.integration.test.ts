@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { activityLog, createDb, workflowRuns, workflowWebhookDeliveries } from "@paperclipai/db";
+import { activityLog, createDb, workflowRuns, workflowWebhookDeliveries } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -21,7 +21,7 @@ import {
   seedRunInputWorkflow,
 } from "./helpers/workflow-run-input-fixture.js";
 import { workflowService } from "../services/workflow/engine.js";
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 
 // workflow-manual-run-mission-label.test.ts와 동일한 wakeup-mock 경계. 실제 엔진·미션
 // 서비스·스토어·Drizzle·DAG 이슈 생성을 쓰고 외부 heartbeat/assignment wakeup만 부분 mock.

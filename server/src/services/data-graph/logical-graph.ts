@@ -17,8 +17,8 @@ import { and, arrayContains, eq, inArray, or, sql, type SQL } from "drizzle-orm"
 import {
   heartbeatRuns, issueWorkProducts, issues, knowledgeNodes, missions,
   operatorDecisions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 
 import {
   LOGICAL_DATA_GRAPH_EDGES,

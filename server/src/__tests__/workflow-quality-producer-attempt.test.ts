@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agentWakeupRequests, createDb, issueWorkProducts, qualityActions,
-  workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { qualityProducerFixture } from "./helpers/quality-producer-fixture.js";
 

@@ -21,7 +21,7 @@ import {
   missions,
   qualityReviewItems,
   workflowDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordLatestAuthorizedMissionOwnerPlanDecision } from "../services/mission-owner-plan-decisions.js";
 import { recordMissionOwnerPlanDecisionSubmission } from "../services/missions/mission-plan-decision-submissions.js";
 import { missionPlanArtifactService } from "../services/mission-plan-artifacts.js";

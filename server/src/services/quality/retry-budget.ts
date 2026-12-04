@@ -3,9 +3,9 @@
 // Order: usage(windowStart, id) -> group -> action -> policy -> caller's mission/run.
 // Company-period totals still span policy versions; cross-policy serialization is outside this boundary.
 import { and, asc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { qualityActionGroups, qualityActions, qualityPolicyUsage, qualityPolicyVersions } from "@paperclipai/db";
-import { qualityPolicySchema, retryEnvelopeSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { qualityActionGroups, qualityActions, qualityPolicyUsage, qualityPolicyVersions } from "@paperwork/db";
+import { qualityPolicySchema, retryEnvelopeSchema } from "@paperwork/shared";
 import { parseEvidence } from "./contract.js";
 import { readPolicyUsageTotals } from "./policy-usage.js";
 

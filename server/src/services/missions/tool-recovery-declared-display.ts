@@ -1,4 +1,4 @@
-import { parseToolRecoveryMetadata } from "@paperclipai/shared";
+import { parseToolRecoveryMetadata } from "@paperwork/shared";
 
 /**
  * DISPLAY ONLY (AGENTS §5.8). Projects a tool's declared adapterConfig.recovery into

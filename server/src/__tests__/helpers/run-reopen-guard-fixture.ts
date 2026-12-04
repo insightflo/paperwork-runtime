@@ -10,7 +10,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { retryIssueLessToolWorkflowStepInternal } from "../../services/workflow/retry-issue-less-manual.js";
 import type { WorkflowExecutionResult } from "../../services/workflow/types.js";
 

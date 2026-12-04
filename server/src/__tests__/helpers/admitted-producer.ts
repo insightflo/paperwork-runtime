@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { insertWorkflowWakeRequest } from "../../services/heartbeat-workflow-wake.js";
 import { claimQueuedHeartbeatRun } from "../../services/heartbeat-finalization/shadow-writes.js";
 

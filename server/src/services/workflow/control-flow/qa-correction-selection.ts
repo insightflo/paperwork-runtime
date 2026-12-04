@@ -2,8 +2,8 @@ import path from "node:path";
 import { isDeepStrictEqual as same } from "node:util";
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { heartbeatRuns, issues, issueWorkProducts, missions, workflowRuns, workflowStepRuns,
-  workflowStepOutputBindings, type Db } from "@paperclipai/db";
-import type { WorkProductSelectors } from "@paperclipai/shared/validators/workflow-artifact";
+  workflowStepOutputBindings, type Db } from "@paperwork/db";
+import type { WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { resolveWorkProductLocalFilePath } from "../../work-products.js";
 import { digest } from "../artifact-files.js";
 import type { readHtmlBundle } from "../qa-html-input.js";

@@ -9,16 +9,16 @@
 
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog, evaluatorCandidateRuns, evaluatorVersions, heartbeatRuns, issues,
   qualityActionGroups, qualityActions, qualityPolicyUsage, qualityPolicyVersions,
   workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   addendumCheckSchema, qualityAgentActorSchema, qualityPolicySchema, uuidSchema,
   type AddendumCheck, type ArtifactRef, type QualityAgentActor, type QualityPolicy,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { z } from "zod";
 import { conflict, forbidden, notFound, unprocessable } from "../../errors.js";
 import { instanceSettingsService } from "../instance-settings.js";

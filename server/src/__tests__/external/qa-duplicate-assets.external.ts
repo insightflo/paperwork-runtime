@@ -1,7 +1,7 @@
 import path from "node:path";
 import { writeFile, readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { expect, it } from "vitest";
 import { database, fixture } from "../helpers/qa-receipt-fixture.js";
 import { prepareQaConsumer } from "../../services/workflow/qa-artifact-consumer.js";

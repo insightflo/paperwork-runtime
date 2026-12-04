@@ -7,7 +7,7 @@
 import {
   resolveStepLogicalClass,
   type WorkflowStepLogicalClassSource,
-} from "@paperclipai/shared/types/workflow";
+} from "@paperwork/shared/types/workflow";
 import type { HumanWaitGateDecision } from "./human-wait-gate.js";
 
 /** What the caller should do with the human_wait step for this gate evaluation. */

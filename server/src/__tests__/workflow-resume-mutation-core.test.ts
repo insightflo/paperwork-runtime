@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   loadMutationCoreStepRun,

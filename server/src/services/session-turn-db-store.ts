@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
-import { sessionTurnLeases, type Db } from "@paperclipai/db";
+import { sessionTurnLeases, type Db } from "@paperwork/db";
 import { publishLiveEvent } from "./live-events.js";
 import {
   DEFAULT_SESSION_TURN_TTL_MS,

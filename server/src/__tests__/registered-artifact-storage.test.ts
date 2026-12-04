@@ -8,7 +8,7 @@ import {
   companyWorkProductStorages,
   createDb,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { mirrorRegisteredWorkflowArtifactToCompanyStorage } from "../services/workflow/artifact-mirror.js";
 import { registerWorkflowArtifactWithStorage } from "../services/workflow/registered-artifact-storage.js";
 import {

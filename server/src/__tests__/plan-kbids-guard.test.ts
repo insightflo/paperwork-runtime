@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb, knowledgeBases, knowledgeNodes } from "@paperclipai/db";
+import { companies, createDb, knowledgeBases, knowledgeNodes } from "@paperwork/db";
 import { findKnowledgeBaseReferenceErrors } from "../services/missions/plan-kbids-validation.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 

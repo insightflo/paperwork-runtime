@@ -15,8 +15,8 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   agentWakeupRequests, agents, heartbeatRuns, issues, workflowDefinitions, workflowRuns,
   workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import type { MissionOwnerAction, MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import type { MissionOwnerAction, MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import {
   describeMissionExecutionLiaisonBoundary, isMissionExecutionLiaisonAgent, isRunnableMissionExecutionAssigneeStatus,
 } from "./agent-role-boundaries.js";

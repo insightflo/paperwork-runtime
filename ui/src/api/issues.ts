@@ -15,7 +15,7 @@ import type {
   WorkItemLabel,
   UpsertIssueDocument,
   UpsertWorkItemDocument,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 export const ACTIVE_ISSUE_STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked"] as const;

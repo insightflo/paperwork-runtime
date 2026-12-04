@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { instanceSettings, type Db } from "@paperclipai/db";
+import { instanceSettings, type Db } from "@paperwork/db";
 import {
   instanceGeneralSettingsSchema,
   patchInstanceGeneralSettingsSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {
   resolveJudgmentModel,

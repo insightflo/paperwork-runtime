@@ -3,7 +3,7 @@ import os from "node:os";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, instanceSettings, issues,
-  workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";
 import { claimHeartbeatWithRecoveryGuard } from "../services/heartbeat-recovery-guard.js";

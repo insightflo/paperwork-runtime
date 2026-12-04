@@ -1,5 +1,5 @@
-import { activityLog, type Db } from "@paperclipai/db";
-import { workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { activityLog, type Db } from "@paperwork/db";
+import { workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 
 /**
@@ -7,7 +7,7 @@ import { loadExecutionDefinition } from "../workflow/execution-definition.js";
  *   승격 감사 기록. createForIssue 본문 변경을 최소화하기 위해 판정 로직만 이 모듈에 둔다.
  * [계약] 등록은 늘 성공해야 한다 — 정의 로드 실패·형태 불일치는 등록 실패가 아니라 미부합이다.
  *   위임(delegation) 등록은 원본 미러 의미 보존을 위해 호출부(createForIssue)에서 ① 대상에서 제외한다.
- * [수정시 주의] selector 값 스키마는 @paperclipai/shared workProductSelectorsSchema 와 동일 기준으로
+ * [수정시 주의] selector 값 스키마는 @paperwork/shared workProductSelectorsSchema 와 동일 기준으로
  *   검증하며, 부합은 type·title 문자열 정확 일치만 인정한다(접두·정규화 매칭 금지).
  */
 

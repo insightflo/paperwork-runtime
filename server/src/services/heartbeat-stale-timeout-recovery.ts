@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns } from "@paperclipai/db";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import { heartbeatRuns } from "@paperwork/db";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import { logger } from "../middleware/logger.js";
 import { runningProcesses } from "../adapters/index.js";
 import { parseObject } from "../adapters/utils.js";

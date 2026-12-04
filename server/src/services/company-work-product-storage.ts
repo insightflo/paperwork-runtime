@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companySecrets, companyWorkProductStorages } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companySecrets, companyWorkProductStorages } from "@paperwork/db";
 import {
   companyWorkProductStorageConfigSchema,
   type CompanyWorkProductStorageConfig,
-} from "@paperclipai/shared/validators/company-work-product-storage";
+} from "@paperwork/shared/validators/company-work-product-storage";
 import { unprocessable } from "../errors.js";
 import { secretService } from "./secrets.js";
 

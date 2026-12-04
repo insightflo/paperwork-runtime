@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activityLog, agentWakeupRequests, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 // The boundary module registers the heartbeat/adapters vi.mocks for this test module,
 // so it must be imported before the mirror fixture/lifecycle helpers: those pull in

@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
@@ -24,8 +24,8 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { SourceAttempt } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { SourceAttempt } from "@paperwork/shared";
 
 /** 브리프 계약: mission/missionAgents/oversight·step issue/counter/run/step/activity/action 연결의 실제 행 수. */
 export async function readCanonicalCounts(db: Db, companyId: string): Promise<Record<string, number>> {

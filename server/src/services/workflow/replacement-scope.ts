@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { missions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-  workflowDefinitions, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
+  workflowDefinitions, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";
 import { conflict } from "../../errors.js";
 import { loadLatestMissionOwnerDecision } from "../missions/mission-owner-recovery-ledger.js";

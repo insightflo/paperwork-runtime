@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperclipRuntimeBrief } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief } from "@paperwork/adapter-utils";
 
 describe("workflow rework runtime brief", () => {
   it("surfaces workflow rework contract as the current run priority", () => {

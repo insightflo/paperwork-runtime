@@ -1,6 +1,6 @@
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
-import type { IssueWorkProduct } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import type { IssueWorkProduct } from "@paperwork/shared";
 import { workProductService } from "../work-products.js";
 
 // [local title canonicalization] a local-file workProduct title is server-controlled as

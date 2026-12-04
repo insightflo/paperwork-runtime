@@ -1,4 +1,4 @@
-import type { HeartbeatRunSummary } from "@paperclipai/shared";
+import type { HeartbeatRunSummary } from "@paperwork/shared";
 
 /** Minimal stub for a direct-linked run outside the loaded page. */
 export function createDirectLinkedRunStub(

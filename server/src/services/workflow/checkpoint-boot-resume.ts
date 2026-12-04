@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
-import { heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
+import { heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { logger as serverLogger } from "../../middleware/logger.js";
 import {
   CHECKPOINT_BOOT_RESUME_PER_MIN,

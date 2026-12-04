@@ -14,8 +14,8 @@ import {
   heartbeatRunEvents,
   heartbeatRuns,
   issues,
-} from "@paperclipai/db";
-import { shutdownCheckpointSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { shutdownCheckpointSchema } from "@paperwork/shared";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

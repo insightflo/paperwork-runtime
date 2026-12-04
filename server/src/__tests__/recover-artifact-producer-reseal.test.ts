@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import {
   activityLog, heartbeatRuns, issueWorkProducts, issues, workflowDefinitions,
   workflowRunDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { database } from "./helpers/qa-receipt-fixture.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";

@@ -1,4 +1,4 @@
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 import type { WorkflowGraphEdgeMetadataRecord, WorkflowGraphWorkProduct, WorkflowGraphStep } from "./workflow-graph.js";
 import type { CreateParentIssuePolicy } from "./workflow-parent-policy.js";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import * as shared from "@paperclipai/shared";
+import * as shared from "@paperwork/shared";
 import { event, policy } from "./helpers/tool-progress.js";
 
 describe("progress machine contracts", () => {

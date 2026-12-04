@@ -9,8 +9,8 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, createDb, heartbeatRuns, issues, missionPlanArtifacts,
   missionPlanTemplates, missions, qualityPolicyVersions, type Db,
-} from "@paperclipai/db";
-import type { AddendumCheck, ArtifactRef, PlanQaScope } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { AddendumCheck, ArtifactRef, PlanQaScope } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { attachEvidence, readVerifiedArtifact, uploadEvidence } from "../services/quality/evidence-store.js";
 import { getStorageService } from "../storage/index.js";

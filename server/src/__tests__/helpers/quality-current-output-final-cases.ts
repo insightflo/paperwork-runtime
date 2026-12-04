@@ -2,7 +2,7 @@ import { chmod, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { heartbeatRuns, qualityActions, workflowStepRuns } from "@paperclipai/db";
+import { heartbeatRuns, qualityActions, workflowStepRuns } from "@paperwork/db";
 import { deliverQualityIntent } from "../../services/quality/native-delivery.js";
 import { applyCurrentOutputCorrection } from "../../services/quality/current-output.js";
 import { createQaFileOwnerRuntime } from "../../services/workflow/control-flow/qa-remediation-runtime.js";

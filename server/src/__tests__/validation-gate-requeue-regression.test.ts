@@ -14,7 +14,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { requeueStaleValidationGateBeforeOwnerRetry } from "../services/missions/validation-gate-requeue.js";
 import { recordMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";

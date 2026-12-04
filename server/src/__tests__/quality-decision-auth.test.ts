@@ -19,7 +19,7 @@ import {
   operatorDecisions,
   qualityActions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { qualityActionsRoutes } from "../routes/quality-actions.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";

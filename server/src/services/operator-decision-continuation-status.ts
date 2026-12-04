@@ -4,8 +4,8 @@ import {
   heartbeatRuns,
   issues,
   operatorDecisionContinuations,
-} from "@paperclipai/db";
-import type { OperatorDecisionEffectiveStatus } from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/db";
+import type { OperatorDecisionEffectiveStatus } from "@paperwork/shared/types/operator-decision";
 
 export interface ContinuationStatusInput {
   continuation: typeof operatorDecisionContinuations.$inferSelect;

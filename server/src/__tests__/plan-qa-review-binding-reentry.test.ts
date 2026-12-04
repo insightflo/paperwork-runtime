@@ -11,7 +11,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import {
   agents, companies, createDb, issues, missionPlanArtifacts, missionPlanTemplates, missions,
   qualityPolicyVersions, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { ensurePlanQaReviewIssue, ensurePlanQaWakeupForIssue } from "../services/missions/plan-qa-reviewer-assignment.js";
 import { submitMissionPlanQaVerdict } from "../services/missions/mission-plan-qa-agent-api.js";

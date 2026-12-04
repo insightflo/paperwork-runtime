@@ -93,7 +93,7 @@ export function registerOwnerPlanDraftCasesA(baseDecision: MissionOwnerPlanDecis
           outOfScope: ["deploy", "workflow run"],
           approvalGates: ["push requires user approval"],
         },
-        evidenceRequired: ["focused test output", { kind: "typecheck", command: "pnpm --filter @paperclipai/server typecheck" }],
+        evidenceRequired: ["focused test output", { kind: "typecheck", command: "pnpm --filter @paperwork/server typecheck" }],
         gate: {
           validator: "Report Validator",
           pass: ["all evidence read back"],
@@ -120,7 +120,7 @@ export function registerOwnerPlanDraftCasesA(baseDecision: MissionOwnerPlanDecis
               outOfScope: ["deploy", "workflow run"],
               approvalGates: ["push requires user approval"],
             },
-            evidenceRequired: ["focused test output", { kind: "typecheck", command: "pnpm --filter @paperclipai/server typecheck" }],
+            evidenceRequired: ["focused test output", { kind: "typecheck", command: "pnpm --filter @paperwork/server typecheck" }],
             gate: {
               validator: "Report Validator",
               pass: ["all evidence read back"],

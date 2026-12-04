@@ -1,7 +1,7 @@
 import { adapter, database, drain, fixture, flag, stopped } from "./helpers/heartbeat-producer-fixture.js";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { activityLog, issues, issueWorkProducts, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, issues, issueWorkProducts, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { issueService } from "../services/issues.js";
 import { workProductService } from "../services/work-products.js";
 import { syncWorkflowRunState } from "../services/workflow/dag-engine.js";

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import "./helpers/workflow-control-node-boundary.js";
 import {

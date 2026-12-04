@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { agents, companies, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { agents, companies, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import { and, asc, eq } from "drizzle-orm";
 
 export async function unblockWorld(db: Db, sourceInput: Partial<typeof issues.$inferInsert> = {}) {

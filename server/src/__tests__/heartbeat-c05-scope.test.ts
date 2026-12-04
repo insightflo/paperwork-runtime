@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
-  workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";

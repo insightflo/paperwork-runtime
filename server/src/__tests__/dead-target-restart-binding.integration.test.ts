@@ -25,7 +25,7 @@ import {
   workflowTerminalDecisions,
   workflowTerminalEffectIntents,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { ensureDeadTargetHumanEscalation } from "../services/missions/mission-owner-dead-target-loop.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "../services/missions/workflow-restart-option.js";

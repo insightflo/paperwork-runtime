@@ -10,8 +10,8 @@ import {
   agentWakeupRequests, agents, approvals, companies, instanceSettings, heartbeatRuns, issueWorkProducts, issues, missions,
   toolDefinitions, workflowDefinitions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
   workflowTerminalDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
-import { replacementApprovalPayloadSchema } from "@paperclipai/shared/validators/workflow-replacement";
+} from "@paperwork/db";
+import { replacementApprovalPayloadSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { freezeHeartbeatActualDrainIdentity, readQaRemediationActualDrain,
   type HeartbeatActualDrainIdentity } from "../../services/heartbeat-actual-drain.js";
 import { waitForHeartbeatExecutionsToDrain } from "../../services/heartbeat-execution-tracker.js";

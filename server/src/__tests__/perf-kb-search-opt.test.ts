@@ -8,7 +8,7 @@ import {
   workflowRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { assertEvidenceExists } from "../services/knowledge-pattern-read.js";
 import { knowledgeService } from "../services/knowledge/base.js";
 

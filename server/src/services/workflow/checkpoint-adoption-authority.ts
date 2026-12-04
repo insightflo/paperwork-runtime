@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
-import { heartbeatRuns, issues, issueWorkProducts, workflowStepRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, issueWorkProducts, workflowStepRuns, type Db } from "@paperwork/db";
 import {
   workProductProducerPromotionMarkerSchema,
   workProductProducerRebindMarkerSchema,
   workProductProducerSchema,
-} from "@paperclipai/shared/validators/workflow-artifact";
+} from "@paperwork/shared/validators/workflow-artifact";
 import { producerAttempt } from "../work-products/producer-attempt.js";
 
 type Product = typeof issueWorkProducts.$inferSelect;

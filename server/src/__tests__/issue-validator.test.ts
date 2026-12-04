@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createIssueSchema } from "@paperclipai/shared/validators/issue";
+import { createIssueSchema } from "@paperwork/shared/validators/issue";
 
 describe("issue validators", () => {
   it("preserves workflow issue origin fields for plugin-created issues", () => {

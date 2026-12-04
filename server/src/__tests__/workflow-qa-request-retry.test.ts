@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { createDb, missions, workflowRuns, workflowStepRuns, workflowStepOutputBindings, type Db } from "@paperclipai/db";
+import { createDb, missions, workflowRuns, workflowStepRuns, workflowStepOutputBindings, type Db } from "@paperwork/db";
 import { afterAll, expect, it, vi } from "vitest";
 import { fixture, database, databaseConnectionString } from "./helpers/qa-receipt-fixture.js";
 import type { ArtifactRoot } from "../services/workflow/artifact-files.js";

@@ -352,14 +352,14 @@ async function runPnpm(args, options = {}) {
 
 async function getMigrationStatusPayload() {
   const status = await runPnpm(
-    ["--filter", "@paperclipai/db", "exec", "tsx", "src/migration-status.ts", "--json"],
+    ["--filter", "@paperwork/db", "exec", "tsx", "src/migration-status.ts", "--json"],
     { env },
   );
   if (status.code !== 0) {
     process.stderr.write(
       status.stderr ||
         status.stdout ||
-        `[paperclip] Command failed with code ${status.code}: pnpm --filter @paperclipai/db exec tsx src/migration-status.ts --json\n`,
+        `[paperclip] Command failed with code ${status.code}: pnpm --filter @paperwork/db exec tsx src/migration-status.ts --json\n`,
     );
     process.exit(status.code);
   }
@@ -451,7 +451,7 @@ async function maybePreflightMigrations(options = {}) {
 async function buildPluginSdk() {
   console.log("[paperclip] building plugin sdk...");
   const result = await runPnpm(
-    ["--filter", "@paperclipai/plugin-sdk", "build"],
+    ["--filter", "@paperwork/plugin-sdk", "build"],
     { stdio: "inherit" },
   );
   if (result.signal) {
@@ -579,7 +579,7 @@ async function startServerChild() {
   await buildPluginSdk();
 
   const serverScript = "dev";
-  const childArgs = ["--filter", "@paperclipai/server", serverScript, ...forwardedArgs];
+  const childArgs = ["--filter", "@paperwork/server", serverScript, ...forwardedArgs];
   const startedAt = Date.now();
   childStartedAt = startedAt;
   closeChildLogStream();

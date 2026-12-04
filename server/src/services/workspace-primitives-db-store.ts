@@ -7,12 +7,12 @@
 //   실행 권한 판정(retry/branch/completion/approval 등)의 근거로 읽지 않는다.
 
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentOpenWaits,
   agentSharedTables,
   type SharedTableRowPayload,
-} from "@paperclipai/db/schema/workspace_primitives";
+} from "@paperwork/db/schema/workspace_primitives";
 
 export type SharedTableDbRow = typeof agentSharedTables.$inferSelect;
 export type OpenWaitDbRow = typeof agentOpenWaits.$inferSelect;

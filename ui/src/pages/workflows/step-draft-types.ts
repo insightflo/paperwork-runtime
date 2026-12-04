@@ -4,7 +4,7 @@ import type {
   WorkflowGraphRunStatus,
   WorkflowGraphWorkProduct,
 } from "./workflow-graph.js";
-import type { WorkflowConditionGroup } from "@paperclipai/shared";
+import type { WorkflowConditionGroup } from "@paperwork/shared";
 
 export type StepDraft = {
   id: string;

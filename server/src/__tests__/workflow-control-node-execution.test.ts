@@ -16,7 +16,7 @@ import {
   toolDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.js";
 import { executeWorkflowRun, syncWorkflowRunForIssue, syncWorkflowRunState } from "../services/workflow/dag-engine.js";

@@ -1,9 +1,9 @@
 import express from "express";
 import request from "supertest";
-import { createDb, startEmbeddedPostgresTestDatabase } from "@paperclipai/db";
+import { createDb, startEmbeddedPostgresTestDatabase } from "@paperwork/db";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolRunContext } from "@paperclipai/plugin-sdk";
+import type { ToolRunContext } from "@paperwork/plugin-sdk";
 import { createJobRetention, createWorkerRpc, type PendingRequest } from "../services/plugin-job-rpc.js";
 import { createPluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";
 import type { ObservedToolExecution } from "../services/plugin-tool-observation.js";

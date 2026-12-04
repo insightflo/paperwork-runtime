@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.js";
 import { MAX_EXCERPT_BYTES } from "../adapters/utils.js";
 import { logger } from "../middleware/logger.js";

@@ -13,8 +13,8 @@
  */
 
 import { and, eq, gte, lt, desc, asc } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { worktreeRuleProposals } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { worktreeRuleProposals } from "@paperwork/db";
 import { notFound, forbidden } from "../../errors.js";
 import type { Predicate } from "./predicate-eval.js";
 

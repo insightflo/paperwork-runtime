@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents, agentWakeupRequests, companies, costEvents, issues,
   workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createCommitSourceHarness } from "./qa-correction-commit-fixture.js";
 import { seedBoundaryIntegrationRun } from "./helpers/run-terminal-boundary-integration-fixtures.js";
 import { cascadeState, trigger } from "./helpers/failure-cascade-atomicity-fixture.js";

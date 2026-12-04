@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
-import type { JudgmentAskInput, JudgmentAskResult } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import type { JudgmentAskInput, JudgmentAskResult } from "@paperwork/shared";
 import { executeAgentJudgmentTool } from "../services/judgment/agent-judgment-tool-executor.js";
 import type { JudgmentService } from "../services/judgment/judgment-service.js";
 

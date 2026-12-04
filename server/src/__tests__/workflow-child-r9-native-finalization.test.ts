@@ -15,7 +15,7 @@ import {
   activityLog, agents, companies, createDb, issueComments, issues, missions, toolDefinitions,
   workflowDefinitions, workflowRuns, workflowStepInvocations, workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

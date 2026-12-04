@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 import { and, eq, inArray, is, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { parseObject } from "../adapters/utils.js";
 import { PAUSE_CONTROL_COLUMNS, pauseControlSchema, readPauseControl, type PauseReceipt } from "./heartbeat-pause-contract.js";

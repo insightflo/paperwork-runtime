@@ -17,7 +17,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { missionService } from "../services/missions.js";
 import { recordMissionOwnerDecision } from "../services/missions/mission-owner-recovery-ledger.js";

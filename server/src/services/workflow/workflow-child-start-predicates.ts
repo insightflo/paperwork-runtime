@@ -8,7 +8,7 @@
 //   바인딩된다. 술어는 잠금 하 최종 UPDATE/INSERT SELECT 에서 재평가된다(시간은 흐른다).
 //   메타데이터 판정은 null-safe(COALESCE)이며, 시간 판정은 DB clock_timestamp() 기준이다.
 import { sql, type SQL } from "drizzle-orm";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 
 /** p=부모 run, i=invocation, s=부모 step-run, c=자식 run (drizzle 테이블/별칭 모두 허용). */
 export type ChildStartTables = {

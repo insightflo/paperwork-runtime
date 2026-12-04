@@ -1,4 +1,4 @@
-import type { HeartbeatRun, HeartbeatRunSummary } from "@paperclipai/shared";
+import type { HeartbeatRun, HeartbeatRunSummary } from "@paperwork/shared";
 import { visibleRunCostUsd } from "../lib/utils";
 
 export type AgentDetailView = "dashboard" | "instructions" | "configuration" | "skills" | "runs" | "budget";

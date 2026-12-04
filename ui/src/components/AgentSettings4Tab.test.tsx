@@ -2,7 +2,7 @@
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Agent } from "@paperclipai/shared";
+import type { Agent } from "@paperwork/shared";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentBehaviorTab, normalizeBotPolicy, parseServerNames, updatePolicyField, type AgentBotPolicy } from "./agent-settings/AgentBehaviorTab";
 import { AgentPermissionsFoldersTab, addFolderGrant } from "./agent-settings/AgentPermissionsFoldersTab";

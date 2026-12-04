@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, executionWorkspaces, type Db } from "@paperclipai/db";
+import { createDb, executionWorkspaces, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { startExecutionDefinitionFixture } from "./helpers/workflow-execution-definition-fixture.js";
 import { readResumeMissionLinkedHistory } from "../services/workflow/resume/read-model-links.js";

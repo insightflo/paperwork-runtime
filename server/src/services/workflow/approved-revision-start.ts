@@ -1,5 +1,5 @@
 import { and, eq, isNotNull } from "drizzle-orm";
-import { missions, type Db } from "@paperclipai/db";
+import { missions, type Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import { logActivity } from "../activity-log.js";
 import { loadRevisionBoardWait } from "../missions/revision-board-wait.js";

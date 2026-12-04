@@ -17,7 +17,7 @@ export default defineConfig({
     { name: "chromium", use: { browserName: "chromium" } },
   ],
   webServer: {
-    command: "pnpm --filter @paperclipai/ui exec vite --host 127.0.0.1 --port 5279 --strictPort",
+    command: "pnpm --filter @paperwork/ui exec vite --host 127.0.0.1 --port 5279 --strictPort",
     url: "http://127.0.0.1:5279",
     reuseExistingServer: false,
     timeout: 120_000,

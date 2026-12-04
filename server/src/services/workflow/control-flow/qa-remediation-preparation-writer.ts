@@ -4,7 +4,7 @@
 
 import { is } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { type Db, workflowTransitionEvents } from "@paperclipai/db";
+import { type Db, workflowTransitionEvents } from "@paperwork/db";
 import {
   QA_REMEDIATION_PREPARATION_EVENT_TYPE, QaRemediationPreparationError,
   classifyQaRemediationPreparationRow, parseQaRemediationPreparation, qaRemediationPreparationKey,

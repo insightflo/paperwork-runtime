@@ -5,7 +5,7 @@
 // Fix B: PASS verdict + refs.planQa pending + 유일 제출 rejected(구 빌드 오염) 시그니처를 스윕이
 //        멱등 rework wake 으로 회복한다(무음 스톨 제거). assignee error 주기는 blocked 로 보류.
 import { and, eq } from "drizzle-orm";
-import { missionPlanDecisionSubmissions } from "@paperclipai/db";
+import { missionPlanDecisionSubmissions } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   cleanupTransientStallTables,

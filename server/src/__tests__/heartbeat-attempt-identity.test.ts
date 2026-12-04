@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import { sameHeartbeatExecutionAttempt, heartbeatActualIdentityMatchesRun, producedExecutionScopeKind, sameC5ExecutionIdentityBeforeOwnerRelease } from "../services/heartbeat-attempt-identity.js";
 
 it("rejects changes in every persisted execution-attempt identity field", () => {

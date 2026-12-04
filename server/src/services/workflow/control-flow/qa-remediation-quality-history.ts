@@ -1,7 +1,7 @@
 // Quality identity checks shared by root admission and exact historical completion reads.
 import { and, eq, sql } from "drizzle-orm";
-import { qualityActions, qualityPolicyVersions, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { qualityPolicySchema, retryEnvelopeSchema, type NativeBinding, type SourceAttempt } from "@paperclipai/shared";
+import { qualityActions, qualityPolicyVersions, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { qualityPolicySchema, retryEnvelopeSchema, type NativeBinding, type SourceAttempt } from "@paperwork/shared";
 import { HttpError } from "../../../errors.js";
 import { verifySourceAttempt } from "../../quality/evidence-verifier.js";
 import { verifyCanonicalBindingJoin } from "../workflow-step-issue-records.js";

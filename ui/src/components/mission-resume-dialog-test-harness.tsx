@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MissionResumeDialog } from "./MissionResumeDialog";
 import type { MissionWorkflowRun, MissionWorkflowStep } from "../api/missions";
-import type { ResumePreview } from "@paperclipai/shared/types/workflow-resume";
+import type { ResumePreview } from "@paperwork/shared/types/workflow-resume";
 
 export const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 export const MISSION_ID = "22222222-2222-4222-8222-222222222222";

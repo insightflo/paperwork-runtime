@@ -13,13 +13,13 @@
 //   legacy 경로는 이 모듈을 전혀 거치지 않는다.
 
 import { and, eq, notInArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowRuns,
   workflowStepRuns,
   workflowTerminalDecisions,
   workflowTerminalEffectIntents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import {
   TERMINAL_RUN_STATUSES,

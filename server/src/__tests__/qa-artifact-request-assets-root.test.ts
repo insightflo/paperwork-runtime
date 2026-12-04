@@ -2,7 +2,7 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createCommitSourceHarness, issueC02, type C02Case } from "./helpers/c02-fixture.js";
 import { commitBuffers } from "./qa-correction-commit-fixture.js";

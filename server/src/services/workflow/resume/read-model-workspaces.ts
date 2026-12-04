@@ -1,5 +1,5 @@
 import { and, eq, inArray, or } from "drizzle-orm";
-import { executionWorkspaces, workspaceOperations, workspaceRuntimeServices, type Db } from "@paperclipai/db";
+import { executionWorkspaces, workspaceOperations, workspaceRuntimeServices, type Db } from "@paperwork/db";
 import { unprocessable } from "../../../errors.js";
 import { readResumeMissionLinkedHistory } from "./read-model-links.js";
 import type { ResumeMissionHistory } from "./read-model-mission.js";

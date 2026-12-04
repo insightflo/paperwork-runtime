@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperwork/db";
 import type { ToolRunContext } from "../services/workflow/tool-execution-types.js";
 import {
   claimToolExecutionReceipt,

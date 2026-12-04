@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Link as RouterLink } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import type { Agent, HeartbeatRun } from "@paperclipai/shared";
+import type { Agent, HeartbeatRun } from "@paperwork/shared";
 
 vi.mock("@/lib/router", () => ({
   Link: RouterLink,

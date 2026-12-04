@@ -1,4 +1,4 @@
-import type { RecoveryExecutor, RecoveryRiskClass } from "@paperclipai/shared/validators/recovery-option";
+import type { RecoveryExecutor, RecoveryRiskClass } from "@paperwork/shared/validators/recovery-option";
 
 export const DEFAULT_RECOVERY_CAPABILITY_TTL_MS = 15 * 60 * 1_000;
 export const RECOVERY_CAPABILITY_SCOPE = "company+mission+stepRun+action" as const;

@@ -8,8 +8,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { JudgmentAnswer, JudgmentDefinitionSnapshot } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { JudgmentAnswer, JudgmentDefinitionSnapshot } from "@paperwork/shared";
 import { AGENT_JUDGMENT_DEFINITION_NAME } from "../services/judgment/agent-judgment-tool.js";
 import { AGENT_JUDGMENT_SHADOW_DEFINITION_NAME } from "../services/judgment/agent-judgment-shadow.js";
 import {

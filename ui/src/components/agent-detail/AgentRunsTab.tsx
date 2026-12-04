@@ -12,7 +12,7 @@ import type {
   HeartbeatRun,
   HeartbeatRunCursor,
   HeartbeatRunSummary,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 const RUN_STATUS_ICONS: Record<string, { icon: typeof CheckCircle2; color: string }> = {
   succeeded: { icon: CheckCircle2, color: "text-green-600 dark:text-green-400" },

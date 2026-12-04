@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { toolDefinitionRoutes } from "../../routes/tool-definitions.js";
 import { errorHandler } from "../../middleware/error-handler.js";
 

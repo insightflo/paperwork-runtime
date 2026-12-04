@@ -2,7 +2,7 @@ import {
   redactHomePathUserSegments,
   redactHomePathUserSegmentsInValue,
   redactSensitiveText,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 
 const REDACTED_ENV_VALUE = "***REDACTED***";
 const SECRET_ENV_KEY_RE =

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { redactSensitiveText } from "@paperclipai/adapter-utils";
+import { redactSensitiveText } from "@paperwork/adapter-utils";
 
 export const HANDOFF_BUDGET_CHARS = 28_000;
 export const ROUTINE_HANDOFF_BUDGET_CHARS = 6_000;

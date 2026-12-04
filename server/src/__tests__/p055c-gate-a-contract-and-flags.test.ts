@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createOperatorDecisionSchema } from "@paperclipai/shared/validators/operator-decision";
-import { humanReviewPacketSchema } from "@paperclipai/shared/validators/human-review";
+import { createOperatorDecisionSchema } from "@paperwork/shared/validators/operator-decision";
+import { humanReviewPacketSchema } from "@paperwork/shared/validators/human-review";
 import { buildCheckpointEvidenceEnvelope } from "../services/workflow/checkpoint-evidence.js";
 import {
   getDecisionGateAMode,

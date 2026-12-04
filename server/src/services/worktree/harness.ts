@@ -11,9 +11,9 @@
  *   await harness.checkAction({ companyId, agentId, tool: "file-write", args: { path: "/etc/passwd" } });
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { eq, and } from "drizzle-orm";
-import { worktreeRules } from "@paperclipai/db";
+import { worktreeRules } from "@paperwork/db";
 import { evaluatePredicate, type Predicate } from "./predicate-eval.js";
 import { logger } from "../../middleware/logger.js";
 import { worktreeCheckActionLatency } from "../../routes/metrics.js";

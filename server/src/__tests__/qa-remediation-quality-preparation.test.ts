@@ -8,7 +8,7 @@ import {
   agentWakeupRequests, agents, companies, heartbeatRuns, issueWorkProducts, issues, missions, qualityActions,
   qualityEvidenceRefs, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { hashContract } from "../services/quality/contract.js";
 import { hashQaCorrectionPayload } from "../services/workflow/control-flow/qa-correction-contract.js";
 import { recordWorkflowValidationVerdict } from "../services/workflow/validation-verdict-ledger.js";

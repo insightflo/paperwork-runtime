@@ -1,11 +1,11 @@
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleStatus,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import { errorHandler } from "../middleware/index.js";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";
 import type {

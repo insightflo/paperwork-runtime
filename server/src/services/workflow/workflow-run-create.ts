@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import {
   captureExecutionDefinition,
   EXECUTION_DEFINITION_CREATION_MARKER_VERSION,

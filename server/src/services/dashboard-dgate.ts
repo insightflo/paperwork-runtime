@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agents,
@@ -10,14 +10,14 @@ import {
   issues,
   operatorDecisions,
   worktreeRuleProposals,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type {
   ControlPlaneEvent,
   ControlPlaneGateItem,
   ControlPlaneSeverity,
   ControlPlaneSnapshotResponse,
   ControlPlaneWorker,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 const WORKERS_LIMIT = 25;
 const GATES_PER_KIND_LIMIT = 20;

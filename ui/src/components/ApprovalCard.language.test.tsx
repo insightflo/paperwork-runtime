@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Approval } from "@paperclipai/shared";
+import type { Approval } from "@paperwork/shared";
 import { ApprovalCard } from "./ApprovalCard";
 import { CompanyLanguageProvider } from "../lib/companyLanguage";
 import { CompanyContext } from "../context/CompanyContext";

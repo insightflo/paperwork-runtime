@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { jsonToSteps, stepsToJsonForSave } from "./step-draft.js";
-import { workflowStepDefinitionSchema } from "@paperclipai/shared";
+import { workflowStepDefinitionSchema } from "@paperwork/shared";
 
 describe("artifact contract editor roundtrip", () => {
   it("preserves typed selection and tool artifact contracts through the extra-field bag", () => {

@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issueComments } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issueComments } from "@paperwork/db";
 import { isPathInsideOrEqual } from "./output-paths.js";
 
 const CLAIMED_ARTIFACT_EXTENSION_PATTERN = "md|markdown|json|html|htm|pdf|png|jpg|jpeg|webp|svg|csv|txt|docx|pptx|xlsx";

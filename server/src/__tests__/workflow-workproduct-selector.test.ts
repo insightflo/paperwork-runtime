@@ -5,7 +5,7 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { activityLog, companies, createDb, instanceSettings, issueWorkProducts, issues, workflowDefinitions,
-  workflowRunSeeds, workflowRuns, workflowStepRuns, workflowStepOutputBindings, agents } from "@paperclipai/db";
+  workflowRunSeeds, workflowRuns, workflowStepRuns, workflowStepOutputBindings, agents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { resolveWorkflowToolStepArgs } from "../services/workflow/tool-step-args.js";
 import { admittedProducer } from "./helpers/admitted-producer.js";

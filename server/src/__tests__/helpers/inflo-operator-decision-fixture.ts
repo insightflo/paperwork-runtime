@@ -1,4 +1,4 @@
-import type { CreateOperatorDecisionInput } from "@paperclipai/shared/types/operator-decision";
+import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 
 export function infloOpportunityOperatorDecisionInput(
   requestKey: string,

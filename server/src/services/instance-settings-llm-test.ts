@@ -1,10 +1,10 @@
 import type {
   InstanceDiskRetentionSettings,
   PatchInstanceDiskRetentionSettings,
-} from "@paperclipai/shared/types/disk-retention";
-import type { LlmStructuredConnectionTestResult } from "@paperclipai/shared/types/instance";
-import { instanceDiskRetentionSettingsSchema } from "@paperclipai/shared/validators/disk-retention";
-import type { LlmStructuredTestConnectionInput } from "@paperclipai/shared/validators/instance";
+} from "@paperwork/shared/types/disk-retention";
+import type { LlmStructuredConnectionTestResult } from "@paperwork/shared/types/instance";
+import { instanceDiskRetentionSettingsSchema } from "@paperwork/shared/validators/disk-retention";
+import type { LlmStructuredTestConnectionInput } from "@paperwork/shared/validators/instance";
 
 export function normalizeDiskRetentionSettings(raw: unknown): InstanceDiskRetentionSettings | undefined {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;

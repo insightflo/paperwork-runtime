@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agentWakeupRequests, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, agentWakeupRequests, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   captureNativeScopedRecords, seedNativeEntryGraph, startNativeEntryFixture,
   type NativeEntryFixture,

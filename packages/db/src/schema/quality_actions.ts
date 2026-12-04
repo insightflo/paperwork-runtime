@@ -11,7 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { NativeBinding, QualityEffect, QualityTarget, RetryEnvelope } from "@paperclipai/shared";
+import type { NativeBinding, QualityEffect, QualityTarget, RetryEnvelope } from "@paperwork/shared";
 import { companies } from "./companies.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
 import { qualityActionGroups } from "./quality_action_groups.js";

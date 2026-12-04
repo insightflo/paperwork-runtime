@@ -2,7 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Approval } from "@paperclipai/shared";
+import type { Approval } from "@paperwork/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InlineEditor } from "../InlineEditor";
 import { MissionGovernanceThreadPanel } from "../MissionGovernanceThreadPanel";

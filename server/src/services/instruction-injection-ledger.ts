@@ -1,12 +1,12 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentInstructionInjections, issueExecutionCards } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentInstructionInjections, issueExecutionCards } from "@paperwork/db";
 import {
   hashLoadedInstructions,
   loadInstructionsWithInlinedReferences,
-} from "@paperclipai/adapter-utils/instructions";
+} from "@paperwork/adapter-utils/instructions";
 import { parseObject } from "../adapters/utils.js";
 
 function readNonEmptyString(value: unknown): string | null {

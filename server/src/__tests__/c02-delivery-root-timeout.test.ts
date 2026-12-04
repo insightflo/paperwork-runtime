@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { DEFAULT_TX_TIMEOUT_MS, TxTimeoutError, workflowRuns, type Db } from "@paperclipai/db";
+import { DEFAULT_TX_TIMEOUT_MS, TxTimeoutError, workflowRuns, type Db } from "@paperwork/db";
 import { withCorrectionDeliveryRoot, type CorrectionDeliveryInput, type CorrectionDeliveryResult,
   type WriteLinkedCorrectionRun } from "../services/workflow/control-flow/qa-correction-delivery-root.js";
 import { createCommitSourceHarness, issueDeliveryC02, deliveryInput, deliveryWriter, deliveryState,

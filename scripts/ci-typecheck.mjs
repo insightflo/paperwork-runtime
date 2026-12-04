@@ -2,7 +2,7 @@
 /**
  * [F1 2026-11-24] 워크스페이스 typecheck 를 토폴로지 순서 + 증분 tsbuildinfo 로 실행한다.
  *
- * 왜: `pnpm -r typecheck` 는 각 패키지 스크립트 안의 `pnpm --filter @paperclipai/(shared|plugin-sdk) build`
+ * 왜: `pnpm -r typecheck` 는 각 패키지 스크립트 안의 `pnpm --filter @paperwork/(shared|plugin-sdk) build`
  *   선행 빌드를 패키지마다 반복 실행한다(중복 빌드). plugin-sdk 의 build 스크립트가 shared 빌드를
  *   포함하므로 plugin-sdk 하나만 프리빌드하면 둘 다 정확히 한 번 빌드되고,
  *   안전한 `tsc --noEmit` 계열은 `.cache/tsbuildinfo` 아래 증분 검사로 바꾼다.
@@ -16,11 +16,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// plugin-sdk 의 build 가 `pnpm --filter @paperclipai/shared build` 를 내장하므로 shared 를 따로
+// plugin-sdk 의 build 가 `pnpm --filter @paperwork/shared build` 를 내장하므로 shared 를 따로
 // 프리빌드하면 두 번 빌드된다. plugin-sdk 만 프리빌드해 shared 를 정확히 한 번 빌드한다.
-const PREBUILD = ["@paperclipai/plugin-sdk"];
+const PREBUILD = ["@paperwork/plugin-sdk"];
 const DEP_KEYS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
-const INCREMENTAL = /^tsc --noEmit$|^pnpm --filter @paperclipai\/(shared|plugin-sdk) build && tsc --noEmit$/;
+const INCREMENTAL = /^tsc --noEmit$|^pnpm --filter @paperwork\/(shared|plugin-sdk) build && tsc --noEmit$/;
 
 const sanitize = (name) => name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
 

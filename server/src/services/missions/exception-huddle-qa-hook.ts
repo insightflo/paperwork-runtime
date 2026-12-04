@@ -1,4 +1,4 @@
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import {
   classifyExceptionHuddleEligibility,
   type ExceptionHuddleEligibility,

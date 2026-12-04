@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { agents, companies, heartbeatRuns, issues, issueWorkProducts, workflowDefinitions,
-  workflowRuns, workflowStepRuns, workflowStepOutputBindings, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowStepOutputBindings, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { admittedProducer } from "./admitted-producer.js";
 import { workProductService } from "../../services/work-products.js";
 import { selectSameRunWorkProduct } from "../../services/workflow/workproduct-same-run.js";

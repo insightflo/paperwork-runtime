@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { InstanceGeneralSettings, PatchInstanceGeneralSettings } from "@paperclipai/shared";
-import type { PiCliActionResult } from "@paperclipai/shared/types/instance";
+import type { InstanceGeneralSettings, PatchInstanceGeneralSettings } from "@paperwork/shared";
+import type { PiCliActionResult } from "@paperwork/shared/types/instance";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { queryKeys } from "@/lib/queryKeys";
 

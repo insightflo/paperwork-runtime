@@ -1,4 +1,4 @@
-import type { Approval } from "@paperclipai/shared";
+import type { Approval } from "@paperwork/shared";
 import { Link } from "../lib/router";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import { humanLabel } from "../lib/humanLabels";

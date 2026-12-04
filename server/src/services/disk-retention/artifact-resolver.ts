@@ -2,15 +2,15 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   ARTIFACT_CLASS_BY_ID,
   isRegisteredArtifactClass,
   type ArtifactClassDefinition,
   type ArtifactClassId,
-} from "@paperclipai/shared/disk-retention/artifact-registry";
-import { resolvePaperworkEnvKey } from "@paperclipai/shared/env-compat";
-import type { CompanyDecommissionScopedRootGroup } from "@paperclipai/shared/types/company-decommission";
+} from "@paperwork/shared/disk-retention/artifact-registry";
+import { resolvePaperworkEnvKey } from "@paperwork/shared/env-compat";
+import type { CompanyDecommissionScopedRootGroup } from "@paperwork/shared/types/company-decommission";
 import { readConfigFile } from "../../config-file.js";
 import { resolveHomeAwarePath, resolvePaperclipInstanceId, resolvePaperclipInstanceRoot } from "../../home-paths.js";
 import { extractRows } from "../heartbeat-run-output-retention-shared.js";

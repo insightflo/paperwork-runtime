@@ -13,8 +13,8 @@ import {
   workflowStepRuns,
   workflowTerminalDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import { missionOwnerExecuteSchema } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import { missionOwnerExecuteSchema } from "@paperwork/shared/validators/mission-owner-authority";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

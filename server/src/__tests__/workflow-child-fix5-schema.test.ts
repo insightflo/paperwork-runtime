@@ -10,7 +10,7 @@ import { PgDialect, getTableConfig } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createDb, workflowDefinitions, workflowRuns, workflowStepInvocations, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

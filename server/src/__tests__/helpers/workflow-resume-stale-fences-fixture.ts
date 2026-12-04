@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowResumeExecutions, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowResumeExecutions, workflowResumeRequests, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   seedCompanyWithMission,
   seedWorkflowDefinition,

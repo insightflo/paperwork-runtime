@@ -10,7 +10,7 @@
  *   commit; these tests pin the exact production shapes against regression.
  */
 import { describe, expect, it } from "vitest";
-import type { WorkflowCondition, WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
+import type { WorkflowCondition, WorkflowConditionGroup, WorkflowConditionSource } from "@paperwork/shared";
 import { evaluateWorkflowConditionGroup } from "../services/workflow/control-flow/condition-evaluator.js";
 
 const src = (path: string): WorkflowConditionSource => ({

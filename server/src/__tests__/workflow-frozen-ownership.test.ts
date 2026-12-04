@@ -7,7 +7,7 @@ import {
   heartbeatRuns,
   issues,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { captureHttpError } from "./helpers/workflow-execution-definition-fixture.js";
 import {

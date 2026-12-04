@@ -1,6 +1,6 @@
 import type { Request } from "express";
-import type { invites } from "@paperclipai/db";
-import type { DeploymentExposure, DeploymentMode } from "@paperclipai/shared";
+import type { invites } from "@paperwork/db";
+import type { DeploymentExposure, DeploymentMode } from "@paperwork/shared";
 import { buildInviteOnboardingManifest, type JoinDiagnostic } from "./access-onboarding-manifest.js";
 
 export function buildInviteOnboardingTextDocument(

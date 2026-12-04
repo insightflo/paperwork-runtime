@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
 import { consumeHttpToolResponse, nonEmptyString, readObject, redactSecret, resolveResponseContract, result } from "./http-tool-response.js";

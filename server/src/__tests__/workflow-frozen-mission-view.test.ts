@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, issueWorkProducts, type Db } from "@paperclipai/db";
+import { createDb, issueWorkProducts, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { captureHttpError } from "./helpers/workflow-execution-definition-fixture.js";
 import {

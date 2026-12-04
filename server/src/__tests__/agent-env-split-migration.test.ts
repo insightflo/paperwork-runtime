@@ -8,7 +8,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";

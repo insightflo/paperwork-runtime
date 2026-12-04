@@ -13,7 +13,7 @@ import {
   issues,
   operatorDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { issueService } from "../services/issues.ts";
 import { operatorApprovalWaitService } from "../services/operator-approval-wait.ts";
 import { approvalWaitFixtures } from "./helpers/approval-wait-fixtures.js";

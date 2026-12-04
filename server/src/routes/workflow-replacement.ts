@@ -1,5 +1,5 @@
 import type { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { assertCompanyAccess } from "./authz.js";
 import { proposeReplacement, approveReplacement, resolveReplacement, resubmitReplacement } from "../services/workflow/replacement-approval.js";
 import { supersedeFalseCompletedWorkflowRun } from "../services/workflow/operator-correction.js";

@@ -5,7 +5,7 @@
 //   스텝은 전부 agent 형이며 재시도 정책(onFailure:"retry")을 심지 않는다 — 채널 b(재시도 예약)는
 //   metadata 로 명시적으로만 연다.
 import { randomUUID } from "node:crypto";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   companies,
@@ -16,7 +16,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 export interface BoundaryStepSeed {
   stepId: string;

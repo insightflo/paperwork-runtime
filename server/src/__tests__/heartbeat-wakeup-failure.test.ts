@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { agents, agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture } from "./helpers/quality-fixture.js";
 import { deliverQualityIntent } from "../services/quality/native-delivery.js";

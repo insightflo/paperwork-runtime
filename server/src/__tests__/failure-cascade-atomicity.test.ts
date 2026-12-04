@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { completeLinkedWorkflowStepRunsForIssue } from "../services/workflow/issue-step-closeout.js";
 import { evaluateRecoveryChannels, finalizeRunTerminal } from "../services/workflow/run-terminal-boundary.js";
 import { lockCascadeObservation, writeDeadlockCascade, writeStuckCascade } from "../services/workflow/failure-cascade-writes.js";

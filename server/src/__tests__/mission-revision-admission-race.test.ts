@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, missionPlanArtifacts, missionPlanQaVerdicts, issues, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { createDb, missionPlanArtifacts, missionPlanQaVerdicts, issues, workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { board, seedWorld } from "./helpers/workflow-seed-world.js";
 import { createAdmittedWorkflowRun } from "../services/workflow/agent-run-create.js";

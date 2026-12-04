@@ -1,8 +1,8 @@
 // Exact structural PASS evidence required before semantic QA can launch.
 
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { isQaLikeStep } from "../../missions/supervision-helpers.js";
 import { resolveEdges } from "./edge-condition.js";
 import type { ConditionalEdge } from "./types.js";

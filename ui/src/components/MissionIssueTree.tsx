@@ -8,7 +8,7 @@ import { StatusIcon } from "./StatusIcon";
 import { PriorityIcon } from "./PriorityIcon";
 import { cn } from "../lib/utils";
 import { ChevronRight, ListTree, PlayCircle } from "lucide-react";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 
 interface MissionIssueTreeProps {
   missionId: string;

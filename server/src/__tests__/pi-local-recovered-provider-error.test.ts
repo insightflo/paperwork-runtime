@@ -2,12 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RunProcessResult } from "@paperclipai/adapter-utils/server-utils";
+import type { RunProcessResult } from "@paperwork/adapter-utils/server-utils";
 
 const child = vi.hoisted(() => ({ queue: [] as unknown[], actualStarts: 0 }));
 
-vi.mock("@paperclipai/adapter-utils/server-utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@paperclipai/adapter-utils/server-utils")>();
+vi.mock("@paperwork/adapter-utils/server-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@paperwork/adapter-utils/server-utils")>();
   return {
     ...actual,
     runChildProcess: vi.fn(async (_runId: string, _command: string, args: string[]) => {

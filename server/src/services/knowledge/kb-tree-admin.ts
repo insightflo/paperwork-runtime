@@ -1,7 +1,7 @@
 // [파일 목적] 보드 전용 KB 트리 조회·노드 공인 토글·미션 완료 후 비동기 자동 컴파일 스케줄러.
 // [외부 연결] server/src/routes/knowledge-bases.ts, server/src/services/missions/terminal-cleanup-fence.ts.
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { activityLog, agentKbGrants, knowledgeBases, knowledgeNodes, type Db } from "@paperclipai/db";
+import { activityLog, agentKbGrants, knowledgeBases, knowledgeNodes, type Db } from "@paperwork/db";
 import { badRequest, notFound } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { ensureDefaultCompanyKb } from "./kb-auto-compile.js";

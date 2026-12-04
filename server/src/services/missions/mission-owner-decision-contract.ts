@@ -1,7 +1,7 @@
 // mission-owner recovery 결정의 공유 타입·정규화·식별 키 계약.
 import { createHash } from "node:crypto";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
-import type { Db } from "@paperclipai/db";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
+import type { Db } from "@paperwork/db";
 import type { ExtractedMissionOwnerDecision, MissionOwnerDecisionOption, OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";
 import { MISSION_OWNER_DECISION_OPTIONS } from "./mission-owner-recovery-events.js";
 

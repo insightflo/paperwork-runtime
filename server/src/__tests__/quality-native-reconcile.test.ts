@@ -15,7 +15,7 @@ import {
   qualityActions,
   qualityPolicyVersions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const { executeSpy } = vi.hoisted(() => ({ executeSpy: vi.fn() }));
 vi.mock("../adapters/index.js", () => ({

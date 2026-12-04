@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec => value && typeof value === "object" && !Array.isArray(value) ? value as Rec : {};
 const text = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim() : null;

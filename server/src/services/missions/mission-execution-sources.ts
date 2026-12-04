@@ -1,7 +1,7 @@
-import type { Db } from "@paperclipai/db";
-import { pluginEntities, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { pluginEntities, workflowRuns } from "@paperwork/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { missionAgentRuntimes, agents, issues } from "@paperclipai/db";
+import { missionAgentRuntimes, agents, issues } from "@paperwork/db";
 import {
   MISSION_RUNTIME_BUSY_REAP_GRACE_MS_DEFAULT,
   findBackingHeartbeatRunDetail,

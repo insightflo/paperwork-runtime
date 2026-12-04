@@ -19,8 +19,8 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import {
   agentToolGrants, agents, companies, createDb, heartbeatRuns, issues, missions, toolDefinitions,
   workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { ArtifactContract } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { ArtifactContract } from "@paperwork/shared";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { missionPlanArtifactService } from "../services/mission-plan-artifacts.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

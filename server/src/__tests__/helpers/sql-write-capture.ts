@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 export type CapturedSqlWrite = { operation: string; table: string; columns: string[]; parameters: unknown[] };
 type UnsafeClient = { unsafe: (...args: unknown[]) => unknown };

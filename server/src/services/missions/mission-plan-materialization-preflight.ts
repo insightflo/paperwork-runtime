@@ -1,4 +1,4 @@
-import { toolDefinitions, type Db, type missions } from "@paperclipai/db";
+import { toolDefinitions, type Db, type missions } from "@paperwork/db";
 import { and, eq, inArray } from "drizzle-orm";
 import type { PlanRevisionDraft, RecordLatestAuthorizedMissionOwnerPlanDecisionDiagnostic } from "../mission-owner-plan-decisions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";

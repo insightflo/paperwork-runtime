@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 
 /** Call inside the write transaction. Row locks guard future inserts, not just existing products.
  * Registration holds SHARE through INSERT; first selection holds UPDATE through every pin.

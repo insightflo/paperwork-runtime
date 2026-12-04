@@ -7,7 +7,7 @@
 //   기존 plain 실행 경로를 유지하되, plain 시작 UPDATE 는 명시적 no-child 가드를 갖는다 —
 //   자식 표지 run 은 이 문장에 도달할 수 없고 자식 시작은 임대 소유 변이로만 일어난다(D5).
 // [authority] 내구 레코드(workflow_runs.child_start_* / invocation / step rows)만이 권위(규칙 7/8).
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { claimPlainWorkflowStart } from "./plain-start-claim.js";
 import type { ChildStartFence } from "./workflow-child-start-state.js";
 import {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { activityLog } from '@paperclipai/db';
+import { activityLog } from '@paperwork/db';
 import { captureToolCallProvenance, recordToolCallProvenance, toolCallProvenanceSchema } from '../services/workflow/tool-call-provenance.js';
 import { progressDatabase, progressTool } from './helpers/tool-progress.js';
 

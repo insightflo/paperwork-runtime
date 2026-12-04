@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { agentWakeupRequests, agents, assets, heartbeatRuns, issues, issueAttachments, qualityActions, qualityEvidenceRefs, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, agents, assets, heartbeatRuns, issues, issueAttachments, qualityActions, qualityEvidenceRefs, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { hashContract } from "../services/quality/contract.js";
 import { uploadEvidence, readVerifiedEvidenceUpload } from "../services/quality/evidence-store.js";
 import { getStorageService } from "../storage/index.js";

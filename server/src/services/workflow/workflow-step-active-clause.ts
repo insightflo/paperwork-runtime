@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 
 /**
  * [predicate-unify 2026-11-09] workflow_step_runs "아직 활성" 의 단일 정의.

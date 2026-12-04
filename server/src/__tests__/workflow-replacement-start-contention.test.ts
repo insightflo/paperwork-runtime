@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, workflowRecoveryAuthorities } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, workflowRecoveryAuthorities } from "@paperwork/db";
 import { replacementAcceptanceFixture } from "./helpers/replacement-acceptance-fixture.js";
 import { admitReplacement } from "../services/workflow/replacement-admission.js";
 import { executeWorkflowRunWithStartOutcome } from "../services/workflow/workflow-run-execution.js";

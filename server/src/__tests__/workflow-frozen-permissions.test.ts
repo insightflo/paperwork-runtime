@@ -9,7 +9,7 @@ import {
   issues,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { buildRuntimeSearchPathPermissions } from "../services/runtime-search-path-permissions.js";
 import { upsertWorkflowIssueExecutionCard } from "../services/issue-execution-cards/workflow-upsert.js";

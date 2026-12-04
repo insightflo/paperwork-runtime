@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperwork/db";
 import type { ValidationVerdict, ValidationVerdictObservation } from "./dag-readiness-facts.js";
 import { desiredStepRunStatusFromIssueStatus } from "./workflow-step-issue-records.js";
 

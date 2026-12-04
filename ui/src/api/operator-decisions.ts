@@ -2,7 +2,7 @@ import type {
   CreateOperatorDecisionInput,
   OperatorDecisionContinuationView,
   OperatorDecisionView,
-} from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/shared/types/operator-decision";
 import { api } from "./client";
 
 export type OperatorDecisionViewName = "pending" | "attention" | "history";

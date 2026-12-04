@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, missions, workflowRuns,
-  workflowStepRuns, workflowTransitionEvents, workflowRecoveryAuthorities, type Db } from "@paperclipai/db";
-import { workProductProducerSchema } from "@paperclipai/shared";
+  workflowStepRuns, workflowTransitionEvents, workflowRecoveryAuthorities, type Db } from "@paperwork/db";
+import { workProductProducerSchema } from "@paperwork/shared";
 import { readQaCorrectionWakeRef } from "./work-products/qa-correction-producer-attempt.js";
 import { readAdmittedWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
 import { producerAttemptDetail } from "./work-products/producer-attempt.js";

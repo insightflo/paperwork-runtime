@@ -7,7 +7,7 @@ import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.j
 import {
   hashLoadedInstructions,
   loadInstructionsWithInlinedReferences,
-} from "@paperclipai/adapter-utils/instructions";
+} from "@paperwork/adapter-utils/instructions";
 
 const tempDirs: string[] = [];
 

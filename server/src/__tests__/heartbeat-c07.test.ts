@@ -6,7 +6,7 @@ import {
   createDb, agents, companies, issues, heartbeatRuns, heartbeatRunEvents, issueComments,
   activityLog, issueWorkProducts, workflowDefinitions, workflowRuns, workflowStepRuns,
   workflowTransitionEvents, toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { successfulAdapterResult, waitForRunTerminal } from "./heartbeat-raw-provider-session-rotation.helpers.js";

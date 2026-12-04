@@ -36,7 +36,7 @@ Do this for every public package that papercompany publishes.
 At minimum that includes:
 
 - `paperclipai`
-- `@paperclipai/server`
+- `@paperwork/server`
 - public packages under `packages/`
 
 ### 2.1. In npm, open each package settings page

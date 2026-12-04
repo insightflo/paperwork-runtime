@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { authUsers, companyMemberships, instanceUserRoles } from "@paperclipai/db";
-import { PLUGIN_EVENT_TYPES, type PluginEventType } from "@paperclipai/shared";
-import type { PluginEvent } from "@paperclipai/plugin-sdk";
+import type { Db } from "@paperwork/db";
+import { authUsers, companyMemberships, instanceUserRoles } from "@paperwork/db";
+import { PLUGIN_EVENT_TYPES, type PluginEventType } from "@paperwork/shared";
+import type { PluginEvent } from "@paperwork/plugin-sdk";
 import { publishLiveEvent } from "./live-events.js";
 import { logger } from "../middleware/logger.js";
 import type { PluginEventBus } from "./plugin-event-bus.js";

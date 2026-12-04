@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { workflowTransitionEvents } from "@paperclipai/db";
+import { workflowTransitionEvents } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import {
   resetTerminalContinuationScanStateForTests,

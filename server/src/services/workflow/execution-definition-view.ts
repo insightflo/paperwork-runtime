@@ -1,4 +1,4 @@
-import type { workflowDefinitions } from "@paperclipai/db";
+import type { workflowDefinitions } from "@paperwork/db";
 import { unprocessable } from "../../errors.js";
 import type { loadExecutionDefinition } from "./execution-definition.js";
 

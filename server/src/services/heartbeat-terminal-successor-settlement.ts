@@ -1,9 +1,9 @@
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { withTxTimeout, type Db } from "@paperclipai/db";
+import { withTxTimeout, type Db } from "@paperwork/db";
 import {
   agentWakeupRequests, heartbeatRuns, issues, missions, workflowRecoveryAuthorities, workflowRuns,
   workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { isDeepStrictEqual } from "node:util";
 import {
   acknowledgeTerminalReleaseObligation,
@@ -27,7 +27,7 @@ import {
   parseQaRemediationPreparation,
   qaRemediationPreparationKey,
 } from "./workflow/control-flow/qa-remediation-preparation-contract.js";
-import { workflowQaRemediationsSchema } from "@paperclipai/shared";
+import { workflowQaRemediationsSchema } from "@paperwork/shared";
 
 const SOURCE_CHANGED = "terminal_continuation_source_or_authority_changed";
 const ACTUAL_DRAIN_EVENT_TYPE = "heartbeat_actual_drained_v1";

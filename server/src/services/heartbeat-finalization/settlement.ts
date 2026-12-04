@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRunFinalizations, heartbeatRunFinalizationSteps, heartbeatRuns, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRunFinalizations, heartbeatRunFinalizationSteps, heartbeatRuns, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { appendWorkflowAuthorityTransition } from "../workflow/authority/transitions.js";
 import { logger } from "../../middleware/logger.js";
 import { isHeartbeatFinalizationV1Enabled } from "./flag.js";

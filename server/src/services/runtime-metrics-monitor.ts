@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { parse } from "dotenv";
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 /** Read the existing HTTP counter without touching request or mission state. */
 type CounterSample = { values: Array<{ value: number; labels: { method?: string | number; route?: string | number; status_code?: string | number } }> };

@@ -6,7 +6,7 @@ import {
   startChildProcessAtBoundary,
   withChildProcessStartBoundary,
   type ChildProcessStartScope,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 import { startChildProcessAtBoundary as startFromSourceModule } from "./child-process-start-boundary.js";
 
 function scope(label: string, allowed = true): ChildProcessStartScope {

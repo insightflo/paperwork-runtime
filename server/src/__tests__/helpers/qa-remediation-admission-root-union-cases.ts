@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { expect, it, beforeAll } from "vitest";
-import { agentWakeupRequests, workflowDefinitions, workflowRecoveryAuthorities, workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, workflowDefinitions, workflowRecoveryAuthorities, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import { withQaRemediationSharedAdmission } from "../../services/workflow/control-flow/qa-remediation-admission-root.js";
 import { createQaFileOwnerRuntime } from "../../services/workflow/control-flow/qa-remediation-runtime.js";
 import { QA_REMEDIATION_COMPLETION_EVENT_TYPE, qaRemediationCompletionKey, legacyQaRemediationRefireWakeKey } from "../../services/workflow/control-flow/qa-remediation-completion.js";

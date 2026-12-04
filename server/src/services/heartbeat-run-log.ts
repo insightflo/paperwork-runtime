@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperwork/db";
 import { appendWithCap, MAX_EXCERPT_BYTES } from "../adapters/utils.js";
 import { redactCurrentUserText, type CurrentUserRedactionOptions } from "../log-redaction.js";
 import { logger } from "../middleware/logger.js";

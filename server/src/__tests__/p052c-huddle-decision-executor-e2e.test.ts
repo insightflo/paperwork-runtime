@@ -14,7 +14,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";
 import { applyBackEdgeReworkPass } from "../services/workflow/control-flow/loop-driver.js";

@@ -1,8 +1,8 @@
 import { and, eq, inArray, or } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companySecrets, companySecretVersions } from "@paperclipai/db";
-import type { EnvBinding, SecretProvider } from "@paperclipai/shared";
-import { envBindingSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { companySecrets, companySecretVersions } from "@paperwork/db";
+import type { EnvBinding, SecretProvider } from "@paperwork/shared";
+import { envBindingSchema } from "@paperwork/shared";
 import { notFound, unprocessable } from "../errors.js";
 import { getSecretProvider } from "../secrets/provider-registry.js";
 

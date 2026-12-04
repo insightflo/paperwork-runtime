@@ -4,7 +4,7 @@ import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { rmSync } from "node:fs";
-import { createDb, agents, companies, missions, issues, heartbeatRuns, agentWakeupRequests, instanceSettings, workflowDefinitions, workflowStepRuns, workflowRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { createDb, agents, companies, missions, issues, heartbeatRuns, agentWakeupRequests, instanceSettings, workflowDefinitions, workflowStepRuns, workflowRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { AdapterExecutionContext, AdapterExecutionResult } from "../adapters/types.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedReplacement } from "./helpers/replacement-scenario.js";

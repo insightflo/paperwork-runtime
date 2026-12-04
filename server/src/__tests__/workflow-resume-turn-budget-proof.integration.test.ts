@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents, agentWakeupRequests, companies, createDb, heartbeatRuns, instanceSettings, issues,
   issueWorkProducts, missions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 const executeSpy = vi.hoisted(() => vi.fn());

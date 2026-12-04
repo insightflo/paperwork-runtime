@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   instanceSettings, missions, workflowDefinitions, workflowRecoveryAuthorities,
   workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { seedBoundaryIntegrationRun } from "./helpers/run-terminal-boundary-integration-fixtures.js";
 import { createCascadeHarness, snapshot, trigger } from "./helpers/failure-cascade-atomicity-fixture.js";
 import { captureExecutionDefinition } from "../services/workflow/execution-definition.js";

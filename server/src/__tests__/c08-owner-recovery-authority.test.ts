@@ -4,9 +4,9 @@ import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { agents, companies, createDb, heartbeatRuns, issues, missions, workflowDefinitions,
-  workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario, type ToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { insertFrozenMissionRecoveryEvidence } from "./helpers/frozen-workflow-run.js";

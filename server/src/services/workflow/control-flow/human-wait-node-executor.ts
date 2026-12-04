@@ -8,9 +8,9 @@
 // approved decision completes the step so the same sync continues downstream; a
 // rejected/expired decision fails the step through the existing step-failure contract.
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
-import { workflowHumanWaitDecisionTemplateSchema } from "@paperclipai/shared/validators/workflow";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
+import { workflowHumanWaitDecisionTemplateSchema } from "@paperwork/shared/validators/workflow";
 import type { WorkflowExecutionContext, WorkflowStep } from "../dag-engine.js";
 import { evaluateHumanWaitGate } from "./human-wait-gate.js";
 import { buildHumanWaitStepDirective, type HumanWaitStepAction } from "./human-wait-resume.js";

@@ -2,7 +2,7 @@
  * Core types for the Paperclip plugin worker-side SDK.
  *
  * These types define the stable public API surface that plugin workers import
- * from `@paperclipai/plugin-sdk`.  The host provides a concrete implementation
+ * from `@paperwork/plugin-sdk`.  The host provides a concrete implementation
  * of `PluginContext` to the plugin at initialisation time.
  *
  * @see PLUGIN_SPEC.md §14 — SDK Surface
@@ -17,7 +17,7 @@ import type {
   PluginLauncherDeclaration,
   Company,
   Project,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type {
   PluginAgentsClient,
   PluginApprovalsClient,
@@ -26,7 +26,7 @@ import type {
 } from "./types-domain-clients.js";
 
 // ---------------------------------------------------------------------------
-// Re-exports from @paperclipai/shared (plugin authors import from one place)
+// Re-exports from @paperwork/shared (plugin authors import from one place)
 // ---------------------------------------------------------------------------
 
 export type {
@@ -69,7 +69,7 @@ export type {
   Goal,
   Approval,
   ApprovalType,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 // ---------------------------------------------------------------------------
 // Scope key — identifies where plugin state is stored
@@ -821,7 +821,7 @@ export type {
  * ctx.streams.close("chat");
  * ```
  *
- * @see usePluginStream in `@paperclipai/plugin-sdk/ui`
+ * @see usePluginStream in `@paperwork/plugin-sdk/ui`
  */
 export interface PluginStreamsClient {
   /**
@@ -858,7 +858,7 @@ export interface PluginStreamsClient {
  *
  * @example
  * ```ts
- * import { definePlugin } from "@paperclipai/plugin-sdk";
+ * import { definePlugin } from "@paperwork/plugin-sdk";
  *
  * export default definePlugin({
  *   async setup(ctx) {

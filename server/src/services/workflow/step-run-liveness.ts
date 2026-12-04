@@ -7,8 +7,8 @@
 //   때로 제한한다. terminal step 의 열린 이슈는 더 이상 생존 근거가 아니다.
 // [수정시 주의] 세 소비자가 이 조각 하나를 공유한다 — 한쪽만 바꾸면 수렴 발산(영구 running)이 재발한다.
 import { inArray, sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, issues, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, issues, workflowStepRuns } from "@paperwork/db";
 import {
   lifecycleActiveClause,
   lifecycleInFlightClause,

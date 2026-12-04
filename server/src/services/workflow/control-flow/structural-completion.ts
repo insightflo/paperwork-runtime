@@ -5,7 +5,7 @@
 //   guard, verdict handling logic, and verdict persistence invocation.
 
 import type { WorkflowStep } from "../dag-engine.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { HttpError } from "../../../errors.js";
 import { isStructuralGateStep } from "./structural-gate.js";
 import {

@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
-import { missionPlanArtifacts, missions, workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
+import { missionPlanArtifacts, missions, workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
 import { computePaqoDefinitionHash } from "../workflow/paqo-definition-identity.js";
 import { readPlanQaVerdict } from "./mission-plan-qa-completion-gate.js";
 

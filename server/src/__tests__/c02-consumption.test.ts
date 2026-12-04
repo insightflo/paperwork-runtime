@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { activityLog, agentWakeupRequests, companies, createDb, instanceSettings, issues, missions, toolDefinitions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTerminalEffectIntents,
-  workflowTransitionEvents } from "@paperclipai/db";
+  workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { setupWorkflow } from "./helpers/workflow-step-retry-fixtures.js";
 import { cleanupTerminalBoundaryTables } from "./helpers/run-terminal-boundary-fixture.js";

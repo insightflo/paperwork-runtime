@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { loadLatestMissionOwnerDecision } from "../missions/mission-owner-recovery-ledger.js";
 
 /** Persist only queue acceptance observed under the delivery mission/run/step locks. */

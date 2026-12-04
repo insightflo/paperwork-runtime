@@ -8,12 +8,12 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
-import type { OperatorDecisionDefinitionJson } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import type { OperatorDecisionDefinitionJson } from "@paperwork/db";
 import {
   agents, companies, heartbeatRuns, issueWorkProducts, issues, knowledgeBases, knowledgeNodes,
   missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   clampLogicalGraphLimit, clampLogicalGraphMaxHops, LOGICAL_DATA_GRAPH_EDGES,
   LOGICAL_GRAPH_DEFAULT_LIMIT, LOGICAL_GRAPH_MAX_HOPS, LOGICAL_GRAPH_MAX_LIMIT,

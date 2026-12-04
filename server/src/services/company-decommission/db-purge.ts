@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { extractRows } from "../heartbeat-run-output-retention-shared.js";
 
 export interface PurgeCompanyDbTableResult {

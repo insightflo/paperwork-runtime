@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
-import { agents, companies, issues, missions, projects, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agents, companies, issues, missions, projects, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 
 export function registerHeartbeatPromptAndToolGateCases({ getDb, heartbeatService, executeSpy, successfulAdapterResult, waitForRunTerminal }: HeartbeatBudgetCaseContext) {

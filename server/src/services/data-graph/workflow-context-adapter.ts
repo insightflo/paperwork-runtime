@@ -12,7 +12,7 @@
 import { buildGraphRagContextPack, DEFAULT_MAX_CHARS, DEFAULT_MAX_FACTS,
   type GraphRagEdge, type GraphRagNode, type GraphRagProvenance } from "./graphrag-context-pack.js";
 import { queryLogicalDataGraph, type LogicalGraphNodeKind } from "./logical-graph.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 export type WorkflowStepGraphContextOptions = {
   companyId: string;

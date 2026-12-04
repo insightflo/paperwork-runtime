@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SlidersHorizontal } from "lucide-react";
-import type { InstanceGeneralSettings } from "@paperclipai/shared";
+import type { InstanceGeneralSettings } from "@paperwork/shared";
 import { Input } from "@/components/ui/input";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";

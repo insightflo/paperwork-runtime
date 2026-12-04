@@ -13,8 +13,8 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, createDb, heartbeatRuns, issueComments, issueWorkProducts, issues,
   missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 
 import {
   getEmbeddedPostgresTestSupport,

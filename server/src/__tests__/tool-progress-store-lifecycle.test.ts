@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { activityLog, toolExecutionHeartbeats as table, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { activityLog, toolExecutionHeartbeats as table, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { createToolProgressStore } from "../services/tools/progress-store.js";
 import { progressTokenHash } from "../services/tools/progress-policy.js";
 import { event, policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";

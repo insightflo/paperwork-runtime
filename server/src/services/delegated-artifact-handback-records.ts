@@ -1,12 +1,12 @@
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
   issues,
   issueWorkProducts,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 export type DelegatedChildIssue = {
   readonly id: string;

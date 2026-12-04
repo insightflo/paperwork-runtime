@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { IssueWorkProduct } from "@paperclipai/shared";
+import type { IssueWorkProduct } from "@paperwork/shared";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 
 export function assertPinnedProductConsumable(input: {

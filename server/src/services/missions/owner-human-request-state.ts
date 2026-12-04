@@ -2,7 +2,7 @@
 // Acquire any existing quality-prefix locks before authority, and card/continuation locks afterward.
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { issues, missions, workflowStepRuns, workflowTransitionEvents, operatorDecisions, activityLog } from "@paperclipai/db";
+import { issues, missions, workflowStepRuns, workflowTransitionEvents, operatorDecisions, activityLog } from "@paperwork/db";
 import type { z } from "zod";
 import { conflict } from "../../errors.js";
 import { assertOwnerHumanOriginalDecision, type OwnerHumanAuthority } from "./owner-human-request-authority.js";

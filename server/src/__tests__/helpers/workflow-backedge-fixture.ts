@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperwork/db";
 
 export function createWorkflowBackedgeFixture(
   getDb: () => ReturnType<typeof createDb>,

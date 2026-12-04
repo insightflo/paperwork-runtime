@@ -4,7 +4,7 @@
 //   엔진의 SQL/Rust 계약이며 TS는 직렬화·응답 검증·에러 분류만 담당한다.
 // [외부 연결] paperwork-engine-client PaperworkEngineClient/PaperworkEngineError,
 //   paperwork-engine-heartbeat classifyHeartbeatRpcError 위임, Wave 5 decision 호출부.
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { PaperworkEngineError, type PaperworkEngineClient } from "./paperwork-engine-client.js";
 import {
   createMissionScopedDecisionInTs, decisionCreateCarriesMissionScope,

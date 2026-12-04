@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { PROJECT_STATUSES, type ProjectStatus } from "@paperclipai/shared";
+import { PROJECT_STATUSES, type ProjectStatus } from "@paperwork/shared";
 import { projectsApi } from "../api/projects";
 import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";

@@ -1,9 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowDelegations,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 type AuthorityWriter = Pick<Db, "insert" | "update">;
 

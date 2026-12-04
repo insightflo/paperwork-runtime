@@ -12,13 +12,13 @@
 // - 스텝 리셋 등 후속 조작은 호출자 몫 — 코어는 run 재개(상태 CAS + 버전 범프)까지만.
 
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowRecoveryAuthorities,
   workflowRuns,
   workflowStepRuns,
   workflowTerminalDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { isTerminalRunStatus } from "./run-terminal-boundary-cause.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { cancelRunFailureEscalationCardsForResumedRun } from "../operator-decision-run-resume-cancel.js";

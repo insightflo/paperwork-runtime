@@ -132,8 +132,8 @@ describe("spawn failure paths", () => {
 describe("vitest list --json discovery", () => {
   it("parses the [{file, projectName}] JSON directly and keeps custom test filenames", () => {
     const spawn = (() => ({ status: 0, stdout: JSON.stringify([
-      { file: join(repoRoot, "server/x/custom-suite.ts"), projectName: "@paperclipai/server" },
-      { file: join(repoRoot, "server/y/spaced name.spec.tsx"), projectName: "@paperclipai/server" },
+      { file: join(repoRoot, "server/x/custom-suite.ts"), projectName: "@paperwork/server" },
+      { file: join(repoRoot, "server/y/spaced name.spec.tsx"), projectName: "@paperwork/server" },
     ]) })) as never;
     expect(discoverTestFiles(repoRoot, [], spawn)).toEqual(["server/x/custom-suite.ts", "server/y/spaced name.spec.tsx"]);
   });

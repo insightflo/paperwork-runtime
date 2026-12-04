@@ -13,7 +13,7 @@
 //   - 이 이슈는 결정 API 대상이 아니다 — 카드 등록(POST) 또는 이슈 종결이 행동.
 
 import { and, eq, sql } from "drizzle-orm";
-import { activityLog, companyKnowledgePatterns, issues, missions, type Db } from "@paperclipai/db";
+import { activityLog, companyKnowledgePatterns, issues, missions, type Db } from "@paperwork/db";
 import { issueService } from "../issues.js";
 import { logger } from "../../middleware/logger.js";
 import { buildMissionExecutionDigest } from "./mission-execution-digest.js";

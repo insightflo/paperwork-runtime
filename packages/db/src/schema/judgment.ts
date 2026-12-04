@@ -16,7 +16,7 @@ import type {
   JudgmentDefinitionSnapshot,
   JudgmentEgressFinding,
   JudgmentQuestion,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { companies } from "./companies.js";
 
 /**

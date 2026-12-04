@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, companies, heartbeatRuns, missions, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, workflowTerminalDecisions } from "@paperclipai/db";
+import { createDb, companies, heartbeatRuns, missions, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, workflowTerminalDecisions } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { setRunRecoveryFlags } from "./helpers/run-reopen-guard-fixture.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { activityLog, companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import { ensureQaSourceDefectOwnerCard } from "../services/workflow/qa-source-defect-owner-card.js";

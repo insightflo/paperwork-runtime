@@ -4,7 +4,7 @@
 //   지식 패턴 카드와 agent-wiki 교훈을 3단 요약 + 배지·코드 칩으로 렌더한다.
 //   표시 전용 — 주입 토글·초안 승인 등 어떤 뮤테이션 버튼도 두지 않는다.
 // [연결] mount: ui/src/pages/AgentWiki.tsx. 변환 헬퍼: ./wikiHumanize.
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 import type { KnowledgePatternCardDto } from "../api/knowledgePatterns";
 import type { AgentWikiEntryDto } from "../api/agentWiki";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";

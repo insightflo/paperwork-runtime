@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { srbDeliveryLog, srbLinks } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { srbDeliveryLog, srbLinks } from "@paperwork/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fakes = vi.hoisted(() => ({
@@ -43,7 +43,7 @@ const fakes = vi.hoisted(() => ({
   logError: vi.fn(),
 }));
 
-vi.mock("@paperclipai/db", () => fakes.schema);
+vi.mock("@paperwork/db", () => fakes.schema);
 vi.mock("drizzle-orm", () => fakes.drizzle);
 vi.mock("../services/secrets.js", () => ({
   secretService: () => ({ resolveSecretValue: fakes.resolveSecretValue }),

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { activityLog, type Db } from "@paperclipai/db";
+import { activityLog, type Db } from "@paperwork/db";
 import type { RawSql } from "./workflow-execution-definition-fixture.js";
 import { hashStructuredValue } from "../../services/issue-execution-cards/hash.js";
 import type { ReviewedHistoricalProvenance } from "../../services/workflow/execution-definition-codec.js";

@@ -14,7 +14,7 @@
 //   관련 invalid/충돌은 항상 prepared 보다 우선해 preparation=null 로 보고된다(숨기지 않는다).
 
 import { and, eq, inArray } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import { QA_REMEDIATION_EVENT_TYPE } from "./qa-remediation-contract.js";
 import {
   QA_REMEDIATION_PREPARATION_EVENT_TYPE,

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agents, companies, createDb, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { sessionDb } from "./mission-superseded-plan-closeout.fixture.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";

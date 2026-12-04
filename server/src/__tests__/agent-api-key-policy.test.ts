@@ -6,7 +6,7 @@ import {
   companyMemberships,
   costEvents,
   instanceUserRoles,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { requireAgentApiKeyResponsibleUser } from "../services/agent-api-key-policy.js";
 import { agentService } from "../services/agents.js";
 

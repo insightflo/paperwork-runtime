@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Plus, Trash2, type LucideIcon } from "lucide-react";
-import type { AdapterFallbackChainEntry } from "@paperclipai/adapter-utils/types";
+import type { AdapterFallbackChainEntry } from "@paperwork/adapter-utils/types";
 import type { UsageLimitGateSnapshot } from "../api/instanceSettings";
 import { Field, ToggleField } from "./agent-config-primitives";
 

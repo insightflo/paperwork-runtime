@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { workflowRuns, workflowStepRuns, type Db } from '@paperclipai/db';
+import { workflowRuns, workflowStepRuns, type Db } from '@paperwork/db';
 import { readCompletedSourceArtifactAttempt, readFrozenArtifactAttempt } from './artifact-contract-runtime.js';
 
 /** Provider labels come from the current durable attempt, not a URL or agent request. */

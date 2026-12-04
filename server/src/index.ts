@@ -19,9 +19,9 @@ import {
   companyMemberships,
   instanceUserRoles,
   type Db,
-} from "@paperclipai/db";
-import { buildEmbeddedPostgresUrls } from "@paperclipai/db/db-defaults";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+} from "@paperwork/db";
+import { buildEmbeddedPostgresUrls } from "@paperwork/db/db-defaults";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
 import { configureHttpServerTransport, finishHttpServerShutdownAfterDrain, startHttpServerShutdown } from "./http-transport.js";

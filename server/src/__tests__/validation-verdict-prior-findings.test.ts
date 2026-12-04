@@ -8,7 +8,7 @@
 
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, workflowStepRuns } from "@paperclipai/db";import {
+import { createDb, workflowStepRuns } from "@paperwork/db";import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";

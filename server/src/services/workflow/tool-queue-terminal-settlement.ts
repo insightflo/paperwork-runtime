@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 
 const TERMINAL_STEP_STATUSES = ["failed", "completed", "cancelled"] as const;

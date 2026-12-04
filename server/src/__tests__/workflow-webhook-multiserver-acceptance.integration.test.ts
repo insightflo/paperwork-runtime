@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { agents, companies, toolDefinitions, workflowRuns, workflowWebhookConfigs, workflowWebhookDeliveries } from "@paperclipai/db";
+import { agents, companies, toolDefinitions, workflowRuns, workflowWebhookConfigs, workflowWebhookDeliveries } from "@paperwork/db";
 import { signWorkflowWebhook } from "../services/workflow/webhook-signature.js";
 import { secretService } from "../services/secrets.js";
 import { workflowService } from "../services/workflow/engine.js";

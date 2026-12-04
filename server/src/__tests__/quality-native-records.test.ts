@@ -15,7 +15,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { countWakeups, readCanonicalCounts } from "./helpers/quality-proofs.js";

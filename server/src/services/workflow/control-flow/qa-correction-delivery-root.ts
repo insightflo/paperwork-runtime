@@ -2,7 +2,7 @@ import { isDeepStrictEqual as same } from "node:util";
 import { and, asc, eq, inArray, is, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, missions, workflowRuns,
-  workflowStepRuns, workflowStepOutputBindings, withTxTimeout, DEFAULT_TX_TIMEOUT_MS, type Db } from "@paperclipai/db";
+  workflowStepRuns, workflowStepOutputBindings, withTxTimeout, DEFAULT_TX_TIMEOUT_MS, type Db } from "@paperwork/db";
 import { asBoolean, parseObject } from "../../../adapters/utils.js";
 import { HttpError } from "../../../errors.js";
 import { budgetService } from "../../budgets.js";

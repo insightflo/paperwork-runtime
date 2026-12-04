@@ -8,7 +8,7 @@
 // [수정시 주의] 응답에 비밀(토큰 등)이 섞이지 않도록. cause/solution은 한국어 교훈 텍스트.
 
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { agentWikiService, type AgentWikiEntry } from "../services/agent-wiki.js";
 import { assertCompanyAccess } from "./authz.js";
 

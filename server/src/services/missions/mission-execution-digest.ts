@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   issueComments,
   issueWorkProducts,
@@ -8,7 +8,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 
 function asTrimmedString(value: unknown): string | null {

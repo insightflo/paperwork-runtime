@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { dashboardService } from "../services/dashboard.js";
 import { dashboardDgateService } from "../services/dashboard-dgate.js";
 import { dashboardTelemetryService } from "../services/dashboard-telemetry.js";

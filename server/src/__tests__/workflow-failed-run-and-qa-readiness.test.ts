@@ -7,7 +7,7 @@
 //          readiness: 선행에 첨부된 QA 가 pending/queued/running 이면 하류는 대기해야 한다.
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

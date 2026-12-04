@@ -1,5 +1,5 @@
 import { ArrowRightLeft, Clock3, MessageCircleQuestion, ShieldAlert } from "lucide-react";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import { cn } from "../lib/utils";
 
 export type AgentWaitKind = "question" | "approval" | "takeover" | "quota_reset" | "live";

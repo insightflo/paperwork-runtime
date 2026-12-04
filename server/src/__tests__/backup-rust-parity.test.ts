@@ -11,12 +11,12 @@ import { gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureRustReleaseBinary } from "./helpers/ensure-rust-bin.js";
-import { createDb, runDatabaseBackup, runDatabaseRestore } from "@paperclipai/db";
+import { createDb, runDatabaseBackup, runDatabaseRestore } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 const gunzipAsync = promisify(gunzip);
 // The server package does not depend on `postgres` directly; reach the raw
-// client through the @paperclipai/db pool (drizzle's $client passthrough).
+// client through the @paperwork/db pool (drizzle's $client passthrough).
 type Sql = ReturnType<typeof createDb>["$client"];
 const poolFor = (connectionString: string): Sql => createDb(connectionString).$client;
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));

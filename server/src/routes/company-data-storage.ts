@@ -1,6 +1,6 @@
 import express, { Router } from "express";
-import type { Db } from "@paperclipai/db";
-import { companyDataStorageConfigSchema } from "@paperclipai/shared/validators/company-data-storage";
+import type { Db } from "@paperwork/db";
+import { companyDataStorageConfigSchema } from "@paperwork/shared/validators/company-data-storage";
 import { z } from "zod";
 import { badRequest } from "../errors.js";
 import { validate } from "../middleware/validate.js";

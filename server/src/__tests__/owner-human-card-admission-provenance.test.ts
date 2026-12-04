@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 import {
   seedCompanyWithMission,
   seedWorkflowDefinition,

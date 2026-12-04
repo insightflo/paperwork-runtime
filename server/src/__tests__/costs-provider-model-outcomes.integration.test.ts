@@ -6,7 +6,7 @@ import {
   costEvents,
   createDb,
   heartbeatRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

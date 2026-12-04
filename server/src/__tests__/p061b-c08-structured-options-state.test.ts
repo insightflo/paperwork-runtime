@@ -4,10 +4,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents, companies, createDb, heartbeatRuns, issues, missions,
   operatorDecisions, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   ownerHumanStructuredOptionsSchema, type OwnerHumanStructuredOption,
-} from "@paperclipai/shared/validators/owner-human-request";
+} from "@paperwork/shared/validators/owner-human-request";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { lockOwnerHumanRequestAuthority } from "../services/missions/owner-human-request-authority.js";
 import { readOwnerHumanCurrent, saveOwnerHumanRequest, type OwnerHumanCurrentRecord } from "../services/missions/owner-human-request-state.js";

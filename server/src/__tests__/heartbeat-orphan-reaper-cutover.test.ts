@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { agents, heartbeatRuns, operatorDecisions, type Db } from "@paperclipai/db";
+import { agents, heartbeatRuns, operatorDecisions, type Db } from "@paperwork/db";
 import { PaperworkEngineError, type PaperworkEngineClient } from "../services/paperwork-engine-client.js";
 import { reapOrphanedRuns, type HeartbeatOrphanReaperDeps } from "../services/heartbeat-orphan-reaper.js";
 import {

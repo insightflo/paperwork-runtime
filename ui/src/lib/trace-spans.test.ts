@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HeartbeatRun, HeartbeatRunEvent } from "@paperclipai/shared";
+import type { HeartbeatRun, HeartbeatRunEvent } from "@paperwork/shared";
 import { buildRunTraceSpans, filterTraceSpansAtCursor, summarizeTraceSteps } from "./trace-spans";
 
 function makeEvent(partial: Partial<HeartbeatRunEvent> & { id: number; seq: number; createdAt: Date }): HeartbeatRunEvent {

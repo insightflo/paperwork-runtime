@@ -16,7 +16,7 @@ import {
   activityLog, agentRuntimeState, agentWakeupRequests, agents, companies, companySecrets, companySecretVersions, companySkills, createDb, heartbeatRunEvents, heartbeatRuns,
   issueComments, issueExecutionCards, issueWorkProducts, issues, missions, operatorDecisions,
   workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

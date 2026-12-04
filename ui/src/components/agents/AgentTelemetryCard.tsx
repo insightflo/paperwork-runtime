@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Link } from "@/lib/router";
 import { ArrowUpRight, Activity, Cpu, Clock, Radio } from "lucide-react";
-import type { Agent, HeartbeatRun } from "@paperclipai/shared";
+import type { Agent, HeartbeatRun } from "@paperwork/shared";
 import { cn, formatCents, formatTokens, relativeTime } from "@/lib/utils";
 
 export interface AgentLiveRunSummary {

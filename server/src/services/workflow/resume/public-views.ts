@@ -3,8 +3,8 @@ import type {
   ResumePreview as PublicResumePreview,
   ResumeRequestView as PublicResumeRequestView,
   ResumeWarning,
-} from "@paperclipai/shared/types/workflow-resume";
-import { resumeRequestSchema } from "@paperclipai/shared/validators/workflow-resume";
+} from "@paperwork/shared/types/workflow-resume";
+import { resumeRequestSchema } from "@paperwork/shared/validators/workflow-resume";
 import { HttpError } from "../../../errors.js";
 import type { WorkflowStep } from "../dag-engine.js";
 import type { ResumePreview } from "./preview.js";

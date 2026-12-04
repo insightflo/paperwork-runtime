@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { HeartbeatRun } from "./owner-capability.js";
 import { resolveWorkflowExecutionLink } from "./workflow-link.js";
 import { attemptFullSettlement } from "./settlement.js";

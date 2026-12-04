@@ -2,7 +2,7 @@ import { and, eq, is, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import {
   missions, workflowRuns, workflowStepInvocations, workflowStepRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { findChildStartIdentityForRun, lockChildStartIdentityRows, type ChildStartIdentity, type LockedChildStartRows, type WorkflowTx } from "./workflow-child-start-state.js";
 import type { TransactionDb } from "./execution-definition.js";
 

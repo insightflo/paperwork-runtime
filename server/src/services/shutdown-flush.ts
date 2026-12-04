@@ -10,9 +10,9 @@
 //   - 재시도 의미론은 process_lost 와 동일 정합(정확히 1회, processLossRetryCount 소진 규칙 동일).
 //   - 미마킹 런은 running 유지 → 기존 reaper 가 회수(안전 장전).
 import { desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { effectIntents, heartbeatRuns, issues } from "@paperclipai/db";
-import { shutdownCheckpointSchema, type ShutdownCheckpoint } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { effectIntents, heartbeatRuns, issues } from "@paperwork/db";
+import { shutdownCheckpointSchema, type ShutdownCheckpoint } from "@paperwork/shared";
 import { logger } from "../middleware/logger.js";
 
 export const SHUTDOWN_INTERRUPTED_ERROR_CODE = "shutdown_interrupted";

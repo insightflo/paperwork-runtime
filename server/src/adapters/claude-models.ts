@@ -1,4 +1,4 @@
-import { models as claudeFallbackModels } from "@paperclipai/adapter-claude-local";
+import { models as claudeFallbackModels } from "@paperwork/adapter-claude-local";
 import type { AdapterModel } from "./types.js";
 import { dedupeAdapterModels, discoverModelsFromLocalCli } from "./local-cli-models.js";
 

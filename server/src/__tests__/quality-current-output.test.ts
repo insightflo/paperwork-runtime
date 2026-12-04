@@ -19,8 +19,8 @@ import {
   qualityEvidenceRefs,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import type { SourceAttempt } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { SourceAttempt } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { countWakeups, reviewItemForAction, seedCurrentOutputScenario, type CurrentOutputSeed } from "./helpers/quality-proofs.js";

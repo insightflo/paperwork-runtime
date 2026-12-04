@@ -23,7 +23,7 @@
  *     process.once("exit", stopAlerts);
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { getAlertRules } from "../../services/alert-rules.js";
 import { getChannelRegistry } from "../index.js";
 import { getChatId } from "./outbound.js";

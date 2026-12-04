@@ -20,7 +20,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { missionService } from "../services/missions.js";
 import {

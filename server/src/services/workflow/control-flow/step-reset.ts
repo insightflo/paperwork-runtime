@@ -8,7 +8,7 @@
  *   3. step_run → status:"pending", startedAt/completedAt clear, iterationIndex/metadata 반영.
  *   4. logActivity(workflow.rework_reset). issue 재시작은 launch pass 의 workflow_resume queue 로 위임.
  * [외부 연결] consumer: loop-driver.ts(back-edge 발화 시 호출). 의존: verdict-store(appendAttempt),
- *   types(StepIterationAttempt), @paperclipai/db, ../../activity-log(logActivity). **dag-engine 을 import 하지
+ *   types(StepIterationAttempt), @paperwork/db, ../../activity-log(logActivity). **dag-engine 을 import 하지
  *   않는다(역참조/순환 방지 + 모듈 분해 원칙).**
  * [수정시 주의]
  *   - 이 모듈은 issue.status 를 직접 바꾸지 않는다. step_run reset 과 issue 실행 시작을 섞으면
@@ -20,8 +20,8 @@
  */
 
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { logActivity } from "../../activity-log.js";
 import { appendAttempt } from "./verdict-store.js";
 import { withSeedProducerRework } from "../seed-rework-bindings.js";

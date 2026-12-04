@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
-import { agents, heartbeatRuns, withTxTimeout } from "@paperclipai/db";
+import { agents, heartbeatRuns, withTxTimeout } from "@paperwork/db";
 import { parseObject } from "../adapters/utils.js";
-import type { TurnBudgetContinuationCheckpoint } from "@paperclipai/adapter-utils";
+import type { TurnBudgetContinuationCheckpoint } from "@paperwork/adapter-utils";
 import {
   evaluateHeartbeatFailureAutoRetryPolicy,
   evaluateTurnBudgetContinuationRotation,

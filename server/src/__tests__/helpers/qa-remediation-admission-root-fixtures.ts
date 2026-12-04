@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { and, eq } from "drizzle-orm";
 import { expect, vi } from "vitest";
-import { agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import * as followupReconcileModule from "../../services/workflow/control-flow/qa-correction-followup-reconcile.js";
 import * as admissionRootModule from "../../services/workflow/control-flow/qa-remediation-admission-root.js";
 import { QA_REMEDIATION_COMPLETION_EVENT_TYPE, qaRemediationCompletionKey, legacyQaRemediationRefireWakeKey } from "../../services/workflow/control-flow/qa-remediation-completion.js";

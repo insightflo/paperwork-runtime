@@ -2,7 +2,7 @@ import {
   exceptionHuddleDecisionSchema,
   type ExceptionHuddleDecision,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 export type ExceptionHuddleDecisionNotReady = {
   readonly ok: false;

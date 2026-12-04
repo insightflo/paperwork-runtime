@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createAuditLogCleanupJob } from "./audit-log-cleanup.js";
 import { createDiskPressureWatcherJob } from "./disk-retention/disk-pressure.js";
 import { createDiskRetentionJob } from "./disk-retention/index.js";

@@ -1,13 +1,13 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   issueExecutionCards,
   issues,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { loadExecutionDefinition } from "./execution-definition.js";
-import { workflowVerdictFindingsSchema } from "@paperclipai/shared";
+import { workflowVerdictFindingsSchema } from "@paperwork/shared";
 import { recordWorkflowValidationVerdict as writeWorkflowValidationVerdict } from "./workflow-verdict-write.js";
 import {
   asRecord,
@@ -24,7 +24,7 @@ import type {
   WorkflowQaRemediations,
   WorkflowValidationVerdictValue,
   WorkflowVerdictFinding,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 type IssueRow = typeof issues.$inferSelect;
 type WorkflowValidationDb = Pick<Db, "select" | "insert">;

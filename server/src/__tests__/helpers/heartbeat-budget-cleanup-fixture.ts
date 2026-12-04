@@ -37,7 +37,7 @@ import {
   workspaceRuntimeServices,
   heartbeatRunFinalizations,
   heartbeatRunFinalizationSteps,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 async function cleanupHeartbeatRunRecords(db: ReturnType<typeof createDb>) {
   for (let attempt = 0; attempt < 3; attempt += 1) {

@@ -15,8 +15,8 @@
 //     caller가 try/catch로 감싸 non-blocking 처리할 것(heartbeat 훅 참조).
 
 import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWikiEntries, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWikiEntries, heartbeatRuns } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 
 export type AgentWikiEntry = typeof agentWikiEntries.$inferSelect;

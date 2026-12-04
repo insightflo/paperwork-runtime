@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execute } from "@paperclipai/adapter-claude-local/server";
+import { execute } from "@paperwork/adapter-claude-local/server";
 import { getServerAdapter } from "../adapters/registry.js";
 import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
 

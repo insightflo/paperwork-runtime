@@ -1,6 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { readWorkflowRetryMetadata } from "./retry-policy.js";
 
 function normalizeRecord(value: unknown): Record<string, unknown> {

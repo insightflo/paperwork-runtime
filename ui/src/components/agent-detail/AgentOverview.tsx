@@ -41,7 +41,7 @@ import {
   type HeartbeatRunSummary,
   type AgentRuntimeState,
   type LiveEvent,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { parseAgentDetailView, runMetrics, setsEqual, type AgentDetailView } from "../../pages/agent-detail-view-helpers";
 
 

@@ -1,6 +1,6 @@
 import { Router, json, type RequestHandler } from "express";
-import type { Db } from "@paperclipai/db";
-import { toolProgressEventSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { toolProgressEventSchema } from "@paperwork/shared";
 import { z } from "zod";
 import type { createHttpHandlerLifetime } from "../services/http-handler-lifetime.js";
 import { ToolProgressError } from "../services/tools/progress-policy.js";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
-import { redactBeforeTruncate } from "@paperclipai/adapter-utils";
-import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperclipai/db";
+import { redactBeforeTruncate } from "@paperwork/adapter-utils";
+import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperwork/db";
 import type { HeartbeatRun } from "./heartbeat-finalization/owner-capability.js";
 
 export const FANOUT_HOP_CAP = 8;

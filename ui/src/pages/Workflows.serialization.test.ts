@@ -7,7 +7,7 @@
 // never hides in `extra`, and stepsToJson emits a consistent id+name pair.
 
 import { describe, expect, it } from "vitest";
-import { workflowStepDefinitionSchema } from "@paperclipai/shared";
+import { workflowStepDefinitionSchema } from "@paperwork/shared";
 import { jsonToSteps, stepsToJson } from "./Workflows";
 import type { StepDraft } from "./Workflows";
 

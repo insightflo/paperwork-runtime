@@ -8,7 +8,7 @@
 //   소유한다(stage-5/6/8 revision 테스트 + refusal 의 board 대기 단언) — owner 코드가 board actor 를 합성하지 않는다.
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { createDb, workflowTransitionEvents } from "@paperclipai/db";
+import { createDb, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { setRunRecoveryFlags } from "./helpers/run-reopen-guard-fixture.js";
 import { drainHeartbeatRuns } from "./helpers/cap-override-fixtures.js";

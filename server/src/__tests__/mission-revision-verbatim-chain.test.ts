@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { heartbeatRuns, workflowDefinitions, workflowRunSeeds, workflowStepRuns, createDb } from "@paperclipai/db";
+import { heartbeatRuns, workflowDefinitions, workflowRunSeeds, workflowStepRuns, createDb } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createAdmittedWorkflowRun } from "../services/workflow/agent-run-create.js";
 import { executeWorkflowRun, validateDag } from "../services/workflow/dag-engine.js";

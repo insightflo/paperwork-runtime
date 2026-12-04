@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import { wakeMissionCloseoutScopePredicates } from "./wake-mission-scope.js";

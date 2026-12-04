@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ActivityEvent } from "@paperclipai/shared";
+import type { ActivityEvent } from "@paperwork/shared";
 import { CompanyLanguageProvider } from "../lib/companyLanguage";
 import {
   cancellationReasonLabel,

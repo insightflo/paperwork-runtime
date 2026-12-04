@@ -1,6 +1,6 @@
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
-import { companyWorkProductStorageConfigSchema } from "@paperclipai/shared/validators/company-work-product-storage";
+import type { Db } from "@paperwork/db";
+import { companyWorkProductStorageConfigSchema } from "@paperwork/shared/validators/company-work-product-storage";
 import { badRequest } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { logActivity } from "../services/activity-log.js";

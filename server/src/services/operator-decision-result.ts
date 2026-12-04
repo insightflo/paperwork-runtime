@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { createOperatorDecisionSchema, deriveOperatorDecisionResult } from "@paperclipai/shared/validators/operator-decision";
+import { createOperatorDecisionSchema, deriveOperatorDecisionResult } from "@paperwork/shared/validators/operator-decision";
 import type {
   CreateOperatorDecisionInput,
   OperatorDecisionDefinition,
   OperatorDecisionResult,
-} from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/shared/types/operator-decision";
 import { unprocessable } from "../errors.js";
 import { canonicalUuidText } from "./missions/mission-identity.js";
 

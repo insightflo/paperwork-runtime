@@ -7,8 +7,8 @@ import {
   wrapOnLogWithThrottledActivity,
   type AdapterExecutionResult,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+} from "@paperwork/adapter-utils";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import {
   asNumber,
   asString,
@@ -18,7 +18,7 @@ import {
   redactEnvForLogs,
   runChildProcess,
   runningProcesses,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 import { startDevinLocalActivityWatcher, type DevinLocalActivityWatcher } from "./activity.js";
 import { DEVIN_LOCAL_DEFAULT_MODEL } from "./models.js";
 import { buildDevinLocalArgs, devinLocalSessionCodec, isDevinLocalUnknownSessionError, parseDevinLocalOutput } from "./parse.js";

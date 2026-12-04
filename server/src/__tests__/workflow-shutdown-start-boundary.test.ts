@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDb, toolDefinitions, toolExecutionHeartbeats, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { createDb, toolDefinitions, toolExecutionHeartbeats, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import {
   cleanupFrozenTables,
   createFrozenRun,

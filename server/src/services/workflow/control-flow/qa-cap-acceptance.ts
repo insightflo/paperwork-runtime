@@ -13,8 +13,8 @@
 //   no reset/retry/LLM); all CASs + producer metadata + events are ONE transaction.
 
 import { and, desc, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import {
   conditionalEdgeHolds,
   resolveEdges,

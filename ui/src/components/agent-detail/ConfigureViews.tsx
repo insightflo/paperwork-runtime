@@ -48,7 +48,7 @@ import {
   type HeartbeatRunSummary,
   type AgentRuntimeState,
   type LiveEvent,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 
 /* ---- Agent Configure Page ---- */

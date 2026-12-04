@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CompanySecret } from "@paperclipai/shared";
+import type { CompanySecret } from "@paperwork/shared";
 import { KeyRound, Plus, Settings2 } from "lucide-react";
 import { secretsApi } from "../../api/secrets";
 import { useToast } from "../../context/ToastContext";

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Request, RequestHandler } from "express";
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@paperwork/db";
 import { normalizeAgentApiKeyScope, verifyLocalAgentJwt } from "../agent-auth-jwt.js";
 import { resolveHermesOpsLiaisonIdentity } from "../services/missions/agent-role-boundaries.js";
-import { isUuidLike, type DeploymentMode } from "@paperclipai/shared";
+import { isUuidLike, type DeploymentMode } from "@paperwork/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
 import { boardAuthService } from "../services/board-auth.js";

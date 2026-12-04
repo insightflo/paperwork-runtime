@@ -9,7 +9,7 @@ import { and, eq } from "drizzle-orm";
 import {
   activityLog, issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missionPlanTemplates,
   missionPlanQaVerdicts, qualityPolicyVersions, workflowDefinitions, workflowRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import {
   recordLatestAuthorizedMissionOwnerPlanDecision, hashOwnerPlanDecision,

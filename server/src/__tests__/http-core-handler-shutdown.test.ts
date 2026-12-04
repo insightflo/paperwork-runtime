@@ -12,7 +12,7 @@ import {
   pluginToolExecutionReceipts,
   toolDefinitions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp, createAppRuntimeShutdownController } from "../app.js";
 import { HttpHandlerFinalizationHeldError } from "../services/http-handler-lifetime.js";

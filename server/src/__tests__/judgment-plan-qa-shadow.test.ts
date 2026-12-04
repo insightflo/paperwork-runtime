@@ -11,8 +11,8 @@ import {
   missionPlanArtifacts,
   missionPlanQaVerdicts,
   missions,
-} from "@paperclipai/db";
-import type { JudgmentAskResult } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { JudgmentAskResult } from "@paperwork/shared";
 import { createJudgmentService, type JudgmentService } from "../services/judgment/judgment-service.js";
 import type { JudgmentProvider } from "../services/judgment/provider.js";
 import {

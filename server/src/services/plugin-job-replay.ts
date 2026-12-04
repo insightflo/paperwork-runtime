@@ -1,6 +1,6 @@
-import { pluginJobRuns, pluginJobs, plugins, type Db } from "@paperclipai/db";
+import { pluginJobRuns, pluginJobs, plugins, type Db } from "@paperwork/db";
 import { and, asc, desc, eq, isNotNull, isNull, not, or } from "drizzle-orm";
-import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
+import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperwork/plugin-sdk";
 import type { PluginJobStore } from "./plugin-job-store.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import type { ObservedJob } from "./plugin-job-rpc.js";

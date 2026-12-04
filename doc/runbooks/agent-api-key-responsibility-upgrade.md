@@ -34,7 +34,7 @@ This repository has no automatic restore command. If restoration is required, st
 ## 3. Optional read-only preview, saved for later comparison
 
 ```sh
-pnpm --filter @paperclipai/db report:agent-api-key-responsibility -- --mode preview \
+pnpm --filter @paperwork/db report:agent-api-key-responsibility -- --mode preview \
   > /tmp/agent-api-key-responsibility-preview.json
 ```
 
@@ -53,7 +53,7 @@ pnpm db:migrate
 ## 5. Read committed receipt
 
 ```sh
-pnpm --filter @paperclipai/db report:agent-api-key-responsibility -- --mode stored \
+pnpm --filter @paperwork/db report:agent-api-key-responsibility -- --mode stored \
   > /tmp/agent-api-key-responsibility-stored.json
 ```
 

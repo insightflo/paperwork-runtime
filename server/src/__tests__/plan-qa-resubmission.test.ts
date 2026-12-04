@@ -7,10 +7,10 @@ import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import {
   activityLog, agentWakeupRequests, heartbeatRuns, missionPlanQaVerdicts, qualityPolicyVersions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import type { PlanQaResubmissionDispatch, PlanQaVerdictState } from "@paperclipai/shared";
-import { planQaVerdictStateSchema } from "@paperclipai/shared";
+import type { PlanQaResubmissionDispatch, PlanQaVerdictState } from "@paperwork/shared";
+import { planQaVerdictStateSchema } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import {
   GATE_DECISION_HASH, checkoutReviewer, readAndVerify, seedGateWorld, type GateWorld,

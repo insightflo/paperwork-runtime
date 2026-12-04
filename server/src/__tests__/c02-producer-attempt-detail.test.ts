@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, issues, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { producerAttempt, producerAttemptDetail, type ProducerAttemptIdentity } from "../services/work-products/producer-attempt.js";
 import { claimHeartbeatWithRecoveryGuard } from "../services/heartbeat-recovery-guard.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";

@@ -1,6 +1,6 @@
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { approvals, issueApprovals, operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { approvals, issueApprovals, operatorDecisions } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 
 // [approval-waiting marker] 승인 대기 관찰 가능성 마커(로드맵 ④).

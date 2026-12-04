@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { agents } from "@paperclipai/db";
+import type { agents } from "@paperwork/db";
 import { resolveDefaultAgentWorkspaceDir } from "../home-paths.js";
 import {
   CODEX_REAUTH_REQUIRED_PAUSE_REASON,

@@ -17,7 +17,7 @@ import {
   issues,
   qualityActionGroups,
   qualityActions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { seedQualityFixture, type QualityFixture } from "./helpers/quality-fixture.js";
 import { deliverQualityIntent, cancelQualityIntent, readQualityCancellation } from "../services/quality/native-delivery.js";

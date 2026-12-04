@@ -7,7 +7,7 @@ import {
   workspaceOperations,
   workspaceRuntimeServices,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { expect } from "vitest";
 import type { ResumeExecutionHistoryScope } from "../../services/workflow/resume/read-model.js";
 import { readResumeMissionWorkspaceHistory } from "../../services/workflow/resume/read-model-workspaces.js";

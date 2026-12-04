@@ -11,9 +11,9 @@
 //   - terminal failure status: approved failed/timed_out 만(cancelled 제외).
 import { createHash } from "node:crypto";
 import { and, eq, gte, inArray, ne, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { type SystemLanguage } from "./system-language.js";
-import { activityLog, issueComments, issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents, companies } from "@paperclipai/db";
+import { activityLog, issueComments, issues, missions, operatorDecisions, workflowRuns, workflowTransitionEvents, companies } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import {
   materializeHumanOperatorRequestPayload,

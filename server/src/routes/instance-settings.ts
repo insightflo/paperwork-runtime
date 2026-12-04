@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
-import type { Db } from "@paperclipai/db";
-import { patchInstanceExperimentalSettingsSchema, patchInstanceGeneralSettingsSchema } from "@paperclipai/shared";
-import { llmStructuredTestConnectionSchema } from "@paperclipai/shared/validators/instance";
+import type { Db } from "@paperwork/db";
+import { patchInstanceExperimentalSettingsSchema, patchInstanceGeneralSettingsSchema } from "@paperwork/shared";
+import { llmStructuredTestConnectionSchema } from "@paperwork/shared/validators/instance";
 import { badRequest, forbidden } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { validate } from "../middleware/validate.js";

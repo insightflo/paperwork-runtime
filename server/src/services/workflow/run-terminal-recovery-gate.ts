@@ -9,7 +9,7 @@ import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import {
   heartbeatRuns,
   issues,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { RECOVERY_UNBLOCK_ORIGIN_KIND } from "../missions/recovery-ownership-guard.js";
 import {
   TERMINAL_ISSUE_STATUSES,

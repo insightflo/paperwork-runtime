@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { companies, createDb, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import { companies, createDb, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import {
   computeDueScheduledWorkflowCandidates,
   findRecentScheduledSlot,

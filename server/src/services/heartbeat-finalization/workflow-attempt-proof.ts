@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { agentWakeupRequests } from "@paperclipai/db";
+import type { agentWakeupRequests } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { stepCheckpointAttemptSchema, stepCheckpointMismatches } from "../workflow/step-checkpoint-identity.js";
 

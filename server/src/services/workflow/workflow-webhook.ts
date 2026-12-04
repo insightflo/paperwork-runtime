@@ -14,13 +14,13 @@
 
 import crypto from "node:crypto";
 import { and, eq, gte, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   companySecretVersions,
   companySecrets,
   workflowWebhookDeliveries,
   workflowWebhookSignedMessages,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { secretService } from "../secrets.js";
 import type { WorkflowRunInputDeclaration } from "./run-input-derivations.js";

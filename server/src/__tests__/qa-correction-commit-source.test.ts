@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { issueWorkProducts, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { issueWorkProducts, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { beginQaCorrection } from "../services/workflow/control-flow/qa-correction-prepare.js";
 import { measureQaCorrectionSources, readMeasuredQaCorrection, type MeasuredRef } from "../services/workflow/control-flow/qa-correction-measure.js";
 import { storeQaCorrection } from "../services/workflow/control-flow/qa-correction-storage.js";

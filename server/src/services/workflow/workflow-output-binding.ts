@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
-import { issueWorkProducts, workflowStepOutputBindings, type Db } from "@paperclipai/db";
+import { issueWorkProducts, workflowStepOutputBindings, type Db } from "@paperwork/db";
 import { findWorkflowSeed } from "./workflow-seed-evidence.js";
 import { lockProducerSelection } from "../work-products/producer-selection-lock.js";
 import { selectOfficialWorkProduct } from "./workproduct-selector.js";
-import { workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 
 export interface OutputBindingPinInput {
   companyId: string;

@@ -5,8 +5,8 @@ import {
   plugins,
   startEmbeddedPostgresTestDatabase,
   type Db,
-} from "@paperclipai/db";
-import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
+} from "@paperwork/db";
+import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperwork/plugin-sdk";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginJobStore } from "../services/plugin-job-store.js";

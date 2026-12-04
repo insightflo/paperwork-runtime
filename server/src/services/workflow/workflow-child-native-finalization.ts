@@ -12,8 +12,8 @@
 //   AUTO/P.running/S.pending 을 요구하지 않는다 — 그것은 정산/시작 정책이지 native finalization
 //   계약이 아니다(r9 설계 §1).
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns } from "@paperwork/db";
 import { withLockedChildStartIdentity } from "./workflow-child-start-state.js";
 import { readQaCorrectionLiveness } from "./control-flow/qa-correction-liveness.js";
 import { isChildStartContention } from "./workflow-child-start-contention.js";

@@ -5,7 +5,7 @@ import {
   heartbeatRuns, issueComments, issues, missionAgentRuntimes, missions, workflowDefinitions,
   workflowRuns, workflowStepInvocations, workflowStepRuns, workflowTerminalDecisions,
   workflowTerminalEffectIntents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   commitDbState, createCommitSourceHarness, makeCommitSource, type CommitSourceCase,
 } from "../qa-correction-commit-fixture.js";

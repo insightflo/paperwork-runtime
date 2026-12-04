@@ -12,7 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   missions,
@@ -24,7 +24,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   qualityEffectSchema,
   qualityKeySchema,
@@ -34,7 +34,7 @@ import {
   type NativeBinding,
   type QualityKey,
   type SourceAttempt,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { conflict, notFound } from "../../errors.js";
 import { instanceSettingsService } from "../instance-settings.js";
 import { createIssueRecord } from "../issue-create-records.js";

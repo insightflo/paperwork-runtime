@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createDb, qualityReviewItems, workflowStepRuns } from "@paperclipai/db";
+import { createDb, qualityReviewItems, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedQaSourceDefectScenario } from "./helpers/qa-source-defect-seed.js";
 import { applyBackEdgeReworkPass } from "../services/workflow/control-flow/loop-driver.js";

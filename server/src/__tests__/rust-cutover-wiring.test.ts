@@ -1,6 +1,6 @@
 import express from "express";
 import request from "supertest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { healthRoutes } from "../routes/health.js";
 import { RUST_CORE_CUTOVER_ENV_KEYS } from "../services/rust-cutover-registry.js";

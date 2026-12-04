@@ -1,4 +1,4 @@
-import { activityLog, missionDelegations, issueWorkProducts, pluginEntities, missionPlanArtifacts, missionSessions, workflowStepRuns, heartbeatRunEvents, heartbeatRuns, agentWakeupRequests, workflowRuns, workflowDefinitions, plugins, issueComments, issues, missions, agentRuntimeState, companySecrets, companySkills, assets, agents, companies, type createDb } from "@paperclipai/db";
+import { activityLog, missionDelegations, issueWorkProducts, pluginEntities, missionPlanArtifacts, missionSessions, workflowStepRuns, heartbeatRunEvents, heartbeatRuns, agentWakeupRequests, workflowRuns, workflowDefinitions, plugins, issueComments, issues, missions, agentRuntimeState, companySecrets, companySkills, assets, agents, companies, type createDb } from "@paperwork/db";
 
 export async function cleanMissionServiceFixture(db: ReturnType<typeof createDb>) {
     await db.delete(activityLog);

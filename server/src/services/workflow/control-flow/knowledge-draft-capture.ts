@@ -19,8 +19,8 @@
 
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowTransitionEvents } from "@paperwork/db";
 import { knowledgePatternsService } from "../../knowledge-patterns.js";
 import {
   QA_REMEDIATION_COMPLETION_EVENT_TYPE,

@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, lte, lt, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   heartbeatRuns,
   missionAgentRuntimes,
@@ -13,7 +13,7 @@ import {
   type MissionIssueHandoffJson,
   type MissionRollingDecisionRecord,
   type MissionRollingStateJson,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { sha256Text } from "../issue-execution-cards/hash.js";
 import { truncateHandoffText } from "./handoff-text-cap.js";
 import { applyMissionDecisionEvidenceStaleness } from "./mission-decision-evidence-staleness.js";

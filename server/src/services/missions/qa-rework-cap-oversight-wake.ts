@@ -11,8 +11,8 @@
 //     - coalesced → live ONLY if the linked heartbeat run is queued/running.
 //       A terminal coalesced-run means the wake was consumed → must re-wake.
 
-import type { Db } from "@paperclipai/db";
-import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents } from "@paperwork/db";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { and, eq, inArray } from "drizzle-orm";
 import type { MissionRow } from "../missions.js";

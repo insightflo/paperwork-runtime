@@ -8,7 +8,7 @@ import {
   missions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { executeHttpWorkflowTool } from "../services/workflow/http-tool-adapter.js";
 import { executeRemoteWorkflowTool } from "../services/workflow/remote-tool-executor.js";
 import { missionService } from "../services/missions.js";

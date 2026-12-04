@@ -10,8 +10,8 @@ import { eq } from "drizzle-orm";
 import {
   agents, assets, authUsers, companies, companyMemberships, heartbeatRuns, issueAttachments,
   issues, missionPlanTemplates, qualityActionGroups, qualityActions, qualityReviewItems, type Db,
-} from "@paperclipai/db";
-import type { ArtifactRef } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { ArtifactRef } from "@paperwork/shared";
 import { qualityFixtureBoardActor, QUALITY_TEST_POLICY_NUMBERS } from "./quality-fixture.js";
 import { activateQualityPolicy, createQualityPolicy } from "../../services/quality/policy.js";
 import { hashContract } from "../../services/quality/contract.js";

@@ -6,7 +6,7 @@
 // [수정 재사용 원문 복사] 내부 copiedStepIds 옵션이 저장 정규화까지 전달되어, 서버가 유도한
 //   복사 A 단계에 새 QA rework 엣지가 합성되지 않게 한다. 공개 요청 플래그가 아니며 일반
 //   생성 경로는 이 값 없이 기존 동작을 그대로 유지한다.
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import { validateDagWithNodeFallback } from "./workflow-core-client.js";
 import { createWorkflowDefinition } from "./workflow-store.js";

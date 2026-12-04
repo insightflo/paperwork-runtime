@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issueInboxArchives, issueWorkProducts, issues, missionPlanArtifacts, missions, srbIssuePairs, srbLinks } from "@paperclipai/db";
+import { activityLog, agents, companies, createDb, heartbeatRuns, issueComments, issueInboxArchives, issueWorkProducts, issues, missionPlanArtifacts, missions, srbIssuePairs, srbLinks } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { issueService } from "../services/issues.ts";
 import { createSrbPairSync } from "../services/srb/pair-sync.ts";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { companies, missionAgents, missions, projects } from "@paperclipai/db";
+import { companies, missionAgents, missions, projects } from "@paperwork/db";
 import { missionService } from "../services/missions.js";
 import { missionReaderApp, missionReadState } from "./helpers/mission-query-readonly.js";
 import { seedTerminalTransaction, startTerminalTransactionDatabase } from "./helpers/mission-terminal-transaction.js";

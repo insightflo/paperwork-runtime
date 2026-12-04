@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createSrbPairSync } from "./pair-sync.js";
 
 export async function syncSrbSourceIssueStatus(input: {

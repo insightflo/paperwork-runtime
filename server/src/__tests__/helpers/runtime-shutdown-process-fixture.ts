@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import detectPort from "detect-port";
-import { createDb, startEmbeddedPostgresTestDatabase } from "@paperclipai/db";
+import { createDb, startEmbeddedPostgresTestDatabase } from "@paperwork/db";
 import { waitForHeartbeatExecutionsToDrain } from "../../services/heartbeat-execution-tracker.js";
 import { resolveDevTsxLoaderPath } from "../../services/plugin-loader.js";
 import { installRuntimeShutdownParentWorkflowAdmission } from "./runtime-shutdown-admission.js";

@@ -15,7 +15,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { buildQaSourceDefectCardRequestKey } from "../../services/workflow/qa-source-defect-owner-card.js";
 
 export const FINDINGS_SOURCE_ONLY = [

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execute } from "@paperclipai/adapter-codex-local/server";
+import { execute } from "@paperwork/adapter-codex-local/server";
 
 // [목적] 크로스-파일 테스트 격리 누수 방지.
 // 이 파일은 process.env.* 를 직접 덮어쓰지만 afterEach/afterAll 복원이 없어

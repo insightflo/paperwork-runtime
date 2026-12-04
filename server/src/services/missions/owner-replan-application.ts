@@ -1,5 +1,5 @@
-import { issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missions, workflowTransitionEvents } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { issues, missionPlanArtifacts, missionPlanDecisionSubmissions, missions, workflowTransitionEvents } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, asc, desc, eq, gte, inArray, isNull, notInArray } from "drizzle-orm";
 import { logActivity } from "../activity-log.js";
 import { createIssueRecord } from "../issue-create-records.js";

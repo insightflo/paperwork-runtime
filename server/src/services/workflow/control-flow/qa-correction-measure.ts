@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import { QaCorrectionReadError, parseQaCorrectionPreparationRow, readQaCorrectionReservation,
   requireQaCorrection, type QaCorrectionDb } from "./qa-correction-authority.js";
 import { hashQaCorrectionPayload, parseQaCorrectionEventPayload, qaCorrectionSourceMeasuredKey,

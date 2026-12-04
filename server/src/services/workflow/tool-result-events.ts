@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import type { PluginEvent } from "@paperclipai/plugin-sdk";
+import type { Db } from "@paperwork/db";
+import type { PluginEvent } from "@paperwork/plugin-sdk";
 import type { PluginEventBus } from "../plugin-event-bus.js";
 import { completeWorkflowToolStepFromResult } from "./dag-engine.js";
 

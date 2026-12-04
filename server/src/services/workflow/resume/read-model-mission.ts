@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { unprocessable } from "../../../errors.js";
 import {
   readResumeExecutionHistory,

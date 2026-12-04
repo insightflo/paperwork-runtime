@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { missionPlanTemplates, qualityPolicyVersions, type Db } from "@paperclipai/db";
+import { missionPlanTemplates, qualityPolicyVersions, type Db } from "@paperwork/db";
 
 /** One real strict read check, pinned by the ordinary PLAN-QA binding producer. */
 export async function revisionPassPolicy(db: Db, companyId: string) {

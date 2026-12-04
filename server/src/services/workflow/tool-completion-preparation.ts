@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, type SQL } from "drizzle-orm";
-import { missions, workflowQaRebindClaims, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { missions, workflowQaRebindClaims, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { PersistedWorkflowStep } from "./execution-steps.js";
 import type { WorkflowToolResultInput, WorkflowToolResultAcceptanceHooks } from "./workflow-tool-result-acceptance.js";

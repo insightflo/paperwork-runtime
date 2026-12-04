@@ -3,8 +3,8 @@ import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import { desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns, heartbeatRuns } from "@paperwork/db";
 import {
   addIssueCommentSchema,
   createIssueAttachmentMetadataSchema,
@@ -18,7 +18,7 @@ import {
   updateIssueWorkProductSchema,
   upsertIssueDocumentSchema,
   updateIssueSchema, isUuidLike,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { StorageService } from "../storage/types.js";
 import { validate } from "../middleware/validate.js";
 import { hermesOpsMutationGuard } from "../middleware/hermes-ops-mutation-guard.js";

@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import { loadConfig } from "../config.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";

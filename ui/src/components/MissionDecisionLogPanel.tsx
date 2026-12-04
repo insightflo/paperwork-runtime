@@ -11,7 +11,7 @@ import {
 import { queryKeys } from "../lib/queryKeys";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 import { humanLabel } from "../lib/humanLabels";
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 
 interface MissionDecisionLogPanelProps {
   missionId: string;

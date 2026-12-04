@@ -1,12 +1,12 @@
 import {
   agentWakeupRequests, agents, heartbeatRuns, issues, operatorDecisionContinuations, operatorDecisions, type Db,
-} from "@paperclipai/db";
-import type { OperatorDecisionContinuationView, OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
+} from "@paperwork/db";
+import type { OperatorDecisionContinuationView, OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import type {
   HumanOperatorRequestContinuationState,
   HumanOperatorRequestDecisionState,
   HumanOperatorRequestStateV1,
-} from "@paperclipai/shared/types/human-operator-request-state";
+} from "@paperwork/shared/types/human-operator-request-state";
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import {
   buildContinuationRetryHint, deriveOperatorDecisionContinuationStatus, type ContinuationStatusInput,

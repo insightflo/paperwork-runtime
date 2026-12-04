@@ -1,8 +1,8 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { operatorDecisions } from "@paperclipai/db";
-import type { OperatorDecisionView } from "@paperclipai/shared/types/operator-decision";
-import type { OperatorDecisionListQuery } from "@paperclipai/shared/validators/operator-decision";
+import type { Db } from "@paperwork/db";
+import { operatorDecisions } from "@paperwork/db";
+import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
+import type { OperatorDecisionListQuery } from "@paperwork/shared/validators/operator-decision";
 import { badRequest, notFound } from "../errors.js";
 import { canonicalUuidText } from "./missions/mission-identity.js";
 import { loadOperatorDecisionProjection, loadOperatorDecisionProjections } from "./operator-decision-view.js";

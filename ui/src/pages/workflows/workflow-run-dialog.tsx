@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { WorkflowRunInputFieldError } from "@paperclipai/shared/workflow-run-input-values";
+import type { WorkflowRunInputFieldError } from "@paperwork/shared/workflow-run-input-values";
 import type { WorkflowOverviewData } from "./workflow-page-types.js";
 import { collectWorkflowRunInputDraft, initialWorkflowRunInputDraft, type WorkflowRunSubmission } from "./workflow-run-inputs.js";
 import { workflowRunInputErrorsFromApi } from "./workflow-run-dialog-errors.js";

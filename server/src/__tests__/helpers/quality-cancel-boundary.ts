@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { agentWakeupRequests, effectIntents, heartbeatRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, effectIntents, heartbeatRuns, type Db } from "@paperwork/db";
 import { expect } from "vitest";
 import { waitForHeartbeatExecutionsToDrain } from "../../services/heartbeat-execution-tracker.js";
 import { HEARTBEAT_ADAPTER_EXECUTE_EFFECT_KIND } from "../../services/effect-envelope.js";

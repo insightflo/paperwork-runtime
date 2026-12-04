@@ -3,7 +3,7 @@ import {
   buildPaperclipExecutionEnv,
   isPaperclipRuntimeEnvKey,
   sanitizeInheritedPaperclipEnv,
-} from "@paperclipai/adapter-utils/paperclip-env";
+} from "@paperwork/adapter-utils/paperclip-env";
 import { buildPaperclipEnv } from "../adapters/utils.js";
 
 const ORIGINAL_PAPERCLIP_API_URL = process.env.PAPERCLIP_API_URL;

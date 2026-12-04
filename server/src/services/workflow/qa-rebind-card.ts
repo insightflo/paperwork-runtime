@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { activityLog, issueWorkProducts, missions, operatorDecisions, workflowQaRebindClaims, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { activityLog, issueWorkProducts, missions, operatorDecisions, workflowQaRebindClaims, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { loadCompanySystemLanguage } from "../missions/system-language.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
 import { buildQaRebindCard } from "./qa-rebind-card-display.js";
@@ -10,7 +10,7 @@ import { retryIssueLessToolWorkflowStep } from "./dag-engine.js";
 import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js";
 import { assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection } from "../missions/operator-decision-mission-scope.js";
 import { logger } from "../../middleware/logger.js";
-import { workflowQaRebindExpectedDigestsSchema } from "@paperclipai/shared/validators/workflow-qa-rebind";
+import { workflowQaRebindExpectedDigestsSchema } from "@paperwork/shared/validators/workflow-qa-rebind";
 
 /** Also permits terminal runs/inactive missions for cleanup, not recovery. */
 async function lockCardScope(db: Db, candidate: QaRebindClaim) {

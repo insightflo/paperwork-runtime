@@ -2,7 +2,7 @@ import type {
   AdapterEnvironmentCheck,
   AdapterEnvironmentTestContext,
   AdapterEnvironmentTestResult,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import {
   asBoolean,
   asString,
@@ -12,7 +12,7 @@ import {
   ensurePathInEnv,
   parseObject,
   runChildProcess,
-} from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/server-utils";
 import { discoverCommandCodeModelsCached } from "./models.js";
 import { buildCommandCodePermissionArgs, sanitizeCommandCodeExtraArgs } from "./env.js";
 import { parseCommandCodeJsonl } from "./parse.js";

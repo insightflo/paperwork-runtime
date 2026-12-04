@@ -8,7 +8,7 @@
 //   참고: operator_decisions 에 paused_at 컬럼은 없으므로 카드 생성 시점(createdAt)을 인간 대기 시작
 //   (pausedAt)으로 매핑한다. 표시/요약 전용 오버레이이며 실행 권한 판정 근거로 읽히지 않는다.
 import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
-import { operatorDecisions, type Db, type OperatorDecisionResultJson } from "@paperclipai/db";
+import { operatorDecisions, type Db, type OperatorDecisionResultJson } from "@paperwork/db";
 import { classifyHumanWaitDecisionRow } from "./control-flow/human-wait-gate.js";
 
 /** classifyHumanWaitDecisionRow 파생 결과의 표시용 상태(UI GraphRunTimeline 계약과 동일). */

@@ -14,7 +14,7 @@
 //   boxed 작업 보존 계약(스텝 pending·이슈 상태 유지)에 따라 정산하지 않는다.
 
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentWakeupRequests,
@@ -22,7 +22,7 @@ import {
   issueComments,
   issues,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { setWorkflowStepRunStatus } from "./workflow/step-status-fencing.js";
 import { recordWorkflowStepStatusTransition } from "./workflow/workflow-sync-source.js";

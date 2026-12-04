@@ -1,6 +1,6 @@
 import { and, eq, isNull, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, heartbeatRuns, missionAgentRuntimes } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, heartbeatRuns, missionAgentRuntimes } from "@paperwork/db";
 import { isHeartbeatFinalizationV1Enabled } from "./flag.js";
 import { lifecycleActiveClause } from "./lifecycle-active.js";
 import { attemptFullSettlement } from "./settlement.js";

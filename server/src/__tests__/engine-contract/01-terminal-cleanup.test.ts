@@ -8,7 +8,7 @@ import {
   issues,
   missions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   runMissionTerminalCleanup,
 } from "../../services/missions/terminal-cleanup-fence.js";

@@ -16,7 +16,7 @@ import {
   heartbeatRuns,
   issues,
   qualityActions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 const { executeSpy } = vi.hoisted(() => ({ executeSpy: vi.fn() }));
 vi.mock("../adapters/index.js", () => ({

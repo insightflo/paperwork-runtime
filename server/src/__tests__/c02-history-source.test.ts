@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, workflowDefinitions,
-  workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { QaCorrectionReadError } from "../services/workflow/control-flow/qa-correction-authority.js";
 import { readIssuedQaCorrection } from "../services/workflow/control-flow/qa-correction-reader.js";
 import { beginQaCorrection } from "../services/workflow/control-flow/qa-correction-prepare.js";

@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import {
   companies,
   createDb,
   toolDefinitions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import type { ToolDefinition } from "../services/tools/types.js";
 import { executeToolTest } from "../services/tools/test-executor.js";
 import {

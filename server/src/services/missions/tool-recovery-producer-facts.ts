@@ -1,6 +1,6 @@
 import { and, eq, ne } from "drizzle-orm";
-import { issueWorkProducts, workflowStepOutputBindings, workflowStepRuns, type Db, type workflowRuns } from "@paperclipai/db";
-import { workProductProducerSchema, workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { issueWorkProducts, workflowStepOutputBindings, workflowStepRuns, type Db, type workflowRuns } from "@paperwork/db";
+import { workProductProducerSchema, workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { workProductProducerMismatches } from "../workflow/workproduct-producer-comparison.js";
 import { workProductSelectorCardinalityDiagnostic } from "../workflow/workproduct-same-run.js";

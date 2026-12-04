@@ -1,6 +1,6 @@
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
-import { issueWorkProducts, workflowLateEvidenceSubmissions, workflowStepRuns } from "@paperclipai/db";
+import { issueWorkProducts, workflowLateEvidenceSubmissions, workflowStepRuns } from "@paperwork/db";
 import { z } from "zod";
 import { loadCuJob, type CuDb } from "../workflow-resume-cu-binding.js";
 import { decodeStoredCuResult, receiverConfiguration } from "../workflow-resume-cu-process.js";

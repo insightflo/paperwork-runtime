@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { agents, approvals, companies, createDb, missions, pluginToolExecutionReceipts,
   workflowDefinitions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
-  workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+  workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertInternalToolReceipt, stageRetainedToolOutcome, decodeRetainedToolOutcome } from "../services/plugin-tool-execution-receipt.js";

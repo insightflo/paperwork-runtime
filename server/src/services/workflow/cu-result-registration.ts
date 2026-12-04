@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { issues, workflowLateEvidenceSubmissions, type Db } from "@paperclipai/db";
+import { issues, workflowLateEvidenceSubmissions, type Db } from "@paperwork/db";
 import { HttpError } from "../../errors.js";
 import { loadCuJob } from "../workflow-resume-cu-binding.js";
 import { fail } from "../workflow-resume-cu-contract.js";

@@ -9,7 +9,7 @@ import {
   issues,
   missions,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";
 import {
   CHECKPOINT_BOOT_RESUME_PER_MIN,

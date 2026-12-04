@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applicabilitySchema } from "@paperclipai/shared";
+import { applicabilitySchema } from "@paperwork/shared";
 import { applies } from "../services/missions/plan-qa-applicability.js";
 
 const T_A = "11111111-1111-4111-8111-111111111111";

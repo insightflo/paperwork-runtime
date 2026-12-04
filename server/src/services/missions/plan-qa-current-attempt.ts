@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
-import { heartbeatRuns, issues, missionPlanArtifacts } from "@paperclipai/db";
-import type { PlanQaScope, QualityAgentActor } from "@paperclipai/shared";
+import { heartbeatRuns, issues, missionPlanArtifacts } from "@paperwork/db";
+import type { PlanQaScope, QualityAgentActor } from "@paperwork/shared";
 import { conflict } from "../../errors.js";
 import { hashContract, type QualityDb } from "../quality/contract.js";
 import { verifyEvidenceScope } from "../quality/evidence-verifier.js";

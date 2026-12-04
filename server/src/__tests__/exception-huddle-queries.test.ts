@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import {
   listMissionExceptionHuddles,
   summarizeMissionHuddleCounts,

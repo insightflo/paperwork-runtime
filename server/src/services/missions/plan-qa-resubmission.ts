@@ -6,11 +6,11 @@
 // [경계] 이 파일은 타이머·큐를 만들지 않고, 콜백 반환값·행 존재만으로 수락을 만들지 않는다.
 //   수락 증거는 오직 admission 트랜잭션이 기록한 agent_wakeup_requests.qualityAcceptance 원문이다.
 import { and, eq } from "drizzle-orm";
-import { agentWakeupRequests, issues, missionPlanQaVerdicts, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, issues, missionPlanQaVerdicts, type Db } from "@paperwork/db";
 import {
   missingEvidenceSchema, planQaResubmissionDispatchSchema, planQaVerdictStateSchema,
   type MissingEvidence, type PlanQaResubmissionDispatch, type PlanQaScope, type PlanQaVerdictState,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { hashContract, parseEvidence } from "../quality/contract.js";
 import { planQaResubmissionWakeKey } from "../quality/native-wake.js";
 import { logActivity } from "../activity-log.js";

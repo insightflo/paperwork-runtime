@@ -36,7 +36,7 @@ function sourceWithoutPackageSpecifiers(filePath: string): string {
   return fs
     .readFileSync(filePath, "utf8")
     .split("\n")
-    .filter((line) => !line.includes("@paperclipai"))
+    .filter((line) => !line.includes("@paperwork") && !line.includes("@paperclipai"))
     .join("\n");
 }
 

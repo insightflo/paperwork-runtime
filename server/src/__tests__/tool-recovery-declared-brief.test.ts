@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { companies, issues, missions, toolDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { companies, issues, missions, toolDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb } from "./helpers/quality-db.js";
 import { seedToolRecoveryScenario } from "./helpers/tool-recovery-scenario.js";
 import { loadToolRecoveryBriefFacts } from "../services/missions/tool-recovery-brief-facts.js";

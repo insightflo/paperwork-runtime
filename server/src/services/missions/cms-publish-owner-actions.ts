@@ -3,8 +3,8 @@
 import { and, eq } from "drizzle-orm";
 import {
   activityLog, effectIntents, missions, workflowRuns, workflowStepRuns, type Db, type EffectIntent,
-} from "@paperclipai/db";
-import type { MissionOwnerAction } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import type { MissionOwnerAction } from "@paperwork/shared/validators/mission-owner-authority";
 import { loadAppliedPayload, recordAppliedEvent, type OwnerActionResult } from "./mission-owner-execution-state.js";
 
 export const CMS_PUBLISH_EFFECT_KIND = "workflow.cms_publish";

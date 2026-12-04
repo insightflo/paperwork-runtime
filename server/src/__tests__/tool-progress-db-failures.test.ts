@@ -2,7 +2,7 @@ import { mkdtemp, access, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, toolExecutionHeartbeats, type Db } from "@paperclipai/db";
+import { activityLog, toolExecutionHeartbeats, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { createToolProgressStore } from "../services/tools/progress-store.js";
 import { executeLocalToolWithProgress } from "../services/workflow/local-tool-progress-executor.js";

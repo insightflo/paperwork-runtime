@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { AdapterFallbackChainEntry } from "@paperclipai/adapter-utils/types";
+import type { AdapterFallbackChainEntry } from "@paperwork/adapter-utils/types";
 import type { UsageLimitGateSnapshot } from "../api/instanceSettings";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {

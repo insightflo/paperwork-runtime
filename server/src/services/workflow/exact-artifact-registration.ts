@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { activityLog, issueWorkProducts, workflowLateEvidenceSubmissions, type Db } from "@paperclipai/db";
-import type { WorkflowArtifactRegister } from "@paperclipai/shared/validators/workflow-agent-api";
+import { activityLog, issueWorkProducts, workflowLateEvidenceSubmissions, type Db } from "@paperwork/db";
+import type { WorkflowArtifactRegister } from "@paperwork/shared/validators/workflow-agent-api";
 import { HttpError } from "../../errors.js";
 import { fail, sha } from "../workflow-resume-cu-contract.js";
 import { readRegular } from "../workflow-resume-cu-files.js";

@@ -1,10 +1,10 @@
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   createMissionPlanTemplateSchema,
   duplicateMissionPlanTemplateSchema,
   updateMissionPlanTemplateSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { accessService, agentService, logActivity, missionPlanTemplateService } from "../services/index.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";

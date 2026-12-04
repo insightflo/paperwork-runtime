@@ -2,9 +2,9 @@ import express, { Router, type Request as ExpressRequest } from "express";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { issues, type Db } from "@paperclipai/db";
+import { issues, type Db } from "@paperwork/db";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import type { DeploymentExposure, DeploymentMode } from "@paperclipai/shared";
+import type { DeploymentExposure, DeploymentMode } from "@paperwork/shared";
 import type { PublicSocialAuthProvider } from "./auth/social-providers.js";
 import type { StorageService } from "./storage/types.js";
 import { httpLogger, errorHandler } from "./middleware/index.js";
@@ -84,7 +84,7 @@ import { buildHostServices, flushPluginLogBuffer } from "./services/plugin-host-
 import { createPluginEventBus } from "./services/plugin-event-bus.js";
 import { setPluginEventBus } from "./services/activity-log.js";
 import { createPluginHostServiceCleanup } from "./services/plugin-host-service-cleanup.js";
-import { createHostClientHandlers } from "@paperclipai/plugin-sdk";
+import { createHostClientHandlers } from "@paperwork/plugin-sdk";
 import { heartbeatService } from "./services/heartbeat.js";
 import {
   createBotTerminalChannelService,

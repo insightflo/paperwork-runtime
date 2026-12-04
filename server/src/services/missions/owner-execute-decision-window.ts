@@ -9,8 +9,8 @@
 //   트랜잭션으로 통제점만 제공하고, 실행 자체는 기존 서비스의 자체 검증(authenticate·펜스·커플링)이
 //   그대로 적용된다(새 권한 경로가 아니다).
 // [불변] 플러그인 도구 라우트·보드 경로 무변경. ownerActionIssueId 는 경로 파라미터가 공급한다.
-import type { Db } from "@paperclipai/db";
-import { missionOwnerExecuteSchema, ownerExecuteApiSchema, type OwnerExecuteApi } from "@paperclipai/shared/validators/mission-owner-authority";
+import type { Db } from "@paperwork/db";
+import { missionOwnerExecuteSchema, ownerExecuteApiSchema, type OwnerExecuteApi } from "@paperwork/shared/validators/mission-owner-authority";
 import { HttpError } from "../../errors.js";
 import { executeMissionOwnerAction, OwnerActionRefusalError, type OwnerActionResult } from "./mission-owner-execute.js";
 import { authorizeOwnerRecoveryWindow } from "./owner-recovery-window-auth.js";

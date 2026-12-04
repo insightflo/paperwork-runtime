@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import {
   seedCompanyWithMission,
   seedWorkflowDefinition,

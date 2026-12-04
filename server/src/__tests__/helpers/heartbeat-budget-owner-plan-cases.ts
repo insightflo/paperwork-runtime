@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, workflowDefinitions } from "@paperclipai/db";
+import { agents, agentWakeupRequests, companies, heartbeatRuns, issues, missions, workflowDefinitions } from "@paperwork/db";
 import { seedMissionOwnerTaskContextFixture } from "./heartbeat-owner-context-fixture.js";
 import type { HeartbeatBudgetCaseContext } from "./heartbeat-budget-owner-cases.js";
 

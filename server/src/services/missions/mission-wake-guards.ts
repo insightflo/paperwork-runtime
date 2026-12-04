@@ -4,7 +4,7 @@
 //   자연어 코멘트를 파싱하지 않고 mission/plan/run/execution-unit 상태와 durable claim 만 읽는다.
 import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import type { MissionExecutionUnit } from "./mission-execution-sources.js";
 import { MISSION_RUNTIME_WORK_BLOCKING_STATUSES } from "./mission-runtime-admission.js";

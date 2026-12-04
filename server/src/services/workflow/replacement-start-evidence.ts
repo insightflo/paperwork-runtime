@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { approvals, missions, workflowStepRuns, workflowRecoveryAuthorities, workflowRunDefinitions, workflowRuns, type Db } from "@paperclipai/db";
-import { replacementApprovalPayloadSchema } from "@paperclipai/shared/validators/workflow-replacement";
+import { approvals, missions, workflowStepRuns, workflowRecoveryAuthorities, workflowRunDefinitions, workflowRuns, type Db } from "@paperwork/db";
+import { replacementApprovalPayloadSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY, LEGACY_WORKFLOW_RUN_INPUT_CONTRACT_METADATA_KEY } from "./workflow-run-create.js";

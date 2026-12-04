@@ -2,7 +2,7 @@
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { workflowDefinitions, workflowRuns, type Db } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, type Db } from "@paperwork/db";
 import * as authority from "../services/workflow/control-flow/qa-correction-authority.js";
 import {
   applyLinkedWorkflowRunFinalization, reloadWorkflowRunForFinalization,

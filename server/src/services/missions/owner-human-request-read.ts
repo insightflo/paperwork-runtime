@@ -3,7 +3,7 @@
 // A consistent transaction keeps pointer, immutable origin, real card and delivery together.
 import { and, eq, sql } from "drizzle-orm";
 import { issues, missions, operatorDecisions, operatorDecisionContinuations,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { conflict, forbidden, unauthorized } from "../../errors.js";
 import type { OwnerRecoveryApiActor } from "./mission-owner-recovery-agent-api.js";

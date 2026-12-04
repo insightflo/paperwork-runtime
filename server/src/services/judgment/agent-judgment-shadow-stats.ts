@@ -10,8 +10,8 @@
 //   검증기 completed ∧ qa 종결 실패 → failed; 검증기 completed ∧ qa 없거나 completed → success.
 
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { judgmentCalls, judgmentDefinitions, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { judgmentCalls, judgmentDefinitions, workflowStepRuns } from "@paperwork/db";
 import { AGENT_JUDGMENT_DEFINITION_NAME } from "./agent-judgment-tool.js";
 import { AGENT_JUDGMENT_SHADOW_DEFINITION_NAME } from "./agent-judgment-shadow.js";
 import { AGENT_SHADOW_YES_FLOOR_DEFAULT, computeAgentJudgmentShadowVerdict } from "./agent-judgment-shadow-state.js";

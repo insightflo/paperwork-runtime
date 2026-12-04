@@ -1,6 +1,6 @@
-import type { PreparedAdapterPerCallTimeFusePolicy } from "@paperclipai/adapter-utils";
-import type { ProcessTreeShutdownResult } from "@paperclipai/adapter-utils/process-tree-shutdown";
-import { parseObject } from "@paperclipai/adapter-utils/server-utils";
+import type { PreparedAdapterPerCallTimeFusePolicy } from "@paperwork/adapter-utils";
+import type { ProcessTreeShutdownResult } from "@paperwork/adapter-utils/process-tree-shutdown";
+import { parseObject } from "@paperwork/adapter-utils/server-utils";
 
 export const PI_PER_CALL_TIME_FUSE_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;

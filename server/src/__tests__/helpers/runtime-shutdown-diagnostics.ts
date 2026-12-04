@@ -1,10 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentWakeupRequests, heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 /**
  * Wait-timeout diagnostics for the runtime-shutdown process matrix.

@@ -14,7 +14,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { HttpError } from "../errors.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, symlink, writeFile, access, rename } from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import { missions, toolDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { missions, toolDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { fixture, database } from "./helpers/qa-receipt-fixture.js";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";

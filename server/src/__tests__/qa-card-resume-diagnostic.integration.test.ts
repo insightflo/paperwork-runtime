@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { activityLog, companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
 import { eq, sql } from "drizzle-orm";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
 import * as decisionWrites from "../services/operator-decisions-write.js";

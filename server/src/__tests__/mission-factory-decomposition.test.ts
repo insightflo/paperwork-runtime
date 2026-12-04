@@ -4,7 +4,7 @@
 //   createOwnerActions + createSupervision factory가 정확히 주입받아 클로저를 재현하는지 검증.
 //   factory 변환 후 deps 콜백/메서드가 동일하게 노출되는지 확인 (구조적 wiring 회귀 방지).
 import { describe, expect, it } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { MissionServiceDeps } from "../services/missions.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { createSupervision } from "../services/missions/supervision.js";

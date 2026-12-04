@@ -2,7 +2,7 @@ import {
   applyWorkflowRunInputDefaults,
   validateWorkflowRunInputValues,
   type WorkflowRunInputFieldError,
-} from "@paperclipai/shared/workflow-run-input-values";
+} from "@paperwork/shared/workflow-run-input-values";
 import type { WorkflowRunInputOption } from "./workflow-page-types.js";
 
 /**

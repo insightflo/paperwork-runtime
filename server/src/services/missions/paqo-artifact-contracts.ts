@@ -1,6 +1,6 @@
-import { qaConfigSchema } from '@paperclipai/shared';
+import { qaConfigSchema } from '@paperwork/shared';
 import type { z } from "zod";
-import { toolArtifactContractSchema, workProductSelectorsSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { toolArtifactContractSchema, workProductSelectorsSchema } from "@paperwork/shared/validators/workflow-artifact";
 import type { PersistedWorkflowStep } from "../workflow/execution-steps.js";
 import type { RevisionStep } from "../workflow/revision-step-config.js";
 type WorkflowStep = PersistedWorkflowStep & RevisionStep;

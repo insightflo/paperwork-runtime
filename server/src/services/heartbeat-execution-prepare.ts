@@ -9,13 +9,13 @@ import {
   type AdapterSessionCodec,
   type PreparedAdapterExecution,
   type PreparedAdapterGuardPolicy,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import {
   applyInstructionInjectionPolicy,
   clearInstructionInjectionDelivery,
   loadInstructionsWithInlinedReferences,
-} from "@paperclipai/adapter-utils/instructions";
-import { asBoolean, asString, asStringArray, parseObject } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils/instructions";
+import { asBoolean, asString, asStringArray, parseObject } from "@paperwork/adapter-utils/server-utils";
 import { resolvePreparedAdapterGuardPolicy } from "./heartbeat-execution-guards.js";
 
 export const DEFAULT_HEARTBEAT_PROMPT_TEMPLATE =

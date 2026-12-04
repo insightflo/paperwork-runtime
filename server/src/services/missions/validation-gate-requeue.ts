@@ -1,5 +1,5 @@
-import { heartbeatRuns, issueComments, issues, workflowTransitionEvents } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { heartbeatRuns, issueComments, issues, workflowTransitionEvents } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { issueService } from "../issues.js";
 import type { MissionRow, MissionServiceDeps } from "../missions.js";

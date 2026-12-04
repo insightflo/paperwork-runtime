@@ -1,6 +1,6 @@
 import { and, eq, inArray, is, isNull, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { workflowStepOutputBindings as bindings } from "@paperclipai/db";
+import { workflowStepOutputBindings as bindings } from "@paperwork/db";
 import { requireQaCorrection, type QaCorrectionDb } from "./qa-correction-authority.js";
 import type { QaCorrectionApplied, QaCorrectionPreparation } from "./qa-correction-contract.js";
 

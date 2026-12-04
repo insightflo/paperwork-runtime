@@ -1,7 +1,7 @@
 import { and, eq, ne } from "drizzle-orm";
 import { access } from "node:fs/promises";
 import path from "node:path";
-import { issueWorkProducts, type Db } from "@paperclipai/db";
+import { issueWorkProducts, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { isPgUniqueViolation } from "../pg-error.js";
 import { assertIssueResumeScopeIdentity } from "../workflow/resume-scope-fence.js";

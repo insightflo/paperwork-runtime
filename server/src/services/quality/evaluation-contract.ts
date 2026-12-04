@@ -7,7 +7,7 @@
 //   구조화 schema 로만 해석한다(자연문·stdout 파싱 금지).
 
 import { z } from "zod";
-import type { CheckResult } from "@paperclipai/shared";
+import type { CheckResult } from "@paperwork/shared";
 
 export const comparisonSchema = z.object({
   id: z.string().min(1).max(200),

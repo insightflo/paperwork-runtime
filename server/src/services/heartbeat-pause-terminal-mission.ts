@@ -4,7 +4,7 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { and, eq, is, or } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { agentWakeupRequests, missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { pauseWorkflowIdentityDiverged } from "./heartbeat-pause-admission.js";
 import { PAUSE_CONTROL_COLUMNS, pauseControlSchema, readPauseControl } from "./heartbeat-pause-contract.js";

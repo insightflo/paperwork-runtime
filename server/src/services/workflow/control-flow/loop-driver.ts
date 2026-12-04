@@ -34,9 +34,9 @@
  */
 
 import { and, eq, isNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issueComments, workflowStepRuns } from "@paperclipai/db";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { issueComments, workflowStepRuns } from "@paperwork/db";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
 import {
   classifyStepActivation,
   conditionalEdgeHolds,

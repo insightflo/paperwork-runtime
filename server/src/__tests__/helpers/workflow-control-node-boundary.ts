@@ -1,6 +1,6 @@
 import { expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRunEvents, heartbeatRuns, issues, type createDb } from "@paperclipai/db";
+import { agentWakeupRequests, heartbeatRunEvents, heartbeatRuns, issues, type createDb } from "@paperwork/db";
 import type { IssueAssignmentWakeupDeps } from "../../services/issue-assignment-wakeup.js";
 
 const { heartbeatWakeup, adapterExecute } = vi.hoisted(() => ({

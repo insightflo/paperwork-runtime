@@ -5,8 +5,8 @@
 // bounded: 에이전트당 스윕 1회 승격 시도(attempted 집합 공유), promoter 가 자기 lock 을 소유하므로
 // agent-start-lock 내부에서 호출하면 안 된다(recovery 스윕 루프 상단에서 lock 밖에서 호출).
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { operatorApprovalWaitService } from "./operator-approval-wait.js";
 

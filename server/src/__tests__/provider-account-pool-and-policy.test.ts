@@ -1,6 +1,6 @@
-import { createDb, instanceSettings, type Db } from "@paperclipai/db";
-import { patchInstanceGeneralSettingsSchema } from "@paperclipai/shared";
-import { hiddenModelsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema } from "@paperclipai/shared/validators/instance";
+import { createDb, instanceSettings, type Db } from "@paperwork/db";
+import { patchInstanceGeneralSettingsSchema } from "@paperwork/shared";
+import { hiddenModelsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema } from "@paperwork/shared/validators/instance";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {

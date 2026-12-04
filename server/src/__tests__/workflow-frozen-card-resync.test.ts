@@ -8,7 +8,7 @@ import {
   issues,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { hashStructuredValue } from "../services/issue-execution-cards/hash.js";
 import { resyncIssueExecutionCardAfterIssueUpdate } from "../services/issue-execution-cards/resync.js";

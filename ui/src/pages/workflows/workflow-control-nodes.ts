@@ -1,7 +1,7 @@
 import {
   workflowConditionGroupSchema,
   type WorkflowConditionGroup,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { StepDraft } from "./step-draft-types.js";
 
 export type WorkflowControlNodeType = "if" | "complete";

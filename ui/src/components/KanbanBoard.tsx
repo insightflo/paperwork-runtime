@@ -22,7 +22,7 @@ import { PriorityIcon } from "./PriorityIcon";
 import { Identity } from "./Identity";
 import { paperworkIssueStatusLabel } from "./issuesListView";
 import { cn } from "@/lib/utils";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 
 const boardStatuses = [
   "backlog",

@@ -3,7 +3,7 @@
  * Owns retained-tool bind/finalize/release wrappers and issue-less tool retry.
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type { WorkflowExecutionResult } from "./types.js";
 import { normalizeRecord, getMetadataRecord, readMetadataString } from "./dag-metadata-helpers.js";
 import { isWorkflowChildStep } from "./workflow-child-execution.js";

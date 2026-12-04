@@ -1,7 +1,7 @@
 import type {
   DiskRetentionErrorCategory,
   DiskRetentionPolicyReport,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { logger } from "../../middleware/logger.js";
 
 export const MAX_PERMISSION_DENIED_SAMPLES = 5;

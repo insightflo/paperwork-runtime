@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns } from "@paperwork/db";
 import { isHeartbeatFinalizationV1Enabled } from "./flag.js";
 import { readAdmittedWorkflowIdentity } from "./producer-identity.js";
 import { conflict } from "../../errors.js";

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PermissionKey } from "@paperclipai/shared";
+import type { PermissionKey } from "@paperwork/shared";
 import { useToast } from "../../context/ToastContext";
 import { accessApi, type AccessGrantInput, type CompanyAccessMember } from "../../api/access";
 import { api } from "../../api/client";

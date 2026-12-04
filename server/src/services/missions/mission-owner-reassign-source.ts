@@ -1,5 +1,5 @@
-import { agentWakeupRequests, agents, heartbeatRuns, issues, workflowTransitionEvents } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { agentWakeupRequests, agents, heartbeatRuns, issues, workflowTransitionEvents } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { AutomaticSourceRecovery } from "../workflow/source-issue-native-resume.js";
 import { issueService } from "../issues.js";

@@ -26,7 +26,7 @@ import {
   resolveWorkflowConditionSources,
   workflowConditionSourceKey,
 } from "../services/workflow/control-flow/condition-source-resolver.js";
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;

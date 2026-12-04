@@ -1,7 +1,7 @@
 // [파일 목적] Quality RSI 서비스 — 작업자 RSI(Plan QA 반복 반려 → Wiki 자동 주입) +
 //   QA 자체 RSI(Plan QA pass 후 취소/실패 미탐 → Plan QA 체크리스트 보강) + 완료/취소 미션 방치 항목 자동 정리.
 import { and, desc, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
-import { companyKnowledgePatterns, missionPlanQaVerdicts, missions, qualityReviewItems, type Db } from "@paperclipai/db";
+import { companyKnowledgePatterns, missionPlanQaVerdicts, missions, qualityReviewItems, type Db } from "@paperwork/db";
 import { syncPromotedCanonToKb } from "./knowledge/kb-tree-admin.js";
 
 export const QUALITY_RSI_CLOSED_STATUSES = [

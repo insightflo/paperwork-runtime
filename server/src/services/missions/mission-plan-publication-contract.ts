@@ -1,5 +1,5 @@
-import { artifactContractSchema, type ArtifactContract } from "@paperclipai/shared";
-import { toolDefinitions, type Db } from "@paperclipai/db";
+import { artifactContractSchema, type ArtifactContract } from "@paperwork/shared";
+import { toolDefinitions, type Db } from "@paperwork/db";
 import { and, eq } from "drizzle-orm";
 import { buildDependencyIndex, unitDependsOn } from "./mission-plan-unit-dependencies.js";
 

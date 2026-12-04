@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { missions, operatorDecisions, schedules } from "@paperclipai/db";
+import { missions, operatorDecisions, schedules } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { scheduleStore } from "../services/scheduler/schedule-store.js";
 import { emitMissionOwnerChoiceCard } from "../services/missions/owner-choice-card-emit.js";

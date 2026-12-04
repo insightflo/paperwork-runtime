@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { activityLog, issues, missionPlanDecisionSubmissions, workflowDefinitions, workflowRuns } from "@paperclipai/db";
+import { activityLog, issues, missionPlanDecisionSubmissions, workflowDefinitions, workflowRuns } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { revisionPassWorld, REVISION_IDS, GRAPH_DIAGNOSTICS } from "./helpers/revision-pass-world.js";
 import { setWorkflowToolStepExecutor } from "../services/workflow/dag-engine.js";

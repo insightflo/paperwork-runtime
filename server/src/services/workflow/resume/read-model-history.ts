@@ -6,7 +6,7 @@ import {
   workflowDelegations,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { unprocessable } from "../../../errors.js";
 import { legacyHistoryPredicates } from "./read-model-legacy.js";
 

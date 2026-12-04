@@ -1,5 +1,5 @@
 import { and, eq, isNull, notInArray, or, sql } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { MissionRow, MissionServiceDeps } from "../missions.js";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import type { IssueCreateInput, IssueRow } from "./shared-types.js";

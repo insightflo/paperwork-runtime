@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import {
   agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, qualityActions, qualityEvidenceRefs,
   qualityPolicyVersions, workflowDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { validateQaCorrectionAuthority } from "../services/workflow/control-flow/qa-correction-authority.js";
 import { isLatestQaExecution } from "../services/workflow/control-flow/qa-cap-acceptance.js";
 import { loadLatestQaRemediations } from "../services/workflow/validation-verdict-ledger.js";

@@ -15,7 +15,7 @@ import {
   agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issueComments, issues,
   missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { buildQaCapKey } from "../../services/workflow/source-issue-cap-override.js";
 import { wakeExistingWorkflowStepIssue } from "../../services/workflow/dag-engine.js";

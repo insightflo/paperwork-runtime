@@ -1,9 +1,9 @@
 // Structured owner decision writer. Legacy identity remains unchanged; an explicit human
 // request key gets its own fixed-size locator so A→B→A cannot reuse A's original event.
 import { and, eq } from "drizzle-orm";
-import { workflowTransitionEvents } from "@paperclipai/db";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
-import { ownerHumanRequestSchema, type OwnerHumanStructuredOption } from "@paperclipai/shared/validators/owner-human-request";
+import { workflowTransitionEvents } from "@paperwork/db";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
+import { ownerHumanRequestSchema, type OwnerHumanStructuredOption } from "@paperwork/shared/validators/owner-human-request";
 import { conflict } from "../../errors.js";
 import { ownerHumanLifetimeKey, sameOwnerHumanValue } from "./owner-human-request-contract.js";
 import {

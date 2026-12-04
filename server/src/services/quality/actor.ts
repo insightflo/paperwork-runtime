@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { authUsers, boardApiKeys, companyMemberships, instanceUserRoles } from "@paperclipai/db";
-import { qualityHumanActorSchema, type QualityHumanActor } from "@paperclipai/shared";
+import { authUsers, boardApiKeys, companyMemberships, instanceUserRoles } from "@paperwork/db";
+import { qualityHumanActorSchema, type QualityHumanActor } from "@paperwork/shared";
 import { forbidden } from "../../errors.js";
 import type { QualityTx } from "./targets.js";
 

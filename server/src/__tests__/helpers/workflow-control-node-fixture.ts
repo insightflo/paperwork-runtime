@@ -8,7 +8,7 @@ import {
   heartbeatRunFinalizations, heartbeatRunFinalizationSteps,
   instanceSettings, issueComments, issueWorkProducts, issues, missionAgentRuntimes,
   missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./embedded-postgres.js";
 import { assertNoHeartbeatWriters, resetControlNodeBoundary } from "./workflow-control-node-boundary.js";
 

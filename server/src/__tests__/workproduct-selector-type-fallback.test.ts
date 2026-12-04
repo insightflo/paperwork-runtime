@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, issueWorkProducts, workflowStepRuns } from "@paperclipai/db";
+import { createDb, issueWorkProducts, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { genericProducerFixture } from "./helpers/generic-producer-rebind-fixture.js";
 import { readWorkProductSelectorDiagnostic, selectSameRunWorkProduct } from "../services/workflow/workproduct-same-run.js";

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { agents, agentWakeupRequests } from "@paperclipai/db";
+import { agents, agentWakeupRequests } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { enqueueHeartbeatWakeup, type HeartbeatEnqueueWakeupDeps } from "../services/heartbeat-enqueue-wakeup.js";
 import { enrichWakeContextSnapshot } from "../services/heartbeat-wake-context.js";

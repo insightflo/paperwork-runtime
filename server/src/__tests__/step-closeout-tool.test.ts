@@ -17,8 +17,8 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
-import { workflowIssueCompleteSchema } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { workflowIssueCompleteSchema } from "@paperwork/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { registerWorkflowArtifact } from "../services/workflow/agent-api.js";

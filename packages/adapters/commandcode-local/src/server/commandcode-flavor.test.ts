@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripReservedDriverArgs, type AcpFlavorBuildArgsInput } from "@paperclipai/adapter-utils";
+import { stripReservedDriverArgs, type AcpFlavorBuildArgsInput } from "@paperwork/adapter-utils";
 import { buildCommandCodeArgs, commandcodeFlavor } from "./commandcode-flavor.js";
 import { sessionCodec } from "./index.js";
 

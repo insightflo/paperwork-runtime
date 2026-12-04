@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pruneOldBackups } from "@paperclipai/db/backup-rust-client";
+import { pruneOldBackups } from "@paperwork/db/backup-rust-client";
 import { resolveEffectiveDiskRetentionPolicyFromSettings } from "../services/disk-retention/config.js";
 import { runDbDumpsRetention } from "../services/disk-retention/db-dumps.js";
 

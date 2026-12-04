@@ -1,4 +1,4 @@
-import { type TranscriptEntry } from "@paperclipai/adapter-utils";
+import { type TranscriptEntry } from "@paperwork/adapter-utils";
 import { sanitizeCodexLogLine } from "../redaction.js";
 
 function safeJsonParse(text: string): unknown {

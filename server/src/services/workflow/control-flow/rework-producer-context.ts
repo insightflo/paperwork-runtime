@@ -10,8 +10,8 @@
 //   are returned for an unverified issue.
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, issueWorkProducts, issues, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies, issueWorkProducts, issues, workflowStepRuns } from "@paperwork/db";
 import type { ProducerWorkProductRef } from "./rework-contract.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;

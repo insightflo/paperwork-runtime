@@ -1,4 +1,4 @@
-import type { ArtifactContract } from "@paperclipai/shared";
+import type { ArtifactContract } from "@paperwork/shared";
 
 export function publicationContract(role: ArtifactContract["role"], receipt = "receiptInput"): ArtifactContract {
   return {

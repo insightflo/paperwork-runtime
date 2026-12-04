@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import {
   activityLog, agents, companies, createDb, issueComments, issues, missions, toolDefinitions,
   workflowDefinitions, workflowRuns, workflowStepInvocations, workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   executeWorkflowRunWithStartOutcome, setWorkflowToolStepExecutor, setWorkflowToolStepReadinessChecker,

@@ -5,8 +5,8 @@
 //   설계 §3.3)은 하지 않는다. 발행은 activity-log.ts logActivity 가 insert 이후에 수행한다.
 // [authority] 감사 로그는 감사 자료이지 실행 권위가 아니다(AGENTS 규칙 9).
 
-import type { Db } from "@paperclipai/db";
-import { activityLog } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog } from "@paperwork/db";
 import { redactCurrentUserValue } from "../log-redaction.js";
 import { sanitizeRecord } from "../redaction.js";
 import { instanceSettingsService } from "./instance-settings.js";

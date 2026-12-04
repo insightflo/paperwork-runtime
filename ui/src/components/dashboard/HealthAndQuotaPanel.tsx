@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { ProviderQuotaResult, QuotaWindow } from "@paperclipai/shared";
+import type { ProviderQuotaResult, QuotaWindow } from "@paperwork/shared";
 import type {
   DashboardTelemetryHost,
   DashboardTelemetryWindow,

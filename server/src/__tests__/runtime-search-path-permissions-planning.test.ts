@@ -6,7 +6,7 @@ import {
   createDb,
   issues,
   missions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,

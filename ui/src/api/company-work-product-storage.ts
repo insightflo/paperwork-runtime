@@ -1,4 +1,4 @@
-import type { CompanyWorkProductStorageConfig } from "@paperclipai/shared/validators/company-work-product-storage";
+import type { CompanyWorkProductStorageConfig } from "@paperwork/shared/validators/company-work-product-storage";
 import { api } from "./client";
 
 export type WorkProductStorageConnectionTest = {

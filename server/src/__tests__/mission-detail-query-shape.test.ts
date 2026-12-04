@@ -13,7 +13,7 @@ import {
   missions,
   projects,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { missionRoutes } from "../routes/missions.js";
 import {

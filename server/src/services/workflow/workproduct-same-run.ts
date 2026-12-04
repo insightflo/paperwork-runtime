@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
-import { type WorkProductSelectors } from "@paperclipai/shared/validators/workflow-artifact";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
+import { type WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { type CorrectionSelectedProduct } from "./control-flow/qa-correction-selection.js";
 import { selectCheckpointStepOwnedWorkProduct } from "./checkpoint-artifact-adoption.js";
 

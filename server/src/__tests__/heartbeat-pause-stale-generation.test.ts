@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
-  workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { commitAgentResume } from "../services/heartbeat-agent-resume.js";
 import { readPauseControl, type PauseReceipt } from "../services/heartbeat-pause-contract.js";

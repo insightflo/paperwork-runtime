@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { badRequest, unprocessable } from "../errors.js";
 import type {
   ChangeVerificationInput, ClaimRequest, ClaimResult, CompanyGateState,

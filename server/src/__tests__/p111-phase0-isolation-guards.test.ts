@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog, agents, collabThreads, companies, companyMemberships,
   issues, missions, workflowDefinitions, workflowRuns, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { activityRoutes } from "../routes/activity.js";
 import { collabChannelsRoutes } from "../routes/collab-channels.js";

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperclipai/db";
+import { companies, createDb, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionContinuationStore } from "../services/operator-decision-continuation-store.js";
 

@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createDb, missionPlanDecisionSubmissions, workflowRuns, type Db } from "@paperclipai/db";
+import { createDb, missionPlanDecisionSubmissions, workflowRuns, type Db } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   activePlanRefs, diagnosticsOf, documentSelector, findPaqoDefinition, grantSlice1Tool, openPlanQaIssueIds,

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExceptionHuddleMetadata } from "@paperclipai/shared/validators/exception-huddle";
+import type { ExceptionHuddleMetadata } from "@paperwork/shared/validators/exception-huddle";
 import { api } from "../../api/client";
 import {
   fetchMissionExceptionHuddles,

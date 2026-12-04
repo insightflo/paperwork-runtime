@@ -9,7 +9,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { evaluateRecoveryChannels } from "../services/workflow/run-terminal-boundary.js";
 import { settleDeadlockFailureCascade, settleStuckFailureCascade } from "../services/workflow/failure-cascade-finalization.js";
 import { EXCEPTION_HUDDLE_DECISION_GRACE_MS } from "../services/missions/exception-huddle-liveness.js";

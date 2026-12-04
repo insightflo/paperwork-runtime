@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import * as schema from "@paperclipai/db";
+import * as schema from "@paperwork/db";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import { policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";
 import { insertWorkflowWakeRequest } from "../services/heartbeat-workflow-wake.js";

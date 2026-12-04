@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { reconcileStaleMissionHumanCards } from "./operator-decision-stale-card-reconciler.js";
 import { sweepRunFailureEscalationCardsAfterResume } from "./operator-decision-run-resume-cancel.js";
 

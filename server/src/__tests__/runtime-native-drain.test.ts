@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 const reconciliationMocks = vi.hoisted(() => ({
   reconcileWorkflow: vi.fn(async () => ({
@@ -39,7 +39,7 @@ vi.mock("../services/workflow/run-terminal-boundary.js", () => ({
   processPendingTerminalEffectIntents: reconciliationMocks.processPendingTerminalEffectIntents,
 }));
 
-import { workflowRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { workflowRuns, workflowTransitionEvents } from "@paperwork/db";
 import { createNativeWorkflowScheduler } from "../services/workflow/native-scheduler.js";
 import { createNativeWorkflowReconciler } from "../services/workflow/native-reconciler.js";
 

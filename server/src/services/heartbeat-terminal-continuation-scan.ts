@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { TxTimeoutError, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { TxTimeoutError, workflowTransitionEvents } from "@paperwork/db";
 import { HttpError } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";

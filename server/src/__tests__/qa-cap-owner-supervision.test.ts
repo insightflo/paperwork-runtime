@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { agents, agentWakeupRequests, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, workflowTransitionEvents } from "@paperclipai/db";
+  operatorDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { loadQaCapStepRows, seedQaCapBase, seedQaCapWorkflow,
   seedStepHeartbeat, seedWorkflowVerdict } from "./helpers/qa-cap-oversight-fixture.js";

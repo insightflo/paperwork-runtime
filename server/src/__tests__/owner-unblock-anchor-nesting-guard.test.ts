@@ -1,4 +1,4 @@
-import { companies, createDb, issues, missions, workflowRuns, type Db } from "@paperclipai/db";
+import { companies, createDb, issues, missions, workflowRuns, type Db } from "@paperwork/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

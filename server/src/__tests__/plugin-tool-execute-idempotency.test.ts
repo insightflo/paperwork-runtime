@@ -5,10 +5,10 @@ import {
   pluginToolExecutionReceipts,
   companies,
   startEmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
+import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperwork/plugin-sdk";
 import { errorHandler } from "../middleware/index.js";
 import { pluginToolExecuteRoutes } from "../routes/plugin-tool-execute.js";
 import { decodeRetainedToolOutcome } from "../services/plugin-tool-execution-receipt.js";

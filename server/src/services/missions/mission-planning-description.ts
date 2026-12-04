@@ -4,7 +4,7 @@ import { renderUntrustedMissionRequestLines } from "./mission-request-prompt-bou
 
 import type { MissionExecutionCandidate } from "./mission-execution-candidates.js";
 import type { MissionRevisionContext } from "./mission-revision-context.js";
-import { renderMissionRevisionContext } from "@paperclipai/adapter-utils/mission-revision-brief";
+import { renderMissionRevisionContext } from "@paperwork/adapter-utils/mission-revision-brief";
 
 export type MissionPlanningRevisionContext = {
   readonly previousDecision: Record<string, unknown>;

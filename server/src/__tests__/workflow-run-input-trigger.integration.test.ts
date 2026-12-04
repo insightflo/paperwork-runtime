@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDb, missions, workflowRuns } from "@paperclipai/db";
-import type { WorkflowRunInput } from "@paperclipai/shared/validators/workflow-run-inputs";
+import { createDb, missions, workflowRuns } from "@paperwork/db";
+import type { WorkflowRunInput } from "@paperwork/shared/validators/workflow-run-inputs";
 import {
   countCompanyRunState,
   seedRunInputWorkflow,

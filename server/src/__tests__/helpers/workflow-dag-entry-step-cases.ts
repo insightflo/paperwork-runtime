@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect, it, type Mock } from "vitest";
-import { activityLog, agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { activityLog, agents, companies, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type createDb } from "@paperwork/db";
 import { executeWorkflowRun } from "../../services/workflow/dag-engine.js";
 
 export function registerWorkflowDagEntryStepCases(

@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, agents, collabMessages, companies, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, agents, collabMessages, companies, type Db } from "@paperwork/db";
 import { collabChannelsService } from "../services/collab-channels.js";
 import { createEndpointBotPairingService } from "../services/endpoint-bot-pairing.js";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";

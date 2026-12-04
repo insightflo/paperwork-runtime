@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, workflowTerminalDecisions } from "@paperclipai/db";
+import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowRecoveryAuthorities, workflowTerminalDecisions } from "@paperwork/db";
 import { replacementAcceptanceFixture } from "./helpers/replacement-acceptance-fixture.js";
 import { recoverTerminalRun } from "../services/workflow/run-recovery-authority.js";
 import { resumeWorkflowRun } from "../services/workflow/workflow-store.js";

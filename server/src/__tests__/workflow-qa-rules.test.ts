@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appendQaCheck, evaluateQaRules, hashArtifactContract, hashQaConfig } from "../services/workflow/qa-rules.js";
-import { qaConfigSchema, resolveEffectiveQaConfig, type QaCheck } from "@paperclipai/shared";
+import { qaConfigSchema, resolveEffectiveQaConfig, type QaCheck } from "@paperwork/shared";
 
 const base = { provenanceValid: true, resultValid: true, json: { title: "A report", source: "https://example.com/article" } };
 describe("https-links loopback exemption (local-install evidence)", () => {

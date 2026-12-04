@@ -3,10 +3,10 @@ import {
   buildPaperclipRuntimeBrief, inferOpenAiCompatibleBiller, joinPromptSections, renderTemplate,
   wrapOnLogWithThrottledActivity, type AdapterExecutionContext, type AdapterExecutionResult,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
-import { asNumber, asString, ensureAbsoluteDirectory, ensureCommandResolvable, runChildProcess, runningProcesses } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { applyInstructionInjectionPolicy, clearInstructionInjectionDelivery, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
+import { asNumber, asString, ensureAbsoluteDirectory, ensureCommandResolvable, runChildProcess, runningProcesses } from "@paperwork/adapter-utils/server-utils";
 import { commandcodeFlavor } from "./commandcode-flavor.js";
 import { ensureCommandCodeRunAdditionalDirectories } from "./settings.js";
 import { isCommandCodeUnknownSessionError, parseCommandCodeJsonl, type ParsedCommandCodeOutput } from "./parse.js";

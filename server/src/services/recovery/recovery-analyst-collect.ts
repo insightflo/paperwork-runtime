@@ -13,7 +13,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { redactForEgress } from "../judgment/redact.js";
 import { redactPromptSecrets } from "../prompt-redaction-guard.js";
 

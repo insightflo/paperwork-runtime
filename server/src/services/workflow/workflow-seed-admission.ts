@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, ne } from "drizzle-orm";
-import { activityLog, issueWorkProducts, missions, workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperclipai/db";
-import { workflowSeedRequestSchema } from "@paperclipai/shared/validators/workflow-seed";
+import { activityLog, issueWorkProducts, missions, workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperwork/db";
+import { workflowSeedRequestSchema } from "@paperwork/shared/validators/workflow-seed";
 import { forbidden } from "../../errors.js";
 import { classifyWorkflowStepRole } from "../workflow-step-role.js";
 import { createWorkflowRun } from "./workflow-store.js";

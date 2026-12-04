@@ -2,7 +2,7 @@
 //   수명 판정의 단일 권위는 operator-decision-stale-card-reconciler 다 — 이 wrapper 는
 //   미션 감독 경로가 같은 분류(미션 종결 → 접수된 대체 → TTL+앵커 완료)를 호출하게 하고,
 //   TTL 만료로 실제 회수된 카드만 보고한다. 카드는 자동 제출/재시도/재개하지 않는다.
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   reconcileStaleMissionHumanCards,
   STALE_HUMAN_CARD_RECONCILER_ACTOR_ID,

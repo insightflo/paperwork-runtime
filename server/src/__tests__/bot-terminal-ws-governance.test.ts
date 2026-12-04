@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { clientTerminals, companies, companyMemberships, createDb, type Db } from "@paperclipai/db";
+import { clientTerminals, companies, companyMemberships, createDb, type Db } from "@paperwork/db";
 import { createApp } from "../app.js";
 import { globalBotTerminalWsRegistry, WS_CLOSE_TERMINAL_REVOKED } from "../realtime/bot-terminal-ws.js";
 import { setupLiveEventsWebSocketServer } from "../realtime/live-events-ws.js";

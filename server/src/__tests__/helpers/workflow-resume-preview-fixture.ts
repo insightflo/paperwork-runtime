@@ -25,7 +25,7 @@ import {
   agentWakeupRequests,
   agents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { expect } from "vitest";
 import type { ResumeExecutionHistoryScope } from "../../services/workflow/resume/read-model.js";
 import { previewResume, type ResumeSnapshotSigner } from "../../services/workflow/resume/preview.js";

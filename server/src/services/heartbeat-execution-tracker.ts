@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 const heartbeatExecutionsByDb = new WeakMap<Db, Set<Promise<void>>>();
 

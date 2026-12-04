@@ -5,8 +5,8 @@ import type {
   DiskRetentionValueSource,
   PatchInstanceDiskRetentionSettings,
   ResolvedRetentionField,
-} from "@paperclipai/shared/types/disk-retention";
-import { DISK_RETENTION_BOUNDS } from "@paperclipai/shared/validators/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
+import { DISK_RETENTION_BOUNDS } from "@paperwork/shared/validators/disk-retention";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { Input } from "@/components/ui/input";
 import { queryKeys } from "@/lib/queryKeys";

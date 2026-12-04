@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Approval } from "@paperclipai/shared";
+import type { Approval } from "@paperwork/shared";
 import { readPayload, shortSha } from "./external-automation-payload";
 
 function approvalWith(payload: Record<string, unknown>): Approval {

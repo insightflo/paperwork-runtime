@@ -10,17 +10,17 @@
  */
 
 import { and, eq, lt, asc } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agents,
   companySecrets,
   missionSessions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { notFound } from "../../errors.js";
 import {
   resolveSessionCompactionPolicy,
   hasSessionCompactionThresholds,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import { missionSessionEvents } from "../../routes/metrics.js";
 
 // ---------------------------------------------------------------------------

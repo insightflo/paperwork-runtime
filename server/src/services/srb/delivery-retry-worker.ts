@@ -15,8 +15,8 @@
  * 5. On failure and attemptCount >= MAX_ATTEMPTS: status → 'dead'
  */
 
-import type { Db } from "@paperclipai/db";
-import { srbDeliveryLog, srbLinks } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { srbDeliveryLog, srbLinks } from "@paperwork/db";
 import { eq, and, lte, inArray, or, asc, desc, isNull } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import { srbRetryTransitions } from "../../routes/metrics.js";

@@ -4,8 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   agents, companies, createDb, missions, operatorDecisions, toolDefinitions,
   workflowDefinitions, workflowRunDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
-import { humanReviewPacketSchema } from "@paperclipai/shared/validators/human-review";
+} from "@paperwork/db";
+import { humanReviewPacketSchema } from "@paperwork/shared/validators/human-review";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { resetReviewedPolicies, TEST_REVIEWED_POLICIES } from "./helpers/workflow-resume-apply-fixture.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";

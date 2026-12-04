@@ -1,7 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, companies, projects } from "@paperclipai/db";
-import type { BudgetScopeType } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { agents, companies, projects } from "@paperwork/db";
+import type { BudgetScopeType } from "@paperwork/shared";
 import { notFound } from "../errors.js";
 
 export type BudgetScopeRecord = {

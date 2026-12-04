@@ -3,7 +3,7 @@ import {
   validateWorkflowRunInputValues,
   type WorkflowRunInputErrorDetails,
   type WorkflowRunInputFieldError,
-} from "@paperclipai/shared/workflow-run-input-values";
+} from "@paperwork/shared/workflow-run-input-values";
 import type { WorkflowRunInput } from "./types.js";
 import { applyRunInputDerivations } from "./run-input-derivations.js";
 

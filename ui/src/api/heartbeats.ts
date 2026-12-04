@@ -8,7 +8,7 @@ import type {
   HeartbeatRunStats,
   InstanceSchedulerHeartbeatAgent,
   WorkspaceOperation,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { api } from "./client";
 
 export interface ActiveRunForIssue extends HeartbeatRun {

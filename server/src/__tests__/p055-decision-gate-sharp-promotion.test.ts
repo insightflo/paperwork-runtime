@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { buildCheckpointEvidenceEnvelope, type CheckpointEvidenceInput } from "../services/workflow/checkpoint-evidence.js";
 import { getDecisionGateSharpMode, getDecisionGateSharpPromotionConfig } from "../services/workflow/checkpoint-model-flag.js";

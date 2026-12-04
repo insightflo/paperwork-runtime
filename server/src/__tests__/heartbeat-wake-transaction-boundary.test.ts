@@ -14,7 +14,7 @@ import {
   instanceSettings,
   issues,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import {
   createReplacementRootNotifications,

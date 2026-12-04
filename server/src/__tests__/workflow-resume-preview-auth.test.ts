@@ -3,7 +3,7 @@ import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { workflowResumeRequests, type Db } from "@paperclipai/db";
+import { workflowResumeRequests, type Db } from "@paperwork/db";
 import { readResumeRequest } from "../services/workflow/resume/request-store.js";
 import { publicRequestSchema } from "./helpers/workflow-resume-public-fixture.js";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";

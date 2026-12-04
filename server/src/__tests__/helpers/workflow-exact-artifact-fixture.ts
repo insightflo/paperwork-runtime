@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { issues } from "@paperclipai/db";
+import { issues } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { expect } from "vitest";

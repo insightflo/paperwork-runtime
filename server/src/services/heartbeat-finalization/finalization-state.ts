@@ -1,6 +1,6 @@
 import { and, eq, isNull, or, lt, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRunFinalizations, heartbeatRunFinalizationSteps } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRunFinalizations, heartbeatRunFinalizationSteps } from "@paperwork/db";
 import type { HeartbeatRun } from "./owner-capability.js";
 import type { FinalizationStageClass } from "./stage-classifier.js";
 

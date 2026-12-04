@@ -1,6 +1,6 @@
-import { operatorDecisions } from "@paperclipai/db";
-import type { WorkflowVerdictFinding } from "@paperclipai/shared";
-import type { OperatorDecisionDefinition } from "@paperclipai/shared/types/operator-decision";
+import { operatorDecisions } from "@paperwork/db";
+import type { WorkflowVerdictFinding } from "@paperwork/shared";
+import type { OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
 import type { QaRecoveryAdvice } from "./operator-decision-qa-recovery-advice.js";
 
 type DecisionRow = typeof operatorDecisions.$inferSelect;

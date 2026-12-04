@@ -12,13 +12,13 @@
 //   - dispatchGeneration 은 같은 트랜잭션에서 resolveNextDispatchGeneration 으로 스탬프한다(세대 계약).
 //   - 이 함수들은 새 런을 등록만 한다 — 실행 촉발(startNextQueuedRunForAgent)은 호출자 책임.
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { withTxTimeout } from "@paperclipai/db";
-import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { withTxTimeout } from "@paperwork/db";
+import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperwork/db";
 import {
   TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
   type TurnBudgetContinuationCheckpoint,
-} from "@paperclipai/adapter-utils";
+} from "@paperwork/adapter-utils";
 import {
   TURN_BUDGET_CONTINUATION_COUNT_KEY,
   TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,

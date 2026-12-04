@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { getDbConnectionUrl, type Db } from "@paperclipai/db";
-import type { LiveEvent } from "@paperclipai/shared";
+import { getDbConnectionUrl, type Db } from "@paperwork/db";
+import type { LiveEvent } from "@paperwork/shared";
 import { logger } from "../middleware/logger.js";
 import { deliverRemoteLiveEvent, registerLiveEventTransport } from "./live-events.js";
 
@@ -21,7 +21,7 @@ interface PgBusClient {
 }
 
 const serverRequire = createRequire(import.meta.url);
-const dbRequire = createRequire(serverRequire.resolve("@paperclipai/db"));
+const dbRequire = createRequire(serverRequire.resolve("@paperwork/db"));
 const createPgClient = dbRequire("postgres") as (
   connectionString: string,
   options?: { max?: number; onnotice?: () => void },

@@ -6,7 +6,7 @@ import {
   executionWorkspaces,
   workspaceRuntimeServices,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { startExecutionDefinitionFixture } from "./helpers/workflow-execution-definition-fixture.js";
 import { readResumeMissionLinkedHistory } from "../services/workflow/resume/read-model-links.js";

@@ -5,7 +5,7 @@ import {
   type ExceptionHuddleDecision,
   type ExceptionHuddleMetadata,
   type ExceptionHuddleRole,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 
 /** Persist the complete state, including turn receipts, atomically at the integration boundary. */
 export interface ExceptionHuddleState extends ExceptionHuddleMetadata {

@@ -4,8 +4,8 @@ import { eq } from "drizzle-orm";
 import {
   agents, companies, createDb, issueWorkProducts, issues, missions, operatorDecisions,
   workflowDefinitions, workflowRuns, workflowStepRuns,
-} from "@paperclipai/db";
-import { createOperatorDecisionSchema } from "@paperclipai/shared/validators/operator-decision";
+} from "@paperwork/db";
+import { createOperatorDecisionSchema } from "@paperwork/shared/validators/operator-decision";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import {

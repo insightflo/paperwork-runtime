@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, lte, or, sql } from "drizzle-orm";
-import { workflowRecoveryAuthorities, workflowRuns, type Db } from "@paperclipai/db";
+import { workflowRecoveryAuthorities, workflowRuns, type Db } from "@paperwork/db";
 import { syncWorkflowRunStateWithOutcome } from "./dag-engine.js";
 import { executeWorkflowRunWithStartOutcome } from "./workflow-run-execution.js";
 import { logger } from "../../middleware/logger.js";

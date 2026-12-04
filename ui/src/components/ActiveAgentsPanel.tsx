@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link } from "@/lib/router";
 import { useQuery } from "@tanstack/react-query";
-import type { Issue } from "@paperclipai/shared";
+import type { Issue } from "@paperwork/shared";
 import { heartbeatsApi, type LiveRunForIssue } from "../api/heartbeats";
 import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
 import type { TranscriptEntry } from "../adapters";

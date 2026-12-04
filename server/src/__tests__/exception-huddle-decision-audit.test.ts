@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   exceptionHuddleDecisionSchema,
   exceptionHuddleMetadataSchema,
   type ExceptionHuddleDecision,
   type ExceptionHuddleMetadata,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import { recordExceptionHuddleExecutionPlan } from "../services/missions/exception-huddle-decision-audit.js";
 import type { ExceptionHuddleExecutionCommand } from "../services/missions/exception-huddle-executor.js";
 

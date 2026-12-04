@@ -1,5 +1,5 @@
-import { createDb, instanceSettings, type Db } from "@paperclipai/db";
-import { instanceGeneralSettingsSchema, patchInstanceGeneralSettingsSchema } from "@paperclipai/shared";
+import { createDb, instanceSettings, type Db } from "@paperwork/db";
+import { instanceGeneralSettingsSchema, patchInstanceGeneralSettingsSchema } from "@paperwork/shared";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

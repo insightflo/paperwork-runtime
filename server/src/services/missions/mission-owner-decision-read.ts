@@ -1,6 +1,6 @@
 // 구조적 owner 결정 조회·검증. 표시용 자연어는 실행 권위로 읽지 않는다.
 import { and, desc, eq, gte, inArray, or, sql, type SQLWrapper } from "drizzle-orm";
-import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperclipai/db";
+import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperwork/db";
 import {
   MISSION_OWNER_DECISION_EVENT_TYPE,
   MISSION_OWNER_DECISION_SOURCE,

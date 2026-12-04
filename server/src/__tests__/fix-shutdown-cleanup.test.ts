@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
-import { runChildProcess } from "@paperclipai/adapter-utils/server-utils";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
+import { runChildProcess } from "@paperwork/adapter-utils/server-utils";
 
 type FakeChild = ChildProcess & {
   killed: boolean;

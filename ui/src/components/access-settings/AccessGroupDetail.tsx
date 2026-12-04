@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { PermissionKey } from "@paperclipai/shared";
+import type { PermissionKey } from "@paperwork/shared";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CompanyAccessMember, PermissionGroup, PermissionGroupDetail } from "../../api/access";

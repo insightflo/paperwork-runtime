@@ -8,9 +8,9 @@
 //   않는다. 201 응답은 저장된 후보·평가 사실 그대로 — replay 가 전달을 다시 몬다.
 
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, issues, workflowDefinitions, workflowRuns } from "@paperclipai/db";
-import { uuidSchema } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { activityLog, issues, workflowDefinitions, workflowRuns } from "@paperwork/db";
+import { uuidSchema } from "@paperwork/shared";
 import { z } from "zod";
 import { conflict } from "../../errors.js";
 import { normalizeWorkflowStepsForExecution, wakeExistingWorkflowStepIssue } from "../workflow/dag-engine.js";

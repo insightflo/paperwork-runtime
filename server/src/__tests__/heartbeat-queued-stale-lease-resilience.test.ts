@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, agentWakeupRequests, companies, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, agentWakeupRequests, companies, heartbeatRuns } from "@paperwork/db";
 import {
   createHeartbeatQueuedStaleRecovery,
   FRESH_PROMOTION_HANDOFF_GRACE_MS,

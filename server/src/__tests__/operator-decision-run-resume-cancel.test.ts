@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog, companies, createDb, missions, operatorDecisions, workflowRuns, workflowStepRuns,
   workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { cleanupTerminalBoundaryTables, seedBoundaryWorld, type BoundaryWorld } from "./helpers/run-terminal-boundary-fixture.js";
 import { finalizeRunTerminal } from "../services/workflow/run-terminal-boundary.js";

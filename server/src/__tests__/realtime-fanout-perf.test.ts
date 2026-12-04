@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { LiveEvent } from "@paperclipai/shared";
+import type { LiveEvent } from "@paperwork/shared";
 import {
   MAX_LIVE_EVENT_BUFFERED_AMOUNT_BYTES,
   sendLiveEventToSocket,

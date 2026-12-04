@@ -8,8 +8,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
   evaluatorCandidateRuns, evaluatorVersions, qualityActions, qualityConsumerBindings, qualityEvidenceRefs, type Db,
-} from "@paperclipai/db";
-import type { ArtifactRef, CheckResult, EvaluationScope, QualityAgentActor, SourceAttempt } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { ArtifactRef, CheckResult, EvaluationScope, QualityAgentActor, SourceAttempt } from "@paperwork/shared";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { checkInVerifier, seedEvaluationFixture, type EvaluationFixture } from "./helpers/quality-evaluation-fixture.js";
 import { openQualityCase, readQualityCheck } from "../services/quality/evaluation-reader.js";

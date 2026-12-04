@@ -1,6 +1,6 @@
 // C08 identity/authority reads. No checkout adoption, card writes or execution admission occurs here.
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import { heartbeatRuns, issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { z } from "zod";
 import { conflict, unprocessable } from "../../errors.js";
 import type { OwnerRecoveryTarget } from "./mission-owner-recovery-events.js";

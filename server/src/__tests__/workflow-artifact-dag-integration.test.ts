@@ -2,7 +2,7 @@ import './helpers/workflow-control-node-boundary.js';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
-import { workflowStepRuns } from '@paperclipai/db';
+import { workflowStepRuns } from '@paperwork/db';
 import { artifactDagFixture } from './helpers/artifact-dag-fixture.js';
 import { completeWorkflowToolStepFromResult } from '../services/workflow/dag-engine.js';
 
@@ -41,7 +41,7 @@ it.each(['receipt-absent', 'marker-absent'])('QA completion fails closed with %s
   const f = await artifactDagFixture();
   if (scenario === 'marker-absent') {
     // Frozen contract alone still requires the verified receipt, even without optional workflow marker.
-    const { workflowDefinitions, workflowRuns } = await import('@paperclipai/db');
+    const { workflowDefinitions, workflowRuns } = await import('@paperwork/db');
     const [run] = await f.db.select().from(workflowRuns).where(eq(workflowRuns.id, f.runId));
     await f.db.update(workflowDefinitions).set({ stepsJson: f.steps.map(s => s.id === 'qa' ? { ...s, toolArtifactContract: undefined } : s) })
       .where(eq(workflowDefinitions.id, run.workflowId));

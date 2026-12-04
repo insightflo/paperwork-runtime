@@ -17,7 +17,7 @@ import {
   workflowRuns,
   workflowTerminalDecisions,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { attemptQaFailureHuddleHandoff } from "../services/workflow/control-flow/qa-failure-huddle-handoff.js";
 import { lockMissionTerminalFence } from "../services/missions/terminal-cleanup-fence.js";
 import { withReplacementFirstDelivery } from "../services/workflow/replacement-first-delivery.js";

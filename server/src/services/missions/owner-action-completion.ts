@@ -16,8 +16,8 @@
 //   retry/iteration/QA verdict 는 workflow layer 소유. wake 은 오직 검증된 native workflow_resume
 //   경로(wakeExistingWorkflowStepIssue)로만 — bare queueIssueAssignmentWakeup 합성 금지.
 import { and, desc, eq, sql, getTableColumns } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companies, agentWakeupRequests, issues, missions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { companies, agentWakeupRequests, issues, missions } from "@paperwork/db";
 import { issueService } from "../issues.js";
 import { conflict, notFound, unprocessable } from "../../errors.js";
 import { dispatchSourceIssueNativeResume, type SourceIssueNativeResumeOutcome } from "../workflow/source-issue-native-resume.js";

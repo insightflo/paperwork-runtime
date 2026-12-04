@@ -14,8 +14,8 @@ import {
   toolDefinitions,
   workflowDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
-import type { CompanyWorkProductStorageConfig } from "@paperclipai/shared/validators/company-work-product-storage";
+} from "@paperwork/db";
+import type { CompanyWorkProductStorageConfig } from "@paperwork/shared/validators/company-work-product-storage";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { executeCoreWorkflowTool } from "../services/workflow/core-tool-executor.js";
 import { mirrorWorkflowArtifactToCompanyStorage } from "../services/workflow/artifact-mirror.js";

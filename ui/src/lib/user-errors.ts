@@ -1,4 +1,4 @@
-import { redactSensitiveText } from "@paperclipai/adapter-utils";
+import { redactSensitiveText } from "@paperwork/adapter-utils";
 
 export type PaperworkErrorCategory =
   | "authentication"

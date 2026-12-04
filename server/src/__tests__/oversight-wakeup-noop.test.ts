@@ -11,7 +11,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { shouldNoOpOversightWakeup } from "../services/missions/recovery-ownership-guard.js";
 import {

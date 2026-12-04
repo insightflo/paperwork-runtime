@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { agents, agentInstructionInjections, agentTaskSessions, companies, heartbeatRuns, issueExecutionCards, issues, type createDb } from "@paperclipai/db";
-import { hashLoadedInstructions, loadInstructionsWithInlinedReferences } from "@paperclipai/adapter-utils/instructions";
+import { agents, agentInstructionInjections, agentTaskSessions, companies, heartbeatRuns, issueExecutionCards, issues, type createDb } from "@paperwork/db";
+import { hashLoadedInstructions, loadInstructionsWithInlinedReferences } from "@paperwork/adapter-utils/instructions";
 import { buildWorkflowIssueExecutionCard } from "../../services/issue-execution-cards/builder.js";
 import { hashStructuredValue } from "../../services/issue-execution-cards/hash.js";
 

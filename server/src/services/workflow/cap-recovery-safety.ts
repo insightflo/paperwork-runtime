@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { missions, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { lockUnreplacedRun } from "./run-replacement-guard.js";
 import { replacementBudgetBlocked, replacementExecutionInFlight } from "./replacement-execution-safety.js";

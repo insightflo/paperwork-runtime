@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { operatorDecisions } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { operatorDecisions } from "@paperwork/db";
 import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";
 import {
   compareMissionHumanRequestOrder,

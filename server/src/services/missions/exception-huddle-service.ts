@@ -6,12 +6,12 @@ import {
   collabMessages,
   collabThreads,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   exceptionHuddleMetadataSchema,
   exceptionHuddleRoleSchema,
   type ExceptionHuddleDecision,
-} from "@paperclipai/shared/validators/exception-huddle";
+} from "@paperwork/shared/validators/exception-huddle";
 import { HttpError, notFound } from "../../errors.js";
 import { classifyExceptionHuddleEligibility } from "./exception-huddle-classifier.js";
 import { createInitialExceptionHuddleState, evaluateHuddleDecision, evaluateHuddleTurn, type ExceptionHuddleState } from "./exception-huddle-state.js";

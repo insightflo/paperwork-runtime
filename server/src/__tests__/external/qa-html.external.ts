@@ -3,7 +3,7 @@ import { writeFile, mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { workflowRuns, workflowStepRuns } from '@paperclipai/db';
+import { workflowRuns, workflowStepRuns } from '@paperwork/db';
 import { fixture, database } from '../helpers/qa-receipt-fixture.js';
 import { executeCoreWorkflowTool } from '../../services/workflow/core-tool-executor.js';
 import { completeWorkflowToolStepFromResult } from '../../services/workflow/dag-engine.js';

@@ -1,7 +1,7 @@
 // [T7 fixture] PLAN-QA manifest attachments create assets rows (company FK 없음) → 정리 추가.
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   activityLog,
   agentRuntimeState,
@@ -18,7 +18,7 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   hashOwnerPlanDecision,
   recordLatestAuthorizedMissionOwnerPlanDecision,

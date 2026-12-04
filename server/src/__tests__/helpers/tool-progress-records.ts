@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm";
-import { activityLog, toolExecutionHeartbeats, type Db } from "@paperclipai/db";
+import { activityLog, toolExecutionHeartbeats, type Db } from "@paperwork/db";
 import { createToolProgressStore } from "../../services/tools/progress-store.js";
 import { policy, progressTool } from "./tool-progress.js";
 

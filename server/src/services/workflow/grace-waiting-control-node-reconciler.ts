@@ -9,8 +9,8 @@
 // [descope D3] 링크 자식의 신원/초기화 소유권과 취소 검사는 기존 sync 경계가 보존한다.
 //   synced 만 recovered, not-owner/busy 는 skipped 로 실제 sync 결과를 보고한다. 경합
 //   (55P03/40P01/40001)은 실패가 아니라 skipped 다(57014 는 진단 — 원본 전파).
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { syncWorkflowRunStateWithOutcome } from "./dag-engine.js";
 import { readControlNodeGraceWait } from "./control-flow/gate-work-product-grace.js";

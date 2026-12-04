@@ -45,7 +45,7 @@ import type {
   JudgmentAskResult,
   JudgmentErrorCode,
   JudgmentQuestion,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 export interface JudgmentProvider {
   id: string;

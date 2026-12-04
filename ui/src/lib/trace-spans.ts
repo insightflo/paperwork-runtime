@@ -1,4 +1,4 @@
-import type { HeartbeatRun, HeartbeatRunEvent } from "@paperclipai/shared";
+import type { HeartbeatRun, HeartbeatRunEvent } from "@paperwork/shared";
 
 export type TraceSpanKind = "model" | "tool" | "waiting" | "handoff" | "error" | "lifecycle";
 

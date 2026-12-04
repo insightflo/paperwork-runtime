@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import { workflowRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, type Db } from "@paperwork/db";
 import type { ServerExecutableCardAction } from "./human-card-options-contract.js";
 import {
   TERMINAL_RESUME_OPTION_DESCRIPTION,

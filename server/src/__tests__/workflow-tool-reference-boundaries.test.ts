@@ -5,7 +5,7 @@ import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { activityLog, agents, companies, createDb, issues, issueWorkProducts,
-  workflowDefinitions, workflowRunDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+  workflowDefinitions, workflowRunDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { workflowRoutes } from "../routes/workflows.js";

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import { activityLog, workflowCuObservations, type Db } from "@paperclipai/db";
+import { activityLog, workflowCuObservations, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { bytes, equal, eventSchema, fail, hash, identifier, integer, parse, scopeOf, sha, time, uuid,
   type CuJob, type CuInputs } from "./workflow-resume-cu-contract.js";

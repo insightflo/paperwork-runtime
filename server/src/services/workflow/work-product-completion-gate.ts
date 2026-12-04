@@ -1,6 +1,6 @@
 import { and, desc, eq, ne, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { activityLog, issueWorkProducts, issues, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, issueWorkProducts, issues, workflowStepRuns } from "@paperwork/db";
 import { ACTIVE_WORKFLOW_STEP_STATUS_CONDITION } from "./workflow-step-active-clause.js";
 import { unprocessable } from "../../errors.js";
 import { resolveWorkProductRequirement } from "../issue-execution-cards/gate-contract.js";

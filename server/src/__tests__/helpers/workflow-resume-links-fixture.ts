@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperclipai/db";
-import { HEARTBEAT_RUN_STATUSES } from "@paperclipai/shared";
+import { agentWakeupRequests, heartbeatRuns, type Db } from "@paperwork/db";
+import { HEARTBEAT_RUN_STATUSES } from "@paperwork/shared";
 import { expect } from "vitest";
 import { readResumeMissionLinkedHistory } from "../../services/workflow/resume/read-model-links.js";
 import type { HttpError } from "../../errors.js";

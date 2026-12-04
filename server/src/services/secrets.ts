@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { companySecrets, companySecretVersions } from "@paperclipai/db";
-import type { AgentEnvConfig, SecretProvider } from "@paperclipai/shared";
+import type { Db } from "@paperwork/db";
+import { companySecrets, companySecretVersions } from "@paperwork/db";
+import type { AgentEnvConfig, SecretProvider } from "@paperwork/shared";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { getSecretProvider, listSecretProviders } from "../secrets/provider-registry.js";
 import { parseEnvBinding, resolveEnvRecordWithBatching } from "./secret-env-resolution.js";

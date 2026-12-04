@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { recoveryAnalyses, type Db } from "@paperclipai/db";
-import type { RecoveryOption } from "@paperclipai/shared/validators/recovery-option";
+import { recoveryAnalyses, type Db } from "@paperwork/db";
+import type { RecoveryOption } from "@paperwork/shared/validators/recovery-option";
 import { logger } from "../../middleware/logger.js";
 import { instanceSettingsService } from "../instance-settings.js";
 import {

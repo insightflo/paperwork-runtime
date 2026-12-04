@@ -7,8 +7,8 @@ import {
   type AcpFlavor,
   type AcpFlavorBuildArgsInput,
   type AdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { createManagedProviderDriver } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { createManagedProviderDriver } from "@paperwork/adapter-utils/server-utils";
 import { executeHeartbeatAdapter } from "../services/heartbeat-execute-adapter.js";
 import {
   execute as executeCommandCode,

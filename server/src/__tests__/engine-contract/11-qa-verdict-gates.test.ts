@@ -13,7 +13,7 @@ import {
   workflowStepRuns,
   workflowTransitionEvents,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { recordWorkflowValidationVerdict } from "../../services/workflow/validation-verdict-ledger.js";
 import { syncWorkflowRunState } from "../../services/workflow/dag-engine.js";
 import {

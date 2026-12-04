@@ -1,7 +1,7 @@
 import { adapter, database, drain, fixture, flag, stopped } from "./helpers/heartbeat-producer-fixture.js";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { heartbeatRuns, workflowStepRuns } from "@paperclipai/db";
+import { heartbeatRuns, workflowStepRuns } from "@paperwork/db";
 import { workProductService } from "../services/work-products.js";
 
 // [2026-10-17 라이브 결함 재현] 스텝과 연결되지 않은 하트비트(assignment, execution_scope_kind NULL,

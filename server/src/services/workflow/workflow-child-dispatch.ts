@@ -8,12 +8,12 @@
 //   reused/created → adoption(표시 프로젝션 전용, 새 시그니처) 후 created 만 실행 진입.
 // [authority] 모든 판정은 구조화 DB 레코드만 읽는다(규칙 7/8, 파싱 권위 없음).
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { logActivity } from "../activity-log.js";
 import { executeWorkflowRunWithStartOutcome } from "./dag-engine.js";
 import type { WorkflowStep } from "./dag-engine.js";

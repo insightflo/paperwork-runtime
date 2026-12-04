@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
-import { agents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents } from "@paperwork/db";
 import { notifyHireApproved } from "../services/hire-hook.js";
 
 vi.mock("../adapters/registry.js", () => ({

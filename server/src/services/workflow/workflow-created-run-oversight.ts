@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { workflowDefinitions, type Db } from "@paperclipai/db";
+import { workflowDefinitions, type Db } from "@paperwork/db";
 import { notFound, unprocessable } from "../../errors.js";
 import { missionService } from "../missions.js";
 import { loadExecutionDefinition } from "./execution-definition.js";

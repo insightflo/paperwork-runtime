@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { agents, assets, createDb, heartbeatRuns, instanceSettings, issueAttachments, issues, missionPlanArtifacts } from "@paperclipai/db";
+import { agents, assets, createDb, heartbeatRuns, instanceSettings, issueAttachments, issues, missionPlanArtifacts } from "@paperwork/db";
 import { createQualityTestDb, describeQualityDb, type QualityTestDb } from "./helpers/quality-db.js";
 import { heartbeatService } from "../services/heartbeat.js";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";

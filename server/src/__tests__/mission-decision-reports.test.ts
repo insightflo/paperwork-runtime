@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, createDb, heartbeatRuns, missions } from "@paperclipai/db";
-import { missionRollingState } from "@paperclipai/db";
+import { agents, companies, createDb, heartbeatRuns, missions } from "@paperwork/db";
+import { missionRollingState } from "@paperwork/db";
 import {
   applyMissionDecisionReports,
   getMissionDecisionLog,

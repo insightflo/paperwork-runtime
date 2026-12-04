@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import type { ArtifactRoot } from "./artifact-files.js";
 
 type Directory = { name: string; exclusive: boolean; readonly: boolean; target: boolean;

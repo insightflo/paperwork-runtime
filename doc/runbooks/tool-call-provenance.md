@@ -26,7 +26,7 @@ Both records explicitly set `loadedBytesAttested:false`. Disk snapshots are not 
 env -u DATABASE_URL pnpm exec vitest run \
   server/src/__tests__/workflow-tool-call-provenance.test.ts \
   server/src/__tests__/workflow-qa-byte-transport.test.ts --maxWorkers=1 --minWorkers=1
-env -u DATABASE_URL pnpm --filter @paperclipai/server exec tsc --noEmit
+env -u DATABASE_URL pnpm --filter @paperwork/server exec tsc --noEmit
 ```
 
 The provenance tests use real local child processes and an isolated embedded database. They do not call a live CMS. Actual external-capable producer tests must run in the existing Docker context with `--network none`, not merely fake credentials.

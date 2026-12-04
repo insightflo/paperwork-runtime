@@ -9,9 +9,9 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   agentWakeupRequests, heartbeatRuns, issueWorkProducts, workflowDefinitions, workflowRuns, workflowStepRuns,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
-import { workflowVerdictFindingsSchema } from "@paperclipai/shared";
-import type { MissionOwnerAction, MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
+import { workflowVerdictFindingsSchema } from "@paperwork/shared";
+import type { MissionOwnerAction, MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import { resolveEdges } from "../workflow/control-flow/edge-condition.js";
 import { applyRecurrencePromotion } from "../workflow/control-flow/rework-contract.js";
 import { readCapBoostAmount } from "../workflow/control-flow/types.js";

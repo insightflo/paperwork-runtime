@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HeartbeatRunDailyStat } from "@paperclipai/shared";
+import type { HeartbeatRunDailyStat } from "@paperwork/shared";
 import { groupRunsForActivityChart } from "./ActivityCharts";
 
 describe("groupRunsForActivityChart cancelled aggregation", () => {

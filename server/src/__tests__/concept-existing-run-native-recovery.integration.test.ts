@@ -9,12 +9,12 @@ import { and, eq } from "drizzle-orm";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   agentWakeupRequests, createDb, instanceSettings,
   issueWorkProducts, workflowRecoveryAuthorities, workflowRuns,
   workflowStepOutputBindings, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";

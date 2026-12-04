@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { createCompanyWorkProductStorageService } from "../company-work-product-storage.js";
 import { secretService } from "../secrets.js";
 import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";

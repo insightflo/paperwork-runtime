@@ -9,7 +9,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { expect, it, beforeAll } from "vitest";
 import request from "supertest";
-import { activityLog, createDb, issueWorkProducts, issues } from "@paperclipai/db";
+import { activityLog, createDb, issueWorkProducts, issues } from "@paperwork/db";
 import { registerWorkflowArtifact, type WorkflowApiActor } from "../../services/workflow/agent-api.js";
 import { workProductService } from "../../services/work-products.js";
 

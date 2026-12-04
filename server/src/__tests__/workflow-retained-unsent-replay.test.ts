@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import type { ToolRunContext } from "../services/workflow/tool-execution-types.js";
-import type { PaperclipPluginManifestV1 } from "@paperclipai/shared";
+import type { PaperclipPluginManifestV1 } from "@paperwork/shared";
 import { companies, createDb, pluginToolExecutionReceipts, workflowDefinitions, workflowRuns,
-  workflowStepInvocations, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepInvocations, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { createPluginWorkerManager, type PluginWorkerManager } from "../services/plugin-worker-manager.js";

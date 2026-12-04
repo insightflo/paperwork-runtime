@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createDb, missionAgentRuntimes, type Db } from "@paperclipai/db";
+import { createDb, missionAgentRuntimes, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import { startExecutionDefinitionFixture } from "./helpers/workflow-execution-definition-fixture.js";
 import { readResumeMissionLinkedHistory } from "../services/workflow/resume/read-model-links.js";

@@ -11,11 +11,11 @@ import {
   createDb,
   issueExecutionCards,
   issues,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   applyInstructionInjectionPolicy,
   loadInstructionsWithInlinedReferences,
-} from "@paperclipai/adapter-utils/instructions";
+} from "@paperwork/adapter-utils/instructions";
 import {
   confirmInstructionInjectionDelivery,
   forceFullInstructionInjection,

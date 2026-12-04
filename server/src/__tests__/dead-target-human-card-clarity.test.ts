@@ -13,7 +13,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTerminalDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { insertFrozenWorkflowRun } from "./helpers/frozen-workflow-run.js";
 import { ensureDeadTargetHumanEscalation } from "../services/missions/mission-owner-dead-target-loop.js";

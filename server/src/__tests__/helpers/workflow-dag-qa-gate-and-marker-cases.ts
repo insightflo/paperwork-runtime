@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { expect, it, type Mock } from "vitest";
-import { agents, issueComments, issueExecutionCards, issueWorkProducts, issues, missions, workflowStepRuns, type createDb } from "@paperclipai/db";
+import { agents, issueComments, issueExecutionCards, issueWorkProducts, issues, missions, workflowStepRuns, type createDb } from "@paperwork/db";
 import { issueService } from "../../services/issues.js";
 import { buildRuntimeSearchPathPermissions } from "../../services/runtime-search-path-permissions.js";
 import { createWorkflowDependencyFixture } from "./workflow-dependency-fixture.js";

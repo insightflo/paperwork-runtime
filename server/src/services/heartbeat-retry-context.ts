@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { agents, heartbeatRuns, issues, workflowStepRuns, type Db } from "@paperclipai/db";
-import { countSessionFileMessages, hasSessionCompactionThresholds, TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperclipai/adapter-utils";
+import { agents, heartbeatRuns, issues, workflowStepRuns, type Db } from "@paperwork/db";
+import { countSessionFileMessages, hasSessionCompactionThresholds, TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperwork/adapter-utils";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
 import { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";

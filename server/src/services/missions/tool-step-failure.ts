@@ -5,7 +5,7 @@
 // [주요 흐름] toolStepFailureEvidence(증거 수집) → classifyToolStepFailure(정규식 기반 분류).
 // [외부 연결] consumer: missions.ts(ensureToolStepFailureRecoveryIssue). utils helpers + WorkflowStep + workflowStepRuns 의존.
 // [수정시 주의] 새 실패 클래스/정책 추가 시 ToolStepFailureClass·ToolStepRetryPolicy union과 분기 동기화.
-import { workflowStepRuns } from "@paperclipai/db";
+import { workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { normalizeWorkflowRetryPolicy } from "../workflow/retry-policy.js";
 import { asStringArray, asTrimmedString, isRecord } from "./utils.js";

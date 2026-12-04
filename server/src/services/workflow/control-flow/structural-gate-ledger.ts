@@ -1,8 +1,8 @@
 // Official, request-scoped structural-gate verdict ledger.
 
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowTransitionEvents } from "@paperwork/db";
 import {
   readStructuralGateProducerToken,
   type StructuralGateProducerToken,

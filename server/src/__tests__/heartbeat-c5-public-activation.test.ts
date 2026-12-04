@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { and, eq } from "drizzle-orm";
 import { agents, agentWakeupRequests, heartbeatRuns, issueWorkProducts, missions, workflowRuns,
-  workflowStepOutputBindings, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowTransitionEvents } from "@paperwork/db";
 import { heartbeatService } from "../services/heartbeat.js";
 import { missionService } from "../services/missions.js";
 import { readWorkflowAttemptProof } from "../services/heartbeat-finalization/workflow-attempt-proof.js";

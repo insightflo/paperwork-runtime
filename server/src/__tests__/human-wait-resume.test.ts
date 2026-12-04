@@ -2,7 +2,7 @@
 // Pure unit tests over the structured HumanWaitGateDecision verdict — no DB and no
 // natural-language parsing (rule 8: only structured fields drive step directives).
 import { describe, expect, it } from "vitest";
-import type { WorkflowStepLogicalClassSource } from "@paperclipai/shared/types/workflow";
+import type { WorkflowStepLogicalClassSource } from "@paperwork/shared/types/workflow";
 import type { HumanWaitGateDecision } from "../services/workflow/control-flow/human-wait-gate.js";
 import {
   buildHumanWaitStepDirective,

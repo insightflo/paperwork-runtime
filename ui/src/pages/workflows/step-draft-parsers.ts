@@ -1,4 +1,4 @@
-import type { WorkflowHumanWaitDecisionTemplate } from "@paperclipai/shared/types/workflow";
+import type { WorkflowHumanWaitDecisionTemplate } from "@paperwork/shared/types/workflow";
 
 export function parseOptionalNonNegativeInteger(value: string): number | undefined {
   const trimmed = value.trim();

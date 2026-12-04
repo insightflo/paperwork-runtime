@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperwork/db";
 import { seedError, verifySeedEvidence } from "./workflow-seed-evidence.js";
 
 /** Called only within the existing run-row lock and initial step INSERT transaction. */

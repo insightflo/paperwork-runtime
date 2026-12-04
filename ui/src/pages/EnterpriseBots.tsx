@@ -20,7 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Company, CompanySecret } from "@paperclipai/shared";
+import type { Company, CompanySecret } from "@paperwork/shared";
 import { authApi } from "../api/auth";
 import {
   enterpriseBotsApi,

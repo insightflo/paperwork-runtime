@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import {
   createDb, pluginJobRuns, pluginJobs, pluginWebhookDeliveries, plugins,
   startEmbeddedPostgresTestDatabase, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { pluginJobRunStore } from "../services/plugin-job-run-store.js";
 import { pluginJobStore } from "../services/plugin-job-store.js";
 import { pluginRegistryService } from "../services/plugin-registry.js";

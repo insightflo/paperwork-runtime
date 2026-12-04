@@ -12,8 +12,8 @@
 // [authority] 내구 레코드만이 권위(규칙 7/8). 경합은 busy, 알 수 없는 오류는 전파한다.
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { QaRemediationAdmissionHold } from "./control-flow/qa-remediation-admission-root.js";
 import { findChildStartIdentityForRun, withChildCancellationAdmission, withLockedChildStartIdentity } from "./workflow-child-start-state.js";
 import { isChildStartContention } from "./workflow-child-start-contention.js";

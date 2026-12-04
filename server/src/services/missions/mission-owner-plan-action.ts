@@ -6,8 +6,8 @@
 //   임시 issue·가짜 originKind·heartbeat 위장 없음. 제출 대기는 실행 성공이 아니며, 결과 투영은
 //   활성 plan refs(ownerPlanDecision/planQa/paqoWorkflow)와 실제 run/step 상태만 읽는다.
 import { and, eq } from "drizzle-orm";
-import { issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
-import type { MissionOwnerAction } from "@paperclipai/shared/validators/mission-owner-authority";
+import { issues, missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import type { MissionOwnerAction } from "@paperwork/shared/validators/mission-owner-authority";
 import { missionPlanArtifactService } from "../mission-plan-artifacts.js";
 import { submitMissionOwnerPlanDecision } from "./mission-plan-decision-agent-api.js";
 import { hashOwnerPlanDecision } from "../mission-owner-plan-decisions.js";

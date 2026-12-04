@@ -1,12 +1,12 @@
 import { and, desc, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns } from "@paperwork/db";
 import type {
   HeartbeatRunCounts,
   HeartbeatRunDailyStat,
   HeartbeatRunStatus,
   HeartbeatRunStats,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 
 export {
   attentionHeartbeatRuns,

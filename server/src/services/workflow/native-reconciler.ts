@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { workflowRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { syncWorkflowRunState } from "./dag-engine.js";
 import { logger as defaultLogger } from "../../middleware/logger.js";
 import { reconcileWorkflow } from "./reconciler.js";

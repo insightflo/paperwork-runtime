@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
+import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import {
   formatEvidenceSummaryLines,
   type CheckpointCoarseAction,

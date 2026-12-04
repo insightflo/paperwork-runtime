@@ -8,9 +8,9 @@ import {
   renderTemplate,
   type AdapterExecutionResult,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import type { PiProcessTreeShutdown } from "@paperclipai/adapter-utils/process-tree-terminator";
-import { asString } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import type { PiProcessTreeShutdown } from "@paperwork/adapter-utils/process-tree-terminator";
+import { asString } from "@paperwork/adapter-utils/server-utils";
 import type { parsePiJsonl } from "./parse.js";
 import { buildPiPerCallTimeFuseErrorMeta, PI_PER_CALL_TIME_FUSE_ERROR_CODE } from "./per-call-time-fuse.js";
 import type { PiTurnLoopGuardAbort } from "./turn-loop-guard.js";

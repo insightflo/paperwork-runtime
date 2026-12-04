@@ -7,9 +7,9 @@ import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { MissionOwnerDecisionSubmit } from "@paperclipai/shared";
+import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperclipai/db";
+  operatorDecisions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";

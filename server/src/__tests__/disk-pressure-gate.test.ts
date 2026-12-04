@@ -4,7 +4,7 @@ import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EffectiveDiskRetentionPolicy } from "@paperclipai/shared/types/disk-retention";
+import type { EffectiveDiskRetentionPolicy } from "@paperwork/shared/types/disk-retention";
 import { errorHandler } from "../middleware/index.js";
 import { healthRoutes } from "../routes/health.js";
 import { instanceSettingsRoutes } from "../routes/instance-settings.js";

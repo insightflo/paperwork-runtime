@@ -13,7 +13,7 @@
  */
 
 import { Router } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { scheduleStore } from "../services/scheduler/index.js";
 import { accessService } from "../services/access.js";
 import { assertCompanyAccess, assertCompanyAdminAccess, getActorInfo } from "./authz.js";

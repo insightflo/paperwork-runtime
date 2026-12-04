@@ -13,8 +13,8 @@
 //   - LIMIT 1 금지 — WHERE run.id 는 이미 run 1행을 선택하고, 조인된 모든 step 을 사상해야 한다.
 // [authority] 읽기 전용 — 잠금/상태 쓰기/외부 호출 없음(규칙 7/8).
 import { eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 
 export type WorkflowRunStepRead = {
   run: typeof workflowRuns.$inferSelect;

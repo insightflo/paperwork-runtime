@@ -1,4 +1,4 @@
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 import { srbWebhookDeliveries } from "../../routes/metrics.js";
 import { getAlertRules } from "../alert-rules.js";

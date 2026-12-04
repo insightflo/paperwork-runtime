@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import { workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { CheckpointEvidenceEnvelope } from "./checkpoint-evidence.js";
 import { getDecisionGateSharpMode, getDecisionGateSharpPromotionConfig } from "./checkpoint-model-flag.js";
 import {

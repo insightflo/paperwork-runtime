@@ -5,7 +5,7 @@ import express from "express";
 import { and, eq } from "drizzle-orm";
 import request from "supertest";
 import { expect, it } from "vitest";
-import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowStepRuns } from "@paperclipai/db";
+import { agents, agentWakeupRequests, heartbeatRuns, issues, workflowStepRuns } from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { heartbeatService } from "../services/heartbeat.js";

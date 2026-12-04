@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { and, desc, eq, is, sql, or, inArray, isNotNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import {
   workflowRecoveryAuthorities,
@@ -15,7 +15,7 @@ import {
   workflowRuns,
   workflowStepRuns,
   workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   outputCorrectionScopeSchema,
   qualityEffectSchema,
@@ -24,7 +24,7 @@ import {
   qualityTargetSchema,
   type QualityKey,
   type SourceAttempt,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { HttpError, notFound } from "../../errors.js";
 import { insertActivityRecord } from "../activity-log-records.js";
 import { hashContract, parseEvidence, evidenceContractSchema } from "./contract.js";

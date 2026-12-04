@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import type {
   DiskFilesystemStats,
   DiskPressureEventSummary,
   DiskPressureLevel,
   DiskPressureThresholds,
   EffectiveDiskRetentionPolicy,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import { logger } from "../../middleware/logger.js";
 import { instanceSettingsService, logActivity } from "../index.js";
 import { resolveEffectiveInstanceRoot } from "./artifact-resolver.js";

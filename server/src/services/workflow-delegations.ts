@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   companies,
   issueComments,
@@ -9,7 +9,7 @@ import {
   workflowStepRuns,
   type workflowDefinitions,
   type workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { applyIssueCreatedSideEffects } from "./issue-create-side-effects.js";
 import { issueService } from "./issues.js";
 import { heartbeatService } from "./heartbeat.js";

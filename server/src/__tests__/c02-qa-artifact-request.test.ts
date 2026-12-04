@@ -4,7 +4,7 @@ import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { eq, inArray } from "drizzle-orm";
 import { PgSelectBase } from "drizzle-orm/pg-core";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, workflowDefinitions, workflowRuns,
-  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { commitBuffers, commitFacts, createCommitSourceHarness, issueC02, issueNextC02,
   type C02Case } from "./helpers/c02-fixture.js";

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, inArray, or } from "drizzle-orm";
-import { agents, agentWakeupRequests, companies, heartbeatRuns, qualityActions as qualityActionRows, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agents, agentWakeupRequests, companies, heartbeatRuns, qualityActions as qualityActionRows, workflowStepRuns, type Db } from "@paperwork/db";
 import { conflict } from "../errors.js";
 import { agentService } from "./agents.js";
 import { PAUSE_CONTROL_COLUMNS, pauseControlSchema, readPauseControl, type PauseControl } from "./heartbeat-pause-contract.js";

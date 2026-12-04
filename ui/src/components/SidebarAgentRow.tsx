@@ -4,7 +4,7 @@ import { useSidebar } from "../context/SidebarContext";
 import { AgentIcon } from "./AgentIconPicker";
 import { BudgetSidebarMarker } from "./BudgetSidebarMarker";
 import { SidebarWaitChip, type AgentWaitState } from "./SidebarWaitChip";
-import type { Agent } from "@paperclipai/shared";
+import type { Agent } from "@paperwork/shared";
 
 /** running = live run · attention = waiting on a human, a budget pause, an approval or an error · idle = the rest. */
 export type AgentActivity = "running" | "attention" | "idle";

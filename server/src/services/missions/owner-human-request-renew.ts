@@ -2,7 +2,7 @@
 // The producer owns the transaction (and any quality-prefix locks) and publishes only after
 // commit. This writer neither creates an anchor, submits an agent decision nor starts a run.
 import { and, eq } from "drizzle-orm";
-import { activityLog, agents, operatorDecisions, workflowTransitionEvents } from "@paperclipai/db";
+import { activityLog, agents, operatorDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
 import { buildMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";

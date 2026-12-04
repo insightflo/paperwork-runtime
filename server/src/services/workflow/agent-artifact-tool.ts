@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
-import { heartbeatRuns, issues, workflowStepRuns, type Db } from '@paperclipai/db';
+import { heartbeatRuns, issues, workflowStepRuns, type Db } from '@paperwork/db';
 import { HttpError, unprocessable, conflict } from '../../errors.js';
 import { logger } from '../../middleware/logger.js';
 import { producerAttempt } from '../work-products/producer-attempt.js';

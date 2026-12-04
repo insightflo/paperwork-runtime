@@ -10,8 +10,8 @@ import {
   judgmentDefinitions,
   missionPlanQaVerdicts,
   missions,
-} from "@paperclipai/db";
-import type { JudgmentAnswer } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { JudgmentAnswer } from "@paperwork/shared";
 import { PLAN_QA_PRESCREEN_DEFINITION_NAME, seedPlanQaPrescreenDefinitions } from "../services/judgment/plan-qa-shadow.js";
 import { computePlanQaShadowStats } from "../services/judgment/plan-qa-shadow-stats.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";

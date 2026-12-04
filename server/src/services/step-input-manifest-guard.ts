@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { buildPaperclipRuntimeBrief, joinPromptSections, renderTemplate } from "@paperclipai/adapter-utils";
+import { buildPaperclipRuntimeBrief, joinPromptSections, renderTemplate } from "@paperwork/adapter-utils";
 import { parseObject } from "../adapters/utils.js";
 
 const DEFAULT_HEARTBEAT_PROMPT =

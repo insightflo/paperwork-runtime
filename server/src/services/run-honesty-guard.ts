@@ -1,5 +1,5 @@
-import type { Db } from "@paperclipai/db";
-import { activityLog, agentWakeupRequests, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { activityLog, agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { and, count, eq, isNotNull, or } from "drizzle-orm";
 
 // [P5 honesty guard] 응답이 durable side-effect(wakeup/comment/supervision)를 "했다/깨웠다/남겼다"고

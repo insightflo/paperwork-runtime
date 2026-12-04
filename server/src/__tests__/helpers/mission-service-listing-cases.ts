@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, companies, missions, workflowDefinitions, workflowRuns, type createDb } from "@paperclipai/db";
+import { agents, companies, missions, workflowDefinitions, workflowRuns, type createDb } from "@paperwork/db";
 import { missionService } from "../../services/missions.js";
 
 export function registerMissionListingCases(getDb: () => ReturnType<typeof createDb>) {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
-import { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport } from "./helpers/embedded-postgres.js";
 import {
   captureHttpError,
@@ -31,7 +31,7 @@ const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : 
 
 describeEmbeddedPostgres("workflow execution definition boundaries", () => {
   let fixture: ExecutionDefinitionFixture;
-  let db: import("@paperclipai/db").Db;
+  let db: import("@paperwork/db").Db;
   let sql: import("./helpers/workflow-execution-definition-fixture.js").RawSql;
   let seeded: { companyId: string; agentId: string; missionId: string };
   let definitionId: string;

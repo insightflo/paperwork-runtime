@@ -5,7 +5,7 @@ import {
   plugins,
   startEmbeddedPostgresTestDatabase,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginJobStore } from "../services/plugin-job-store.js";

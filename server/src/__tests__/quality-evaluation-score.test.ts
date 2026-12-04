@@ -4,7 +4,7 @@
 // 서버는 고정 manifest join 으로 만든 Comparison 에만 이 함수를 쓴다(클라이언트 제출 배열 무관).
 
 import { describe, expect, it } from "vitest";
-import type { CheckResult } from "@paperclipai/shared";
+import type { CheckResult } from "@paperwork/shared";
 import { caseVerdict, comparisonSchema, scoreEvaluation, type Comparison } from "../services/quality/evaluation-contract.js";
 
 function result(checkId: string, status: CheckResult["status"]): CheckResult {

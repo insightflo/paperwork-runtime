@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { agents, companySkills, heartbeatRuns, issueExecutionCards, issues, type Db, type IssueExecutionCardJson } from "@paperclipai/db";
-import { readPaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
+import { agents, companySkills, heartbeatRuns, issueExecutionCards, issues, type Db, type IssueExecutionCardJson } from "@paperwork/db";
+import { readPaperclipSkillSyncPreference } from "@paperwork/adapter-utils/server-utils";
 import { findServerAdapter } from "../adapters/index.js";
 import { companySkillService } from "./company-skills.js";
 import { mergeAgentConfig } from "./agents.js";

@@ -4,11 +4,11 @@ import type {
   EffectiveDiskRetentionPolicy,
   PatchInstanceDiskRetentionSettings,
   ResolvedRetentionField,
-} from "@paperclipai/shared/types/disk-retention";
+} from "@paperwork/shared/types/disk-retention";
 import {
   DISK_PRESSURE_BOUNDS,
   validateDiskPressureThresholdOrder,
-} from "@paperclipai/shared/validators/disk-retention";
+} from "@paperwork/shared/validators/disk-retention";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {

@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import * as schema from "@paperclipai/db";
+import * as schema from "@paperwork/db";
 import { toolDefinitionRoutes } from "../routes/tool-definitions.js";
 import { executeHttpWorkflowTool } from "../services/workflow/http-tool-adapter.js";
 import { httpConfig, policy, progressDatabase, progressTool } from "./helpers/tool-progress.js";

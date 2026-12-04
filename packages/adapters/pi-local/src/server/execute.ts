@@ -6,10 +6,10 @@ import {
   createThrottledOutputActivityEmitter,
   type AdapterExecutionResult,
   type ThinAdapterExecutionContext,
-} from "@paperclipai/adapter-utils";
-import { createProcessTreeTerminator, type PiProcessTreeShutdown } from "@paperclipai/adapter-utils/process-tree-terminator";
-import { createProcessOwnershipTracker } from "@paperclipai/adapter-utils/process-tree-tracker";
-import { asNumber, asString, asStringArray, appendWithCap, ensureAbsoluteDirectory, ensureCommandResolvable, runChildProcess } from "@paperclipai/adapter-utils/server-utils";
+} from "@paperwork/adapter-utils";
+import { createProcessTreeTerminator, type PiProcessTreeShutdown } from "@paperwork/adapter-utils/process-tree-terminator";
+import { createProcessOwnershipTracker } from "@paperwork/adapter-utils/process-tree-tracker";
+import { asNumber, asString, asStringArray, appendWithCap, ensureAbsoluteDirectory, ensureCommandResolvable, runChildProcess } from "@paperwork/adapter-utils/server-utils";
 import { awaitPiChildProcessOrFuseSettlement } from "./execute-child-settlement.js";
 import {
   buildPiExecutionResult,

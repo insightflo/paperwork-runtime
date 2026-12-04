@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   agents, companies, effectIntents, instanceSettings, issues, missions, toolDefinitions,
   workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../middleware/index.js";
 import { workflowRoutes } from "../routes/workflows.js";
 import { CMS_PUBLISH_EFFECT_KIND } from "../services/workflow/cms-publish-intent.js";

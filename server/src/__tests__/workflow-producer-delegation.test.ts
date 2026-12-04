@@ -5,10 +5,10 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { agents, companies, createDb, heartbeatRuns, issues, missions, issueWorkProducts,
-  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workProductService } from "../services/work-products.js";
-import { workProductProducerSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { workProductProducerSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { selectOfficialWorkProduct } from "../services/workflow/workproduct-selector.js";
 import { saveOwnerExecutionIntent } from "../services/missions/mission-owner-execute-intent.js";
 

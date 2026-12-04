@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { agentWakeupRequests, companies, createDb, heartbeatRuns, issues, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, companies, createDb, heartbeatRuns, issues, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { buildCapOverrideAuditPayload, capOwnerAction, FORWARD_APPLIED_AT, seedCapExhaustedRun } from "./helpers/cap-override-fixtures.js";
 import { recoverOwnerCapOverride } from "../services/workflow/source-issue-cap-override-recovery.js";

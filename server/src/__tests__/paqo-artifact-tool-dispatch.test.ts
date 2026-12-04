@@ -2,7 +2,7 @@ import "./helpers/workflow-control-node-boundary.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { agents, companies, createDb, missions, toolDefinitions, workflowDefinitions, workflowStepRuns } from "@paperclipai/db";
+import { agents, companies, createDb, missions, toolDefinitions, workflowDefinitions, workflowStepRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { artifactTools } from "./helpers/paqo-artifact-tool-fixture.js";
 import { createWorkflowRun } from "../services/workflow/workflow-store.js";

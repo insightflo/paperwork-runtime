@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { createDb } from "@paperclipai/db";
-import { missionPlanArtifacts } from "@paperclipai/db";
+import type { createDb } from "@paperwork/db";
+import { missionPlanArtifacts } from "@paperwork/db";
 
 /**
  * Shared fixtures for PLAN-QA work product tests. Kept in a non-test module so

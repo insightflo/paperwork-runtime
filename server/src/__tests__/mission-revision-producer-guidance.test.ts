@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns } from "@paperclipai/db";
-import { missionRevisionDeltaSchema } from "@paperclipai/shared/validators/mission-revision";
-import { missionOwnerPlanDecisionSubmitSchema } from "@paperclipai/shared/validators/workflow-agent-api";
+import { agents, companies, createDb, missions, workflowDefinitions, workflowRuns } from "@paperwork/db";
+import { missionRevisionDeltaSchema } from "@paperwork/shared/validators/mission-revision";
+import { missionOwnerPlanDecisionSubmitSchema } from "@paperwork/shared/validators/workflow-agent-api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildRevisionMissionPlanningDescription } from "../services/missions/mission-revision-planning.js";
 import { validateRevisionPlanDelta } from "../services/missions/revision-plan-delta.js";

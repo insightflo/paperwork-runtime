@@ -10,8 +10,8 @@
 //   getSharedPaperworkEngineClient(공유 엔진), middleware logger,
 //   heartbeat-orphan-reaper.ts 호출부.
 import { and, eq, inArray } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, heartbeatRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, heartbeatRuns } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
 import {

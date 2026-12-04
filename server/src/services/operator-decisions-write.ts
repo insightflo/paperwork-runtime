@@ -1,8 +1,8 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import { activityLog, agents, issueComments, missions, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import { operatorDecisionOutcomeInputSchema } from "@paperclipai/shared/validators/operator-decision";
+import type { Db } from "@paperwork/db";
+import { activityLog, agents, issueComments, missions, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperwork/db";
+import { operatorDecisionOutcomeInputSchema } from "@paperwork/shared/validators/operator-decision";
 import { conflict, forbidden, notFound } from "../errors.js";
 import { guardQualityWrite } from "./quality/write-guard.js";
 import { operatorDecisionContinuationRetryService } from "./operator-decision-continuation-retry.js";

@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import type { Db, IssueExecutionCardJson } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db, IssueExecutionCardJson } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { isQaLikeStep } from "../missions/supervision-helpers.js";
 import { buildWorkflowIssueExecutionCard } from "./builder.js";
 import { upsertIssueExecutionCard, type IssueExecutionCardRow } from "./store.js";

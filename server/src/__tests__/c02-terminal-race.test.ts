@@ -6,7 +6,7 @@ import {
   heartbeatRuns, issueComments, issues, missionAgentRuntimes, missions, qualityActions, qualityActionGroups,
   qualityPolicyVersions, workflowRuns,
   workflowStepRuns, workflowTerminalDecisions, workflowTerminalEffectIntents, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { HttpError } from "../errors.js";
 import { finalizeWorkflowRunState } from "../services/workflow/workflow-run-finalization.js";
 import { loadWorkflowExecutionContext } from "../services/workflow/workflow-execution-context.js";

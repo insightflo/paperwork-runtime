@@ -3,11 +3,11 @@ import {
   agentWakeupRequests, heartbeatRuns, issues, missions, qualityActionGroups, qualityActions,
   qualityEvidenceRefs, qualityOccurrences, qualityPolicyVersions, qualityReviewItems,
   workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   nativeBindingSchema, qualityEffectSchema, qualityPolicySchema, qualityTargetSchema,
   retryEnvelopeSchema, workflowQaRemediationsSchema, workflowVerdictFindingsSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { HttpError } from "../../../errors.js";
 import { hashContract, type QualityDb } from "../../quality/contract.js";
 import { verifySourceAttempt } from "../../quality/evidence-verifier.js";

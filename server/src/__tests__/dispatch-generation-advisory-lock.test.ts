@@ -8,13 +8,13 @@
 // (c) 0117 백스톱 부분 인덱스가 마이그레이션 적용 경로(applyPendingMigrations)에서 생성된다.
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb } from "@paperclipai/db";
+import { createDb } from "@paperwork/db";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { resolveNextDispatchGeneration } from "../services/effect-envelope.js";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 
 const support = await getEmbeddedPostgresTestSupport();
 const describeEP = support.supported ? describe : describe.skip;

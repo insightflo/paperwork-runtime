@@ -8,9 +8,9 @@
 import { Router } from "express";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
-import { knowledgePatternEntitiesSchema } from "@paperclipai/shared/validators/knowledge-pattern";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
+import { knowledgePatternEntitiesSchema } from "@paperwork/shared/validators/knowledge-pattern";
 import { knowledgePatternsService } from "../services/knowledge-patterns.js";
 import { KNOWLEDGE_PATTERN_SEARCH_LIMIT_MAX, KnowledgePatternDuplicateSignatureError, SOURCES } from "../services/knowledge-pattern-evidence-gate.js";
 import { readQueryEntityList } from "../services/knowledge-pattern-read.js";

@@ -1,6 +1,6 @@
 import { and, eq, is, or } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import { agentWakeupRequests, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, issues, missions, workflowDefinitions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { wakeExistingWorkflowStepIssue, type WorkflowStep } from "./dag-engine.js";
 import { findAcceptedWorkflowResumeWakeForStep } from "../workflow-resume-wake.js";
 import { createReplacementRootNotifications, currentReplacementRootNotifications,

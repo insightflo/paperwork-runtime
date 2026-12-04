@@ -3,7 +3,7 @@
 //   reconcilePersistedAgentStatusOnStartup → assert: agents.status + heartbeat_runs 최종 행만.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { agents, heartbeatRuns, missions } from "@paperclipai/db";
+import { agents, heartbeatRuns, missions } from "@paperwork/db";
 import { runMissionTerminalCleanup } from "../../services/missions/terminal-cleanup-fence.js";
 import { recoverTerminalUnsettledRuns } from "../../services/heartbeat-finalization/recovery.js";
 import { reconcilePersistedAgentStatusOnStartup } from "../../services/agents.js";

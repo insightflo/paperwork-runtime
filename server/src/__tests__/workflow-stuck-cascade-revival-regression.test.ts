@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { instanceSettings, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { instanceSettings, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { createCascadeHarness, insertUnblock, observe, snapshot, trigger } from "./helpers/failure-cascade-atomicity-fixture.js";
 import { seedBoundaryIntegrationRun } from "./helpers/run-terminal-boundary-integration-fixtures.js";
 import { captureExecutionDefinition } from "../services/workflow/execution-definition.js";

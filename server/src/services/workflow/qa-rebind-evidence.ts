@@ -1,17 +1,17 @@
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq } from "drizzle-orm";
-import { heartbeatRuns, issueWorkProducts, workflowRuns, workflowStepRuns, workflowStepOutputBindings, type Db } from "@paperclipai/db";
+import { heartbeatRuns, issueWorkProducts, workflowRuns, workflowStepRuns, workflowStepOutputBindings, type Db } from "@paperwork/db";
 import { toolArtifactReceiptSchema, workProductProducerSchema, type ToolArtifactReceipt,
-  workProductProducerRebindMarkerSchema } from "@paperclipai/shared/validators/workflow-artifact";
-import type { WorkflowQaRebindExpectedDigests } from "@paperclipai/shared/validators/workflow-qa-rebind";
+  workProductProducerRebindMarkerSchema } from "@paperwork/shared/validators/workflow-artifact";
+import type { WorkflowQaRebindExpectedDigests } from "@paperwork/shared/validators/workflow-qa-rebind";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { resolveWorkProductLocalFilePath } from "../work-products.js";
 import { producerAttempt } from "../work-products/producer-attempt.js";
 import { workProductProducerMismatches } from "./workproduct-producer-comparison.js";
 import { loadExecutionDefinition, type DbOrTx, type LoadedExecutionDefinition } from "./execution-definition.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
-import { selectArtifactValues } from "@paperclipai/shared/validators/artifact-contract";
+import { selectArtifactValues } from "@paperwork/shared/validators/artifact-contract";
 import { readCompletedSourceArtifactAttempt } from "./artifact-contract-runtime.js";
 import { captureArtifactRoot, digest, readArtifactBytes } from "./artifact-files.js";
 import { readObject } from "./core-tool-context.js";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkflowCondition, WorkflowConditionGroup, WorkflowConditionSource } from "@paperclipai/shared";
+import type { WorkflowCondition, WorkflowConditionGroup, WorkflowConditionSource } from "@paperwork/shared";
 import {
   evaluateWorkflowConditionGroup,
   readRestrictedJsonPath,

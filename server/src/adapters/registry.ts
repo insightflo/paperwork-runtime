@@ -1,5 +1,5 @@
 import type { ServerAdapterModule } from "./types.js";
-import { getAdapterSessionManagement } from "@paperclipai/adapter-utils";
+import { getAdapterSessionManagement } from "@paperwork/adapter-utils";
 import { acpxLocalAdapter } from "./acpx-retired.js";
 import {
   execute as claudeExecute,
@@ -8,8 +8,8 @@ import {
   testEnvironment as claudeTestEnvironment,
   sessionCodec as claudeSessionCodec,
   getQuotaWindows as claudeGetQuotaWindows,
-} from "@paperclipai/adapter-claude-local/server";
-import { agentConfigurationDoc as claudeAgentConfigurationDoc, models as claudeModels } from "@paperclipai/adapter-claude-local";
+} from "@paperwork/adapter-claude-local/server";
+import { agentConfigurationDoc as claudeAgentConfigurationDoc, models as claudeModels } from "@paperwork/adapter-claude-local";
 import {
   execute as codexExecute,
   listCodexSkills,
@@ -17,8 +17,8 @@ import {
   testEnvironment as codexTestEnvironment,
   sessionCodec as codexSessionCodec,
   getQuotaWindows as codexGetQuotaWindows,
-} from "@paperclipai/adapter-codex-local/server";
-import { agentConfigurationDoc as codexAgentConfigurationDoc, models as codexModels } from "@paperclipai/adapter-codex-local";
+} from "@paperwork/adapter-codex-local/server";
+import { agentConfigurationDoc as codexAgentConfigurationDoc, models as codexModels } from "@paperwork/adapter-codex-local";
 import { listCodexModels } from "./codex-models.js";
 import { listClaudeModels } from "./claude-models.js";
 import { hermesRetiredAdapter } from "./hermes-retired.js";
@@ -29,8 +29,8 @@ import {
   testEnvironment as piTestEnvironment,
   sessionCodec as piSessionCodec,
   listPiModels,
-} from "@paperclipai/adapter-pi-local/server";
-import { agentConfigurationDoc as piAgentConfigurationDoc } from "@paperclipai/adapter-pi-local";
+} from "@paperwork/adapter-pi-local/server";
+import { agentConfigurationDoc as piAgentConfigurationDoc } from "@paperwork/adapter-pi-local";
 import {
   execute as commandCodeExecute,
   testEnvironment as commandCodeTestEnvironment,
@@ -39,8 +39,8 @@ import {
   syncCommandCodeSkills,
   listCommandCodeModels,
   discoverCommandCodeModelEffortsCached,
-} from "@paperclipai/adapter-commandcode-local/server";
-import { agentConfigurationDoc as commandCodeAgentConfigurationDoc } from "@paperclipai/adapter-commandcode-local";
+} from "@paperwork/adapter-commandcode-local/server";
+import { agentConfigurationDoc as commandCodeAgentConfigurationDoc } from "@paperwork/adapter-commandcode-local";
 import { processAdapter } from "./process/index.js";
 import { httpAdapter } from "./http/index.js";
 import { devinLocalAdapter } from "./devin-local/index.js";

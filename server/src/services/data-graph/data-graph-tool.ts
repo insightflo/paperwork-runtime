@@ -15,8 +15,8 @@
 
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { companies, toolDefinitions } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { companies, toolDefinitions } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import {
   queryLogicalDataGraph,
   type LogicalDataGraphResult,

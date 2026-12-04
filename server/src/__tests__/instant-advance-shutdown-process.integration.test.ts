@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import { agents, heartbeatRuns } from "@paperclipai/db";
+import { agents, heartbeatRuns } from "@paperwork/db";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startRuntimeShutdownProcessFixture } from "./helpers/runtime-shutdown-process-fixture.js";
 import { runtimeShutdownScenario } from "./helpers/runtime-shutdown-producer.js";

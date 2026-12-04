@@ -1,5 +1,5 @@
 import { and, eq, inArray, lt } from "drizzle-orm";
-import { activityLog, heartbeatRuns, issues, missionAgentRuntimes, missions, type Db } from "@paperclipai/db";
+import { activityLog, heartbeatRuns, issues, missionAgentRuntimes, missions, type Db } from "@paperwork/db";
 import { ACTIVE_MISSION_RUNTIME_STATUSES } from "./mission-runtime-manager.js";
 import { runMissionTerminalCleanup } from "./terminal-cleanup-fence.js";
 

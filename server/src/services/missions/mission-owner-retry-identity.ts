@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { agentWakeupRequests, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { agentWakeupRequests, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { buildMissionOwnerDecisionWakeupIdempotencyKey } from "./mission-owner-recovery-events.js";
 import type { MissionOwnerDecisionRecord } from "./mission-owner-recovery-ledger.js";
 

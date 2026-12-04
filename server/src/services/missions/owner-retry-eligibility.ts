@@ -1,7 +1,7 @@
 // [목적] retry_source_issue 적용 가능성의 단일 판정기(P0-24). grace 선택기·적용 게이트·트랜잭션 적용
 //   세 소비자가 이 predicate 하나를 공유한다 — 한쪽만 느슨/엄격하게 바꾸면 판정 발산(영구 미적용)이 재발한다.
 import { and, desc, eq } from "drizzle-orm";
-import { workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { resolveOwnerRetryKey } from "./mission-owner-retry-identity.js";
 import { recordOwnerDecisionNotApplied } from "./mission-owner-dead-target-loop.js";
 import {

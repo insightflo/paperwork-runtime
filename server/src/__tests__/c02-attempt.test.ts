@@ -4,13 +4,13 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { agentWakeupRequests, heartbeatRuns, issues, issueWorkProducts, missions, qualityActions, qualityActionGroups,
-  qualityPolicyVersions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  qualityPolicyVersions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import * as artifactFiles from "../services/workflow/artifact-files.js";
 import { readIssuedQaCorrection } from "../services/workflow/control-flow/qa-correction-reader.js";
 import { readIssuedQaCorrectionFollowup, observeQaCorrectionFollowup, readCurrentQaCorrectionFollowup,
   readQaCorrectionFollowupDb, readQaCorrectionFollowupConsumption } from "../services/workflow/control-flow/qa-correction-followup.js";
 import { qaCorrectionConsumptionSchema } from "../services/workflow/control-flow/qa-correction-contract.js";
-import { toolArtifactReceiptSchema } from "@paperclipai/shared/validators/workflow-artifact";
+import { toolArtifactReceiptSchema } from "@paperwork/shared/validators/workflow-artifact";
 import { appendQaVerdict } from "./helpers/qa-correction-fixture.js";
 import { commitDbState, makeCommitSource, makeCommitPrior } from "./qa-correction-commit-fixture.js";
 import { commitBuffers, commitFacts, createCommitSourceHarness, issueC02, issueNextC02,

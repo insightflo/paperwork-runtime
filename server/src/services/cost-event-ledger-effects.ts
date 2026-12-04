@@ -1,6 +1,6 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { agents, companies, costEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { agents, companies, costEvents } from "@paperwork/db";
 import { budgetService, type BudgetServiceHooks } from "./budgets.js";
 
 function currentUtcMonthWindow(now = new Date()) {

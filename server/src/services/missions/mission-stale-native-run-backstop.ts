@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { workflowStepRuns, type Db } from "@paperclipai/db";
+import { workflowStepRuns, type Db } from "@paperwork/db";
 import { liveStepRunClause } from "../workflow/step-run-liveness.js";
 import { ensureDeadTargetHumanEscalation } from "./mission-owner-dead-target-loop.js";
 

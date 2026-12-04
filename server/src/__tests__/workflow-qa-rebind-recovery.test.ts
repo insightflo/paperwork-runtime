@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { readFile, writeFile } from "node:fs/promises";
 import { afterAll, expect, it } from "vitest";
 import { activityLog, agentWakeupRequests, instanceSettings, issueWorkProducts, missions, operatorDecisions, workflowQaRebindClaims,
-  workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperclipai/db";
+  workflowRecoveryAuthorities, workflowRuns, workflowStepRuns, workflowTerminalDecisions, workflowTransitionEvents } from "@paperwork/db";
 import { qaRebindFixture } from "./helpers/qa-rebind-fixture.js";
 import { sweepQaRebindCandidates } from "../services/workflow/qa-rebind-candidate.js";
 import { retryIssueLessToolWorkflowStepInternal } from "../services/workflow/retry-issue-less-manual.js";

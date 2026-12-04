@@ -10,8 +10,8 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   activityLog, issues, missionPlanArtifacts, type Db,
-} from "@paperclipai/db";
-import { artifactRefSchema, uuidSchema, type ArtifactRef } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { artifactRefSchema, uuidSchema, type ArtifactRef } from "@paperwork/shared";
 import { unprocessable } from "../../errors.js";
 import { issueService } from "../issues.js";
 import type { QualityTx } from "../quality/contract.js";

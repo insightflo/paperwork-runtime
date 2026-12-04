@@ -1,5 +1,5 @@
 {
-  "name": "@paperclipai/plugin-sdk",
+  "name": "@paperwork/plugin-sdk",
   "version": "1.0.0",
   "description": "Stable public API for Paperwork plugins — worker-side context and UI bridge hooks",
   "license": "AGPL-3.0-only",
@@ -16,51 +16,61 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
+      "paperwork-dist": "./dist/index.js",
       "paperclip-dist": "./dist/index.js",
       "import": "./src/index.ts"
     },
     "./protocol": {
       "types": "./src/protocol.ts",
+      "paperwork-dist": "./dist/protocol.js",
       "paperclip-dist": "./dist/protocol.js",
       "import": "./src/protocol.ts"
     },
     "./types": {
       "types": "./src/types.ts",
+      "paperwork-dist": "./dist/types.js",
       "paperclip-dist": "./dist/types.js",
       "import": "./src/types.ts"
     },
     "./ui": {
       "types": "./src/ui/index.ts",
+      "paperwork-dist": "./dist/ui/index.js",
       "paperclip-dist": "./dist/ui/index.js",
       "import": "./src/ui/index.ts"
     },
     "./ui/hooks": {
       "types": "./src/ui/hooks.ts",
+      "paperwork-dist": "./dist/ui/hooks.js",
       "paperclip-dist": "./dist/ui/hooks.js",
       "import": "./src/ui/hooks.ts"
     },
     "./ui/types": {
       "types": "./src/ui/types.ts",
+      "paperwork-dist": "./dist/ui/types.js",
       "paperclip-dist": "./dist/ui/types.js",
       "import": "./src/ui/types.ts"
     },
     "./testing": {
       "types": "./src/testing.ts",
+      "paperwork-dist": "./dist/testing.js",
       "paperclip-dist": "./dist/testing.js",
       "import": "./src/testing.ts"
     },
     "./bundlers": {
       "types": "./src/bundlers.ts",
+      "paperwork-dist": "./dist/bundlers.js",
       "paperclip-dist": "./dist/bundlers.js",
       "import": "./src/bundlers.ts"
     },
     "./dev-server": {
       "types": "./src/dev-server.ts",
+      "paperwork-dist": "./dist/dev-server.js",
       "paperclip-dist": "./dist/dev-server.js",
       "import": "./src/dev-server.ts"
     }
   },
   "bin": {
+    "paperwork-plugin-dev-server": "./dist/dev-cli.js",
     "paperclip-plugin-dev-server": "./dist/dev-cli.js"
   },
   "publishConfig": {
@@ -110,13 +120,13 @@
     "dist"
   ],
   "scripts": {
-    "build": "pnpm --filter @paperclipai/shared build && tsc",
+    "build": "pnpm --filter @paperwork/shared build && tsc",
     "clean": "rm -rf dist",
-    "typecheck": "pnpm --filter @paperclipai/shared build && tsc --noEmit",
+    "typecheck": "pnpm --filter @paperwork/shared build && tsc --noEmit",
     "dev:server": "tsx src/dev-cli.ts"
   },
   "dependencies": {
-    "@paperclipai/shared": "workspace:*",
+    "@paperwork/shared": "workspace:*",
     "zod": "^3.24.2"
   },
   "devDependencies": {

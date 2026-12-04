@@ -8,7 +8,7 @@ import {
   issueApprovals,
   issues,
   operatorDecisions,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 
 // [approval-waiting marker] 테스트 공용 픽스처 — pending operator_decisions / 미결 approvals
 // 시드와 마커 판정 대상 런/웨이크업 시드를 제공한다.
@@ -23,7 +23,7 @@ export const APPROVAL_WAIT_MINIMAL_DEFINITION = {
   forbiddenScope: [],
 } as const;
 
-type Db = ReturnType<typeof import("@paperclipai/db").createDb>;
+type Db = ReturnType<typeof import("@paperwork/db").createDb>;
 
 export function approvalWaitFixtures(db: Db) {
   async function seedBase(input?: { issueStatus?: string }) {

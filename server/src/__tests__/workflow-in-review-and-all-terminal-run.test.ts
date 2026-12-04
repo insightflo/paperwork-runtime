@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { agentWakeupRequests, createDb, heartbeatRuns, instanceSettings, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { agentWakeupRequests, createDb, heartbeatRuns, instanceSettings, issues, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { cleanupTerminalBoundaryTables, seedBoundaryWorld, seedHeartbeatRun, type BoundaryWorld } from "./helpers/run-terminal-boundary-fixture.js";
 import { syncStepRunsFromIssueState } from "../services/workflow/workflow-issue-state-sync.js";

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { PatchInstanceExperimentalSettings } from "@paperclipai/shared";
+import type { PatchInstanceExperimentalSettings } from "@paperwork/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FlaskConical } from "lucide-react";
 import { instanceSettingsApi } from "@/api/instanceSettings";

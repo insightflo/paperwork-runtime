@@ -1,9 +1,9 @@
 import { agentWakeupRequests, heartbeatRuns, issues, missions, workflowRuns,
-  workflowTransitionEvents, type Db } from "@paperclipai/db";
+  workflowTransitionEvents, type Db } from "@paperwork/db";
 import { isDeepStrictEqual as same } from "node:util";
 import { and, eq } from "drizzle-orm";
-import { workflowValidationVerdictValueSchema } from "@paperclipai/shared";
-import type { WorkflowVerdictSubmit } from "@paperclipai/shared/validators/workflow-agent-api";
+import { workflowValidationVerdictValueSchema } from "@paperwork/shared";
+import type { WorkflowVerdictSubmit } from "@paperwork/shared/validators/workflow-agent-api";
 import { conflict, notFound, unprocessable } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import { reconcileRecoveredWorkflowStep } from "../missions/recovery-closeout.js";

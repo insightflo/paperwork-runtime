@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { agents, companies, type createDb } from "@paperclipai/db";
+import { agents, companies, type createDb } from "@paperwork/db";
 import { workflowService } from "../../services/workflow/engine.js";
 
 export function registerWorkflowDagDefinitionAuthoringCases(

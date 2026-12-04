@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { agents, companySkills, heartbeatRuns, issues } from "@paperclipai/db";
+import { agents, companySkills, heartbeatRuns, issues } from "@paperwork/db";
 import { standaloneIssueExecutionContractService } from "../services/standalone-issue-execution-contract.js";
 
 const activeRun = vi.hoisted(() => ({ current: null as { id: string } | null }));
 
-vi.mock("@paperclipai/adapter-utils/server-utils", () => ({
+vi.mock("@paperwork/adapter-utils/server-utils", () => ({
   readPaperclipSkillSyncPreference: () => ({ desiredSkills: ["skill-a"] }),
 }));
 vi.mock("../services/company-skills.js", () => ({

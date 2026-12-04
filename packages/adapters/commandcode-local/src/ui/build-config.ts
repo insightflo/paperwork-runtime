@@ -1,4 +1,4 @@
-import type { CreateConfigValues } from "@paperclipai/adapter-utils";
+import type { CreateConfigValues } from "@paperwork/adapter-utils";
 
 /** Parse the comma-separated UI extraArgs string into a flag array. */
 function parseCommaArgs(value: string): string[] {

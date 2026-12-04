@@ -10,8 +10,8 @@
 //   (migration 0080 — 같은 값 재기입은 부작용 없음).
 
 import { and, eq, inArray, type SQL } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowStepRuns } from "@paperwork/db";
 import { logger } from "../../middleware/logger.js";
 
 export type WorkflowStepRunRow = typeof workflowStepRuns.$inferSelect;

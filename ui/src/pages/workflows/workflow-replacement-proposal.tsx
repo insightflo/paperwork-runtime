@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "@/lib/router";
-import type { Approval } from "@paperclipai/shared";
-import { proposeReplacementSchema } from "@paperclipai/shared/validators/workflow-replacement";
+import type { Approval } from "@paperwork/shared";
+import { proposeReplacementSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { workflowReplacementApi } from "./workflow-replacement-api.js";
 
 export function WorkflowReplacementProposal({ companyId, runId }: { companyId: string; runId: string }) {

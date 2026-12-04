@@ -1,5 +1,5 @@
 import { Router, type Request } from "express";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import {
   createProjectSchema,
   createProjectWorkspaceSchema,
@@ -7,7 +7,7 @@ import {
   isUuidLike,
   updateProjectSchema,
   updateProjectWorkspaceSchema,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
 import { accessService, projectService, logActivity } from "../services/index.js";
 import { conflict } from "../errors.js";

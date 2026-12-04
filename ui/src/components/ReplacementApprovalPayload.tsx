@@ -1,4 +1,4 @@
-import { replacementApprovalPayloadSchema } from "@paperclipai/shared/validators/workflow-replacement";
+import { replacementApprovalPayloadSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
 
 export function ReplacementApprovalPayload({ payload }: { payload: Record<string, unknown> }) {

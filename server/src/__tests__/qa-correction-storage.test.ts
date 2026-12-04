@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { asc, eq } from "drizzle-orm";
 import { agentWakeupRequests, companies, issueWorkProducts, qualityActionGroups,
   qualityEvidenceRefs, qualityPolicyUsage, workflowDefinitions, workflowRuns, workflowStepOutputBindings,
-  workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { beginQaCorrection } from "../services/workflow/control-flow/qa-correction-prepare.js";
 import { measureQaCorrectionSources, type MeasuredRef } from "../services/workflow/control-flow/qa-correction-measure.js";
 import { storeQaCorrection } from "../services/workflow/control-flow/qa-correction-storage.js";

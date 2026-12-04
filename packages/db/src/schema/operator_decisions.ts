@@ -4,7 +4,7 @@ import { qualityActions } from "./quality_actions.js";
 import { agents } from "./agents.js";
 import { companies } from "./companies.js";
 import { issues } from "./issues.js";
-import type { HumanReviewPacket } from "@paperclipai/shared";
+import type { HumanReviewPacket } from "@paperwork/shared";
 
 export interface OperatorDecisionDefinitionJson {
   options: Array<{

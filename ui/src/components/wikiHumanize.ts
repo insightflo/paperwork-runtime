@@ -4,7 +4,7 @@
 //   사람이 바로 읽을 수 있는 라벨·문구로 바꾸는 순수 변환 헬퍼. 3탭 분류와 나이·TTL 표기도 담당.
 //   표시 전용 — 서버 값을 변경하지 않으며 뮤테이션과 무관하다.
 // [연결] consumer: ui/src/components/MistologyCardList.tsx, ui/src/pages/AgentWiki.tsx.
-import type { CompanyDefaultLanguage } from "@paperclipai/shared";
+import type { CompanyDefaultLanguage } from "@paperwork/shared";
 import type { KnowledgePatternCardDto } from "../api/knowledgePatterns";
 import type { AgentWikiEntryDto } from "../api/agentWiki";
 import { L } from "../lib/companyLanguage";

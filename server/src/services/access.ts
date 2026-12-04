@@ -1,5 +1,5 @@
 import { and, asc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { createAccessGroupReaders } from "./access-group-readers.js";
 import {
   authUsers,
@@ -8,8 +8,8 @@ import {
   permissionGroupMembers,
   permissionGroups,
   principalPermissionGrants,
-} from "@paperclipai/db";
-import type { PermissionKey, PrincipalType } from "@paperclipai/shared";
+} from "@paperwork/db";
+import type { PermissionKey, PrincipalType } from "@paperwork/shared";
 import { conflict } from "../errors.js";
 import {
   removeCompanyMemberWithOwnerLock,

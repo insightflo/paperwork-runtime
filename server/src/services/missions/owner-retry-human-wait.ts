@@ -1,8 +1,8 @@
 // Exact SELECT-only human-wait inspection for callers holding the company-scoped mission lock.
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { heartbeatRuns, issues, missions, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
-import { missionOwnerDecisionSubmitSchema } from "@paperclipai/shared";
-import { operatorDecisionSourceContextSchema } from "@paperclipai/shared/validators/operator-decision";
+import { heartbeatRuns, issues, missions, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { missionOwnerDecisionSubmitSchema } from "@paperwork/shared";
+import { operatorDecisionSourceContextSchema } from "@paperwork/shared/validators/operator-decision";
 import { z } from "zod";
 import { collectTargetSnapshotMismatch } from "../operator-decision-currentness.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";

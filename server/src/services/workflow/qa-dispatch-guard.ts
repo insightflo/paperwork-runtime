@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperclipai/db";
+import { missions, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 
 export type QaDispatchScope = { db: Db; companyId: string; workflowRunId?: string | null;
   stepRunId?: string | null; stepId?: string | null; requestId?: string };

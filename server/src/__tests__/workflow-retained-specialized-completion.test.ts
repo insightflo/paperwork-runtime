@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { activityLog, agents, companies, createDb, missions, pluginToolExecutionReceipts, workflowDefinitions, workflowRuns,
-  issueComments, issueWorkProducts, issues, workflowStepInvocations, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+  issueComments, issueWorkProducts, issues, workflowStepInvocations, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { assertAgentAssignments, assertNoHeartbeatWriters, resetControlNodeBoundary } from "./helpers/workflow-control-node-boundary.js";
 import { childStep, configureWorkflowChildFixtures, createCompanyFixture, insertDefinition, insertRunWithWorkflowStepRun,

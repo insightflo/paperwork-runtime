@@ -1,7 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
-import type { Db } from "@paperclipai/db";
-import { resumeRequestSchema } from "@paperclipai/shared/validators/workflow-resume";
+import type { Db } from "@paperwork/db";
+import { resumeRequestSchema } from "@paperwork/shared/validators/workflow-resume";
 import { badRequest, HttpError } from "../errors.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
 import { applyResume } from "../services/workflow/resume/apply.js";

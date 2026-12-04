@@ -1,4 +1,4 @@
-import { issues, operatorDecisions, workflowTransitionEvents, type Db } from "@paperclipai/db";
+import { issues, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import type { MissionRow } from "../missions.js";

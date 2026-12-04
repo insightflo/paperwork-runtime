@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { AdapterExecutionContext } from "@paperclipai/adapter-utils";
+import type { AdapterExecutionContext } from "@paperwork/adapter-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execute } from "./execute.js";
 import { resetPiModelsCacheForTests } from "./models.js";

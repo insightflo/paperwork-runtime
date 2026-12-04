@@ -1,5 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import { toolDefinitions, type Db } from '@paperclipai/db';
+import { toolDefinitions, type Db } from '@paperwork/db';
 import { buildWorkflowExecutionSteps, normalizeWorkflowStepsForExecution, type WorkflowDefinitionExecutionInput } from './execution-steps.js';
 
 /** Resolve declarations at capture time only; callers must not rebuild frozen run steps. */

@@ -1,4 +1,4 @@
-import type { heartbeatRuns } from "@paperclipai/db";
+import type { heartbeatRuns } from "@paperwork/db";
 import { asNumber, parseObject } from "../adapters/utils.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { heartbeatRunFailureText } from "./heartbeat-failure-classification.js";

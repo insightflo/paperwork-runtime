@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect, it, beforeAll } from "vitest";
-import { agents, companies, createDb, heartbeatRuns, issueWorkProducts, issues, missions } from "@paperclipai/db";
+import { agents, companies, createDb, heartbeatRuns, issueWorkProducts, issues, missions } from "@paperwork/db";
 import { issueService } from "../../services/issues.ts";
 import { setPublicUrlReadbackFetcher } from "../../services/public-url-readback.ts";
 

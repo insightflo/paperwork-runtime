@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { type ChildProcess } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe } from "vitest";
-import { createDb, startEmbeddedPostgresTestDatabase, type EmbeddedPostgresTestDatabase, approvals, agents, agentRuntimeState, agentWikiEntries, companySkills, companySecrets, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRunFinalizationSteps, heartbeatRunFinalizations, heartbeatRuns, instanceSettings, issueApprovals, issues, issueComments, missionSessions, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { createDb, startEmbeddedPostgresTestDatabase, type EmbeddedPostgresTestDatabase, approvals, agents, agentRuntimeState, agentWikiEntries, companySkills, companySecrets, activityLog, agentWakeupRequests, companies, heartbeatRunEvents, heartbeatRunFinalizationSteps, heartbeatRunFinalizations, heartbeatRuns, instanceSettings, issueApprovals, issues, issueComments, missionSessions, missions, operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { runningProcesses } from "../adapters/index.ts";
 import { waitForHeartbeatExecutionsToDrain } from "../services/heartbeat-execution-tracker.js";
 import { registerHeartbeatProcessRecoveryCasesA } from "./helpers/heartbeat-process-recovery-cases-a.js";

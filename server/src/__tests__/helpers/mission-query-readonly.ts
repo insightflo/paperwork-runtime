@@ -3,7 +3,7 @@ import express from "express";
 import {
   agentWakeupRequests, missionPlanArtifacts, missionSessions, workflowRuns,
   type Db,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import { errorHandler } from "../../middleware/index.js";
 import { missionRoutes } from "../../routes/missions.js";
 import { terminalState, type TerminalFixture } from "./mission-terminal-transaction.js";

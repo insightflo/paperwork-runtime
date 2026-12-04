@@ -4,7 +4,7 @@
 //        서비스 계층·라우트 배선은 후속 워커 범위다.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, type Db } from "@paperclipai/db";
+import { agents, companies, type Db } from "@paperwork/db";
 import { terminalDatabase } from "./helpers/terminal-cleanup-fixture.js";
 import {
   createOpenWaitDb,

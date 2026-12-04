@@ -1,7 +1,7 @@
 import { and, eq, is, isNull, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import { missions, pluginToolExecutionReceipts, workflowRecoveryAuthorities, workflowRuns,
-  workflowStepRuns, type Db } from "@paperclipai/db";
+  workflowStepRuns, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { TOOL_NAMESPACE_SEPARATOR, type ObservedToolExecution } from "./tool-execution-types.js";
 import { encodeRetainedToolRequest, jsonEqual, requestForRow, validRequest,

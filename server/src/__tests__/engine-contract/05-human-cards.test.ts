@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { activityLog, issues, missions, operatorDecisions } from "@paperclipai/db";
+import { activityLog, issues, missions, operatorDecisions } from "@paperwork/db";
 import { createMissionOwnerHumanInputDecisionCard } from "../../services/missions/mission-owner-human-input-card.js";
 import {
   admitHumanCardForSource,

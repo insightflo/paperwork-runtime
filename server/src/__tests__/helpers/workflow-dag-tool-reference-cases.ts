@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { companies, workflowDefinitions, workflowRuns, type createDb } from "@paperclipai/db";
+import { companies, workflowDefinitions, workflowRuns, type createDb } from "@paperwork/db";
 import { setWorkflowToolStepReadinessChecker, setWorkflowToolStepExecutor } from "../../services/workflow/dag-engine.js";
 import { workflowService } from "../../services/workflow/engine.js";
 

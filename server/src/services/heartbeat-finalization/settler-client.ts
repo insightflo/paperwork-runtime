@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { getDbConnectionUrl, type Db } from "@paperclipai/db";
+import { getDbConnectionUrl, type Db } from "@paperwork/db";
 import { resolveRustBinary } from "../rust-binary-resolver.js";
 
 const SETTLER_TIMEOUT_MS = 15_000;

@@ -1,16 +1,16 @@
 import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { heartbeatRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { heartbeatRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { parseQaCorrectionEventPayload } from "./control-flow/qa-correction-contract.js";
 import { createQaCorrectionHistorySession } from "./control-flow/qa-correction-history-session.js";
 import { readIssuedQaCorrectionFollowup, readQaCorrectionFollowupConsumption } from "./control-flow/qa-correction-followup.js";
 import type { QaCorrectionDb } from "./control-flow/qa-correction-authority.js";
-import { workflowNonblockingAcceptanceSchema, workflowQaRemediationsSchema } from "@paperclipai/shared";
+import { workflowNonblockingAcceptanceSchema, workflowQaRemediationsSchema } from "@paperwork/shared";
 import type {
   WorkflowNonblockingAcceptance,
   WorkflowQaRemediations,
   WorkflowValidationVerdictValue,
-} from "@paperclipai/shared";
+} from "@paperwork/shared";
 import type { WorkflowValidationLedgerResult } from "./validation-verdict-ledger.js";
 
 type ResolveContext = typeof import("./validation-verdict-ledger.js").resolveWorkflowValidationContext;

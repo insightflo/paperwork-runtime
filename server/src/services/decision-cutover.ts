@@ -11,7 +11,7 @@
 // [외부 연결] paperwork-engine-decision typed client(에러 분류 1:1 재사용),
 //   PaperworkEngineClient, middleware logger. 호출부는 기존 TS 작성자/리더
 //   호출을 그대로 tsFallback 으로 넘긴다.
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import type { PaperworkEngineClient } from "./paperwork-engine-client.js";
 import {

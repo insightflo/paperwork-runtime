@@ -1,5 +1,5 @@
 import type { AdapterSessionCodec, UsageSummary } from "../types.js";
-import { asNumber, parseJson } from "@paperclipai/adapter-utils/server-utils";
+import { asNumber, parseJson } from "@paperwork/adapter-utils/server-utils";
 
 export interface DevinLocalParsedOutput {
   summary: string | null;

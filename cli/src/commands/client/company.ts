@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import type { Company } from "@paperclipai/shared";
+import type { Company } from "@paperwork/shared";
 import { ApiRequestError } from "../../client/http.js";
 import {
   addCommonClientOptions,

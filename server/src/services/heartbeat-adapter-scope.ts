@@ -1,4 +1,4 @@
-import { ChildProcessStartRejectedError, isChildProcessStartRejectedError, withChildProcessStartBoundary } from "@paperclipai/adapter-utils/server-utils";
+import { ChildProcessStartRejectedError, isChildProcessStartRejectedError, withChildProcessStartBoundary } from "@paperwork/adapter-utils/server-utils";
 import { isDeepStrictEqual } from "node:util";
 import type { RuntimeExecutionLifecycle, RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 

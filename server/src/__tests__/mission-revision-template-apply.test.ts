@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createDb, workflowRuns } from "@paperclipai/db";
+import { createDb, workflowRuns } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import {
   activePlanRefs, documentSelector, grantSlice1Tool, paqoDefinitionSteps, registerSlice1Tool, slice1Decision,

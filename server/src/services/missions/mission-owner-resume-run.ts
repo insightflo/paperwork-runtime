@@ -13,8 +13,8 @@ import { and, eq, ne } from "drizzle-orm";
 import {
   missions, workflowRecoveryAuthorities, workflowRuns, workflowStepRuns,
   workflowTerminalDecisions, type Db,
-} from "@paperclipai/db";
-import type { MissionOwnerExecuteRequest } from "@paperclipai/shared/validators/mission-owner-authority";
+} from "@paperwork/db";
+import type { MissionOwnerExecuteRequest } from "@paperwork/shared/validators/mission-owner-authority";
 import type { OwnerExecutionContext } from "./mission-owner-execute.js";
 import { projectIssueActionResult, recoverDeliveryIfNeeded } from "./mission-owner-execute.js";
 import {

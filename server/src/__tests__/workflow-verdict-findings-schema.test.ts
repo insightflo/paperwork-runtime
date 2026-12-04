@@ -6,7 +6,7 @@
 //   - 미제출 시 기존 동작 100% 유지(optional — fail-closed 기반 안전 장치).
 
 import { describe, expect, it } from "vitest";
-import { workflowVerdictSubmitSchema } from "@paperclipai/shared";
+import { workflowVerdictSubmitSchema } from "@paperwork/shared";
 
 describe("workflowVerdictSubmitSchema — findings (qa defect layer)", () => {
   it("accepts request_changes with source_data/artifact findings", () => {

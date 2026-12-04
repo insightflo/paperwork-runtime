@@ -28,7 +28,7 @@
  *   길이만). Node 힙에는 배치의 작은 행 메타데이터만 살아남는다.
  */
 
-import type { Db } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import {
   defaultIsBackupActive,

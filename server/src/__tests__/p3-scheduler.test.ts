@@ -9,8 +9,8 @@
 
 import { describe, it, expect, vi } from "vitest";
 
-// Mock @paperclipai/db to prevent the postgres transitive import from breaking vitest
-vi.mock("@paperclipai/db", () => ({
+// Mock @paperwork/db to prevent the postgres transitive import from breaking vitest
+vi.mock("@paperwork/db", () => ({
   schedules: {},
 }));
 
@@ -196,7 +196,7 @@ describe("createScheduler", () => {
           timezone: "UTC",
         },
       ]),
-    } as unknown as import("@paperclipai/db").Db;
+    } as unknown as import("@paperwork/db").Db;
     const enqueueWakeup = vi.fn(async () => undefined);
     const scheduler = createScheduler(db, {
       heartbeat: { enqueueWakeup },
@@ -219,7 +219,7 @@ describe("claimDueSchedules", () => {
     const toISOStringSpy = vi.spyOn(Date.prototype, "toISOString");
     const db = {
       execute: vi.fn(async () => []),
-    } as unknown as import("@paperclipai/db").Db;
+    } as unknown as import("@paperwork/db").Db;
 
     await claimDueSchedules(db);
 

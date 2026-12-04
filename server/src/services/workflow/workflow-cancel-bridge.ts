@@ -12,8 +12,8 @@
 //   재평가하며, 감사 기록은 실행 권위가 없다.
 import { and, eq, is, sql, type SQL } from "drizzle-orm";
 import { alias, PgTransaction } from "drizzle-orm/pg-core";
-import type { Db } from "@paperclipai/db";
-import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { workflowRuns, workflowStepInvocations, workflowStepRuns } from "@paperwork/db";
 import { logActivity } from "../activity-log.js";
 import { loadConfig } from "../../config.js";
 import { readQaRemediationActualDrain } from "../heartbeat-actual-drain.js";

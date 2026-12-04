@@ -5,7 +5,7 @@ import {
   COMPLEXITY_AUTO_SPLIT_MAX_PARALLELISM,
 } from "../services/missions/complexity-auto-split.js";
 import type { WorkflowStep } from "../services/workflow/dag-engine.js";
-import { missionOwnerPlanDecisionSubmitSchema } from "@paperclipai/shared/validators/workflow-agent-api";
+import { missionOwnerPlanDecisionSubmitSchema } from "@paperwork/shared/validators/workflow-agent-api";
 import { buildMissionOwnerPlanRevisionDraft } from "../services/mission-owner-plan-decisions.js";
 import { buildPaqoWorkflowSteps } from "../services/missions/paqo-workflow-steps.js";
 import { recordMissionOwnerPlanDecisionSubmission } from "../services/missions/mission-plan-decision-submissions.js";

@@ -17,8 +17,8 @@
 // 대입되며, 읽기는 :761·:765·:1281 뿐이라 모두 이 구간 안이다(호출부는 이후 읽지 않는다).
 // 그래서 이 모듈에서 같은 초기값으로 다시 선언해도 의미가 같다 — 그 줄이 아래 한 줄이다.
 // 입력 필드를 바꾸면 supervision-main.ts 의 호출 인자도 함께 고쳐야 한다(타입 검사가 잡는다).
-import { agentWakeupRequests, issues } from "@paperclipai/db";
-import type { Db } from "@paperclipai/db";
+import { agentWakeupRequests, issues } from "@paperwork/db";
+import type { Db } from "@paperwork/db";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import { issueService } from "../issues.js";

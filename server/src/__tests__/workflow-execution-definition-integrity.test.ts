@@ -5,7 +5,7 @@ import {
   workflowDefinitions,
   workflowRunDefinitions,
   workflowRuns,
-} from "@paperclipai/db";
+} from "@paperwork/db";
 import {
   captureHttpError,
   HASH_PATTERN,
@@ -38,7 +38,7 @@ const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : 
 
 describeEmbeddedPostgres("workflow execution definition integrity", () => {
   let fixture: Extract<ExecutionDefinitionFixture, { supported: true }>;
-  let db: import("@paperclipai/db").Db;
+  let db: import("@paperwork/db").Db;
   let sql: import("./helpers/workflow-execution-definition-fixture.js").RawSql;
   let seeded: { companyId: string; missionId: string };
   let definitionId: string;

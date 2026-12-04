@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { issues, workflowRuns } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { issues, workflowRuns } from "@paperwork/db";
 import { syncCancelledWorkflowRunState } from "./workflow-cancelled-state.js";
 import { runWorkflowChildCompletionHook } from "./workflow-child-execution.js";
 import { stopMissionRuntimesForMission } from "../missions/mission-runtime-manager.js";

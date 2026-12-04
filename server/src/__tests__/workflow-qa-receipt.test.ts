@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { assertQaReceiptScope, readQaReceiptBytes } from "../services/workflow/qa-artifact-receipt.js";
 import { prepareQaConsumer } from "../services/workflow/qa-artifact-consumer.js";

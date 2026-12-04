@@ -5,7 +5,7 @@ import os from "node:os";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { agents, companies, createDb, issues, missions, workflowDefinitions,
-  workflowRuns, workflowStepRuns, workflowStepOutputBindings, issueWorkProducts } from "@paperclipai/db";
+  workflowRuns, workflowStepRuns, workflowStepOutputBindings, issueWorkProducts } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workProductService } from "../services/work-products.js";
 import { resolveWorkflowToolStepArgs } from "../services/workflow/tool-step-args.js";

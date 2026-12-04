@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { issues, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperclipai/db";
+import { issues, operatorDecisions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 
 export const UUID_TEXT_PATTERN =
   "^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";

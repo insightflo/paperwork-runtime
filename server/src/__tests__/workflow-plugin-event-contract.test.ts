@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PLUGIN_EVENT_TYPES, WORKFLOW_TOOL_EXECUTION_REQUEST_EVENT } from "@paperclipai/shared";
-import { WORKFLOW_TOOL_EXECUTION_REQUEST_EVENT as WORKFLOW_TOOL_EXECUTION_REQUEST_EVENT_FROM_CONSTANTS } from "@paperclipai/shared/constants";
+import { PLUGIN_EVENT_TYPES, WORKFLOW_TOOL_EXECUTION_REQUEST_EVENT } from "@paperwork/shared";
+import { WORKFLOW_TOOL_EXECUTION_REQUEST_EVENT as WORKFLOW_TOOL_EXECUTION_REQUEST_EVENT_FROM_CONSTANTS } from "@paperwork/shared/constants";
 
 describe("workflow plugin event contract", () => {
   it("exports the core workflow tool execution request event as a subscribable plugin event", () => {

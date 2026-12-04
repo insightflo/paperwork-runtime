@@ -9,8 +9,8 @@ import {
   invites,
   joinRequests,
   startEmbeddedPostgresTestDatabase,
-} from "@paperclipai/db";
-import { PERMISSION_KEYS } from "@paperclipai/shared";
+} from "@paperwork/db";
+import { PERMISSION_KEYS } from "@paperwork/shared";
 import { errorHandler } from "../middleware/error-handler.js";
 import { accessRoutes } from "../routes/access.js";
 import { accessService } from "../services/access.js";

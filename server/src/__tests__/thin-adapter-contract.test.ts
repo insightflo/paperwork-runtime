@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AdapterInvocationMeta, ThinAdapterExecutionContext } from "@paperclipai/adapter-utils";
-import { terminateChildProcessWithEscalation } from "@paperclipai/adapter-utils/child-process-termination";
+import type { AdapterInvocationMeta, ThinAdapterExecutionContext } from "@paperwork/adapter-utils";
+import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import { runningProcesses } from "../adapters/index.js";
 import { prepareHeartbeatAdapterExecution } from "../services/heartbeat-execution-prepare.js";
 import {

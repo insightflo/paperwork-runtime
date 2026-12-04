@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { WorkspaceOperation } from "@paperclipai/shared";
+import type { WorkspaceOperation } from "@paperwork/shared";
 import { heartbeatsApi } from "../api/heartbeats";
 import { cn, relativeTime } from "../lib/utils";
 import { parseStoredLogContent } from "./agent-detail-log-content";

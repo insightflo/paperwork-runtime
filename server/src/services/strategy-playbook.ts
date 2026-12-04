@@ -9,8 +9,8 @@
  */
 
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "@paperclipai/db";
-import { strategyPlaybookEntries } from "@paperclipai/db";
+import type { Db } from "@paperwork/db";
+import { strategyPlaybookEntries } from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
 
 export type StrategyPlaybookRow = typeof strategyPlaybookEntries.$inferSelect;

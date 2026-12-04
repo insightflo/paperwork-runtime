@@ -5,8 +5,8 @@
 // [주요 흐름] recordMissionOwnerPlanDecisionSubmission → record(preParsed) → store submission.
 // [외부 연결] mission-owner-plan-decisions.ts recordLatestAuthorizedMissionOwnerPlanDecision.
 // [수정시 주의] hashOwnerPlanDecision 은 record 내부에서 계산 → 결과 decisionHash 로 submission 저장.
-import type { Db } from "@paperclipai/db";
-import { validateMissionPlanAutoSplitContract } from "@paperclipai/shared/validators/workflow-agent-api";
+import type { Db } from "@paperwork/db";
+import { validateMissionPlanAutoSplitContract } from "@paperwork/shared/validators/workflow-agent-api";
 import { unprocessable } from "../../errors.js";
 import { recordLatestAuthorizedMissionOwnerPlanDecision, type PlanQaWakeupHandler } from "../mission-owner-plan-decisions.js";
 import { upsertMissionPlanDecisionSubmission } from "./mission-plan-decision-ledger.js";

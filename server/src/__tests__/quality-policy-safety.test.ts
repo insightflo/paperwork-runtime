@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { activityLog, agents, boardApiKeys, companyMemberships, missionPlanTemplates, qualityPolicyUsage, qualityPolicyVersions, type Db } from "@paperclipai/db";
+import { activityLog, agents, boardApiKeys, companyMemberships, missionPlanTemplates, qualityPolicyUsage, qualityPolicyVersions, type Db } from "@paperwork/db";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { activateQualityPolicy, createQualityPolicy } from "../services/quality/policy.js";
 import { readPolicyUsageTotals } from "../services/quality/policy-usage.js";

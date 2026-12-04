@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import { activityLog, issues, operatorDecisions, workflowRuns, type Db } from "@paperclipai/db";
-import type { OperatorDecisionResult } from "@paperclipai/shared/types/operator-decision";
+import { activityLog, issues, operatorDecisions, workflowRuns, type Db } from "@paperwork/db";
+import type { OperatorDecisionResult } from "@paperwork/shared/types/operator-decision";
 import { conflict } from "../../errors.js";
 import {
   evaluateRecoveryAdviceIdentity,

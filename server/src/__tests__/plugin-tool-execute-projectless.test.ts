@@ -1,6 +1,6 @@
 import express from "express";
 import request from "supertest";
-import { pluginToolExecutionReceipts } from "@paperclipai/db";
+import { pluginToolExecutionReceipts } from "@paperwork/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../middleware/index.js";
 import { pluginToolExecuteRoutes } from "../routes/plugin-tool-execute.js";

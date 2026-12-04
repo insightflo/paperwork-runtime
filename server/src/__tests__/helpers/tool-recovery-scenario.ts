@@ -12,8 +12,8 @@ import {
   workflowDefinitions,
   workflowRuns,
   workflowStepRuns,
-} from "@paperclipai/db";
-import type { createDb } from "@paperclipai/db";
+} from "@paperwork/db";
+import type { createDb } from "@paperwork/db";
 import { insertFrozenWorkflowRun } from "./frozen-workflow-run.js";
 
 const FAILED_STARTED_AT = new Date("2026-07-06T04:52:47.000Z");
