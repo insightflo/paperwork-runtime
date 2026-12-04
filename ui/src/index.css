@@ -234,24 +234,19 @@
   body *, body *::before, body *::after { color: #000 !important; background-color: transparent !important; box-shadow: none !important; text-shadow: none !important; }
   .tactile-card, .pw-sheet, table, tr { break-inside: avoid; }
 }
-/* MDXEditor theme integration */
+/* Markdown editor theme integration */
 .paperwork-mdxeditor-scope, .paperwork-mdxeditor {
-  --baseBase: var(--background); --baseBg: transparent; --baseBgSubtle: color-mix(in oklab, var(--accent) 35%, transparent); --baseLine: var(--border);
-  --baseSolid: var(--muted-foreground); --baseSolidHover: var(--foreground); --baseText: var(--muted-foreground); --baseBorderColor: var(--border);
-  --baseBorder: var(--border); --baseBorderHover: var(--ring); --baseTextContrast: var(--foreground); --baseTextContrastMuted: var(--muted-foreground);
-  --baseTextEmphasis: var(--foreground); --basePageBg: var(--background); --baseRadius: var(--radius); --baseLineHeight: 1.5;
-  --accentBorder: color-mix(in oklab, var(--primary) 35%, var(--border)); --accentSolid: var(--primary); --accentSolidHover: var(--primary);
-  --accentLine: color-mix(in oklab, var(--primary) 20%, transparent); --accentBg: var(--accent);
-  --accentBgHover: color-mix(in oklab, var(--accent) 80%, var(--background));
-  --accentBgActive: color-mix(in oklab, var(--accent) 72%, var(--background)); --accentText: var(--accent-foreground); font-family: inherit;
+  font-family: inherit;
   font-size: 0.875rem; line-height: 1.5; color: var(--foreground);
 }
-.paperwork-mdxeditor-scope [class*="_iconButton_"], .paperwork-mdxeditor [class*="_iconButton_"] { color: var(--baseText); }
-.paperwork-mdxeditor-scope [class*="_iconButton_"]:hover, .paperwork-mdxeditor [class*="_iconButton_"]:hover { color: var(--baseTextContrast); }
 .paperwork-mdxeditor .mdxeditor-root-contenteditable { min-height: 2.5rem; padding: 0; line-height: 1.5; }
-.paperwork-mdxeditor [class*="_contentEditable_"] { padding: 0.375rem 0.625rem !important; }
-.paperwork-mdxeditor--borderless [class*="_contentEditable_"] { padding: 0 !important; }
-.paperwork-mdxeditor [class*="_placeholder_"] { font-family: inherit; font-size: 0.875rem; line-height: 1.5; color: var(--muted-foreground); }
+.paperwork-mdxeditor .paperwork-mdxeditor-editable { padding: 0.375rem 0.625rem; }
+.paperwork-mdxeditor--borderless .paperwork-mdxeditor-editable { padding: 0; }
+.paperwork-mdxeditor .paperwork-mdxeditor-placeholder {
+  position: absolute; top: 0.375rem; left: 0.625rem; pointer-events: none; user-select: none;
+  font-family: inherit; font-size: 0.875rem; line-height: 1.5; color: var(--muted-foreground);
+}
+.paperwork-mdxeditor--borderless .paperwork-mdxeditor-placeholder { top: 0; left: 0; }
 .paperwork-mdxeditor-content { font-family: inherit; font-size: inherit; line-height: inherit; color: inherit; }
 .paperwork-edit-in-place-content { font-size: 0.9375rem; line-height: 1.75rem; }
 .paperwork-mdxeditor-content > *:first-child { margin-top: 0; }
@@ -274,29 +269,8 @@
 .paperwork-mdxeditor-content blockquote { margin: 1.2em 0; padding-left: 1em; border-left: 3px solid var(--border); color: var(--muted-foreground); line-height: inherit; }
 .paperwork-mdxeditor-content code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size: 0.78em; }
 .paperwork-mdxeditor-content pre {
-  margin: 0.4rem 0; padding: 0; border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent); border-radius: calc(var(--radius) - 3px);
+  margin: 0.4rem 0; padding: 0.5rem 0.65rem; border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent); border-radius: calc(var(--radius) - 3px);
   background: #1e1e2e; color: #cdd6f4; overflow-x: auto;
-}
-/* Dark theme for CodeMirror code blocks inside the MDXEditor.
-   Overrides the default cm6-theme-basic-light that MDXEditor bundles. */
-.paperwork-mdxeditor .cm-editor { background-color: #1e1e2e !important; color: #cdd6f4 !important; font-size: 0.78em; }
-.paperwork-mdxeditor .cm-gutters { background-color: #181825 !important; color: #585b70 !important; border-right: 1px solid #313244 !important; }
-.paperwork-mdxeditor .cm-activeLineGutter { background-color: #1e1e2e !important; }
-.paperwork-mdxeditor .cm-activeLine { background-color: color-mix(in oklab, #cdd6f4 5%, transparent) !important; }
-.paperwork-mdxeditor .cm-cursor, .paperwork-mdxeditor .cm-dropCursor { border-left-color: #cdd6f4 !important; }
-.paperwork-mdxeditor .cm-selectionBackground { background-color: color-mix(in oklab, #89b4fa 25%, transparent) !important; }
-.paperwork-mdxeditor .cm-focused .cm-selectionBackground { background-color: color-mix(in oklab, #89b4fa 30%, transparent) !important; }
-.paperwork-mdxeditor .cm-content { caret-color: #cdd6f4; }
-/* MDXEditor code block language selector – show on hover only */
-.paperwork-mdxeditor-content [class*="_codeMirrorWrapper_"] { position: relative; }
-.paperwork-mdxeditor-content [class*="_codeMirrorToolbar_"], .paperwork-mdxeditor-content [class*="_codeBlockToolbar_"] {
-  position: absolute; top: 0.25rem; right: 0.25rem; z-index: 2; opacity: 0; transition: opacity 150ms ease;
-}
-.paperwork-mdxeditor-content [class*="_codeMirrorToolbar_"] select, .paperwork-mdxeditor-content [class*="_codeBlockToolbar_"] select {
-  background-color: #313244; color: #cdd6f4; border-color: #45475a;
-}
-.paperwork-mdxeditor-content [class*="_codeMirrorWrapper_"]:hover [class*="_codeMirrorToolbar_"], .paperwork-mdxeditor-content [class*="_codeMirrorWrapper_"]:hover [class*="_codeBlockToolbar_"], .paperwork-mdxeditor-content [class*="_codeMirrorWrapper_"]:focus-within [class*="_codeMirrorToolbar_"], .paperwork-mdxeditor-content [class*="_codeMirrorWrapper_"]:focus-within [class*="_codeBlockToolbar_"] {
-  opacity: 1;
 }
 /* Rendered markdown code blocks & inline code (prose/MarkdownBody context).
    Dark theme code blocks with compact sizing.
@@ -354,10 +328,4 @@
 a.paperwork-project-mention-chip {
   display: inline-flex; align-items: center; gap: 0.25rem; margin: 0 0.1rem; padding: 0.05rem 0.45rem; border: 1px solid var(--border);
   border-radius: 999px; font-size: 0.75rem; line-height: 1.3; text-decoration: none; vertical-align: baseline; white-space: nowrap;
-}
-/* Keep MDXEditor popups above app dialogs, even when they portal to <body>. */
-[class*="_popupContainer_"] { z-index: 81 !important; }
-[class*="_dialogOverlay_"] { z-index: 80; }
-[class*="_dialogContent_"], [class*="_largeDialogContent_"], [class*="_popoverContent_"], [class*="_linkDialogPopoverContent_"], [class*="_tableColumnEditorPopoverContent_"], [class*="_toolbarButtonDropdownContainer_"], [class*="_toolbarNodeKindSelectContainer_"] {
-  z-index: 81 !important;
 }
