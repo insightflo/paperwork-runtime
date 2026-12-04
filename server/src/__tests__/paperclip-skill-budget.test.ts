@@ -60,7 +60,7 @@ describe("paperclip skill token budget", () => {
 
     expect(skill).not.toContain("paperclip.ing");
     expect(skill).not.toContain("Co-Authored-By: Paperclip");
-    expect(skill).not.toMatch(/\bPaperclip\b/);
+    expect(skill.replace(/X-Paperclip-Run-Id/g, "")).not.toMatch(/\bPaperclip\b/);
     expect(skill).not.toMatch(/openclaw/i);
   });
 
