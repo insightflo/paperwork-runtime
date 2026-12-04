@@ -22,6 +22,8 @@ import {
   instanceUserRoles,
   type Db,
 } from "@paperclipai/db";
+import { buildEmbeddedPostgresUrls, resolveDbBackupFilenamePrefix } from "@paperclipai/db/db-defaults";
+import { readPaperworkEnv } from "@paperclipai/shared/env-compat";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
 import { configureHttpServerTransport, finishHttpServerShutdownAfterDrain, startHttpServerShutdown } from "./http-transport.js";
@@ -245,15 +247,9 @@ export async function startServer(): Promise<StartedServer> {
 
 async function startServerWithRuntime(context: ServerShutdownContext): Promise<StartedServer> {
   const config = loadConfig();
-  if (process.env.PAPERCLIP_SECRETS_PROVIDER === undefined) {
-    process.env.PAPERCLIP_SECRETS_PROVIDER = config.secretsProvider;
-  }
-  if (process.env.PAPERCLIP_SECRETS_STRICT_MODE === undefined) {
-    process.env.PAPERCLIP_SECRETS_STRICT_MODE = config.secretsStrictMode ? "true" : "false";
-  }
-  if (process.env.PAPERCLIP_SECRETS_MASTER_KEY_FILE === undefined) {
-    process.env.PAPERCLIP_SECRETS_MASTER_KEY_FILE = config.secretsMasterKeyFilePath;
-  }
+  if (readPaperworkEnv("PAPERWORK_SECRETS_PROVIDER") === undefined) process.env.PAPERCLIP_SECRETS_PROVIDER = config.secretsProvider;
+  if (readPaperworkEnv("PAPERWORK_SECRETS_STRICT_MODE") === undefined) process.env.PAPERCLIP_SECRETS_STRICT_MODE = config.secretsStrictMode ? "true" : "false";
+  if (readPaperworkEnv("PAPERWORK_SECRETS_MASTER_KEY_FILE") === undefined) process.env.PAPERCLIP_SECRETS_MASTER_KEY_FILE = config.secretsMasterKeyFilePath;
   
   type MigrationSummary =
     | "skipped"
@@ -489,20 +485,20 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       }
     };
   
+    const configuredUrls = buildEmbeddedPostgresUrls(configuredPort);
     const runningPid = getRunningPid();
     if (runningPid) {
       logger.warn(`Embedded PostgreSQL already running; reusing existing process (pid=${runningPid}, port=${port})`);
     } else {
-      const configuredAdminConnectionString = `postgres://paperclip:paperclip@127.0.0.1:${configuredPort}/postgres`;
       try {
-        const actualDataDir = await getPostgresDataDirectory(configuredAdminConnectionString);
+        const actualDataDir = await getPostgresDataDirectory(configuredUrls.adminConnectionString);
         if (
           typeof actualDataDir !== "string" ||
           resolve(actualDataDir) !== resolve(dataDir)
         ) {
           throw new Error("reachable postgres does not use the expected embedded data directory");
         }
-        await ensurePostgresDatabase(configuredAdminConnectionString, "paperclip");
+        await ensurePostgresDatabase(configuredUrls.adminConnectionString, configuredUrls.database);
         logger.warn(
           `Embedded PostgreSQL appears to already be reachable without a pid file; reusing existing server on configured port ${configuredPort}`,
         );
@@ -515,8 +511,8 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
         logger.info(`Using embedded PostgreSQL because no DATABASE_URL set (dataDir=${dataDir}, port=${port})`);
         embeddedPostgres = new EmbeddedPostgres({
           databaseDir: dataDir,
-          user: "paperclip",
-          password: "paperclip",
+          user: configuredUrls.user,
+          password: configuredUrls.password,
           port,
           persistent: true,
           initdbFlags: ["--encoding=UTF8", "--locale=C"],
@@ -551,13 +547,13 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       }
     }
   
-    const embeddedAdminConnectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/postgres`;
-    const dbStatus = await ensurePostgresDatabase(embeddedAdminConnectionString, "paperclip");
+    const embeddedUrls = buildEmbeddedPostgresUrls(port);
+    const dbStatus = await ensurePostgresDatabase(embeddedUrls.adminConnectionString, embeddedUrls.database);
     if (dbStatus === "created") {
-      logger.info("Created embedded PostgreSQL database: paperclip");
+      logger.info(`Created embedded PostgreSQL database: ${embeddedUrls.database}`);
     }
   
-    const embeddedConnectionString = `postgres://paperclip:paperclip@127.0.0.1:${port}/paperclip`;
+    const embeddedConnectionString = embeddedUrls.connectionString;
     const shouldAutoApplyFirstRunMigrations = !clusterAlreadyInitialized || dbStatus === "created";
     if (shouldAutoApplyFirstRunMigrations) {
       logger.info("Detected first-run embedded PostgreSQL setup; applying pending migrations automatically");
@@ -742,7 +738,7 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
             connectionString: activeDatabaseConnectionString,
             backupDir: config.databaseBackupDir,
             retentionDays: config.databaseBackupRetentionDays,
-            filenamePrefix: "paperclip",
+            filenamePrefix: resolveDbBackupFilenamePrefix(),
           });
           logger.info(
             {
