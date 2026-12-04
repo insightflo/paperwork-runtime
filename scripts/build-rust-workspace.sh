@@ -24,7 +24,6 @@ ARTIFACTS=(
   "fs-scan:paperclip-fs-scan"
   "heartbeat-core:paperclip-heartbeat-core"
   "kb-core:paperclip-kb-core"
-  "log-redactor:libpaperclip_log_redactor.${CDYLIB_EXT}"
   "mission-core:paperclip-mission-core"
   "ops-control:paperclip-ops-control"
   "paperwork-engine:paperwork-engine"
