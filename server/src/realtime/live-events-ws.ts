@@ -22,6 +22,7 @@ import {
   type HeartbeatReplayCursor,
   type UpgradeContext,
 } from "./live-events-auth.js";
+import { attachWsUpgradeRouter, rejectUpgrade, type WsUpgradeHandler } from "./ws-upgrade-router.js";
 
 export { authorizeUpgrade, parseHeartbeatReplayCursors } from "./live-events-auth.js";
 export type { HeartbeatReplayCursor, UpgradeContext } from "./live-events-auth.js";
@@ -61,12 +62,6 @@ const { WebSocket, WebSocketServer } = require("ws") as {
 
 interface IncomingMessageWithContext extends IncomingMessage {
   paperclipUpgradeContext?: UpgradeContext;
-}
-
-function rejectUpgrade(socket: Duplex, statusLine: string, message: string) {
-  const safe = message.replace(/[\r\n]+/g, " ").trim();
-  socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n${safe}`);
-  socket.destroy();
 }
 
 function parseCompanyId(pathname: string) {
@@ -155,6 +150,41 @@ async function listHeartbeatRunEventsForReplay(
     .limit(Math.max(1, Math.min(limit, 250)));
 }
 
+function createLiveEventsUpgradeHandler(
+  wss: WsServer,
+  db: Db,
+  opts: {
+    deploymentMode: DeploymentMode;
+    resolveSessionFromHeaders?: (headers: Headers) => Promise<BetterAuthSessionResult | null>;
+  },
+): WsUpgradeHandler {
+  return (req, socket, head, url) => {
+    const companyId = parseCompanyId(url.pathname);
+    if (!companyId) return false;
+
+    void authorizeUpgrade(db, req, companyId, url, {
+      deploymentMode: opts.deploymentMode,
+      resolveSessionFromHeaders: opts.resolveSessionFromHeaders,
+    })
+      .then((context) => {
+        if (!context) {
+          rejectUpgrade(socket, "403 Forbidden", "forbidden");
+          return;
+        }
+        const reqWithContext = req as IncomingMessageWithContext;
+        reqWithContext.paperclipUpgradeContext = context;
+        wss.handleUpgrade(req, socket, head, (ws: WsSocket) => {
+          wss.emit("connection", ws, reqWithContext);
+        });
+      })
+      .catch((err) => {
+        logger.error({ err, path: req.url }, "failed websocket upgrade authorization");
+        rejectUpgrade(socket, "500 Internal Server Error", "upgrade failed");
+      });
+    return true;
+  };
+}
+
 export function setupLiveEventsWebSocketServer(
   server: HttpServer,
   db: Db,
@@ -239,41 +269,7 @@ export function setupLiveEventsWebSocketServer(
     void stopPgBus?.();
   });
 
-  server.on("upgrade", (req, socket, head) => {
-    if (!req.url) {
-      rejectUpgrade(socket, "400 Bad Request", "missing url");
-      return;
-    }
-
-    const url = new URL(req.url, "http://localhost");
-    const companyId = parseCompanyId(url.pathname);
-    if (!companyId) {
-      socket.destroy();
-      return;
-    }
-
-    void authorizeUpgrade(db, req, companyId, url, {
-      deploymentMode: opts.deploymentMode,
-      resolveSessionFromHeaders: opts.resolveSessionFromHeaders,
-    })
-      .then((context) => {
-        if (!context) {
-          rejectUpgrade(socket, "403 Forbidden", "forbidden");
-          return;
-        }
-
-        const reqWithContext = req as IncomingMessageWithContext;
-        reqWithContext.paperclipUpgradeContext = context;
-
-        wss.handleUpgrade(req, socket, head, (ws: WsSocket) => {
-          wss.emit("connection", ws, reqWithContext);
-        });
-      })
-      .catch((err) => {
-        logger.error({ err, path: req.url }, "failed websocket upgrade authorization");
-        rejectUpgrade(socket, "500 Internal Server Error", "upgrade failed");
-      });
-  });
+  attachWsUpgradeRouter(server, [createLiveEventsUpgradeHandler(wss, db, opts)]);
 
   return wss;
 }
