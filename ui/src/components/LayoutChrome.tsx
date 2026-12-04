@@ -9,9 +9,10 @@ import { heartbeatsApi } from "../api/heartbeats";
 import { queryKeys } from "../lib/queryKeys";
 import { useAfterInitialPaint } from "../hooks/useAfterInitialPaint";
 import { DEFAULT_INSTANCE_SETTINGS_PATH, normalizeRememberedInstanceSettingsPath } from "../lib/instance-settings";
+import { readPaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 
-export const INSTANCE_SETTINGS_MEMORY_KEY = "paperclip.lastInstanceSettingsPath";
+export const INSTANCE_SETTINGS_MEMORY_KEY = "paperwork.lastInstanceSettingsPath";
 
 const LazyNewIssueDialog = lazy(async () => ({ default: (await import("./NewIssueDialog")).NewIssueDialog }));
 const LazyNewProjectDialog = lazy(async () => ({ default: (await import("./NewProjectDialog")).NewProjectDialog }));
@@ -32,12 +33,7 @@ export function DialogMounts() {
 }
 
 export function readRememberedInstanceSettingsPath(): string {
-  if (typeof window === "undefined") return DEFAULT_INSTANCE_SETTINGS_PATH;
-  try {
-    return normalizeRememberedInstanceSettingsPath(window.localStorage.getItem(INSTANCE_SETTINGS_MEMORY_KEY));
-  } catch {
-    return DEFAULT_INSTANCE_SETTINGS_PATH;
-  }
+  return normalizeRememberedInstanceSettingsPath(readPaperworkStorageItem(INSTANCE_SETTINGS_MEMORY_KEY));
 }
 
 export function useAutoCompactSidebar(isMobile: boolean, setSidebarOpen: (open: boolean) => void) {
