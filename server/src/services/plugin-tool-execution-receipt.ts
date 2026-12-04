@@ -7,8 +7,7 @@ import {
   decodeRetainedToolOutcome, encodeRetainedToolRequest, jsonEqual, requestForRow, ToolReceiptPersistenceError, validRequest,
   type JsonValue, type OriginalWorkflowAuthority, type ReceiptDb, type RetainedToolRequest,
 } from "./plugin-tool-receipt-envelope.js";
-import type { ObservedToolExecution } from "./plugin-tool-observation.js";
-import { TOOL_NAMESPACE_SEPARATOR } from "./plugin-tool-registry.js";
+import { TOOL_NAMESPACE_SEPARATOR, type ObservedToolExecution } from "./workflow/tool-execution-types.js";
 import { deferredBeforeStartSchema, runtimeExecutionIdentitySchema } from "./runtime-execution-lifecycle.js";
 import { z } from "zod";
 
