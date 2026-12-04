@@ -10,7 +10,7 @@
 //! shared tokio-postgres transaction: SELECT ... FOR UPDATE, then the fenced
 //! UPDATE from the domain crate's SQL constants (sync-postgres row decode is
 //! re-implemented locally because the transaction flavors differ).
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_issue::{clamp_list_limit, Issue, IssuePriority, IssueStatus, IssueWorkProduct, SQL_CHECKOUT_ISSUE_FENCED, SQL_GET_ISSUE_BY_ID, SQL_LIST_ISSUE_WORK_PRODUCTS, SQL_LIST_ISSUES_BY_COMPANY, SQL_LOCK_ISSUE_FOR_UPDATE, SQL_RELEASE_ISSUE_CHECKOUT_FENCED, SQL_TRANSITION_ISSUE_STATUS_FENCED};
 use serde::Deserialize;
 use serde_json::{json, Value};

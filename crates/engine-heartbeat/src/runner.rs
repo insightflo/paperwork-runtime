@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Agent process runner: validates run specs and executes local agent adapters
 //! under the process supervisor, mapping outcomes onto engine run results.
-use paperclip_process_supervisor::{
+use paperwork_process_supervisor::{
     run_supervised, IsolatedEnvSpec, SupervisedOutcome, SupervisedSpawnSpec, SupervisionError};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};

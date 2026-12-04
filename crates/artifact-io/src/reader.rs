@@ -111,7 +111,7 @@ pub(crate) fn read_pinned_bytes(
 
 pub(crate) fn run_read(args: &[String]) -> Result<(), String> {
     if args.len() != 4 {
-        return Err("usage: paperclip-artifact-io read <relative> <dev> <ino> <max_bytes>".to_string());
+        return Err("usage: paperwork-artifact-io read <relative> <dev> <ino> <max_bytes>".to_string());
     }
     let dev = args[1]
         .parse::<i128>()

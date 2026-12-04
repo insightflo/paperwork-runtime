@@ -273,7 +273,7 @@ fn main() {
             &payload, "command"
         ))),
         _ => {
-            eprintln!("usage: paperclip-runtime-guard-core <extract-command|clean-token|broad-scan|tokenize|strip-comments|normalize|segments|variables> [--input-file <path>]");
+            eprintln!("usage: paperwork-runtime-guard-core <extract-command|clean-token|broad-scan|tokenize|strip-comments|normalize|segments|variables> [--input-file <path>]");
             process::exit(1);
         }
     };

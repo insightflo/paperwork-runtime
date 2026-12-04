@@ -6,7 +6,7 @@
 //! fail-closed: non-object params or schema mismatch => -32602 and domain
 //! rejections (empty required text, malformed inventory/metadata) fire before
 //! any PG I/O.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_skill::{SkillCompatibility, SkillRow, SkillSourceType, SkillTrustLevel, SQL_DELETE_SKILL, SQL_GET_SKILL_BY_ID, SQL_GET_SKILL_BY_KEY, SQL_LIST_COMPANY_SKILLS, SQL_UPSERT_SKILL};
 use serde::Deserialize;
 use serde_json::{json, Value};

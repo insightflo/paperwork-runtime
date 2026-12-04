@@ -733,209 +733,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "paperclip-artifact-io"
+name = "paperwork-artifact-io"
 version = "0.1.0"
 dependencies = [
  "base64",
  "libc",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-claude-quota-pty"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-cli-runtime"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-db-backup"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "flate2",
- "postgres",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-fs-scan"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "paperclip-heartbeat-core"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-kb-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "unicode-normalization",
-]
-
-[[package]]
-name = "paperclip-mission-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-ops-control"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "paperclip-process-supervisor"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-provider-auth-core"
-version = "0.1.0"
-dependencies = [
- "paperclip-provider-runtime-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-provider-runtime-core"
-version = "0.1.0"
-dependencies = [
- "hex",
- "libc",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "paperclip-qa-file-owner"
-version = "0.1.0"
-dependencies = [
- "base64",
- "libc",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "paperclip-quota-router"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-redactor-core"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-run-log"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "paperclip-runtime-guard-core"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-schedule-core"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-settler"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "libc",
- "postgres",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "paperclip-tool-hygiene-core"
-version = "0.1.0"
-dependencies = [
- "icu_collator",
- "icu_locale_core",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "paperclip-verdict-core"
-version = "0.1.0"
-dependencies = [
- "regex",
- "serde_json",
-]
-
-[[package]]
-name = "paperclip-workflow-core"
-version = "0.1.0"
-dependencies = [
- "icu_collator",
- "icu_locale_core",
- "regex",
  "serde",
  "serde_json",
 ]
@@ -944,9 +746,9 @@ dependencies = [
 name = "paperwork-bot-runtime"
 version = "0.1.0"
 dependencies = [
- "paperclip-ops-control",
- "paperclip-process-supervisor",
- "paperclip-redactor-core",
+ "paperwork-ops-control",
+ "paperwork-process-supervisor",
+ "paperwork-redactor-core",
  "rcgen",
  "rustls",
  "rustls-native-certs 0.8.5",
@@ -959,14 +761,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperwork-claude-quota-pty"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-cli-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-db-backup"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "postgres",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paperwork-engine"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "paperclip-provider-auth-core",
- "paperclip-provider-runtime-core",
- "paperclip-quota-router",
- "paperclip-redactor-core",
  "paperwork-engine-activity",
  "paperwork-engine-agent",
  "paperwork-engine-approval",
@@ -985,6 +812,10 @@ dependencies = [
  "paperwork-engine-wiki",
  "paperwork-engine-workflow",
  "paperwork-engine-worktree",
+ "paperwork-provider-auth-core",
+ "paperwork-provider-runtime-core",
+ "paperwork-quota-router",
+ "paperwork-redactor-core",
  "serde",
  "serde_json",
  "socket2",
@@ -1075,7 +906,7 @@ name = "paperwork-engine-heartbeat"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "paperclip-process-supervisor",
+ "paperwork-process-supervisor",
  "postgres",
  "serde",
  "serde_json",
@@ -1190,6 +1021,175 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "paperwork-fs-scan"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "paperwork-heartbeat-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-kb-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "paperwork-mission-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-ops-control"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "paperwork-process-supervisor"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-provider-auth-core"
+version = "0.1.0"
+dependencies = [
+ "paperwork-provider-runtime-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-provider-runtime-core"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "paperwork-qa-file-owner"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "libc",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "paperwork-quota-router"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-redactor-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-run-log"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "paperwork-runtime-guard-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-schedule-core"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-settler"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "postgres",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "paperwork-tool-hygiene-core"
+version = "0.1.0"
+dependencies = [
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "paperwork-verdict-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "paperwork-workflow-core"
+version = "0.1.0"
+dependencies = [
+ "icu_collator",
+ "icu_locale_core",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

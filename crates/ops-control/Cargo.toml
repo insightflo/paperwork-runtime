@@ -1,5 +1,5 @@
 [package]
-name = "paperclip-ops-control"
+name = "paperwork-ops-control"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true

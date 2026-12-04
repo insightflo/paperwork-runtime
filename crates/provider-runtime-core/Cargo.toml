@@ -1,5 +1,5 @@
 [package]
-name = "paperclip-provider-runtime-core"
+name = "paperwork-provider-runtime-core"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true

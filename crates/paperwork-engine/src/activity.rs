@@ -5,7 +5,7 @@
 //! permit cap, deadline-gated commit (-32001..-32005), driver abort. Param
 //! gates are fail-closed: non-object params or schema mismatch => -32602;
 //! empty actor/resolver fields and non-object details/result rejected pre-I/O.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_activity::{clamp_list_limit, ActorType, ActivityEventRow, OperatorDecisionRow, OperatorDecisionStatus, SQL_APPEND_ACTIVITY_EVENT, SQL_LIST_ACTIVITY_EVENTS, SQL_LIST_OPERATOR_DECISIONS, SQL_RESOLVE_OPERATOR_DECISION_FENCED};
 use serde::Deserialize;
 use serde_json::{json, Value};

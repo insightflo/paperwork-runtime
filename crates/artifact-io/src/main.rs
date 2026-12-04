@@ -155,7 +155,7 @@ fn run() -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("read") => reader::run_read(&args[1..]),
         Some("write") => writer::run_write(&args[1..]),
-        _ => Err("usage: paperclip-artifact-io <read|write> ...".to_string()),
+        _ => Err("usage: paperwork-artifact-io <read|write> ...".to_string()),
     }
 }
 

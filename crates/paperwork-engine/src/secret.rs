@@ -13,7 +13,7 @@
 //! structs, which serialize to the metadata-only key set. Reads return
 //! Step::Done (tx dropped, never committed); the single write commits under
 //! the deadline gate.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_secret::{clamp_list_limit, validate_version_bump, SecretMetadataRow, SecretVersionMetadataRow, SQL_BUMP_SECRET_LATEST_VERSION_FENCED, SQL_GET_SECRET_METADATA_BY_ID, SQL_GET_SECRET_METADATA_BY_NAME, SQL_LIST_SECRET_METADATA, SQL_LIST_SECRET_VERSION_METADATA};
 use serde::Deserialize;
 use serde_json::{json, Value};

@@ -1,4 +1,4 @@
-//! paperclip-schedule-core — stdin/stdout JSON subcommands mirroring the pure
+//! paperwork-schedule-core — stdin/stdout JSON subcommands mirroring the pure
 //! cron surface of server/src/services/cron.ts (parse / validate / next-run).
 //! Domain errors (Err) mirror TS `throw new Error(...)` and go to stderr with
 //! exit 1, matching the established sibling crate convention.
@@ -66,7 +66,7 @@ fn dispatch(subcommand: &str, raw: &[u8]) -> Result<Value, String> {
             })
         }
         other => Err(format!(
-            "usage: paperclip-schedule-core <parse|validate|next-run> (got \"{other}\")"
+            "usage: paperwork-schedule-core <parse|validate|next-run> (got \"{other}\")"
         )),
     }
 }
@@ -74,7 +74,7 @@ fn dispatch(subcommand: &str, raw: &[u8]) -> Result<Value, String> {
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(subcommand) = args.first().map(String::as_str) else {
-        return Err("usage: paperclip-schedule-core <parse|validate|next-run>".to_string());
+        return Err("usage: paperwork-schedule-core <parse|validate|next-run>".to_string());
     };
     let raw = read_stdin_bounded(MAX_STDIN_BYTES)?;
     let out = dispatch(subcommand, &raw)?;
@@ -170,6 +170,6 @@ mod tests {
         let bad = dispatch("validate", br#"{"expression":"60 * * * *"}"#).unwrap();
         assert_eq!(bad, json!({ "valid": false, "error": "Value 60 out of range [0–59] for cron minute field" }));
         assert_eq!(dispatch("parse", br#"{"expression":42}"#), Err("expression must be a string".to_string()));
-        assert!(dispatch("nope", br#"{}"#).unwrap_err().starts_with("usage: paperclip-schedule-core"));
+        assert!(dispatch("nope", br#"{}"#).unwrap_err().starts_with("usage: paperwork-schedule-core"));
     }
 }

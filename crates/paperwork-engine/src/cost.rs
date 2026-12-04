@@ -8,7 +8,7 @@
 //! domain rejections (invalid window, negative tokens, empty provider/model,
 //! out-of-range amounts) fire before any PG I/O.
 use chrono::{DateTime, Utc};
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_cost::{clamp_list_limit, validate_cost_cents, validate_cost_window, BillingType, CompanySpendSnapshotRow, CostEventRow, SQL_GET_COMPANY_SPEND_SNAPSHOT, SQL_INSERT_COST_EVENT, SQL_LIST_COST_EVENTS, SQL_SUM_COMPANY_COST_WINDOW};
 use serde::Deserialize;
 use serde_json::{json, Value};

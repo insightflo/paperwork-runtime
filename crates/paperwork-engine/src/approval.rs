@@ -5,7 +5,7 @@
 //! only DSN apply-or-reject, DNS permit cap, deadline-gated commit (-32001..
 //! -32005), driver abort. Param gates are fail-closed: non-object params or
 //! schema mismatch => -32602; empty decision actors are rejected pre-I/O.
-use paperclip_provider_auth_core::ProbeEnv;
+use paperwork_provider_auth_core::ProbeEnv;
 use paperwork_engine_approval::{clamp_list_limit, classify_resolution_outcome, validate_approval_transition, ApprovalDbError, ApprovalRow, ApprovalStatus, ResolutionOutcome, SQL_CANCEL_APPROVAL_FENCED, SQL_CREATE_APPROVAL, SQL_GET_APPROVAL_BY_ID, SQL_LIST_APPROVALS_BY_COMPANY, SQL_REQUEST_REVISION_FENCED, SQL_RESOLVE_APPROVAL_FENCED, SQL_RESUBMIT_APPROVAL_FENCED};
 use serde::Deserialize;
 use serde_json::{json, Value};

@@ -12,7 +12,7 @@ use flate2::Compression;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BIN: &str = env!("CARGO_BIN_EXE_paperclip-run-log");
+const BIN: &str = env!("CARGO_BIN_EXE_paperwork-run-log");
 
 struct TempDir(PathBuf);
 
@@ -49,7 +49,7 @@ fn run_cmd(subcmd: &str, payload: &str) -> Output {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn paperclip-run-log");
+        .expect("spawn paperwork-run-log");
     child.stdin.take().unwrap().write_all(payload.as_bytes()).expect("stdin");
     child.wait_with_output().expect("wait")
 }

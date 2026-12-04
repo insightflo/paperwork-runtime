@@ -1138,7 +1138,7 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
-        _ => Err("usage: paperclip-cli-runtime <status|sync|logout>".to_string()),
+        _ => Err("usage: paperwork-cli-runtime <status|sync|logout>".to_string()),
     }
 }
 

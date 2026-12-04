@@ -1,4 +1,4 @@
-//! paperclip-heartbeat-core — soft-mode port of the pure heartbeat modules:
+//! paperwork-heartbeat-core — soft-mode port of the pure heartbeat modules:
 //!   Stage 1: server/src/services/heartbeat-failure-classification.ts
 //!            server/src/services/heartbeat-codex-auth-classification.ts
 //!   Stage 2: server/src/services/heartbeat-stability.ts
@@ -16,8 +16,8 @@ mod classify;
 #[allow(dead_code)] mod fairness;
 mod stability;
 
-/// JS-semantics shims — same conventions as paperclip-mission-core/js and
-/// paperclip-workflow-core/js_value.
+/// JS-semantics shims — same conventions as paperwork-mission-core/js and
+/// paperwork-workflow-core/js_value.
 #[rustfmt::skip]
 mod js {
     use regex::Regex;
@@ -231,7 +231,7 @@ fn read_stdin_bounded(max_bytes: usize) -> Result<Vec<u8>, String> {
 fn dispatch(subcommand: &str, raw: &[u8]) -> Result<Value, String> {
     if !SUBCOMMANDS.contains(&subcommand) {
         return Err(format!(
-            "usage: paperclip-heartbeat-core <{}>",
+            "usage: paperwork-heartbeat-core <{}>",
             SUBCOMMANDS.join("|")
         ));
     }
@@ -259,7 +259,7 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(subcommand) = args.first().map(String::as_str) else {
         return Err(format!(
-            "usage: paperclip-heartbeat-core <{}>",
+            "usage: paperwork-heartbeat-core <{}>",
             SUBCOMMANDS.join("|")
         ));
     };

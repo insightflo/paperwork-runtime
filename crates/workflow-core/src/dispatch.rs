@@ -6,7 +6,7 @@
 //!   edge_step/pred_facts_map 헬퍼는 crate root(main.rs)의 것을 공유한다.
 
 use crate::{edge_step, pred_facts_map};
-use paperclip_workflow_core::{
+use paperwork_workflow_core::{
     append_retry_attempt, calculate_workflow_retry_delay_seconds, classify_workflow_step_retry,
     control_flow::{
         classify_step_activation, find_skippable_steps, string_elements, EdgeBearingStep,

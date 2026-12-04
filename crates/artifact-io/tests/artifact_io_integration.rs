@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde_json::{json, Value};
 
-const BIN: &str = env!("CARGO_BIN_EXE_paperclip-artifact-io");
+const BIN: &str = env!("CARGO_BIN_EXE_paperwork-artifact-io");
 
 struct TempDir(PathBuf);
 
