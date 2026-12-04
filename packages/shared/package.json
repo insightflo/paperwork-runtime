@@ -15,12 +15,10 @@
   "exports": {
     ".": {
       "paperwork-dist": "./dist/index.js",
-      "paperclip-dist": "./dist/index.js",
       "default": "./src/index.ts"
     },
     "./*": {
       "paperwork-dist": "./dist/*.js",
-      "paperclip-dist": "./dist/*.js",
       "default": "./src/*.ts"
     }
   },
