@@ -2,6 +2,8 @@
 name = "paperclip-db-backup"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 postgres = "0.19"
