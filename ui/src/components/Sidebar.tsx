@@ -24,7 +24,7 @@ import { useSidebarDensity } from "../lib/sidebar-slide-physics";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
-// [Stage 31B W2] OpenBot-style progressive disclosure: 4 primary items stay visible; every
+// [Stage 31B W2] Paperwork progressive disclosure: 4 primary items stay visible; every
 // remaining nav item lives behind the default-collapsed "운영 · 관리 도구" accordion.
 const TOOLS_OPEN_STORAGE_KEY = "paperwork:sidebar-tools-open";
 

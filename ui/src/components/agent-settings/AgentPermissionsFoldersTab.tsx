@@ -11,7 +11,7 @@ import {
   type AgentMcpAccess,
 } from "./AgentBehaviorTab";
 
-/* ---- Tab 2: 권한 · 폴더 (OpenBot botPolicy) ---- */
+/* ---- Tab 2: 권한 · 폴더 (botPolicy) ---- */
 
 export function addFolderGrant(
   grants: AgentFolderGrant[],
