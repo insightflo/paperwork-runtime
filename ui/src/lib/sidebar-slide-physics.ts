@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { readPaperworkStorageItem, writePaperworkStorageItem } from "./storage-keys";
 
 /** Combo 1 adaptive sidebar physics — 52px icon rail + 0..224px sleek sidebar. */
 export const RAIL_WIDTH_PX = 52;
@@ -7,7 +8,7 @@ export const NAV_PEEK_WIDTH_PX = 168;
 export const NAV_COMPACT_WIDTH_PX = 88;
 export const NAV_COLLAPSED_WIDTH_PX = 0;
 export const CONVERSATION_MIN_WIDTH_PX = 424;
-export const NAV_WIDTH_STORAGE_KEY = "paperclip.navWidth";
+export const NAV_WIDTH_STORAGE_KEY = "paperwork.navWidth";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -75,22 +76,13 @@ export const SidebarDensityContext = createContext<SidebarDensity>({ width: NAV_
 export const useSidebarDensity = () => useContext(SidebarDensityContext);
 
 export function readRememberedNavWidth(): number {
-  if (typeof window === "undefined") return NAV_EXPANDED_WIDTH_PX;
-  try {
-    const raw = window.localStorage.getItem(NAV_WIDTH_STORAGE_KEY);
-    const parsed = raw === null ? NaN : Number(raw);
-    return Number.isFinite(parsed) ? clamp(parsed, 0, NAV_EXPANDED_WIDTH_PX) : NAV_EXPANDED_WIDTH_PX;
-  } catch {
-    return NAV_EXPANDED_WIDTH_PX;
-  }
+  const raw = readPaperworkStorageItem(NAV_WIDTH_STORAGE_KEY);
+  const parsed = raw === null ? NaN : Number(raw);
+  return Number.isFinite(parsed) ? clamp(parsed, 0, NAV_EXPANDED_WIDTH_PX) : NAV_EXPANDED_WIDTH_PX;
 }
 
 export function writeNavWidthPreference(width: number) {
-  try {
-    window.localStorage.setItem(NAV_WIDTH_STORAGE_KEY, String(Math.round(clamp(width, 0, NAV_EXPANDED_WIDTH_PX))));
-  } catch {
-    // Ignore storage failures in restricted environments.
-  }
+  writePaperworkStorageItem(NAV_WIDTH_STORAGE_KEY, String(Math.round(clamp(width, 0, NAV_EXPANDED_WIDTH_PX))));
 }
 
 export interface SidebarSlideController {
