@@ -38,10 +38,11 @@
 //!   Renders the OS service unit (LaunchAgent plist / systemd user unit / Windows scheduled-task
 //!   script) as raw text on stdout for direct redirection into the service file.
 
+mod cli_daemon;
+
+use cli_daemon::{cmd_daemon, cmd_heartbeat, cmd_inbound, DaemonTransportMode};
 use paperwork_bot_runtime::client::{
-    check_compatibility, run_heartbeat_daemon, send_bot_inbound, send_terminal_heartbeat,
-    BackoffConfig, HeartbeatDaemonConfig, ShutdownSignal, DAEMON_VERSION, ENV_BOT_TOKEN,
-    ENV_TERMINAL_TOKEN, PROTOCOL_VERSION,
+    check_compatibility, DAEMON_VERSION, ENV_BOT_TOKEN, ENV_TERMINAL_TOKEN, PROTOCOL_VERSION,
 };
 #[cfg(unix)]
 use paperwork_bot_runtime::control_sock::{
@@ -57,7 +58,9 @@ use paperwork_bot_runtime::endpoint_pairing::{
 use paperwork_bot_runtime::endpoint_protocol::{
     DetectedCli as WireDetectedCli, EndpointUrls, PairRequest, PairResponse,
 };
-use paperwork_bot_runtime::endpoint_runner::{endpoint_file_path, run_endpoint_loop, EndpointRunOptions};
+use paperwork_bot_runtime::endpoint_runner::{
+    endpoint_file_path, run_endpoint_loop, EndpointRunOptions, EndpointTransportMode,
+};
 use paperwork_bot_runtime::endpoint_watch::{scan_workspace, WatchLimits};
 #[cfg(unix)]
 use paperwork_bot_runtime::executor::supervisor_self_test;
@@ -157,111 +160,6 @@ fn cmd_verify_token(args: &[String]) -> Result<Value, String> {
     }))
 }
 
-fn cmd_heartbeat(args: &[String]) -> Result<Value, String> {
-    let server = require_flag(args, "--server")?;
-    let terminal_id = require_flag(args, "--terminal-id")?;
-    let status = find_flag(args, "--status").unwrap_or_else(|| "online".to_string());
-    let hostname = find_flag(args, "--hostname");
-    let timeout_secs: u64 = find_flag(args, "--timeout-secs")
-        .as_deref()
-        .map(|s| {
-            s.parse::<u64>()
-                .map_err(|_| "invalid --timeout-secs".to_string())
-        })
-        .transpose()?
-        .unwrap_or(10);
-
-    let payload = json!({
-        "status": status,
-        "hostname": hostname,
-    });
-
-    let resp = send_terminal_heartbeat(
-        &server,
-        &terminal_id,
-        &payload,
-        Duration::from_secs(timeout_secs),
-    )
-    .map_err(|e| e.to_string())?;
-
-    Ok(json!({
-        "ok": resp.is_success(),
-        "status": resp.status,
-        "body": redact_secrets(&resp.body),
-    }))
-}
-
-fn cmd_daemon(args: &[String]) -> Result<Value, String> {
-    let server = require_flag(args, "--server")?;
-    let terminal_id = require_flag(args, "--terminal-id")?;
-    let interval_secs: u64 = find_flag(args, "--interval-secs")
-        .as_deref()
-        .map(|s| {
-            s.parse::<u64>()
-                .map_err(|_| "invalid --interval-secs".to_string())
-        })
-        .transpose()?
-        .unwrap_or(15);
-    let max_iterations: Option<usize> = find_flag(args, "--max-iterations")
-        .as_deref()
-        .map(|s| {
-            s.parse::<usize>()
-                .map_err(|_| "invalid --max-iterations".to_string())
-        })
-        .transpose()?;
-    let state_path = find_flag(args, "--state-file").map(PathBuf::from);
-    let control_socket_path = find_flag(args, "--socket").map(PathBuf::from);
-    let skip_compat = args.iter().any(|a| a == "--skip-compatibility");
-
-    let cfg = HeartbeatDaemonConfig {
-        base_url: server,
-        terminal_id,
-        payload: json!({ "status": "online" }),
-        interval: Duration::from_secs(interval_secs.max(1)),
-        timeout: Duration::from_secs(10),
-        backoff: BackoffConfig::default(),
-        max_iterations,
-        state_path,
-        control_socket_path,
-        check_compatibility_on_start: !skip_compat,
-    };
-
-    let shutdown = ShutdownSignal::new();
-    let summary = run_heartbeat_daemon(&cfg, &shutdown).map_err(|e| e.to_string())?;
-    serde_json::to_value(summary).map_err(|e| format!("failed to serialize summary: {e}"))
-}
-
-fn cmd_inbound(args: &[String]) -> Result<Value, String> {
-    let server = require_flag(args, "--server")?;
-    let bot_id = require_flag(args, "--bot-id")?;
-    let timeout_secs: u64 = find_flag(args, "--timeout-secs")
-        .as_deref()
-        .map(|s| {
-            s.parse::<u64>()
-                .map_err(|_| "invalid --timeout-secs".to_string())
-        })
-        .transpose()?
-        .unwrap_or(15);
-
-    let raw = read_stdin_to_string()?;
-    let payload: Value =
-        serde_json::from_str(raw.trim()).map_err(|e| format!("invalid inbound JSON: {e}"))?;
-
-    let resp = send_bot_inbound(
-        &server,
-        &bot_id,
-        &payload,
-        Duration::from_secs(timeout_secs),
-    )
-    .map_err(|e| e.to_string())?;
-
-    Ok(json!({
-        "ok": resp.is_success(),
-        "status": resp.status,
-        "body": redact_secrets(&resp.body),
-    }))
-}
-
 #[cfg(unix)]
 fn cmd_ctl(args: &[String]) -> Result<Value, String> {
     let Some(action_raw) = args.first() else {
@@ -303,115 +201,36 @@ fn cmd_doctor(args: &[String]) -> Result<Value, String> {
     let server = find_flag(args, "--server");
     let terminal_id = find_flag(args, "--terminal-id").unwrap_or_else(|| "doctor-check".into());
     let socket_dir_flag = find_flag(args, "--socket-dir").map(PathBuf::from);
-    let timeout_secs: u64 = find_flag(args, "--timeout-secs")
-        .as_deref()
-        .map(|s| {
-            s.parse::<u64>()
-                .map_err(|_| "invalid --timeout-secs".to_string())
-        })
-        .transpose()?
-        .unwrap_or(5);
-
-    // 1. Token env presence & prefix check (NEVER prints raw token)
-    let raw_token = env::var(ENV_TERMINAL_TOKEN)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let timeout_secs: u64 = find_flag(args, "--timeout-secs").as_deref()
+        .map(|s| s.parse::<u64>().map_err(|_| "invalid --timeout-secs".to_string())).transpose()?.unwrap_or(5);
+    let raw_token = env::var(ENV_TERMINAL_TOKEN).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let token_kind = raw_token.as_deref().and_then(validate_token_prefix);
     let token_ok = raw_token.is_some() && token_kind.is_some();
-    let token_check = json!({
-        "ok": token_ok,
-        "envVar": ENV_TERMINAL_TOKEN,
-        "present": raw_token.is_some(),
-        "tokenKind": token_kind,
-    });
-
-    // 2. UDS dir 0700 validation
+    let token_check = json!({ "ok": token_ok, "envVar": ENV_TERMINAL_TOKEN, "present": raw_token.is_some(), "tokenKind": token_kind });
     #[cfg(unix)]
-    let (uds_ok, uds_check) = {
-        let dir_res = match socket_dir_flag {
-            Some(d) => Ok(d),
-            None => default_control_socket_dir(&terminal_id),
-        };
-        match dir_res.and_then(|d| ensure_and_validate_socket_dir(&d)) {
-            Ok(canonical) => (
-                true,
-                json!({
-                    "ok": true,
-                    "dir": canonical.to_string_lossy(),
-                    "mode": "0700",
-                }),
-            ),
-            Err(e) => (
-                false,
-                json!({
-                    "ok": false,
-                    "error": redact_secrets(&e.to_string()),
-                }),
-            ),
-        }
+    let (uds_ok, uds_check) = match socket_dir_flag.map_or_else(|| default_control_socket_dir(&terminal_id), Ok).and_then(|d| ensure_and_validate_socket_dir(&d)) {
+        Ok(c) => (true, json!({ "ok": true, "dir": c.to_string_lossy(), "mode": "0700" })),
+        Err(e) => (false, json!({ "ok": false, "error": redact_secrets(&e.to_string()) })),
     };
     #[cfg(not(unix))]
     let (uds_ok, uds_check) = (false, json!({ "ok": false, "error": "unix required" }));
-
-    // 3. /api/enterprise-bots/compatibility reachability
     let (compat_ok, compat_check) = match server.as_deref() {
-        Some(url) => {
-            match check_compatibility(url, raw_token.as_deref(), Duration::from_secs(timeout_secs))
-            {
-                Ok(res) => (
-                    res.reachable,
-                    json!({
-                        "ok": res.reachable,
-                        "status": res.status,
-                        "protocolVersion": res.protocol_version,
-                        "daemonVersion": res.daemon_version,
-                    }),
-                ),
-                Err(e) => (
-                    false,
-                    json!({
-                        "ok": false,
-                        "error": e.to_string(),
-                    }),
-                ),
-            }
-        }
-        None => (
-            true,
-            json!({
-                "ok": true,
-                "skipped": true,
-                "reason": "no --server flag provided",
-            }),
-        ),
+        Some(url) => match check_compatibility(url, raw_token.as_deref(), Duration::from_secs(timeout_secs)) {
+            Ok(res) => (res.reachable, json!({ "ok": res.reachable, "status": res.status, "protocolVersion": res.protocol_version, "daemonVersion": res.daemon_version })),
+            Err(e) => (false, json!({ "ok": false, "error": e.to_string() })),
+        },
+        None => (true, json!({ "ok": true, "skipped": true, "reason": "no --server flag provided" })),
     };
-
-    // 4. process-supervisor self-test
     #[cfg(unix)]
     let (sup_ok, sup_check) = match supervisor_self_test() {
         Ok(()) => (true, json!({ "ok": true })),
-        Err(e) => (
-            false,
-            json!({
-                "ok": false,
-                "error": redact_secrets(&e.to_string()),
-            }),
-        ),
+        Err(e) => (false, json!({ "ok": false, "error": redact_secrets(&e.to_string()) })),
     };
     #[cfg(not(unix))]
     let (sup_ok, sup_check) = (false, json!({ "ok": false, "error": "unix required" }));
-
     Ok(json!({
-        "ok": token_ok && uds_ok && compat_ok && sup_ok,
-        "daemonVersion": DAEMON_VERSION,
-        "protocolVersion": PROTOCOL_VERSION,
-        "checks": {
-            "tokenEnv": token_check,
-            "controlSocketDir": uds_check,
-            "compatibility": compat_check,
-            "processSupervisor": sup_check,
-        }
+        "ok": token_ok && uds_ok && compat_ok && sup_ok, "daemonVersion": DAEMON_VERSION, "protocolVersion": PROTOCOL_VERSION,
+        "checks": { "tokenEnv": token_check, "controlSocketDir": uds_check, "compatibility": compat_check, "processSupervisor": sup_check },
     }))
 }
 
@@ -537,7 +356,7 @@ fn write_private_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), Stri
 
 fn cmd_endpoint_run(args: &[String]) -> Result<Value, String> {
     let flags = parse_endpoint_flags(args, &["--config", "--cred", "--token-file", "--audit-log",
-        "--poll-ms", "--heartbeat-ms", "--max-ticks"]).map_err(|_| "invalid endpoint-run options")?;
+        "--poll-ms", "--heartbeat-ms", "--max-ticks", "--transport"]).map_err(|_| "invalid endpoint-run options")?;
     let config_path = flags.get("--config").map(PathBuf::from).map(Ok).unwrap_or_else(default_endpoint_config_path)?;
     let credential_path = flags.get("--cred").map(PathBuf::from).map(Ok).unwrap_or_else(default_pairing_credentials_path)?;
     let token_file = flags.get("--token-file").map(PathBuf::from).unwrap_or_else(|| credential_path.with_file_name("device.token"));
@@ -545,9 +364,17 @@ fn cmd_endpoint_run(args: &[String]) -> Result<Value, String> {
     let number = |name: &str, default: u64| -> Result<u64, String> {
         flags.get(name).map_or(Ok(default), |v| v.parse().map_err(|_| format!("invalid {name}")))
     };
+    let transport_mode = flags.get("--transport").map(|v| {
+        DaemonTransportMode::parse(v).map(|m| match m {
+            DaemonTransportMode::Auto => EndpointTransportMode::Auto,
+            DaemonTransportMode::Wss => EndpointTransportMode::Wss,
+            DaemonTransportMode::Http => EndpointTransportMode::Http,
+        })
+    }).transpose()?;
     let summary = run_endpoint_loop(EndpointRunOptions { config_path, credential_path, token_file, audit_log,
         poll_ms: number("--poll-ms", 2000)?, heartbeat_ms: number("--heartbeat-ms", 15000)?,
-        max_ticks: flags.get("--max-ticks").map(|_| number("--max-ticks", 0)).transpose()? })?;
+        max_ticks: flags.get("--max-ticks").map(|_| number("--max-ticks", 0)).transpose()?,
+        transport_mode })?;
     serde_json::to_value(summary).map_err(|_| "cannot serialize endpoint summary".into())
 }
 
