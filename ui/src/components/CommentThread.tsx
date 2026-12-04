@@ -10,6 +10,7 @@ import { MarkdownEditor, type MarkdownEditorRef, type MentionOption } from "./Ma
 import { StatusBadge } from "./StatusBadge";
 import { AgentIcon } from "./AgentIconPicker";
 import { cn, formatDateTime } from "../lib/utils";
+import { readPaperworkStorageItem, removePaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 
 interface CommentWithRunMeta extends IssueComment {
   runId?: string | null;
@@ -54,31 +55,19 @@ interface CommentThreadProps {
 const DRAFT_DEBOUNCE_MS = 800;
 
 function loadDraft(draftKey: string): string {
-  try {
-    return localStorage.getItem(draftKey) ?? "";
-  } catch {
-    return "";
-  }
+  return readPaperworkStorageItem(draftKey) ?? "";
 }
 
 function saveDraft(draftKey: string, value: string) {
-  try {
-    if (value.trim()) {
-      localStorage.setItem(draftKey, value);
-    } else {
-      localStorage.removeItem(draftKey);
-    }
-  } catch {
-    // Ignore localStorage failures.
+  if (value.trim()) {
+    writePaperworkStorageItem(draftKey, value);
+  } else {
+    removePaperworkStorageItem(draftKey);
   }
 }
 
 function clearDraft(draftKey: string) {
-  try {
-    localStorage.removeItem(draftKey);
-  } catch {
-    // Ignore localStorage failures.
-  }
+  removePaperworkStorageItem(draftKey);
 }
 
 function parseReassignment(target: string): CommentReassignment | null {
