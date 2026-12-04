@@ -58,7 +58,7 @@ export interface PiFlavorBuildArgsInput extends AcpFlavorBuildArgsInput {
   thinking: string;
   systemPromptExtension: string;
   skillsDir: string;
-  sessionFile: string;
+  sessionFile: string | null;
 }
 
 export function buildPiArgs(input: PiFlavorBuildArgsInput): string[] {
@@ -75,7 +75,11 @@ export function buildPiArgs(input: PiFlavorBuildArgsInput): string[] {
   if (input.thinking) args.push("--thinking", input.thinking);
 
   args.push("--tools", "read,bash,edit,write,grep,find,ls");
-  args.push("--session", input.sessionFile);
+  if (input.sessionFile) {
+    args.push("--session", input.sessionFile);
+  } else {
+    args.push("--no-session");
+  }
 
   // Add Paperclip skills directory so Pi can load the paperclip skill
   args.push("--skill", input.skillsDir);
@@ -103,6 +107,7 @@ export const piFlavor: PiFlavor = {
     "--thinking",
     "--tools",
     "--session",
+    "--no-session",
     "--skill",
   ],
   sessionCodec,
