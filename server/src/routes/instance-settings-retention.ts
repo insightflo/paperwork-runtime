@@ -1,11 +1,13 @@
 import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
+import type { EffectiveDiskRetentionPolicy } from "@paperclipai/shared/types/disk-retention";
 import {
   DISK_RETENTION_OUT_OF_SCOPE,
   patchInstanceDiskRetentionSettingsSchema,
   runDiskRetentionRequestSchema,
+  validateDiskPressureThresholdOrder,
 } from "@paperclipai/shared/validators/disk-retention";
-import { forbidden } from "../errors.js";
+import { badRequest, forbidden } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { instanceSettingsService, logActivity } from "../services/index.js";
 import {
@@ -14,6 +16,7 @@ import {
   resolveEffectiveDiskRetentionPolicy,
   runDiskRetentionSweep,
 } from "../services/disk-retention/index.js";
+import { getDiskStorageBreakdown } from "../services/disk-retention/storage-breakdown.js";
 import { getActorInfo } from "./authz.js";
 
 function assertCanManageInstanceSettings(req: Request) {
@@ -24,6 +27,15 @@ function assertCanManageInstanceSettings(req: Request) {
     return;
   }
   throw forbidden("Instance admin access required");
+}
+
+function nextThresholdValue(
+  patchVal: number | null | undefined,
+  current: EffectiveDiskRetentionPolicy["diskPressureWarnPercent"],
+): number {
+  if (typeof patchVal === "number") return patchVal;
+  if (patchVal === null) return current.envValue ?? current.defaultValue;
+  return current.value;
 }
 
 export function instanceSettingsRetentionRoutes(db: Db) {
@@ -43,12 +55,32 @@ export function instanceSettingsRetentionRoutes(db: Db) {
     });
   });
 
+  router.get("/instance/settings/retention/storage", async (req, res) => {
+    assertCanManageInstanceSettings(req);
+    res.setHeader("Cache-Control", "no-store");
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    res.json(await getDiskStorageBreakdown(db, { forceRefresh }));
+  });
+
   router.patch(
     "/instance/settings/retention",
     validate(patchInstanceDiskRetentionSettingsSchema),
     async (req, res) => {
       assertCanManageInstanceSettings(req);
       res.setHeader("Cache-Control", "no-store");
+      if (
+        req.body.diskPressureWarnPercent !== undefined ||
+        req.body.diskPressureAutoSweepPercent !== undefined ||
+        req.body.diskPressureCriticalPercent !== undefined
+      ) {
+        const current = await resolveEffectiveDiskRetentionPolicy(db);
+        const orderError = validateDiskPressureThresholdOrder({
+          warn: nextThresholdValue(req.body.diskPressureWarnPercent, current.diskPressureWarnPercent),
+          autoSweep: nextThresholdValue(req.body.diskPressureAutoSweepPercent, current.diskPressureAutoSweepPercent),
+          critical: nextThresholdValue(req.body.diskPressureCriticalPercent, current.diskPressureCriticalPercent),
+        });
+        if (orderError) throw badRequest(orderError);
+      }
       const updated = await svc.updateGeneral({ diskRetention: req.body });
       const actor = getActorInfo(req);
       const companyIds = await svc.listCompanyIds();
