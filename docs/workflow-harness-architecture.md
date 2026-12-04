@@ -21,7 +21,7 @@ isolation are mandatory; everything else stays in TypeScript.
 | --- | --- | --- | --- |
 | Bot daemon, UDS control socket, channel/terminal relay | Rust | `crates/bot-runtime` | Long-lived process, fail-closed control plane |
 | Process supervisor (isolated env, crash-loop backoff, PID tracking) | Rust | `crates/process-supervisor` | Child lifecycle must survive the TS event loop |
-| Streaming secret redactor (chunk-safe across boundaries) | Rust | `crates/redactor-core`, `log-redactor` | Same rules for live streams and persisted logs |
+| Streaming secret redactor (chunk-safe across boundaries) | Rust | `crates/redactor-core` | Same rules for live streams and persisted logs |
 | Deterministic governance policy (bot kind / callable-by rank) | Rust | `crates/bot-runtime` (`governance.rs`) | Pure function, snapshot-testable, no LLM input |
 | EWMA attribution gate | Rust | `crates/bot-runtime` | Fixed-point math, identical on every platform |
 | CRUD, REST API, RBAC, activity logging | TypeScript | `server/`, `packages/` | Fast iteration, Drizzle schema coupling |
