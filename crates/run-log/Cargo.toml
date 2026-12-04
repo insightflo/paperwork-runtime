@@ -2,6 +2,8 @@
 name = "paperclip-run-log"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 flate2 = "1"
