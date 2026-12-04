@@ -243,33 +243,6 @@ export type {
 } from "./access.js";
 export type { QuotaWindow, ProviderQuotaResult } from "./quota.js";
 export type {
-  CompanyPortabilityInclude,
-  CompanyPortabilityEnvInput,
-  CompanyPortabilityFileEntry,
-  CompanyPortabilityCompanyManifestEntry,
-  CompanyPortabilityAgentManifestEntry,
-  CompanyPortabilitySkillManifestEntry,
-  CompanyPortabilityProjectManifestEntry,
-  CompanyPortabilityIssueManifestEntry,
-  CompanyPortabilityManifest,
-  CompanyPortabilityExportResult,
-  CompanyPortabilityExportPreviewFile,
-  CompanyPortabilityExportPreviewResult,
-  CompanyPortabilitySource,
-  CompanyPortabilityImportTarget,
-  CompanyPortabilityAgentSelection,
-  CompanyPortabilityCollisionStrategy,
-  CompanyPortabilityPreviewRequest,
-  CompanyPortabilityPreviewAgentPlan,
-  CompanyPortabilityPreviewProjectPlan,
-  CompanyPortabilityPreviewIssuePlan,
-  CompanyPortabilityPreviewResult,
-  CompanyPortabilityAdapterOverride,
-  CompanyPortabilityImportRequest,
-  CompanyPortabilityImportResult,
-  CompanyPortabilityExportRequest,
-} from "./company-portability.js";
-export type {
   JsonSchema,
   PluginJobDeclaration,
   PluginWebhookDeclaration,
