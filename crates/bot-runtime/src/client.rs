@@ -7,14 +7,15 @@
 
 #[cfg(unix)]
 use crate::control_sock::{ControlSocketServer, DaemonTelemetry};
+pub use crate::http_transport::ENV_ALLOW_REMOTE_HTTP;
+use crate::http_transport::http_request_json;
 use crate::state::{load_state, now_unix_secs, save_state_atomic, PersistedDaemonState};
+use crate::tls::TlsConfig;
 use crate::token::redact_secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::env;
 use std::fmt;
-use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -23,9 +24,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const ENV_TERMINAL_TOKEN: &str = "PAPERWORK_TERMINAL_TOKEN";
 pub const ENV_BOT_TOKEN: &str = "PAPERWORK_BOT_TOKEN";
-/// Opt-in that lifts the loopback-only restriction for plain `http://` server URLs.
-/// Only the exact value `1` counts; any other value (or unset) keeps the restriction.
-pub const ENV_ALLOW_REMOTE_HTTP: &str = "PAPERWORK_BOT_ALLOW_REMOTE_HTTP";
 pub const PROTOCOL_VERSION: &str = "1.0";
 /// Integer sent on the wire: the server's strict telemetry schema requires `protocolVersion`
 /// to be an integer (1..=100), not the dotted string used for local display/state.
@@ -240,220 +238,29 @@ pub fn bot_inbound_path(bot_id: &str) -> Result<String, ClientError> {
     Ok(format!("/api/enterprise-bots/bots/{bot_id}/inbound"))
 }
 
-#[derive(Debug)]
-struct ParsedHttpUrl {
-    host: String,
-    port: u16,
-    base_path: String,
-}
-
-/// Hosts that plain `http://` may target without the remote-HTTP opt-in.
-const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-
-/// True when `host` is a loopback name/literal (`localhost`, `127.0.0.1`, `::1`),
-/// compared case-insensitively. IPv6 hosts must be passed without brackets.
-fn is_loopback_host(host: &str) -> bool {
-    LOOPBACK_HOSTS
-        .iter()
-        .any(|loopback| loopback.eq_ignore_ascii_case(host))
-}
-
-/// Reads the remote plain-HTTP opt-in from the process environment.
-fn remote_plain_http_allowed() -> bool {
-    env::var(ENV_ALLOW_REMOTE_HTTP)
-        .map(|v| v.trim() == "1")
-        .unwrap_or(false)
-}
-
-fn parse_http_url(base_url: &str) -> Result<ParsedHttpUrl, ClientError> {
-    parse_http_url_with_policy(base_url, remote_plain_http_allowed())
-}
-
-/// Actionable rejection for `https://` server URLs. The zero-dependency stdlib client
-/// speaks plain HTTP/1.1 and only trusts loopback targets, so TLS must terminate in a
-/// local proxy in front of the control plane; the message tells the operator exactly that.
-const HTTPS_REJECTION_MESSAGE: &str = "https:// is not supported: paperwork-bot uses a zero-dependency client that speaks plain HTTP to loopback hosts only. Run a local TLS-terminating proxy in front of the HTTPS control plane (or expose it through an http://127.0.0.1:<port> tunnel) and point --server at that loopback http:// URL";
-
-/// Parses a plain `http://` server URL. Non-loopback hosts are rejected unless
-/// `allow_remote_http` is true; the policy is a parameter so tests do not race on
-/// the process environment.
-fn parse_http_url_with_policy(
-    base_url: &str,
-    allow_remote_http: bool,
-) -> Result<ParsedHttpUrl, ClientError> {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.starts_with("https://") {
-        return Err(ClientError::new(HTTPS_REJECTION_MESSAGE));
-    }
-    let rest = trimmed
-        .strip_prefix("http://")
-        .ok_or_else(|| ClientError::new("server URL must start with http://"))?;
-
-    let (authority, base_path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], rest[idx..].to_string()),
-        None => (rest, String::new()),
-    };
-
-    if authority.is_empty() {
-        return Err(ClientError::new("server URL is missing host"));
-    }
-
-    let (host, port) = if let Some(stripped) = authority.strip_prefix('[') {
-        let end = stripped
-            .find(']')
-            .ok_or_else(|| ClientError::new("malformed IPv6 host in server URL"))?;
-        let host = stripped[..end].to_string();
-        let after = &stripped[end + 1..];
-        let port = if let Some(p) = after.strip_prefix(':') {
-            p.parse::<u16>()
-                .map_err(|_| ClientError::new("invalid port in server URL"))?
-        } else if after.is_empty() {
-            80
-        } else {
-            return Err(ClientError::new("malformed authority in server URL"));
-        };
-        (host, port)
-    } else if let Some((h, p)) = authority.rsplit_once(':') {
-        let port = p
-            .parse::<u16>()
-            .map_err(|_| ClientError::new("invalid port in server URL"))?;
-        (h.to_string(), port)
-    } else {
-        (authority.to_string(), 80)
-    };
-
-    if host.is_empty() {
-        return Err(ClientError::new("server URL host is empty"));
-    }
-
-    if !is_loopback_host(&host) && !allow_remote_http {
-        return Err(ClientError::new(format!(
-            "refusing plain http:// to non-loopback host '{host}'; route through a localhost/http proxy or set {ENV_ALLOW_REMOTE_HTTP}=1 to opt in"
-        )));
-    }
-
-    Ok(ParsedHttpUrl {
-        host,
-        port,
-        base_path,
-    })
-}
-
-fn connect_http(parsed: &ParsedHttpUrl, timeout: Duration) -> Result<TcpStream, ClientError> {
-    let addr = (parsed.host.as_str(), parsed.port)
-        .to_socket_addrs()
-        .map_err(|e| ClientError::new(format!("DNS resolution failed: {e}")))?
-        .next()
-        .ok_or_else(|| ClientError::new("could not resolve server address"))?;
-
-    let stream = TcpStream::connect_timeout(&addr, timeout)
-        .map_err(|e| ClientError::new(format!("TCP connect failed: {e}")))?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    Ok(stream)
-}
-
-fn format_host_header(parsed: &ParsedHttpUrl) -> String {
-    if parsed.port == 80 {
-        parsed.host.clone()
-    } else {
-        format!("{}:{}", parsed.host, parsed.port)
-    }
-}
-
-/// Performs a synchronous HTTP/1.1 GET with optional Bearer token.
+/// Performs a synchronous HTTP/1.1 or HTTPS/TLS GET with optional Bearer token.
 pub fn http_get_json(
-    base_url: &str,
-    path: &str,
-    bearer_token: Option<&str>,
-    timeout: Duration,
+    base_url: &str, path: &str, bearer_token: Option<&str>, timeout: Duration,
 ) -> Result<HttpResponse, ClientError> {
-    let parsed = parse_http_url(base_url)?;
-    let full_path = format!("{}{}", parsed.base_path, path);
-    let mut stream = connect_http(&parsed, timeout)?;
-    let host_header = format_host_header(&parsed);
-
-    let auth_header = match bearer_token.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(tok) => format!("Authorization: Bearer {tok}\r\n"),
-        None => String::new(),
-    };
-
-    let request_buf = format!(
-        "GET {full_path} HTTP/1.1\r\nHost: {host_header}\r\nAccept: application/json\r\n{auth_header}Connection: close\r\n\r\n"
-    )
-    .into_bytes();
-
-    stream
-        .write_all(&request_buf)
-        .and_then(|_| stream.flush())
-        .map_err(|e| ClientError::new(format!("HTTP write failed: {e}")))?;
-
-    let mut raw_response = Vec::new();
-    stream
-        .read_to_end(&mut raw_response)
-        .map_err(|e| ClientError::new(format!("HTTP read failed: {e}")))?;
-
-    parse_http_response(&raw_response)
+    let tls = TlsConfig::from_env();
+    let (status, body) = http_request_json(base_url, "GET", path, bearer_token, None, timeout, &tls)
+        .map_err(ClientError::new)?;
+    Ok(HttpResponse { status, body })
 }
 
-/// Performs a synchronous HTTP/1.1 POST with JSON body and Bearer token.
+/// Performs a synchronous HTTP/1.1 or HTTPS/TLS POST with JSON body and Bearer token.
 pub fn http_post_json(
-    base_url: &str,
-    path: &str,
-    bearer_token: &str,
-    payload: &Value,
-    timeout: Duration,
+    base_url: &str, path: &str, bearer_token: &str, payload: &Value, timeout: Duration,
 ) -> Result<HttpResponse, ClientError> {
     if bearer_token.trim().is_empty() {
         return Err(ClientError::new("bearer token must be non-empty"));
     }
-    let parsed = parse_http_url(base_url)?;
-    let full_path = format!("{}{}", parsed.base_path, path);
     let body_bytes = serde_json::to_vec(payload)
         .map_err(|e| ClientError::new(format!("failed to serialize JSON payload: {e}")))?;
-
-    let mut stream = connect_http(&parsed, timeout)?;
-    let host_header = format_host_header(&parsed);
-
-    let mut request_buf = format!(
-        "POST {full_path} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAuthorization: Bearer {bearer_token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body_bytes.len()
-    )
-    .into_bytes();
-    request_buf.extend_from_slice(&body_bytes);
-
-    stream
-        .write_all(&request_buf)
-        .and_then(|_| stream.flush())
-        .map_err(|e| ClientError::new(format!("HTTP write failed: {e}")))?;
-
-    let mut raw_response = Vec::new();
-    stream
-        .read_to_end(&mut raw_response)
-        .map_err(|e| ClientError::new(format!("HTTP read failed: {e}")))?;
-
-    parse_http_response(&raw_response)
-}
-
-fn parse_http_response(raw: &[u8]) -> Result<HttpResponse, ClientError> {
-    let sep = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| ClientError::new("malformed HTTP response: missing header terminator"))?;
-
-    let header_str = std::str::from_utf8(&raw[..sep])
-        .map_err(|_| ClientError::new("malformed HTTP response headers"))?;
-    let status_line = header_str
-        .lines()
-        .next()
-        .ok_or_else(|| ClientError::new("empty HTTP status line"))?;
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| ClientError::new("invalid HTTP status code"))?;
-
-    let body = String::from_utf8_lossy(&raw[sep + 4..]).into_owned();
+    let tls = TlsConfig::from_env();
+    let (status, body) = http_request_json(
+        base_url, "POST", path, Some(bearer_token), Some(&body_bytes), timeout, &tls,
+    ).map_err(ClientError::new)?;
     Ok(HttpResponse { status, body })
 }
 
@@ -846,7 +653,18 @@ fn restore_persisted_state(state_path: Option<&Path>) -> Option<PersistedDaemonS
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http_transport::{
+        is_loopback_host, parse_server_url, parse_server_url_with_policy, ParsedServerUrl,
+    };
+    use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    fn parse_http_url(base_url: &str) -> Result<ParsedServerUrl, ClientError> {
+        parse_server_url(base_url).map_err(ClientError::new)
+    }
+    fn parse_http_url_with_policy(base_url: &str, allow_remote_http: bool) -> Result<ParsedServerUrl, ClientError> {
+        parse_server_url_with_policy(base_url, allow_remote_http).map_err(ClientError::new)
+    }
 
     fn request_json_body(req: &str) -> Value {
         let (_, body) = req.split_once("\r\n\r\n").expect("HTTP header terminator");
@@ -1231,24 +1049,17 @@ mod tests {
     }
 
     #[test]
-    fn parse_http_url_rejects_https_with_actionable_loopback_guidance() {
-        for url in ["https://control.example.com", "https://127.0.0.1:3100/api"] {
-            let err = parse_http_url(url).unwrap_err();
-            assert!(err.message.contains("plain HTTP"), "{}", err.message);
-            assert!(err.message.contains("loopback"), "{}", err.message);
-            assert!(
-                err.message.contains("TLS-terminating proxy"),
-                "{}",
-                err.message
-            );
-            assert!(
-                err.message.contains("http://127.0.0.1:<port>"),
-                "{}",
-                err.message
-            );
-            assert!(err.message.contains("tunnel"), "{}", err.message);
-        }
-        // Plain http:// loopback targets stay accepted.
+    fn parse_http_url_accepts_https_and_rejects_remote_plain_http() {
+        let remote = parse_http_url("https://paperwork.insightflo.si").unwrap();
+        assert_eq!((remote.host.as_str(), remote.port), ("paperwork.insightflo.si", 443));
+        assert!(remote.is_https());
+
+        let custom = parse_http_url("https://127.0.0.1:8443/api").unwrap();
+        assert_eq!((custom.host.as_str(), custom.port), ("127.0.0.1", 8443));
+        assert_eq!(custom.base_path, "/api");
+
+        // Remote plain HTTP remains rejected without opt-in; loopback plain HTTP stays accepted.
+        assert!(parse_http_url_with_policy("http://paperwork.insightflo.si", false).is_err());
         assert!(parse_http_url("http://127.0.0.1:3100").is_ok());
     }
 

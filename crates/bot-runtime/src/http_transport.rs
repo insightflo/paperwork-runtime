@@ -1,10 +1,9 @@
 //! Unified HTTP/1.1 + HTTPS/TLS transport with bounded reads, chunked decoding, and no redirects.
 
-use crate::tls::{connect_tls, TlsConfig};
+use crate::tls::{connect_tcp_with_timeout, connect_tls, TlsConfig};
 use crate::token::redact_secrets;
 use std::env;
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 pub const ENV_ALLOW_REMOTE_HTTP: &str = "PAPERWORK_BOT_ALLOW_REMOTE_HTTP";
@@ -121,19 +120,6 @@ pub fn validate_request_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn connect_plain_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
-    let addr = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| redact_secrets(&format!("DNS resolution failed: {e}")))?
-        .next()
-        .ok_or_else(|| "could not resolve server address".to_string())?;
-    let stream = TcpStream::connect_timeout(&addr, timeout)
-        .map_err(|e| redact_secrets(&format!("TCP connect failed: {e}")))?;
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-    Ok(stream)
-}
-
 fn read_bounded<R: Read>(reader: &mut R, max_bytes: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut buf = [0u8; 8192];
@@ -206,7 +192,7 @@ pub fn http_request_json(
         let mut stream = connect_tls(&parsed.host, parsed.port, timeout, tls)?;
         send_and_read(&mut stream, &request_buf)?
     } else {
-        let mut stream = connect_plain_tcp(&parsed.host, parsed.port, timeout)?;
+        let mut stream = connect_tcp_with_timeout(&parsed.host, parsed.port, timeout)?;
         send_and_read(&mut stream, &request_buf)?
     };
 

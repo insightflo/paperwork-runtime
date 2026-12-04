@@ -98,6 +98,36 @@ pub fn build_client_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, String>
     Ok(Arc::new(config))
 }
 
+/// Resolves `(host, port)` and tries each socket address with `timeout` (handles dual-stack `localhost`).
+pub(crate) fn connect_tcp_with_timeout(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<TcpStream, String> {
+    let addrs: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| redact_secrets(&format!("DNS resolution failed: {e}")))?
+        .collect();
+    if addrs.is_empty() {
+        return Err("could not resolve server address".to_string());
+    }
+    let mut last_err = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(tcp) => {
+                let _ = tcp.set_read_timeout(Some(timeout));
+                let _ = tcp.set_write_timeout(Some(timeout));
+                return Ok(tcp);
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(redact_secrets(&format!(
+        "TCP connect failed: {}",
+        last_err.map_or_else(|| "unknown error".to_string(), |e| e.to_string())
+    )))
+}
+
 /// Opens a TCP socket with timeouts and completes a verified TLS 1.2+ handshake before returning.
 pub fn connect_tls(
     host: &str,
@@ -108,17 +138,7 @@ pub fn connect_tls(
     let config = build_client_config(tls)?;
     let server_name = ServerName::try_from(host.to_string())
         .map_err(|_| redact_secrets(&format!("invalid TLS server name '{host}'")))?;
-
-    let addr = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| redact_secrets(&format!("DNS resolution failed: {e}")))?
-        .next()
-        .ok_or_else(|| "could not resolve server address".to_string())?;
-
-    let tcp = TcpStream::connect_timeout(&addr, timeout)
-        .map_err(|e| redact_secrets(&format!("TCP connect failed: {e}")))?;
-    let _ = tcp.set_read_timeout(Some(timeout));
-    let _ = tcp.set_write_timeout(Some(timeout));
+    let tcp = connect_tcp_with_timeout(host, port, timeout)?;
 
     let conn = ClientConnection::new(config, server_name)
         .map_err(|e| redact_secrets(&format!("TLS client init failed: {e}")))?;
