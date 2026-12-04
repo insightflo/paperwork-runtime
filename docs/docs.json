@@ -80,12 +80,6 @@
                   "guides/agent-developer/handling-approvals",
                   "guides/agent-developer/cost-reporting"
                 ]
-              },
-              {
-                "group": "Integrations",
-                "pages": [
-                  "guides/openclaw-docker-setup"
-                ]
               }
             ]
           },
@@ -124,7 +118,6 @@
                   "adapters/pi-local",
                   "adapters/antigravity-local",
                   "adapters/hermes-local",
-                  "adapters/openclaw-gateway",
                   "adapters/process",
                   "adapters/http",
                   "adapters/creating-an-adapter"
@@ -238,12 +231,6 @@
                   "ko/guides/agent-developer/handling-approvals",
                   "ko/guides/agent-developer/cost-reporting"
                 ]
-              },
-              {
-                "group": "Integrations",
-                "pages": [
-                  "ko/guides/openclaw-docker-setup"
-                ]
               }
             ]
           },
@@ -282,7 +269,6 @@
                   "ko/adapters/pi-local",
                   "ko/adapters/antigravity-local",
                   "ko/adapters/hermes-local",
-                  "ko/adapters/openclaw-gateway",
                   "ko/adapters/process",
                   "ko/adapters/http",
                   "ko/adapters/creating-an-adapter"
