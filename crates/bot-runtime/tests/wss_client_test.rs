@@ -82,6 +82,7 @@ fn base_cfg(server_url: String, tls: TlsConfig) -> WssClientConfig {
 }
 
 #[test]
+#[allow(clippy::result_large_err)]
 fn wss_tls_verifies_header_auth_and_roundtrips_heartbeat_and_command() {
     let (ca_pem, srv_cfg) = make_cert("localhost");
     let ns = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
