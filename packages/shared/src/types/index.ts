@@ -180,23 +180,6 @@ export type {
   SecretProviderDescriptor,
 } from "./secrets.js";
 export type {
-  Routine,
-  RecurringProcedure,
-  RecurringProcedureListItem,
-  RoutineTrigger,
-  RecurringProcedureTrigger,
-  RoutineRun,
-  RecurringProcedureRun,
-  RoutineTriggerSecretMaterial,
-  RecurringProcedureTriggerSecretMaterial,
-  RoutineDetail,
-  RecurringProcedureDetail,
-  RoutineRunSummary,
-  RecurringProcedureRunSummary,
-  RoutineExecutionIssueOrigin,
-  RoutineListItem,
-} from "./routine.js";
-export type {
   WorkflowDefinitionStatus,
   WorkflowExecutionMode,
   WorkflowTriggerSource,
