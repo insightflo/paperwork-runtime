@@ -1,3 +1,5 @@
+import path from "node:path";
+
 export type BuildPaperclipEnvOptions = {
   context?: Record<string, unknown> | null;
   apiUrl?: string | null;
@@ -54,6 +56,22 @@ function readContextPaperclipApiUrl(
   return rawApiBaseUrl ? normalizePaperclipApiUrl(stripApiSuffix(rawApiBaseUrl)) : null;
 }
 
+function readAbsoluteWorkspacePath(
+  workspace: Record<string, unknown> | null,
+  key: string,
+): string | null {
+  const raw = workspace?.[key];
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !path.isAbsolute(trimmed)) return null;
+  return trimmed;
+}
+
+const MANAGED_PAPERWORK_RUNTIME_ENV_KEYS = new Set([
+  "PAPERWORK_RUN_SCRATCH_DIR",
+  "PAPERWORK_AGENT_HOME_DIR",
+]);
+
 export function buildPaperclipEnv(
   agent: { id: string; companyId: string },
   options: BuildPaperclipEnvOptions = {},
@@ -79,11 +97,21 @@ export function buildPaperclipEnv(
     `http://${runtimeHost}:${runtimePort}`;
   vars.PAPERCLIP_API_URL = apiUrl;
   vars.PAPERCLIP_API_BASE_URL = apiBaseUrl(apiUrl);
+  const workspace = asObject(options.context?.paperclipWorkspace);
+  const runScratchDir = readAbsoluteWorkspacePath(workspace, "runScratchDir");
+  if (runScratchDir) {
+    vars.PAPERWORK_RUN_SCRATCH_DIR = runScratchDir;
+  }
+  const agentHome = readAbsoluteWorkspacePath(workspace, "agentHome");
+  if (agentHome) {
+    vars.PAPERWORK_AGENT_HOME_DIR = agentHome;
+    vars.AGENT_HOME = agentHome;
+  }
   return vars;
 }
 
 export function isPaperclipRuntimeEnvKey(key: string): boolean {
-  return key.startsWith("PAPERCLIP_");
+  return key.startsWith("PAPERCLIP_") || MANAGED_PAPERWORK_RUNTIME_ENV_KEYS.has(key);
 }
 
 export function sanitizeInheritedPaperclipEnv(env: NodeJS.ProcessEnv): Record<string, string> {

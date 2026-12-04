@@ -41,6 +41,11 @@ import { createTypesafeProvider, type JudgmentProvider } from "./provider.js";
 import { findSecretOriginPolicyFields, redactForEgress } from "./redact.js";
 import { computeJudgmentCostUsd } from "./pricing.js";
 import { resolveJudgmentModel, resolveJudgmentProviderConfig } from "./provider-config.js";
+import { emitGenerationSpan } from "../../lib/observability/emitters.js";
+import {
+  deriveHeartbeatSpanId, deriveJudgmentSpanId, deriveStepSpanId, deriveWorkflowSpanId,
+  readLangfuseConfig, resolveTraceId,
+} from "../../lib/observability/index.js";
 
 export interface JudgmentServiceDeps {
   /** 기본: env 를 읽는 typesafe provider. 테스트는 목 provider 를 주입한다. */
@@ -140,155 +145,131 @@ export interface JudgmentService {
   askJudgment(input: AskJudgmentInput): Promise<AskJudgmentResult>;
 }
 
+function judgmentParentSpanId(contextType: string, contextId: string): string | undefined {
+  if (contextType === "workflow_run") return deriveWorkflowSpanId(contextId);
+  if (contextType === "workflow_step_run" || contextType === "step_run") return deriveStepSpanId(contextId);
+  return contextType === "heartbeat_run" ? deriveHeartbeatSpanId(contextId) : undefined;
+}
+
+function emitJudgmentSpan(p: {
+  auditId: string; input: AskJudgmentInput; def: { name: string; version: number; providerId: string; modelId: string; originClass?: string };
+  questions: JudgmentQuestion[]; egressStatus: JudgmentEgressStatus; auditedState: JudgmentAskState;
+  status: string; attempts: number; latencyMs: number; secretBlocked: boolean; modelVersion?: string;
+  inputTokens?: number; outputTokens?: number; costUsd?: number | null; answers?: JudgmentAnswer[];
+  confidence?: number; errorMessage?: string | null;
+}): void {
+  const cfg = readLangfuseConfig();
+  if (!cfg.enabled) return;
+  const endMs = Date.now();
+  emitGenerationSpan({
+    traceId: resolveTraceId({
+      workflowRunId: p.input.contextType === "workflow_run" ? p.input.contextId : undefined,
+      heartbeatRunId: p.input.contextType === "heartbeat_run" ? p.input.contextId : undefined,
+      contextId: p.input.contextId, fallbackId: p.auditId,
+    }),
+    spanId: deriveJudgmentSpanId(p.auditId),
+    parentSpanId: judgmentParentSpanId(p.input.contextType, p.input.contextId),
+    name: `llm.judgment.${p.def.name}`, sessionId: p.input.contextId, userId: p.input.companyId,
+    startTimeMs: endMs - Math.max(0, p.latencyMs), endTimeMs: endMs,
+    system: p.def.providerId, requestModel: p.def.modelId, responseModel: p.modelVersion ?? p.def.modelId,
+    inputTokens: p.inputTokens, outputTokens: p.outputTokens, costUsd: p.costUsd ?? undefined,
+    originClass: p.def.originClass, secretBlocked: p.secretBlocked,
+    input: cfg.captureContent ? p.auditedState : { questionNames: p.questions.map((q) => q.name), egressStatus: p.egressStatus },
+    output: cfg.captureContent
+      ? (p.answers ?? { status: p.status, error: p.errorMessage })
+      : { status: p.status, confidence: p.confidence, answerCount: p.answers?.length ?? 0 },
+    errorMessage: p.errorMessage,
+    attributes: {
+      "paperwork.llm_kind": "judgment", "paperwork.judgment_audit_id": p.auditId,
+      "paperwork.judgment_definition": p.def.name, "paperwork.judgment_version": p.def.version,
+      "paperwork.context_type": p.input.contextType, "paperwork.context_id": p.input.contextId,
+      "paperwork.attempts": p.attempts, "paperwork.egress_status": p.egressStatus, "paperwork.origin_class": p.def.originClass,
+    },
+  });
+}
+
+async function recordRefusalAndReturn(db: Db, p: {
+  input: AskJudgmentInput; definitionId: string; def: { name: string; version: number; providerId: string; modelId: string; originClass?: string };
+  auditedState: JudgmentAskState; questions: JudgmentQuestion[]; outcome: "blocked" | "error";
+  error: string; message: string; egress: AskJudgmentEgressInfo; egressFindings?: JudgmentEgressFinding[] | null;
+  secretBlocked: boolean;
+}): Promise<AskJudgmentResult> {
+  const [row] = await db.insert(judgmentCalls).values({
+    companyId: p.input.companyId, definitionId: p.definitionId, definitionVersion: p.def.version,
+    contextType: p.input.contextType, contextId: p.input.contextId,
+    correlationKey: `${p.input.contextType}:${p.input.contextId}`, inputState: p.auditedState,
+    questions: p.questions, outcome: p.outcome, error: p.error, attempts: 0, providerId: p.def.providerId,
+    stateOriginalHash: p.egress.originalHash, egressStatus: p.egress.status,
+    ...(p.egressFindings !== undefined ? { egressFindings: p.egressFindings } : {}),
+  }).returning({ id: judgmentCalls.id });
+  emitJudgmentSpan({
+    auditId: row.id, input: p.input, def: p.def, questions: p.questions, egressStatus: p.egress.status,
+    auditedState: p.auditedState, status: p.outcome, attempts: 0, latencyMs: 0,
+    secretBlocked: p.secretBlocked, errorMessage: p.error,
+  });
+  return { status: p.outcome, auditId: row.id, error: p.error, message: p.message, attempts: 0, egress: p.egress };
+}
+
 export function createJudgmentService(db: Db, deps: JudgmentServiceDeps = {}): JudgmentService {
   return {
     async askJudgment(input: AskJudgmentInput): Promise<AskJudgmentResult> {
-      const [definition] = await db
-        .select()
-        .from(judgmentDefinitions)
-        .where(
-          and(
-            eq(judgmentDefinitions.companyId, input.companyId),
-            eq(judgmentDefinitions.name, input.definitionName),
-            eq(judgmentDefinitions.isActive, true),
-          ),
-        )
-        .orderBy(desc(judgmentDefinitions.version))
-        .limit(1);
+      const [definition] = await db.select().from(judgmentDefinitions)
+        .where(and(eq(judgmentDefinitions.companyId, input.companyId), eq(judgmentDefinitions.name, input.definitionName), eq(judgmentDefinitions.isActive, true)))
+        .orderBy(desc(judgmentDefinitions.version)).limit(1);
 
       if (!definition) {
         return {
-          status: "error",
-          auditId: null,
-          error: "no_active_definition",
+          status: "error", auditId: null, error: "no_active_definition", attempts: 0,
           message: `no active judgment definition '${input.definitionName}' for company ${input.companyId}`,
-          attempts: 0,
         };
       }
 
-      const questions = input.questions ?? assembleQuestions(
-        definition.definition.questions,
-        input.questionOverrides,
-      );
+      const defMeta = {
+        name: definition.name, version: definition.version, providerId: definition.providerId,
+        modelId: definition.modelId, originClass: definition.definition.originClass,
+      };
+      const questions = input.questions ?? assembleQuestions(definition.definition.questions, input.questionOverrides);
       const mode = input.mode ?? "observed";
 
       // --- 집행점: 전송 직전 반출 통제(순서 고정 — 감사행 우선순위와 일치) ---
-      // 0) 항상: 원본 해시 + 규칙 검사를 먼저 돌린다(차단 행에도 검사 결과가 남게).
       const originalHash = hashJudgmentState(input.state);
       const egressScan = redactForEgress(input.state);
-      const egress: AskJudgmentEgressInfo = {
-        status: egressScan.status,
-        findings: egressScan.findings,
-        originalHash,
-      };
-      // 검사본 fixation: 전송본과 감사행 저장본이 같은 객체다(원본 아님).
+      const egress: AskJudgmentEgressInfo = { status: egressScan.status, findings: egressScan.findings, originalHash };
       const auditedState: JudgmentAskState =
         egressScan.status === "error" ? EGRESS_ERROR_PLACEHOLDER : (egressScan.redacted as JudgmentAskState);
+      const findingsOrNull = egressScan.findings.length > 0 ? egressScan.findings : null;
 
       // 1) 하드 거부: 정의가 "secret" 출처면 호출 자체를 차단한다.
       if (definition.definition.originClass === "secret") {
-        const [row] = await db
-          .insert(judgmentCalls)
-          .values({
-            companyId: input.companyId,
-            definitionId: definition.id,
-            definitionVersion: definition.version,
-            contextType: input.contextType,
-            contextId: input.contextId,
-            correlationKey: `${input.contextType}:${input.contextId}`,
-            inputState: auditedState,
-            questions,
-            outcome: "blocked",
-            error: "blocked:definition_origin_class_secret",
-            attempts: 0,
-            providerId: definition.providerId,
-            stateOriginalHash: originalHash,
-            egressStatus: egressScan.status,
-            egressFindings: egressScan.findings.length > 0 ? egressScan.findings : null,
-          })
-          .returning({ id: judgmentCalls.id });
-        return {
-          status: "blocked",
-          auditId: row.id,
-          error: "blocked:definition_origin_class_secret",
-          message:
-            "judgment definition is classified 'secret' — call blocked at egress enforcement point",
-          attempts: 0,
-          egress,
-        };
+        return recordRefusalAndReturn(db, {
+          input, definitionId: definition.id, def: defMeta, auditedState, questions, outcome: "blocked",
+          error: "blocked:definition_origin_class_secret", egress, egressFindings: findingsOrNull, secretBlocked: true,
+          message: "judgment definition is classified 'secret' — call blocked at egress enforcement point",
+        });
       }
 
       // 2) 하드 거부: state 에 "secret" 분류 필드가 있으면 전송 금지.
-      //    (blocked 는 재시도 대상 아님 — 원문 큰 모델 폴백 금지.)
       const secretFields = findSecretOriginPolicyFields(input.state);
       if (secretFields.length > 0) {
-        const [row] = await db
-          .insert(judgmentCalls)
-          .values({
-            companyId: input.companyId,
-            definitionId: definition.id,
-            definitionVersion: definition.version,
-            contextType: input.contextType,
-            contextId: input.contextId,
-            correlationKey: `${input.contextType}:${input.contextId}`,
-            inputState: auditedState,
-            questions,
-            outcome: "blocked",
-            error: `blocked:state_field_origin_policy_secret:${secretFields.length}`,
-            attempts: 0,
-            providerId: definition.providerId,
-            stateOriginalHash: originalHash,
-            egressStatus: egressScan.status,
-            egressFindings: egressScan.findings.length > 0 ? egressScan.findings : null,
-          })
-          .returning({ id: judgmentCalls.id });
-        return {
-          status: "blocked",
-          auditId: row.id,
-          error: `blocked:state_field_origin_policy_secret:${secretFields.length}`,
+        return recordRefusalAndReturn(db, {
+          input, definitionId: definition.id, def: defMeta, auditedState, questions, outcome: "blocked",
+          error: `blocked:state_field_origin_policy_secret:${secretFields.length}`, egress, egressFindings: findingsOrNull, secretBlocked: true,
           message: `state contains ${secretFields.length} secret-classified field(s) — transmission blocked`,
-          attempts: 0,
-          egress,
-        };
+        });
       }
 
       // 3) 검사 실패는 통과가 아니다 — 전송 없이 error 감사행.
       if (egressScan.status === "error") {
-        const [row] = await db
-          .insert(judgmentCalls)
-          .values({
-            companyId: input.companyId,
-            definitionId: definition.id,
-            definitionVersion: definition.version,
-            contextType: input.contextType,
-            contextId: input.contextId,
-            correlationKey: `${input.contextType}:${input.contextId}`,
-            inputState: auditedState,
-            questions,
-            outcome: "error",
-            error: "egress_redaction_failed",
-            attempts: 0,
-            providerId: definition.providerId,
-            stateOriginalHash: originalHash,
-            egressStatus: egressScan.status,
-          })
-          .returning({ id: judgmentCalls.id });
-        return {
-          status: "error",
-          auditId: row.id,
-          error: "egress_redaction_failed",
+        return recordRefusalAndReturn(db, {
+          input, definitionId: definition.id, def: defMeta, auditedState, questions, outcome: "error",
+          error: "egress_redaction_failed", egress, secretBlocked: false,
           message: "redactForEgress could not produce a safe redacted copy — transmission refused",
-          attempts: 0,
-          egress,
-        };
+        });
       }
 
       // 4) 전송: provider 는 검사본(redacted)을 그대로 받는다(전송=검사본 일치).
-      //    주입 provider(테스트 목)는 인스턴스 설정을 읽지 않는다. 기본 provider 는 호출마다
-      //    설정의 endpoint/model/API 키 오버라이드를 1회 읽고, 미설정 시 env 키 폴백을 유지한다.
       const config = deps.provider ? null : await resolveJudgmentProviderConfig(db);
-      const provider = deps.provider
-        ?? createTypesafeProvider({ baseUrl: config?.baseUrl, apiKey: config?.apiKey });
+      const provider = deps.provider ?? createTypesafeProvider({ baseUrl: config?.baseUrl, apiKey: config?.apiKey });
       const result = await provider.ask({
         state: egressScan.redacted as JudgmentAskState,
         model: config ? resolveJudgmentModel(config, definition.modelId) : definition.modelId,
@@ -296,41 +277,34 @@ export function createJudgmentService(db: Db, deps: JudgmentServiceDeps = {}): J
       });
 
       const succeeded = result.status === "ok";
-      const costUsd = succeeded
-        ? computeJudgmentCostUsd(definition.providerId, result.usage.inputTokens, result.usage.outputTokens)
-        : null;
+      const costUsd = succeeded ? computeJudgmentCostUsd(definition.providerId, result.usage.inputTokens, result.usage.outputTokens) : null;
+      const [row] = await db.insert(judgmentCalls).values({
+        companyId: input.companyId, definitionId: definition.id, definitionVersion: definition.version,
+        contextType: input.contextType, contextId: input.contextId, correlationKey: `${input.contextType}:${input.contextId}`,
+        inputState: auditedState, questions, answers: succeeded ? result.answers : null,
+        outcome: succeeded ? mode : result.status, error: succeeded ? null : `${result.error}: ${result.message}`,
+        attempts: result.attempts, latencyMs: result.latencyMs,
+        inputTokens: succeeded ? result.usage.inputTokens : null, outputTokens: succeeded ? result.usage.outputTokens : null,
+        costUsd: costUsd === null ? null : costUsd.toFixed(6), providerId: definition.providerId,
+        modelVersion: succeeded ? result.modelVersion : null, stateOriginalHash: originalHash,
+        egressStatus: egressScan.status, egressFindings: findingsOrNull,
+      }).returning({ id: judgmentCalls.id });
 
-      const [row] = await db
-        .insert(judgmentCalls)
-        .values({
-          companyId: input.companyId,
-          definitionId: definition.id,
-          definitionVersion: definition.version,
-          contextType: input.contextType,
-          contextId: input.contextId,
-          correlationKey: `${input.contextType}:${input.contextId}`,
-          inputState: auditedState,
-          questions,
-          answers: succeeded ? result.answers : null,
-          outcome: succeeded ? mode : result.status,
-          error: succeeded ? null : `${result.error}: ${result.message}`,
-          attempts: result.attempts,
-          latencyMs: result.latencyMs,
-          inputTokens: succeeded ? result.usage.inputTokens : null,
-          outputTokens: succeeded ? result.usage.outputTokens : null,
-          costUsd: costUsd === null ? null : costUsd.toFixed(6),
-          providerId: definition.providerId,
-          modelVersion: succeeded ? result.modelVersion : null,
-          stateOriginalHash: originalHash,
-          egressStatus: egressScan.status,
-          egressFindings: egressScan.findings.length > 0 ? egressScan.findings : null,
-        })
-        .returning({ id: judgmentCalls.id });
+      const confidence = succeeded ? lowestConfidence(result.answers) : undefined;
+      emitJudgmentSpan({
+        auditId: row.id, input, def: defMeta, questions, egressStatus: egressScan.status, auditedState,
+        status: succeeded ? mode : result.status, attempts: result.attempts, latencyMs: result.latencyMs,
+        secretBlocked: false, modelVersion: succeeded ? result.modelVersion : undefined,
+        inputTokens: succeeded ? result.usage.inputTokens : undefined,
+        outputTokens: succeeded ? result.usage.outputTokens : undefined,
+        costUsd, answers: succeeded ? result.answers : undefined, confidence,
+        errorMessage: succeeded ? null : `${result.error}: ${result.message}`,
+      });
 
       return {
         status: succeeded ? mode : result.status,
         ...(succeeded ? { answers: result.answers } : {}),
-        ...(succeeded ? { confidence: lowestConfidence(result.answers) } : {}),
+        ...(confidence !== undefined ? { confidence } : {}),
         ...(succeeded ? { modelVersion: result.modelVersion } : {}),
         auditId: row.id,
         ...(succeeded ? {} : { error: result.error, message: result.message }),

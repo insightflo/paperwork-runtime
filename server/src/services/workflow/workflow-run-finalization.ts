@@ -18,6 +18,7 @@ import { stopMissionRuntimesForMission, TERMINAL_WORKFLOW_STATUSES } from "../mi
 import { logActivity } from "../activity-log.js";
 import { hasRunnableControlFlowSkippedStep } from "./conditional-skip-revival.js";
 import type { ValidationVerdictObservation } from "./dag-readiness-facts.js";
+import { emitWorkflowRunObservability } from "../../lib/observability/emitters.js";
 
 const WORKFLOW_STEP_TERMINAL_STATUSES = new Set(["completed", "failed", "skipped", "cancelled"]);
 
@@ -222,5 +223,6 @@ export async function finalizeWorkflowRunState(
     });
   }
 
+  emitWorkflowRunObservability(finalRun, stepRuns);
   return finalRun;
 }

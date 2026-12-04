@@ -19,6 +19,7 @@ import type {
 } from "@paperclipai/shared";
 import type { WorkflowValidationLedgerResult } from "./validation-verdict-ledger.js";
 import { proveReservedEOfficialAttempt } from "./workflow-verdict-e-selection.js";
+import { emitQaVerdictScore } from "../../lib/observability/emitters.js";
 
 type ResolveContext = typeof import("./validation-verdict-ledger.js").resolveWorkflowValidationContext;
 type WorkflowValidationDb = Pick<Db, "select" | "insert">;
@@ -226,6 +227,15 @@ export async function recordWorkflowValidationVerdict(input: {
     await readQaCorrectionFollowupConsumption(db, h.ref, createQaCorrectionHistorySession(db, h.ref));
     verdict = stored!.verdict as WorkflowValidationVerdictValue;
   }
+
+  emitQaVerdictScore({
+    idempotencyKey,
+    workflowRunId: context.workflowRunId,
+    workflowStepRunId: context.workflowStepRunId,
+    heartbeatRunId: input.heartbeatRunId,
+    verdict,
+    comment: boundedReason,
+  });
 
   return {
     ...context,

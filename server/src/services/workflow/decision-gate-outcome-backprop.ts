@@ -2,13 +2,9 @@ import { and, asc, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperclipai/db";
 import { logger } from "../../middleware/logger.js";
-import {
-  decisionGateVerdictPayloadSchema, type DecisionGateOutcomeClass, type DecisionGateOutcomeVerification,
-  type DecisionGateVerdictPayload, type IsolatedOutcomeReason,
-} from "./decision-gate-promotion.js";
-import {
-  DECISION_GATE_LAYER, DECISION_GATE_VERDICT_EVENT_TYPE, insertDecisionGateOutcome, type DecisionGateLedgerDb,
-} from "./decision-gate-store.js";
+import { decisionGateVerdictPayloadSchema, type DecisionGateOutcomeClass, type DecisionGateOutcomeVerification, type DecisionGateVerdictPayload, type IsolatedOutcomeReason } from "./decision-gate-promotion.js";
+import { DECISION_GATE_LAYER, DECISION_GATE_VERDICT_EVENT_TYPE, insertDecisionGateOutcome, type DecisionGateLedgerDb } from "./decision-gate-store.js";
+import { deriveDecisionGateSpanId, deriveStepSpanId, enqueueObservabilityScore, isLangfuseEnabled, resolveTraceId } from "../../lib/observability/index.js";
 
 const CHECKPOINT_REOPEN_EVENTS = ["workflow_checkpoint_rerun_step", "workflow_checkpoint_continue"] as const;
 const WORKFLOW_RETRY_SCHEDULED_EVENT = "workflow_step_retry_scheduled" as const;
@@ -205,7 +201,7 @@ export async function recordDecisionGateOutcome(
     if (pending.length === 0) return 0;
 
     const [[run], [stepRun]] = await Promise.all([
-      tx.select({ id: workflowRuns.id, status: workflowRuns.status }).from(workflowRuns)
+      tx.select({ id: workflowRuns.id, status: workflowRuns.status, rootRunId: workflowRuns.rootRunId, missionId: workflowRuns.missionId }).from(workflowRuns)
         .where(and(eq(workflowRuns.id, input.workflowRunId), eq(workflowRuns.companyId, input.companyId))).limit(1),
       tx.select({
         id: workflowStepRuns.id, status: workflowStepRuns.status, executionGeneration: workflowStepRuns.executionGeneration,
@@ -243,7 +239,23 @@ export async function recordDecisionGateOutcome(
         verification: classification.verification,
         ...(input.now ? { createdAt: input.now } : {}),
       });
-      if (inserted?.created) settled += 1;
+      if (inserted?.created) {
+        settled += 1;
+        if (isLangfuseEnabled()) {
+          const cp = parsed.data.checkpoint;
+          enqueueObservabilityScore({
+            id: `dg-outcome:${row.id}`,
+            traceId: resolveTraceId({ rootRunId: run.rootRunId, workflowRunId: input.workflowRunId, missionId: run.missionId, fallbackId: input.workflowRunId }),
+            observationId: parsed.data.decisionSource === "tier2"
+              ? deriveDecisionGateSpanId(parsed.data.gate, cp.stepRunId, cp.executionGeneration, cp.retryCount)
+              : deriveStepSpanId(cp.stepRunId),
+            name: "decision_gate_outcome",
+            value: classification.outcomeClass,
+            dataType: "CATEGORICAL",
+            ...(classification.isolatedReason ? { comment: classification.isolatedReason } : {}),
+          });
+        }
+      }
     }
     return settled;
   };
@@ -263,16 +275,9 @@ export async function reconcilePendingDecisionGateOutcomes(
   options?: { limit?: number; now?: Date },
 ): Promise<number> {
   const limit = Math.max(1, Math.min(200, Math.trunc(options?.limit ?? 100)));
-  const rows = await db.select({
-    companyId: workflowTransitionEvents.companyId,
-    workflowRunId: workflowTransitionEvents.workflowRunId,
-    workflowStepRunId: workflowTransitionEvents.workflowStepRunId,
-  }).from(workflowTransitionEvents).where(and(
-    eq(workflowTransitionEvents.eventType, DECISION_GATE_VERDICT_EVENT_TYPE),
-    eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER),
-    pendingOutcomeNotExistsSql,
-  )).orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id)).limit(limit);
-
+  const rows = await db.select({ companyId: workflowTransitionEvents.companyId, workflowRunId: workflowTransitionEvents.workflowRunId, workflowStepRunId: workflowTransitionEvents.workflowStepRunId })
+    .from(workflowTransitionEvents).where(and(eq(workflowTransitionEvents.eventType, DECISION_GATE_VERDICT_EVENT_TYPE), eq(workflowTransitionEvents.layer, DECISION_GATE_LAYER), pendingOutcomeNotExistsSql))
+    .orderBy(asc(workflowTransitionEvents.createdAt), asc(workflowTransitionEvents.id)).limit(limit);
   const seen = new Set<string>();
   let total = 0;
   for (const row of rows) {
@@ -280,9 +285,7 @@ export async function reconcilePendingDecisionGateOutcomes(
     const key = `${row.companyId}:${row.workflowRunId}:${row.workflowStepRunId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    total += await recordDecisionGateOutcome(db, {
-      companyId: row.companyId, workflowRunId: row.workflowRunId, stepRunId: row.workflowStepRunId, now: options?.now,
-    });
+    total += await recordDecisionGateOutcome(db, { companyId: row.companyId, workflowRunId: row.workflowRunId, stepRunId: row.workflowStepRunId, now: options?.now });
   }
   return total;
 }
