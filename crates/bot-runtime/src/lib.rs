@@ -29,9 +29,11 @@ pub mod endpoint_watch;
 #[cfg(unix)]
 pub mod executor;
 pub mod governance;
+pub mod http_transport;
 pub mod local_tools;
 pub mod service_install;
 pub mod state;
+pub mod tls;
 pub mod token;
 
 pub use governance::{
