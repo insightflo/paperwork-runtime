@@ -8,7 +8,7 @@ export const agentConfigurationDoc = `# pi_local agent configuration
 Adapter: pi_local
 
 Use when:
-- You want Paperclip to run Pi (the AI coding agent) locally as the agent runtime
+- You want Paperwork to run Pi (the AI coding agent) locally as the agent runtime
 - You want provider/model routing in Pi format (--provider <name> --model <id>)
 - You want Pi session resume across heartbeats via --session
 - You need Pi's tool set (read, bash, edit, write, grep, find, ls)
@@ -32,11 +32,11 @@ Operational fields:
 - graceSec (number, optional): SIGTERM grace period in seconds
 
 Notes:
-- Pi supports multiple providers and models. Use \`pi --list-models\` to list available options; Paperclip reads model tables from stdout and stderr and deduplicates rows.
-- Paperclip requires an explicit \`model\` value for \`pi_local\` agents.
+- Pi supports multiple providers and models. Use \`pi --list-models\` to list available options; Paperwork reads model tables from stdout and stderr and deduplicates rows.
+- Paperwork requires an explicit \`model\` value for \`pi_local\` agents.
 - Sessions are stored in ~/.pi/paperclips/ and resumed with --session.
 - All tools (read, bash, edit, write, grep, find, ls) are enabled by default.
 - Agent instructions are appended to Pi's system prompt via \`--append-system-prompt\`, while the user task is sent through Pi's \`--mode rpc\` stdin protocol.
-- Paperclip invokes Pi with \`--session\` and \`--skill\`; \`extraArgs\` (or legacy \`args\`) may add provider-specific flags.
+- Paperwork invokes Pi with \`--session\` and \`--skill\`; \`extraArgs\` (or legacy \`args\`) may add provider-specific flags.
 - Structured Pi \`error\`/\`auto_retry_end\` events and assistant turn messages with \`status=error\` or \`stopReason=error\` fail the run even when the process exits 0.
 `;
