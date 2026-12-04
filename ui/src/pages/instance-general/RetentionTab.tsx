@@ -19,7 +19,7 @@ import {
 
 type NumericFieldKey = keyof typeof DISK_RETENTION_BOUNDS;
 const POLICY_META: ReadonlyArray<{ key: NumericFieldKey; label: string; unit: string; desc: string }> = [
-  { key: "sessionLogRetentionDays", label: "CLI Session Logs", unit: "d", desc: "Managed .codex / .pi/paperclips .jsonl logs" },
+  { key: "sessionLogRetentionDays", label: "CLI Session Logs", unit: "d", desc: "Managed .codex / .pi session .jsonl logs" },
   { key: "runLogRetentionDays", label: "Run Logs", unit: "d", desc: "Settled heartbeat run .ndjson / .ndjson.gz files" },
   { key: "workCloneRetentionHours", label: "Work Clones", unit: "h", desc: "Closed isolated git worktrees & orphan clones" },
   { key: "producedWorkMediaRetentionDays", label: "Produced Work Media", unit: "d", desc: "Expired mission attempts/ & binary media" },
@@ -35,9 +35,9 @@ export function formatRetentionBytes(bytes: number): string {
 
 export function sourceBadgeLabel(source: DiskRetentionValueSource, envKey: string | null): { text: string; pill: string } {
   if (source === "db") return { text: "DB", pill: PILL_OK };
+  if (source === "default") return { text: "Default", pill: PILL_NEUTRAL };
   if (source === "env_paperwork") return { text: `ENV: ${envKey ?? "PAPERWORK_*"}`, pill: PILL_WARN };
-  if (source === "env_paperclip") return { text: `ENV: ${envKey ?? "PAPERCLIP_*"}`, pill: PILL_WARN };
-  return { text: "Default", pill: PILL_NEUTRAL };
+  return { text: `ENV: ${envKey ?? "PAPERCLIP_*"}`, pill: PILL_WARN };
 }
 
 function summarizeVal(field: ResolvedRetentionField<number>, unit: string): string {

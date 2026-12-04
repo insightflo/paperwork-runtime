@@ -97,7 +97,7 @@ export class MarkdownImageNode extends DecoratorNode<JSX.Element> {
     if (!safeSrc) {
       return <span className="text-xs text-muted-foreground">[invalid image: {this.__alt || "image"}]</span>;
     }
-    return <img src={safeSrc} alt={this.__alt} className="max-h-72 rounded" />;
+    return <img src={safeSrc} alt={this.__alt} decoding="async" className="max-h-72 rounded" />;
   }
 }
 
