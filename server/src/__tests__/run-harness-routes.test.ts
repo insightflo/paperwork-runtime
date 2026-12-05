@@ -166,7 +166,7 @@ describe("run-harness routes fail-closed auth & gating", () => {
       .post(`/api/heartbeat-runs/${RUN_ID}/harness/fanout`)
       .send({
         slices: [
-          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], maxTurns: 24 },
+          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], maxTurns: 40, timeoutSec: 480 },
           { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
         ],
       });
@@ -180,12 +180,23 @@ describe("run-harness routes fail-closed auth & gating", () => {
       .post(`/api/heartbeat-runs/${RUN_ID}/harness/fanout`)
       .send({
         slices: [
-          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], maxTurns: 25 },
+          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], maxTurns: 41 },
           { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
         ],
       });
     expect(rejectedMaxTurns.status).toBe(400);
     expect(rejectedMaxTurns.body.code).toBe("invalid_request");
+
+    const rejectedTimeoutSec = await request(makeApp(createFakeDb({ run: runningRow, agent: agentRow }), agentActor))
+      .post(`/api/heartbeat-runs/${RUN_ID}/harness/fanout`)
+      .send({
+        slices: [
+          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], timeoutSec: 481 },
+          { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
+        ],
+      });
+    expect(rejectedTimeoutSec.status).toBe(400);
+    expect(rejectedTimeoutSec.body.code).toBe("invalid_request");
   });
 
   it("aborts in-flight fanout signal if response closes before writableEnded", async () => {
