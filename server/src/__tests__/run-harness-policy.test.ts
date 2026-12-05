@@ -7,6 +7,7 @@ import {
   GAMMA,
   harnessRouteRequestSchema,
   isRunHarnessEnabled,
+  LARGE_TASK_SPLIT_MINUTES,
   M0,
   N_MIN,
   SHARP_THRESHOLD,
@@ -61,79 +62,71 @@ describe("run-harness-policy", () => {
     );
   });
 
-  it("routes single-unit task to sharp and cold-start multi-target task to split", () => {
+  it("routes single-unit and cold-start medium multi-target to sharp, and large >=8m cold-start to split", () => {
     const tracker = createProviderPacingTracker();
     const single = evaluateRunHarnessRoute({
       request: harnessRouteRequestSchema.parse({ taskSummary: "Fix typo", subtaskCount: 1 }),
-      outcomes: [],
-      run: baseRun,
-      agent: baseAgent,
-      activeHarnessSliceCountForAgent: 0,
-      parentFanoutGroupCount: 0,
-      pacingTracker: tracker,
-      decisionId: "dec-1",
+      outcomes: [], run: baseRun, agent: baseAgent, activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker, decisionId: "dec-1",
     });
-    expect(single.route).toBe("sharp");
-    expect(single.reason).toBe("single_unit_task");
+    expect(single).toMatchObject({ route: "sharp", reason: "single_unit_task" });
 
-    const coldMulti = evaluateRunHarnessRoute({
-      request: harnessRouteRequestSchema.parse({
-        taskSummary: "Implement 3 modules",
-        subtaskCount: 3,
-        independentTargets: ["a.ts", "b.ts", "c.ts"],
-      }),
-      outcomes: [{ success: true }, { success: true }],
-      run: baseRun,
-      agent: baseAgent,
-      activeHarnessSliceCountForAgent: 0,
-      parentFanoutGroupCount: 0,
-      pacingTracker: tracker,
-      decisionId: "dec-2",
+    const multiReq = { taskSummary: "Implement 3 modules", subtaskCount: 3, independentTargets: ["a.ts", "b.ts", "c.ts"] };
+    for (const extra of [{}, { estimatedMinutes: 4 }]) {
+      const coldSharp = evaluateRunHarnessRoute({
+        request: harnessRouteRequestSchema.parse({ ...multiReq, ...extra }),
+        outcomes: [{ success: true }, { success: true }], run: baseRun, agent: baseAgent,
+        activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker, decisionId: "dec-2",
+      });
+      expect(coldSharp.route).toBe("sharp");
+      expect(coldSharp.reason).toBe("cold_start_sharp_default");
+      expect(coldSharp.metrics.effectiveN).toBeLessThan(N_MIN);
+    }
+
+    const coldLarge = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ ...multiReq, estimatedMinutes: LARGE_TASK_SPLIT_MINUTES }),
+      outcomes: [{ success: true }, { success: true }], run: baseRun, agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker, decisionId: "dec-3",
     });
-    expect(coldMulti.route).toBe("split");
-    expect(coldMulti.reason).toBe("cold_start_multi_target_split");
-    expect(coldMulti.metrics.effectiveN).toBeLessThan(N_MIN);
-    expect(coldMulti.recommendedConcurrency).toBe(3);
+    expect(coldLarge).toMatchObject({ route: "split", reason: "large_task_multi_target_split", recommendedConcurrency: 3 });
   });
 
-  it("routes confident EWMA agent to sharp even for multi-target tasks unless consecutive errors >= 2", () => {
+  it("handles confident EWMA, low EWMA, large-task override, and cold-start forced_split", () => {
     const tracker = createProviderPacingTracker();
     const strongHistory = Array.from({ length: 12 }, () => ({ success: true }));
     const confident = evaluateRunHarnessRoute({
       request: harnessRouteRequestSchema.parse({
-        taskSummary: "Update 3 files",
-        subtaskCount: 3,
-        independentTargets: ["a.ts", "b.ts", "c.ts"],
-        consecutiveErrors: 0,
+        taskSummary: "Update 3 files", subtaskCount: 3, independentTargets: ["a.ts", "b.ts", "c.ts"], consecutiveErrors: 0, estimatedMinutes: 4,
       }),
-      outcomes: strongHistory,
-      run: baseRun,
-      agent: baseAgent,
-      activeHarnessSliceCountForAgent: 0,
-      parentFanoutGroupCount: 0,
-      pacingTracker: tracker,
+      outcomes: strongHistory, run: baseRun, agent: baseAgent, activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker,
     });
     expect(confident.metrics.effectiveN).toBeGreaterThanOrEqual(N_MIN);
     expect(confident.metrics.posteriorP).toBeGreaterThanOrEqual(SHARP_THRESHOLD);
-    expect(confident.route).toBe("sharp");
-    expect(confident.reason).toBe("ewma_sharp_confident");
+    expect(confident).toMatchObject({ route: "sharp", reason: "ewma_sharp_confident" });
 
-    const forced = evaluateRunHarnessRoute({
+    const confidentLarge = evaluateRunHarnessRoute({
       request: harnessRouteRequestSchema.parse({
-        taskSummary: "Stuck after errors",
-        subtaskCount: 1,
-        consecutiveErrors: 2,
+        taskSummary: "Update 3 large modules", subtaskCount: 3, independentTargets: ["a.ts", "b.ts", "c.ts"], estimatedMinutes: 10,
       }),
-      outcomes: strongHistory,
-      run: baseRun,
-      agent: baseAgent,
-      activeHarnessSliceCountForAgent: 0,
-      parentFanoutGroupCount: 0,
-      pacingTracker: tracker,
+      outcomes: strongHistory, run: baseRun, agent: baseAgent, activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker,
     });
-    expect(forced.route).toBe("forced_split");
-    expect(forced.reason).toBe("consecutive_errors_threshold");
-    expect(forced.recommendedConcurrency).toBe(2);
+    expect(confidentLarge).toMatchObject({ route: "split", reason: "large_task_multi_target_split", recommendedConcurrency: 3 });
+
+    const lowEwma = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({
+        taskSummary: "Retry flaky modules", subtaskCount: 2, independentTargets: ["a.ts", "b.ts"], estimatedMinutes: 4,
+      }),
+      outcomes: Array.from({ length: 7 }, () => ({ success: false })),
+      run: baseRun, agent: baseAgent, activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker,
+    });
+    expect(lowEwma.metrics.effectiveN).toBeGreaterThanOrEqual(N_MIN);
+    expect(lowEwma.metrics.posteriorP).toBeLessThan(SHARP_THRESHOLD);
+    expect(lowEwma).toMatchObject({ route: "split", reason: "ewma_below_sharp_threshold", recommendedConcurrency: 2 });
+
+    const forcedCold = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Stuck after errors", subtaskCount: 1, consecutiveErrors: 2 }),
+      outcomes: [], run: baseRun, agent: baseAgent, activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: tracker,
+    });
+    expect(forcedCold).toMatchObject({ route: "forced_split", reason: "consecutive_errors_threshold", recommendedConcurrency: 2 });
   });
 
   it("degrades split/forced_split to degrade_to_sharp under cooldown, insufficient headroom, or max groups", () => {
@@ -160,7 +153,7 @@ describe("run-harness-policy", () => {
 
     const freshTracker = createProviderPacingTracker();
     const maxedGroups = evaluateRunHarnessRoute({
-      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 }),
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2, estimatedMinutes: 10 }),
       outcomes: [],
       run: baseRun,
       agent: baseAgent,
@@ -173,7 +166,7 @@ describe("run-harness-policy", () => {
     expect(maxedGroups.degradedReason).toBe("max_fanout_groups_reached");
 
     const defaultAgent = { ...baseAgent, runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } } };
-    const req = harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 });
+    const req = harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2, estimatedMinutes: 10 });
     freshTracker.acquire("run-parent", key, "agent-1");
 
     const healthy = evaluateRunHarnessRoute({

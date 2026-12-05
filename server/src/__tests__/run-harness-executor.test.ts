@@ -131,6 +131,7 @@ describe("run-harness-executor", () => {
           slices: [
             { id: "s1", title: "Slice 1", prompt: "p1", writeTargets: ["a.ts"], maxTurns: 99, timeoutSec: 999 },
             { id: "s2", title: "Slice 2", prompt: "p2", writeTargets: ["b.ts"], maxTurns: 0, timeoutSec: 5 },
+            { id: "s3", title: "Slice 3", prompt: "p3", writeTargets: ["c.ts"] },
           ],
         },
       },
@@ -159,7 +160,7 @@ describe("run-harness-executor", () => {
     );
 
     expect(res.groupId).toBe("grp-iso");
-    expect(res.slices).toHaveLength(2);
+    expect(res.slices).toHaveLength(3);
     expect(tracker.inFlightCount()).toBe(0);
     for (const s of res.slices) {
       expect(s.status).toBe("succeeded");
@@ -172,18 +173,20 @@ describe("run-harness-executor", () => {
 
     const s1Ctx = seenContexts.find((c) => String(c.config.promptTemplate).includes("id=s1"))!;
     const s2Ctx = seenContexts.find((c) => String(c.config.promptTemplate).includes("id=s2"))!;
+    const s3Ctx = seenContexts.find((c) => String(c.config.promptTemplate).includes("id=s3"))!;
     expect(s1Ctx.authToken).toBeUndefined();
     expect((s1Ctx.config.env as Record<string, unknown>).PAPERCLIP_API_KEY).toBeUndefined();
     expect((s1Ctx.config.env as Record<string, unknown>).PAPERWORK_API_KEY).toBeUndefined();
     expect((s1Ctx.config.env as Record<string, unknown>).SAFE_VAR).toBe("ok");
     expect(s1Ctx.config.ephemeralSession).toBe(true);
-    expect(s1Ctx.config.maxTurns).toBe(20);
+    expect(s1Ctx.config.maxTurns).toBe(24);
     expect(s1Ctx.config.timeoutSec).toBe(300);
     expect(s2Ctx.config.maxTurns).toBe(1);
     expect(s2Ctx.config.timeoutSec).toBe(15);
+    expect(s3Ctx.config.maxTurns).toBe(16);
     expect(s1Ctx.context.paperworkRunHarnessDepth).toBe(1);
     expect(s1Ctx.context.paperworkRunHarnessEnabled).toBe(false);
-    expect(createEventIfAbsent).toHaveBeenCalledTimes(2);
+    expect(createEventIfAbsent).toHaveBeenCalledTimes(3);
     expect(createEventIfAbsent).toHaveBeenCalledWith(
       run.companyId,
       expect.objectContaining({

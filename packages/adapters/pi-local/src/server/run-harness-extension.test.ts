@@ -78,6 +78,8 @@ describe("run-harness-extension tools & schemas", () => {
     expect(routeTool.executionMode).toBe("sequential");
     expect(routeTool.promptSnippet).toBeTruthy();
     expect(routeTool.promptGuidelines?.length).toBeGreaterThan(0);
+    expect(routeTool.promptGuidelines?.join(" ")).toContain(">=8m");
+    expect(routeTool.promptGuidelines?.join(" ")).toContain("estimatedMinutes");
     expect(routeTool.parameters).toMatchObject({
       type: "object",
       additionalProperties: false,
@@ -100,6 +102,8 @@ describe("run-harness-extension tools & schemas", () => {
       additionalProperties: false,
       required: ["id", "title", "prompt"],
     });
+    const sliceProps = (slicesSchema?.items as { properties: Record<string, Record<string, unknown>> }).properties;
+    expect(sliceProps.maxTurns).toMatchObject({ type: "integer", minimum: 1, maximum: 24 });
   });
 
   it("executes harness_route and harness_fanout HTTP requests and handles failures fail-open", async () => {

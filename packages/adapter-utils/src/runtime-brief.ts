@@ -757,8 +757,8 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
   const runHarnessLines =
     context.paperworkRunHarnessEnabled === true && context.paperworkRunHarnessDepth !== 1
       ? [
-          "- Per-run execution harness: before large multi-target work or after >=2 consecutive tool errors, call `harness_route` (or POST $PAPERCLIP_API_BASE_URL/heartbeat-runs/$PAPERCLIP_RUN_ID/harness/route with Bearer $PAPERCLIP_API_KEY).",
-          "- If routed `split`/`forced_split`, run 2..4 disjoint-target slices via `harness_fanout` (or POST .../harness/fanout); never overlap `writeTargets`.",
+          "- Per-run execution harness: execute quick/medium tasks directly; call `harness_route` (with `estimatedMinutes`) only for heavy >=8m multi-target work or >=2 consecutive errors (POST $PAPERCLIP_API_BASE_URL/heartbeat-runs/$PAPERCLIP_RUN_ID/harness/route, Bearer $PAPERCLIP_API_KEY).",
+          "- If routed `split`/`forced_split`, run 2..4 disjoint-target slices via `harness_fanout` (POST .../harness/fanout); never overlap `writeTargets`.",
           "- If routed `sharp`/`degrade_to_sharp`, continue directly in this run; depth-1 slices cannot split further.",
         ]
       : [];
