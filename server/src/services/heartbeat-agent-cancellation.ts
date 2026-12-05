@@ -10,6 +10,7 @@ import type { publishLiveEvent } from "./live-events.js";
 import { commitPauseInvalidation, withPauseInvalidationOwner, type PauseInvalidationTarget,
   type PauseInvalidationCause } from "./heartbeat-pause-invalidation.js";
 import type { BudgetEnforcementScope } from "./budgets.js";
+import { abortRunHarnessFanouts } from "./run-harness-executor.js";
 
 type HeartbeatRun = typeof heartbeatRuns.$inferSelect;
 
@@ -167,6 +168,7 @@ export function createHeartbeatAgentCancellation(deps: HeartbeatAgentCancellatio
   }
 
   function stopSingleRun(run: HeartbeatRun) {
+    abortRunHarnessFanouts(run.id, "parent_run_cancelled");
     const running = runningProcesses.get(run.id);
     if (running) terminateChildProcessWithEscalation(running.child, running.graceSec);
     else stopRecordedProcess(run);
@@ -174,6 +176,7 @@ export function createHeartbeatAgentCancellation(deps: HeartbeatAgentCancellatio
   }
 
   function stopBulkRun(run: HeartbeatRun) {
+    abortRunHarnessFanouts(run.id, "parent_run_cancelled");
     const running = runningProcesses.get(run.id);
     if (running) {
       terminateChildProcessWithEscalation(running.child, running.graceSec);

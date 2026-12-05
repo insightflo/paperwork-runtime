@@ -754,6 +754,14 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
       cardHash: asString(context.paperclipIssueExecutionCardHash),
     })
     : [];
+  const runHarnessLines =
+    context.paperworkRunHarnessEnabled === true && context.paperworkRunHarnessDepth !== 1
+      ? [
+          "- Per-run execution harness: before large multi-target work or after >=2 consecutive tool errors, call `harness_route` (or POST $PAPERCLIP_API_BASE_URL/heartbeat-runs/$PAPERCLIP_RUN_ID/harness/route with Bearer $PAPERCLIP_API_KEY).",
+          "- If routed `split`/`forced_split`, run 2..4 disjoint-target slices via `harness_fanout` (or POST .../harness/fanout); never overlap `writeTargets`.",
+          "- If routed `sharp`/`degrade_to_sharp`, continue directly in this run; depth-1 slices cannot split further.",
+        ]
+      : [];
   const runtimeReadLine = buildRuntimeReadBriefLine({
     missionId: asString(context.missionId),
     issueId,
@@ -832,6 +840,7 @@ export function buildPaperclipRuntimeBrief(context: Record<string, unknown>) {
     hermesChatLine,
     fileViewsLine,
     guardrailLine,
+    ...runHarnessLines,
     runtimeReadLine,
     ...issueExecutionCardLines,
     instructionInjectionLine,

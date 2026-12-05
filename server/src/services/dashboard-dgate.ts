@@ -14,10 +14,12 @@ import {
 import type {
   ControlPlaneEvent,
   ControlPlaneGateItem,
+  ControlPlaneRunHarnessSummary,
   ControlPlaneSeverity,
   ControlPlaneSnapshotResponse,
   ControlPlaneWorker,
 } from "@paperwork/shared";
+import { aggregateRunHarness24hSummary, RUN_HARNESS_ACTIONS } from "./run-harness-store.js";
 
 const WORKERS_LIMIT = 25;
 const GATES_PER_KIND_LIMIT = 20;
@@ -182,6 +184,7 @@ export function buildControlPlaneSnapshotFromRows(input: {
   worktreeProposalRows: ControlPlaneWorktreeProposalRow[];
   budgetIncidentRows: ControlPlaneBudgetIncidentRow[];
   activityRows: ControlPlaneActivityRow[];
+  harnessActivityRows?: Array<Pick<ControlPlaneActivityRow, "action" | "details">>;
 }): ControlPlaneSnapshotResponse {
   const nowMs = input.now.getTime();
 
@@ -332,6 +335,9 @@ export function buildControlPlaneSnapshotFromRows(input: {
   }));
 
   const totalOutcomes = succeeded + failed + cancelled + timedOut + running24h + queued24h;
+  const harnessRows = input.harnessActivityRows ?? [];
+  const runHarness: ControlPlaneRunHarnessSummary | undefined =
+    harnessRows.length > 0 ? aggregateRunHarness24hSummary(harnessRows, OUTCOME_WINDOW_HOURS) : undefined;
 
   return {
     connected: true,
@@ -368,6 +374,7 @@ export function buildControlPlaneSnapshotFromRows(input: {
       byProvider,
     },
     recentEvents,
+    ...(runHarness ? { runHarness } : {}),
   };
 }
 
@@ -583,6 +590,22 @@ export function dashboardDgateService(db: Db, options: DashboardDgateServiceOpti
               .groupBy(costEvents.heartbeatRunId)
           : [];
 
+      const harnessActivityRows = await db
+        .select({
+          action: activityLog.action,
+          details: activityLog.details,
+        })
+        .from(activityLog)
+        .where(
+          and(
+            eq(activityLog.companyId, companyId),
+            gte(activityLog.createdAt, since24h),
+            inArray(activityLog.action, [RUN_HARNESS_ACTIONS.route, RUN_HARNESS_ACTIONS.fanout]),
+          ),
+        )
+        .orderBy(desc(activityLog.createdAt))
+        .limit(2000);
+
       let runningCount = 0;
       let queuedCount = 0;
       for (const row of activeRunRows) {
@@ -607,6 +630,7 @@ export function dashboardDgateService(db: Db, options: DashboardDgateServiceOpti
         worktreeProposalRows,
         budgetIncidentRows,
         activityRows,
+        harnessActivityRows,
       });
     },
   };

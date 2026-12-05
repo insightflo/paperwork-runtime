@@ -76,7 +76,7 @@ describe("dashboard-dgate empty company state", () => {
   it("service skips the run-model lookup when there are no worker runs", async () => {
     const { db, select } = createFakeDb();
     const result = await dashboardDgateService(db, { now: () => NOW }).getSnapshot("company-empty");
-    expect(select).toHaveBeenCalledTimes(14);
+    expect(select).toHaveBeenCalledTimes(15);
     expect(result.source).toBe("paperwork_internal");
     expect(result.summary.passRatePct).toBe(0);
     expect(result.workers).toEqual([]);
@@ -212,7 +212,7 @@ describe("dashboard-dgate recent events ordering and caps", () => {
     expect(selects[13]).toMatchObject({ orderByCalls: 1, limit: [20] });
     for (const gateIndex of [9, 10, 11, 12]) expect(selects[gateIndex]).toMatchObject({ orderByCalls: 1, limit: [20] });
     expect(selects[2].limit).toEqual([25]);
-    // run-model lookup (index 14) runs only because worker runs exist
-    expect(selects).toHaveLength(15);
+    // run-model lookup (index 14) runs only because worker runs exist; harness query follows at index 15
+    expect(selects).toHaveLength(16);
   });
 });

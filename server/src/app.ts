@@ -52,6 +52,7 @@ import { strategyPlaybookRoutes } from "./routes/strategy-playbook.js";
 import { authAccountRoutes } from "./routes/auth-account.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
+import { runHarnessRoutes } from "./routes/run-harness.js";
 import { qualityRoutes } from "./routes/quality.js";
 import { qualityRsiRoutes } from "./routes/quality-rsi.js";
 import { qualityPolicyRoutes } from "./routes/quality-policies.js";
@@ -692,6 +693,7 @@ export async function createApp(
   api.use(strategyPlaybookRoutes(db));
   api.use(activityRoutes(db));
   api.use(dashboardRoutes(db));
+  api.use(runHarnessRoutes(db));
   api.use(qualityRoutes(db));
   api.use(qualityRsiRoutes(db));
   api.use(qualityActionsRoutes(db));

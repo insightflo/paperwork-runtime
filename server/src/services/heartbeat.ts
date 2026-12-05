@@ -74,6 +74,9 @@ import {
 } from "./heartbeat-failure-fallback.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
+import { abortRunHarnessFanouts } from "./run-harness-executor.js";
+import { isRunHarnessEnabled } from "./run-harness-policy.js";
+import { fireAndForgetRunHarnessTerminalOutcome } from "./run-harness-store.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
 import { issueTerminalChildGraceMs, scheduleIssueTerminalChildTermination, sharedActiveRunExecutions } from "./heartbeat-execution-state.js";
@@ -3281,6 +3284,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       worktreeCheck,
     });
     context.paperclipWorkspaces = resolvedWorkspace.workspaceHints;
+    if (context.paperworkRunHarnessDepth === undefined) context.paperworkRunHarnessDepth = 0;
+    if (context.paperworkRunHarnessEnabled === undefined) context.paperworkRunHarnessEnabled = isRunHarnessEnabled();
     // [operator instruction cursor] 최근 코멘트 5개(표시용 창) + 커서 이후 미소비 운영자
     //   지시(보장 전달용)를 함께 조립한다. 반환값은 이번 실행에 포함된 미소비 중 최신
     //   코멘트 id — 어댑터 실행 직전 커서 전진에 사용한다.
@@ -4449,6 +4454,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       });
 
       if (finalizedRun) {
+        fireAndForgetRunHarnessTerminalOutcome(db, finalizedRun);
         if (!latestTerminalRun) {
           await appendRunEvent(finalizedRun, seq++, {
             eventType: "lifecycle",
@@ -4753,6 +4759,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
 
       if (failedRun) {
+        fireAndForgetRunHarnessTerminalOutcome(db, failedRun);
         await failWakeupForFailedHeartbeat(db, failedRun);
         await appendRunEvent(failedRun, seq++, {
           eventType: "error",
@@ -4919,6 +4926,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             .then((rows) => rows[0] ?? null)
             .catch(() => null);
           if (setupFailedRun) {
+            fireAndForgetRunHarnessTerminalOutcome(db, setupFailedRun);
             await setWakeupStatus(run.wakeupRequestId, "failed", {
               finishedAt: new Date(),
               error: message,
@@ -4967,6 +4975,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           // DB calls threw (e.g. a transient DB error in finalizeAgentStatus).
           await finalizeAgentStatus(run.agentId, "failed").catch(() => undefined);
         } finally {
+          abortRunHarnessFanouts(run.id, "parent_run_settled");
           globalProviderPacingTracker.release(run.id);
           if (actualDrainIdentity && (terminalReleaseOptedIn || unresolvedTerminalReleaseHoldReason)
             && !terminalContinuationEventId) {
