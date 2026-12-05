@@ -277,4 +277,35 @@ describe("DgateMonitorPanel (paperwork_internal)", () => {
     expect(container.textContent).not.toContain("STALE");
     expectIdleFrame();
   });
+
+  it("omits run harness strip when runHarness is absent and renders counts when present", () => {
+    render(<DgateMonitorPanel dgate={liveResponse()} />);
+    expect(container.querySelector('[data-testid="control-plane-run-harness-strip"]')).toBeNull();
+
+    render(
+      <DgateMonitorPanel
+        dgate={{
+          ...liveResponse(),
+          runHarness: {
+            windowHours: 24,
+            routes: { sharp: 7, split: 3, forcedSplit: 1, degradeToSharp: 2, total: 13 },
+            fanouts: {
+              groups: 4,
+              slicesTotal: 10,
+              slicesSucceeded: 8,
+              slicesFailed: 1,
+              slicesIsolated: 1,
+              sliceSuccessRatePct: 88.9,
+            },
+          },
+        }}
+      />,
+    );
+
+    const stripText = text('[data-testid="control-plane-run-harness-strip"]') ?? "";
+    for (const expected of ["sharp 7", "split 3", "forced_split 1", "degrade_to_sharp 2", "slices 8/10", "88.9%"]) {
+      expect(stripText).toContain(expected);
+    }
+    expect(kpiCells()).toHaveLength(4);
+  });
 });
