@@ -66,9 +66,9 @@ async function render(node: ReactNode) {
 async function settle() {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
-async function key(element: Element, value: string) {
+async function key(element: Element, value: string, init?: KeyboardEventInit) {
   await act(async () => {
-    element.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...init }));
   });
 }
 
@@ -106,6 +106,26 @@ describe("Governance panels accessibility (Front-End-Checklist)", () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith("New");
     expect(onSubmit).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(host.querySelector('[role="button"]'));
+  });
+
+  it.each([
+    { name: "isComposing", init: { isComposing: true } },
+    { name: "keyCode 229", init: { keyCode: 229 } },
+  ])("does not save or close InlineEditor on Enter during IME composition ($name), then saves on normal Enter", async ({ init }) => {
+    const onSave = vi.fn();
+    await render(<InlineEditor value="Old" onSave={onSave} />);
+    await act(async () => host.querySelector<HTMLElement>('[role="button"]')!.click());
+    const input = host.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "한글");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await key(input, "Enter", init);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host.querySelector("textarea")).toBe(input);
+    await key(input, "Enter");
+    expect(onSave).toHaveBeenCalledExactlyOnceWith("한글");
+    expect(host.querySelector("textarea")).toBeNull();
   });
 
   it.each([

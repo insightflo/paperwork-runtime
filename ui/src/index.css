@@ -36,6 +36,7 @@
   --pw-cobalt: #9a3b2e; --pw-cobalt-soft: rgba(154, 59, 46, 0.1); --pw-cobalt-glow: rgba(154, 59, 46, 0.22);
   --pw-emerald: #4f7d5a; --pw-amber: #a16207; --pw-amber-soft: rgba(161, 98, 7, 0.12);
   --pw-crimson: #b91c1c; --pw-crimson-soft: rgba(185, 28, 28, 0.1);
+  --pw-ease-press: cubic-bezier(0.2, 0.8, 0.2, 1); --pw-ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
 }
 .dark {
   --background: #171412; --foreground: #efe9dd; --card: #1f1b18; --card-foreground: #efe9dd; --popover: #1f1b18; --popover-foreground: #efe9dd;
@@ -67,11 +68,15 @@
 }
 /* Dark mode scrollbars */
 .dark { color-scheme: dark; }
+.dark * { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent; }
 .dark *::-webkit-scrollbar { width: 6px; height: 6px; }
 .dark *::-webkit-scrollbar-track { background: transparent; }
 .dark *::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.11); border-radius: 999px; }
 .dark *::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
 /* Auto-hide scrollbar: always reserves space, thumb visible only on hover */
+.scrollbar-auto-hide { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.scrollbar-auto-hide:hover { scrollbar-color: rgba(31, 27, 22, 0.22) transparent; }
+.dark .scrollbar-auto-hide:hover { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
 .scrollbar-auto-hide::-webkit-scrollbar { width: 6px !important; background: transparent !important; }
 .scrollbar-auto-hide::-webkit-scrollbar-track { background: transparent !important; }
 .scrollbar-auto-hide::-webkit-scrollbar-thumb { background: transparent !important; }

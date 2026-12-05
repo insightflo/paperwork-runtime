@@ -166,7 +166,11 @@ export function Companies() {
                         className="h-7 w-64 max-w-full border-slate-200/90 bg-white text-sm text-slate-900 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#edf2fb]"
                         autoFocus
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") saveEdit();
+                          if (e.key === "Enter") {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            e.preventDefault();
+                            saveEdit();
+                          }
                           if (e.key === "Escape") cancelEdit();
                         }}
                       />

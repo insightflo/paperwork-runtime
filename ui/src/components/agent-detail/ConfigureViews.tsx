@@ -433,7 +433,11 @@ function KeysTab({ agentId, companyId }: { agentId: string; companyId?: string }
             onChange={(e) => setNewKeyName(e.target.value)}
             className="h-8 text-sm"
             onKeyDown={(e) => {
-              if (e.key === "Enter") createKey.mutate();
+              if (e.key === "Enter") {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                createKey.mutate();
+              }
             }}
           />
           <Button
