@@ -1623,6 +1623,7 @@ function AttachConnectorModal({
                 />
                 <input
                   type="password"
+                  autoComplete="new-password"
                   value={newSecretValue}
                   onChange={(e) => setNewSecretValue(e.target.value)}
                   placeholder="시크릿 값"
