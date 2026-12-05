@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { RollingNumber } from "./RollingNumber";
 
 interface QuotaBarProps {
   label: string;
@@ -42,7 +43,7 @@ export function QuotaBar({
         </span>
         <div className="flex shrink-0 items-center gap-2">
           <span className="font-mono text-xs font-semibold tabular-nums text-slate-950 dark:text-[#edf2fb]">
-            {leftLabel}
+            <RollingNumber value={leftLabel} />
           </span>
           {rightLabel && (
             <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-[#8b97ad]">
@@ -64,7 +65,7 @@ export function QuotaBar({
         {/* fill */}
         <div
           className={cn(
-            "absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-150 motion-reduce:transition-none",
+            "pw-meter-fill absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-500 ease-[var(--pw-ease-out)] motion-reduce:transition-none",
             fillColor(clampedPct),
           )}
           style={{ width: `${clampedPct}%` }}
@@ -72,7 +73,7 @@ export function QuotaBar({
         {/* deficit notch — 2px wide, sits at the fill tip */}
         {showDeficitNotch && clampedPct > 0 && (
           <div
-            className="absolute inset-y-0 z-10 w-[2px] bg-rose-600 shadow-[0_0_6px_rgba(225,29,72,0.45)] dark:bg-[#fb7185]"
+            className="absolute inset-y-0 z-10 w-[2px] bg-rose-600 shadow-[0_0_6px_rgba(225,29,72,0.45)] transition-[left] duration-500 ease-[var(--pw-ease-out)] dark:bg-[#fb7185]"
             style={{ left: `${notchLeft}%` }}
           />
         )}

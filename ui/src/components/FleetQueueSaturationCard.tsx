@@ -1,4 +1,5 @@
 import { cn } from "../lib/utils";
+import { RollingNumber } from "./RollingNumber";
 
 export interface AgentQueueRow {
   agentId: string;
@@ -66,7 +67,7 @@ function Kpi({ label, value, alert = false }: { label: string; value: string | n
   return (
     <div className={cn(KPI_CARD, alert && "border-amber-700/40 bg-amber-100/80 dark:border-amber-300/35 dark:bg-amber-950/35")}>
       <dt className={KPI_LABEL}>{label}</dt>
-      <dd className={cn(KPI_VALUE, alert && "text-rose-950 dark:text-amber-100")}>{value}</dd>
+      <dd className={cn(KPI_VALUE, alert && "text-rose-950 dark:text-amber-100")}><RollingNumber value={value} /></dd>
     </div>
   );
 }
@@ -96,7 +97,7 @@ export function FleetQueueSaturationCard({ summary, onSelectAgent }: { summary: 
 
       {busiestAgents.length > 0 ? (
         <ul className="divide-y divide-border/70 border-t border-border/75 dark:divide-white/[0.06] dark:border-white/[0.07]">
-          {busiestAgents.map((row) => {
+          {busiestAgents.map((row, i) => {
             const name = agentDisplayName(row);
             const percent = Math.round(slotRatio(row) * 100);
             const fillTone = row.starvationWarning || row.saturated
@@ -113,7 +114,7 @@ export function FleetQueueSaturationCard({ summary, onSelectAgent }: { summary: 
                   {row.runningCount} / {row.maxConcurrentRuns} · 큐 {row.queuedCount}
                 </span>
                 <span className={BAR_TRACK} role="progressbar" aria-label={`${name} 실행 슬롯 사용률`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                  <span className={cn("block h-full rounded-full", fillTone)} style={{ width: `${percent}%` }} />
+                  <span className={cn("pw-meter-fill block h-full rounded-full transition-[width] duration-500 ease-[var(--pw-ease-out)]", fillTone)} style={{ width: `${percent}%`, ["--pw-stagger-i" as string]: i }} />
                 </span>
                 <span className="col-span-2 text-[11px] text-muted-foreground dark:text-[#8f9db3]">
                   최장 대기 {formatQueueWaitMs(row.oldestQueuedWaitMs)} · 대기 이슈 {row.distinctQueuedIssues}개
