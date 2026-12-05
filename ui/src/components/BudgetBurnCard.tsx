@@ -1,6 +1,7 @@
 import { Link } from "@/lib/router";
 import { agentUrl, formatCents } from "../lib/utils";
 import type { Agent } from "@paperwork/shared";
+import { RollingNumber } from "./RollingNumber";
 
 export function budgetUtilization(spent: number, budget: number): number | null {
   if (budget <= 0) return null;
@@ -33,7 +34,7 @@ export function BudgetBurnCard({ agents, monthSpendCents, monthBudgetCents }: { 
         <p className="px-3 py-3 text-sm text-slate-500 dark:text-[#8f9db3]">No agent spend recorded this month.</p>
       ) : (
         <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-          {spenders.map((agent) => {
+          {spenders.map((agent, i) => {
             const share = monthSpendCents > 0 ? Math.round((agent.spentMonthlyCents / monthSpendCents) * 100) : 0;
             const percent = budgetUtilization(agent.spentMonthlyCents, agent.budgetMonthlyCents);
             return (
@@ -41,12 +42,12 @@ export function BudgetBurnCard({ agents, monthSpendCents, monthBudgetCents }: { 
                 <Link to={agentUrl(agent)} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-xs no-underline text-inherit transition-colors hover:text-[#2563eb] dark:hover:text-[#60a5fa]">
                   <span className="min-w-0 truncate">{agent.name}</span>
                   <span className="shrink-0 tabular-nums">
-                    <span className="font-mono font-semibold text-slate-950 dark:text-[#edf2fb]">{formatCents(agent.spentMonthlyCents)}</span>
+                    <span className="font-mono font-semibold text-slate-950 dark:text-[#edf2fb]"><RollingNumber value={formatCents(agent.spentMonthlyCents)} /></span>
                     <span className="ml-1.5 text-[11px] text-slate-500 dark:text-[#8f9db3]">{share}%</span>
                   </span>
                 </Link>
                 <div className={`mt-1 ${BAR_TRACK_CLASS}`} aria-hidden="true">
-                  <div className="h-full rounded-sm bg-[#2563eb] shadow-[0_0_6px_rgba(37,99,235,0.28)] dark:bg-[#60a5fa] dark:shadow-[0_0_6px_rgba(96,165,250,0.45)]" style={{ width: `${maxSpend > 0 ? (agent.spentMonthlyCents / maxSpend) * 100 : 0}%` }} />
+                  <div className="pw-meter-fill h-full rounded-sm bg-[#2563eb] shadow-[0_0_6px_rgba(37,99,235,0.28)] transition-[width] duration-500 ease-[var(--pw-ease-out)] dark:bg-[#60a5fa] dark:shadow-[0_0_6px_rgba(96,165,250,0.45)]" style={{ width: `${maxSpend > 0 ? (agent.spentMonthlyCents / maxSpend) * 100 : 0}%`, ["--pw-stagger-i" as string]: i }} />
                 </div>
                 <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums dark:text-[#8f9db3]">
                   {percent === null ? "No monthly cap" : `${percent}% of ${formatCents(agent.budgetMonthlyCents)} cap`}
@@ -59,12 +60,12 @@ export function BudgetBurnCard({ agents, monthSpendCents, monthBudgetCents }: { 
       <footer className="border-t border-slate-200/80 px-3 py-2 text-xs dark:border-white/[0.07]">
         <div className="flex items-center justify-between gap-3">
           <span className="text-slate-500 dark:text-[#8f9db3]">Total month to date</span>
-          <span className="font-mono font-semibold tabular-nums text-slate-950 dark:text-[#edf2fb]">{formatCents(monthSpendCents)}</span>
+          <span className="font-mono font-semibold tabular-nums text-slate-950 dark:text-[#edf2fb]"><RollingNumber value={formatCents(monthSpendCents)} /></span>
         </div>
         {companyPercent !== null && (
           <>
             <div className={`mt-1.5 ${BAR_TRACK_CLASS}`} aria-hidden="true">
-              <div className={`h-full rounded-sm ${budgetUtilizationTone(companyPercent)}`} style={{ width: `${companyPercent}%` }} />
+              <div className={`pw-meter-fill h-full rounded-sm transition-[width] duration-500 ease-[var(--pw-ease-out)] ${budgetUtilizationTone(companyPercent)}`} style={{ width: `${companyPercent}%`, ["--pw-stagger-i" as string]: spenders.length }} />
             </div>
             <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums dark:text-[#8f9db3]">{companyPercent}% of {formatCents(monthBudgetCents)} budget</p>
           </>
