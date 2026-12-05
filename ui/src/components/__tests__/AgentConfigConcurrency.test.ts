@@ -7,13 +7,13 @@ import {
 } from "../../lib/agent-concurrency";
 
 describe("agent maxConcurrentRuns UI contract", () => {
-  it("clamps numeric values into the 1..10 execution-slot range", () => {
+  it("clamps numeric values into the 1..25 execution-slot range", () => {
     expect(clampMaxConcurrentRuns(0)).toBe(1);
     expect(clampMaxConcurrentRuns(-4)).toBe(1);
     expect(clampMaxConcurrentRuns(1)).toBe(1);
     expect(clampMaxConcurrentRuns(4.9)).toBe(4);
-    expect(clampMaxConcurrentRuns(10)).toBe(10);
-    expect(clampMaxConcurrentRuns(11)).toBe(10);
+    expect(clampMaxConcurrentRuns(25)).toBe(25);
+    expect(clampMaxConcurrentRuns(26)).toBe(25);
   });
 
   it("parses numeric strings and falls back to 1 for invalid or blank input", () => {
@@ -40,9 +40,9 @@ describe("agent maxConcurrentRuns UI contract", () => {
       maxConcurrentRuns: 3,
     };
 
-    const next = heartbeatWithClampedMaxConcurrentRuns(heartbeat, 11);
+    const next = heartbeatWithClampedMaxConcurrentRuns(heartbeat, 26);
 
-    expect(next).toEqual({ ...heartbeat, maxConcurrentRuns: 10 });
+    expect(next).toEqual({ ...heartbeat, maxConcurrentRuns: 25 });
     expect(Object.keys(next).sort()).toEqual(Object.keys(heartbeat).sort());
     expect(next.sessionCompaction).toBe(sessionCompaction);
     expect(heartbeat.maxConcurrentRuns).toBe(3);

@@ -8,6 +8,7 @@
 //   순수 판정 함수는 heartbeat-stability.ts 의 노브 함수들과 같은 스타일을 따른다.
 
 import { isNonRetryableTypedFailureErrorCode } from "./heartbeat-retry-context.js";
+import { applyOverloadCooldownJitter } from "./heartbeat-overload-backoff-jitter.js";
 
 /** 초기 실패 이후 자동으로 실행하는 provider-transient 재시도 최대 횟수. */
 export const PROVIDER_BACKOFF_MAX_RETRY_ATTEMPTS = 6;
@@ -111,16 +112,14 @@ function resolveRetryAfterMs(
   return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 ? candidate : null;
 }
 
-/** 시도 1..6 의 고정 백오프(초): 2m,5m,10m,20m,20m,20m (retryAfterMs 가 있으면 하한으로 반영). */
+/** 시도 1..6 의 고정 백오프(초): 2m,5m,10m,20m,20m,20m (retryAfterMs·옵트인 지터 반영). */
 export function computeOverloadCooldownSec(
   attempt: number,
-  options?: { retryAfterMs?: number | null },
+  options?: { retryAfterMs?: number | null; jitterPct?: number | null; random?: () => number },
 ): number {
   const safeAttempt = Number.isFinite(attempt) ? Math.max(1, Math.floor(attempt)) : 1;
   const scheduleSec = PROVIDER_BACKOFF_DELAYS_SEC[Math.min(safeAttempt, PROVIDER_BACKOFF_DELAYS_SEC.length) - 1] ?? 120;
-  const retryAfterMs = typeof options === "object" && options !== null ? options.retryAfterMs : null;
-  if (typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs <= 0) return scheduleSec;
-  return Math.max(scheduleSec, Math.min(1200, Math.ceil(retryAfterMs / 1000)));
+  return applyOverloadCooldownJitter(scheduleSec, typeof options === "object" && options !== null ? options : undefined);
 }
 
 /** [인간 카드 가드] 과부하 재시도가 남았을 때만 인간 승격을 미루고, 소진 후에는 허용한다. */

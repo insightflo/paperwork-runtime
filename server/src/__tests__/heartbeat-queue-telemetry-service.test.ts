@@ -10,7 +10,8 @@ describe("extractMaxConcurrentRuns", () => {
     ["zero", { heartbeat: { maxConcurrentRuns: 0 } }, 1],
     ["negative", { heartbeat: { maxConcurrentRuns: -4 } }, 1],
     ["in range", { heartbeat: { maxConcurrentRuns: 4 } }, 4],
-    ["above limit", { heartbeat: { maxConcurrentRuns: 25 } }, 10],
+    ["at max limit", { heartbeat: { maxConcurrentRuns: 25 } }, 25],
+    ["above limit", { heartbeat: { maxConcurrentRuns: 26 } }, 25],
     ["NaN", { heartbeat: { maxConcurrentRuns: Number.NaN } }, 1],
   ])("clamps %s values", (_label, runtimeConfig, expected) => {
     expect(extractMaxConcurrentRuns(runtimeConfig)).toBe(expected);

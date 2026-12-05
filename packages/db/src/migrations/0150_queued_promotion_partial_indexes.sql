@@ -1,0 +1,2 @@
+CREATE INDEX IF NOT EXISTS "agent_wakeup_requests_pending_agent_idx" ON "agent_wakeup_requests" USING btree ("status","agent_id") WHERE "agent_wakeup_requests"."run_id" is null and "agent_wakeup_requests"."status" in ('queued', 'deferred_issue_execution');--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "heartbeat_runs_queued_agent_idx" ON "heartbeat_runs" USING btree ("agent_id") WHERE "heartbeat_runs"."status" = 'queued';

@@ -2,7 +2,7 @@ import type { agents } from "@paperwork/db";
 import { asBoolean, asNumber, parseObject } from "../adapters/utils.js";
 
 const HEARTBEAT_MAX_CONCURRENT_RUNS_DEFAULT = 1;
-const HEARTBEAT_MAX_CONCURRENT_RUNS_MAX = 10;
+export const HEARTBEAT_MAX_CONCURRENT_RUNS_MAX = 25;
 
 export function normalizeMaxConcurrentRuns(value: unknown) {
   const parsed = Math.floor(asNumber(value, HEARTBEAT_MAX_CONCURRENT_RUNS_DEFAULT));

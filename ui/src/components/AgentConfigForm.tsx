@@ -1140,7 +1140,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                   />
                 </Field>
                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-[#8f9db3]">
-                  Active slots keep making progress while extra runs wait safely in the queue. Valid range: 1–10.
+                  Active slots keep making progress while extra runs wait safely in the queue. Valid range: 1–25.
                 </p>
               </div>
               {/* [session rotation threshold] runtime-managed adapters only — claude/codex
