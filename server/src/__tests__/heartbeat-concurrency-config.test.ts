@@ -32,7 +32,7 @@ describe("normalizeConcurrencyPolicy", () => {
 
   it("accepts exact numeric bounds without warnings", () => {
     const boundaryValues = {
-      maxConcurrentRuns: 10,
+      maxConcurrentRuns: 25,
       reserveInteractiveHeadroom: true,
       coalesceWindowMs: 0,
       starvationWarningMs: 3_600_000,
@@ -57,7 +57,7 @@ describe("normalizeConcurrencyPolicy", () => {
     });
 
     expect(result.config).toEqual({
-      maxConcurrentRuns: 10,
+      maxConcurrentRuns: 25,
       reserveInteractiveHeadroom: false,
       coalesceWindowMs: 0,
       starvationWarningMs: 3_600_000,
