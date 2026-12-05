@@ -135,6 +135,14 @@ export class LangfuseObservabilityExporter {
   enqueueSpan(span: SpanRecord): void {
     const cfg = this.getConfig();
     if (!cfg.enabled) return;
+    const existingIdx = this.spanQueue.findIndex(
+      (queued) => queued.traceId === span.traceId && queued.spanId === span.spanId,
+    );
+    if (existingIdx !== -1) {
+      this.spanQueue[existingIdx] = span;
+      this.ensureFlushTimer(cfg.flushIntervalMs);
+      return;
+    }
     this.pushBounded(this.spanQueue, span, cfg.maxSpanQueue, "spans", cfg.flushIntervalMs);
   }
 
@@ -193,10 +201,13 @@ export class LangfuseObservabilityExporter {
       }
     }
     queue.push(item);
-    if (this.flushTimer === null) {
-      this.flushTimer = setInterval(() => { void this.flush().catch(() => {}); }, flushIntervalMs);
-      this.flushTimer.unref?.();
-    }
+    this.ensureFlushTimer(flushIntervalMs);
+  }
+
+  private ensureFlushTimer(flushIntervalMs: number): void {
+    if (this.flushTimer !== null) return;
+    this.flushTimer = setInterval(() => { void this.flush().catch(() => {}); }, flushIntervalMs);
+    this.flushTimer.unref?.();
   }
 
   private stopFlushTimer(): void {
