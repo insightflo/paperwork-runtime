@@ -5,6 +5,7 @@ import type {
   ControlPlaneGateItem,
   ControlPlaneGates,
   ControlPlaneProviderBreakdown,
+  ControlPlaneRunHarnessSummary,
   ControlPlaneSnapshot,
   DgateDashboardBridgeResponse,
 } from "@/api/dashboard";
@@ -176,6 +177,7 @@ function resolvePayload(dgate?: DgateMonitorResponse | null): {
   outcomesRaw: Record<string, unknown>;
   eventsRaw: ControlPlaneEvent[];
   adaptersRaw: ControlPlaneProviderBreakdown[];
+  runHarness: ControlPlaneRunHarnessSummary | null;
   timestamp: string | null;
   scope: string;
   dbLive: boolean;
@@ -205,6 +207,7 @@ function resolvePayload(dgate?: DgateMonitorResponse | null): {
         ? (snap.providers as ControlPlaneProviderBreakdown[])
         : [];
   const timestamp = dgate?.timestamp ?? snap?.timestamp ?? dgate?.fetchedAt ?? null;
+  const runHarness = dgate?.runHarness ?? snap?.runHarness ?? null;
   const scope = snap?.scope || (dgate?.source === "paperwork_internal" ? "paperwork-internal" : "paperwork-internal");
   const dbLive = dgate?.connected === true ? true : snap?.db_live !== false;
 
@@ -215,6 +218,7 @@ function resolvePayload(dgate?: DgateMonitorResponse | null): {
     outcomesRaw,
     eventsRaw,
     adaptersRaw,
+    runHarness,
     timestamp,
     scope,
     dbLive,
@@ -658,7 +662,7 @@ export function DgateMonitorPanel({
   }
 
   const payload = resolvePayload(dgate);
-  const { summary, snap, timestamp: timestampStr, scope: scopeLabel, dbLive } = payload;
+  const { summary, snap, runHarness, timestamp: timestampStr, scope: scopeLabel, dbLive } = payload;
   const isStale = Boolean(dgate?.stale);
   const workers = normalizeWorkers(payload.workersRaw, snap);
   const gates = normalizeGates(payload.gatesRaw, summary, snap);
@@ -859,6 +863,33 @@ export function DgateMonitorPanel({
           </div>
         </div>
       </div>
+
+      {runHarness && (
+        <div
+          data-testid="control-plane-run-harness-strip"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 font-mono text-[10.5px] dark:bg-background"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-foreground/85">
+            <span className="font-semibold uppercase tracking-wider text-muted-foreground">
+              24h Run Harness
+            </span>
+            <span>sharp {runHarness.routes.sharp}</span>
+            <span>split {runHarness.routes.split}</span>
+            <span>forced_split {runHarness.routes.forcedSplit}</span>
+            <span>degrade_to_sharp {runHarness.routes.degradeToSharp}</span>
+          </div>
+          <div className="flex items-center gap-2 text-muted-foreground tabular-nums">
+            <span>
+              slices {runHarness.fanouts.slicesSucceeded}/{runHarness.fanouts.slicesTotal}
+            </span>
+            <span className="font-semibold text-foreground">
+              {runHarness.fanouts.sliceSuccessRatePct !== null
+                ? `${runHarness.fanouts.sliceSuccessRatePct}%`
+                : "—"}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Grid: Left/Main (Workers + 24h Outcomes/Routing) & Right/Control (Gates + Recent Events) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

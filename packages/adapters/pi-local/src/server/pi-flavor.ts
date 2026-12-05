@@ -52,6 +52,16 @@ export const sessionCodec: AdapterSessionCodec = {
   },
 };
 
+export const DEFAULT_PI_BASE_TOOLS = [
+  "read",
+  "bash",
+  "edit",
+  "write",
+  "grep",
+  "find",
+  "ls",
+] as const;
+
 export interface PiFlavorBuildArgsInput extends AcpFlavorBuildArgsInput {
   provider: string | null;
   modelId: string | null;
@@ -59,6 +69,7 @@ export interface PiFlavorBuildArgsInput extends AcpFlavorBuildArgsInput {
   systemPromptExtension: string;
   skillsDir: string;
   sessionFile: string | null;
+  tools?: readonly string[];
 }
 
 export function buildPiArgs(input: PiFlavorBuildArgsInput): string[] {
@@ -74,7 +85,8 @@ export function buildPiArgs(input: PiFlavorBuildArgsInput): string[] {
   if (input.modelId) args.push("--model", input.modelId);
   if (input.thinking) args.push("--thinking", input.thinking);
 
-  args.push("--tools", "read,bash,edit,write,grep,find,ls");
+  const tools = input.tools && input.tools.length > 0 ? input.tools : DEFAULT_PI_BASE_TOOLS;
+  args.push("--tools", tools.join(","));
   if (input.sessionFile) {
     args.push("--session", input.sessionFile);
   } else {

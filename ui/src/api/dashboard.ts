@@ -1,5 +1,7 @@
-import type { DashboardSummary } from "@paperwork/shared";
+import type { ControlPlaneRunHarnessSummary, DashboardSummary } from "@paperwork/shared";
 import { api } from "./client";
+
+export type { ControlPlaneRunHarnessSummary };
 
 export type DashboardTelemetryWindow = "10m" | "1h" | "6h" | "24h";
 
@@ -253,6 +255,7 @@ export interface DgateSnapshot {
   gates?: ControlPlaneGates | ControlPlaneGateItem[];
   recentEvents?: ControlPlaneEvent[];
   adapters?: ControlPlaneProviderBreakdown[];
+  runHarness?: ControlPlaneRunHarnessSummary;
 }
 
 export type ControlPlaneSnapshot = DgateSnapshot;
@@ -268,6 +271,7 @@ export interface DgateDashboardBridgeResponse {
   outcomes?: ControlPlaneOutcomes;
   recentEvents?: ControlPlaneEvent[];
   adapters?: ControlPlaneProviderBreakdown[];
+  runHarness?: ControlPlaneRunHarnessSummary;
   // Backward-compatible legacy bridge fields
   available?: boolean;
   sourceUrl?: string | null;

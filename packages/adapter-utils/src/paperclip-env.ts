@@ -70,6 +70,8 @@ function readAbsoluteWorkspacePath(
 const MANAGED_PAPERWORK_RUNTIME_ENV_KEYS = new Set([
   "PAPERWORK_RUN_SCRATCH_DIR",
   "PAPERWORK_AGENT_HOME_DIR",
+  "PAPERWORK_RUN_HARNESS_ENABLED",
+  "PAPERWORK_RUN_HARNESS_DEPTH",
 ]);
 
 export function buildPaperclipEnv(
@@ -107,6 +109,17 @@ export function buildPaperclipEnv(
     vars.PAPERWORK_AGENT_HOME_DIR = agentHome;
     vars.AGENT_HOME = agentHome;
   }
+  const hostHarnessRaw = process.env.PAPERWORK_RUN_HARNESS_ENABLED?.trim().toLowerCase();
+  const hostHarnessDisabled = hostHarnessRaw === "0" || hostHarnessRaw === "false";
+  const runHarnessDepth = options.context?.paperworkRunHarnessDepth === 1 ? "1" : "0";
+  const runHarnessEnabled =
+    runHarnessDepth === "1" ||
+    options.context?.paperworkRunHarnessEnabled === false ||
+    hostHarnessDisabled
+      ? "0"
+      : "1";
+  vars.PAPERWORK_RUN_HARNESS_DEPTH = runHarnessDepth;
+  vars.PAPERWORK_RUN_HARNESS_ENABLED = runHarnessEnabled;
   return vars;
 }
 
