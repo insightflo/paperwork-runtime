@@ -69,6 +69,7 @@ export async function settleMissionTerminalResources(
   )).orderBy(heartbeatRuns.id).for("update");
   const processStops = captureMissionTerminalProcesses(activeHeartbeats);
   const error = `Cancelled because mission was ${status}`;
+  const terminalizedRuns: TerminalizedRun[] = [];
   if (activeHeartbeats.length) {
     const terminalized: TerminalizedRun[] = [];
     if (await isHeartbeatFinalizationV1Enabled(executor as unknown as Db)) {
@@ -138,6 +139,7 @@ export async function settleMissionTerminalResources(
       await executor.update(issues).set({ executionRunId: null, executionAgentNameKey: null, executionLockedAt: null, updatedAt: now })
         .where(and(issueScope, inArray(issues.executionRunId, terminalizedIds)));
     }
+    terminalizedRuns.push(...terminalized);
   }
 
   if (status === "cancelled") {
@@ -161,7 +163,7 @@ export async function settleMissionTerminalResources(
     }).where(and(runtimeScope, eq(missionAgentRuntimes.id, runtime.id))).returning({ id: missionAgentRuntimes.id });
     stoppedRuntimeIds.push(...stopped.map((row) => row.id));
   }
-  return { stoppedRuntimeIds, processStops };
+  return { stoppedRuntimeIds, processStops, terminalizedRuns };
 }
 
 /** Global session state is shared across missions; reset only agents with no remaining work. */
