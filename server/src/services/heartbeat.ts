@@ -2670,7 +2670,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
     try {
     const agent = await getAgent(run.agentId);
-    if (agent) globalProviderPacingTracker.acquire(run.id, resolveProviderPacingTarget(run, agent).key, agent.id);
+    const pacingKey = resolveProviderPacingTarget(run, agent).key;
+    if (agent) globalProviderPacingTracker.acquire(run.id, pacingKey, agent.id);
     if (!agent) {
       await setRunStatus(runId, "failed", {
         error: "Agent not found",
@@ -4261,7 +4262,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         };
         if (outcome === "succeeded") {
           globalUsageLimitGate.recordSuccess(gateKey);
-          globalProviderPacingTracker.recordSuccess(gateKey);
+          globalProviderPacingTracker.recordSuccess(pacingKey);
         } else if (outcome === "failed" && !shutdownInterruptedExit) {
           const gateErrorCode = adapterResult.errorCode ?? null;
           if (gateErrorCode === "provider_quota_exhausted" || gateErrorCode === "rate_limit") {
@@ -4269,7 +4270,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           } else if (gateErrorCode === "provider_overloaded" || gateErrorCode === "adapter_failed") {
             globalUsageLimitGate.recordProviderFailure(gateKey, { reason: gateErrorCode });
           }
-          globalProviderPacingTracker.recordAdapterFailure(gateKey, adapterResult);
+          globalProviderPacingTracker.recordAdapterFailure(pacingKey, adapterResult);
         }
       }
       const codexAuthAutoBlock =
@@ -4966,6 +4967,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           // DB calls threw (e.g. a transient DB error in finalizeAgentStatus).
           await finalizeAgentStatus(run.agentId, "failed").catch(() => undefined);
         } finally {
+          globalProviderPacingTracker.release(run.id);
           if (actualDrainIdentity && (terminalReleaseOptedIn || unresolvedTerminalReleaseHoldReason)
             && !terminalContinuationEventId) {
             const existing = await readTerminalReleaseManifestForSource(db, actualDrainIdentity, run.agentId).catch(error => {

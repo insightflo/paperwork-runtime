@@ -138,4 +138,33 @@ describe("createProviderPacingTracker", () => {
     tracker.clear();
     expect(tracker.inFlightCount()).toBe(0);
   });
+
+  it("immediately allows successor claim after release when configuredSlots = 1", () => {
+    const tracker = createProviderPacingTracker();
+    const target = { agentId: "agent-a", configuredSlots: 1, key };
+    tracker.acquire("run-1", target.key, target.agentId);
+    expect(tracker.canClaimRun(target, 1_000)).toBe(false);
+    tracker.release("run-1");
+    expect(tracker.canClaimRun(target, 1_000)).toBe(true);
+  });
+
+  it("aligns recordAdapterFailure, recordSuccess, and canClaimRun on canonical resolveProviderPacingTarget key", () => {
+    const tracker = createProviderPacingTracker();
+    const agent = {
+      adapterType: "claude_local",
+      adapterConfig: { provider: "anthropic" },
+      runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
+    } as Parameters<typeof resolveProviderPacingTarget>[1];
+    const run1Target = resolveProviderPacingTarget({ agentId: "agent-a", contextSnapshot: {} }, agent);
+    const run2Target = resolveProviderPacingTarget({ agentId: "agent-a", contextSnapshot: {} }, agent);
+
+    tracker.recordAdapterFailure(
+      run1Target.key,
+      { errorMessage: "429 rate limit", errorMeta: { retryAfterMs: 15_000 } },
+      5_000,
+    );
+    expect(tracker.canClaimRun(run2Target, 5_500)).toBe(false);
+    tracker.recordSuccess(run1Target.key);
+    expect(tracker.canClaimRun(run2Target, 5_500)).toBe(true);
+  });
 });
