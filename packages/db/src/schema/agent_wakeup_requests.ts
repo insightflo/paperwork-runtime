@@ -78,5 +78,8 @@ export const agentWakeupRequests = pgTable(
     payloadIssueExprIdx: index("agent_wakeup_requests_payload_issue_expr_idx")
       .on(table.companyId, sql`(${table.payload} ->> 'issueId')`)
       .where(sql`${table.payload} ? 'issueId'`),
+    pendingAgentIdx: index("agent_wakeup_requests_pending_agent_idx")
+      .on(table.status, table.agentId)
+      .where(sql`${table.runId} is null and ${table.status} in ('queued', 'deferred_issue_execution')`),
   }),
 );

@@ -114,5 +114,8 @@ export const heartbeatRuns = pgTable(
     agentSessionCreatedIdx: index("heartbeat_runs_agent_session_created_idx")
       .on(table.agentId, table.sessionIdAfter, table.createdAt.desc(), table.id)
       .where(sql`${table.sessionIdAfter} is not null`),
+    queuedAgentIdx: index("heartbeat_runs_queued_agent_idx")
+      .on(table.agentId)
+      .where(sql`${table.status} = 'queued'`),
   }),
 );
