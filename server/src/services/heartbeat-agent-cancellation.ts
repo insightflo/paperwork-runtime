@@ -10,6 +10,7 @@ import type { publishLiveEvent } from "./live-events.js";
 import { commitPauseInvalidation, withPauseInvalidationOwner, type PauseInvalidationTarget,
   type PauseInvalidationCause } from "./heartbeat-pause-invalidation.js";
 import type { BudgetEnforcementScope } from "./budgets.js";
+import { notifyHeartbeatRunTerminalObservability } from "./heartbeat-queue-lifecycle.js";
 import { abortRunHarnessFanouts } from "./run-harness-executor.js";
 
 type HeartbeatRun = typeof heartbeatRuns.$inferSelect;
@@ -52,7 +53,7 @@ export type HeartbeatAgentCancellationDeps = {
     runId: string,
     status: string,
     patch?: Partial<typeof heartbeatRuns.$inferInsert>,
-    opts?: { expectedStatuses?: string[]; deferLiveEvent?: boolean },
+    opts?: { expectedStatuses?: string[]; deferLiveEvent?: boolean; deferObservability?: boolean },
   ) => Promise<HeartbeatRun | null>;
   readonly publishRunStatus: (run: HeartbeatRun) => void;
   readonly setWakeupStatus: (
@@ -134,6 +135,7 @@ export function createHeartbeatAgentCancellation(deps: HeartbeatAgentCancellatio
     // The root has committed every receipt/HB/wake before any process signal or queue progress.
     for (const { original, cancelled } of committed.changed) {
       publishRunStatus(cancelled);
+      notifyHeartbeatRunTerminalObservability(cancelled);
       if (bulk) stopBulkRun(original); else stopSingleRun(original);
     }
     const heldReleaseAgentIds = new Set<string>();
@@ -245,7 +247,7 @@ export function createHeartbeatAgentCancellation(deps: HeartbeatAgentCancellatio
       for (const run of runs) {
         const cancelled = await setTransactionalRunStatus(t, run.id, "cancelled", {
           finishedAt: new Date(), error: reason, errorCode: "cancelled",
-        }, { expectedStatuses: [run.status], deferLiveEvent: true });
+        }, { expectedStatuses: [run.status], deferLiveEvent: true, deferObservability: true });
         if (!cancelled || cancelled.status !== "cancelled") return changed();
         if (run.wakeupRequestId) {
           const [wake] = await t.update(agentWakeupRequests).set({
@@ -264,6 +266,7 @@ export function createHeartbeatAgentCancellation(deps: HeartbeatAgentCancellatio
     if (!committed) return null;
     for (const { original, cancelled } of committed.targets) {
       publishRunStatus(cancelled);
+      notifyHeartbeatRunTerminalObservability(cancelled);
       stopBulkRun(original);
       await releaseIssueExecutionAndPromote(original);
     }

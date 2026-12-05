@@ -10,6 +10,7 @@ import {
 } from "./terminal-cleanup-authority.js";
 import { resetSafeTerminalAgents, settleMissionTerminalResources } from "./terminal-cleanup-resources.js";
 import { stopMissionTerminalProcesses } from "./terminal-cleanup-processes.js";
+import { notifyHeartbeatRunTerminalObservability } from "../heartbeat-queue-lifecycle.js";
 import { closeLockedOwnerHumanSettlements, lockMissionOwnerHumanSettlements } from "./mission-work-settlement.js";
 import { missionFenceIdentity, operatorDecisionMissionLinkPredicates } from "./mission-identity.js";
 
@@ -167,10 +168,10 @@ export async function runMissionTerminalCleanup(
     if (input.missionFence) await lockMissionTerminalFence(tx, input.companyId, input.missionId);
     const matches = await lockAndCheckMissionTerminalAuthority(tx, input.companyId, input.missionId, captured);
     if (!matches || (!input.pendingMissionUpdates && captured.missionStatus !== input.status)) {
-      return { aborted: true, reason: "resume_reactivated" as const, stoppedRuntimeIds: [], processStops: [] };
+      return { aborted: true, reason: "resume_reactivated" as const, stoppedRuntimeIds: [], processStops: [], terminalizedRuns: [] };
     }
     if (input.beforeTerminalCleanup && !(await input.beforeTerminalCleanup(tx))) {
-      return { aborted: true, reason: "guard_not_satisfied" as const, stoppedRuntimeIds: [], processStops: [] };
+      return { aborted: true, reason: "guard_not_satisfied" as const, stoppedRuntimeIds: [], processStops: [], terminalizedRuns: [] };
     }
     const ownerHuman = await lockMissionOwnerHumanSettlements(tx, input.companyId, input.missionId);
     if (input.pendingMissionUpdates) {
@@ -181,6 +182,9 @@ export async function runMissionTerminalCleanup(
     const resources = await executeMissionTerminalCleanup(tx, input);
     return { aborted: false, reason: null, ...resources };
   });
-  if (!settled.aborted) stopMissionTerminalProcesses(settled.processStops);
+  if (!settled.aborted) {
+    stopMissionTerminalProcesses(settled.processStops);
+    for (const run of settled.terminalizedRuns) notifyHeartbeatRunTerminalObservability(run);
+  }
   return { aborted: settled.aborted, reason: settled.reason, stoppedRuntimeIds: settled.stoppedRuntimeIds };
 }

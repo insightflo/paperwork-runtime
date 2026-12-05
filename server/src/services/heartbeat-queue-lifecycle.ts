@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, is, sql } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import { activityLog, agentWakeupRequests, heartbeatRuns, workflowTransitionEvents, withTxTimeout, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -8,7 +9,37 @@ import { maybeRecordTerminalFinalization } from "./heartbeat-finalization/shadow
 import { isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
 import { OPERATOR_DECISION_WAKE_PREFIX } from "./operator-decision-continuation-store.js";
 import { triggerShadowValidateHeartbeatTransition } from "./paperwork-engine-heartbeat-shadow.js";
-import { emitHeartbeatRunObservability } from "../lib/observability/emitters.js";
+import { emitHeartbeatRunObservability, type ObservableHeartbeatRun } from "../lib/observability/emitters.js";
+
+/**
+ * Canonical non-throwing boundary for emitting terminal `heartbeat.run`
+ * observability without mutating caller objects or throwing on telemetry errors.
+ */
+export function notifyHeartbeatRunTerminalObservability(
+  run: ObservableHeartbeatRun | null | undefined,
+  options?: { contextSnapshotPatch?: Record<string, unknown> },
+): void {
+  if (!run) return;
+  try {
+    let enrichedRun: ObservableHeartbeatRun = run;
+    if (options?.contextSnapshotPatch) {
+      const baseCtx =
+        run.contextSnapshot && typeof run.contextSnapshot === "object" && !Array.isArray(run.contextSnapshot)
+          ? run.contextSnapshot
+          : {};
+      enrichedRun = {
+        ...run,
+        contextSnapshot: { ...baseCtx, ...options.contextSnapshotPatch },
+      };
+    }
+    emitHeartbeatRunObservability(enrichedRun);
+  } catch (err) {
+    logger.warn(
+      { err, runId: typeof run.id === "string" ? run.id : undefined },
+      "failed to emit heartbeat run observability",
+    );
+  }
+}
 
 export async function recordHeartbeatQueueTransitionEvent(db: Db, input: {
   companyId: string;
@@ -147,7 +178,7 @@ export async function setHeartbeatRunStatus(
   runId: string,
   status: string,
   patch?: Partial<typeof heartbeatRuns.$inferInsert>,
-  opts?: { expectedStatuses?: string[]; deferLiveEvent?: boolean; expectedRun?: typeof heartbeatRuns.$inferSelect },
+  opts?: { expectedStatuses?: string[]; deferLiveEvent?: boolean; deferObservability?: boolean; expectedRun?: typeof heartbeatRuns.$inferSelect },
 ) {
   const expectedStatuses = opts?.expectedStatuses?.length ? opts.expectedStatuses : null;
   const updated = await db
@@ -183,7 +214,8 @@ export async function setHeartbeatRunStatus(
   // [Task 6C] queue_run_completed event for terminal status
   if (updated) await recordHeartbeatRunTerminalTransitionEvent(db, updated);
   if (updated) await maybeRecordTerminalFinalization(db, updated, new Date());
-  if (updated) emitHeartbeatRunObservability(updated);
+  const deferObservability = opts?.deferObservability ?? is(db, PgTransaction);
+  if (!deferObservability) notifyHeartbeatRunTerminalObservability(updated);
 
   if (expectedStatuses) triggerShadowValidateHeartbeatTransition({ runId, expectedStatuses, nextStatus: status, tsApplied: Boolean(updated) });
   return updated;

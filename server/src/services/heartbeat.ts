@@ -92,8 +92,8 @@ import {
 import { hasSatisfiedWorkProductRegistration } from "./heartbeat-artifact-registration.js";
 export { hasSatisfiedWorkProductRegistration, workProductReferencesClaimedArtifact } from "./heartbeat-artifact-registration.js";
 import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
-import { recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus } from "./heartbeat-queue-lifecycle.js";
-export { recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus } from "./heartbeat-queue-lifecycle.js";
+import { notifyHeartbeatRunTerminalObservability, recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus } from "./heartbeat-queue-lifecycle.js";
+export { notifyHeartbeatRunTerminalObservability, recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus } from "./heartbeat-queue-lifecycle.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { costService } from "./costs.js";
 import { mergeAgentConfig } from "./agents.js";
@@ -1288,13 +1288,12 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       | "exitCode" | "signal" | "usageJson" | "resultJson" | "sessionIdAfter"
       | "stdoutExcerpt" | "stderrExcerpt" | "logBytes" | "logSha256" | "logCompressed"
     >>,
+    contextSnapshotPatch?: Record<string, unknown>,
   ) {
-    return db
-      .update(heartbeatRuns)
-      .set({ ...evidence, updatedAt: new Date() })
-      .where(eq(heartbeatRuns.id, runId))
-      .returning()
-      .then((rows) => rows[0] ?? null);
+    const updated = await db.update(heartbeatRuns).set({ ...evidence, updatedAt: new Date() })
+      .where(eq(heartbeatRuns.id, runId)).returning().then((rows) => rows[0] ?? null);
+    notifyHeartbeatRunTerminalObservability(updated, contextSnapshotPatch ? { contextSnapshotPatch } : undefined);
+    return updated;
   }
 
   /** Fill only missing actual-result evidence on the same exact owner/attempt. */
@@ -1302,7 +1301,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     evidence: Partial<Pick<typeof heartbeatRuns.$inferInsert,
       | "exitCode" | "signal" | "usageJson" | "resultJson" | "sessionIdAfter"
       | "stdoutExcerpt" | "stderrExcerpt" | "logBytes" | "logSha256" | "logCompressed">>): Promise<boolean> {
-    return db.transaction(async tx => {
+    const result = await db.transaction(async tx => {
       const [current] = await tx.select().from(heartbeatRuns).where(and(
         eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.companyId, run.companyId))).for("no key update");
       if (!current || current.agentId !== run.agentId || current.issueId !== run.issueId
@@ -1312,7 +1311,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         || current.executionToken !== run.executionToken || current.executorOwnerId !== run.executorOwnerId
         || current.executorOwnerLeaseEpoch !== run.executorOwnerLeaseEpoch
         || current.executorOwnerLeaseToken !== run.executorOwnerLeaseToken || current.retryOfRunId !== run.retryOfRunId
-        || current.processLossRetryCount !== run.processLossRetryCount) return false;
+        || current.processLossRetryCount !== run.processLossRetryCount) return { preserved: false, updatedRun: null };
       const patch: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(evidence)) {
         if (value === undefined) continue;
@@ -1321,13 +1320,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         if (existing === null || existing === undefined) {
           if (value !== null) patch[key] = value;
         } else if (unfinalizedCompression) patch[key] = value;
-        else if (!isDeepStrictEqual(existing, value)) return false;
+        else if (!isDeepStrictEqual(existing, value)) return { preserved: false, updatedRun: null };
       }
-      if (Object.keys(patch).length === 0) return true;
+      if (Object.keys(patch).length === 0) return { preserved: true, updatedRun: null };
       const rows = await tx.update(heartbeatRuns).set({ ...patch, updatedAt: new Date() })
-        .where(and(eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.companyId, run.companyId))).returning({ id: heartbeatRuns.id });
-      return rows.length === 1;
+        .where(and(eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.companyId, run.companyId))).returning();
+      return { preserved: rows.length === 1, updatedRun: rows[0] ?? null };
     });
+    if (result.updatedRun && isTerminalHeartbeatRunStatus(result.updatedRun.status)) notifyHeartbeatRunTerminalObservability(result.updatedRun);
+    return result.preserved;
   }
 
   async function setWakeupStatus(
@@ -1931,18 +1932,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           ? "Issue cancelled while linked run was active; terminalized by control plane"
           : "Issue blocked while linked run was active; terminalized by control plane";
 
-      const updated = await db
-        .update(heartbeatRuns)
-        .set({
-          status: issueTerminalStatus,
-          error,
-          errorCode,
-          finishedAt: now,
-          updatedAt: new Date(),
-        })
+      const updated = await db.update(heartbeatRuns)
+        .set({ status: issueTerminalStatus, error, errorCode, finishedAt: now, updatedAt: new Date() })
         .where(and(eq(heartbeatRuns.id, run.id), inArray(heartbeatRuns.status, ["queued", "running"])))
-        .returning()
-        .then((rows) => rows[0] ?? null);
+        .returning().then((rows) => rows[0] ?? null);
       if (!updated) continue;
       await recordHeartbeatTerminalOutcomeShadow(db, updated);
 
@@ -1963,6 +1956,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       });
       await recordHeartbeatRunTerminalTransitionEvent(db, updated);
       await maybeRecordTerminalFinalization(db, updated, now);
+      notifyHeartbeatRunTerminalObservability(updated);
       await setWakeupStatus(updated.wakeupRequestId, issueTerminalStatus === "succeeded" ? "completed" : issueTerminalStatus, {
         finishedAt: now,
         error,
@@ -4418,7 +4412,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       });
       const terminalEvidence = canonicalEvidence.terminalEvidence;
       const finalizedRun = latestTerminalRun
-        ? await backfillTerminalRunEvidence(run.id, terminalEvidence)
+        ? await backfillTerminalRunEvidence(run.id, terminalEvidence, {
+          [EXECUTION_TARGET_CONTEXT_KEY]: context[EXECUTION_TARGET_CONTEXT_KEY],
+        })
         : await setRunStatus(run.id, status, {
           finishedAt: new Date(),
           contextSnapshot: context,
@@ -4950,6 +4946,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             });
             await recordHeartbeatRunTerminalTransitionEvent(db, setupFailedRun).catch(() => undefined);
             await maybeRecordTerminalFinalization(db, setupFailedRun, new Date()).catch(() => undefined);
+            notifyHeartbeatRunTerminalObservability(setupFailedRun);
           }
           const failedRun = await getRun(runId).catch(() => null);
           if (failedRun) {
@@ -7262,6 +7259,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     },
 
     finalizeLinkedRunsForIssueStatus,
+    backfillTerminalRunEvidence,
+    preserveActualRunEvidence,
 
     ...control,
 

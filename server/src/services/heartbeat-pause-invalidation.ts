@@ -40,7 +40,7 @@ export type PauseInvalidationTarget = { kind: "run"; id: string } | { kind: "age
   | { kind: "budget"; scope: BudgetEnforcementScope };
 export type PauseInvalidationCause = "user_cancel" | "budget";
 type StatusWriter = (tx: Db, id: string, status: string, patch: Partial<typeof heartbeatRuns.$inferInsert>,
-  options: { expectedStatuses: string[]; deferLiveEvent: boolean }) => Promise<Run | null>;
+  options: { expectedStatuses: string[]; deferLiveEvent: boolean; deferObservability?: boolean }) => Promise<Run | null>;
 const reject = (): never => { throw conflict("heartbeat_pause_invalidation_scope_changed"); };
 const holdUnproven = (): never => { throw conflict("heartbeat_pause_revocation_scope_unproven"); };
 const sorted = (ids: string[]) => [...new Set(ids)].sort();
@@ -510,7 +510,7 @@ export async function commitPauseInvalidation(db: Db, target: PauseInvalidationT
     const changed: { original: Run; cancelled: Run }[] = [];
     for (const original of fresh.targets) {
       const cancelled = await setStatus(t, original.id, "cancelled", { finishedAt: now, error: reason, errorCode: "cancelled" },
-        { expectedStatuses: [original.status], deferLiveEvent: true });
+        { expectedStatuses: [original.status], deferLiveEvent: true, deferObservability: true });
       if (!cancelled) return reject();
       if (original.wakeupRequestId) {
         const [wake] = await t.update(agentWakeupRequests).set({ status: "cancelled", finishedAt: now, error: reason, updatedAt: now })
