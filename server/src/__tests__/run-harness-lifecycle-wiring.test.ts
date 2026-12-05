@@ -167,8 +167,8 @@ describe("run-harness lifecycle wiring", () => {
       await vi.waitFor(() => expect(inserted.length).toBeGreaterThanOrEqual(2));
 
       // Verify heartbeat.ts and index.ts contain the expected lifecycle hooks
-      const hbSrc = await fs.readFile(path.resolve(process.cwd(), "src/services/heartbeat.ts"), "utf8");
-      const indexSrc = await fs.readFile(path.resolve(process.cwd(), "src/index.ts"), "utf8");
+      const hbSrc = await fs.readFile(path.resolve(import.meta.dirname, "../services/heartbeat.ts"), "utf8");
+      const indexSrc = await fs.readFile(path.resolve(import.meta.dirname, "../index.ts"), "utf8");
       expect(hbSrc).toContain('abortRunHarnessFanouts(run.id, "parent_run_settled")');
       expect(hbSrc).toContain("context.paperworkRunHarnessDepth = 0");
       expect(hbSrc).toContain("fireAndForgetRunHarnessTerminalOutcome(db, finalizedRun)");
