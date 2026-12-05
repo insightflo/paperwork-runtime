@@ -406,6 +406,7 @@ export type {
   ControlPlaneGates,
   ControlPlaneOutcomes,
   ControlPlaneEvent,
+  ControlPlaneRunHarnessSummary,
   ControlPlaneSnapshotResponse,
 } from "./types/dashboard.js";
 

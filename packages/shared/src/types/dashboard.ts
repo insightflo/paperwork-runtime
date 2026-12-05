@@ -189,6 +189,25 @@ export interface ControlPlaneEvent {
   summary: string;
 }
 
+export interface ControlPlaneRunHarnessSummary {
+  windowHours: number;
+  routes: {
+    sharp: number;
+    split: number;
+    forcedSplit: number;
+    degradeToSharp: number;
+    total: number;
+  };
+  fanouts: {
+    groups: number;
+    slicesTotal: number;
+    slicesSucceeded: number;
+    slicesFailed: number;
+    slicesIsolated: number;
+    sliceSuccessRatePct: number | null;
+  };
+}
+
 export interface ControlPlaneSnapshotResponse {
   connected: true;
   source: "paperwork_internal";
@@ -198,4 +217,5 @@ export interface ControlPlaneSnapshotResponse {
   gates: ControlPlaneGates;
   outcomes: ControlPlaneOutcomes;
   recentEvents: ControlPlaneEvent[];
+  runHarness?: ControlPlaneRunHarnessSummary;
 }
