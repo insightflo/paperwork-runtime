@@ -1,7 +1,7 @@
 export const MAX_CONCURRENT_RUNS_MIN = 1;
-export const MAX_CONCURRENT_RUNS_MAX = 10;
+export const MAX_CONCURRENT_RUNS_MAX = 25;
 
-/** Parse a UI/runtime concurrency value into the persisted 1..10 slot contract. */
+/** Parse a UI/runtime concurrency value into the persisted 1..25 slot contract. */
 export function clampMaxConcurrentRuns(value: unknown): number {
   if (typeof value === "string" && value.trim() === "") return MAX_CONCURRENT_RUNS_MIN;
   const numeric = typeof value === "number" || typeof value === "string" ? Number(value) : Number.NaN;
