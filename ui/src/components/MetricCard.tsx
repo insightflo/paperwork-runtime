@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
+import { RollingNumber } from "./RollingNumber";
 
 interface MetricCardProps {
   icon: LucideIcon;
@@ -28,7 +29,7 @@ export function MetricCard({ icon: Icon, value, label, description, to, onClick 
       <div className="relative flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
           <p className="font-mono text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-foreground dark:text-[#eef2f8]">
-            {value}
+            <RollingNumber value={value} />
           </p>
           <p className="mt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground dark:text-[#8f9db3]">
             {label}
