@@ -1,5 +1,5 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProviderPacingTracker } from "../services/heartbeat-provider-pacing-tracker.js";
 import {
   computeEwmaBetaPosterior,
@@ -24,6 +24,10 @@ const baseRun = {
   agentId: "agent-1",
   contextSnapshot: {},
 };
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("run-harness-policy", () => {
   it("parses env enable flag conservatively", () => {
@@ -168,35 +172,60 @@ describe("run-harness-policy", () => {
     expect(maxedGroups.route).toBe("degrade_to_sharp");
     expect(maxedGroups.degradedReason).toBe("max_fanout_groups_reached");
 
-    const tightSlots = evaluateRunHarnessRoute({
-      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 }),
-      outcomes: [],
-      run: baseRun,
-      agent: {
-        ...baseAgent,
-        runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
-      },
-      activeHarnessSliceCountForAgent: 0,
-      parentFanoutGroupCount: 0,
-      pacingTracker: freshTracker,
-    });
-    expect(tightSlots.route).toBe("split");
-    // When 1 slot is already occupied in-flight, remaining headroom drops to 0% -> critical headroom cap=1 -> degrade_to_sharp
+    const defaultAgent = { ...baseAgent, runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } } };
+    const req = harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 });
     freshTracker.acquire("run-parent", key, "agent-1");
-    const saturated = evaluateRunHarnessRoute({
-      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 }),
-      outcomes: [],
-      run: baseRun,
-      agent: {
-        ...baseAgent,
-        runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
-      },
-      activeHarnessSliceCountForAgent: 0,
-      parentFanoutGroupCount: 0,
-      pacingTracker: freshTracker,
+
+    const healthy = evaluateRunHarnessRoute({
+      request: req, outcomes: [], run: baseRun, agent: defaultAgent,
+      activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: freshTracker, nowMs: 1000,
     });
-    expect(saturated.route).toBe("degrade_to_sharp");
-    expect(saturated.degradedReason).toBe("provider_throttled");
+    expect(healthy.route).toBe("split");
+    expect(healthy.metrics.remainingHeadroomPct).toBe(80);
+
+    // Other agents on the same model do not collapse single-agent headroom when fleet cap is unset
+    freshTracker.acquire("other-1", key, "agent-2");
+    freshTracker.acquire("other-2", key, "agent-3");
+    const multiAgentUnset = evaluateRunHarnessRoute({
+      request: req, outcomes: [], run: baseRun, agent: defaultAgent,
+      activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: freshTracker, nowMs: 1000,
+    });
+    expect(multiAgentUnset.route).toBe("split");
+    expect(multiAgentUnset.metrics.remainingHeadroomPct).toBe(80);
+
+    // Setting PAPERWORK_PROVIDER_MAX_INFLIGHT=3 saturates fleet (3 in flight >= 3) and degrades
+    vi.stubEnv("PAPERWORK_PROVIDER_MAX_INFLIGHT", "3");
+    const fleetSaturated = evaluateRunHarnessRoute({
+      request: req, outcomes: [], run: baseRun, agent: defaultAgent,
+      activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: freshTracker, nowMs: 1000,
+    });
+    expect(fleetSaturated.route).toBe("degrade_to_sharp");
+    expect(fleetSaturated.degradedReason).toBe("provider_throttled");
+    vi.unstubAllEnvs();
+
+    // >=3 recent 429/overload failures collapse AIMD effectiveSlots=1 while parent holds 1 -> provider_throttled
+    const overloadTracker = createProviderPacingTracker();
+    overloadTracker.acquire("run-parent", key, "agent-1");
+    for (let i = 0; i < 3; i += 1) {
+      overloadTracker.recordAdapterFailure(key, { errorCode: "provider_rate_limited", errorMessage: "429" }, 1000 + i);
+    }
+    const aimdThrottled = evaluateRunHarnessRoute({
+      request: req, outcomes: [], run: baseRun, agent: defaultAgent,
+      activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: overloadTracker, nowMs: 2000,
+    });
+    expect(aimdThrottled.route).toBe("degrade_to_sharp");
+    expect(aimdThrottled.degradedReason).toBe("provider_throttled");
+
+    // Explicit retryAfterMs cooldown on default maxConcurrentRuns=1 agent degrades with provider_cooldown_active
+    const cooldownTracker = createProviderPacingTracker();
+    cooldownTracker.acquire("run-parent", key, "agent-1");
+    cooldownTracker.recordAdapterFailure(key, { errorCode: "provider_overloaded", errorMessage: "429", errorMeta: { retryAfterMs: 15000 } }, 1000);
+    const defaultCooled = evaluateRunHarnessRoute({
+      request: req, outcomes: [], run: baseRun, agent: defaultAgent,
+      activeHarnessSliceCountForAgent: 0, parentFanoutGroupCount: 0, pacingTracker: cooldownTracker, nowMs: 2000,
+    });
+    expect(defaultCooled.route).toBe("degrade_to_sharp");
+    expect(defaultCooled.degradedReason).toBe("provider_cooldown_active");
   });
 
   it("validates disjoint writeTargets fail-closed against traversal, NUL, duplicates, and overlaps", () => {

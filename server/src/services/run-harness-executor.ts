@@ -236,10 +236,11 @@ export async function executeRunHarnessFanout(
     const childEnv = isPlainRecord(rawConfig.env) ? { ...rawConfig.env } : {};
     delete childEnv.PAPERCLIP_API_KEY;
     delete childEnv.PAPERWORK_API_KEY;
+    const fallbackModel = typeof ctx.fallbackModel === "string" && ctx.fallbackModel.trim() ? ctx.fallbackModel.trim() : null;
     const sliceConfig: Record<string, unknown> = {
       ...rawConfig,
       ...(headroom.pacingTarget.key.provider && !rawConfig.provider ? { provider: headroom.pacingTarget.key.provider } : {}),
-      ...(headroom.pacingTarget.key.model && !rawConfig.model ? { model: headroom.pacingTarget.key.model } : {}),
+      ...(fallbackModel ? { model: fallbackModel } : headroom.pacingTarget.key.model && !rawConfig.model ? { model: headroom.pacingTarget.key.model } : {}),
       env: childEnv, ephemeralSession: true, graceSec: 10, cwd: parentCwd, bootstrapPromptTemplate: "",
       maxTurns: clampInt(slice.maxTurns ?? 12, 1, 20), timeoutSec: clampInt(slice.timeoutSec ?? 180, 15, 300),
       promptTemplate: buildSlicePrompt(slice, sliceScratchDir),
@@ -249,18 +250,20 @@ export async function executeRunHarnessFanout(
       paperclipWorkspace: { ...parentWorkspace, cwd: parentCwd, runScratchDir: sliceScratchDir },
     };
     let result: AdapterExecutionResult;
+    let spawnedPid: number | null = null;
     pacingTracker.acquire(sliceRunId, headroom.pacingTarget.key, agent.id);
     try {
       const execCtx: AdapterExecutionContext & { signal?: AbortSignal } = {
         runId: sliceRunId, agent: { ...agent, adapterType: effectiveAdapterType, adapterConfig: sliceConfig },
         runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
         config: sliceConfig, context: sliceContext, authToken: undefined, signal: controller.signal,
-        onLog: async () => {}, onSpawn: async (meta) => { entry.childPids.add(meta.pid); },
+        onLog: async () => {}, onSpawn: async (meta) => { if (spawnedPid !== null) entry.childPids.delete(spawnedPid); spawnedPid = meta.pid; entry.childPids.add(meta.pid); },
       };
       result = await adapter.execute(execCtx);
     } catch (err) {
       result = { exitCode: 1, signal: null, timedOut: false, errorMessage: err instanceof Error ? err.message : String(err), errorCode: controller.signal.aborted ? "aborted" : "adapter_failed" };
     } finally {
+      if (spawnedPid !== null) entry.childPids.delete(spawnedPid);
       pacingTracker.release(sliceRunId);
       activeHarnessSliceRunIds.delete(sliceRunId);
       activeSliceAgentByRunId.delete(sliceRunId);

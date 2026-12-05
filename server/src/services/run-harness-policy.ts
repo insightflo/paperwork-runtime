@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
+import { globalProviderPacingTracker, resolveProviderMaxInflight, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
 import { evaluateSubagentFanoutCap } from "./subagent-fanout-cap.js";
 
 export const GAMMA = 0.92;
@@ -149,15 +149,22 @@ export function evaluateHarnessSpawnHeadroom(input: {
   const maxSlices = Math.max(1, Math.min(HARD_MAX_SLICES, Math.floor(input.maxSlices ?? HARD_MAX_SLICES)));
   const tracker = input.pacingTracker ?? globalProviderPacingTracker;
   const pacingTarget = resolveProviderPacingTarget(input.run, input.agent);
-  const pacing = tracker.evaluate(pacingTarget, input.nowMs);
+  const harnessPacingTarget = {
+    ...pacingTarget,
+    configuredSlots: Math.max(pacingTarget.configuredSlots, maxSlices + 1),
+  };
+  const pacing = tracker.evaluate(harnessPacingTarget, input.nowMs);
   const inFlightForKey = tracker.inFlightCount(pacingTarget.key);
 
+  const fleetCap = resolveProviderMaxInflight();
+  const agentOccupied = Math.max(1, 1 + input.activeHarnessSliceCountForAgent);
   let remainingHeadroomPct = 0;
   if (pacing.reason === "provider_throttled") {
     remainingHeadroomPct = 10;
   } else if (pacing.reason === "ok") {
-    const rawPct = Math.round(((pacing.effectiveSlots - inFlightForKey) / Math.max(1, pacing.effectiveSlots)) * 100);
-    remainingHeadroomPct = Math.max(0, Math.min(100, rawPct));
+    const agentPct = Math.round(((pacing.effectiveSlots - agentOccupied) / Math.max(1, pacing.effectiveSlots)) * 100);
+    const fleetPct = fleetCap !== null ? Math.round(((fleetCap - inFlightForKey) / Math.max(1, fleetCap)) * 100) : 100;
+    remainingHeadroomPct = Math.max(0, Math.min(100, Math.min(agentPct, fleetPct)));
   }
 
   const fanoutCap = evaluateSubagentFanoutCap({
@@ -191,16 +198,10 @@ export function evaluateRunHarnessRoute(input: EvaluateRunHarnessRouteInput): Ha
   const posterior = computeEwmaBetaPosterior(input.outcomes);
   const requestedCount = Math.max(input.request.subtaskCount, input.request.independentTargets.length);
   const headroom = evaluateHarnessSpawnHeadroom({
-    run: input.run,
-    agent: input.agent,
-    requestedCount: Math.max(requestedCount, 2),
-    activeHarnessSliceCountForAgent: input.activeHarnessSliceCountForAgent,
-    parentFanoutGroupCount: input.parentFanoutGroupCount,
-    maxGroupsPerRun: input.maxGroupsPerRun,
-    maxSlices: input.maxSlices,
-    isFreeLocalAdapter: input.isFreeLocalAdapter,
-    pacingTracker: input.pacingTracker,
-    nowMs: input.nowMs,
+    run: input.run, agent: input.agent, requestedCount: Math.max(requestedCount, 2),
+    activeHarnessSliceCountForAgent: input.activeHarnessSliceCountForAgent, parentFanoutGroupCount: input.parentFanoutGroupCount,
+    maxGroupsPerRun: input.maxGroupsPerRun, maxSlices: input.maxSlices, isFreeLocalAdapter: input.isFreeLocalAdapter,
+    pacingTracker: input.pacingTracker, nowMs: input.nowMs,
   });
 
   const metrics = {

@@ -206,21 +206,11 @@ describe("run-harness-executor", () => {
 
     const fanoutPromise = executeRunHarnessFanout(
       db,
-      {
-        run,
-        agent,
-        request: {
-          slices: [
-            { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] },
-            { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
-          ],
-        },
-      },
+      { run, agent, request: { slices: [{ id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] }, { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] }] } },
       {
         pacingTracker: tracker,
         findAdapter: () => ({
-          type: "pi_local",
-          testEnvironment: vi.fn(),
+          type: "pi_local", testEnvironment: vi.fn(),
           execute: async (ctx) => {
             signalRef = (ctx as any).signal;
             await ctx.onSpawn?.({ pid: 424242, startedAt: new Date().toISOString() });
@@ -234,14 +224,8 @@ describe("run-harness-executor", () => {
     await vi.waitFor(() => expect(signalRef).toBeDefined());
     await expect(
       executeRunHarnessFanout(db, {
-        run,
-        agent,
-        request: {
-          slices: [
-            { id: "s3", title: "C", prompt: "do C", writeTargets: ["c.ts"] },
-            { id: "s4", title: "D", prompt: "do D", writeTargets: ["d.ts"] },
-          ],
-        },
+        run, agent,
+        request: { slices: [{ id: "s3", title: "C", prompt: "do C", writeTargets: ["c.ts"] }, { id: "s4", title: "D", prompt: "do D", writeTargets: ["d.ts"] }] },
       }),
     ).rejects.toMatchObject({ status: 409, details: { code: "fanout_already_active" } });
 
@@ -253,6 +237,56 @@ describe("run-harness-executor", () => {
     const settled = await fanoutPromise;
     expect(settled.slices.every((s) => s.status === "aborted")).toBe(true);
     expect(tracker.inFlightCount()).toBe(0);
+    killSpy.mockRestore();
+  });
+
+  it("executes 2 slices for default maxConcurrentRuns=1 with acquired parent run, applies fallbackModel, and drops exited PIDs before sibling abort", async () => {
+    const { db } = createMockDb();
+    const { run, agent } = makeRunAndAgent({ runId: "11111111-1111-4111-8111-888888888888", maxConcurrentRuns: 1 });
+    run.contextSnapshot = { ...run.contextSnapshot, fallbackModel: "claude-haiku-4-5" } as typeof run.contextSnapshot & { fallbackModel: string };
+    const tracker = createProviderPacingTracker();
+    tracker.acquire(run.id, { adapterType: "pi_local", provider: "anthropic", model: "claude-haiku-4-5" }, agent.id);
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const seenModels: unknown[] = [];
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    let s1Returned = false;
+    let secondSpawned = false;
+
+    const fanoutPromise = executeRunHarnessFanout(
+      db,
+      { run, agent, request: { slices: [{ id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] }, { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] }] } },
+      {
+        pacingTracker: tracker,
+        findAdapter: () => ({
+          type: "pi_local", testEnvironment: vi.fn(),
+          execute: async (ctx) => {
+            seenModels.push(ctx.config.model);
+            if (String(ctx.config.promptTemplate).includes("id=s1")) {
+              await ctx.onSpawn?.({ pid: 111111, startedAt: new Date().toISOString() });
+              s1Returned = true;
+              return { exitCode: 0, signal: null, timedOut: false, summary: "done s1" };
+            }
+            await ctx.onSpawn?.({ pid: 222222, startedAt: new Date().toISOString() });
+            secondSpawned = true;
+            await secondGate;
+            return { exitCode: 1, signal: "SIGTERM", timedOut: false, errorCode: "aborted", errorMessage: "aborted" };
+          },
+        }),
+      },
+    );
+
+    await vi.waitFor(() => expect(s1Returned && secondSpawned && tracker.inFlightCount() === 2).toBe(true));
+    expect(abortRunHarnessFanouts(run.id, "parent_run_cancelled")).toBe(true);
+    expect(killSpy).toHaveBeenCalledWith(222222, "SIGTERM");
+    expect(killSpy).not.toHaveBeenCalledWith(111111, expect.anything());
+
+    releaseSecond();
+    const res = await fanoutPromise;
+    expect(res.route).toBe("split");
+    expect(seenModels).toEqual(["claude-haiku-4-5", "claude-haiku-4-5"]);
+    expect(res.slices.map((s) => s.status)).toEqual(["succeeded", "aborted"]);
+    tracker.release(run.id);
     killSpy.mockRestore();
   });
 });
