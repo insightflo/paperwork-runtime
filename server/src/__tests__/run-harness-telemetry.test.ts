@@ -109,7 +109,7 @@ describe("run-harness-telemetry", () => {
       expect.objectContaining({
         heartbeatRunId: parentRun.id,
         billingCode: "run_harness_slice",
-        automaticDedupeKey: "run-harness-slice:grp-timeout:s1",
+        automaticDedupeKey: `run-harness-slice:${parentRun.id}:grp-timeout:s1`,
         inputTokens: 18_500,
         outputTokens: 1_200,
         cachedInputTokens: 40_000,
@@ -197,6 +197,57 @@ describe("run-harness-telemetry", () => {
     await exporter.flush();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(enqueueScoreSpy).not.toHaveBeenCalled();
+  });
+
+  it("scopes automaticDedupeKey by run.id and falls back blank errorMessage to errorCode/status", async () => {
+    const { fetchMock, exporter } = createObsHarness();
+    const createEventIfAbsent = vi.fn(async () => ({ id: "cost-dedupe" }));
+    const usage = { inputTokens: 100, outputTokens: 20, cachedInputTokens: 0 };
+    const base = {
+      ctx: {},
+      agentId: "a1",
+      groupId: "shared-grp",
+      sliceId: "s1",
+      adapterType: "pi_local",
+      pacingKey: {},
+      startedAtMs: 1_733_400_000_000,
+      finishedAtMs: 1_733_400_001_000,
+      usage,
+    };
+
+    emitSliceTelemetry({ createEventIfAbsent } as any, {
+      ...base,
+      run: { id: "66666666-6666-4666-8666-666666666666", companyId: "c1" },
+      sliceRunId: "77777777-7777-4777-8777-777777777777",
+      status: "failed",
+      errorCode: "adapter_crash",
+      result: { exitCode: 1, signal: null, timedOut: false, errorMessage: "   \n\t", usage },
+    });
+    emitSliceTelemetry({ createEventIfAbsent } as any, {
+      ...base,
+      run: { id: "88888888-8888-4888-8888-888888888888", companyId: "c1" },
+      sliceRunId: "99999999-9999-4999-8999-999999999999",
+      status: "aborted",
+      errorCode: null,
+      result: { exitCode: null, signal: "SIGTERM", timedOut: false, errorMessage: "   ", usage },
+    });
+    await exporter.flush();
+
+    expect(createEventIfAbsent).toHaveBeenNthCalledWith(
+      1,
+      "c1",
+      expect.objectContaining({ automaticDedupeKey: "run-harness-slice:66666666-6666-4666-8666-666666666666:shared-grp:s1" }),
+    );
+    expect(createEventIfAbsent).toHaveBeenNthCalledWith(
+      2,
+      "c1",
+      expect.objectContaining({ automaticDedupeKey: "run-harness-slice:88888888-8888-4888-8888-888888888888:shared-grp:s1" }),
+    );
+    const spans = extractSpans(fetchMock);
+    expect(spans.map((s) => s.status)).toEqual([
+      { code: 2, message: "adapter_crash" },
+      { code: 2, message: "aborted" },
+    ]);
   });
 
   it("includes targeted range-read guidance and nested CLI prohibition in buildSlicePrompt", () => {

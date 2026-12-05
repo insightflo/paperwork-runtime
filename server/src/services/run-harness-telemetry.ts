@@ -61,7 +61,7 @@ export function emitSliceTelemetry(costs: ReturnType<typeof costService>, p: Sli
       heartbeatRunId: p.run.id,
       billingCode: "run_harness_slice",
       projectId: strOrUndef(p.ctx.projectId) ?? null,
-      automaticDedupeKey: `run-harness-slice:${p.groupId}:${p.sliceId}`,
+      automaticDedupeKey: `run-harness-slice:${p.run.id}:${p.groupId}:${p.sliceId}`,
       provider,
       biller: p.result.biller?.trim() || provider,
       billingType: p.result.billingType ?? "unknown",
@@ -100,7 +100,7 @@ export function emitSliceTelemetry(costs: ReturnType<typeof costService>, p: Sli
       outputTokens: p.usage?.outputTokens,
       cachedInputTokens: p.usage?.cachedInputTokens,
       costUsd: typeof p.result.costUsd === "number" && Number.isFinite(p.result.costUsd) ? p.result.costUsd : undefined,
-      errorMessage: p.status === "succeeded" ? null : (p.result.errorMessage ?? p.errorCode ?? p.status),
+      errorMessage: p.status === "succeeded" ? undefined : (p.result.errorMessage?.trim() || p.errorCode || p.status),
       attributes: {
         "paperwork.heartbeat_run_id": p.run.id,
         "paperwork.slice_group_id": p.groupId,

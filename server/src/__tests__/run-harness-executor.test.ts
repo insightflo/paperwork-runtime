@@ -144,7 +144,7 @@ describe("run-harness-executor", () => {
     expect(s1Ctx.context.paperworkRunHarnessEnabled).toBe(false);
     expect(createEventIfAbsent).toHaveBeenCalledTimes(3);
     expect(createEventIfAbsent).toHaveBeenCalledWith(run.companyId, expect.objectContaining({
-      heartbeatRunId: run.id, billingCode: "run_harness_slice", automaticDedupeKey: "run-harness-slice:grp-iso:s1",
+      heartbeatRunId: run.id, billingCode: "run_harness_slice", automaticDedupeKey: `run-harness-slice:${run.id}:grp-iso:s1`,
     }));
   });
 
