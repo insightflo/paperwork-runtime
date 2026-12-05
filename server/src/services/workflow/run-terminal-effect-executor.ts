@@ -20,6 +20,7 @@ import { buildTerminalCloseoutComment } from "../missions/system-comment-display
 import { stopMissionRuntimesForMission } from "../missions/mission-runtime-manager.js";
 import { isHeartbeatFinalizationV1Enabled } from "../heartbeat-finalization/flag.js";
 import { maybeRecordTerminalFinalization } from "../heartbeat-finalization/shadow-terminal-hook.js";
+import { notifyHeartbeatRunTerminalObservability } from "../heartbeat-queue-lifecycle.js";
 import { sanitizeErrorSummary } from "./retry-metadata.js";
 
 type TerminalEffectIntent = typeof workflowTerminalEffectIntents.$inferSelect;
@@ -109,6 +110,7 @@ async function executeCancelHeartbeatRun(db: Db, intent: TerminalEffectIntent, n
   const updated = terminalized[0]!;
   // [v1] 종결 결정(first-wins) + finalization parent + executor owner release.
   await maybeRecordTerminalFinalization(db, updated, now, { source: WORKFLOW_TERMINAL_CANCEL_SOURCE });
+  notifyHeartbeatRunTerminalObservability(updated);
   if (active.wakeupRequestId) {
     await db
       .update(agentWakeupRequests)
