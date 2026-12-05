@@ -40,6 +40,7 @@ import { printStartupBanner } from "./startup-banner.js";
 import { getBoardClaimWarningUrl, initializeBoardClaimChallenge } from "./board-claim.js";
 import { runningProcesses } from "./adapters/index.js";
 import { runtimeExecutionLifecycle } from "./services/runtime-execution-lifecycle.js";
+import { abortAllHarnessFanouts } from "./services/run-harness-executor.js";
 import { runScheduledDatabaseBackup } from "./services/database-backup-runner.js";
 import { loadEmbeddedPostgres, type EmbeddedPostgresInstance } from "./runtime/embedded-postgres-loader.js";
 
@@ -175,6 +176,7 @@ async function performServerShutdown(
   if (!context.db || !context.appShutdown) throw new Error("Server startup did not provide shutdown owners");
   while (context.startupWork.size > 0) await Promise.allSettled([...context.startupWork]);
   if (context.backupFlight) await context.backupFlight;
+  abortAllHarnessFanouts("server_shutdown");
   await context.appShutdown.drain();
   context.appShutdown.sealHttpIngress();
   await closeRemainingIngress(context, () => context.appShutdown!.drainHttpCallbacks());
