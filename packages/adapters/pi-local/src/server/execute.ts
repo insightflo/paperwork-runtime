@@ -25,7 +25,8 @@ import {
 } from "./execute-runtime-utils.js";
 import { isPiUnknownSessionError, parsePiJsonl } from "./parse.js";
 import { resolvePiPerCallTimeFuseConfig } from "./per-call-time-fuse.js";
-import { piFlavor } from "./pi-flavor.js";
+import { DEFAULT_PI_BASE_TOOLS, piFlavor } from "./pi-flavor.js";
+import { resolvePiRunHarnessExtensionPath, shouldEnablePiRunHarness } from "./run-harness-extension.js";
 import { resolvePiIsolatedSkillsDir, resolvePiSessionsDir, resolvePiSkillsDir, usePiIsolatedSkillsDir } from "./runtime-paths.js";
 import { PiTurnLoopGuard, resolvePiMaxTurns, type PiTurnLoopGuardAbort } from "./turn-loop-guard.js";
 
@@ -123,7 +124,13 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   }
 
   const configuredExtraArgs = asStringArray(config.extraArgs);
-  const extraArgs = [...buildPiRuntimeResourceArgs(), ...(configuredExtraArgs.length > 0 ? configuredExtraArgs : asStringArray(config.args))];
+  const runHarnessActive = shouldEnablePiRunHarness(runtimeEnv);
+  const runHarnessExtraArgs = runHarnessActive ? ["--extension", resolvePiRunHarnessExtensionPath()] : [];
+  const extraArgs = [
+    ...buildPiRuntimeResourceArgs(),
+    ...runHarnessExtraArgs,
+    ...(configuredExtraArgs.length > 0 ? configuredExtraArgs : asStringArray(config.args)),
+  ];
   const guardPolicy = preparedExecution?.guardPolicy;
   const fuseConfig = guardPolicy?.perCallTimeFuse ?? resolvePiPerCallTimeFuseConfig(config);
   const maxTurns = guardPolicy?.maxTurns ?? resolvePiMaxTurns(config);
@@ -135,7 +142,8 @@ export async function execute(ctx: ThinAdapterExecutionContext): Promise<Adapter
   });
 
   const promptId = randomUUID();
-  const args = piFlavor.buildArgs({ command, prompt: userPrompt, resumeSessionId, model, effort: thinking, maxTurns, extraArgs, config, provider, modelId, thinking, systemPromptExtension, skillsDir, sessionFile });
+  const tools = runHarnessActive ? [...DEFAULT_PI_BASE_TOOLS, "harness_route", "harness_fanout"] : undefined;
+  const args = piFlavor.buildArgs({ command, prompt: userPrompt, resumeSessionId, model, effort: thinking, maxTurns, extraArgs, config, provider, modelId, thinking, systemPromptExtension, skillsDir, sessionFile, ...(tools ? { tools } : {}) });
   await onMeta?.({ adapterType: "pi_local", command, cwd, commandNotes, commandArgs: args, env: redactedEnv, prompt: userPrompt, promptMetrics, context });
 
   let stdoutBuffer = "";
