@@ -104,7 +104,7 @@ const HARNESS_FANOUT_PARAMETERS: Record<string, unknown> = {
           title: { type: "string", minLength: 1, maxLength: 120 },
           prompt: { type: "string", minLength: 1, maxLength: 8000 },
           writeTargets: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 260 }, default: [] },
-          maxTurns: { type: "integer", minimum: 1, maximum: 20 },
+          maxTurns: { type: "integer", minimum: 1, maximum: 24 },
           timeoutSec: { type: "integer", minimum: 15, maximum: 300 },
         },
         required: ["id", "title", "prompt"],
@@ -244,7 +244,7 @@ export function createPiRunHarnessExtension(
       label: "Harness Route",
       description: "Evaluate whether to continue directly (sharp) or split into 2..4 bounded depth-1 parallel slices.",
       promptSnippet: "Evaluate whether to run sharp or split into bounded depth-1 parallel slices.",
-      promptGuidelines: ["Call harness_route before multi-file/multi-part work or after >=2 consecutive tool errors."],
+      promptGuidelines: ["Execute quick/medium tasks directly; call harness_route (with estimatedMinutes) only for large >=8m/heavy-context multi-target work or after >=2 consecutive tool errors."],
       parameters: HARNESS_ROUTE_PARAMETERS,
       executionMode: "sequential",
       execute: async (_toolCallId, params, signal) => {
