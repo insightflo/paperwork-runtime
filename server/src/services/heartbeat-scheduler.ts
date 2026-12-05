@@ -1,3 +1,9 @@
+import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
+import {
+  PAPERWORK_QUEUE_PROMOTION_INTERVAL_MS_ENV,
+  resolveQueuePromotionIntervalMs,
+} from "./heartbeat-scheduler-promotion.js";
+
 type HeartbeatSchedulerHeartbeat = {
   tickTimers(now: Date): Promise<{ enqueued?: number }>;
   reapOrphanedRuns(opts?: {
@@ -27,6 +33,8 @@ export type HeartbeatSchedulerOptions = {
   logger: HeartbeatSchedulerLogger;
   timerIntervalMs: number;
   recoveryIntervalMs?: number;
+  queuePromotionIntervalMs?: number;
+  isShuttingDown?: () => boolean;
   recoveryStaleThresholdMs?: number;
   queuedStaleThresholdMs?: number;
   sweepTimedOutExceptionHuddles?: (now: Date) => Promise<{
@@ -42,9 +50,14 @@ export type HeartbeatScheduler = {
   drain(): Promise<void>;
 };
 
-type Lane = "timer" | "recovery";
+type Lane = "timer" | "recovery" | "promote";
 
 const RECOVERY_LANE_TIMEOUT_MS = 4 * 60 * 1000;
+const LANE_SKIP_LABELS: Record<Lane, string> = {
+  timer: "heartbeat timer tick",
+  recovery: "heartbeat recovery",
+  promote: "heartbeat queue promotion",
+};
 
 // [queued-stale threshold 구성화] 기본값은 기존 max(recovery*3, 15m) 을 그대로 유지해
 // env 미설정 시 동작이 100% 보존된다. env 값은 파싱 실패·비양수일 때 기본값으로,
@@ -90,14 +103,21 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
   }
   const queuedStaleThresholdMs = opts.queuedStaleThresholdMs
     ?? resolveQueuedStaleThresholdMs(queuedStaleEnvRaw, recoveryStaleThresholdMs);
+  const promoteIntervalMs = resolveQueuePromotionIntervalMs(
+    opts.queuePromotionIntervalMs,
+    process.env[PAPERWORK_QUEUE_PROMOTION_INTERVAL_MS_ENV],
+    opts.logger,
+  );
   const laneTimeoutMs: Record<Lane, number> = {
     timer: Math.max(opts.timerIntervalMs * 2, 30_000),
     recovery: Math.min(RECOVERY_LANE_TIMEOUT_MS, Math.max(recoveryIntervalMs - 30_000, 30_000)),
+    promote: Math.max((promoteIntervalMs || 15_000) * 2, 30_000),
   };
 
   let running = false;
   let timerHandle: ReturnType<typeof setInterval> | null = null;
   let recoveryHandle: ReturnType<typeof setInterval> | null = null;
+  let promoteHandle: ReturnType<typeof setInterval> | null = null;
   let timerGeneration = 0;
   const activeTasks = new Set<Promise<unknown>>();
 
@@ -112,23 +132,24 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
   const laneFlights: Record<Lane, number> = {
     timer: 0,
     recovery: 0,
+    promote: 0,
   };
   const inFlight: Record<Lane, boolean> = {
     timer: false,
     recovery: false,
+    promote: false,
   };
 
   const runLane = (lane: Lane, task: () => Promise<void>) => {
     if (inFlight[lane]) {
-      const label = lane === "timer" ? "heartbeat timer tick" : "heartbeat recovery";
-      opts.logger.warn(`Skipping ${label} because the previous tick is still running`);
+      opts.logger.warn(`Skipping ${LANE_SKIP_LABELS[lane]} because the previous tick is still running`);
       return;
     }
 
     inFlight[lane] = true;
 
     // timer/routine lane 은 기존 동작 유지: 이전 tick 이 끝날 때까지 skip(타임아웃 없음).
-    if (lane !== "recovery") {
+    if (lane === "timer") {
       trackTask(Promise.resolve()
         .then(task)
         .catch((err) => {
@@ -141,20 +162,13 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
       return;
     }
 
-    // [recovery liveness hardening] recovery lane 은 한 tick 이 hang 되면 다음 tick 이 영원히
-    // skip 된다(Skipping heartbeat recovery...). wall-clock 예산 후 inFlight 를 풀어 다음 tick 이
-    // 진행되게 한다. 예산 초과 시에도 원래 task 는 취소하지 않는다(JS Promise 는 취소 불가).
-    // timeout 과 늦은 finally 모두 flight 토큰(laneFlights)을 비교해, 자기 세대일 때만
-    // inFlight 를 해제한다 — 그래야 timeout 으로 새 tick 이 시작된 뒤 이전 task 의 finally 가
-    // 새 tick 을 풀어버리는 세대 간 간섭이 없다.
-    // 주의: 예산 초과로 lane 이 풀려도 이전 task 의 DB 작업은 여전히 진행될 수 있고, 그 작업이
-    // 반드시 멱등이라고 보장되지는 않는다(release+promote 경로는 lock_timeout/statement_timeout/
-    // SKIP LOCKED 로 bounded 를 강화했으나, 그 외 경로의 멱등성은 별도 검증 필요).
-    const flight = ++laneFlights.recovery;
+    // [recovery/promote liveness hardening] 한 tick 이 hang 되어도 wall-clock 예산 후
+    // inFlight 를 풀어 다음 tick 을 진행하고, flight 토큰으로 세대 간 간섭을 차단한다.
+    const flight = ++laneFlights[lane];
     const laneTask = trackTask(Promise.resolve().then(task));
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     const timeoutTask = new Promise<"timeout">((resolve) => {
-      timeoutHandle = setTimeout(() => resolve("timeout"), laneTimeoutMs.recovery);
+      timeoutHandle = setTimeout(() => resolve("timeout"), laneTimeoutMs[lane]);
       timeoutHandle.unref?.();
     });
 
@@ -164,15 +178,15 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
     ])
       .then((outcome) => {
         if (outcome === "timeout") {
-          opts.logger.warn(`Heartbeat recovery lane exceeded ${laneTimeoutMs.recovery}ms; releasing lane for the next tick`);
+          opts.logger.warn(`Heartbeat ${lane} lane exceeded ${laneTimeoutMs[lane]}ms; releasing lane for the next tick`);
         }
       })
       .catch((err) => {
-        opts.logger.error({ err }, "periodic heartbeat recovery failed");
+        opts.logger.error({ err }, lane === "recovery" ? "periodic heartbeat recovery failed" : "periodic heartbeat queue promotion failed");
       })
       .finally(() => {
         if (timeoutHandle) clearTimeout(timeoutHandle);
-        if (laneFlights.recovery === flight) inFlight.recovery = false;
+        if (laneFlights[lane] === flight) inFlight[lane] = false;
       });
     trackTask(laneLifecycle);
   };
@@ -226,6 +240,11 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
     await opts.heartbeat.resumeQueuedRuns();
   };
 
+  const promoteQueued = async () => {
+    if (opts.isShuttingDown?.() ?? Boolean(runtimeExecutionLifecycle.shutdownState())) return;
+    await opts.heartbeat.resumeQueuedRuns();
+  };
+
   return {
     start() {
       if (running) return;
@@ -238,6 +257,12 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
         () => runAutomaticLane(generation, "recovery", () => recover(recoveryStaleThresholdMs)),
         recoveryIntervalMs,
       );
+      if (promoteIntervalMs > 0) {
+        promoteHandle = setInterval(
+          () => runAutomaticLane(generation, "promote", promoteQueued),
+          promoteIntervalMs,
+        );
+      }
     },
 
     stop() {
@@ -246,8 +271,10 @@ export function createHeartbeatScheduler(opts: HeartbeatSchedulerOptions): Heart
       timerGeneration += 1;
       if (timerHandle) clearInterval(timerHandle);
       if (recoveryHandle) clearInterval(recoveryHandle);
+      if (promoteHandle) clearInterval(promoteHandle);
       timerHandle = null;
       recoveryHandle = null;
+      promoteHandle = null;
     },
 
     async drain() {
