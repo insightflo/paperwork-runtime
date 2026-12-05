@@ -14,6 +14,9 @@ describe("buildPaperclipRuntimeBrief per-run harness section", () => {
     expect(addedBytes).toBeGreaterThan(200);
     expect(addedBytes).toBeLessThanOrEqual(550);
     expect(withHarness).toContain("Per-run execution harness:");
+    expect(withHarness).toContain("quick/medium tasks directly");
+    expect(withHarness).toContain("`estimatedMinutes`");
+    expect(withHarness).toContain(">=8m");
     expect(withHarness).toContain("`harness_route`");
     expect(withHarness).toContain("POST $PAPERCLIP_API_BASE_URL/heartbeat-runs/$PAPERCLIP_RUN_ID/harness/route");
     expect(withHarness).toContain("Bearer $PAPERCLIP_API_KEY");

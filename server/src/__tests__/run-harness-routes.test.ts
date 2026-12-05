@@ -136,12 +136,24 @@ describe("run-harness routes fail-closed auth & gating", () => {
   });
 
   it("serves /harness/route and /harness/fanout and aborts fanout on client disconnect", async () => {
-    const routeDb = createFakeDb({ run: runningRow, agent: agentRow, outcomes: [] });
-    const routeRes = await request(makeApp(routeDb, agentActor))
+    const coldSharpRes = await request(makeApp(createFakeDb({ run: runningRow, agent: agentRow, outcomes: [] }), agentActor))
       .post(`/api/heartbeat-runs/${RUN_ID}/harness/route`)
       .send({ taskSummary: "Update two independent files", subtaskCount: 2, independentTargets: ["a.ts", "b.ts"] });
-    expect(routeRes.status).toBe(200);
-    expect(routeRes.body.route).toBe("split");
+    expect(coldSharpRes.status).toBe(200);
+    expect(coldSharpRes.body.route).toBe("sharp");
+    expect(coldSharpRes.body.reason).toBe("cold_start_sharp_default");
+
+    const largeSplitRes = await request(makeApp(createFakeDb({ run: runningRow, agent: agentRow, outcomes: [] }), agentActor))
+      .post(`/api/heartbeat-runs/${RUN_ID}/harness/route`)
+      .send({
+        taskSummary: "Large multi-module refactor",
+        subtaskCount: 2,
+        independentTargets: ["a.ts", "b.ts"],
+        estimatedMinutes: 10,
+      });
+    expect(largeSplitRes.status).toBe(200);
+    expect(largeSplitRes.body.route).toBe("split");
+    expect(largeSplitRes.body.reason).toBe("large_task_multi_target_split");
 
     let capturedSignal: AbortSignal | undefined;
     const fanoutSpy = vi.spyOn(executor, "executeRunHarnessFanout").mockImplementationOnce(async (_db, _input, deps) => {
@@ -154,7 +166,7 @@ describe("run-harness routes fail-closed auth & gating", () => {
       .post(`/api/heartbeat-runs/${RUN_ID}/harness/fanout`)
       .send({
         slices: [
-          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] },
+          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], maxTurns: 24 },
           { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
         ],
       });
@@ -163,6 +175,17 @@ describe("run-harness routes fail-closed auth & gating", () => {
     expect(fanoutSpy).toHaveBeenCalledTimes(1);
     expect(capturedSignal).toBeDefined();
     expect(capturedSignal!.aborted).toBe(false);
+
+    const rejectedMaxTurns = await request(makeApp(createFakeDb({ run: runningRow, agent: agentRow }), agentActor))
+      .post(`/api/heartbeat-runs/${RUN_ID}/harness/fanout`)
+      .send({
+        slices: [
+          { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"], maxTurns: 25 },
+          { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
+        ],
+      });
+    expect(rejectedMaxTurns.status).toBe(400);
+    expect(rejectedMaxTurns.body.code).toBe("invalid_request");
   });
 
   it("aborts in-flight fanout signal if response closes before writableEnded", async () => {

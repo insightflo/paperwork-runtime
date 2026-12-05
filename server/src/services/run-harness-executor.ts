@@ -24,7 +24,7 @@ const CHILD_KILL_ESCALATION_MS = 2000;
 export const harnessSliceSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/), title: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1).max(8000), writeTargets: z.array(z.string().trim().min(1).max(260)).max(16).default([]),
-  maxTurns: z.number().int().min(1).max(20).optional(), timeoutSec: z.number().int().min(15).max(300).optional(),
+  maxTurns: z.number().int().min(1).max(24).optional(), timeoutSec: z.number().int().min(15).max(300).optional(),
 }).strict();
 
 export const harnessFanoutRequestSchema = z.object({
@@ -242,7 +242,7 @@ export async function executeRunHarnessFanout(
       ...(headroom.pacingTarget.key.provider && !rawConfig.provider ? { provider: headroom.pacingTarget.key.provider } : {}),
       ...(fallbackModel ? { model: fallbackModel } : headroom.pacingTarget.key.model && !rawConfig.model ? { model: headroom.pacingTarget.key.model } : {}),
       env: childEnv, ephemeralSession: true, graceSec: 10, cwd: parentCwd, bootstrapPromptTemplate: "",
-      maxTurns: clampInt(slice.maxTurns ?? 12, 1, 20), timeoutSec: clampInt(slice.timeoutSec ?? 180, 15, 300),
+      maxTurns: clampInt(slice.maxTurns ?? 16, 1, 24), timeoutSec: clampInt(slice.timeoutSec ?? 180, 15, 300),
       promptTemplate: buildSlicePrompt(slice, sliceScratchDir),
     };
     const sliceContext: Record<string, unknown> = {
