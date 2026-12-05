@@ -88,6 +88,14 @@ describe("detectNestedAgentCliCommand", () => {
   ])("allows benign command: %s", (cmd) => {
     expect(detectNestedAgentCliCommand(cmd)).toBeNull();
   });
+
+  it("caps scanner recursion on deeply nested command substitutions, parens, heredocs, and quotes without throwing", () => {
+    expect(detectNestedAgentCliCommand(`${"$(".repeat(5000)}pi -p hi`)).toBe("pi");
+    expect(detectNestedAgentCliCommand(`${"(".repeat(5000)}pi -p hi`)).toBe("pi");
+    expect(detectNestedAgentCliCommand(`echo "${"$(".repeat(5000)}pi -p hi`)).toBe("pi");
+    const nestedHeredocs = `${Array.from({ length: 3000 }, (_, i) => `cat <<E${i}\n$(`).join("")}pi -p hi`;
+    expect(() => detectNestedAgentCliCommand(nestedHeredocs)).not.toThrow();
+  });
 });
 
 describe("createNestedCliSpawnGuardHandler & extension registration", () => {

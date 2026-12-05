@@ -140,6 +140,9 @@ describe("run-harness-telemetry", () => {
     expect(getAttr(span, "paperwork.slice_status")?.stringValue).toBe("failed");
     expect(getAttr(span, "paperwork.error_code")?.stringValue).toBe("timeout");
     expect(enqueueScoreSpy).toHaveBeenCalledTimes(1);
+    expect(enqueueScoreSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: `run-harness-slice:${parentRun.id}:grp-timeout:s1` }),
+    );
   });
 
   it("emits child GENERATION + score cleanly for succeeded slice and no-ops safely when Langfuse disabled", async () => {
@@ -199,8 +202,8 @@ describe("run-harness-telemetry", () => {
     expect(enqueueScoreSpy).not.toHaveBeenCalled();
   });
 
-  it("scopes automaticDedupeKey by run.id and falls back blank errorMessage to errorCode/status", async () => {
-    const { fetchMock, exporter } = createObsHarness();
+  it("scopes automaticDedupeKey and score id by run.id and falls back blank errorMessage to errorCode/status", async () => {
+    const { fetchMock, exporter, enqueueScoreSpy } = createObsHarness();
     const createEventIfAbsent = vi.fn(async () => ({ id: "cost-dedupe" }));
     const usage = { inputTokens: 100, outputTokens: 20, cachedInputTokens: 0 };
     const base = {
@@ -242,6 +245,14 @@ describe("run-harness-telemetry", () => {
       2,
       "c1",
       expect.objectContaining({ automaticDedupeKey: "run-harness-slice:88888888-8888-4888-8888-888888888888:shared-grp:s1" }),
+    );
+    expect(enqueueScoreSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ id: "run-harness-slice:66666666-6666-4666-8666-666666666666:shared-grp:s1" }),
+    );
+    expect(enqueueScoreSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ id: "run-harness-slice:88888888-8888-4888-8888-888888888888:shared-grp:s1" }),
     );
     const spans = extractSpans(fetchMock);
     expect(spans.map((s) => s.status)).toEqual([

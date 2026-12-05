@@ -9,6 +9,7 @@ const SHELL_TOOL_NAMES = new Set(["bash", "powershell"]);
 const SHELL_WRAPPER_CLIS = new Set(["sh", "bash", "zsh", "dash", "ash"]);
 const SHELL_ARG_FLAGS = new Set(["-o", "+o", "--rcfile", "--init-file"]);
 const SHELL_C_FLAG_RE = /^-[A-Za-z]*c[A-Za-z]*$/;
+const MAX_SCAN_DEPTH = 32;
 const WRAPPER_ARG_FLAGS = new Set(["-u", "-C", "-S", "-n", "-k", "-s", "-o", "-e", "-i"]);
 const NPX_VAL_FLAGS = new Set(["-p", "--package", "--shell", "--userconfig"]);
 const CODEX_VAL_FLAGS = new Set(["-m", "--model", "-c", "--config", "-s", "--sandbox", "-a", "--ask-for-approval", "-C", "--cd", "--profile"]);
@@ -59,7 +60,7 @@ function parseHeredocDelimiter(input: string, start: number): { delimiter: strin
   return { delimiter, quoted, nextIndex: i };
 }
 
-function scanBacktickInto(input: string, start: number, inDoubleQuote: boolean, segments: string[][]): number {
+function scanBacktickInto(input: string, start: number, inDoubleQuote: boolean, segments: string[][], scanDepth: number): number {
   let inner = "", i = start;
   while (i < input.length) {
     const ch = input[i]!, next = input[i + 1];
@@ -69,11 +70,11 @@ function scanBacktickInto(input: string, start: number, inDoubleQuote: boolean, 
     }
     inner += ch; i += 1;
   }
-  scanShellInto(inner, 0, false, segments);
+  if (scanDepth < MAX_SCAN_DEPTH) scanShellInto(inner, 0, false, segments, scanDepth + 1);
   return i;
 }
 
-function consumeHeredocs(input: string, start: number, heredocs: HeredocSpec[], segments: string[][]): number {
+function consumeHeredocs(input: string, start: number, heredocs: HeredocSpec[], segments: string[][], scanDepth: number): number {
   let pos = start;
   for (const hd of heredocs) {
     let body = "";
@@ -84,19 +85,19 @@ function consumeHeredocs(input: string, start: number, heredocs: HeredocSpec[], 
       if ((hd.stripTabs ? line.replace(/^\t+/, "") : line) === hd.delimiter) break;
       if (!hd.quoted) body += `${line}\n`;
     }
-    if (!hd.quoted && body.length > 0) {
+    if (!hd.quoted && body.length > 0 && scanDepth < MAX_SCAN_DEPTH) {
       for (let i = 0; i < body.length; i += 1) {
         const ch = body[i]!, next = body[i + 1];
         if (ch === "\\" && next !== undefined) { i += 1; continue; }
-        if (ch === "$" && next === "(") i = scanShellInto(body, i + 2, true, segments);
-        else if (ch === "`") i = scanBacktickInto(body, i + 1, false, segments);
+        if (ch === "$" && next === "(") i = scanShellInto(body, i + 2, true, segments, scanDepth + 1);
+        else if (ch === "`") i = scanBacktickInto(body, i + 1, false, segments, scanDepth + 1);
       }
     }
   }
   return pos;
 }
 
-function scanShellInto(command: string, start: number, stopOnParen: boolean, segments: string[][]): number {
+function scanShellInto(command: string, start: number, stopOnParen: boolean, segments: string[][], scanDepth = 0): number {
   let tokens: string[] = [], cur = "", inToken = false, quote: "'" | '"' | null = null;
   const pendingHeredocs: HeredocSpec[] = [];
   const pushSeg = () => {
@@ -109,8 +110,15 @@ function scanShellInto(command: string, start: number, stopOnParen: boolean, seg
     if (quote === '"') {
       if (ch === "\\" && next !== undefined) { cur += next; i += 1; continue; }
       if (ch === '"') { quote = null; continue; }
-      if (ch === "$" && next === "(") { i = scanShellInto(command, i + 2, true, segments); continue; }
-      if (ch === "`") { i = scanBacktickInto(command, i + 1, true, segments); continue; }
+      if (ch === "$" && next === "(") {
+        if (scanDepth < MAX_SCAN_DEPTH) i = scanShellInto(command, i + 2, true, segments, scanDepth + 1);
+        else i += 1;
+        continue;
+      }
+      if (ch === "`") {
+        if (scanDepth < MAX_SCAN_DEPTH) i = scanBacktickInto(command, i + 1, true, segments, scanDepth + 1);
+        continue;
+      }
       cur += ch; continue;
     }
     if (ch === "$" && next === "'") {
@@ -133,14 +141,27 @@ function scanShellInto(command: string, start: number, stopOnParen: boolean, seg
         i = hd.nextIndex - 1; continue;
       }
     }
-    if (ch === "$" && next === "(") { pushSeg(); i = scanShellInto(command, i + 2, true, segments); continue; }
-    if (ch === "`") { pushSeg(); i = scanBacktickInto(command, i + 1, false, segments); continue; }
-    if (ch === "(") { pushSeg(); i = scanShellInto(command, i + 1, true, segments); continue; }
+    if (ch === "$" && next === "(") {
+      pushSeg();
+      if (scanDepth < MAX_SCAN_DEPTH) i = scanShellInto(command, i + 2, true, segments, scanDepth + 1);
+      else i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      pushSeg();
+      if (scanDepth < MAX_SCAN_DEPTH) i = scanBacktickInto(command, i + 1, false, segments, scanDepth + 1);
+      continue;
+    }
+    if (ch === "(") {
+      pushSeg();
+      if (scanDepth < MAX_SCAN_DEPTH) i = scanShellInto(command, i + 1, true, segments, scanDepth + 1);
+      continue;
+    }
     if (ch === ")") { pushSeg(); if (stopOnParen) return i; continue; }
     if (ch === "#" && !inToken) { while (i + 1 < command.length && command[i + 1] !== "\n") i += 1; continue; }
     if (ch === "\n") {
       pushSeg();
-      if (pendingHeredocs.length > 0) i = consumeHeredocs(command, i + 1, pendingHeredocs.splice(0), segments) - 1;
+      if (pendingHeredocs.length > 0) i = consumeHeredocs(command, i + 1, pendingHeredocs.splice(0), segments, scanDepth) - 1;
       continue;
     }
     if (";\r&|".includes(ch)) { pushSeg(); if ((ch === "&" || ch === "|") && next === ch) i += 1; continue; }

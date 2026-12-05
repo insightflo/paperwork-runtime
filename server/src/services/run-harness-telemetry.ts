@@ -111,7 +111,7 @@ export function emitSliceTelemetry(costs: ReturnType<typeof costService>, p: Sli
     });
 
     enqueueObservabilityScore({
-      id: `run-harness-slice:${p.groupId}:${p.sliceId}`,
+      id: `run-harness-slice:${p.run.id}:${p.groupId}:${p.sliceId}`,
       traceId,
       observationId: parentSpanId,
       name: `run_harness_slice:${p.sliceId}`,
