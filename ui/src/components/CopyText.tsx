@@ -35,7 +35,7 @@ export function CopyText({ text, children, className, copiedLabel = "Copied!" }:
         type="button"
         aria-label={`Copy ${text}`}
         className={cn(
-          "cursor-copy hover:text-foreground transition-colors",
+          "cursor-copy hover:text-foreground active:scale-[0.97] motion-reduce:active:scale-100 transition-[color,transform] duration-100 ease-[var(--pw-ease-press)]",
           className,
         )}
         onClick={handleClick}
@@ -46,8 +46,8 @@ export function CopyText({ text, children, className, copiedLabel = "Copied!" }:
         role="status"
         aria-live="polite"
         className={cn(
-          "pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 rounded-md bg-foreground text-background px-2 py-1 text-xs whitespace-nowrap transition-opacity duration-300",
-          visible ? "opacity-100" : "opacity-0",
+          "pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 rounded-md bg-foreground text-background px-2 py-1 text-xs whitespace-nowrap transition-[opacity,transform] duration-200 ease-[var(--pw-ease-spring)] motion-reduce:transition-opacity motion-reduce:transform-none",
+          visible ? "opacity-100 translate-y-0 scale-100" : "opacity-0 translate-y-1 scale-95",
         )}
       >
         {visible ? label : ""}

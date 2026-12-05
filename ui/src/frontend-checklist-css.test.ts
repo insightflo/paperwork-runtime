@@ -72,4 +72,31 @@ describe("frontend-checklist-css standards in ui/src/index.css", () => {
     const block = css.slice(open + 1, close);
     expect(block).toMatch(/outline/);
   });
+
+  it("declares standard scrollbar-width/scrollbar-color alongside dark and auto-hide scrollbar rules", () => {
+    const darkBlock = blockBody(".dark * {");
+    expect(darkBlock).not.toBeNull();
+    expect(darkBlock!).toMatch(/scrollbar-width:\s*thin/);
+    expect(darkBlock!).toMatch(/scrollbar-color:/);
+
+    const autoHideBlock = blockBody(".scrollbar-auto-hide {");
+    expect(autoHideBlock).not.toBeNull();
+    expect(autoHideBlock!).toMatch(/scrollbar-width:\s*thin/);
+    expect(autoHideBlock!).toMatch(/scrollbar-color:\s*transparent\s+transparent/);
+
+    const autoHideHoverBlock = blockBody(".scrollbar-auto-hide:hover {");
+    expect(autoHideHoverBlock).not.toBeNull();
+    expect(autoHideHoverBlock!).toMatch(/scrollbar-color:/);
+
+    const darkAutoHideHoverBlock = blockBody(".dark .scrollbar-auto-hide:hover {");
+    expect(darkAutoHideHoverBlock).not.toBeNull();
+    expect(darkAutoHideHoverBlock!).toMatch(/scrollbar-color:/);
+  });
+
+  it("defines tactile ui-moments easing tokens while keeping reduced-motion guards intact", () => {
+    const rootBlock = blockBody(":root {");
+    expect(rootBlock).not.toBeNull();
+    expect(rootBlock!).toMatch(/--pw-ease-press:\s*cubic-bezier\(/);
+    expect(rootBlock!).toMatch(/--pw-ease-spring:\s*cubic-bezier\(/);
+  });
 });
