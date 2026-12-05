@@ -6,7 +6,6 @@ import type { Db } from "@paperwork/db";
 import type { AdapterAgent, AdapterExecutionContext, AdapterExecutionResult, ServerAdapterModule } from "@paperwork/adapter-utils";
 import { findServerAdapter } from "../adapters/index.js";
 import { badRequest, conflict } from "../errors.js";
-import { deriveHeartbeatSpanId, enqueueObservabilityScore, isLangfuseEnabled, resolveTraceId } from "../lib/observability/index.js";
 import { truncateUtf8Safe } from "../lib/observability/redact.js";
 import { logger } from "../middleware/logger.js";
 import { costService } from "./costs.js";
@@ -17,6 +16,7 @@ import {
   resolveMaxGroupsPerRun, validateDisjointWriteTargets,
 } from "./run-harness-policy.js";
 import { recordRunHarnessFanout } from "./run-harness-store.js";
+import { buildSlicePrompt, emitSliceTelemetry } from "./run-harness-telemetry.js";
 
 const MAX_INLINE_SUMMARY_BYTES = 2048;
 const CHILD_KILL_ESCALATION_MS = 2000;
@@ -24,7 +24,7 @@ const CHILD_KILL_ESCALATION_MS = 2000;
 export const harnessSliceSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/), title: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1).max(8000), writeTargets: z.array(z.string().trim().min(1).max(260)).max(16).default([]),
-  maxTurns: z.number().int().min(1).max(24).optional(), timeoutSec: z.number().int().min(15).max(300).optional(),
+  maxTurns: z.number().int().min(1).max(40).optional(), timeoutSec: z.number().int().min(15).max(480).optional(),
 }).strict();
 
 export const harnessFanoutRequestSchema = z.object({
@@ -42,7 +42,12 @@ export interface HarnessSliceResult {
 }
 
 export interface HarnessFanoutResponse {
-  groupId: string; route: "split" | "forced_split" | "degrade_to_sharp"; degradedReason?: string; slices: HarnessSliceResult[];
+  groupId: string;
+  route: "split" | "forced_split" | "degrade_to_sharp";
+  degradedReason?: string;
+  fallbackAction?: "continue_inline_sharp";
+  fallbackGuidance?: string;
+  slices: HarnessSliceResult[];
 }
 
 interface ActiveFanoutEntry { groupId: string; agentId: string; controller: AbortController; childPids: Set<number>; }
@@ -97,18 +102,8 @@ export function abortAllHarnessFanouts(reason: string): number {
 
 const isPlainRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const clampInt = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.floor(value)));
-
-function buildSlicePrompt(slice: HarnessSliceInput, sliceScratchDir: string): string {
-  const targets = slice.writeTargets.length > 0 ? slice.writeTargets.join(", ") : "READ_ONLY (no workspace edits)";
-  return [
-    `[Paperwork Depth-1 Slice] id=${slice.id} title=${slice.title}`,
-    `Allowed writeTargets: ${targets}`,
-    `Slice scratch dir: ${sliceScratchDir}`,
-    "Do not edit files outside Allowed writeTargets. Complete this scoped task and summarize concrete results.",
-    "",
-    slice.prompt,
-  ].join("\n");
-}
+const MAJORITY_FAILURE_GUIDANCE =
+  "Majority of fanout slices failed or timed out; do NOT retry harness_fanout or spawn raw CLI subshells—finish the remaining items directly inline in this run.";
 
 function extractResultText(result: AdapterExecutionResult): string {
   if (typeof result.summary === "string" && result.summary.trim()) return result.summary.trim();
@@ -116,44 +111,6 @@ function extractResultText(result: AdapterExecutionResult): string {
   if (stdout) return stdout;
   if (typeof result.errorMessage === "string" && result.errorMessage.trim()) return result.errorMessage.trim();
   return result.exitCode === 0 ? "Slice completed." : `Slice exited with code ${result.exitCode ?? "unknown"}`;
-}
-
-function emitSliceTelemetry(
-  costs: ReturnType<typeof costService>,
-  p: {
-    run: { id: string; companyId: string; issueId?: string | null }; ctx: Record<string, unknown>; agentId: string;
-    groupId: string; sliceId: string; status: HarnessSliceResult["status"]; adapterType: string;
-    pacingKey: { provider?: string | null; model?: string | null }; result: AdapterExecutionResult; usage: HarnessSliceResult["usage"];
-  },
-): void {
-  const hasUsage = (p.usage && (p.usage.inputTokens > 0 || p.usage.outputTokens > 0 || p.usage.cachedInputTokens > 0))
-    || (typeof p.result.costUsd === "number" && p.result.costUsd > 0);
-  if (hasUsage) {
-    const provider = p.result.provider?.trim() || p.pacingKey.provider || p.adapterType;
-    void costs.createEventIfAbsent(p.run.companyId, {
-      agentId: p.agentId, issueId: p.run.issueId ?? null, heartbeatRunId: p.run.id, billingCode: "run_harness_slice",
-      projectId: typeof p.ctx.projectId === "string" && p.ctx.projectId.trim() ? p.ctx.projectId.trim() : null,
-      automaticDedupeKey: `run-harness-slice:${p.groupId}:${p.sliceId}`,
-      provider, biller: p.result.biller?.trim() || provider, billingType: p.result.billingType ?? "unknown",
-      model: p.result.model?.trim() || p.pacingKey.model || "unknown",
-      inputTokens: p.usage?.inputTokens ?? 0, cachedInputTokens: p.usage?.cachedInputTokens ?? 0, outputTokens: p.usage?.outputTokens ?? 0,
-      costCents: typeof p.result.costUsd === "number" && Number.isFinite(p.result.costUsd) && p.result.costUsd > 0 ? Math.round(p.result.costUsd * 100) : 0,
-      occurredAt: new Date(),
-    }).catch((err) => logger.warn({ err, runId: p.run.id, sliceId: p.sliceId }, "Failed to record run harness slice cost"));
-  }
-  try {
-    if (!isLangfuseEnabled()) return;
-    enqueueObservabilityScore({
-      id: `run-harness-slice:${p.groupId}:${p.sliceId}`,
-      traceId: resolveTraceId({
-        workflowRunId: typeof p.ctx.workflowRunId === "string" ? p.ctx.workflowRunId : undefined,
-        missionId: typeof p.ctx.missionId === "string" ? p.ctx.missionId : undefined,
-        heartbeatRunId: p.run.id, fallbackId: p.run.id,
-      }),
-      observationId: deriveHeartbeatSpanId(p.run.id),
-      name: `run_harness_slice:${p.sliceId}`, value: p.status, dataType: "CATEGORICAL",
-    });
-  } catch { /* non-blocking observability */ }
 }
 
 export interface ExecuteRunHarnessFanoutDeps {
@@ -242,7 +199,7 @@ export async function executeRunHarnessFanout(
       ...(headroom.pacingTarget.key.provider && !rawConfig.provider ? { provider: headroom.pacingTarget.key.provider } : {}),
       ...(fallbackModel ? { model: fallbackModel } : headroom.pacingTarget.key.model && !rawConfig.model ? { model: headroom.pacingTarget.key.model } : {}),
       env: childEnv, ephemeralSession: true, graceSec: 10, cwd: parentCwd, bootstrapPromptTemplate: "",
-      maxTurns: clampInt(slice.maxTurns ?? 16, 1, 24), timeoutSec: clampInt(slice.timeoutSec ?? 180, 15, 300),
+      maxTurns: clampInt(slice.maxTurns ?? 24, 1, 40), timeoutSec: clampInt(slice.timeoutSec ?? 240, 15, 480),
       promptTemplate: buildSlicePrompt(slice, sliceScratchDir),
     };
     const sliceContext: Record<string, unknown> = {
@@ -268,7 +225,8 @@ export async function executeRunHarnessFanout(
       activeHarnessSliceRunIds.delete(sliceRunId);
       activeSliceAgentByRunId.delete(sliceRunId);
     }
-    const durationMs = Math.max(0, Date.now() - startedMs);
+    const finishedMs = Date.now();
+    const durationMs = Math.max(0, finishedMs - startedMs);
     const fullText = extractResultText(result);
     await fs.writeFile(outputPath, `${fullText}\n`, "utf8").catch((err) => logger.warn({ err, outputPath }, "Failed to write slice result.md"));
     const aborted = controller.signal.aborted && (result.errorCode === "aborted" || result.signal === "SIGTERM" || result.signal === "SIGKILL");
@@ -278,7 +236,10 @@ export async function executeRunHarnessFanout(
     if (succeeded) pacingTracker.recordSuccess(headroom.pacingTarget.key);
     else if (!aborted) pacingTracker.recordAdapterFailure(headroom.pacingTarget.key, result);
     const usage = result.usage ? { inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0, cachedInputTokens: result.usage.cachedInputTokens ?? 0 } : null;
-    emitSliceTelemetry(costs, { run, ctx, agentId: agent.id, groupId, sliceId: slice.id, status, adapterType: effectiveAdapterType, pacingKey: headroom.pacingTarget.key, result, usage });
+    emitSliceTelemetry(costs, {
+      run, ctx, agentId: agent.id, groupId, sliceId: slice.id, sliceRunId, status, errorCode,
+      adapterType: effectiveAdapterType, pacingKey: headroom.pacingTarget.key, startedAtMs: startedMs, finishedAtMs: finishedMs, result, usage,
+    });
     return { id: slice.id, status, summary: truncateUtf8Safe(fullText, MAX_INLINE_SUMMARY_BYTES), outputPath, errorCode, durationMs, usage };
   };
 
@@ -291,7 +252,14 @@ export async function executeRunHarnessFanout(
     activeFanoutsByParentRunId.delete(run.id);
   }
 
-  const response: HarnessFanoutResponse = { groupId, route: input.routeHint ?? "split", slices: results };
+  const failedOrAbortedCount = results.filter((s) => s.status !== "succeeded").length;
+  const majorityFailed = results.length > 0 && failedOrAbortedCount * 2 >= results.length;
+  const response: HarnessFanoutResponse = {
+    groupId,
+    route: input.routeHint ?? "split",
+    ...(majorityFailed ? { fallbackAction: "continue_inline_sharp", fallbackGuidance: MAJORITY_FAILURE_GUIDANCE } : {}),
+    slices: results,
+  };
   void recordRunHarnessFanout(db, { companyId: run.companyId, agentId: agent.id, runId: run.id, summary: response })
     .catch((err) => logger.warn({ err, runId: run.id, groupId }, "Failed to record run harness fanout activity"));
   return response;

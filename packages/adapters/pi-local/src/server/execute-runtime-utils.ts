@@ -152,27 +152,8 @@ export function buildPiExecutionResult(input: {
   unknownSession: boolean;
 }): AdapterExecutionResult {
   const { proc, parsed, turnLoopAbort, processTreeShutdown, sessionFile, cwd, timeoutSec, provider, biller, model, unknownSession } = input;
-  if (proc.timedOut) {
-    return { exitCode: proc.exitCode, signal: proc.signal, timedOut: true, errorMessage: `Timed out after ${timeoutSec}s`, clearSession: false };
-  }
-  const structuredError = parsed.errors.join("; ");
-  const noopExitSuccess = !structuredError && proc.exitCode === 0 && !proc.signal && parsed.messages.length === 0 && parsed.toolCalls.length === 0 && parsed.usage.outputTokens === 0;
-  const forceFailure = Boolean(structuredError) || noopExitSuccess;
-  const effectiveExitCode = forceFailure && (proc.exitCode === 0 || (proc.exitCode == null && !proc.signal)) ? 1 : proc.exitCode;
-  const failed = (effectiveExitCode ?? 0) !== 0 || Boolean(proc.signal) || forceFailure;
-  const providerErrorCode = !turnLoopAbort && !noopExitSuccess && !unknownSession && failed
-    ? classifyPiProviderErrorCode({ errors: parsed.errors, stdout: proc.stdout, stderr: proc.stderr, exitCode: effectiveExitCode })
-    : undefined;
-  const errorCode = turnLoopAbort?.errorCode ?? (noopExitSuccess ? "pi_noop_stdin_eof" : unknownSession ? "unknown_session" : providerErrorCode);
   const resolvedSessionId = unknownSession ? null : sessionFile;
-
-  return {
-    exitCode: effectiveExitCode,
-    signal: proc.signal,
-    timedOut: false,
-    errorMessage: structuredError || (noopExitSuccess ? "Pi exited 0 without any assistant output (possible stdin EOF regression)" : failed ? (firstNonEmptyLine(proc.stderr) || `Pi exited with code ${effectiveExitCode ?? -1}`) : null),
-    ...(errorCode ? { errorCode } : {}),
-    ...(turnLoopAbort?.errorCode === PI_PER_CALL_TIME_FUSE_ERROR_CODE && processTreeShutdown ? { errorMeta: buildPiPerCallTimeFuseErrorMeta(processTreeShutdown) } : {}),
+  const sharedFields = {
     usage: {
       inputTokens: parsed.usage.inputTokens,
       outputTokens: parsed.usage.outputTokens,
@@ -186,11 +167,41 @@ export function buildPiExecutionResult(input: {
     provider,
     biller,
     model,
-    billingType: "unknown",
+    billingType: "unknown" as const,
     costUsd: parsed.usage.costUsd,
     costPricingStatus: parsed.costPricingStatus,
     resultJson: { stdout: proc.stdout, stderr: proc.stderr },
     summary: parsed.finalMessage ?? parsed.messages.join("\n\n").trim(),
+  };
+  if (proc.timedOut) {
+    return {
+      exitCode: proc.exitCode,
+      signal: proc.signal,
+      timedOut: true,
+      errorMessage: `Timed out after ${timeoutSec}s`,
+      errorCode: "timeout",
+      clearSession: false,
+      ...sharedFields,
+    };
+  }
+  const structuredError = parsed.errors.join("; ");
+  const noopExitSuccess = !structuredError && proc.exitCode === 0 && !proc.signal && parsed.messages.length === 0 && parsed.toolCalls.length === 0 && parsed.usage.outputTokens === 0;
+  const forceFailure = Boolean(structuredError) || noopExitSuccess;
+  const effectiveExitCode = forceFailure && (proc.exitCode === 0 || (proc.exitCode == null && !proc.signal)) ? 1 : proc.exitCode;
+  const failed = (effectiveExitCode ?? 0) !== 0 || Boolean(proc.signal) || forceFailure;
+  const providerErrorCode = !turnLoopAbort && !noopExitSuccess && !unknownSession && failed
+    ? classifyPiProviderErrorCode({ errors: parsed.errors, stdout: proc.stdout, stderr: proc.stderr, exitCode: effectiveExitCode })
+    : undefined;
+  const errorCode = turnLoopAbort?.errorCode ?? (noopExitSuccess ? "pi_noop_stdin_eof" : unknownSession ? "unknown_session" : providerErrorCode);
+
+  return {
+    exitCode: effectiveExitCode,
+    signal: proc.signal,
+    timedOut: false,
+    errorMessage: structuredError || (noopExitSuccess ? "Pi exited 0 without any assistant output (possible stdin EOF regression)" : failed ? (firstNonEmptyLine(proc.stderr) || `Pi exited with code ${effectiveExitCode ?? -1}`) : null),
+    ...(errorCode ? { errorCode } : {}),
+    ...(turnLoopAbort?.errorCode === PI_PER_CALL_TIME_FUSE_ERROR_CODE && processTreeShutdown ? { errorMeta: buildPiPerCallTimeFuseErrorMeta(processTreeShutdown) } : {}),
+    ...sharedFields,
     clearSession: unknownSession,
   };
 }

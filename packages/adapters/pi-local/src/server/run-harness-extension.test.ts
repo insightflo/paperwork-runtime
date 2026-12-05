@@ -90,6 +90,9 @@ describe("run-harness-extension tools & schemas", () => {
     expect(fanoutTool.executionMode).toBe("sequential");
     expect(fanoutTool.promptSnippet).toBeTruthy();
     expect(fanoutTool.promptGuidelines?.length).toBeGreaterThan(0);
+    expect(fanoutTool.promptGuidelines?.join(" ")).toContain("continue_inline_sharp");
+    expect(fanoutTool.promptGuidelines?.join(" ")).toContain("fallbackAction");
+    expect(fanoutTool.promptGuidelines?.join(" ")).toContain("never spawn raw CLI subshells");
     expect(fanoutTool.parameters).toMatchObject({
       type: "object",
       additionalProperties: false,
@@ -103,7 +106,8 @@ describe("run-harness-extension tools & schemas", () => {
       required: ["id", "title", "prompt"],
     });
     const sliceProps = (slicesSchema?.items as { properties: Record<string, Record<string, unknown>> }).properties;
-    expect(sliceProps.maxTurns).toMatchObject({ type: "integer", minimum: 1, maximum: 24 });
+    expect(sliceProps.maxTurns).toMatchObject({ type: "integer", minimum: 1, maximum: 40 });
+    expect(sliceProps.timeoutSec).toMatchObject({ type: "integer", minimum: 15, maximum: 480 });
   });
 
   it("executes harness_route and harness_fanout HTTP requests and handles failures fail-open", async () => {
