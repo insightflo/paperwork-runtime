@@ -1,0 +1,251 @@
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { createProviderPacingTracker } from "../services/heartbeat-provider-pacing-tracker.js";
+import {
+  computeEwmaBetaPosterior,
+  evaluateRunHarnessRoute,
+  GAMMA,
+  harnessRouteRequestSchema,
+  isRunHarnessEnabled,
+  M0,
+  N_MIN,
+  SHARP_THRESHOLD,
+  validateDisjointWriteTargets,
+  VERIFIER_REJECT_WEIGHT,
+} from "../services/run-harness-policy.js";
+
+const baseAgent = {
+  adapterType: "pi_local",
+  adapterConfig: { provider: "anthropic", model: "claude-sonnet-4-6" },
+  runtimeConfig: { heartbeat: { maxConcurrentRuns: 4 } },
+};
+
+const baseRun = {
+  agentId: "agent-1",
+  contextSnapshot: {},
+};
+
+describe("run-harness-policy", () => {
+  it("parses env enable flag conservatively", () => {
+    expect(isRunHarnessEnabled({})).toBe(true);
+    expect(isRunHarnessEnabled({ PAPERWORK_RUN_HARNESS_ENABLED: "1" })).toBe(true);
+    expect(isRunHarnessEnabled({ PAPERWORK_RUN_HARNESS_ENABLED: "0" })).toBe(false);
+    expect(isRunHarnessEnabled({ PAPERWORK_RUN_HARNESS_ENABLED: "false" })).toBe(false);
+  });
+
+  it("computes decayed Beta EWMA with neutral prior and verifier-reject 2x weight while isolating non-task failures", () => {
+    const empty = computeEwmaBetaPosterior([]);
+    expect(empty.effectiveN).toBe(0);
+    expect(empty.posteriorP).toBeCloseTo(0.5, 6);
+    expect(M0).toBe(6);
+
+    const withIsolated = computeEwmaBetaPosterior([
+      { success: true },
+      { success: false, isolated: true },
+      { success: false, verifierRejected: true },
+    ]);
+    const expectedAlpha = GAMMA * 1.0 + 0;
+    const expectedBeta = GAMMA * 0 + VERIFIER_REJECT_WEIGHT;
+    const expectedN = GAMMA * 1 + 1;
+    expect(withIsolated.isolatedCount).toBe(1);
+    expect(withIsolated.alpha).toBeCloseTo(expectedAlpha, 6);
+    expect(withIsolated.beta).toBeCloseTo(expectedBeta, 6);
+    expect(withIsolated.effectiveN).toBeCloseTo(expectedN, 6);
+    expect(withIsolated.posteriorP).toBeCloseTo(
+      (expectedAlpha + M0 / 2) / (expectedAlpha + expectedBeta + M0),
+      6,
+    );
+  });
+
+  it("routes single-unit task to sharp and cold-start multi-target task to split", () => {
+    const tracker = createProviderPacingTracker();
+    const single = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Fix typo", subtaskCount: 1 }),
+      outcomes: [],
+      run: baseRun,
+      agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: tracker,
+      decisionId: "dec-1",
+    });
+    expect(single.route).toBe("sharp");
+    expect(single.reason).toBe("single_unit_task");
+
+    const coldMulti = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({
+        taskSummary: "Implement 3 modules",
+        subtaskCount: 3,
+        independentTargets: ["a.ts", "b.ts", "c.ts"],
+      }),
+      outcomes: [{ success: true }, { success: true }],
+      run: baseRun,
+      agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: tracker,
+      decisionId: "dec-2",
+    });
+    expect(coldMulti.route).toBe("split");
+    expect(coldMulti.reason).toBe("cold_start_multi_target_split");
+    expect(coldMulti.metrics.effectiveN).toBeLessThan(N_MIN);
+    expect(coldMulti.recommendedConcurrency).toBe(3);
+  });
+
+  it("routes confident EWMA agent to sharp even for multi-target tasks unless consecutive errors >= 2", () => {
+    const tracker = createProviderPacingTracker();
+    const strongHistory = Array.from({ length: 12 }, () => ({ success: true }));
+    const confident = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({
+        taskSummary: "Update 3 files",
+        subtaskCount: 3,
+        independentTargets: ["a.ts", "b.ts", "c.ts"],
+        consecutiveErrors: 0,
+      }),
+      outcomes: strongHistory,
+      run: baseRun,
+      agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: tracker,
+    });
+    expect(confident.metrics.effectiveN).toBeGreaterThanOrEqual(N_MIN);
+    expect(confident.metrics.posteriorP).toBeGreaterThanOrEqual(SHARP_THRESHOLD);
+    expect(confident.route).toBe("sharp");
+    expect(confident.reason).toBe("ewma_sharp_confident");
+
+    const forced = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({
+        taskSummary: "Stuck after errors",
+        subtaskCount: 1,
+        consecutiveErrors: 2,
+      }),
+      outcomes: strongHistory,
+      run: baseRun,
+      agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: tracker,
+    });
+    expect(forced.route).toBe("forced_split");
+    expect(forced.reason).toBe("consecutive_errors_threshold");
+    expect(forced.recommendedConcurrency).toBe(2);
+  });
+
+  it("degrades split/forced_split to degrade_to_sharp under cooldown, insufficient headroom, or max groups", () => {
+    const tracker = createProviderPacingTracker();
+    const key = { adapterType: "pi_local", provider: "anthropic", model: "claude-sonnet-4-6" };
+    tracker.recordAdapterFailure(key, {
+      errorCode: "provider_overloaded",
+      errorMessage: "429",
+      errorMeta: { retryAfterSec: 30 },
+    }, 1000);
+
+    const cooled = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Retry", subtaskCount: 3, consecutiveErrors: 2 }),
+      outcomes: [],
+      run: baseRun,
+      agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: tracker,
+      nowMs: 2000,
+    });
+    expect(cooled.route).toBe("degrade_to_sharp");
+    expect(cooled.degradedReason).toBe("provider_cooldown_active");
+
+    const freshTracker = createProviderPacingTracker();
+    const maxedGroups = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 }),
+      outcomes: [],
+      run: baseRun,
+      agent: baseAgent,
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 3,
+      maxGroupsPerRun: 3,
+      pacingTracker: freshTracker,
+    });
+    expect(maxedGroups.route).toBe("degrade_to_sharp");
+    expect(maxedGroups.degradedReason).toBe("max_fanout_groups_reached");
+
+    const tightSlots = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 }),
+      outcomes: [],
+      run: baseRun,
+      agent: {
+        ...baseAgent,
+        runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
+      },
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: freshTracker,
+    });
+    expect(tightSlots.route).toBe("split");
+    // When 1 slot is already occupied in-flight, remaining headroom drops to 0% -> critical headroom cap=1 -> degrade_to_sharp
+    freshTracker.acquire("run-parent", key, "agent-1");
+    const saturated = evaluateRunHarnessRoute({
+      request: harnessRouteRequestSchema.parse({ taskSummary: "Split", subtaskCount: 2 }),
+      outcomes: [],
+      run: baseRun,
+      agent: {
+        ...baseAgent,
+        runtimeConfig: { heartbeat: { maxConcurrentRuns: 1 } },
+      },
+      activeHarnessSliceCountForAgent: 0,
+      parentFanoutGroupCount: 0,
+      pacingTracker: freshTracker,
+    });
+    expect(saturated.route).toBe("degrade_to_sharp");
+    expect(saturated.degradedReason).toBe("provider_throttled");
+  });
+
+  it("validates disjoint writeTargets fail-closed against traversal, NUL, duplicates, and overlaps", () => {
+    const root = path.resolve("/tmp/paperwork-workspace");
+
+    expect(
+      validateDisjointWriteTargets(root, [
+        { id: "s1", writeTargets: ["src/a.ts"] },
+        { id: "s2", writeTargets: ["src/b.ts"] },
+        { id: "s3", writeTargets: [] },
+      ]).ok,
+    ).toBe(true);
+
+    const dup = validateDisjointWriteTargets(root, [
+      { id: "s1", writeTargets: [] },
+      { id: "s1", writeTargets: [] },
+    ]);
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) expect(dup.code).toBe("duplicate_slice_id");
+
+    const traversal = validateDisjointWriteTargets(root, [
+      { id: "s1", writeTargets: ["../../etc/passwd"] },
+      { id: "s2", writeTargets: ["src/b.ts"] },
+    ]);
+    expect(traversal.ok).toBe(false);
+    if (!traversal.ok) expect(traversal.code).toBe("invalid_write_target");
+
+    const nulByte = validateDisjointWriteTargets(root, [
+      { id: "s1", writeTargets: ["src/a\0.ts"] },
+      { id: "s2", writeTargets: ["src/b.ts"] },
+    ]);
+    expect(nulByte.ok).toBe(false);
+    if (!nulByte.ok) expect(nulByte.code).toBe("invalid_write_target");
+
+    const parentChild = validateDisjointWriteTargets(root, [
+      { id: "s1", writeTargets: ["src/routes"] },
+      { id: "s2", writeTargets: ["src/routes/users.ts"] },
+    ]);
+    expect(parentChild.ok).toBe(false);
+    if (!parentChild.ok) {
+      expect(parentChild.code).toBe("overlapping_write_targets");
+      expect(parentChild.conflicts).toHaveLength(1);
+    }
+
+    const exact = validateDisjointWriteTargets(root, [
+      { id: "s1", writeTargets: ["./src/a.ts"] },
+      { id: "s2", writeTargets: ["src/a.ts"] },
+    ]);
+    expect(exact.ok).toBe(false);
+    if (!exact.ok) expect(exact.code).toBe("overlapping_write_targets");
+  });
+});
