@@ -73,6 +73,7 @@ import {
   maybeEnqueueFailureAdapterFallback, resolveConsecutiveNonExecutableFallbackPrecheck,
 } from "./heartbeat-failure-fallback.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
+import { globalProviderPacingTracker, resolveProviderPacingTarget } from "./heartbeat-provider-pacing-tracker.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
 import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
 import { issueTerminalChildGraceMs, scheduleIssueTerminalChildTermination, sharedActiveRunExecutions } from "./heartbeat-execution-state.js";
@@ -1579,10 +1580,13 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       // Keep the durable row queued for the owning root drain or scheduler after commit.
       return { kind: "root_deferred" as const };
     }
+    const pacingTarget = resolveProviderPacingTarget(run, await getAgent(run.agentId));
+    if (!globalProviderPacingTracker.canClaimRun(pacingTarget)) return { kind: "not_claimed" as const };
     const sharedAdmission = ownerRuntime ? createHeartbeatC5SharedAdmission(ownerRuntime) : undefined;
     const result = await claimQueuedRunWithRecoveryGuard({
       db, sharedAdmission, cancelRun: cancelRunInternal, recordQueueTransitionEvent, publishLiveEvent, setWakeupStatus,
     }, run);
+    if (result.kind === "claimed") globalProviderPacingTracker.acquire(result.run.id, pacingTarget.key, result.run.agentId);
     if (sharedAdmission && notificationSink) mergeHeartbeatRootNotifications(notificationSink, sharedAdmission.outerNotifications);
     return result;
   }
@@ -2261,7 +2265,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       for (const claimedRun of claimedRuns) {
         const execution = executeRun(claimedRun.id).catch((err) => {
           logger.error({ err, runId: claimedRun.id }, "queued heartbeat execution failed");
-        });
+        }).finally(() => globalProviderPacingTracker.release(claimedRun.id));
         // [C5 queue drain guard] 성공한 정착 run 만 같은 agent 의 queued wake/run 을 한 번 더 승격한다.
         //   실행 중에 만들어진 정착 wake(QA refire 등)는 그 run 이 유일한 슬롯을 점유한 탓에
         //   after-commit drain 시점에 승격되지 못하고 회수 lane(기본 5분)까지 기다려야 한다.
@@ -2666,6 +2670,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
     try {
     const agent = await getAgent(run.agentId);
+    if (agent) globalProviderPacingTracker.acquire(run.id, resolveProviderPacingTarget(run, agent).key, agent.id);
     if (!agent) {
       await setRunStatus(runId, "failed", {
         error: "Agent not found",
@@ -4256,6 +4261,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         };
         if (outcome === "succeeded") {
           globalUsageLimitGate.recordSuccess(gateKey);
+          globalProviderPacingTracker.recordSuccess(gateKey);
         } else if (outcome === "failed" && !shutdownInterruptedExit) {
           const gateErrorCode = adapterResult.errorCode ?? null;
           if (gateErrorCode === "provider_quota_exhausted" || gateErrorCode === "rate_limit") {
@@ -4263,6 +4269,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           } else if (gateErrorCode === "provider_overloaded" || gateErrorCode === "adapter_failed") {
             globalUsageLimitGate.recordProviderFailure(gateKey, { reason: gateErrorCode });
           }
+          globalProviderPacingTracker.recordAdapterFailure(gateKey, adapterResult);
         }
       }
       const codexAuthAutoBlock =
@@ -5095,6 +5102,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             }, run, pauseExecution);
           } finally {
             removeExecutionFrame();
+            globalProviderPacingTracker.release(run.id);
           }
         }
     const actual = await actualObservation.awaitSettled();
