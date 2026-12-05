@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const ROUTE_TIMEOUT_MS = 15_000;
-const FANOUT_TIMEOUT_MS = 315_000;
+const FANOUT_TIMEOUT_MS = 500_000;
 const HARNESS_TOOL_NAMES = new Set(["harness_route", "harness_fanout"]);
 
 export interface PiToolContentTextBlock {
@@ -104,8 +104,8 @@ const HARNESS_FANOUT_PARAMETERS: Record<string, unknown> = {
           title: { type: "string", minLength: 1, maxLength: 120 },
           prompt: { type: "string", minLength: 1, maxLength: 8000 },
           writeTargets: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 260 }, default: [] },
-          maxTurns: { type: "integer", minimum: 1, maximum: 24 },
-          timeoutSec: { type: "integer", minimum: 15, maximum: 300 },
+          maxTurns: { type: "integer", minimum: 1, maximum: 40 },
+          timeoutSec: { type: "integer", minimum: 15, maximum: 480 },
         },
         required: ["id", "title", "prompt"],
       },
@@ -258,7 +258,7 @@ export function createPiRunHarnessExtension(
       label: "Harness Fanout",
       description: "Execute 2..4 independent disjoint-target slices concurrently in isolated depth-1 scratch directories.",
       promptSnippet: "Execute 2..4 independent disjoint-target slices concurrently in isolated scratch dirs.",
-      promptGuidelines: ["Only call harness_fanout when harness_route returned split/forced_split; never overlap writeTargets."],
+      promptGuidelines: ["Only call harness_fanout when harness_route returned split/forced_split; never overlap writeTargets, never spawn raw CLI subshells, and honor fallbackAction: \"continue_inline_sharp\" if returned."],
       parameters: HARNESS_FANOUT_PARAMETERS,
       executionMode: "sequential",
       execute: async (_toolCallId, params, signal) => {

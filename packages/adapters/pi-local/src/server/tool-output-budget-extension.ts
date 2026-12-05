@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import {
+  createNestedCliSpawnGuardHandler,
+  type PiToolCallHandler,
+} from "./nested-cli-spawn-guard.js";
+import {
   capContentBlock,
   capDetailsValue,
   capStructuredValue,
@@ -194,9 +198,12 @@ export function budgetToolResultPayload(
 }
 
 type PiExtensionApi = {
+  on(eventName: "tool_call", handler: PiToolCallHandler): void;
   on(eventName: "tool_result", handler: PiToolResultHandler): void;
 };
 
 export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
+  if (typeof pi?.on !== "function") return;
+  pi.on("tool_call", createNestedCliSpawnGuardHandler());
   pi.on("tool_result", createPiToolOutputBudgetHandler(resolvePiToolOutputBudgets(), resolvePiToolOutputDedupEnabled()));
 }

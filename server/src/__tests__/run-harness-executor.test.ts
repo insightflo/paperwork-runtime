@@ -64,23 +64,10 @@ describe("run-harness-executor", () => {
     const { db } = createMockDb();
     const { run, agent } = makeRunAndAgent();
     const executeSpy = vi.fn();
-
-    await expect(
-      executeRunHarnessFanout(
-        db,
-        {
-          run,
-          agent,
-          request: {
-            slices: [
-              { id: "s1", title: "A", prompt: "do A", writeTargets: ["src/routes"] },
-              { id: "s2", title: "B", prompt: "do B", writeTargets: ["src/routes/users.ts"] },
-            ],
-          },
-        },
-        { findAdapter: () => ({ type: "pi_local", execute: executeSpy, testEnvironment: vi.fn() }) },
-      ),
-    ).rejects.toMatchObject({ status: 400, details: { code: "overlapping_write_targets" } });
+    await expect(executeRunHarnessFanout(db, {
+      run, agent,
+      request: { slices: [{ id: "s1", title: "A", prompt: "do A", writeTargets: ["src/routes"] }, { id: "s2", title: "B", prompt: "do B", writeTargets: ["src/routes/users.ts"] }] },
+    }, { findAdapter: () => ({ type: "pi_local", execute: executeSpy, testEnvironment: vi.fn() }) })).rejects.toMatchObject({ status: 400, details: { code: "overlapping_write_targets" } });
     expect(executeSpy).not.toHaveBeenCalled();
   });
 
@@ -88,27 +75,12 @@ describe("run-harness-executor", () => {
     const { db } = createMockDb();
     const { run, agent } = makeRunAndAgent();
     const tracker = createProviderPacingTracker();
-    tracker.recordAdapterFailure(
-      { adapterType: "pi_local", provider: "anthropic", model: "claude-sonnet-4-6" },
-      { errorCode: "provider_overloaded", errorMessage: "429", errorMeta: { retryAfterSec: 30 } },
-    );
+    tracker.recordAdapterFailure({ adapterType: "pi_local", provider: "anthropic", model: "claude-sonnet-4-6" }, { errorCode: "provider_overloaded", errorMessage: "429", errorMeta: { retryAfterSec: 30 } });
     const executeSpy = vi.fn();
-
-    const cooled = await executeRunHarnessFanout(
-      db,
-      {
-        run,
-        agent,
-        request: {
-          groupId: "g-cool",
-          slices: [
-            { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] },
-            { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
-          ],
-        },
-      },
-      { pacingTracker: tracker, findAdapter: () => ({ type: "pi_local", execute: executeSpy, testEnvironment: vi.fn() }) },
-    );
+    const cooled = await executeRunHarnessFanout(db, {
+      run, agent,
+      request: { groupId: "g-cool", slices: [{ id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] }, { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] }] },
+    }, { pacingTracker: tracker, findAdapter: () => ({ type: "pi_local", execute: executeSpy, testEnvironment: vi.fn() }) });
     expect(cooled).toEqual({ groupId: "g-cool", route: "degrade_to_sharp", degradedReason: "provider_cooldown_active", slices: [] });
     expect(executeSpy).not.toHaveBeenCalled();
   });
@@ -121,43 +93,27 @@ describe("run-harness-executor", () => {
     const seenContexts: Array<{ runId: string; authToken: unknown; config: Record<string, unknown>; context: Record<string, unknown> }> = [];
     const hugeText = "X".repeat(4000);
 
-    const res = await executeRunHarnessFanout(
-      db,
-      {
-        run,
-        agent,
-        request: {
-          groupId: "grp-iso",
-          slices: [
-            { id: "s1", title: "Slice 1", prompt: "p1", writeTargets: ["a.ts"], maxTurns: 99, timeoutSec: 999 },
-            { id: "s2", title: "Slice 2", prompt: "p2", writeTargets: ["b.ts"], maxTurns: 0, timeoutSec: 5 },
-            { id: "s3", title: "Slice 3", prompt: "p3", writeTargets: ["c.ts"] },
-          ],
+    const res = await executeRunHarnessFanout(db, {
+      run, agent,
+      request: {
+        groupId: "grp-iso",
+        slices: [
+          { id: "s1", title: "Slice 1", prompt: "p1", writeTargets: ["a.ts"], maxTurns: 99, timeoutSec: 999 },
+          { id: "s2", title: "Slice 2", prompt: "p2", writeTargets: ["b.ts"], maxTurns: 0, timeoutSec: 5 },
+          { id: "s3", title: "Slice 3", prompt: "p3", writeTargets: ["c.ts"] },
+        ],
+      },
+    }, {
+      pacingTracker: tracker, costs: { createEventIfAbsent } as any,
+      findAdapter: () => ({
+        type: "pi_local", testEnvironment: vi.fn(),
+        execute: async (ctx) => {
+          expect(isActiveHarnessSliceRun(ctx.runId)).toBe(true);
+          seenContexts.push({ runId: ctx.runId, authToken: ctx.authToken, config: ctx.config, context: ctx.context });
+          return { exitCode: 0, signal: null, timedOut: false, summary: hugeText, provider: "anthropic", model: "claude-sonnet-4-6", usage: { inputTokens: 100, outputTokens: 50, cachedInputTokens: 10 }, costUsd: 0.12 };
         },
-      },
-      {
-        pacingTracker: tracker,
-        costs: { createEventIfAbsent } as any,
-        findAdapter: () => ({
-          type: "pi_local",
-          testEnvironment: vi.fn(),
-          execute: async (ctx) => {
-            expect(isActiveHarnessSliceRun(ctx.runId)).toBe(true);
-            seenContexts.push({ runId: ctx.runId, authToken: ctx.authToken, config: ctx.config, context: ctx.context });
-            return {
-              exitCode: 0,
-              signal: null,
-              timedOut: false,
-              summary: hugeText,
-              provider: "anthropic",
-              model: "claude-sonnet-4-6",
-              usage: { inputTokens: 100, outputTokens: 50, cachedInputTokens: 10 },
-              costUsd: 0.12,
-            };
-          },
-        }),
-      },
-    );
+      }),
+    });
 
     expect(res.groupId).toBe("grp-iso");
     expect(res.slices).toHaveLength(3);
@@ -166,8 +122,7 @@ describe("run-harness-executor", () => {
       expect(s.status).toBe("succeeded");
       expect(Buffer.byteLength(s.summary, "utf8")).toBeLessThanOrEqual(2048);
       expect(s.outputPath).toBe(path.join(scratchDir, "slices", "grp-iso", s.id, "result.md"));
-      const written = await fs.readFile(s.outputPath, "utf8");
-      expect(written.trim()).toBe(hugeText);
+      expect((await fs.readFile(s.outputPath, "utf8")).trim()).toBe(hugeText);
       expect(isActiveHarnessSliceRun(s.id)).toBe(false);
     }
 
@@ -179,22 +134,18 @@ describe("run-harness-executor", () => {
     expect((s1Ctx.config.env as Record<string, unknown>).PAPERWORK_API_KEY).toBeUndefined();
     expect((s1Ctx.config.env as Record<string, unknown>).SAFE_VAR).toBe("ok");
     expect(s1Ctx.config.ephemeralSession).toBe(true);
-    expect(s1Ctx.config.maxTurns).toBe(24);
-    expect(s1Ctx.config.timeoutSec).toBe(300);
+    expect(s1Ctx.config.maxTurns).toBe(40);
+    expect(s1Ctx.config.timeoutSec).toBe(480);
     expect(s2Ctx.config.maxTurns).toBe(1);
     expect(s2Ctx.config.timeoutSec).toBe(15);
-    expect(s3Ctx.config.maxTurns).toBe(16);
+    expect(s3Ctx.config.maxTurns).toBe(24);
+    expect(s3Ctx.config.timeoutSec).toBe(240);
     expect(s1Ctx.context.paperworkRunHarnessDepth).toBe(1);
     expect(s1Ctx.context.paperworkRunHarnessEnabled).toBe(false);
     expect(createEventIfAbsent).toHaveBeenCalledTimes(3);
-    expect(createEventIfAbsent).toHaveBeenCalledWith(
-      run.companyId,
-      expect.objectContaining({
-        heartbeatRunId: run.id,
-        billingCode: "run_harness_slice",
-        automaticDedupeKey: "run-harness-slice:grp-iso:s1",
-      }),
-    );
+    expect(createEventIfAbsent).toHaveBeenCalledWith(run.companyId, expect.objectContaining({
+      heartbeatRunId: run.id, billingCode: "run_harness_slice", automaticDedupeKey: "run-harness-slice:grp-iso:s1",
+    }));
   });
 
   it("enforces single active fanout lock and aborts in-flight slices + PIDs on parent cancel", async () => {
@@ -291,5 +242,31 @@ describe("run-harness-executor", () => {
     expect(res.slices.map((s) => s.status)).toEqual(["succeeded", "aborted"]);
     tracker.release(run.id);
     killSpy.mockRestore();
+  });
+
+  it("sets fallbackAction=continue_inline_sharp on >=50% slice failure and omits it on majority success", async () => {
+    const { db } = createMockDb();
+    const { run, agent } = makeRunAndAgent({ runId: "11111111-1111-4111-8111-777777777777" });
+    const fourSlices = [
+      { id: "s1", title: "A", prompt: "do A", writeTargets: ["a.ts"] },
+      { id: "s2", title: "B", prompt: "do B", writeTargets: ["b.ts"] },
+      { id: "s3", title: "C", prompt: "do C", writeTargets: ["c.ts"] },
+      { id: "s4", title: "D", prompt: "do D", writeTargets: ["d.ts"] },
+    ];
+    const mkAdapter = (failIds: Set<string>) => ({
+      type: "pi_local", testEnvironment: vi.fn(),
+      execute: async (ctx: any) => {
+        const match = String(ctx.config.promptTemplate).match(/id=(s\d+)/)?.[1] ?? "";
+        if (failIds.has(match)) return { exitCode: null, signal: "SIGTERM", timedOut: true, errorMessage: "Timed out after 240s" };
+        return { exitCode: 0, signal: null, timedOut: false, summary: "ok" };
+      },
+    });
+    const halfFail = await executeRunHarnessFanout(db, { run, agent, request: { groupId: "g-half", slices: fourSlices } }, { pacingTracker: createProviderPacingTracker(), findAdapter: () => mkAdapter(new Set(["s1", "s2"])) });
+    expect(halfFail.fallbackAction).toBe("continue_inline_sharp");
+    expect(halfFail.fallbackGuidance).toContain("do NOT retry harness_fanout");
+
+    const majorityOk = await executeRunHarnessFanout(db, { run, agent, request: { groupId: "g-ok", slices: fourSlices } }, { pacingTracker: createProviderPacingTracker(), findAdapter: () => mkAdapter(new Set(["s1"])) });
+    expect(majorityOk.fallbackAction).toBeUndefined();
+    expect(majorityOk.fallbackGuidance).toBeUndefined();
   });
 });
