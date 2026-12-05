@@ -93,14 +93,14 @@ export function RunActivityChart({ runs }: { runs: HeartbeatRunDailyStat[] }) {
   return (
     <div>
       <div className="flex items-end gap-[3px] h-20">
-        {days.map(day => {
+        {days.map((day, i) => {
           const entry = grouped.get(day)!;
           const total = entry.succeeded + entry.failed + entry.other;
           const heightPct = (total / maxValue) * 100;
           return (
             <div key={day} className="flex-1 h-full flex flex-col justify-end" title={`${day}: ${total} runs`}>
               {total > 0 ? (
-                <div className="flex flex-col-reverse gap-px overflow-hidden" style={{ height: `${heightPct}%`, minHeight: 2 }}>
+                <div className="pw-bar-rise flex flex-col-reverse gap-px overflow-hidden transition-[height] duration-500 ease-[var(--pw-ease-out)]" style={{ height: `${heightPct}%`, minHeight: 2, ["--pw-stagger-i" as string]: i }}>
                   {entry.succeeded > 0 && <div className="bg-lime-500 dark:bg-[#a3e635]" style={{ flex: entry.succeeded }} />}
                   {entry.failed > 0 && <div className="bg-rose-500" style={{ flex: entry.failed }} />}
                   {entry.other > 0 && <div className="bg-amber-500 dark:bg-[#f59e0b]" style={{ flex: entry.other }} />}
@@ -145,14 +145,14 @@ export function PriorityChart({ issues }: { issues: { priority: string; createdA
   return (
     <div>
       <div className="flex items-end gap-[3px] h-20">
-        {days.map(day => {
+        {days.map((day, i) => {
           const entry = grouped.get(day)!;
           const total = Object.values(entry).reduce((a, b) => a + b, 0);
           const heightPct = (total / maxValue) * 100;
           return (
             <div key={day} className="flex-1 h-full flex flex-col justify-end" title={`${day}: ${total} issues`}>
               {total > 0 ? (
-                <div className="flex flex-col-reverse gap-px overflow-hidden" style={{ height: `${heightPct}%`, minHeight: 2 }}>
+                <div className="pw-bar-rise flex flex-col-reverse gap-px overflow-hidden transition-[height] duration-500 ease-[var(--pw-ease-out)]" style={{ height: `${heightPct}%`, minHeight: 2, ["--pw-stagger-i" as string]: i }}>
                   {priorityOrder.map(p => entry[p] > 0 ? (
                     <div key={p} style={{ flex: entry[p], backgroundColor: priorityColors[p] }} />
                   ) : null)}
@@ -212,14 +212,14 @@ export function IssueStatusChart({ issues }: { issues: { status: string; created
   return (
     <div>
       <div className="flex items-end gap-[3px] h-20">
-        {days.map(day => {
+        {days.map((day, i) => {
           const entry = grouped.get(day)!;
           const total = Object.values(entry).reduce((a, b) => a + b, 0);
           const heightPct = (total / maxValue) * 100;
           return (
             <div key={day} className="flex-1 h-full flex flex-col justify-end" title={`${day}: ${total} issues`}>
               {total > 0 ? (
-                <div className="flex flex-col-reverse gap-px overflow-hidden" style={{ height: `${heightPct}%`, minHeight: 2 }}>
+                <div className="pw-bar-rise flex flex-col-reverse gap-px overflow-hidden transition-[height] duration-500 ease-[var(--pw-ease-out)]" style={{ height: `${heightPct}%`, minHeight: 2, ["--pw-stagger-i" as string]: i }}>
                   {statusOrder.map(s => (entry[s] ?? 0) > 0 ? (
                     <div key={s} style={{ flex: entry[s], backgroundColor: statusColors[s] ?? "#64748b" }} />
                   ) : null)}
@@ -254,14 +254,14 @@ export function SuccessRateChart({ runs }: { runs: HeartbeatRunDailyStat[] }) {
   return (
     <div>
       <div className="flex items-end gap-[3px] h-20">
-        {days.map(day => {
+        {days.map((day, i) => {
           const entry = grouped.get(day)!;
           const rate = entry.total > 0 ? entry.succeeded / entry.total : 0;
           const color = entry.total === 0 ? undefined : rate >= 0.8 ? "#a3e635" : rate >= 0.5 ? "#f59e0b" : "#f43f5e";
           return (
             <div key={day} className="flex-1 h-full flex flex-col justify-end" title={`${day}: ${entry.total > 0 ? Math.round(rate * 100) : 0}% (${entry.succeeded}/${entry.total})`}>
               {entry.total > 0 ? (
-                <div style={{ height: `${rate * 100}%`, minHeight: 2, backgroundColor: color }} />
+                <div className="pw-bar-rise transition-[height] duration-500 ease-[var(--pw-ease-out)]" style={{ height: `${rate * 100}%`, minHeight: 2, backgroundColor: color, ["--pw-stagger-i" as string]: i }} />
               ) : (
                 <div className="bg-slate-200/70 dark:bg-[#07090d] rounded-sm" style={{ height: 2 }} />
               )}

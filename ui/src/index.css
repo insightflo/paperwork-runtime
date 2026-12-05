@@ -36,7 +36,7 @@
   --pw-cobalt: #9a3b2e; --pw-cobalt-soft: rgba(154, 59, 46, 0.1); --pw-cobalt-glow: rgba(154, 59, 46, 0.22);
   --pw-emerald: #4f7d5a; --pw-amber: #a16207; --pw-amber-soft: rgba(161, 98, 7, 0.12);
   --pw-crimson: #b91c1c; --pw-crimson-soft: rgba(185, 28, 28, 0.1);
-  --pw-ease-press: cubic-bezier(0.2, 0.8, 0.2, 1); --pw-ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --pw-ease-press: cubic-bezier(0.2, 0.8, 0.2, 1); --pw-ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1); --pw-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 .dark {
   --background: #171412; --foreground: #efe9dd; --card: #1f1b18; --card-foreground: #efe9dd; --popover: #1f1b18; --popover-foreground: #efe9dd;
@@ -89,6 +89,10 @@
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.84); }
 }
+@keyframes pw-bar-rise { from { transform: scaleY(0); opacity: 0.45; } to { transform: scaleY(1); opacity: 1; } }
+@keyframes pw-meter-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pw-digit-rise { from { transform: translateY(0.45em); opacity: 0.25; } to { transform: translateY(0); opacity: 1; } }
+@keyframes pw-digit-fall { from { transform: translateY(-0.45em); opacity: 0.25; } to { transform: translateY(0); opacity: 1; } }
 @layer components {
   .pw-tabular {
     font-variant-numeric: tabular-nums;
@@ -103,6 +107,10 @@
     animation: pw-live-pulse 2.4s ease-in-out infinite;
     flex-shrink: 0;
   }
+  .pw-bar-rise { transform-origin: bottom; animation: pw-bar-rise 480ms var(--pw-ease-out) both; animation-delay: calc(var(--pw-stagger-i, 0) * 24ms); }
+  .pw-meter-fill { transform-origin: left; animation: pw-meter-fill 520ms var(--pw-ease-out) both; animation-delay: calc(var(--pw-stagger-i, 0) * 35ms); }
+  .pw-digit-rise { display: inline-block; animation: pw-digit-rise 320ms var(--pw-ease-out) both; animation-delay: calc(var(--pw-stagger-i, 0) * 18ms); }
+  .pw-digit-fall { display: inline-block; animation: pw-digit-fall 320ms var(--pw-ease-out) both; animation-delay: calc(var(--pw-stagger-i, 0) * 18ms); }
   /* Crisp 1px hairline paper sheet; `.pw-sheet` is an alias of `.tactile-card`. */
   .tactile-card, .pw-sheet {
     background: var(--pw-card);
@@ -223,7 +231,7 @@
 .pw-connector-blocked, .wf-connector-motion-pulse { animation: pw-connector-blocked 1.5s ease-in-out infinite; }
 .wf-connector-motion-settled { animation: pw-connector-settle 480ms cubic-bezier(0.16, 1, 0.3, 1) 1; }
 @media (prefers-reduced-motion: reduce) {
-  .pw-live-dot, .activity-row-enter, .pw-connector-flow, .pw-connector-pulse, .pw-connector-blocked, .wf-connector-motion-flow, .wf-connector-motion-flow-true, .wf-connector-motion-flow-false, .wf-connector-motion-loopback, .wf-connector-motion-pulse, .wf-connector-motion-settled { animation: none; }
+  .pw-live-dot, .pw-bar-rise, .pw-meter-fill, .pw-digit-rise, .pw-digit-fall, .activity-row-enter, .pw-connector-flow, .pw-connector-pulse, .pw-connector-blocked, .wf-connector-motion-flow, .wf-connector-motion-flow-true, .wf-connector-motion-flow-false, .wf-connector-motion-loopback, .wf-connector-motion-pulse, .wf-connector-motion-settled { animation: none; }
   /* Front-End-Checklist: global motion guard — kill remaining animations, transitions and smooth scrolling. */
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

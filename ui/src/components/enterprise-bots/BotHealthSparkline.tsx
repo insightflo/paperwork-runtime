@@ -118,6 +118,8 @@ export function BotHealthSparkline({
             height={barHeight}
             rx={1.5}
             fill={toneFill(tone)}
+            className="pw-bar-rise transition-[height,y] duration-300 ease-[var(--pw-ease-out)]"
+            style={{ transformBox: "fill-box", ["--pw-stagger-i" as string]: idx }}
             data-bar-tone={tone}
             data-rtt-ms={sample?.rttMs != null ? String(Math.round(sample.rttMs)) : undefined}
             data-error-ref={sample?.errorRef ?? undefined}

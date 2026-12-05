@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { DashboardTelemetryBucket, DashboardTelemetryWindow } from "@/api/dashboard";
+import { RollingNumber } from "@/components/RollingNumber";
 import { cn, formatCents } from "@/lib/utils";
 
 export interface TokenFlowChartProps {
@@ -166,12 +167,12 @@ export function TokenFlowChart({
         <div className="flex items-center gap-2 min-w-0">
           <h3 className="text-xs font-semibold tracking-tight text-foreground">토큰 흐름</h3>
           <span className="rounded border border-slate-200/90 bg-slate-100/80 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#8b97ad]">
-            {formatCompactTokens(totalWindowTokens)} tok
+            <RollingNumber value={formatCompactTokens(totalWindowTokens)} /> tok
           </span>
         </div>
         {avgTokensPerBucket > 0 && (
           <span className="inline-flex items-center gap-1 rounded border border-[#a3e635]/35 bg-[#a3e635]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#4d7c0f] tabular-nums dark:text-[#a3e635]">
-            평균 {formatCompactTokens(avgTokensPerBucket)}
+            평균 <RollingNumber value={formatCompactTokens(avgTokensPerBucket)} />
           </span>
         )}
       </div>
@@ -259,26 +260,29 @@ export function TokenFlowChart({
                     )}
                   />
 
-                  {stackEntries.map((seg, segIdx) => {
-                    const segH = Math.max(1.5, (seg.value / maxBucketTokens) * PLOT_H);
-                    const y = Math.max(PAD_TOP, currentBottomY - segH);
-                    const actualH = Math.max(0, currentBottomY - y);
-                    currentBottomY = y;
-                    const color = modelColorMap.get(seg.model) ?? MODEL_PALETTE[MODEL_PALETTE.length - 1];
-                    const isTop = segIdx === stackEntries.length - 1;
-                    return (
-                      <rect
-                        key={seg.model}
-                        x={barX}
-                        y={y}
-                        width={barW}
-                        height={actualH}
-                        rx={isTop ? 1.5 : 0}
-                        fill={color}
-                        opacity={hoveredIdx === null || isHovered ? 0.92 : 0.45}
-                      />
-                    );
-                  })}
+                  <g className="pw-bar-rise" style={{ transformBox: "fill-box", ["--pw-stagger-i" as string]: idx }}>
+                    {stackEntries.map((seg, segIdx) => {
+                      const segH = Math.max(1.5, (seg.value / maxBucketTokens) * PLOT_H);
+                      const y = Math.max(PAD_TOP, currentBottomY - segH);
+                      const actualH = Math.max(0, currentBottomY - y);
+                      currentBottomY = y;
+                      const color = modelColorMap.get(seg.model) ?? MODEL_PALETTE[MODEL_PALETTE.length - 1];
+                      const isTop = segIdx === stackEntries.length - 1;
+                      return (
+                        <rect
+                          key={seg.model}
+                          x={barX}
+                          y={y}
+                          width={barW}
+                          height={actualH}
+                          rx={isTop ? 1.5 : 0}
+                          fill={color}
+                          opacity={hoveredIdx === null || isHovered ? 0.92 : 0.45}
+                          className="transition-[height,y,opacity] duration-500 ease-[var(--pw-ease-out)]"
+                        />
+                      );
+                    })}
+                  </g>
 
                   {/* X-axis tick label */}
                   {(idx % xTickStep === 0 || idx === buckets.length - 1) && (
