@@ -12,6 +12,7 @@ export const VERIFIER_REJECT_WEIGHT = 2.0;
 export const FORCED_SPLIT_CONSECUTIVE_ERRORS = 2;
 export const HARD_MAX_SLICES = 4;
 export const DEFAULT_MAX_GROUPS_PER_RUN = 3;
+export const LARGE_TASK_SPLIT_MINUTES = 8;
 
 export const ISOLATED_ERROR_CODES = new Set<string>([
   "provider_throttle", "provider_rate_limited", "provider_overloaded",
@@ -149,10 +150,7 @@ export function evaluateHarnessSpawnHeadroom(input: {
   const maxSlices = Math.max(1, Math.min(HARD_MAX_SLICES, Math.floor(input.maxSlices ?? HARD_MAX_SLICES)));
   const tracker = input.pacingTracker ?? globalProviderPacingTracker;
   const pacingTarget = resolveProviderPacingTarget(input.run, input.agent);
-  const harnessPacingTarget = {
-    ...pacingTarget,
-    configuredSlots: Math.max(pacingTarget.configuredSlots, maxSlices + 1),
-  };
+  const harnessPacingTarget = { ...pacingTarget, configuredSlots: Math.max(pacingTarget.configuredSlots, maxSlices + 1) };
   const pacing = tracker.evaluate(harnessPacingTarget, input.nowMs);
   const inFlightForKey = tracker.inFlightCount(pacingTarget.key);
 
@@ -220,11 +218,16 @@ export function evaluateRunHarnessRoute(input: EvaluateRunHarnessRouteInput): Ha
     reason = "consecutive_errors_threshold";
   } else if (input.request.subtaskCount < 2 && input.request.independentTargets.length < 2) {
     return { decisionId, route: "sharp", reason: "single_unit_task", recommendedConcurrency: 1, maxSlices: 1, metrics };
-  } else if (posterior.effectiveN >= N_MIN && posterior.posteriorP >= SHARP_THRESHOLD) {
+  } else if (typeof input.request.estimatedMinutes === "number" && Number.isFinite(input.request.estimatedMinutes) && input.request.estimatedMinutes >= LARGE_TASK_SPLIT_MINUTES) {
+    candidate = "split";
+    reason = "large_task_multi_target_split";
+  } else if (posterior.effectiveN < N_MIN) {
+    return { decisionId, route: "sharp", reason: "cold_start_sharp_default", recommendedConcurrency: 1, maxSlices: 1, metrics };
+  } else if (posterior.posteriorP >= SHARP_THRESHOLD) {
     return { decisionId, route: "sharp", reason: "ewma_sharp_confident", recommendedConcurrency: 1, maxSlices: 1, metrics };
   } else {
     candidate = "split";
-    reason = posterior.effectiveN < N_MIN ? "cold_start_multi_target_split" : "ewma_below_sharp_threshold";
+    reason = "ewma_below_sharp_threshold";
   }
 
   if (headroom.degradedReason) {
