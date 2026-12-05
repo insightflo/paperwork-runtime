@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, is, sql } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import { activityLog, agentWakeupRequests, heartbeatRuns, workflowTransitionEvents, withTxTimeout, type Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { publishLiveEvent } from "./live-events.js";
@@ -177,7 +178,7 @@ export async function setHeartbeatRunStatus(
   runId: string,
   status: string,
   patch?: Partial<typeof heartbeatRuns.$inferInsert>,
-  opts?: { expectedStatuses?: string[]; deferLiveEvent?: boolean; expectedRun?: typeof heartbeatRuns.$inferSelect },
+  opts?: { expectedStatuses?: string[]; deferLiveEvent?: boolean; deferObservability?: boolean; expectedRun?: typeof heartbeatRuns.$inferSelect },
 ) {
   const expectedStatuses = opts?.expectedStatuses?.length ? opts.expectedStatuses : null;
   const updated = await db
@@ -213,7 +214,8 @@ export async function setHeartbeatRunStatus(
   // [Task 6C] queue_run_completed event for terminal status
   if (updated) await recordHeartbeatRunTerminalTransitionEvent(db, updated);
   if (updated) await maybeRecordTerminalFinalization(db, updated, new Date());
-  notifyHeartbeatRunTerminalObservability(updated);
+  const deferObservability = opts?.deferObservability ?? is(db, PgTransaction);
+  if (!deferObservability) notifyHeartbeatRunTerminalObservability(updated);
 
   if (expectedStatuses) triggerShadowValidateHeartbeatTransition({ runId, expectedStatuses, nextStatus: status, tsApplied: Boolean(updated) });
   return updated;

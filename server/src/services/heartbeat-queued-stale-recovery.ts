@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { Db } from "@paperwork/db";
-import { agents, agentWakeupRequests, heartbeatRuns, withTxTimeout } from "@paperwork/db";
+import { agents, agentWakeupRequests, heartbeatRuns, withTxTimeout, type Db } from "@paperwork/db";
+import { notifyHeartbeatRunTerminalObservability } from "./heartbeat-queue-lifecycle.js";
 import { logger } from "../middleware/logger.js";
 import { lifecycleActiveClause } from "./heartbeat-finalization/lifecycle-active.js";
 import { createQueuedStalePromotionFirst } from "./heartbeat-queued-stale-promotion.js";
@@ -32,7 +32,7 @@ export type HeartbeatQueuedStaleRecoveryDeps = {
   hasActiveExecution(runId: string): boolean;
   hasLiveTrackedChild(runId: string): boolean;
   resolveActiveExecutionTimeoutMs(run: Run, baseMs: number): Promise<number>;
-  setRunStatus(db: Db, runId: string, status: string, patch: Partial<typeof heartbeatRuns.$inferInsert>, opts: { expectedStatuses: string[]; deferLiveEvent?: boolean }): Promise<Run | null>;
+  setRunStatus(db: Db, runId: string, status: string, patch: Partial<typeof heartbeatRuns.$inferInsert>, opts: { expectedStatuses: string[]; deferLiveEvent?: boolean; deferObservability?: boolean }): Promise<Run | null>;
   publishRunStatus(run: Run): void;
   nextRunEventSeq(runId: string): Promise<number>;
   appendRunEvent(run: Run, seq: number, event: { eventType: string; stream?: "system" | "stdout" | "stderr"; level?: "info" | "warn" | "error"; message?: string; payload?: Record<string, unknown> }): Promise<void>;
@@ -145,9 +145,9 @@ export function createHeartbeatQueuedStaleRecovery(deps: HeartbeatQueuedStaleRec
       const message = `Queued heartbeat run exceeded ${Math.round(thresholdMs / 1000)}s without starting`;
       return deps.setRunStatus(conn, current.id, "failed", {
         error: message, errorCode: "stale_queued", finishedAt: now,
-      }, { expectedStatuses: ["queued"], deferLiveEvent: true });
+      }, { expectedStatuses: ["queued"], deferLiveEvent: true, deferObservability: true });
     }));
-    if (winner) deps.publishRunStatus(winner);
+    if (winner) { deps.publishRunStatus(winner); notifyHeartbeatRunTerminalObservability(winner); }
     return winner;
   }
 

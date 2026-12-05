@@ -13,6 +13,8 @@ vi.mock("../services/heartbeat-finalization/shadow-writes.js", () => ({ recordHe
 vi.mock("../services/heartbeat-finalization/shadow-terminal-hook.js", () => ({ maybeRecordTerminalFinalization: vi.fn() }));
 vi.mock("../services/paperwork-engine-heartbeat-shadow.js", () => ({ triggerShadowValidateHeartbeatTransition: vi.fn() }));
 
+import { PgTransaction } from "drizzle-orm/pg-core";
+import type { Db } from "@paperwork/db";
 import {
   deriveHeartbeatSpanId,
   deriveTraceId,
@@ -20,7 +22,7 @@ import {
   LangfuseObservabilityExporter,
 } from "../lib/observability/index.js";
 import type { ObservableHeartbeatRun } from "../lib/observability/emitters.js";
-import { notifyHeartbeatRunTerminalObservability } from "../services/heartbeat-queue-lifecycle.js";
+import { notifyHeartbeatRunTerminalObservability, setHeartbeatRunStatus } from "../services/heartbeat-queue-lifecycle.js";
 
 const ENV_KEYS = [
   "PAPERWORK_LANGFUSE_ENABLED",
@@ -93,6 +95,14 @@ function createHarness() {
   const exporter = new LangfuseObservabilityExporter({ fetchFn: fetchMock as unknown as typeof fetch });
   vi.spyOn(getObservabilityExporter(), "enqueueSpan").mockImplementation((span) => exporter.enqueueSpan(span));
   return { fetchMock, exporter };
+}
+
+function createStatusDb(row: ObservableHeartbeatRun, asTx = false): Db {
+  const base = asTx ? Object.create(PgTransaction.prototype) : {};
+  return Object.assign(base, {
+    update: () => ({ set: (patch: Record<string, unknown>) => ({ where: () => ({ returning: async () => [{ ...row, ...patch }] }) }) }),
+    insert: () => ({ values: () => ({ onConflictDoNothing: async () => [] }) }),
+  }) as Db;
 }
 
 describe("P1-17 heartbeat observability boundary & in-batch span coalescing", () => {
@@ -243,5 +253,42 @@ describe("P1-17 heartbeat observability boundary & in-batch span coalescing", ()
       expect.objectContaining({ runId: "bad-run-1" }),
       "failed to emit heartbeat run observability",
     );
+  });
+
+  it("5. defers observability inside PgTransaction or deferObservability:true, preserves root-db emission, and emits post-commit", async () => {
+    const { fetchMock, exporter } = createHarness();
+    const txRun = makeRun({ id: "ac4357b4-0000-4000-8000-000000000005", status: "running" });
+
+    await setHeartbeatRunStatus(createStatusDb(txRun, false), txRun.id, "cancelled", { errorCode: "cancelled" }, {
+      expectedStatuses: ["running"],
+      deferLiveEvent: true,
+      deferObservability: true,
+    });
+    const txCancelled = await setHeartbeatRunStatus(createStatusDb(txRun, true), txRun.id, "cancelled", { errorCode: "cancelled" }, {
+      expectedStatuses: ["running"],
+      deferLiveEvent: true,
+    });
+    await exporter.flush();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const rootRun = makeRun({ id: "ac4357b4-0000-4000-8000-000000000006", status: "running" });
+    await setHeartbeatRunStatus(createStatusDb(rootRun, false), rootRun.id, "cancelled", { errorCode: "cancelled" }, {
+      expectedStatuses: ["running"],
+      deferLiveEvent: true,
+    });
+    await exporter.flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const rootSpans = extractSpansFromFetchCalls(fetchMock);
+    expect(rootSpans).toHaveLength(1);
+    expect(rootSpans[0]!.spanId).toBe(deriveHeartbeatSpanId(rootRun.id));
+    expect(getAttr(rootSpans[0]!, "paperwork.status")?.stringValue).toBe("cancelled");
+
+    fetchMock.mockClear();
+    notifyHeartbeatRunTerminalObservability(txCancelled as unknown as ObservableHeartbeatRun);
+    await exporter.flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [postCommitSpan] = extractSpansFromFetchCalls(fetchMock);
+    expect(postCommitSpan!.spanId).toBe(deriveHeartbeatSpanId(txRun.id));
+    expect(getAttr(postCommitSpan!, "paperwork.status")?.stringValue).toBe("cancelled");
   });
 });
