@@ -19,6 +19,27 @@ describe("detectNestedAgentCliCommand", () => {
     ['cd /tmp && pi -p "audit"', "pi"],
     ['ls; bash -c "pi -p audit"', "pi"],
     ['OUT=$(pi -p "hi")', "pi"],
+    ['echo "$(pi -p hi)"', "pi"],
+    ['echo "`pi -p hi`"', "pi"],
+    ['echo "$(bash -c \'codex exec fix\')"', "codex"],
+    ['OUT="prefix $(/home/dev/.npm-global/bin/pi -p audit)"', "pi"],
+    ['echo "$(pi -p "hello world")"', "pi"],
+    ['bash -ec "pi -p hi"', "pi"],
+    ['bash -c -- "pi -p hi"', "pi"],
+    ['dash -xec "codex exec fix"', "codex"],
+    ['ash -lc -- "claude -p review"', "claude"],
+    ['eval "pi -p hi"', "pi"],
+    ["eval 'codex exec fix'", "codex"],
+    ['eval -- "claude -p review"', "claude"],
+    ['npx -y @earendil-works/pi-coding-agent -p "hi"', "pi"],
+    ['npx --yes --package=@earendil-works/pi-coding-agent pi --mode json "hi"', "pi"],
+    ['pnpx -p @anthropic-ai/claude-code claude --print "hi"', "claude"],
+    ['npx -y @anthropic-ai/claude-code -p "hi"', "claude"],
+    ['npx -y @openai/codex exec "fix"', "codex"],
+    ['npx -y opencode-ai run "test"', "opencode"],
+    ['cat <<EOF\nhello $(pi -p hi)\nEOF', "pi"],
+    ['cat <<-EOF\n\tignored\n\tEOF\npi -p "real"', "pi"],
+    ['cat <<< "$(pi -p hi)"', "pi"],
     ['codex exec "fix bug"', "codex"],
     ['codex -m gpt-5.3-codex e "fix bug"', "codex"],
     ['codex -p "fix bug"', "codex"],
@@ -51,8 +72,29 @@ describe("detectNestedAgentCliCommand", () => {
     "devin --version",
     "commandcode --help",
     "opencode --version",
+    'git commit -m "block \\$(pi -p) and \\`codex exec\\`"',
+    'git commit -m \'block $(pi -p) and `codex exec`\'',
+    "git commit -m \"$(cat <<'EOF'\nfix: guard\n\nBlocks pi -p calls\nEOF\n)\"",
+    "cat <<'EOF' > doc.md\nDo not run:\npi -p \"hello\"\nEOF",
+    "cat <<'EOF' > report.md\ndevin worker summary\nEOF",
+    'cat <<EOF > doc.md\npi -p "hello"\ndevin summary\nEOF',
+    'cat <<-EOF\n\tpi -p "hello"\n\tdevin summary\n\tEOF',
+    "cat <<\\EOF\n$(pi -p hi)\nEOF",
+    'cat <<EOF\nhello \\$(pi -p hi)\nEOF',
+    'cat <<< "pi -p hi"',
+    "npx -y @earendil-works/pi-coding-agent --version",
+    'bash script.sh -c "pi -p hi"',
+    'bash -- "pi -p hi"',
   ])("allows benign command: %s", (cmd) => {
     expect(detectNestedAgentCliCommand(cmd)).toBeNull();
+  });
+
+  it("caps scanner recursion on deeply nested command substitutions, parens, heredocs, and quotes without throwing", () => {
+    expect(detectNestedAgentCliCommand(`${"$(".repeat(5000)}pi -p hi`)).toBe("pi");
+    expect(detectNestedAgentCliCommand(`${"(".repeat(5000)}pi -p hi`)).toBe("pi");
+    expect(detectNestedAgentCliCommand(`echo "${"$(".repeat(5000)}pi -p hi`)).toBe("pi");
+    const nestedHeredocs = `${Array.from({ length: 3000 }, (_, i) => `cat <<E${i}\n$(`).join("")}pi -p hi`;
+    expect(() => detectNestedAgentCliCommand(nestedHeredocs)).not.toThrow();
   });
 });
 
