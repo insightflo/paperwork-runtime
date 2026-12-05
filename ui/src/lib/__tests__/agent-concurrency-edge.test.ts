@@ -7,14 +7,14 @@ import {
 } from "../agent-concurrency";
 
 describe("agent concurrency constants", () => {
-  it("exposes the persisted 1..10 execution-slot bounds", () => {
+  it("exposes the persisted 1..25 execution-slot bounds", () => {
     expect(MAX_CONCURRENT_RUNS_MIN).toBe(1);
-    expect(MAX_CONCURRENT_RUNS_MAX).toBe(10);
+    expect(MAX_CONCURRENT_RUNS_MAX).toBe(25);
   });
 });
 
 describe("clampMaxConcurrentRuns", () => {
-  it("keeps every valid integer in the 1..10 range unchanged", () => {
+  it("keeps every valid integer in the 1..25 range unchanged", () => {
     for (let value = MAX_CONCURRENT_RUNS_MIN; value <= MAX_CONCURRENT_RUNS_MAX; value += 1) {
       expect(clampMaxConcurrentRuns(value)).toBe(value);
     }
@@ -26,8 +26,8 @@ describe("clampMaxConcurrentRuns", () => {
     }
   });
 
-  it("clamps values above the maximum to 10", () => {
-    for (const value of [11, 999]) {
+  it("clamps values above the maximum to 25", () => {
+    for (const value of [26, 999]) {
       expect(clampMaxConcurrentRuns(value)).toBe(MAX_CONCURRENT_RUNS_MAX);
     }
   });
@@ -35,16 +35,16 @@ describe("clampMaxConcurrentRuns", () => {
   it("floors fractional numeric input before clamping", () => {
     expect(clampMaxConcurrentRuns(1.9)).toBe(1);
     expect(clampMaxConcurrentRuns(4.5)).toBe(4);
-    expect(clampMaxConcurrentRuns(9.999)).toBe(9);
-    expect(clampMaxConcurrentRuns(10.9)).toBe(MAX_CONCURRENT_RUNS_MAX);
+    expect(clampMaxConcurrentRuns(24.999)).toBe(24);
+    expect(clampMaxConcurrentRuns(25.9)).toBe(MAX_CONCURRENT_RUNS_MAX);
     expect(clampMaxConcurrentRuns(-0.5)).toBe(MAX_CONCURRENT_RUNS_MIN);
   });
 
   it("parses numeric strings through the same floor-and-clamp contract", () => {
     expect(clampMaxConcurrentRuns("1")).toBe(1);
     expect(clampMaxConcurrentRuns(" 7.8 ")).toBe(7);
-    expect(clampMaxConcurrentRuns("10")).toBe(MAX_CONCURRENT_RUNS_MAX);
-    expect(clampMaxConcurrentRuns("11")).toBe(MAX_CONCURRENT_RUNS_MAX);
+    expect(clampMaxConcurrentRuns("25")).toBe(MAX_CONCURRENT_RUNS_MAX);
+    expect(clampMaxConcurrentRuns("26")).toBe(MAX_CONCURRENT_RUNS_MAX);
     expect(clampMaxConcurrentRuns("-999")).toBe(MAX_CONCURRENT_RUNS_MIN);
   });
 

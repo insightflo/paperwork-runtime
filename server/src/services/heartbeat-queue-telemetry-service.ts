@@ -1,3 +1,5 @@
+import { HEARTBEAT_MAX_CONCURRENT_RUNS_MAX } from "./heartbeat-concurrency-limit.js";
+
 export interface AgentQueueTelemetryRow {
   agentId: string;
   agentName: string;
@@ -22,7 +24,6 @@ export interface FleetQueueTelemetryResponse {
 }
 
 const DEFAULT_MAX_CONCURRENT_RUNS = 1;
-const MAX_CONCURRENT_RUNS_LIMIT = 10;
 const DEFAULT_STARVATION_WARNING_MS = 600_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,7 +54,7 @@ export function extractMaxConcurrentRuns(runtimeConfig: unknown): number {
   }
   return Math.max(
     DEFAULT_MAX_CONCURRENT_RUNS,
-    Math.min(MAX_CONCURRENT_RUNS_LIMIT, Math.floor(value)),
+    Math.min(HEARTBEAT_MAX_CONCURRENT_RUNS_MAX, Math.floor(value)),
   );
 }
 

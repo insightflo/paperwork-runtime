@@ -19,7 +19,7 @@ export const DEFAULT_CONCURRENCY_POLICY: ConcurrencyPolicyConfig = {
 type NumericPolicyField = Exclude<keyof ConcurrencyPolicyConfig, "reserveInteractiveHeadroom">;
 
 const NUMERIC_BOUNDS: Record<NumericPolicyField, { min: number; max: number }> = {
-  maxConcurrentRuns: { min: 1, max: 10 },
+  maxConcurrentRuns: { min: 1, max: 25 },
   coalesceWindowMs: { min: 0, max: 60_000 },
   starvationWarningMs: { min: 60_000, max: 3_600_000 },
   maxDelegationDepth: { min: 1, max: 6 },

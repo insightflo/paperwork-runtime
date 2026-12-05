@@ -55,7 +55,7 @@ export const help: Record<string, string> = {
   graceSec: "Seconds to wait after sending interrupt before force-killing the process.",
   wakeOnDemand: "Allow this agent to be woken by assignments, API calls, UI actions, or automated systems.",
   cooldownSec: "Minimum seconds between consecutive heartbeat runs.",
-  maxConcurrentRuns: "Active slots keep making progress while extra runs wait safely in the queue. Valid range: 1–10.",
+  maxConcurrentRuns: "Active slots keep making progress while extra runs wait safely in the queue. Valid range: 1–25.",
   budgetMonthlyCents: "Monthly spending limit in cents. 0 means no limit.",
 };
 
