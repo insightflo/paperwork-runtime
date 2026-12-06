@@ -271,4 +271,22 @@ describe("endpoint bot HTTP routes", () => {
     const invalid = await api.get("/api/companies/acme/endpoints/audit?limit=zero");
     expect(invalid.status).toBe(400);
   });
+
+  it("manages memory endpoints with revoke and folder policy", async () => {
+    const api = client(), paired = await pair(api), url = `/api/companies/acme/endpoints/${paired.body.deviceId}`;
+    const agent = client({ type: "agent", companyId: "acme" });
+    expect((await agent.patch(`${url}/folders`).send({ allowedFolders: folders })).status).toBe(403);
+    expect((await agent.delete(url)).status).toBe(403);
+    const traversal = await api.patch(`${url}/folders`).send({ allowedFolders: [{ path: "/workspace/../secret", mode: "rw" }] });
+    expect(traversal.status).toBe(400);
+    const nextFolders = [{ path: "/workspace/updated", mode: "ro" as const }];
+    const updated = await api.patch(`${url}/folders`).send({ allowedFolders: nextFolders });
+    expect(updated.status).toBe(200);
+    expect(updated.body.allowedFolders).toEqual(nextFolders);
+    for (const field of ["tokenHash", "tokenPreview", "deviceToken", "lastSeenMs"]) expect(updated.body).not.toHaveProperty(field);
+    expect((await api.delete(url)).status).toBe(200);
+    expect((await api.delete(url)).status).toBe(404);
+    const revoked = await device(api, paired.body.deviceToken).post(`/api/endpoints/${paired.body.deviceId}/tasks/poll`).send();
+    expect(revoked.status).toBe(401);
+  });
 });
