@@ -1,13 +1,21 @@
-// [파일 목적] 계층형 KB 트리·검색·노드 상세·lint·공인 토글 API 클라이언트.
-// [외부 연결] ui/src/components/KbTreePanel.tsx, server/src/routes/knowledge-bases.ts.
+// [파일 목적] 계층형 KB 트리·검색·노드 상세·lint·공인 토글·CRUD API 클라이언트.
+// [외부 연결] ui/src/components/KbTreePanel.tsx, ui/src/components/kb/*, server/src/routes/knowledge-bases.ts.
 import { api } from "./client";
 
+export type KbType = "static" | "rag" | "ontology";
+export type KbNodeType = "concept" | "entity" | "glossary" | "fact" | "index" | "policy";
+export type KbSourceRefType = "mission" | "issue" | "file" | "url" | "pr" | "manual";
+
+function definedPayload<T extends object>(payload: T): Partial<T> {
+  return Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined)) as Partial<T>;
+}
+
 export interface KbSourceRefDto {
-  type: string;
-  id: string;
-  label: string;
+  type: KbSourceRefType;
+  id?: string;
+  label?: string;
   url?: string;
-  updatedAt: string;
+  updatedAt?: string;
 }
 
 export interface KbTreeNodeDto {
@@ -23,6 +31,13 @@ export interface KbTreeNodeDto {
   tags: string[];
   linkedNodeIds: string[];
   updatedAt: string;
+}
+
+export interface KbNodeRowDto extends KbTreeNodeDto {
+  companyId: string;
+  content: string;
+  sourceRefs: KbSourceRefDto[];
+  createdAt: string;
 }
 
 export interface KbTreeItemDto {
@@ -95,6 +110,38 @@ export interface KbLintResultDto {
   retiredIds: string[];
 }
 
+export interface CreateKbPayload {
+  name: string;
+  type?: KbType;
+  description?: string | null;
+  grantAllActiveAgents?: boolean;
+}
+
+export interface UpsertKbNodePayload {
+  slug: string;
+  title: string;
+  summary?: string;
+  content?: string;
+  parentId?: string | null;
+  nodeType?: KbNodeType;
+  certified?: boolean;
+  tags?: string[];
+  linkedNodeIds?: string[];
+  sourceRefs?: KbSourceRefDto[];
+}
+
+export type UpdateKbNodePayload = Partial<UpsertKbNodePayload>;
+
+export interface DeleteKbNodeOptions {
+  childrenMode?: "reparent" | "cascade";
+  force?: boolean;
+}
+
+export interface DeleteKbNodeResult {
+  deletedIds: string[];
+  reparentedCount: number;
+}
+
 export const knowledgeBasesApi = {
   tree: (companyId: string): Promise<CompanyKbTreeDto> =>
     api.get<CompanyKbTreeDto>(`/companies/${companyId}/knowledge-bases/tree`),
@@ -111,4 +158,26 @@ export const knowledgeBasesApi = {
       `/companies/${companyId}/knowledge-bases/nodes/${nodeId}/certified`,
       { certified },
     ),
+
+  createKb: (companyId: string, payload: CreateKbPayload): Promise<KbTreeItemDto> => {
+    const { name, type, description, grantAllActiveAgents } = payload;
+    return api.post<KbTreeItemDto>(`/companies/${companyId}/knowledge-bases`, definedPayload({ name, type, description, grantAllActiveAgents }));
+  },
+  upsertNode: (companyId: string, kbId: string, payload: UpsertKbNodePayload): Promise<KbNodeRowDto> => {
+    const { slug, title, summary, content, parentId, nodeType, certified, tags, linkedNodeIds, sourceRefs } = payload;
+    return api.post<KbNodeRowDto>(`/companies/${companyId}/knowledge-bases/${kbId}/nodes`, definedPayload({ slug, title, summary, content, parentId, nodeType, certified, tags, linkedNodeIds, sourceRefs }));
+  },
+  updateNode: (companyId: string, nodeId: string, payload: UpdateKbNodePayload): Promise<KbNodeRowDto> => {
+    const { slug, title, summary, content, parentId, nodeType, certified, tags, linkedNodeIds, sourceRefs } = payload;
+    return api.patch<KbNodeRowDto>(`/companies/${companyId}/knowledge-bases/nodes/${nodeId}`, definedPayload({ slug, title, summary, content, parentId, nodeType, certified, tags, linkedNodeIds, sourceRefs }));
+  },
+  deleteNode: (companyId: string, nodeId: string, opts?: DeleteKbNodeOptions): Promise<DeleteKbNodeResult> => {
+    const query = new URLSearchParams({
+      childrenMode: opts?.childrenMode ?? "reparent",
+      force: opts?.force === true ? "true" : "false",
+    });
+    return api.delete<DeleteKbNodeResult>(
+      `/companies/${companyId}/knowledge-bases/nodes/${nodeId}?${query.toString()}`,
+    );
+  },
 };
