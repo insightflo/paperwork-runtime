@@ -126,7 +126,7 @@ export function AgentWiki() {
         <StripFact label={L(lang, { en: "Mistakes · 30d", ko: "오답 · 30일" })} value={String(recentPatterns.length + activeEntryGroups)} dot="bg-amber-500 dark:bg-[#f59e0b]" />
         <StripFact label={L(lang, { en: "Retired", ko: "은퇴·해결" })} value={String(retiredPatterns.length + closedEntryGroups)} dot="bg-slate-400 dark:bg-[#8b97ad]" />
         <StripFact label="TTL" value="30d" />
-        <StripFact label={L(lang, { en: "Access", ko: "접근" })} value={L(lang, { en: "Read-only", ko: "읽기 전용" })} dot="bg-lime-500 shadow-[0_0_6px_rgba(163,230,53,0.45)] dark:bg-[#a3e635]" />
+        <StripFact label={L(lang, { en: "Access", ko: "접근" })} value={tab === "kb" ? L(lang, { en: "Editable", ko: "편집 가능" }) : L(lang, { en: "Read-only", ko: "읽기 전용" })} dot="bg-lime-500 shadow-[0_0_6px_rgba(163,230,53,0.45)] dark:bg-[#a3e635]" />
       </div>
 
       {/* Tight single-row 40px toolbar: title · description · tabs · search (wraps on narrow viewports). */}
