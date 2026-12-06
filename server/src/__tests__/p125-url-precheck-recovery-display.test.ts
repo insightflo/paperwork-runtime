@@ -271,4 +271,15 @@ describe("P1-25 toolRecoverySafeText URL display and fail-closed redaction", () 
     expect(safe).not.toContain(secret);
     expect(safe).toContain("[REDACTED]");
   });
+
+  it.each([
+    ["compact JSON w/ sibling", '{"api_key":"K1","owner":"SECRET_29"}', '{"api_key":"K1","owner":"SECRET_29"}', "SECRET_29"],
+    ["pretty GCP SA JSON", '{\n  "client_id": "12345",\n  "project": "SECRET_PROJ"\n}', '{\n  "client_id": "12345",\n  "project": "SECRET_PROJ"\n}', "SECRET_PROJ"],
+    ["PEM/JSON hybrid", '{"cert":"-----BEGIN PRIVATE KEY-----\\nSECRET_30\\n-----END PRIVATE KEY-----"}', '{"cert":"-----BEGIN PRIVATE KEY-----\\nSECRET_30\\n-----END PRIVATE KEY-----"}', "SECRET_30"],
+    ["multi-space label+JSON", 'err:  ["SECRET_ARR"]', 'err:  ["SECRET_ARR', "SECRET_ARR"],
+  ])("pre-redacts explicit JSON-shaped secrets before JSON.parse: %s", (_name, input, secret, sentinel) => {
+    const safe = toolRecoverySafeText(input, [secret]);
+    expect(safe).not.toContain(sentinel);
+    expect(safe).toContain("[REDACTED]");
+  });
 });

@@ -90,7 +90,8 @@ export function toolRecoverySafeText(value: unknown, secrets: string[] = [], max
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return "unavailable";
   const rawStr = String(value);
   const sortedSecrets = secrets.filter(Boolean).sort((a, b) => b.length - a.length);
-  const text = trySanitizeJsonText(rawStr, sortedSecrets) ?? sanitizePlainText(rawStr, sortedSecrets);
+  const preRedacted = redactSecrets(rawStr, sortedSecrets);
+  const text = trySanitizeJsonText(preRedacted, sortedSecrets) ?? sanitizePlainText(preRedacted, sortedSecrets);
   return text.replace(/[\r\n\t]/g, " ").replace(/`/g, "'").slice(0, max);
 }
 export function toolRecoveryHiddenValues(config: unknown): string[] {
