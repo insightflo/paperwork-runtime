@@ -1270,9 +1270,19 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     runId: string,
     status: string,
     patch?: Partial<typeof heartbeatRuns.$inferInsert>,
-    opts?: { expectedStatuses?: string[]; expectedRun?: typeof heartbeatRuns.$inferSelect },
+    opts?: { expectedStatuses?: string[]; expectedRun?: typeof heartbeatRuns.$inferSelect; deferLiveEvent?: boolean },
   ) {
     return setHeartbeatRunStatus(db, runId, status, patch, opts);
+  }
+
+  function deferRunStatusPublish(run: typeof heartbeatRuns.$inferSelect | null, getFlags: () => { autoRetryScheduled?: boolean; fallbackScheduled?: boolean }) {
+    let published = false;
+    return () => {
+      if (published || !run) return;
+      published = true;
+      const { autoRetryScheduled = false, fallbackScheduled = false } = getFlags();
+      publishHeartbeatRunStatus(publishLiveEvent, run, { willRetry: autoRetryScheduled || fallbackScheduled, autoRetryScheduled, fallbackScheduled });
+    };
   }
 
   // Evidence-only backfill for runs that were terminalized externally
@@ -1762,65 +1772,69 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                 }
               : {}),
           },
-          { expectedStatuses: ["running"] },
+          { expectedStatuses: ["running"], deferLiveEvent: true },
         );
-        await setWakeupStatus(run.wakeupRequestId, "failed", {
-          finishedAt: interruptedAt,
-          error: shutdownMessage,
-        });
-        if (!finalizedRun) {
-          summary.fenced += 1;
-          continue;
-        }
-        summary.marked += 1;
-
-        // process_lost 후처리 미터 — 재시도 의미론 동일 정합(정확히 1회, retryCount 소진 규칙 동일).
-        // 종료 중이므로 finalizeAgentStatus/startNextQueuedRunForAgent(새 실행 촉발)은 하지 않는다.
         let retriedRun: typeof heartbeatRuns.$inferSelect | null = null;
         let fallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
-        if (retryPlanned && agent) {
-          retriedRun = await enqueueProcessLossRetry(retryEnqueueDeps, finalizedRun, agent, interruptedAt);
-          if (retriedRun) summary.retried += 1;
-        } else {
-          const fallback = agent ? resolveAdapterFallbackConfig(agent.adapterConfig) : null;
-          const fallbackAttempt = resolveAdapterFallbackAttempt(run.contextSnapshot);
-          if (agent && fallback && fallbackAttempt < fallback.maxAttempts) {
-            fallbackRun = await enqueueAdapterFallbackRun(retryEnqueueDeps, finalizedRun, agent, interruptedAt, {
-              fallbackCommand: fallback.command,
-              fallbackProvider: fallback.provider,
-              fallbackModel: fallback.model,
-              fallbackThinking: resolveAdapterFallbackThinking(fallback, fallbackAttempt + 1),
-              fallbackReason: SHUTDOWN_INTERRUPTED_ERROR_CODE,
-            });
-            if (fallbackRun) summary.fallbackQueued += 1;
+        const publishOnce = deferRunStatusPublish(finalizedRun, () => ({ autoRetryScheduled: Boolean(retriedRun), fallbackScheduled: Boolean(fallbackRun) }));
+        try {
+          await setWakeupStatus(run.wakeupRequestId, "failed", {
+            finishedAt: interruptedAt,
+            error: shutdownMessage,
+          });
+          if (!finalizedRun) {
+            summary.fenced += 1;
+            continue;
           }
-        }
-        if (!retriedRun && !fallbackRun) {
-          try {
-            await releaseIssueExecutionAndPromote(finalizedRun, { skipLocked: true });
-            summary.released += 1;
-          } catch (err) {
-            logger.warn(
-              { err, runId: run.id },
-              "shutdown flush: failed to release+promote run; issue lock reaper will recover",
-            );
+          summary.marked += 1;
+
+          // process_lost 후처리 미터 — 재시도 의미론 동일 정합(정확히 1회, retryCount 소진 규칙 동일).
+          // 종료 중이므로 finalizeAgentStatus/startNextQueuedRunForAgent(새 실행 촉발)은 하지 않는다.
+          if (retryPlanned && agent) {
+            retriedRun = await enqueueProcessLossRetry(retryEnqueueDeps, finalizedRun, agent, interruptedAt);
+            if (retriedRun) summary.retried += 1;
+          } else {
+            const fallback = agent ? resolveAdapterFallbackConfig(agent.adapterConfig) : null;
+            const fallbackAttempt = resolveAdapterFallbackAttempt(run.contextSnapshot);
+            if (agent && fallback && fallbackAttempt < fallback.maxAttempts) {
+              fallbackRun = await enqueueAdapterFallbackRun(retryEnqueueDeps, finalizedRun, agent, interruptedAt, {
+                fallbackCommand: fallback.command,
+                fallbackProvider: fallback.provider,
+                fallbackModel: fallback.model,
+                fallbackThinking: resolveAdapterFallbackThinking(fallback, fallbackAttempt + 1),
+                fallbackReason: SHUTDOWN_INTERRUPTED_ERROR_CODE,
+              });
+              if (fallbackRun) summary.fallbackQueued += 1;
+            }
           }
-        }
-        await appendRunEvent(finalizedRun, await nextRunEventSeq(finalizedRun.id), {
-          eventType: "lifecycle",
-          stream: "system",
-          level: "warn",
-          message: retriedRun
-            ? `${shutdownMessage}; queued retry ${retriedRun.id}`
-            : fallbackRun
-              ? `${shutdownMessage}; queued adapter fallback ${fallbackRun.id}`
-              : shutdownMessage,
-          payload: {
-            ...(lastPid !== null ? { lastPid } : {}),
-            ...(retriedRun ? { retryRunId: retriedRun.id } : {}),
-            ...(fallbackRun ? { fallbackRunId: fallbackRun.id } : {}),
-          },
-        });
+          publishOnce();
+          if (!retriedRun && !fallbackRun) {
+            try {
+              await releaseIssueExecutionAndPromote(finalizedRun, { skipLocked: true });
+              summary.released += 1;
+            } catch (err) {
+              logger.warn(
+                { err, runId: run.id },
+                "shutdown flush: failed to release+promote run; issue lock reaper will recover",
+              );
+            }
+          }
+          await appendRunEvent(finalizedRun, await nextRunEventSeq(finalizedRun.id), {
+            eventType: "lifecycle",
+            stream: "system",
+            level: "warn",
+            message: retriedRun
+              ? `${shutdownMessage}; queued retry ${retriedRun.id}`
+              : fallbackRun
+                ? `${shutdownMessage}; queued adapter fallback ${fallbackRun.id}`
+                : shutdownMessage,
+            payload: {
+              ...(lastPid !== null ? { lastPid } : {}),
+              ...(retriedRun ? { retryRunId: retriedRun.id } : {}),
+              ...(fallbackRun ? { fallbackRunId: fallbackRun.id } : {}),
+            },
+          });
+        } finally { publishOnce(); }
       } catch (err) {
         summary.errors += 1;
         logger.warn(
@@ -1939,21 +1953,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       if (!updated) continue;
       await recordHeartbeatTerminalOutcomeShadow(db, updated);
 
-      publishLiveEvent({
-        companyId: updated.companyId,
-        type: "heartbeat.run.status",
-        payload: {
-          runId: updated.id,
-          agentId: updated.agentId,
-          status: updated.status,
-          invocationSource: updated.invocationSource,
-          triggerDetail: updated.triggerDetail,
-          error: updated.error ?? null,
-          errorCode: updated.errorCode ?? null,
-          startedAt: updated.startedAt ? new Date(updated.startedAt).toISOString() : null,
-          finishedAt: updated.finishedAt ? new Date(updated.finishedAt).toISOString() : null,
-        },
-      });
+      publishHeartbeatRunStatus(publishLiveEvent, updated);
       await recordHeartbeatRunTerminalTransitionEvent(db, updated);
       await maybeRecordTerminalFinalization(db, updated, now);
       notifyHeartbeatRunTerminalObservability(updated);
@@ -4442,8 +4442,16 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                       : (adapterResult.errorCode ?? "adapter_failed")
                     : null,
           ...terminalEvidence,
-        }, { expectedStatuses: ["running"] });
+        }, { expectedStatuses: ["running"], deferLiveEvent: outcome === "failed" && !shutdownInterruptedExit });
 
+      let queuedAdapterFallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
+      let transientAdapterRetryQueued = false;
+      let turnBudgetContinuationQueued = false;
+      let overloadBackoffDeferred = false;
+      const publishOnce = deferRunStatusPublish(!latestTerminalRun && outcome === "failed" && !shutdownInterruptedExit ? finalizedRun : null, () => ({
+        autoRetryScheduled: overloadBackoffDeferred || turnBudgetContinuationQueued || transientAdapterRetryQueued, fallbackScheduled: Boolean(queuedAdapterFallbackRun),
+      }));
+      try {
       await setWakeupStatus(run.wakeupRequestId, outcome === "succeeded" ? "completed" : status, {
         finishedAt: latestTerminalRun?.finishedAt ?? new Date(),
         error: latestTerminalRun?.error ?? adapterResult.errorMessage ?? null,
@@ -4539,11 +4547,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             error: outcome === "succeeded" ? null : adapterResult.errorMessage ?? status,
           });
         }
-        let queuedAdapterFallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
-        let transientAdapterRetryQueued = false;
-        let turnBudgetContinuationQueued = false;
         // [s34-w1 overload] 과부하 run 은 release(→ dispatch_run_retries_exhausted 정산)를 하지 않고 defer 한다.
-        let overloadBackoffDeferred = false;
         // Adapter failures can use a fallback command, but do not repeat the same
         // fallback after a deterministic provider/model configuration failure.
         // [shutdown-interrupted exit] 종료 인터럽트 런의 실패 후처리(일반 transient retry·adapter fallback
@@ -4646,6 +4650,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             nextSeq: () => seq++,
           });
         }
+        publishOnce();
         // [shutdown-interrupted exit] 이슈 처분(릴리즈/후계 이관)은 종료 플러시 계약이 소유한다 — 완료
         // 경로가 재릴리즈하면 플러시가 큐잉한 재시도와 충돌한다.
         if (!queuedAdapterFallbackRun && !transientAdapterRetryQueued && !turnBudgetContinuationQueued && !overloadBackoffDeferred && !shutdownInterruptedExit) {
@@ -4658,6 +4663,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       // [shutdown-interrupted exit] 종료 중에는 에이전트 상태 재분류(finalizeAgentStatus)를 하지 않는다
       // (플러시 계약 동일 — 새 실행 촉발·error 마킹 없음, 재시작 후 회수 흐름이 정산). 평상시 실패는 기존대로.
       if (!shutdownInterruptedExit) await finalizeAgentStatus(agent.id, outcome);
+      } finally { publishOnce(); }
     } catch (err) {
       // The transaction/guard can reject before the adapter Promise settles. Wait only for
       // the actual Promise captured at adapter.execute; an uninvoked adapter stays unknown.
@@ -4746,8 +4752,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           logSha256: logSummary?.sha256,
           logCompressed: logSummary?.compressed ?? false,
         }),
-      }, { expectedStatuses: ["running"] });
+      }, { expectedStatuses: ["running"], deferLiveEvent: true });
 
+      let queuedAdapterFallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
+      let transientAdapterRetryQueued = false;
+      let overloadBackoffDeferred = false;
+      const publishOnce = deferRunStatusPublish(failedRun, () => ({
+        autoRetryScheduled: overloadBackoffDeferred || transientAdapterRetryQueued, fallbackScheduled: Boolean(queuedAdapterFallbackRun),
+      }));
+      try {
       if (c5Held && failedRun?.status === "failed" && failedRun.errorCode === "c5_held_not_invoked"
         && executionFrame.run.status === "running"
         && sameHeartbeatExecutionAttempt(executionFrame.run, failedRun)) {
@@ -4763,10 +4776,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           level: "error",
           message,
         });
-        let queuedAdapterFallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
-        let transientAdapterRetryQueued = false;
         // [s34-w1 overload] 과부하 run 은 release(→ dispatch_run_retries_exhausted 정산)를 하지 않고 defer 한다.
-        let overloadBackoffDeferred = false;
         // The adapter was invoked, but the scoped child boundary proves no child started.
         // Keep the failed reason and use the existing one-attempt transient retry budget.
         const retryMaxSec = resolveAdapterFailedTransientRetryMaxSec();
@@ -4865,6 +4875,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             logger.warn({ err: runtimeErr, runId, agentId: agent.id }, "failed to mark mission runtime failed");
           });
         }
+        publishOnce();
         if (!queuedAdapterFallbackRun && !transientAdapterRetryQueued && !overloadBackoffDeferred) {
           const releaseDisposition = await releaseFinishedRun(failedRun);
           // [instant-advance v1.2] 실패도 진행 트리거 — 실패 정산(이슈 blocked/스텝 failed) 커밋 후 즉시 재평가.
@@ -4897,6 +4908,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
 
       if (!c5Held) await finalizeAgentStatus(agent.id, "failed");
+      } finally { publishOnce(); }
     }
     } catch (outerErr) {
           // Setup code before adapter.execute threw (e.g. ensureRuntimeState, resolveWorkspaceForRun).
@@ -4929,21 +4941,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             }).catch(() => undefined);
             // setRunStatus 가 종말 전이 직후 수행하는 관측 파생 기록을 동일하게 유지한다.
             await recordHeartbeatTerminalOutcomeShadow(db, setupFailedRun).catch(() => undefined);
-            publishLiveEvent({
-              companyId: setupFailedRun.companyId,
-              type: "heartbeat.run.status",
-              payload: {
-                runId: setupFailedRun.id,
-                agentId: setupFailedRun.agentId,
-                status: setupFailedRun.status,
-                invocationSource: setupFailedRun.invocationSource,
-                triggerDetail: setupFailedRun.triggerDetail,
-                error: setupFailedRun.error ?? null,
-                errorCode: setupFailedRun.errorCode ?? null,
-                startedAt: setupFailedRun.startedAt ? new Date(setupFailedRun.startedAt).toISOString() : null,
-                finishedAt: setupFailedRun.finishedAt ? new Date(setupFailedRun.finishedAt).toISOString() : null,
-              },
-            });
+            publishHeartbeatRunStatus(publishLiveEvent, setupFailedRun);
             await recordHeartbeatRunTerminalTransitionEvent(db, setupFailedRun).catch(() => undefined);
             await maybeRecordTerminalFinalization(db, setupFailedRun, new Date()).catch(() => undefined);
             notifyHeartbeatRunTerminalObservability(setupFailedRun);

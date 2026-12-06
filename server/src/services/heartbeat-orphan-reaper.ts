@@ -58,7 +58,7 @@ export type HeartbeatOrphanReaperDeps = {
     runId: string,
     status: string,
     patch?: Partial<typeof heartbeatRuns.$inferInsert>,
-    opts?: { expectedStatuses?: string[]; expectedRun?: HeartbeatRunRow },
+    opts?: { expectedStatuses?: string[]; expectedRun?: HeartbeatRunRow; deferLiveEvent?: boolean },
   ) => Promise<HeartbeatRunRow | null>;
   readonly setWakeupStatus: (
     wakeupRequestId: string | null | undefined,
@@ -286,89 +286,77 @@ export async function reapOrphanedRuns(deps: HeartbeatOrphanReaperDeps, opts?: {
       ? `Process lost -- child pid ${run.processPid} is no longer running`
       : "Process lost -- server may have restarted";
 
-    let finalizedRun = await deps.setRunStatus(run.id, "failed", {
-      error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage,
-      errorCode: "process_lost",
-      finishedAt: now,
-    }, { expectedStatuses: ["running"] });
-    await deps.setWakeupStatus(run.wakeupRequestId, "failed", {
-      finishedAt: now,
-      error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage,
-    });
-    if (!finalizedRun) finalizedRun = await deps.getRun(run.id);
-    if (!finalizedRun) continue;
-
-    // Agent wiki hook (process_lost): adapter 자식 프로세스 상실 교훈 축적 (non-blocking).
-    // detached 30min cap fall-through 도 이 process_lost 경로를 타므로 이 hook 하나로 커버.
-    fireWikiRecord(deps.wikiSvc, {
-      companyId: run.companyId,
-      agentId: run.agentId,
-      pattern: "process_lost (adapter 자식 프로세스 상실)",
-      cause: "어댑터 자식 프로세스가 예기치 않게 종료/상실돼 run 실패. in-memory handle 상실(→orphan), 서버 재시작, 자식 crash 등. CMPA-5519 hang의 주요 원인.",
-      solution: "detached 30min cap + graceful shutdown 자식 회수로 handle-loss 회수 지연을 보강. 반복 시 adapter command·리소스·안정성 점검.",
-      errorCode: "process_lost",
-    }, run.id);
-
+    const transitionedRun = await deps.setRunStatus(run.id, "failed", {
+      error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage, errorCode: "process_lost", finishedAt: now,
+    }, { expectedStatuses: ["running"], deferLiveEvent: true });
     let retriedRun: typeof heartbeatRuns.$inferSelect | null = null;
     let fallbackRun: typeof heartbeatRuns.$inferSelect | null = null;
-    if (shouldRetry) {
-      const agent = await deps.getAgent(run.agentId);
-      if (agent) {
-        retriedRun = await deps.enqueueProcessLossRetry(deps.retryEnqueueDeps, finalizedRun, agent, now);
-      }
-    } else {
-      const agent = await deps.getAgent(run.agentId);
-      const fallback = agent ? resolveAdapterFallbackConfig(agent.adapterConfig) : null;
-      const fallbackAttempt = resolveAdapterFallbackAttempt(run.contextSnapshot);
-      const shouldFallback = Boolean(agent) && Boolean(fallback) && fallbackAttempt < fallback!.maxAttempts;
-      if (agent && fallback && shouldFallback) {
-        fallbackRun = await deps.enqueueAdapterFallbackRun(deps.retryEnqueueDeps, finalizedRun, agent, now, {
-          fallbackCommand: fallback.command,
-          fallbackProvider: fallback.provider,
-          fallbackModel: fallback.model,
-          fallbackThinking: resolveAdapterFallbackThinking(
-            fallback,
-            resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot) + 1,
-          ),
-          fallbackReason: "process_lost",
-        });
+    let publishedStatus = false;
+    const publishOnce = () => {
+      if (publishedStatus || !transitionedRun) return;
+      publishedStatus = true;
+      const autoRetryScheduled = Boolean(retriedRun), fallbackScheduled = Boolean(fallbackRun);
+      deps.publishHeartbeatRunStatus(publishLiveEvent, transitionedRun, {
+        willRetry: autoRetryScheduled || fallbackScheduled, autoRetryScheduled, fallbackScheduled,
+      });
+    };
+    try {
+      await deps.setWakeupStatus(run.wakeupRequestId, "failed", { finishedAt: now, error: shouldRetry ? `${baseMessage}; retrying once` : baseMessage });
+      const finalizedRun = transitionedRun ?? await deps.getRun(run.id);
+      if (!finalizedRun) continue;
+
+      // Agent wiki hook (process_lost): adapter 자식 프로세스 상실 교훈 축적 (non-blocking).
+      // detached 30min cap fall-through 도 이 process_lost 경로를 타므로 이 hook 하나로 커버.
+      fireWikiRecord(deps.wikiSvc, {
+        companyId: run.companyId, agentId: run.agentId, pattern: "process_lost (adapter 자식 프로세스 상실)",
+        cause: "어댑터 자식 프로세스가 예기치 않게 종료/상실돼 run 실패. in-memory handle 상실(→orphan), 서버 재시작, 자식 crash 등. CMPA-5519 hang의 주요 원인.",
+        solution: "detached 30min cap + graceful shutdown 자식 회수로 handle-loss 회수 지연을 보강. 반복 시 adapter command·리소스·안정성 점검.",
+        errorCode: "process_lost",
+      }, run.id);
+
+      if (shouldRetry) {
+        const agent = await deps.getAgent(run.agentId);
+        if (agent) retriedRun = await deps.enqueueProcessLossRetry(deps.retryEnqueueDeps, finalizedRun, agent, now);
       } else {
-        // [recovery liveness hardening] per-run isolation: fallback 없는 run 의 release+promote
-        // 실패가 전체 sweep 을 중단시키지 않게 격리.
-        try {
-          await deps.releaseIssueExecutionAndPromote(finalizedRun, { skipLocked: true });
-        } catch (err) {
-          logger.warn({ err, runId: run.id }, "failed to release+promote finalized run; continuing sweep");
+        const agent = await deps.getAgent(run.agentId);
+        const fallback = agent ? resolveAdapterFallbackConfig(agent.adapterConfig) : null;
+        const fallbackAttempt = resolveAdapterFallbackAttempt(run.contextSnapshot);
+        const shouldFallback = Boolean(agent) && Boolean(fallback) && fallbackAttempt < fallback!.maxAttempts;
+        if (agent && fallback && shouldFallback) {
+          fallbackRun = await deps.enqueueAdapterFallbackRun(deps.retryEnqueueDeps, finalizedRun, agent, now, {
+            fallbackCommand: fallback.command, fallbackProvider: fallback.provider, fallbackModel: fallback.model,
+            fallbackThinking: resolveAdapterFallbackThinking(fallback, resolveAdapterFallbackAttempt(finalizedRun.contextSnapshot) + 1),
+            fallbackReason: "process_lost",
+          });
+        } else {
+          publishOnce();
+          // [recovery liveness hardening] per-run isolation: fallback 없는 run 의 release+promote
+          // 실패가 전체 sweep 을 중단시키지 않게 격리.
+          try { await deps.releaseIssueExecutionAndPromote(finalizedRun, { skipLocked: true }); }
+          catch (err) { logger.warn({ err, runId: run.id }, "failed to release+promote finalized run; continuing sweep"); }
         }
       }
-    }
+      publishOnce();
 
-    await deps.appendRunEvent(finalizedRun, await deps.nextRunEventSeq(finalizedRun.id), {
-      eventType: "lifecycle",
-      stream: "system",
-      level: "error",
-      message: shouldRetry
-        ? `${baseMessage}; queued retry ${retriedRun?.id ?? ""}`.trim()
-        : fallbackRun
-          ? `${baseMessage}; queued adapter fallback ${fallbackRun.id}`
-        : baseMessage,
-      payload: {
-        ...(run.processPid ? { processPid: run.processPid } : {}),
-        ...(retriedRun ? { retryRunId: retriedRun.id } : {}),
-        ...(fallbackRun ? { fallbackRunId: fallbackRun.id } : {}),
-      },
-    });
+      await deps.appendRunEvent(finalizedRun, await deps.nextRunEventSeq(finalizedRun.id), {
+        eventType: "lifecycle", stream: "system", level: "error",
+        message: shouldRetry ? `${baseMessage}; queued retry ${retriedRun?.id ?? ""}`.trim() : fallbackRun ? `${baseMessage}; queued adapter fallback ${fallbackRun.id}` : baseMessage,
+        payload: {
+          ...(run.processPid ? { processPid: run.processPid } : {}),
+          ...(retriedRun ? { retryRunId: retriedRun.id } : {}),
+          ...(fallbackRun ? { fallbackRunId: fallbackRun.id } : {}),
+        },
+      });
 
-    // [recovery liveness hardening] terminal 체인 후속(finalize/startNext) 도 격리 — 이 run 의
-    // 실패가 전체 sweep 을 중단시키지 않는다.
-    try {
-      await deps.finalizeAgentStatus(run.agentId, "failed");
-      await deps.startNextQueuedRunForAgent(run.agentId);
-      runningProcesses.delete(run.id);
-      reaped.push(run.id);
-    } catch (err) {
-      logger.warn({ err, runId: run.id }, "failed to finalize process-lost run; continuing sweep");
-    }
+      // [recovery liveness hardening] terminal 체인 후속(finalize/startNext) 도 격리 — 이 run 의
+      // 실패가 전체 sweep 을 중단시키지 않는다.
+      try {
+        await deps.finalizeAgentStatus(run.agentId, "failed");
+        await deps.startNextQueuedRunForAgent(run.agentId);
+        runningProcesses.delete(run.id);
+        reaped.push(run.id);
+      } catch (err) { logger.warn({ err, runId: run.id }, "failed to finalize process-lost run; continuing sweep"); }
+    } finally { publishOnce(); }
   }
 
   // [checkpoint+graceful shutdown 백스톱] 종료 플러시가 마킹(failed+shutdown_interrupted)까지는
