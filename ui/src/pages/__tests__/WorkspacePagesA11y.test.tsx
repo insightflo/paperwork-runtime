@@ -8,7 +8,7 @@ import { WorkspacePrimitives } from "../WorkspacePrimitives";
 import { CollabChannels } from "../CollabChannels";
 
 const api = vi.hoisted(() => ({
-  bots: vi.fn(), audit: vi.fn(), pairing: vi.fn(), enqueue: vi.fn(),
+  bots: vi.fn(), audit: vi.fn(), pairing: vi.fn(), enqueue: vi.fn(), revoke: vi.fn(), updateFolders: vi.fn(),
   waits: vi.fn(), tables: vi.fn(), resolve: vi.fn(), createTable: vi.fn(),
   agents: vi.fn(), channels: vi.fn(), threads: vi.fn(), messages: vi.fn(),
   createChannel: vi.fn(), createThread: vi.fn(), post: vi.fn(), resume: vi.fn(),
@@ -17,6 +17,7 @@ vi.mock("../../context/CompanyContext", () => ({ useCompany: () => ({ selectedCo
 vi.mock("@/lib/router", () => ({ useParams: () => ({}) }));
 vi.mock("../../api/endpointBots", () => ({ endpointBotsApi: {
   list: api.bots, listAudit: api.audit, issuePairingCode: api.pairing, enqueueTask: api.enqueue,
+  revoke: api.revoke, updateFolders: api.updateFolders,
 } }));
 vi.mock("../../api/workspacePrimitives", () => ({ workspacePrimitivesApi: {
   listOpenWaits: api.waits, listSharedTables: api.tables, resolveOpenWait: api.resolve, createSharedTable: api.createTable,
@@ -40,7 +41,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.resetAllMocks();
   api.bots.mockResolvedValue([{ deviceId: "bot-1", botName: "My Mac", os: "macOS", arch: "arm64",
-    online: true, lastSeenMs: 0, detectedClis: [], allowedFolders: [], pendingOutboxCount: 0 }]);
+    online: true, lastSeenAt: "2026-01-01T00:00:00.000Z", detectedClis: [], allowedFolders: [], pendingOutboxCount: 0 }]);
   api.audit.mockResolvedValue({ items: [] });
   api.waits.mockResolvedValue([{ id: "wait-1", note: "검토 답변 대기", createdAtMs: 0 }]);
   api.tables.mockResolvedValue([{ id: "table-1", name: "고객", columns: [{ name: "이름" }] }]);
