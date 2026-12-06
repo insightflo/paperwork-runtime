@@ -86,11 +86,31 @@ async function waitForRunTerminal(heartbeat: ReturnType<typeof heartbeatService>
   throw new Error(`Timed out waiting for heartbeat run ${runId}`);
 }
 
+async function waitForIssueSettled(
+  db: ReturnType<typeof createDb>,
+  issueId: string,
+  agentId: string,
+) {
+  for (let i = 0; i < 80; i += 1) {
+    const [issue, agent] = await Promise.all([
+      db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0] ?? null),
+      db.select().from(agents).where(eq(agents.id, agentId)).then((rows) => rows[0] ?? null),
+    ]);
+    if (issue && issue.executionRunId === null && issue.checkoutRunId === null && agent && agent.status !== "running") {
+      return { issue, agent };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Timed out waiting for issue ${issueId} and agent ${agentId} to settle`);
+}
+
 describe("evaluateRunAutoCompleteEligibility", () => {
   it("blocks truncated and empty no-op runs while allowing legitimate or legacy runs", () => {
     expect(evaluateRunAutoCompleteEligibility({ status: "succeeded", resultJson: { stopReason: "length" } }))
       .toEqual({ allowed: false, reason: "truncated_output_length" });
     expect(evaluateRunAutoCompleteEligibility({ status: "succeeded", resultJson: { stop_reason: "max_tokens" } }))
+      .toEqual({ allowed: false, reason: "truncated_output_length" });
+    expect(evaluateRunAutoCompleteEligibility({ status: "succeeded", resultJson: { stopReason: "", stop_reason: "max_tokens" } }))
       .toEqual({ allowed: false, reason: "truncated_output_length" });
     expect(evaluateRunAutoCompleteEligibility({ status: "succeeded", resultJson: { truncated: true } }))
       .toEqual({ allowed: false, reason: "truncated_output_length" });
@@ -112,6 +132,7 @@ describe("evaluateRunAutoCompleteEligibility", () => {
 describeEmbedded("P1-18 stopReason=length runtime auto-complete guard", () => {
   let db!: ReturnType<typeof createDb>;
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
+  let pendingSettlement: { issueId: string; agentId: string } | null = null;
   const tempDirs: string[] = [];
 
   beforeAll(async () => {
@@ -120,6 +141,11 @@ describeEmbedded("P1-18 stopReason=length runtime auto-complete guard", () => {
   }, 60_000);
 
   afterEach(async () => {
+    if (pendingSettlement) {
+      const target = pendingSettlement;
+      pendingSettlement = null;
+      await waitForIssueSettled(db, target.issueId, target.agentId).catch(() => undefined);
+    }
     adapterMode.handler = null;
     resetPiModelsCacheForTests();
     await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
@@ -178,8 +204,11 @@ describeEmbedded("P1-18 stopReason=length runtime auto-complete guard", () => {
     };
 
     const heartbeat = heartbeatService(db);
+    pendingSettlement = { issueId, agentId };
     const run = await heartbeat.invoke(agentId, "on_demand", { taskKey: `issue:${issueId}`, issueId }, "manual", { actorType: "system", actorId: "test" });
     const finalized = await waitForRunTerminal(heartbeat, run!.id);
+    const { issue } = await waitForIssueSettled(db, issueId, agentId);
+    pendingSettlement = null;
 
     expect(finalized.status).toBe("failed");
     expect(finalized.errorCode).toBe("output_length_exceeded");
@@ -189,7 +218,6 @@ describeEmbedded("P1-18 stopReason=length runtime auto-complete guard", () => {
     expect(costs).toHaveLength(1);
     expect(costs[0]).toMatchObject({ inputTokens: 12187, outputTokens: 16384, costCents: 5 });
 
-    const issue = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
     expect(issue.status).not.toBe("done");
     expect(issue.executionRunId).toBeNull();
 
@@ -210,11 +238,13 @@ describeEmbedded("P1-18 stopReason=length runtime auto-complete guard", () => {
     };
 
     const heartbeat = heartbeatService(db);
+    pendingSettlement = { issueId, agentId };
     const run = await heartbeat.invoke(agentId, "on_demand", { taskKey: `issue:${issueId}`, issueId }, "manual", { actorType: "system", actorId: "test" });
     const finalized = await waitForRunTerminal(heartbeat, run!.id);
+    const { issue } = await waitForIssueSettled(db, issueId, agentId);
+    pendingSettlement = null;
     expect(finalized.status).toBe("succeeded");
 
-    const issue = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
     expect(issue.status).toBe("in_progress");
     expect(issue.executionRunId).toBeNull();
     expect(issue.checkoutRunId).toBeNull();

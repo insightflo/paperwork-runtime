@@ -30,13 +30,11 @@ export function evaluateRunAutoCompleteEligibility(run: {
   if (rj.truncated === true) {
     return { allowed: false, reason: "truncated_output_length" };
   }
-  const rawStop =
-    typeof rj.stopReason === "string"
-      ? rj.stopReason
-      : typeof rj.stop_reason === "string"
-        ? rj.stop_reason
-        : "";
-  const stopReason = rawStop.trim().toLowerCase();
+  const rawStopReason =
+    (typeof rj.stopReason === "string" && rj.stopReason.trim()) ||
+    (typeof rj.stop_reason === "string" && rj.stop_reason.trim()) ||
+    "";
+  const stopReason = rawStopReason.toLowerCase();
   if (stopReason === "length" || stopReason === "max_tokens") {
     return { allowed: false, reason: "truncated_output_length" };
   }
