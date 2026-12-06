@@ -1,9 +1,9 @@
 import { useState } from "react";
 import {
-  CircleDot, LayoutDashboard, DollarSign, History, Network, BookOpen, BookOpenCheck,
+  CircleDot, LayoutDashboard, DollarSign, History, Network, BookOpen,
   Brain, Boxes, Settings, Rocket, CalendarClock, MessageSquare, ShieldCheck, GitPullRequest,
   Workflow, ListChecks, UserRoundCheck, PanelLeftOpen, ChevronRight, FolderKanban, Bot,
-  Laptop, Table2,
+  Laptop,
   type LucideIcon,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -31,12 +31,11 @@ const TOOLS_OPEN_STORAGE_KEY = "paperwork:sidebar-tools-open";
 const ADMIN_NAV_ITEMS: Array<{ to: string; label: string; icon: LucideIcon }> = [
   { to: "/issues", label: "Work", icon: CircleDot }, { to: "/bots", label: "Bots", icon: Bot },
   { to: "/quality", label: "Quality", icon: ListChecks }, { to: "/org", label: "Org", icon: Network },
-  { to: "/skills", label: "Skills", icon: Boxes }, { to: "/learning-review", label: "Learning", icon: BookOpenCheck },
+  { to: "/skills", label: "Skills", icon: Boxes },
   { to: "/personal-endpoints", label: "개인 단말 봇", icon: Laptop },
-  { to: "/workspace-primitives", label: "공유 표 · 대기", icon: Table2 },
   { to: "/instructions", label: "Instructions", icon: BookOpen }, { to: "/agent-wiki", label: "Wiki", icon: Brain },
   { to: "/costs", label: "Costs", icon: DollarSign }, { to: "/activity", label: "Activity", icon: History },
-  { to: "/channel-config", label: "Channel", icon: MessageSquare },
+  { to: "/channel-config", label: "Telegram", icon: MessageSquare },
   { to: "/worktree/rules", label: "Approval Gates", icon: ShieldCheck },
   { to: "/worktree/proposals", label: "Proposals", icon: GitPullRequest },
   { to: "/workflows", label: "Workflows", icon: Workflow }, { to: "/scheduler", label: "Scheduler", icon: CalendarClock },
