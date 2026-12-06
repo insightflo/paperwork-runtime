@@ -11,7 +11,7 @@ export type PairingCode = {
 };
 export type StoredEndpoint = Scope & {
   botName: string; os: string; arch: string; detectedClis: DetectedCli[]; allowedFolders: FolderGrant[];
-  tokenHash: string; tokenPreview: string; lastSeenMs: number; pendingOutboxCount: number;
+  tokenHash: string; tokenPreview: string; lastSeenMs: number; pendingOutboxCount: number; revokedAtMs?: number;
 };
 export type LocalTaskKind = "read_file" | "write_file" | "list_dir" | "shell_exec";
 export type LocalTask = Scope & {
@@ -26,6 +26,8 @@ export interface EndpointBotPairingStore {
   getEndpoint(companyId: string, deviceId: string): StoredEndpoint | undefined;
   putEndpoint(endpoint: StoredEndpoint): void;
   listEndpoints(companyId: string): StoredEndpoint[];
+  revokeEndpoint(companyId: string, deviceId: string): boolean;
+  updateEndpointFolders(companyId: string, deviceId: string, grants: FolderGrant[]): EndpointRecord | null;
   getTask(companyId: string, taskId: string): LocalTask | undefined;
   putTask(task: LocalTask): void;
   listTasks(companyId: string): LocalTask[];
@@ -42,6 +44,19 @@ export function createMemoryEndpointBotPairingStore(): EndpointBotPairingStore {
     getEndpoint: (company, device) => structuredClone(endpoints.get(key(company, device))),
     putEndpoint: (endpoint) => { endpoints.set(key(endpoint.companyId, endpoint.deviceId), structuredClone(endpoint)); },
     listEndpoints: (company) => structuredClone([...endpoints.values()].filter((e) => e.companyId === company)),
+    revokeEndpoint: (company, device) => {
+      const found = endpoints.get(key(company, device));
+      if (!found || found.revokedAtMs !== undefined) return false;
+      endpoints.set(key(company, device), { ...structuredClone(found), revokedAtMs: Date.now() });
+      return true;
+    },
+    updateEndpointFolders: (company, device, grants) => {
+      const found = endpoints.get(key(company, device));
+      if (!found || found.revokedAtMs !== undefined) return null;
+      const updated = { ...structuredClone(found), allowedFolders: canonicalizeFolderGrants(grants) };
+      endpoints.set(key(company, device), structuredClone(updated));
+      return view(updated, Date.now());
+    },
     getTask: (company, task) => structuredClone(tasks.get(key(company, task))),
     putTask: (task) => { tasks.set(key(task.companyId, task.taskId), structuredClone(task)); },
     listTasks: (company) => structuredClone([...tasks.values()].filter((t) => t.companyId === company)),
@@ -84,14 +99,30 @@ function canonicalPath(value: string): string {
   return posix.normalize(value).replace(/(.)\/$/, "$1");
 }
 function view(endpoint: StoredEndpoint, at: number) {
-  const { tokenHash: _secret, ...publicFields } = endpoint;
+  const { tokenHash: _secret, revokedAtMs: _revoked, ...publicFields } = endpoint;
   return { ...structuredClone(publicFields), online: at - endpoint.lastSeenMs <= 60_000 };
+}
+export type EndpointRecord = ReturnType<typeof view>;
+export function canonicalizeFolderGrants(value: FolderGrant[]): FolderGrant[] {
+  if (!Array.isArray(value)) throw new Error("invalid folders");
+  const seen = new Set<string>(), grants = value.map((folder) => {
+    if (!folder || (folder.mode !== "ro" && folder.mode !== "rw")) throw new Error("invalid folder mode");
+    return { path: canonicalPath(folder.path), mode: folder.mode };
+  });
+  return grants.filter((grant) => {
+    const key = `${grant.mode}\0${grant.path}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function createEndpointBotPairingService(store: EndpointBotPairingStore = createMemoryEndpointBotPairingStore()) {
   function endpoint(scope: Scope): StoredEndpoint {
     const found = store.getEndpoint(scope.companyId, scope.deviceId);
-    if (!found || found.companyId !== scope.companyId || found.deviceId !== scope.deviceId) throw new Error("endpoint not found");
+    if (!found || found.companyId !== scope.companyId || found.deviceId !== scope.deviceId || found.revokedAtMs !== undefined) {
+      throw new Error("endpoint not found");
+    }
     return found;
   }
   return {
@@ -99,11 +130,7 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
       text(input.companyId); text(input.botName);
       const at = now(input), ttl = input.ttlMs ?? 600_000;
       if (!Number.isSafeInteger(ttl) || ttl <= 0 || !Number.isSafeInteger(at + ttl)) throw new Error("invalid TTL");
-      if (!Array.isArray(input.requestedFolders)) throw new Error("invalid folders");
-      const allowedFolders = input.requestedFolders.map((folder) => {
-        if (!folder || (folder.mode !== "ro" && folder.mode !== "rw")) throw new Error("invalid folder mode");
-        return { path: canonicalPath(folder.path), mode: folder.mode };
-      });
+      const allowedFolders = canonicalizeFolderGrants(input.requestedFolders);
       let code: string;
       do { code = Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join(""); } while (store.getCode(code));
       const expiresAtMs = at + ttl;
@@ -127,7 +154,8 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
       const found = store.getEndpoint(input.companyId, input.deviceId);
       const expected = Buffer.from(found?.tokenHash ?? "0".repeat(64), "hex");
       const matches = timingSafeEqual(expected, Buffer.from(hash(input.token), "hex"));
-      return !!found && found.companyId === input.companyId && found.deviceId === input.deviceId && matches;
+      return !!found && found.revokedAtMs === undefined && found.companyId === input.companyId
+        && found.deviceId === input.deviceId && matches;
     },
     recordHeartbeat(input: Scope & { detectedClis: DetectedCli[]; pendingOutboxCount: number } & Clock) {
       const found = endpoint(input), at = now(input);
@@ -139,7 +167,14 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
     listEndpoints(companyId: string, nowMs?: number) {
       text(companyId);
       const at = now({ nowMs });
-      return store.listEndpoints(companyId).filter((e) => e.companyId === companyId).map((e) => view(e, at));
+      return store.listEndpoints(companyId)
+        .filter((e) => e.companyId === companyId && e.revokedAtMs === undefined).map((e) => view(e, at));
+    },
+    revokeEndpoint(companyId: string, deviceId: string): boolean {
+      return store.revokeEndpoint(companyId, deviceId);
+    },
+    updateEndpointFolders(companyId: string, deviceId: string, grants: FolderGrant[]): EndpointRecord | null {
+      return store.updateEndpointFolders(companyId, deviceId, grants);
     },
     enqueueLocalTask(input: Scope & { kind: LocalTaskKind; targetPath: string; command?: string; args?: string[] } & Clock): LocalTask {
       const found = endpoint(input), at = now(input), target = canonicalPath(input.targetPath);
@@ -187,4 +222,4 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
 export type EndpointBotPairingService = ReturnType<typeof createEndpointBotPairingService>;
 export const globalEndpointBotPairingStore = createEndpointBotPairingService();
 export const { issuePairingCode, completePairing, verifyDeviceToken, recordHeartbeat, listEndpoints,
-  enqueueLocalTask, pollPendingTasks, ackTaskResult } = globalEndpointBotPairingStore;
+  revokeEndpoint, updateEndpointFolders, enqueueLocalTask, pollPendingTasks, ackTaskResult } = globalEndpointBotPairingStore;
