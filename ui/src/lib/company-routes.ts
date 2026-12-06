@@ -16,6 +16,14 @@ const BOARD_ROUTE_ROOTS = new Set([
   "activity",
   "agent-wiki",
   "inbox",
+  "execution-workspaces",
+  "learning-review",
+  "personal-endpoints",
+  "workspace-primitives",
+  "human-operator",
+  "bots",
+  "instructions",
+  "workflows",
 ]);
 
 const GLOBAL_ROUTE_ROOTS = new Set([
@@ -25,6 +33,7 @@ const GLOBAL_ROUTE_ROOTS = new Set([
   "cli-auth",
   "docs",
   "instance",
+  "channel-config",
   "channels",
   "scheduler",
   "worktree",

@@ -82,7 +82,7 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     expect(toggle.getAttribute("type")).toBe("button");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(link("/RES/dashboard")).toBeNull();
-    expect(link("/workflows")).toBeNull();
+    expect(link("/RES/workflows")).toBeNull();
     expect(link("/scheduler")).toBeNull();
     expect(window.localStorage.getItem(TOOLS_OPEN_STORAGE_KEY)).toBeNull();
   });
@@ -93,7 +93,7 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
       toolsToggle().dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(toolsToggle().getAttribute("aria-expanded")).toBe("true");
-    for (const href of ["/RES/dashboard", "/RES/issues", "/workflows", "/worktree/rules", "/scheduler", "/RES/projects"]) {
+    for (const href of ["/RES/dashboard", "/RES/issues", "/RES/workflows", "/worktree/rules", "/scheduler", "/RES/projects"]) {
       expect(link(href)).not.toBeNull();
     }
     expect(window.localStorage.getItem(TOOLS_OPEN_STORAGE_KEY)).toBe("true");
@@ -109,8 +109,8 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
   it("keeps personal endpoints and workspace primitives inside the expanded tools section", async () => {
     await renderSidebar();
     const destinations = [
-      ["/personal-endpoints", "개인 단말 봇"],
-      ["/workspace-primitives", "공유 표 · 대기"],
+      ["/RES/personal-endpoints", "개인 단말 봇"],
+      ["/RES/workspace-primitives", "공유 표 · 대기"],
       ["/channel-config", "Channel"],
     ] as const;
     for (const [href] of destinations) expect(link(href)).toBeNull();
@@ -128,7 +128,7 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     }
   });
 
-  it.each(["/personal-endpoints", "/workspace-primitives"])(
+  it.each(["/RES/personal-endpoints", "/RES/workspace-primitives"])(
     "shows the active dot on %s only while tools are collapsed",
     async (pathname) => {
       window.history.replaceState({}, "", pathname);
@@ -165,5 +165,21 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
       );
     });
     expect(toolsToggle().querySelector("[data-tools-active]")).toBeNull();
+  });
+
+  it("does not pollute sidebar links with /CHANNEL-CONFIG when on /channel-config", async () => {
+    window.history.replaceState({}, "", "/channel-config");
+    await renderSidebar("/channel-config");
+    expect(link("/RES/missions")).not.toBeNull();
+    expect(link("/CHANNEL-CONFIG/missions")).toBeNull();
+    expect(toolsToggle().getAttribute("aria-expanded")).toBe("false");
+    expect(toolsToggle().querySelector("[data-tools-active]")).not.toBeNull();
+
+    await act(async () => {
+      toolsToggle().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(link("/RES/dashboard")).not.toBeNull();
+    expect(link("/CHANNEL-CONFIG/dashboard")).toBeNull();
+    expect(link("/channel-config")?.getAttribute("aria-current")).toBe("page");
   });
 });
