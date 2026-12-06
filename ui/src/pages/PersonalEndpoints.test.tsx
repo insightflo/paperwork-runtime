@@ -14,12 +14,16 @@ let listMock: MockInstance<typeof endpointBotsApi.list>;
 let auditMock: MockInstance<typeof endpointBotsApi.listAudit>;
 let codeMock: MockInstance<typeof endpointBotsApi.issuePairingCode>;
 let enqueueMock: MockInstance<typeof endpointBotsApi.enqueueTask>;
+let revokeMock: MockInstance<typeof endpointBotsApi.revoke>;
+let updateFoldersMock: MockInstance<typeof endpointBotsApi.updateFolders>;
 
 beforeEach(() => {
   listMock = vi.spyOn(endpointBotsApi, "list");
   auditMock = vi.spyOn(endpointBotsApi, "listAudit").mockResolvedValue(auditResponse([]));
   codeMock = vi.spyOn(endpointBotsApi, "issuePairingCode");
   enqueueMock = vi.spyOn(endpointBotsApi, "enqueueTask");
+  revokeMock = vi.spyOn(endpointBotsApi, "revoke");
+  updateFoldersMock = vi.spyOn(endpointBotsApi, "updateFolders");
 });
 
 const LAST_SEEN_AT = "2026-01-01T09:00:00.000Z";
@@ -86,8 +90,9 @@ async function setInput(el: HTMLInputElement, value: string) {
   });
 }
 
-const issueButton = () =>
-  [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("6자리 페어링 코드 발급"));
+const buttonByText = (text: string) =>
+  [...container.querySelectorAll("button")].find((button) => button.textContent?.includes(text));
+const issueButton = () => buttonByText("6자리 페어링 코드 발급");
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
@@ -121,7 +126,9 @@ describe("PersonalEndpoints", () => {
     await renderPage();
     const list = container.querySelector('[aria-label="개인 단말 봇"]')!;
     expect(list.textContent).toContain("my-mac");
-    expect(list.querySelector("time")?.getAttribute("datetime")).toBe("");
+    expect(list.textContent).toContain("마지막 연결: —");
+    expect(list.querySelector("time")).toBeNull();
+    expect(list.textContent).not.toContain("Invalid Date");
   });
 
   it("renders recent audit outcomes and target paths from endpointBotsApi.listAudit", async () => {
@@ -157,6 +164,52 @@ describe("PersonalEndpoints", () => {
     const code = container.querySelector("[data-pairing-code]")!;
     expect(code.textContent).toContain("482913");
     expect(code.querySelector("time")?.getAttribute("datetime")).toBe(new Date(EXPIRES_AT_MS).toISOString());
+  });
+
+  it("confirms before revoking an endpoint bot and refreshes the list", async () => {
+    listMock.mockResolvedValue(RECORDS);
+    revokeMock.mockResolvedValue({ revoked: true, deviceId: "dev-1" });
+    await renderPage();
+    await click(container.querySelector('button[aria-label="my-mac 연결 해제"]'));
+    expect(revokeMock).not.toHaveBeenCalled();
+    const confirm = container.querySelector('button[aria-label="my-mac 연결 해제 확인"]');
+    expect(confirm).toBeTruthy();
+    expect(container.querySelector('button[aria-label="my-mac 연결 해제 취소"]')).toBeTruthy();
+    await click(confirm);
+    expect(revokeMock).toHaveBeenCalledWith("company-1", "dev-1");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(listMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("edits folder grants, surfaces save errors inline, and saves through updateFolders", async () => {
+    listMock.mockResolvedValue(RECORDS);
+    updateFoldersMock
+      .mockRejectedValueOnce(new Error("folder denied"))
+      .mockResolvedValueOnce({
+        ...RECORDS[0],
+        allowedFolders: [...RECORDS[0].allowedFolders, { path: "/Users/me/Extra", mode: "ro" }],
+      });
+    await renderPage();
+    await click(container.querySelector('button[aria-label="my-mac 폴더 편집"]'));
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="추가할 폴더 절대 경로"]')!;
+    await setInput(input, "~/extra");
+    await click(buttonByText("폴더 추가"));
+    expect(container.textContent).toContain("`~` 대신 절대 경로");
+    await setInput(input, "/Users/me/Extra");
+    await click(buttonByText("폴더 추가"));
+    expect(container.textContent).toContain("/Users/me/Extra");
+    await click(buttonByText("폴더 저장"));
+    expect(updateFoldersMock).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("folder denied");
+    expect(container.textContent).toContain("단말 봇 관리 작업에 실패했습니다");
+    await click(buttonByText("폴더 저장"));
+    expect(updateFoldersMock).toHaveBeenLastCalledWith("company-1", "dev-1", [
+      { path: "/Users/me/Projects", mode: "ro" },
+      { path: "/Users/me/Extra", mode: "ro" },
+    ]);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.querySelector('input[aria-label="추가할 폴더 절대 경로"]')).toBeNull();
+    expect(listMock).toHaveBeenCalledTimes(2);
   });
 
   it("shows an error banner when the bot list fails to load", async () => {
