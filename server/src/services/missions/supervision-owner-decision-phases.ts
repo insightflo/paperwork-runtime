@@ -28,6 +28,7 @@ import type { MissionServiceDeps } from "../missions.js";
 import { loadLatestMissionOwnerDecision } from "./mission-owner-recovery-ledger.js";
 import { acquireOwnerRetryLock, resolveOwnerRetryKey } from "./mission-owner-retry-identity.js";
 import { sourceRetryEligibility } from "./owner-retry-eligibility.js";
+import { isOwnerRetryDecisionAlreadySatisfied } from "./owner-retry-satisfied-guard.js";
 import { applyAutomaticOwnerRetryIfClear, checkAutomaticOwnerRetryWait, isCapOverrideRetryCandidate,
   loadLatestFailureReasonCode, loadQaGateVerdictMap } from "./owner-retry-apply.js";
 import {
@@ -259,20 +260,10 @@ export async function runMissionOwnerDecisionPhases({
                       evidence: `owner-action=${label} decision=retry_source_issue target=${deadLabel} notAppliedCount=${priorNotAppliedCount} lastReason=${reason}`,
                     });
                     findings.push(`owner_action_retry_dead_target_breaker: ${label} decision=retry_source_issue source=${deadLabel} not_applied=${priorNotAppliedCount}x (${reason}) — further re-application suppressed; human decision card=${escalation.ensured ? "ensured" : `skipped(${escalation.reason})`}. Loop escape: replan_mission, retry a live source, or cancel this recovery`);
-                    addRecommendation({
-                      type: "request_replan",
-                      missionId: mission.id,
-                      issueId: issue.id,
-                      reason: `Retry target ${deadLabel} was rejected ${priorNotAppliedCount} times (dead target); owner must replan or pick a live source instead of repeating the same retry`,
-                      safeToAutoApply: false,
-                    });
-                    addRecommendation({
-                      type: "escalate_blocked",
-                      missionId: mission.id,
-                      issueId: issue.id,
-                      reason: `Retry target ${deadLabel} is not actionable; repeated retry_source_issue application is suppressed by the dead-target circuit breaker and needs a human decision`,
-                      safeToAutoApply: false,
-                    });
+                    addRecommendation({ type: "request_replan", missionId: mission.id, issueId: issue.id, safeToAutoApply: false,
+                      reason: `Retry target ${deadLabel} was rejected ${priorNotAppliedCount} times (dead target); owner must replan or pick a live source instead of repeating the same retry` });
+                    addRecommendation({ type: "escalate_blocked", missionId: mission.id, issueId: issue.id, safeToAutoApply: false,
+                      reason: `Retry target ${deadLabel} is not actionable; repeated retry_source_issue application is suppressed by the dead-target circuit breaker and needs a human decision` });
                     return;
                   }
                   findings.push(summarizeOwnerDecisionNotApplied({ ownerActionLabel: label, sourceLabel: deadLabel, reason }));
@@ -281,12 +272,8 @@ export async function runMissionOwnerDecisionPhases({
                   await handleDeadTargetNotApplied("source_unresolvable", "owner-action issue has no canonical originId source issue", "none", sourceLabel);
                   break;
                 }
-                let sourceCandidate = await db
-                  .select()
-                  .from(issues)
-                  .where(and(eq(issues.id, sourceIssueId), eq(issues.companyId, mission.companyId)))
-                  .limit(1)
-                  .then((rows) => rows[0] ?? null);
+                let sourceCandidate = await db.select().from(issues)
+                  .where(and(eq(issues.id, sourceIssueId), eq(issues.companyId, mission.companyId))).limit(1).then((rows) => rows[0] ?? null);
                 let sourceCandidateLabel = sourceCandidate ? (sourceCandidate.identifier ?? sourceCandidate.id) : sourceLabel;
                 if (!sourceCandidate) {
                   await handleDeadTargetNotApplied("source_missing", "canonical source issue is missing or outside this company", sourceIssueId, sourceCandidateLabel);
@@ -301,6 +288,14 @@ export async function runMissionOwnerDecisionPhases({
                   break;
                 }
                 if (isTerminalIssueStatus(sourceCandidate.status) && !isProducerRework) {
+                  const retrySatisfied = await isOwnerRetryDecisionAlreadySatisfied(db, {
+                    companyId: mission.companyId, missionId: mission.id, ownerActionIssueId: issue.id,
+                    decision: autoDefaulted ? null : decisionRecord, sourceIssue: sourceCandidate,
+                  });
+                  if (retrySatisfied.satisfied) {
+                    findings.push(`owner_action_retry_already_satisfied: ${label} retry_source_issue source=${sourceCandidateLabel} reason=${retrySatisfied.reason}`);
+                    break;
+                  }
                   await handleDeadTargetNotApplied("source_terminal", `canonical source issue is already terminal status=${sourceCandidate.status}`, sourceIssueId, sourceCandidateLabel);
                   break;
                 }
@@ -946,49 +941,24 @@ export async function runMissionOwnerDecisionPhases({
               break;
             }
             case "recover_artifact":
-              addRecommendation({
-                type: "materialize_artifact_from_comment",
-                missionId: mission.id,
-                issueId: sourceIssue?.id ?? issue.originId ?? issue.id,
-                reason: `${baseReason}; artifact materialization/reconciliation is needed before retrying`,
-                safeToAutoApply: false,
-              });
+              addRecommendation({ type: "materialize_artifact_from_comment", missionId: mission.id, issueId: sourceIssue?.id ?? issue.originId ?? issue.id,
+                reason: `${baseReason}; artifact materialization/reconciliation is needed before retrying`, safeToAutoApply: false });
               break;
             case "request_input":
-              addRecommendation({
-                type: "request_approval",
-                missionId: mission.id,
-                issueId: issue.id,
-                reason: `${baseReason}; external/operator input is needed and must not be auto-applied`,
-                safeToAutoApply: false,
-              });
+              addRecommendation({ type: "request_approval", missionId: mission.id, issueId: issue.id,
+                reason: `${baseReason}; external/operator input is needed and must not be auto-applied`, safeToAutoApply: false });
               break;
             case "escalate":
-              addRecommendation({
-                type: "escalate_blocked",
-                missionId: mission.id,
-                issueId: issue.id,
-                reason: `${baseReason}; escalation should be handled explicitly by an operator or later approved slice`,
-                safeToAutoApply: false,
-              });
+              addRecommendation({ type: "escalate_blocked", missionId: mission.id, issueId: issue.id,
+                reason: `${baseReason}; escalation should be handled explicitly by an operator or later approved slice`, safeToAutoApply: false });
               break;
             case "report_impossible":
-              addRecommendation({
-                type: "mark_impossible_with_evidence",
-                missionId: mission.id,
-                issueId: issue.id,
-                reason: `${baseReason}; impossible completion report should remain read-only until an approved execution slice`,
-                safeToAutoApply: false,
-              });
+              addRecommendation({ type: "mark_impossible_with_evidence", missionId: mission.id, issueId: issue.id,
+                reason: `${baseReason}; impossible completion report should remain read-only until an approved execution slice`, safeToAutoApply: false });
               break;
             case "no_action_waiting":
-              addRecommendation({
-                type: "request_approval",
-                missionId: mission.id,
-                issueId: issue.id,
-                reason: `${baseReason}; waiting condition recorded, no automatic action should run`,
-                safeToAutoApply: false,
-              });
+              addRecommendation({ type: "request_approval", missionId: mission.id, issueId: issue.id,
+                reason: `${baseReason}; waiting condition recorded, no automatic action should run`, safeToAutoApply: false });
               break;
           }
         }
