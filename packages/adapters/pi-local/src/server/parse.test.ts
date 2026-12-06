@@ -127,29 +127,15 @@ describe("parsePiJsonl", () => {
   });
 
   it("extracts usage and cost from turn_end events", () => {
-    const stdout = [
-      JSON.stringify({
-        type: "turn_end",
-        message: {
-          role: "assistant",
-          content: "Response with usage",
-          usage: {
-            input: 100,
-            output: 50,
-            cacheRead: 20,
-            totalTokens: 170,
-            cost: {
-              input: 0.001,
-              output: 0.0015,
-              cacheRead: 0.0001,
-              cacheWrite: 0,
-              total: 0.0026,
-            },
-          },
-        },
-        toolResults: [],
-      }),
-    ].join("\n");
+    const stdout = JSON.stringify({
+      type: "turn_end",
+      message: {
+        role: "assistant",
+        content: "Response with usage",
+        usage: { input: 100, output: 50, cacheRead: 20, totalTokens: 170, cost: { input: 0.001, output: 0.0015, cacheRead: 0.0001, cacheWrite: 0, total: 0.0026 } },
+      },
+      toolResults: [],
+    });
 
     const parsed = parsePiJsonl(stdout);
     expect(parsed.usage.inputTokens).toBe(100);
@@ -160,32 +146,8 @@ describe("parsePiJsonl", () => {
 
   it("accumulates usage from multiple turns", () => {
     const stdout = [
-      JSON.stringify({
-        type: "turn_end",
-        message: {
-          role: "assistant",
-          content: "First response",
-          usage: {
-            input: 50,
-            output: 25,
-            cacheRead: 0,
-            cost: { total: 0.001 },
-          },
-        },
-      }),
-      JSON.stringify({
-        type: "turn_end",
-        message: {
-          role: "assistant",
-          content: "Second response",
-          usage: {
-            input: 30,
-            output: 20,
-            cacheRead: 10,
-            cost: { total: 0.0015 },
-          },
-        },
-      }),
+      JSON.stringify({ type: "turn_end", message: { role: "assistant", content: "First response", usage: { input: 50, output: 25, cacheRead: 0, cost: { total: 0.001 } } } }),
+      JSON.stringify({ type: "turn_end", message: { role: "assistant", content: "Second response", usage: { input: 30, output: 20, cacheRead: 10, cost: { total: 0.0015 } } } }),
     ].join("\n");
 
     const parsed = parsePiJsonl(stdout);
@@ -196,17 +158,7 @@ describe("parsePiJsonl", () => {
   });
 
   it("handles standalone usage events with Pi format", () => {
-    const stdout = [
-      JSON.stringify({
-        type: "usage",
-        usage: {
-          input: 200,
-          output: 100,
-          cacheRead: 50,
-          cost: { total: 0.005 },
-        },
-      }),
-    ].join("\n");
+    const stdout = JSON.stringify({ type: "usage", usage: { input: 200, output: 100, cacheRead: 50, cost: { total: 0.005 } } });
 
     const parsed = parsePiJsonl(stdout);
     expect(parsed.usage.inputTokens).toBe(200);
@@ -216,17 +168,7 @@ describe("parsePiJsonl", () => {
   });
 
   it("handles standalone usage events with generic format", () => {
-    const stdout = [
-      JSON.stringify({
-        type: "usage",
-        usage: {
-          inputTokens: 150,
-          outputTokens: 75,
-          cachedInputTokens: 25,
-          costUsd: 0.003,
-        },
-      }),
-    ].join("\n");
+    const stdout = JSON.stringify({ type: "usage", usage: { inputTokens: 150, outputTokens: 75, cachedInputTokens: 25, costUsd: 0.003 } });
 
     const parsed = parsePiJsonl(stdout);
     expect(parsed.usage.inputTokens).toBe(150);
@@ -279,6 +221,54 @@ describe("parsePiJsonl", () => {
     expect(stored).toContain("[paperclip] truncated");
     expect(stored.startsWith('{"content":[{"type":"text","text":"')).toBe(true);
     expect(parsed.toolCalls[0]?.isError).toBe(true);
+  });
+
+  it("marks turn_end with stopReason=length as truncated while preserving usage", () => {
+    const stdout = JSON.stringify({
+      type: "turn_end",
+      message: {
+        role: "assistant",
+        stopReason: "length",
+        content: [{ type: "thinking", thinking: "..." }, { type: "text", text: "-" }],
+        usage: { input: 12187, output: 16384, cacheRead: 0 },
+      },
+    });
+    const parsed = parsePiJsonl(stdout);
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.lastStopReason).toBe("length");
+    expect(parsed.toolCalls).toHaveLength(0);
+    expect(parsed.errors).toHaveLength(1);
+    expect(parsed.errors[0]).toContain("stopReason=length");
+    expect(parsed.usage).toMatchObject({ inputTokens: 12187, outputTokens: 16384 });
+  });
+
+  it("marks stopReason=max_tokens and agent_end-only stopReason=length as truncated", () => {
+    const maxTokensParsed = parsePiJsonl(JSON.stringify({
+      type: "turn_end",
+      message: { role: "assistant", stopReason: "max_tokens", content: [{ type: "text", text: "partial" }] },
+    }));
+    expect(maxTokensParsed.truncated).toBe(true);
+    expect(maxTokensParsed.lastStopReason).toBe("max_tokens");
+    expect(maxTokensParsed.errors[0]).toContain("stopReason=max_tokens");
+
+    const agentEndOnly = parsePiJsonl(JSON.stringify({
+      type: "agent_end",
+      messages: [{ role: "assistant", stopReason: "length", content: [{ type: "text", text: "-" }] }],
+    }));
+    expect(agentEndOnly.truncated).toBe(true);
+    expect(agentEndOnly.lastStopReason).toBe("length");
+    expect(agentEndOnly.errors[0]).toContain("stopReason=length");
+  });
+
+  it("recovers from mid-run truncation when a later assistant turn completes with stopReason=stop", () => {
+    const stdout = [
+      JSON.stringify({ type: "turn_end", message: { role: "assistant", stopReason: "length", content: [{ type: "text", text: "cut" }] } }),
+      JSON.stringify({ type: "turn_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "complete" }] } }),
+    ].join("\n");
+    const parsed = parsePiJsonl(stdout);
+    expect(parsed.truncated).toBe(false);
+    expect(parsed.lastStopReason).toBe("stop");
+    expect(parsed.errors).toEqual([]);
   });
 });
 

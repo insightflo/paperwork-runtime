@@ -306,7 +306,7 @@ import {
 } from "./workflow/resume-scope-fence.js";
 import { trackHeartbeatExecution } from "./heartbeat-execution-tracker.js";
 import { failWakeupForFailedHeartbeat } from "./heartbeat-wakeup-failure.js";
-
+import { buildAutoCompleteBlockedActivityDetails, evaluateRunAutoCompleteEligibility } from "./heartbeat-auto-complete-guard.js";
 
 type HeartbeatServiceOptions = {
   qaCorrectionExecution?: { ownerRuntime: QaFileOwnerRuntime };
@@ -6080,9 +6080,23 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
 
       if (shouldAutoCaptureMissionChildOutput || shouldAutoCompleteSuccessfulIssue) {
-        // [2026-09-11 run08a86baf incident] 폴링성 실행(새 산출물·검증 기록 없음)의 자동 완료 차단.
-        // 워크플로 단계 이슈는 산출물/버딕트 등록이 완료 계약이므로, 이번 실행이 아무 기록도
-        // 남기지 않았다면 done 전환이 아니라 명시적 완료 안내만 남긴다(상태 불변).
+        const runAutoCompleteEligibility = evaluateRunAutoCompleteEligibility(run);
+        if (!runAutoCompleteEligibility.allowed) {
+          if (issue.checkoutRunId === run.id || issue.executionRunId === run.id) {
+            await tx.update(issues).set({
+              checkoutRunId: null, executionRunId: null, executionAgentNameKey: null, executionLockedAt: null, updatedAt: new Date(),
+            }).where(eq(issues.id, issue.id));
+          }
+          await tx.insert(activityLog).values({
+            companyId: issue.companyId, actorType: "system", actorId: "heartbeat",
+            action: "issue.auto_complete_blocked_incomplete_run", entityType: "issue",
+            entityId: issue.id, agentId: run.agentId, runId: run.id,
+            details: buildAutoCompleteBlockedActivityDetails(issue.status, runAutoCompleteEligibility.reason!, run.errorCode),
+          });
+          queuePostTransactionWorkflowIssueSync(issue.id);
+          return { promotedRun: null };
+        }
+        // [2026-09-11 run08a86baf] Block auto-complete on polling runs without new work products/verdicts.
         if (shouldAutoCompleteSuccessfulIssue && !shouldAutoCaptureMissionChildOutput) {
           const linkedStepRun = await tx
             .select({ id: workflowStepRuns.id, stepId: workflowStepRuns.stepId, workflowRunId: workflowStepRuns.workflowRunId })
@@ -6104,11 +6118,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             const thisRunRegistered = runCompletionEvidence.some(
               (row) => row.createdByRunId === run.id,
             );
-            // [RES-12860 fail-closed gate] 산출물이 0건인 첫 완료도 이 단계가 산출물 계약
-            //   (이슈 본문의 출력 디렉토리 블록 또는 후속 step의 $steps.<stepId> 소비)을
-            //   가지면 done 전환을 보류한다. 계약 없는 일반 step의 기존 자동 완료는 그대로
-            //   유지한다. 판정은 순수 헬퍼가 담당하고, 정의 steps는 run → workflow
-            //   definition 의 stepsJson 이 권위다.
+            // [RES-12860 fail-closed gate] Defer done transition when a step declares a deliverable contract with 0 products.
             let definitionSnapshot: unknown = null;
             if (!hasAnyProduct) {
               definitionSnapshot = await tx
@@ -6126,10 +6136,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
               stepId: linkedStepRun.stepId,
               definitionSnapshot,
             });
-            // follow_up_without_new_evidence: 이슈에 산출물이 있어 완료 계약이 성립했는데 이번 실행이
-            //   새로 등록한 것이 없다면(폴링성 실행) 자동 완료하지 않는다(기존 동작 보존).
-            //   missing_required_step_deliverable: 산출물이 0건인데 산출물 계약이 있는 단계 —
-            //   RES-12860처럼 성공 run이 산출물 없이 done 전환되던 결함의 fail-closed 차단.
+            // Defer on follow_up_without_new_evidence or missing_required_step_deliverable (RES-12860).
             if (autoCompleteVerdict.defer) {
               const missingRequiredDeliverable = autoCompleteVerdict.reason === "missing_required_step_deliverable";
               const deliverableDirLine = missingRequiredDeliverable && autoCompleteVerdict.expectedOutputDir
@@ -6162,10 +6169,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
                   nextStatus: issue.status,
                 },
               });
-              // [slice-4 MISMATCH A] The defer used to stop here, leaving the issue holding a
-              //   terminal run's execution locks with no re-dispatch — a silent failure. Apply the
-              //   shared structured outcome: clear the lock fields, write the structured
-              //   issue.completion_evidence_missing activity, queue the bounded post-tx follow-up.
+              // [slice-4 MISMATCH A] Clear locks, log missing evidence, and queue bounded re-dispatch.
               await applyMissingCompletionEvidenceOutcome({
                 requiredAction: missingRequiredDeliverable && autoCompleteVerdict.expectedOutputDir
                   ? `${MISSING_EVIDENCE_REQUIRED_ACTION} (deliverable output directory: ${autoCompleteVerdict.expectedOutputDir})`
@@ -6176,12 +6180,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             }
           }
         }
-        // [Task6c-C] resume run settlement fence: acting run 의 기록 링크(stepRunId, generation)
-        //   이 현재 행과 정확히 일치할 때만 issue→done / step closeout 로 진행한다. 불일치면
-        //   mutation 을 건너뛰고 구조화 진단 activity log(workflow.resume_stale_result_rejected)
-        //   1건만 기록한다 — 표시/감사 전용이며 실행 권위로 파싱되지 않는다 — heartbeat 자체는
-        //   실패시키지 않는다. ordinary run 은 fence 가 즉시 allow (stamp 없는 step) — 기존과
-        //   byte-identical.
+        // [Task6c-C] Enforce resume run settlement fence before issue->done / step closeout.
         const resumeScopeVerdict = await resolveHeartbeatResumeScopeFence(tx as unknown as Parameters<typeof resolveHeartbeatResumeScopeFence>[0], run);
         if (resumeScopeVerdict.action === "reject") {
           await recordResumeStaleResultRejected(tx as unknown as Parameters<typeof recordResumeStaleResultRejected>[0], {
