@@ -89,6 +89,26 @@ describe("EnterpriseBots cockpit", () => {
     expect(container.querySelector("[data-security-badge]")).toBeNull();
   });
 
+  it("hides the empty channels tab, falls back to bots, and disables its strip navigation", async () => {
+    await render(<EnterpriseBots initialData={DATA} />);
+    await click(tabButton("channels"));
+    expect(detail().getAttribute("aria-label")).toBe("채널 · 멘션 detail");
+
+    await render(<EnterpriseBots initialData={{ ...DATA, channels: [] }} />);
+    expect(tabButton("channels")).toBeNull();
+    expect(tabButton("bots")?.getAttribute("aria-pressed")).toBe("true");
+    expect(detail().getAttribute("aria-label")).toBe("커넥터 · 권한 detail");
+    expect(detail().querySelector("[data-channel-invoke-preview]")).toBeNull();
+    const sharedCell = [...container.querySelectorAll<HTMLButtonElement>(".cockpit-strip .cockpit-cell")].find((c) => c.textContent?.includes("공유 채널"))!;
+    expect(sharedCell.hasAttribute("disabled")).toBe(true);
+    await click(sharedCell);
+    expect(tabButton("bots")?.getAttribute("aria-pressed")).toBe("true");
+    expect(detail().getAttribute("aria-label")).toBe("커넥터 · 권한 detail");
+
+    await render(<EnterpriseBots initialData={DATA} />);
+    expect(tabButton("channels")).toBeTruthy();
+  });
+
   it("disables Exec for a non-owner admin on a personal_terminal but keeps Stop and Revoke enabled", async () => {
     await render(<EnterpriseBots initialData={DATA} viewerId="u-admin" viewerRole="admin" />);
     await click(tabButton("terminals"));
@@ -173,25 +193,15 @@ describe("EnterpriseBots cockpit", () => {
     expect(dialog).toBeTruthy();
     expect(dialog.textContent).not.toMatch(/openbot/i);
 
-    const setInputValue = async (el: HTMLInputElement | HTMLSelectElement, value: string) => {
-      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
-      await act(async () => {
-        setter.call(el, value);
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-    };
-
-    await setInputValue(dialog.querySelector<HTMLInputElement>('input[aria-label="봇 이름"]')!, "Release Assistant");
-    await setInputValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 종류"]')!, "company");
-    await setInputValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="호출 권한"]')!, "company");
-    await setInputValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="데이터 범위"]')!, "team");
-    await setInputValue(
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="봇 이름"]')!, "Release Assistant");
+    await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 종류"]')!, "company");
+    await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="호출 권한"]')!, "company");
+    await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="데이터 범위"]')!, "team");
+    await setControlValue(
       dialog.querySelector<HTMLInputElement>('input[aria-label="웹훅 URL"]')!,
       "https://bots.example.com/hook",
     );
-    await setInputValue(
+    await setControlValue(
       dialog.querySelector<HTMLInputElement>('input[aria-label="역량"]')!,
       "deploy.check, logs.read",
     );
@@ -212,6 +222,50 @@ describe("EnterpriseBots cockpit", () => {
       }),
     );
     expect(container.querySelector("[data-issued-token]")?.textContent).toBe("pcp_bot_secret_once_123");
+  });
+
+  it("defaults 커넥터 연결 kind to company and submits without teamId", async () => {
+    const onCreateBot = vi.fn().mockResolvedValue(undefined);
+    await render(<EnterpriseBots initialData={{ ...DATA, channels: [] }} onCreateBot={onCreateBot} />);
+    await click(button("커넥터 연결"));
+
+    const dialog = container.querySelector('[role="dialog"][aria-label="커넥터 연결"]')!;
+    expect(dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 종류"]')!.value).toBe("company");
+    expect(dialog.querySelector('select[aria-label="봇 팀"]')).toBeNull();
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="봇 이름"]')!, "Company Helper");
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+
+    const payload = onCreateBot.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ name: "Company Helper", kind: "company" });
+    expect(payload).not.toHaveProperty("teamId");
+  });
+
+  it("requires and sends teamId only when connector kind is team", async () => {
+    const onCreateBot = vi.fn().mockResolvedValue(undefined);
+    await render(
+      <EnterpriseBots
+        initialData={DATA}
+        teams={[{ id: "team-1", name: "Platform" }, { id: "team-2", name: "Sales" }]}
+        onCreateBot={onCreateBot}
+      />,
+    );
+    await click(button("커넥터 연결"));
+
+    const dialog = container.querySelector('[role="dialog"][aria-label="커넥터 연결"]')!;
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="봇 이름"]')!, "Team Helper");
+    await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 종류"]')!, "team");
+    const teamSelect = dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 팀"]')!;
+    expect([...teamSelect.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["팀 선택...", "Platform", "Sales"]);
+
+    const submitBtn = [...dialog.querySelectorAll("button")].find((b) => b.getAttribute("type") === "submit")!;
+    expect(submitBtn.hasAttribute("disabled")).toBe(true);
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(onCreateBot).not.toHaveBeenCalled();
+
+    await setControlValue(teamSelect, "team-2");
+    expect(submitBtn.hasAttribute("disabled")).toBe(false);
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(onCreateBot).toHaveBeenCalledWith(expect.objectContaining({ name: "Team Helper", kind: "team", teamId: "team-2" }));
   });
 
   it("opens Register Terminal dialog and shows TerminalPairingBanner with env-var daemon & doctor commands on submit", async () => {
