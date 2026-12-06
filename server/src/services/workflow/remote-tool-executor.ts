@@ -189,6 +189,7 @@ export async function executeRemoteWorkflowTool(input: {
             error: `${reasonCode}: ${precheck.reason}`,
             data: {
               reasonCode,
+              failure: { schemaVersion: 1, code: "input_contract", retryability: "permanent" },
               checkpointPause: {
                 schemaVersion: "workflow.checkpoint-pause.v1",
                 reasonCode,
