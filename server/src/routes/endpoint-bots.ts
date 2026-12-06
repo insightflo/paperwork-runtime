@@ -3,22 +3,25 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import type { Db } from "@paperwork/db";
 import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
-import { assertCompanyAccess } from "./authz.js";
+import { accessService } from "../services/access.js";
+import { assertBoard, assertCompanyAccess } from "./authz.js";
+import { assertCompanyWriteAccess } from "./authz-write.js";
 import {
-  createEndpointBotPairingService, globalEndpointBotPairingStore,
+  canonicalizeFolderGrants, createEndpointBotPairingService, globalEndpointBotPairingStore,
   type EndpointBotPairingService, type EndpointBotPairingStore,
 } from "../services/endpoint-bot-pairing.js";
+import { createEndpointAuditStore, type EndpointAuditOutcome } from "../services/endpoint-task-audit.js";
 import {
-  createEndpointAuditStore, type EndpointAuditOutcome, type EndpointAuditStore,
-} from "../services/endpoint-task-audit.js";
+  createEndpointAuditDbStore, recordEndpointAdminActivity, type EndpointAuditStoreLike,
+} from "../services/endpoint-audit-db-store.js";
 import {
   ensurePersonalEndpointTables, listEndpointsDb, issuePairingCodeDb, completePairingByCodeDb,
   verifyDeviceTokenDb, recordHeartbeatDb, enqueueLocalTaskDb, pollPendingTasksDb, ackTaskResultDb,
+  revokeEndpointDb, updateEndpointFoldersDb,
 } from "../services/endpoint-bot-db-store.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 
 const endpointTablesReady = new WeakMap<Db, Promise<void>>();
-
 function ensureEndpointTables(db: Db): Promise<void> {
   const existing = endpointTablesReady.get(db);
   if (existing) return existing;
@@ -28,13 +31,9 @@ function ensureEndpointTables(db: Db): Promise<void> {
 }
 
 const folder = z.object({ path: z.string().min(1), mode: z.enum(["ro", "rw"]) }).strict();
-const cli = z.union([
-  z.string().min(1),
-  z.object({ id: z.string().min(1), binary: z.string().min(1), path: z.string().nullable(), available: z.boolean() }).strict(),
-]);
-const pairingInput = z.object({
-  botName: z.string().min(1), requestedFolders: z.array(folder),
-}).strict();
+const cli = z.union([z.string().min(1),
+  z.object({ id: z.string().min(1), binary: z.string().min(1), path: z.string().nullable(), available: z.boolean() }).strict()]);
+const pairingInput = z.object({ botName: z.string().min(1), requestedFolders: z.array(folder) }).strict();
 const pairInput = z.object({
   code: z.string().length(6), os: z.string().min(1), arch: z.string().min(1), detectedClis: z.array(cli),
 }).strict();
@@ -49,6 +48,7 @@ const taskInput = z.object({
   kind: z.enum(["read_file", "write_file", "list_dir", "shell_exec"]), targetPath: z.string().min(1),
   command: z.string().min(1).optional(), args: z.array(z.string()).optional(),
 }).strict();
+const folderUpdateInput = z.object({ allowedFolders: z.array(folder).max(64) }).strict();
 const auditQuery = z.object({ deviceId: z.string().min(1).optional(),
   limit: z.coerce.number().int().positive().optional() }).strict();
 
@@ -57,7 +57,6 @@ function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
   if (!result.success) throw badRequest("Validation error");
   return result.data;
 }
-
 function run(fn: (req: Request, res: Response) => void | Promise<void>) {
   return async (req: Request, res: Response, next: NextFunction) => {
     try { await fn(req, res); } catch (error) {
@@ -68,7 +67,6 @@ function run(fn: (req: Request, res: Response) => void | Promise<void>) {
     }
   };
 }
-
 function serviceError(error: unknown): HttpError | undefined {
   const message = error instanceof Error ? error.message : "";
   if (message === "invalid or expired pairing code") return notFound("Pairing code not found or expired");
@@ -80,7 +78,6 @@ function serviceError(error: unknown): HttpError | undefined {
     "unsafe Windows path", "absolute local path required"].includes(message)) return badRequest("Invalid endpoint request");
   return undefined;
 }
-
 async function serviceCall<T>(fn: () => T | Promise<T>): Promise<T> {
   try { return await fn(); } catch (error) {
     const mapped = serviceError(error);
@@ -88,28 +85,23 @@ async function serviceCall<T>(fn: () => T | Promise<T>): Promise<T> {
     throw new Error("Endpoint service failure");
   }
 }
-
 function param(req: Request, name: string): string {
   const value = req.params[name];
   return Array.isArray(value) ? value[0] : value ?? "";
 }
-
 function requireCompanyActor(req: Request, companyId: string) {
   if (!req.actor || req.actor.type === "none") throw unauthorized();
   if (req.actor.type !== "board" && req.actor.type !== "agent") throw forbidden();
   assertCompanyAccess(req, companyId);
 }
-
 function bodyCompanyId(req: Request): string | undefined {
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) return undefined;
   const value = (req.body as { companyId?: unknown }).companyId;
   return typeof value === "string" && value.trim() ? value : undefined;
 }
-
 async function requireDevice(req: Request, service: EndpointBotPairingService | ReturnType<typeof dbService>,
   deviceId: string): Promise<string> {
-  const headerCompany = req.get("x-company-id");
-  const payloadCompany = bodyCompanyId(req);
+  const headerCompany = req.get("x-company-id"), payloadCompany = bodyCompanyId(req);
   const companyId = headerCompany || payloadCompany;
   const match = /^Bearer ([^\s]+)$/i.exec(req.get("authorization") ?? "");
   if (!companyId?.trim() || (headerCompany && payloadCompany && headerCompany !== payloadCompany) || !match) {
@@ -120,12 +112,10 @@ async function requireDevice(req: Request, service: EndpointBotPairingService | 
   }
   return companyId;
 }
-
 function queryParam(req: Request, name: string): string | undefined {
   const value = req.query[name];
   return typeof value === "string" && value.trim() ? value : undefined;
 }
-
 function auditActorId(req: Request): string | undefined {
   return req.actor.type === "agent" ? req.actor.agentId : req.actor.userId;
 }
@@ -139,7 +129,6 @@ function publicEndpoint(endpoint: EndpointView) {
     allowedFolders: endpoint.allowedFolders, pendingOutboxCount: endpoint.pendingOutboxCount,
   };
 }
-
 function dbService(db: Db) {
   const bind = <Args extends unknown[], Result>(fn: (db: Db, ...args: Args) => Promise<Result>) =>
     (...args: Args) => ensureEndpointTables(db).then(() => fn(db, ...args));
@@ -150,21 +139,23 @@ function dbService(db: Db) {
       const paired = await completePairing(input);
       return { ...paired, tokenPreview: `sha256:${createHash("sha256").update(paired.deviceToken).digest("hex").slice(0, 8)}` };
     },
-    verifyDeviceToken: bind(verifyDeviceTokenDb),
-    recordHeartbeat: bind(recordHeartbeatDb), enqueueLocalTask: bind(enqueueLocalTaskDb),
-    pollPendingTasks: bind(pollPendingTasksDb), ackTaskResult: bind(ackTaskResultDb),
+    verifyDeviceToken: bind(verifyDeviceTokenDb), recordHeartbeat: bind(recordHeartbeatDb),
+    enqueueLocalTask: bind(enqueueLocalTaskDb), pollPendingTasks: bind(pollPendingTasksDb),
+    ackTaskResult: bind(ackTaskResultDb), revokeEndpoint: bind(revokeEndpointDb),
+    updateEndpointFolders: bind(updateEndpointFoldersDb),
   };
 }
 
-export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: EndpointAuditStore, db?: Db) {
+export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: EndpointAuditStoreLike, db?: Db) {
   const service = store ? createEndpointBotPairingService(store) : db ? dbService(db) : globalEndpointBotPairingStore;
-  const audit = auditStore ?? createEndpointAuditStore();
+  const audit = !store && !auditStore && db ? createEndpointAuditDbStore(db) : auditStore ?? createEndpointAuditStore();
+  const writeAccess = db ? accessService(db) : { getMembership: async () => null };
 
   // 감사 이벤트를 마스킹 스토어에 기록한다. botName은 페어링 레코드에서 표시용으로만 조회한다.
   async function auditTask(companyId: string, deviceId: string, outcome: EndpointAuditOutcome,
     task: { taskId?: string; kind?: string; targetPath?: string }, summary: string, actorId?: string) {
     const bot = (await serviceCall(() => service.listEndpoints(companyId))).find((e) => e.deviceId === deviceId)?.botName;
-    audit.record({
+    await audit.record({
       id: randomUUID(), companyId, deviceId, botName: bot ?? "unknown",
       taskId: task.taskId ?? "", kind: task.kind ?? "unknown", targetPath: task.targetPath ?? "",
       outcome, actorId, summary, createdAtMs: Date.now(),
@@ -172,13 +163,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }
 
   const router = Router();
-
   router.get("/companies/:companyId/endpoints", run(async (req, res) => {
     const companyId = param(req, "companyId");
     requireCompanyActor(req, companyId);
     res.json((await serviceCall(() => service.listEndpoints(companyId))).map(publicEndpoint));
   }));
-
   router.post("/companies/:companyId/endpoints/pairing-codes", run(async (req, res) => {
     const companyId = param(req, "companyId");
     requireCompanyActor(req, companyId);
@@ -187,7 +176,34 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       companyId, botName: body.botName, requestedFolders: body.requestedFolders,
     })));
   }));
-
+  router.delete("/companies/:companyId/endpoints/:deviceId", run(async (req, res) => {
+    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
+    requireCompanyActor(req, companyId);
+    assertBoard(req);
+    await assertCompanyWriteAccess(writeAccess, req, companyId);
+    const revoked = await serviceCall(() => service.revokeEndpoint(companyId, deviceId));
+    if (!revoked) throw notFound("Endpoint or task not found");
+    globalBotTerminalWsRegistry.revokeEndpointSocket(companyId, deviceId, "endpoint_revoked");
+    if (db) await recordEndpointAdminActivity(db, {
+      companyId, deviceId, action: "endpoint_bot.revoked", actorId: auditActorId(req), details: { revoked: true },
+    });
+    res.json({ revoked: true, deviceId });
+  }));
+  router.patch("/companies/:companyId/endpoints/:deviceId/folders", run(async (req, res) => {
+    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
+    requireCompanyActor(req, companyId);
+    assertBoard(req);
+    await assertCompanyWriteAccess(writeAccess, req, companyId);
+    const body = parse(folderUpdateInput, req.body);
+    const allowedFolders = canonicalizeFolderGrants(body.allowedFolders);
+    const updated = await serviceCall(() => service.updateEndpointFolders(companyId, deviceId, allowedFolders));
+    if (!updated) throw notFound("Endpoint or task not found");
+    if (db) await recordEndpointAdminActivity(db, {
+      companyId, deviceId, action: "endpoint_bot.folders_updated", actorId: auditActorId(req),
+      details: { allowedFolders: updated.allowedFolders },
+    });
+    res.json(publicEndpoint(updated));
+  }));
   router.post("/companies/:companyId/endpoints/:deviceId/tasks", run(async (req, res) => {
     const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
     requireCompanyActor(req, companyId);
@@ -208,14 +224,12 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       throw error;
     }
   }));
-
   router.post("/endpoints/pair", run(async (req, res) => {
     const body = parse(pairInput, req.body);
     res.status(201).json(await serviceCall(() => service.completePairing({
       code: body.code, os: body.os, arch: body.arch, detectedClis: body.detectedClis,
     })));
   }));
-
   router.post("/endpoints/:deviceId/heartbeat", run(async (req, res) => {
     const deviceId = param(req, "deviceId"), companyId = await requireDevice(req, service, deviceId);
     const body = parse(heartbeatInput, req.body);
@@ -223,13 +237,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       companyId, deviceId, detectedClis: body.detectedClis, pendingOutboxCount: body.pendingOutboxCount,
     }))));
   }));
-
   router.post("/endpoints/:deviceId/tasks/poll", run(async (req, res) => {
     const deviceId = param(req, "deviceId"), companyId = await requireDevice(req, service, deviceId);
     const body = parse(pollInput, req.body === undefined ? {} : req.body);
     res.json(await serviceCall(() => service.pollPendingTasks({ companyId, deviceId, limit: body.limit })));
   }));
-
   router.post("/endpoints/:deviceId/tasks/:taskId/ack", run(async (req, res) => {
     const deviceId = param(req, "deviceId"), taskId = param(req, "taskId");
     const companyId = await requireDevice(req, service, deviceId), body = parse(ackInput, req.body);
@@ -241,15 +253,15 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
         + (body.output ? ` output: ${body.output}` : "") + (body.error ? ` error: ${body.error}` : ""));
     res.json(result);
   }));
-
   router.get("/companies/:companyId/endpoints/audit", run(async (req, res) => {
     const companyId = param(req, "companyId");
     requireCompanyActor(req, companyId);
     const query = parse(auditQuery, {
       deviceId: queryParam(req, "deviceId"), limit: queryParam(req, "limit"),
     });
-    res.json({ items: audit.list(companyId, { deviceId: query.deviceId, limit: query.limit }), stats: audit.stats(companyId) });
+    const items = await audit.list(companyId, { deviceId: query.deviceId, limit: query.limit });
+    const stats = await audit.stats(companyId);
+    res.json({ items, stats });
   }));
-
   return router;
 }

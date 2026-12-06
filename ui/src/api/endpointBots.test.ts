@@ -36,8 +36,7 @@ const botRecord: EndpointBotRecord = {
   arch: "arm64",
   detectedClis: [{ id: "pi", binary: "pi", path: "/usr/local/bin/pi", available: true }],
   allowedFolders: [{ path: "/Users/kwak/Projects", mode: "rw" }],
-  tokenPreview: "sha256:abcd1234",
-  lastSeenMs: 1_730_000_000_000,
+  lastSeenAt: "2026-01-01T09:00:00.000Z",
   pendingOutboxCount: 0,
   online: true,
 };
@@ -91,6 +90,30 @@ describe("endpointBotsApi", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/companies/company-1/endpoints/device-1/tasks", expect.objectContaining({
       method: "POST",
       body: JSON.stringify(body),
+    }));
+  });
+
+  it("revokes an endpoint bot", async () => {
+    const payload = { revoked: true, deviceId: "device-1" };
+    const fetchMock: FetchMock = vi.fn(async () => mockResponse(200, payload));
+    setFetchMock(fetchMock);
+
+    await expect(endpointBotsApi.revoke("company-1", "device-1")).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith("/api/companies/company-1/endpoints/device-1", expect.objectContaining({
+      method: "DELETE",
+    }));
+  });
+
+  it("updates allowed folders for an endpoint bot", async () => {
+    const allowedFolders = [{ path: "/Users/kwak/Projects", mode: "rw" as const }];
+    const updated: EndpointBotRecord = { ...botRecord, allowedFolders };
+    const fetchMock: FetchMock = vi.fn(async () => mockResponse(200, updated));
+    setFetchMock(fetchMock);
+
+    await expect(endpointBotsApi.updateFolders("company-1", "device-1", allowedFolders)).resolves.toEqual(updated);
+    expect(fetchMock).toHaveBeenCalledWith("/api/companies/company-1/endpoints/device-1/folders", expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ allowedFolders }),
     }));
   });
 

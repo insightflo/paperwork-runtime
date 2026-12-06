@@ -20,8 +20,7 @@ export interface EndpointBotRecord {
   arch: string;
   detectedClis: EndpointDetectedCli[];
   allowedFolders: EndpointFolderGrant[];
-  tokenPreview: string;
-  lastSeenMs: number;
+  lastSeenAt: string;
   pendingOutboxCount: number;
   online: boolean;
 }
@@ -114,5 +113,14 @@ export const endpointBotsApi = {
     api.post<LocalTaskRecord>(
       `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/tasks`,
       body,
+    ),
+  revoke: (companyId: string, deviceId: string) =>
+    api.delete<{ revoked: true; deviceId: string }>(
+      `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}`,
+    ),
+  updateFolders: (companyId: string, deviceId: string, allowedFolders: EndpointFolderGrant[]) =>
+    api.patch<EndpointBotRecord>(
+      `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/folders`,
+      { allowedFolders },
     ),
 };

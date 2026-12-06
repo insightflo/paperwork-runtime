@@ -10,7 +10,7 @@ import { PageSkeleton } from "../components/PageSkeleton";
 import { cn } from "../lib/utils";
 
 const DEFAULT_BOT_NAME = "my-bot";
-const DEFAULT_FOLDER = "~/Projects";
+const DEFAULT_FOLDER = "/Users/me/Projects";
 
 const CARD_SURFACE =
   "tactile-card rounded-xl border border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_14px_36px_-18px_rgba(0,0,0,0.7)]";
@@ -30,13 +30,15 @@ const buttonClass =
 
 /** Map an API endpoint-bot record to the display-only summary the status list expects. */
 function toSummary(record: EndpointBotRecord): EndpointBotSummary {
+  const parsedLastSeenAt = Date.parse(record.lastSeenAt);
+  const lastSeenAt = Number.isFinite(parsedLastSeenAt) ? new Date(parsedLastSeenAt).toISOString() : "";
   return {
     deviceId: record.deviceId,
     botName: record.botName,
     os: record.os,
     arch: record.arch,
     online: record.online,
-    lastSeenAt: new Date(record.lastSeenMs).toISOString(),
+    lastSeenAt,
     detectedClis: record.detectedClis.map((cli) => (typeof cli === "string" ? cli : cli.id)),
     allowedFolders: record.allowedFolders.map((grant) => ({ path: grant.path, mode: grant.mode })),
     pendingOutboxCount: record.pendingOutboxCount,
@@ -182,6 +184,9 @@ export function PersonalEndpoints({ companyId: companyIdProp }: PersonalEndpoint
             </select>
           </label>
         </div>
+        <p className="text-xs leading-5 text-slate-500 dark:text-[#8b97ad]">
+          허용 폴더는 `~` 또는 `..` 없이 절대 경로로 입력하세요.
+        </p>
 
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-200/70 pt-4 dark:border-white/[0.07]">
           <button
