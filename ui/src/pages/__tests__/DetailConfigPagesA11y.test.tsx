@@ -130,9 +130,6 @@ vi.mock("../../components/InlineEditor", () => ({
   InlineEditor: (props: { as?: "h1" | "h2" | "p" | "span"; className?: string; value: string }) =>
     createElement(props.as ?? "span", { className: props.className }, props.value),
 }));
-vi.mock("../../components/ChannelCollaborationBoard", () => ({
-  ChannelCollaborationBoard: () => createElement("div", { "data-testid": "board-stub" }),
-}));
 vi.mock("../../components/agent-detail/AgentOverview", () => ({ AgentOverview: () => null }));
 vi.mock("../../components/agent-detail/PromptsTab", () => ({ PromptsTab: () => null }));
 vi.mock("../../components/agent-detail/RunViews", () => ({ RunsTab: () => null }));
@@ -204,12 +201,12 @@ describe("AgentDetail accessibility", () => {
 });
 
 describe("ChannelConfig accessibility", () => {
-  it("gives every button an explicit type on the board view", () => {
+  it("gives every button an explicit type on the Telegram view", () => {
     const html = renderToStaticMarkup(createElement(ChannelConfig));
     const buttons = buttonTags(html);
     expect(buttons.length).toBeGreaterThan(0);
     for (const tag of buttons) {
-      expect(tag, `button needs an explicit type: ${tag}`).toMatch(/\stype="button"/);
+      expect(tag, `button needs an explicit type: ${tag}`).toMatch(/\stype="(?:button|submit)"/);
     }
     expect(html).toContain('aria-label="Channel summary"');
   });

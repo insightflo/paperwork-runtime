@@ -106,12 +106,11 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     expect(link("/RES/quality")).not.toBeNull();
   });
 
-  it("keeps personal endpoints and workspace primitives inside the expanded tools section", async () => {
+  it("keeps personal endpoints and telegram inside the expanded tools section and hides stub menus", async () => {
     await renderSidebar();
     const destinations = [
       ["/RES/personal-endpoints", "개인 단말 봇"],
-      ["/RES/workspace-primitives", "공유 표 · 대기"],
-      ["/channel-config", "Channel"],
+      ["/channel-config", "Telegram"],
     ] as const;
     for (const [href] of destinations) expect(link(href)).toBeNull();
     expect(link("/channels")?.textContent).toBe("Threads");
@@ -126,9 +125,11 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
       expect(link(href)?.textContent).toBe(label);
       expect(document.getElementById(contentId)?.contains(link(href))).toBe(true);
     }
+    expect(link("/RES/learning-review")).toBeNull();
+    expect(link("/RES/workspace-primitives")).toBeNull();
   });
 
-  it.each(["/RES/personal-endpoints", "/RES/workspace-primitives"])(
+  it.each(["/RES/personal-endpoints"])(
     "shows the active dot on %s only while tools are collapsed",
     async (pathname) => {
       window.history.replaceState({}, "", pathname);

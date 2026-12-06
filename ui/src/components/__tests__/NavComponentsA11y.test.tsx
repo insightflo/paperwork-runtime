@@ -176,7 +176,7 @@ describe("NavComponentsA11y", () => {
 
     const channelConfig = host.querySelector<HTMLAnchorElement>('a[href="/channel-config"]');
     expect(channelConfig).not.toBeNull();
-    expect(channelConfig!.textContent).toBe("Channel");
+    expect(channelConfig!.textContent).toBe("Telegram");
     expect(threads!.textContent).not.toBe(channelConfig!.textContent);
   });
 
