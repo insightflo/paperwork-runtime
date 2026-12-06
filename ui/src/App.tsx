@@ -271,6 +271,7 @@ function boardRoutes() {
       <Route path="scheduler" element={lazyRoute(<SchedulerConfig />)} />
       {/* Legacy prefixed channel-config URL → 전역(프리픽스 없는) /channel-config 로 유도한다. */}
       <Route path="channels" element={<Navigate to="/channel-config" replace />} />
+      <Route path="channel-config" element={<Navigate to="/channel-config" replace />} />
       <Route path="bots" element={lazyRoute(<EnterpriseBots />)} />
       <Route path="worktree/rules" element={lazyRoute(<WorktreeRules />)} />
       <Route path="worktree/proposals" element={lazyRoute(<WorktreeProposals />)} />
@@ -364,6 +365,17 @@ function CompanyRootRedirect() {
   return <Navigate to={`/${targetCompany.issuePrefix}/missions`} replace />;
 }
 
+const UNPREFIXED_BOARD_REDIRECT_PATHS = [
+  "companies", "quality", "issues", "issues/:issueId", "workflows",
+  "skills/*", "instructions", "human-operator", "bots", "agents",
+  "agents/new", "agents/:agentId", "agents/:agentId/:tab", "agents/:agentId/runs/:runId", "projects",
+  "projects/:projectId", "projects/:projectId/overview", "projects/:projectId/issues", "projects/:projectId/issues/:filter",
+  "projects/:projectId/configuration", "projects/:projectId/budget", "execution-workspaces/:workspaceId", "learning-review",
+  "personal-endpoints", "workspace-primitives", "dashboard", "company/settings", "org",
+  "missions", "missions/:missionId", "approvals", "approvals/:filter", "costs",
+  "agent-wiki", "activity", "inbox", "inbox/:filter",
+] as const;
+
 function UnprefixedBoardRedirect() {
   const location = useLocation();
   const { companies, selectedCompany, loading } = useCompany();
@@ -451,28 +463,9 @@ export function App() {
             <Route path="rules" element={lazyRoute(<WorktreeRules />)} />
             <Route path="proposals" element={lazyRoute(<WorktreeProposals />)} />
           </Route>
-          <Route path="companies" element={<UnprefixedBoardRedirect />} />
-          <Route path="quality" element={<UnprefixedBoardRedirect />} />
-          <Route path="issues" element={<UnprefixedBoardRedirect />} />
-          <Route path="issues/:issueId" element={<UnprefixedBoardRedirect />} />
-          <Route path="workflows" element={<UnprefixedBoardRedirect />} />
-          <Route path="skills/*" element={<UnprefixedBoardRedirect />} />
-          <Route path="instructions" element={<UnprefixedBoardRedirect />} />
-          <Route path="human-operator" element={<UnprefixedBoardRedirect />} />
-          <Route path="bots" element={<UnprefixedBoardRedirect />} />
+          {UNPREFIXED_BOARD_REDIRECT_PATHS.map((p) => <Route key={p} path={p} element={<UnprefixedBoardRedirect />} />)}
           <Route path="settings" element={<LegacySettingsRedirect />} />
           <Route path="settings/*" element={<LegacySettingsRedirect />} />
-          <Route path="agents" element={<UnprefixedBoardRedirect />} />
-          <Route path="agents/new" element={<UnprefixedBoardRedirect />} />
-          <Route path="agents/:agentId" element={<UnprefixedBoardRedirect />} />
-          <Route path="agents/:agentId/:tab" element={<UnprefixedBoardRedirect />} />
-          <Route path="agents/:agentId/runs/:runId" element={<UnprefixedBoardRedirect />} />
-          <Route path="projects" element={<UnprefixedBoardRedirect />} />
-          <Route path="projects/:projectId" element={<UnprefixedBoardRedirect />} />
-          <Route path="projects/:projectId/overview" element={<UnprefixedBoardRedirect />} />
-          <Route path="projects/:projectId/issues" element={<UnprefixedBoardRedirect />} />
-          <Route path="projects/:projectId/issues/:filter" element={<UnprefixedBoardRedirect />} />
-          <Route path="projects/:projectId/configuration" element={<UnprefixedBoardRedirect />} />
           <Route path=":companyPrefix" element={<Layout />}>
             {boardRoutes()}
           </Route>
