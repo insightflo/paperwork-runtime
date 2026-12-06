@@ -208,10 +208,10 @@ describeEmbeddedPostgres("heartbeat session hygiene", () => {
 		expect(adapterCalls[0]?.context.paperclipPreviousSessionId).toBe("legacy-shared-session");
 	});
 
-	it("rotates a session whose resumed message history exceeds the default 60-message cap", async () => {
+	it("rotates a session whose resumed message history exceeds the default 180-message cap", async () => {
 		const { agentId, companyId, issueId, missionId } =
 			await seedSessionHygieneFixture(db, { adapterType: "pi_local" });
-		const sessionFile = await writeOversizedSessionFile(61);
+		const sessionFile = await writeOversizedSessionFile(181);
 		tempDirs.push(path.dirname(sessionFile));
 		await seedLegacySessionState(db, {
 			agentId,
@@ -250,11 +250,11 @@ describeEmbeddedPostgres("heartbeat session hygiene", () => {
 
 		expect(adapterCalls).toHaveLength(1);
 		expect(adapterCalls[0]?.sessionId).toBeNull();
-		expect(adapterCalls[0]?.context.paperclipSessionRotationReason).toContain("session exceeded 60 messages");
+		expect(adapterCalls[0]?.context.paperclipSessionRotationReason).toContain("session exceeded 180 messages");
 		expect(adapterCalls[0]?.context.paperclipPreviousSessionId).toBe(sessionFile);
 	});
 
-	it.each([5, 45, 60])("resumes a %i-message session under the default 60-message cap on the same mission and issue", async (messageCount) => {
+	it.each([5, 45, 135, 180])("resumes a %i-message session under the default 180-message cap on the same mission and issue", async (messageCount) => {
 		const { agentId, companyId, issueId, missionId } =
 			await seedSessionHygieneFixture(db, { adapterType: "pi_local" });
 		const sessionFile = await writeOversizedSessionFile(messageCount);

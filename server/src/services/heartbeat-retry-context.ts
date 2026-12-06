@@ -1,9 +1,8 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { agents, heartbeatRuns, issues, workflowStepRuns, type Db } from "@paperwork/db";
-import { countSessionFileMessages, hasSessionCompactionThresholds, TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperwork/adapter-utils";
+import { countSessionFileMessages, hasSessionCompactionThresholds, resolveSessionCompactionPolicy, TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY } from "@paperwork/adapter-utils";
 import { parseObject } from "../adapters/utils.js";
 import { readNonEmptyString } from "./heartbeat-run-context.js";
-import { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";
 import {
   formatCount,
   readRawUsageTotals,
@@ -187,11 +186,13 @@ export async function evaluateSessionCompaction(db: Db, input: {
   sessionId: string | null;
   issueId: string | null;
   missionId?: string | null;
+  isTurnBudgetContinuation?: boolean;
 }): Promise<SessionCompactionDecision> {
   const { agent, sessionId, issueId } = input;
   const inactive = { rotate: false, reason: null, handoffMarkdown: null, handoffArtifact: null, previousRunId: null };
   if (!sessionId) return inactive;
-  const policy = parseSessionCompactionPolicy(agent);
+  const resolvedPolicy = resolveSessionCompactionPolicy(agent.adapterType, agent.runtimeConfig);
+  const { policy } = resolvedPolicy;
   if (!policy.enabled || !hasSessionCompactionThresholds(policy)) return inactive;
   const fetchLimit = Math.max(policy.maxSessionRuns > 0 ? policy.maxSessionRuns + 1 : 0, 4);
   const runs = await db.select({ id: heartbeatRuns.id, createdAt: heartbeatRuns.createdAt, usageJson: heartbeatRuns.usageJson, resultJson: heartbeatRuns.resultJson, error: heartbeatRuns.error })
@@ -209,10 +210,13 @@ export async function evaluateSessionCompaction(db: Db, input: {
     ? Math.max(0, (new Date(latestRun.createdAt).getTime() - new Date(oldestRun.createdAt).getTime()) / (1000 * 60 * 60))
     : 0;
   let reason: string | null = null;
-  if (policy.maxSessionMessages > 0) {
-    const sessionMessageCount = await countSessionFileMessages(sessionId, { stopAfter: policy.maxSessionMessages });
-    if (sessionMessageCount !== null && sessionMessageCount > policy.maxSessionMessages) {
-      reason = `session exceeded ${policy.maxSessionMessages} messages`;
+  const effectiveMaxSessionMessages = policy.maxSessionMessages > 0 && input.isTurnBudgetContinuation
+    && resolvedPolicy.explicitOverride.maxSessionMessages === undefined
+    ? policy.maxSessionMessages * 2 : policy.maxSessionMessages;
+  if (effectiveMaxSessionMessages > 0) {
+    const sessionMessageCount = await countSessionFileMessages(sessionId, { stopAfter: effectiveMaxSessionMessages });
+    if (sessionMessageCount !== null && sessionMessageCount > effectiveMaxSessionMessages) {
+      reason = `session exceeded ${effectiveMaxSessionMessages} messages`;
     }
   }
   if (!reason && policy.maxSessionRuns > 0 && runs.length > policy.maxSessionRuns) {
@@ -282,6 +286,7 @@ export async function evaluateTurnBudgetContinuationRotation(db: Db, input: {
     issueId: input.issueId,
     missionId: input.missionId,
     sessionId: input.sessionId,
+    isTurnBudgetContinuation: true,
   });
   return compacted.rotate && compacted.reason
     ? {
