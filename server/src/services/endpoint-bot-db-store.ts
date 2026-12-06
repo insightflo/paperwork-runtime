@@ -6,8 +6,8 @@ import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { personalEndpointBots as bots, personalEndpointPairingCodes as codes,
   personalEndpointTasks as tasks } from "@paperwork/db/schema/personal_endpoint_bots";
-import { createEndpointBotPairingService, createMemoryEndpointBotPairingStore,
-  type DetectedCli, type LocalTask, type StoredEndpoint } from "./endpoint-bot-pairing.js";
+import { canonicalizeFolderGrants, createEndpointBotPairingService, createMemoryEndpointBotPairingStore,
+  type DetectedCli, type EndpointRecord, type FolderGrant, type LocalTask, type StoredEndpoint } from "./endpoint-bot-pairing.js";
 
 type Service = ReturnType<typeof createEndpointBotPairingService>;
 type Input<K extends keyof Service> = Parameters<Service[K]>[0];
@@ -157,4 +157,19 @@ export async function ackTaskResultDb(db: Db, input: Input<"ackTaskResult">): Pr
     if (!existing) throw new Error("task not found");
     return taskView(existing);
   });
+}
+
+export async function revokeEndpointDb(db: Db, companyId: string, deviceId: string): Promise<boolean> {
+  required(companyId); required(deviceId);
+  const rows = await db.update(bots).set({ revokedAt: sql`now()` }).where(botScope({ companyId, deviceId }))
+    .returning({ deviceId: bots.deviceId });
+  return rows.length > 0;
+}
+export async function updateEndpointFoldersDb(db: Db, companyId: string, deviceId: string,
+  grants: FolderGrant[]): Promise<EndpointRecord | null> {
+  required(companyId); required(deviceId);
+  const allowedFolders = canonicalizeFolderGrants(grants);
+  const [row] = await db.update(bots).set({ allowedFoldersJson: allowedFolders }).where(botScope({ companyId, deviceId }))
+    .returning();
+  return row ? validator(row).listEndpoints(companyId, Date.now())[0] ?? null : null;
 }
