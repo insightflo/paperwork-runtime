@@ -20,6 +20,11 @@ import {
   listCompanyKbTree,
   setKbNodeCertified,
 } from "../services/knowledge/kb-tree-admin.js";
+import {
+  createKnowledgeBase,
+  deleteKnowledgeNode,
+  patchKnowledgeNode,
+} from "../services/knowledge/kb-crud.js";
 
 function resolveScopedAgentId(req: Request): string | undefined {
   if (req.actor.type === "board") return undefined;
@@ -152,6 +157,69 @@ export function knowledgeBasesRoutes(db: Db) {
         actorId: actor.actorId,
       });
       res.status(result.created ? 201 : 200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/companies/:companyId/knowledge-bases", async (req, res, next) => {
+    try {
+      assertBoard(req);
+      const { companyId } = req.params;
+      await assertCompanyWriteAccess(access, req, companyId);
+      const actor = getActorInfo(req);
+      const created = await createKnowledgeBase(db, {
+        companyId,
+        actorId: actor.actorId,
+        actorType: actor.actorType,
+        body: req.body ?? {},
+      });
+      res.status(201).json(created);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch("/companies/:companyId/knowledge-bases/nodes/:nodeId", async (req, res, next) => {
+    try {
+      assertBoard(req);
+      const { companyId, nodeId } = req.params;
+      await assertCompanyWriteAccess(access, req, companyId);
+      const actor = getActorInfo(req);
+      const node = await patchKnowledgeNode(db, {
+        companyId,
+        nodeId,
+        actorId: actor.actorId,
+        actorType: actor.actorType,
+        body: req.body ?? {},
+      });
+      res.json(node);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete("/companies/:companyId/knowledge-bases/nodes/:nodeId", async (req, res, next) => {
+    try {
+      assertBoard(req);
+      const { companyId, nodeId } = req.params;
+      await assertCompanyWriteAccess(access, req, companyId);
+      const actor = getActorInfo(req);
+      const rawMode = typeof req.query.childrenMode === "string" && req.query.childrenMode.trim()
+        ? req.query.childrenMode.trim()
+        : "reparent";
+      if (rawMode !== "reparent" && rawMode !== "cascade") {
+        throw badRequest("childrenMode must be reparent or cascade");
+      }
+      const result = await deleteKnowledgeNode(db, {
+        companyId,
+        nodeId,
+        actorId: actor.actorId,
+        actorType: actor.actorType,
+        force: req.query.force === "true",
+        childrenMode: rawMode,
+      });
+      res.json(result);
     } catch (err) {
       next(err);
     }
