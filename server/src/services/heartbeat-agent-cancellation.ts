@@ -21,7 +21,11 @@ function cancellationReleaseIsHeld(value: unknown): boolean {
   return kind === "release_deferred" || kind === "release_held";
 }
 
-export function publishHeartbeatRunStatus(publish: typeof publishLiveEvent, updated: HeartbeatRun) {
+export function publishHeartbeatRunStatus(
+  publish: typeof publishLiveEvent,
+  updated: HeartbeatRun,
+  opts?: { willRetry?: boolean; autoRetryScheduled?: boolean; fallbackScheduled?: boolean },
+) {
   publish({
     companyId: updated.companyId,
     type: "heartbeat.run.status",
@@ -35,6 +39,9 @@ export function publishHeartbeatRunStatus(publish: typeof publishLiveEvent, upda
       errorCode: updated.errorCode ?? null,
       startedAt: updated.startedAt ? new Date(updated.startedAt).toISOString() : null,
       finishedAt: updated.finishedAt ? new Date(updated.finishedAt).toISOString() : null,
+      ...(opts?.willRetry ? { willRetry: true } : {}),
+      ...(opts?.autoRetryScheduled ? { autoRetryScheduled: true } : {}),
+      ...(opts?.fallbackScheduled ? { fallbackScheduled: true } : {}),
     },
   });
 }

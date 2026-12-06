@@ -20,6 +20,7 @@ import { adapterFallbackEligibility } from "./heartbeat-fallback-eligibility.js"
 import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
 import { readNonEmptyString, resolveAdapterFallbackAttempt } from "./heartbeat-run-context.js";
 import { isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
+import { publishLiveEvent } from "./live-events.js";
 import { globalUsageLimitGate } from "./usage-limit-gate.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
@@ -95,52 +96,68 @@ export async function recoverExecutionStaleTimeoutRun(deps: HeartbeatOrphanReape
     error: timeoutMessage,
     errorCode: "execution_stale_timeout",
     finishedAt: now,
-  }, { expectedStatuses: ["running"] });
-  await deps.setWakeupStatus(run.wakeupRequestId, "timed_out", {
-    finishedAt: now,
-    error: timeoutMessage,
-  });
-  let reaped = false;
-  if (timedOutRun) {
-    await deps.appendRunEvent(timedOutRun, await deps.nextRunEventSeq(timedOutRun.id), {
-      eventType: "lifecycle",
-      stream: "system",
-      level: "error",
-      message: timeoutMessage,
-      payload: {
-        activeExecution: hasActiveExecution,
-        trackedProcess: Boolean(trackedProcess),
-        activeExecutionTimeoutMs,
-        ...(staleBudget.instruction ? { operatorInstructionId: staleBudget.instruction.id, effectiveActiveExecutionTimeoutMs: staleBudget.timeoutMs } : {}),
-      },
+  }, { expectedStatuses: ["running"], deferLiveEvent: true });
+  let fallbackRun: HeartbeatRunRow | null = null;
+  let publishedStatus = false;
+  const publishOnce = () => {
+    if (publishedStatus || !timedOutRun) return;
+    publishedStatus = true;
+    const fallbackScheduled = Boolean(fallbackRun);
+    deps.publishHeartbeatRunStatus(publishLiveEvent, timedOutRun, {
+      willRetry: fallbackScheduled,
+      fallbackScheduled,
     });
-    // [recovery liveness hardening] per-run isolation: 이 run 의 terminal 처리(release,
-    // finalize, startNext) 중 어느 단계가 실패/정지해도 전체 sweep 과 recovery lane 을
-    // 중단시키지 않고 다음 run 으로 진행한다.
-    try {
-      const agent = await deps.getAgent(run.agentId);
-      const fallbackRun = await enqueueStaleTimeoutFallback(deps, timedOutRun, agent, now);
-      if (fallbackRun) {
-        await deps.appendRunEvent(timedOutRun, await deps.nextRunEventSeq(timedOutRun.id), {
-          eventType: "lifecycle",
-          stream: "system",
-          level: "warn",
-          message: `${timeoutMessage}; queued adapter fallback ${fallbackRun.id}`,
-          payload: { fallbackRunId: fallbackRun.id },
-        });
-      } else {
-        await deps.releaseIssueExecutionAndPromote(timedOutRun, { skipLocked: true });
-        const terminalRun = await deps.getRun(timedOutRun.id);
-        if (terminalRun && isTerminalHeartbeatRunStatus(terminalRun.status)) {
-          await deps.settleHeartbeatAfterExecution(deps.db, terminalRun, now);
+  };
+  let reaped = false;
+  try {
+    await deps.setWakeupStatus(run.wakeupRequestId, "timed_out", {
+      finishedAt: now,
+      error: timeoutMessage,
+    });
+    if (timedOutRun) {
+      await deps.appendRunEvent(timedOutRun, await deps.nextRunEventSeq(timedOutRun.id), {
+        eventType: "lifecycle",
+        stream: "system",
+        level: "error",
+        message: timeoutMessage,
+        payload: {
+          activeExecution: hasActiveExecution,
+          trackedProcess: Boolean(trackedProcess),
+          activeExecutionTimeoutMs,
+          ...(staleBudget.instruction ? { operatorInstructionId: staleBudget.instruction.id, effectiveActiveExecutionTimeoutMs: staleBudget.timeoutMs } : {}),
+        },
+      });
+      // [recovery liveness hardening] per-run isolation: 이 run 의 terminal 처리(release,
+      // finalize, startNext) 중 어느 단계가 실패/정지해도 전체 sweep 과 recovery lane 을
+      // 중단시키지 않고 다음 run 으로 진행한다.
+      try {
+        const agent = await deps.getAgent(run.agentId);
+        fallbackRun = await enqueueStaleTimeoutFallback(deps, timedOutRun, agent, now);
+        publishOnce();
+        if (fallbackRun) {
+          await deps.appendRunEvent(timedOutRun, await deps.nextRunEventSeq(timedOutRun.id), {
+            eventType: "lifecycle",
+            stream: "system",
+            level: "warn",
+            message: `${timeoutMessage}; queued adapter fallback ${fallbackRun.id}`,
+            payload: { fallbackRunId: fallbackRun.id },
+          });
+        } else {
+          await deps.releaseIssueExecutionAndPromote(timedOutRun, { skipLocked: true });
+          const terminalRun = await deps.getRun(timedOutRun.id);
+          if (terminalRun && isTerminalHeartbeatRunStatus(terminalRun.status)) {
+            await deps.settleHeartbeatAfterExecution(deps.db, terminalRun, now);
+          }
         }
+        await deps.finalizeAgentStatus(run.agentId, "timed_out");
+        await deps.startNextQueuedRunForAgent(run.agentId);
+        reaped = true;
+      } catch (err) {
+        logger.warn({ err, runId: run.id }, "failed to finalize timed-out run; continuing sweep");
       }
-      await deps.finalizeAgentStatus(run.agentId, "timed_out");
-      await deps.startNextQueuedRunForAgent(run.agentId);
-      reaped = true;
-    } catch (err) {
-      logger.warn({ err, runId: run.id }, "failed to finalize timed-out run; continuing sweep");
     }
+  } finally {
+    publishOnce();
   }
   // Agent self-learning wiki (Phase 1): execution stale(hang) 패턴 기록 (non-blocking).
   fireWikiRecord(deps.wikiSvc, {
