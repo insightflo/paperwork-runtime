@@ -3,6 +3,59 @@ import { isSensitiveToolEnvKey } from "../tool-env-sensitivity.js";
 export function displayRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
+const URL_SCHEME_RE = /\b([a-z][a-z0-9+.-]*):\/\//gi;
+
+function isSafeHttpUrlToken(text: string, start: number, rawToken: string): string | null {
+  if (!rawToken) return null;
+  const prevChar = start > 0 ? text[start - 1]! : "";
+  const afterToken = text.slice(start + rawToken.length);
+  const nextChar = afterToken[0] ?? "";
+  const quoted = prevChar === '"' || prevChar === "'";
+  if (quoted) {
+    if (nextChar !== prevChar || (afterToken.length > 1 && !/[\s,}\]):;]/.test(afterToken[1]!))) return null;
+  } else if (nextChar !== "" && !/[\s,)}\];]/.test(nextChar)) {
+    return null;
+  }
+  const afterScheme = rawToken.slice(rawToken.indexOf("://") + 3);
+  const rawAuthority = afterScheme.split(/[/?#]/, 1)[0] ?? "";
+  if (rawToken.includes("@") || !rawAuthority || !rawAuthority.includes(".") || rawAuthority.includes(":")) return null;
+  if (!quoted && !afterScheme.includes("/") && nextChar !== "" && /^[\s\S]*?@/.test(afterToken.split("://", 1)[0] ?? "")) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawToken);
+    if (parsed.username || parsed.password || parsed.port || !parsed.hostname.includes(".")) return null;
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeUrls(text: string): string {
+  let out = "";
+  let cursor = 0;
+  URL_SCHEME_RE.lastIndex = 0;
+  while (true) {
+    const match = URL_SCHEME_RE.exec(text);
+    if (!match) break;
+    const start = match.index;
+    if (start < cursor) continue;
+    out += text.slice(cursor, start);
+    const scheme = (match[1] ?? "").toLowerCase();
+    const rest = text.slice(start);
+    if (scheme !== "http" && scheme !== "https") return `${out}[REDACTED_URL]`;
+    const rawToken = rest.match(/^https?:\/\/[^\s<>"'`,;)}\]\\]+/i)?.[0] ?? "";
+    const safeUrl = isSafeHttpUrlToken(text, start, rawToken);
+    if (!safeUrl) return `${out}[REDACTED_URL]`;
+    out += safeUrl;
+    cursor = start + rawToken.length;
+    URL_SCHEME_RE.lastIndex = cursor;
+  }
+  return out + text.slice(cursor);
+}
+
 /** Display only. Never interpret the sanitized text as a command or a decision. */
 export function toolRecoverySafeText(value: unknown, secrets: string[] = [], max = 600): string {
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return "unavailable";
@@ -11,17 +64,9 @@ export function toolRecoverySafeText(value: unknown, secrets: string[] = [], max
   // A header value can contain a scheme, spaces and commas. Suppress the whole
   // diagnostic line tail rather than guessing which token is the credential.
   text = text.replace(/\b(?:proxy-)?authorization["']?\s*[=:]\s*[^\r\n]*/gi, "Authorization: [REDACTED]");
-  // Diagnostic text has no trustworthy URL boundary: quotes and even newlines
-  // can occur inside userinfo. Consume the entire remaining fragment, not a
-  // token prefix. Sacrifice trailing detail for credential/ambiguous URLs.
-  text = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[\s\S]*/i, raw => {
-    if (/[\s<>"'`]/.test(raw)) return "[REDACTED_URL]";
-    try {
-      const url = new URL(raw);
-      if (url.username || url.password) return "[REDACTED_URL]";
-      url.search = ""; url.hash = ""; return url.toString();
-    } catch { return "[REDACTED_URL]"; }
-  });
+  // Fail closed for non-http(s) schemes and any ambiguous/credential-bearing URL
+  // while preserving credential-free http(s) URLs inside JSON/diagnostic strings.
+  text = sanitizeUrls(text);
   text = text.replace(/(["'])([\w-]+)\1\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,}\s]+)/g,
     (match, quote: string, key: string) => isSensitiveToolEnvKey(key) ? `${quote}${key}${quote}:"[REDACTED]"` : match);
   text = text.replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [REDACTED]");

@@ -16,6 +16,22 @@ import { isQaRebindConsumer, persistQaRebindCandidate } from "./qa-rebind-candid
 import { readQaRebindContext } from "./qa-rebind-evidence.js";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 import { readCollectTargetNotFound } from "./collect-target-fallback.js";
+import { readToolStepProducerFailure, type ToolStepProducerFailure } from "../missions/tool-step-producer-failure.js";
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readPrecheckPermanentFailure(input: WorkflowToolResultInput): ToolStepProducerFailure | undefined {
+  if (input.failure !== undefined || input.success || !isPlainRecord(input.data)) return undefined;
+  if (input.data.reasonCode !== "collect_url_precheck_failed") return undefined;
+  const pause = input.data.checkpointPause;
+  if (!isPlainRecord(pause) || pause.schemaVersion !== "workflow.checkpoint-pause.v1" || pause.reasonCode !== "collect_url_precheck_failed") {
+    return undefined;
+  }
+  const parsed = readToolStepProducerFailure(input.data.failure);
+  return parsed !== null && parsed.retryability === "permanent" ? parsed : undefined;
+}
 
 type CompletionRow = { run: typeof workflowRuns.$inferSelect; stepRun: typeof workflowStepRuns.$inferSelect };
 export type ToolCompletionPreparationHooks = Pick<WorkflowToolResultAcceptanceHooks,
@@ -51,13 +67,15 @@ export async function prepareToolCompletion(
   const producedArtifactSha256 = artifactPath && input.success ? await readArtifactDigest(artifactPath) : null;
   const deleteAfterUse = step?.executionControls?.deleteAfterUse === true
     || getMetadataRecord(existingMetadata, "executionControls").deleteAfterUse === true;
+  const hoistedFailure = input.failure === undefined ? readPrecheckPermanentFailure(input) : undefined;
+  const effectiveFailure = input.failure !== undefined ? input.failure : hoistedFailure;
   const baseToolResult = {
     requestId: input.requestId ?? row.stepRun.lastDispatchRequestId ?? null,
     toolName: input.toolName ?? null, success: input.success, stdout: input.stdout ?? null,
     ...(input.data === undefined ? {} : { data: toolArtifactReceipt ? { ...artifactDataRecord, artifactPath: undefined, rawPath: undefined } : input.data }),
     ...(artifactPath ? { artifactPath, ...(producedArtifactSha256 ? { artifactSha256: producedArtifactSha256 } : {}) } : {}),
     stderr: input.stderr ?? null, exitCode: input.exitCode ?? null, error: input.error ?? null, completedAt: now.toISOString(),
-    ...(input.failure === undefined ? {} : { failure: input.failure }),
+    ...(effectiveFailure === undefined ? {} : { failure: effectiveFailure }),
   };
   const toolResult = input.allowTerminalRecovery === true ? { ...baseToolResult, recoveredBy: "owner-action" } : baseToolResult;
   let resultMetadata: Record<string, unknown> = deleteAfterUse
