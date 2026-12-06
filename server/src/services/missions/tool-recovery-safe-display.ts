@@ -1,74 +1,39 @@
 import { isSensitiveToolEnvKey } from "../tool-env-sensitivity.js";
 
+const MAX_JSON_PARSE_CHARS = 32_768;
+const MAX_JSON_DEPTH = 8;
+const MAX_JSON_ENTRIES = 100;
+const SAFE_JSON_LABEL_RE = /^([A-Za-z][A-Za-z0-9_-]{0,40}:)\s+([{\[][\s\S]*)$/;
+const AUTH_KEY_RE = /^(?:proxy-)?authorization$/i;
+
 export function displayRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
-const URL_SCHEME_RE = /\b([a-z][a-z0-9+.-]*):\/\//gi;
-const STRICT_JSON_AFTER_QUOTE = /^(?:\s*[}\]](?:\s*[,}\]]|$)|\s*,\s*(?:"[^"\r\n\\]*"(?=\s*[:,\]}])|true\b|false\b|null\b|-?\d|[\[{])|$)/;
-const PAIRS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
-
-function trimTrailingUnquotedPunct(token: string): string {
-  if (/[?#]/.test(token)) return token;
-  let end = token.length;
-  while (end > 0) {
-    const ch = token[end - 1]!, open = PAIRS[ch];
-    if (ch === "," || ch === ";") { end--; continue; }
-    if (!open || token.slice(0, end).split(ch).length <= token.slice(0, end).split(open).length) break;
-    end--;
-  }
-  return token.slice(0, end);
+function redactSecrets(text: string, sortedSecrets: string[]): string {
+  for (const secret of sortedSecrets) text = text.split(secret).join("[REDACTED]");
+  return text;
 }
-function isSafeHttpUrlToken(text: string, start: number, rawToken: string): string | null {
-  if (!rawToken) return null;
-  const prevChar = start > 0 ? text[start - 1]! : "", afterToken = text.slice(start + rawToken.length), nextChar = afterToken[0] ?? "";
-  const afterScheme = rawToken.slice(rawToken.indexOf("://") + 3), beforeQueryHash = afterScheme.split(/[?#]/, 1)[0] ?? "";
-  const hasPathSlash = beforeQueryHash.includes("/"), rawAuthority = beforeQueryHash.split("/", 1)[0] ?? "";
-  if (rawToken.includes("@") || !rawAuthority || !rawAuthority.includes(".") || rawAuthority.includes(":")) return null;
-  if (!hasPathSlash && afterToken.includes("@")) return null;
-  if (prevChar === '"') {
-    if (nextChar !== '"' || !STRICT_JSON_AFTER_QUOTE.test(afterToken.slice(1))) return null;
-  } else if (prevChar === "'") {
-    if (nextChar !== "'" || (afterToken.length > 1 && !/[\s,}\]):;]/.test(afterToken[1]!)) || afterToken.includes("@")) return null;
-  } else if (nextChar !== "" && !/[\s,)}\];]/.test(nextChar)) return null;
-  try {
-    const parsed = new URL(rawToken);
-    if (parsed.username || parsed.password || parsed.port || !parsed.hostname.includes(".") || parsed.pathname.includes(";")) return null;
-    parsed.search = ""; parsed.hash = "";
-    return parsed.toString();
-  } catch { return null; }
-}
-function sanitizeUrls(text: string): string {
-  let out = "", cursor = 0;
-  URL_SCHEME_RE.lastIndex = 0;
-  while (true) {
-    const match = URL_SCHEME_RE.exec(text);
-    if (!match) break;
-    const start = match.index;
-    if (start < cursor) continue;
-    out += text.slice(cursor, start);
-    const scheme = (match[1] ?? "").toLowerCase(), rest = text.slice(start);
-    if (scheme !== "http" && scheme !== "https") return `${out}[REDACTED_URL]`;
-    const prevChar = start > 0 ? text[start - 1]! : "", quoted = prevChar === '"' || prevChar === "'";
-    const matched = rest.match(/^https?:\/\/[^\s<>"'`\\]+/i)?.[0] ?? "";
-    const rawToken = quoted ? matched : trimTrailingUnquotedPunct(matched);
-    const safeUrl = isSafeHttpUrlToken(text, start, rawToken);
-    if (!safeUrl) return `${out}[REDACTED_URL]`;
-    out += safeUrl; cursor = start + rawToken.length; URL_SCHEME_RE.lastIndex = cursor;
-  }
-  return out + text.slice(cursor);
-}
-
-/** Display only. Never interpret the sanitized text as a command or a decision. */
-export function toolRecoverySafeText(value: unknown, secrets: string[] = [], max = 600): string {
-  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return "unavailable";
-  let text = String(value);
-  for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(secret).join("[REDACTED]");
+function sanitizePlainText(rawText: string, sortedSecrets: string[]): string {
+  let text = redactSecrets(rawText, sortedSecrets);
   // A header value can contain a scheme, spaces and commas. Suppress the whole
   // diagnostic line tail rather than guessing which token is the credential.
   text = text.replace(/\b(?:proxy-)?authorization["']?\s*[=:]\s*[^\r\n]*/gi, "Authorization: [REDACTED]");
-  // Fail closed for non-http(s) schemes and any ambiguous/credential-bearing URL
-  // while preserving credential-free http(s) URLs inside JSON/diagnostic strings.
-  text = sanitizeUrls(text);
+  // Fail closed whole-tail URL replacement: any whitespace, quote, backslash, backtick, @,
+  // port, matrix param, non-http(s) scheme, or bare authority collapses the tail to [REDACTED_URL].
+  text = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[\s\S]*/i, (raw) => {
+    if (/[\s<>"'`\\@]/.test(raw)) return "[REDACTED_URL]";
+    const schemeEnd = raw.indexOf("://"), scheme = raw.slice(0, schemeEnd).toLowerCase();
+    if (scheme !== "http" && scheme !== "https") return "[REDACTED_URL]";
+    const rawAuthority = raw.slice(schemeEnd + 3).split(/[/?#]/, 1)[0] ?? "";
+    if (!rawAuthority.includes(".") || rawAuthority.includes(":")) return "[REDACTED_URL]";
+    try {
+      const url = new URL(raw);
+      if (url.username || url.password || url.port || !url.hostname.includes(".") || url.pathname.includes(";")) {
+        return "[REDACTED_URL]";
+      }
+      url.search = ""; url.hash = ""; return url.toString();
+    } catch { return "[REDACTED_URL]"; }
+  });
   text = text.replace(/(["'])([\w-]+)\1\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,}\s]+)/g,
     (match, quote: string, key: string) => isSensitiveToolEnvKey(key) ? `${quote}${key}${quote}:"[REDACTED]"` : match);
   text = text.replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [REDACTED]");
@@ -80,6 +45,52 @@ export function toolRecoverySafeText(value: unknown, secrets: string[] = [], max
     if (value) spans.push({ start, end: start + value[0].length });
   }
   for (const span of spans.reverse()) text = text.slice(0, span.start) + "[REDACTED]" + text.slice(span.end);
+  return text;
+}
+function sanitizeJsonValue(node: unknown, sortedSecrets: string[], depth = 0): unknown {
+  if (depth > MAX_JSON_DEPTH) return "[TRUNCATED]";
+  if (typeof node === "string") return sanitizePlainText(node, sortedSecrets);
+  if (node === null || typeof node === "number" || typeof node === "boolean") return node;
+  if (Array.isArray(node)) {
+    const out = node.slice(0, MAX_JSON_ENTRIES).map((item) => sanitizeJsonValue(item, sortedSecrets, depth + 1));
+    if (node.length > MAX_JSON_ENTRIES) out.push("[TRUNCATED]");
+    return out;
+  }
+  const entries = Object.entries(node as Record<string, unknown>);
+  const out = Object.create(null) as Record<string, unknown>;
+  for (const [k, v] of entries.slice(0, MAX_JSON_ENTRIES)) {
+    const safeKey = sanitizePlainText(k, sortedSecrets);
+    out[safeKey] = isSensitiveToolEnvKey(k) || AUTH_KEY_RE.test(k)
+      ? "[REDACTED]" : sanitizeJsonValue(v, sortedSecrets, depth + 1);
+  }
+  if (entries.length > MAX_JSON_ENTRIES) out["[TRUNCATED]"] = "[TRUNCATED]";
+  return out;
+}
+function trySanitizeJsonText(rawStr: string, sortedSecrets: string[]): string | null {
+  const trimmed = rawStr.trim();
+  let label = "", jsonCandidate = "";
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) jsonCandidate = trimmed;
+  else {
+    const m = trimmed.match(SAFE_JSON_LABEL_RE);
+    if (!m) return null;
+    const labelName = m[1]!.slice(0, -1);
+    if (isSensitiveToolEnvKey(labelName) || AUTH_KEY_RE.test(labelName)) return null;
+    label = m[1]!; jsonCandidate = m[2]!;
+  }
+  if (jsonCandidate.length > MAX_JSON_PARSE_CHARS) return null;
+  try {
+    const parsed: unknown = JSON.parse(jsonCandidate);
+    if (parsed === null || typeof parsed !== "object") return null;
+    const serialized = redactSecrets(JSON.stringify(sanitizeJsonValue(parsed, sortedSecrets)), sortedSecrets);
+    return label ? `${label} ${serialized}` : serialized;
+  } catch { return null; }
+}
+/** Display only. Never interpret the sanitized text as a command or a decision. */
+export function toolRecoverySafeText(value: unknown, secrets: string[] = [], max = 600): string {
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return "unavailable";
+  const rawStr = String(value);
+  const sortedSecrets = secrets.filter(Boolean).sort((a, b) => b.length - a.length);
+  const text = trySanitizeJsonText(rawStr, sortedSecrets) ?? sanitizePlainText(rawStr, sortedSecrets);
   return text.replace(/[\r\n\t]/g, " ").replace(/`/g, "'").slice(0, max);
 }
 export function toolRecoveryHiddenValues(config: unknown): string[] {

@@ -210,7 +210,7 @@ describe("P1-25 toolRecoverySafeText URL display and fail-closed redaction", () 
     ["braces in query", "https://example.test/api?tpl={x}&sig=SECRET", "https://example.test/api"],
     ["comma in fragment", "https://example.test/api#a,SECRET", "https://example.test/api"],
     ["wrapping parens around query", "(https://example.test/api?a=1&sig=SECRET)", "(https://example.test/api"],
-    ["trailing unbalanced paren+comma without query", "(https://example.test/path), next", "(https://example.test/path), next"],
+    ["trailing prose after plain-text URL fails closed", "(https://example.test/path), next", "([REDACTED_URL]"],
   ])("Bypass 1: strips query/hash cleanly for %s without leaking SECRET", (_label, input, expected) => {
     const safe = toolRecoverySafeText(input);
     expect(safe).toBe(expected);
@@ -225,17 +225,37 @@ describe("P1-25 toolRecoverySafeText URL display and fail-closed redaction", () 
     ["Bypass 2 double-quoted brace tail", 'err: "https://user.name"} SECRET@example.test/path"'],
     ["Bypass 3 slash inside query before newline @", "https://user.name?a=/\nSECRET@example.test"],
     ["Bypass 3 nested scheme before newline @", "https://user.name\nhttps://a.b/c\nSECRET@example.test"],
+    ["Round 2 DQ brace-close", 'err: "https://example.test/api?q="}} SECRET"'],
+    ["Round 2 DQ brace-comma", 'err: "https://example.test/api?q="}, SECRET"'],
+    ["Round 2 DQ comma-num", 'err: "https://example.test/api?q=",1 SECRET"'],
+    ["Round 2 DQ comma-array", 'err: "https://example.test/api?q=",[SECRET]"'],
+    ["Round 2 DQ bare-authority @", 'err: "https://user.name/p"}} SECRET@evil.test"'],
+    ["Round 2 SQ space", "err: 'https://example.test/api?q=' SECRET'"],
+    ["Round 2 SQ comma", "err: 'https://example.test/api?q=',SECRET'"],
+    ["Round 2 SQ brace", "err: 'https://example.test/api?q='}SECRET'"],
+    ["Round 2 SQ nested DSN", "err: 'https://example.test/r?u=postgres://u:p' SECRET'"],
   ])("Gate 3 vector fails closed without leaking SECRET: %s", (_label, input) => {
     const safe = toolRecoverySafeText(input);
     expect(safe).toContain("[REDACTED_URL]");
     expect(safe).not.toContain("SECRET");
   });
 
-  it("preserves valid JSON URLs alongside email contact fields and arrays", () => {
+  it("preserves valid JSON URLs, labeled evidence JSON, email contact fields, and arrays", () => {
     const obj = '{"url":"https://github.com/spec-kit/integrations","contact":"ops@example.test"}';
     expect(toolRecoverySafeText(obj)).toBe(obj);
     expect(toolRecoverySafeText('{"url":"https://example.test"}')).toBe('{"url":"https://example.test/"}');
-    const arr = '["https://example.test","https://other.test"]';
-    expect(toolRecoverySafeText(arr)).toBe('["https://example.test/","https://other.test/"]');
+    expect(toolRecoverySafeText('["https://example.test","https://other.test"]')).toBe('["https://example.test/","https://other.test/"]');
+    const argsLine = toolRecoverySafeText('toolInvocationArgs: {"url":"https://github.com/spec-kit/integrations?tab=1#top","api_token":"TOP_SECRET"}');
+    expect(argsLine).toContain("https://github.com/spec-kit/integrations");
+    expect(argsLine).not.toContain("TOP_SECRET");
+    const stdoutLine = toolRecoverySafeText('stdout: {"reasonCode":"collect_url_precheck_failed","checkpointPause":{"targetUrl":"https://github.com/spec-kit/integrations"}}');
+    expect(stdoutLine).toContain("https://github.com/spec-kit/integrations");
+  });
+
+  it("handles 50K trailing parens in O(N) (< 100ms)", () => {
+    const start = performance.now();
+    const safe = toolRecoverySafeText("https://example.test/a" + ")".repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(safe.startsWith("https://example.test/a)")).toBe(true);
   });
 });
