@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { endpointBotsApi, type EndpointAuditEventRecord, type EndpointBotRecord } from "../api/endpointBots";
+import { endpointBotsApi, type EndpointAuditEventRecord, type EndpointBotRecord, type EndpointFolderGrant } from "../api/endpointBots";
 import { useCompany } from "../context/CompanyContext";
 import { EndpointAuditFeed, type EndpointAuditItem } from "../components/EndpointAuditFeed";
 import { EndpointBotPairingCard } from "../components/EndpointBotPairingCard";
@@ -33,12 +33,7 @@ function toSummary(record: EndpointBotRecord): EndpointBotSummary {
   const parsedLastSeenAt = Date.parse(record.lastSeenAt);
   const lastSeenAt = Number.isFinite(parsedLastSeenAt) ? new Date(parsedLastSeenAt).toISOString() : "";
   return {
-    deviceId: record.deviceId,
-    botName: record.botName,
-    os: record.os,
-    arch: record.arch,
-    online: record.online,
-    lastSeenAt,
+    deviceId: record.deviceId, botName: record.botName, os: record.os, arch: record.arch, online: record.online, lastSeenAt,
     detectedClis: record.detectedClis.map((cli) => (typeof cli === "string" ? cli : cli.id)),
     allowedFolders: record.allowedFolders.map((grant) => ({ path: grant.path, mode: grant.mode })),
     pendingOutboxCount: record.pendingOutboxCount,
@@ -53,13 +48,8 @@ function toAuditItems(records: EndpointAuditEventRecord[]): EndpointAuditItem[] 
   return records.flatMap((record) => {
     if (!isAuditKind(record.kind)) return [];
     return [{
-      id: record.id,
-      botName: record.botName,
-      kind: record.kind,
-      targetPath: record.targetPath,
-      outcome: record.outcome,
-      summary: record.summary,
-      createdAt: new Date(record.createdAtMs).toISOString(),
+      id: record.id, botName: record.botName, kind: record.kind, targetPath: record.targetPath,
+      outcome: record.outcome, summary: record.summary, createdAt: new Date(record.createdAtMs).toISOString(),
     }];
   });
 }
@@ -101,6 +91,20 @@ export function PersonalEndpoints({ companyId: companyIdProp }: PersonalEndpoint
         requestedFolders: [{ path: folderPath.trim() || DEFAULT_FOLDER, mode: folderMode }],
       }),
   });
+
+  const invalidateEndpoints = () => {
+    void queryClient.invalidateQueries({ queryKey: ["endpoint-bots", companyId] });
+  };
+  const revokeMutation = useMutation({
+    mutationFn: (deviceId: string) => endpointBotsApi.revoke(companyId!, deviceId),
+    onSuccess: invalidateEndpoints,
+  });
+  const updateFoldersMutation = useMutation({
+    mutationFn: ({ deviceId, allowedFolders }: { deviceId: string; allowedFolders: EndpointFolderGrant[] }) =>
+      endpointBotsApi.updateFolders(companyId!, deviceId, allowedFolders),
+    onSuccess: invalidateEndpoints,
+  });
+  const managementError = revokeMutation.error ?? updateFoldersMutation.error;
 
   /** Dispatch a local task to the chosen endpoint bot; the card renders the returned task id. */
   const dispatchLocalTask = (deviceId: string, input: EndpointLocalTaskInput) => {
@@ -235,7 +239,20 @@ export function PersonalEndpoints({ companyId: companyIdProp }: PersonalEndpoint
             단말 봇 목록을 불러오지 못했습니다: {errorMessage(endpointsQuery.error)}
           </p>
         )}
-        {endpointsQuery.data && <EndpointBotStatusList endpoints={endpointsQuery.data.map(toSummary)} />}
+        {managementError && (
+          <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-300">
+            단말 봇 관리 작업에 실패했습니다: {errorMessage(managementError)}
+          </p>
+        )}
+        {endpointsQuery.data && (
+          <EndpointBotStatusList
+            endpoints={endpointsQuery.data.map(toSummary)}
+            onRevoke={(deviceId) => revokeMutation.mutate(deviceId)}
+            revokingId={revokeMutation.isPending ? (revokeMutation.variables ?? null) : null}
+            onUpdateFolders={(deviceId, allowedFolders) => updateFoldersMutation.mutateAsync({ deviceId, allowedFolders })}
+            confirmRevoke
+          />
+        )}
         {endpointsQuery.data && (
           <div className={cn(CARD_SURFACE, EMBEDDED_CARD_RESET, "p-4 sm:p-5")}>
             <EndpointLocalTaskCard

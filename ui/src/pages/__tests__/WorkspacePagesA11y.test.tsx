@@ -112,6 +112,19 @@ describe("workspace page accessibility", () => {
     checkHeadings(title); checkControls();
   });
 
+  it("keeps endpoint folder editing and revoke confirmation controls accessible", async () => {
+    await render(<PersonalEndpoints />);
+    await waitFor(() => expect(host.querySelector('[aria-label="My Mac 폴더 편집"]')).not.toBeNull());
+    await click('[aria-label="My Mac 폴더 편집"]');
+    expect(host.querySelector('[aria-label="My Mac 폴더 편집"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector('[aria-label="My Mac 허용 폴더 편집"]')).not.toBeNull();
+    checkControls();
+    await click('[aria-label="My Mac 연결 해제"]');
+    expect(host.querySelector('[aria-label="My Mac 연결 해제 확인"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="My Mac 연결 해제 취소"]')).not.toBeNull();
+    checkControls();
+  });
+
   it("labels channel member checkboxes and both inline forms explicitly", async () => {
     await render(<CollabChannels />);
     await waitFor(() => expect(host.querySelector('[data-testid="composer-input"]')).not.toBeNull());
