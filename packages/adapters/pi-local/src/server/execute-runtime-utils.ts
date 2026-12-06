@@ -170,7 +170,13 @@ export function buildPiExecutionResult(input: {
     billingType: "unknown" as const,
     costUsd: parsed.usage.costUsd,
     costPricingStatus: parsed.costPricingStatus,
-    resultJson: { stdout: proc.stdout, stderr: proc.stderr },
+    resultJson: {
+      stdout: proc.stdout,
+      stderr: proc.stderr,
+      ...(parsed.truncated
+        ? { truncated: true, stopReason: parsed.lastStopReason ?? "length", toolCallCount: parsed.toolCalls.length }
+        : {}),
+    },
     summary: parsed.finalMessage ?? parsed.messages.join("\n\n").trim(),
   };
   if (proc.timedOut) {
@@ -192,7 +198,7 @@ export function buildPiExecutionResult(input: {
   const providerErrorCode = !turnLoopAbort && !noopExitSuccess && !unknownSession && failed
     ? classifyPiProviderErrorCode({ errors: parsed.errors, stdout: proc.stdout, stderr: proc.stderr, exitCode: effectiveExitCode })
     : undefined;
-  const errorCode = turnLoopAbort?.errorCode ?? (noopExitSuccess ? "pi_noop_stdin_eof" : unknownSession ? "unknown_session" : providerErrorCode);
+  const errorCode = turnLoopAbort?.errorCode ?? (noopExitSuccess ? "pi_noop_stdin_eof" : unknownSession ? "unknown_session" : parsed.truncated ? "output_length_exceeded" : providerErrorCode);
 
   return {
     exitCode: effectiveExitCode,

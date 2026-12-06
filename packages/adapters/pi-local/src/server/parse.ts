@@ -6,6 +6,8 @@ interface ParsedPiOutput {
   sessionId: string | null;
   messages: string[];
   errors: string[];
+  truncated: boolean;
+  lastStopReason: string | null;
   costPricingStatus: PiCostPricingStatus;
   usage: {
     inputTokens: number;
@@ -72,13 +74,10 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
     sessionId: null,
     messages: [],
     errors: [],
+    truncated: false,
+    lastStopReason: null,
     costPricingStatus: "unknown",
-    usage: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cachedInputTokens: 0,
-      costUsd: null,
-    },
+    usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: null },
     finalMessage: null,
     toolCalls: [],
   };
@@ -106,15 +105,8 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
 
     const eventType = asString(event.type, "");
 
-    // RPC protocol messages - skip these (internal implementation detail)
-    if (eventType === "response" || eventType === "extension_ui_request" || eventType === "extension_ui_response" || eventType === "extension_error") {
-      continue;
-    }
-
-    // Agent lifecycle
-    if (eventType === "agent_start") {
-      continue;
-    }
+    // RPC protocol & start lifecycle events
+    if (eventType === "response" || eventType === "extension_ui_request" || eventType === "extension_ui_response" || eventType === "extension_error" || eventType === "agent_start" || eventType === "turn_start") continue;
 
     if (eventType === "agent_end") {
       const messages = event.messages as Array<Record<string, unknown>> | undefined;
@@ -123,6 +115,18 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
         if (lastMessage?.role === "assistant") {
           const content = lastMessage.content as string | Array<{ type: string; text?: string }>;
           result.finalMessage = extractTextContent(content);
+          const endStop = asString(lastMessage.stopReason, "").trim().toLowerCase();
+          if ((endStop === "length" || endStop === "max_tokens") && !result.truncated) {
+            result.lastStopReason = endStop;
+            result.truncated = true;
+            const errorMessage = asString(lastMessage.errorMessage, "").trim();
+            structuredErrors.push({
+              message: errorMessage || `Pi assistant turn truncated with stopReason=${endStop} (output token limit reached).`,
+              recoverableTurn: true,
+            });
+          } else if (result.lastStopReason == null && endStop) {
+            result.lastStopReason = endStop;
+          }
         }
       }
       continue;
@@ -146,27 +150,31 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
     }
 
     // Turn lifecycle
-    if (eventType === "turn_start") {
-      continue;
-    }
-
     if (eventType === "turn_end") {
       const message = asRecord(event.message);
       if (message) {
         const status = asString(message.status, "").trim().toLowerCase();
         const stopReason = asString(message.stopReason, "").trim().toLowerCase();
+        if (message.role === "assistant" || stopReason) {
+          result.lastStopReason = stopReason || result.lastStopReason;
+        }
         const aborted = status === "aborted" || stopReason === "aborted";
         const turnFailed = status === "error" || stopReason === "error";
-        if (aborted || turnFailed) {
+        const truncated = stopReason === "length" || stopReason === "max_tokens";
+        if (aborted || turnFailed || truncated) {
+          if (truncated) result.truncated = true;
           const errorMessage = asString(message.errorMessage, "").trim();
           structuredErrors.push({
-            message: errorMessage || `Pi assistant turn failed${stopReason ? ` with stopReason=${stopReason}` : ""}.`,
+            message: errorMessage || (truncated && !aborted && !turnFailed
+              ? `Pi assistant turn truncated with stopReason=${stopReason} (output token limit reached).`
+              : `Pi assistant turn failed${stopReason ? ` with stopReason=${stopReason}` : ""}.`),
             recoverableTurn: !aborted,
           });
         } else if (message.role === "assistant" && message.stopReason === "stop"
           && status !== "error" && isWellShapedContent(message.content)) {
           // Only a later assistant stop proves that pending provider-turn errors recovered.
           // Top-level and exhausted-retry failures, and aborted turns, remain sticky.
+          result.truncated = false;
           for (let index = structuredErrors.length - 1; index >= 0; index -= 1) {
             if (structuredErrors[index]!.recoverableTurn) structuredErrors.splice(index, 1);
           }
@@ -236,29 +244,18 @@ export function parsePiJsonl(stdout: string): ParsedPiOutput {
     if (eventType === "tool_execution_start") {
       const toolCallId = asString(event.toolCallId, "");
       const toolName = asString(event.toolName, "");
-      const args = event.args;
-      currentToolCall = { toolCallId, toolName, args };
-      result.toolCalls.push({
-        toolCallId,
-        toolName,
-        args,
-        result: null,
-        isError: false,
-      });
+      currentToolCall = { toolCallId, toolName, args: event.args };
+      result.toolCalls.push({ toolCallId, toolName, args: event.args, result: null, isError: false });
       continue;
     }
 
     if (eventType === "tool_execution_end") {
       const toolCallId = asString(event.toolCallId, "");
-      const toolName = asString(event.toolName, "");
-      const toolResult = event.result;
-      const isError = event.isError === true;
-      
       // Find the tool call by toolCallId (not toolName, to handle multiple calls to same tool)
       const existingCall = result.toolCalls.find((tc) => tc.toolCallId === toolCallId);
       if (existingCall) {
-        existingCall.result = serializeToolResult(toolResult);
-        existingCall.isError = isError;
+        existingCall.result = serializeToolResult(event.result);
+        existingCall.isError = event.isError === true;
       }
       currentToolCall = null;
       continue;
