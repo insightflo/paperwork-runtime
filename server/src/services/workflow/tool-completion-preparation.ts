@@ -30,7 +30,7 @@ function readPrecheckPermanentFailure(input: WorkflowToolResultInput): ToolStepP
     return undefined;
   }
   const parsed = readToolStepProducerFailure(input.data.failure);
-  return parsed !== null && parsed.retryability === "permanent" ? parsed : undefined;
+  return parsed !== null && parsed.code === "input_contract" && parsed.retryability === "permanent" ? parsed : undefined;
 }
 
 type CompletionRow = { run: typeof workflowRuns.$inferSelect; stepRun: typeof workflowStepRuns.$inferSelect };

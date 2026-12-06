@@ -135,6 +135,10 @@ describe("P1-25 prepareToolCompletion spoofing rejection", () => {
       reasonCode: "collect_url_precheck_failed", checkpointPause: validPause,
       failure: { schemaVersion: 1, code: "input_contract", retryability: "permanent", extra: true },
     }],
+    ["permanent non-input_contract code (auth_missing) rejected by hoisting guard", {
+      reasonCode: "collect_url_precheck_failed", checkpointPause: validPause,
+      failure: { schemaVersion: 1, code: "auth_missing", retryability: "permanent" },
+    }],
   ])("never hoists %s into toolResult.failure", async (_label, data) => {
     const row = makeStepRow(randomUUID(), randomUUID(), randomUUID());
     const prepared = await prepareToolCompletion(row, step, {
@@ -196,5 +200,42 @@ describe("P1-25 toolRecoverySafeText URL display and fail-closed redaction", () 
     const safe = toolRecoverySafeText(input);
     expect(safe).toContain("[REDACTED_URL]");
     expect(safe).not.toContain("PASS_SENTINEL");
+  });
+
+  it.each([
+    ["comma in query", "https://example.test/api?scopes=read,write&sig=SECRET", "https://example.test/api"],
+    ["parens in path", "https://en.wikipedia.org/wiki/Foo_(bar)?sig=SECRET", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+    ["semicolon in query", "https://example.test/api?a=1;sig=SECRET", "https://example.test/api"],
+    ["brackets in query", "https://example.test/api?arr[0]=1&sig=SECRET", "https://example.test/api"],
+    ["braces in query", "https://example.test/api?tpl={x}&sig=SECRET", "https://example.test/api"],
+    ["comma in fragment", "https://example.test/api#a,SECRET", "https://example.test/api"],
+    ["wrapping parens around query", "(https://example.test/api?a=1&sig=SECRET)", "(https://example.test/api"],
+    ["trailing unbalanced paren+comma without query", "(https://example.test/path), next", "(https://example.test/path), next"],
+  ])("Bypass 1: strips query/hash cleanly for %s without leaking SECRET", (_label, input, expected) => {
+    const safe = toolRecoverySafeText(input);
+    expect(safe).toBe(expected);
+    expect(safe).not.toContain("SECRET");
+  });
+
+  it.each([
+    ["Bypass 1 matrix param in path", "https://example.test/api;jsessionid=SECRET"],
+    ["Bypass 2 double-quoted space tail", 'err: "https://user.name" SECRET@example.test/path"'],
+    ["Bypass 2 single-quoted space tail", "err: 'https://user.name' SECRET@example.test/path'"],
+    ["Bypass 2 double-quoted comma unquoted tail", 'err: "https://user.name",SECRET@example.test"'],
+    ["Bypass 2 double-quoted brace tail", 'err: "https://user.name"} SECRET@example.test/path"'],
+    ["Bypass 3 slash inside query before newline @", "https://user.name?a=/\nSECRET@example.test"],
+    ["Bypass 3 nested scheme before newline @", "https://user.name\nhttps://a.b/c\nSECRET@example.test"],
+  ])("Gate 3 vector fails closed without leaking SECRET: %s", (_label, input) => {
+    const safe = toolRecoverySafeText(input);
+    expect(safe).toContain("[REDACTED_URL]");
+    expect(safe).not.toContain("SECRET");
+  });
+
+  it("preserves valid JSON URLs alongside email contact fields and arrays", () => {
+    const obj = '{"url":"https://github.com/spec-kit/integrations","contact":"ops@example.test"}';
+    expect(toolRecoverySafeText(obj)).toBe(obj);
+    expect(toolRecoverySafeText('{"url":"https://example.test"}')).toBe('{"url":"https://example.test/"}');
+    const arr = '["https://example.test","https://other.test"]';
+    expect(toolRecoverySafeText(arr)).toBe('["https://example.test/","https://other.test/"]');
   });
 });

@@ -4,38 +4,41 @@ export function displayRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 const URL_SCHEME_RE = /\b([a-z][a-z0-9+.-]*):\/\//gi;
+const STRICT_JSON_AFTER_QUOTE = /^(?:\s*[}\]](?:\s*[,}\]]|$)|\s*,\s*(?:"[^"\r\n\\]*"(?=\s*[:,\]}])|true\b|false\b|null\b|-?\d|[\[{])|$)/;
+const PAIRS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
+function trimTrailingUnquotedPunct(token: string): string {
+  if (/[?#]/.test(token)) return token;
+  let end = token.length;
+  while (end > 0) {
+    const ch = token[end - 1]!, open = PAIRS[ch];
+    if (ch === "," || ch === ";") { end--; continue; }
+    if (!open || token.slice(0, end).split(ch).length <= token.slice(0, end).split(open).length) break;
+    end--;
+  }
+  return token.slice(0, end);
+}
 function isSafeHttpUrlToken(text: string, start: number, rawToken: string): string | null {
   if (!rawToken) return null;
-  const prevChar = start > 0 ? text[start - 1]! : "";
-  const afterToken = text.slice(start + rawToken.length);
-  const nextChar = afterToken[0] ?? "";
-  const quoted = prevChar === '"' || prevChar === "'";
-  if (quoted) {
-    if (nextChar !== prevChar || (afterToken.length > 1 && !/[\s,}\]):;]/.test(afterToken[1]!))) return null;
-  } else if (nextChar !== "" && !/[\s,)}\];]/.test(nextChar)) {
-    return null;
-  }
-  const afterScheme = rawToken.slice(rawToken.indexOf("://") + 3);
-  const rawAuthority = afterScheme.split(/[/?#]/, 1)[0] ?? "";
+  const prevChar = start > 0 ? text[start - 1]! : "", afterToken = text.slice(start + rawToken.length), nextChar = afterToken[0] ?? "";
+  const afterScheme = rawToken.slice(rawToken.indexOf("://") + 3), beforeQueryHash = afterScheme.split(/[?#]/, 1)[0] ?? "";
+  const hasPathSlash = beforeQueryHash.includes("/"), rawAuthority = beforeQueryHash.split("/", 1)[0] ?? "";
   if (rawToken.includes("@") || !rawAuthority || !rawAuthority.includes(".") || rawAuthority.includes(":")) return null;
-  if (!quoted && !afterScheme.includes("/") && nextChar !== "" && /^[\s\S]*?@/.test(afterToken.split("://", 1)[0] ?? "")) {
-    return null;
-  }
+  if (!hasPathSlash && afterToken.includes("@")) return null;
+  if (prevChar === '"') {
+    if (nextChar !== '"' || !STRICT_JSON_AFTER_QUOTE.test(afterToken.slice(1))) return null;
+  } else if (prevChar === "'") {
+    if (nextChar !== "'" || (afterToken.length > 1 && !/[\s,}\]):;]/.test(afterToken[1]!)) || afterToken.includes("@")) return null;
+  } else if (nextChar !== "" && !/[\s,)}\];]/.test(nextChar)) return null;
   try {
     const parsed = new URL(rawToken);
-    if (parsed.username || parsed.password || parsed.port || !parsed.hostname.includes(".")) return null;
-    parsed.search = "";
-    parsed.hash = "";
+    if (parsed.username || parsed.password || parsed.port || !parsed.hostname.includes(".") || parsed.pathname.includes(";")) return null;
+    parsed.search = ""; parsed.hash = "";
     return parsed.toString();
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 function sanitizeUrls(text: string): string {
-  let out = "";
-  let cursor = 0;
+  let out = "", cursor = 0;
   URL_SCHEME_RE.lastIndex = 0;
   while (true) {
     const match = URL_SCHEME_RE.exec(text);
@@ -43,15 +46,14 @@ function sanitizeUrls(text: string): string {
     const start = match.index;
     if (start < cursor) continue;
     out += text.slice(cursor, start);
-    const scheme = (match[1] ?? "").toLowerCase();
-    const rest = text.slice(start);
+    const scheme = (match[1] ?? "").toLowerCase(), rest = text.slice(start);
     if (scheme !== "http" && scheme !== "https") return `${out}[REDACTED_URL]`;
-    const rawToken = rest.match(/^https?:\/\/[^\s<>"'`,;)}\]\\]+/i)?.[0] ?? "";
+    const prevChar = start > 0 ? text[start - 1]! : "", quoted = prevChar === '"' || prevChar === "'";
+    const matched = rest.match(/^https?:\/\/[^\s<>"'`\\]+/i)?.[0] ?? "";
+    const rawToken = quoted ? matched : trimTrailingUnquotedPunct(matched);
     const safeUrl = isSafeHttpUrlToken(text, start, rawToken);
     if (!safeUrl) return `${out}[REDACTED_URL]`;
-    out += safeUrl;
-    cursor = start + rawToken.length;
-    URL_SCHEME_RE.lastIndex = cursor;
+    out += safeUrl; cursor = start + rawToken.length; URL_SCHEME_RE.lastIndex = cursor;
   }
   return out + text.slice(cursor);
 }
