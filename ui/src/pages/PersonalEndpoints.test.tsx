@@ -22,7 +22,7 @@ beforeEach(() => {
   enqueueMock = vi.spyOn(endpointBotsApi, "enqueueTask");
 });
 
-const LAST_SEEN_MS = Date.parse("2026-01-01T09:00:00.000Z");
+const LAST_SEEN_AT = "2026-01-01T09:00:00.000Z";
 const EXPIRES_AT_MS = Date.parse("2026-01-01T09:30:00.000Z");
 const RECORDS: EndpointBotRecord[] = [
   {
@@ -32,9 +32,8 @@ const RECORDS: EndpointBotRecord[] = [
     os: "macOS",
     arch: "arm64",
     detectedClis: ["claude", { id: "codex", binary: "codex", path: null, available: true }],
-    allowedFolders: [{ path: "~/Projects", mode: "ro" }],
-    tokenPreview: "pcp_…abc",
-    lastSeenMs: LAST_SEEN_MS,
+    allowedFolders: [{ path: "/Users/me/Projects", mode: "ro" }],
+    lastSeenAt: LAST_SEEN_AT,
     pendingOutboxCount: 2,
     online: true,
   },
@@ -107,10 +106,22 @@ describe("PersonalEndpoints", () => {
     expect(list.textContent).toContain("macOS / arm64");
     expect(list.textContent).toContain("claude");
     expect(list.textContent).toContain("codex");
-    expect(list.textContent).toContain("~/Projects");
+    expect(list.textContent).toContain("/Users/me/Projects");
     expect(list.textContent).toContain("읽기 전용");
     expect(list.textContent).toContain("전송 대기 2건");
-    expect(list.querySelector("time")?.getAttribute("datetime")).toBe(new Date(LAST_SEEN_MS).toISOString());
+    expect(list.querySelector("time")?.getAttribute("datetime")).toBe(LAST_SEEN_AT);
+  });
+
+  it.each([
+    ["malformed", "not-a-date"],
+    ["empty", ""],
+    ["missing", undefined],
+  ] as const)("renders %s lastSeenAt without crashing", async (_label, lastSeenAt) => {
+    listMock.mockResolvedValue([{ ...RECORDS[0], lastSeenAt } as EndpointBotRecord]);
+    await renderPage();
+    const list = container.querySelector('[aria-label="개인 단말 봇"]')!;
+    expect(list.textContent).toContain("my-mac");
+    expect(list.querySelector("time")?.getAttribute("datetime")).toBe("");
   });
 
   it("renders recent audit outcomes and target paths from endpointBotsApi.listAudit", async () => {
@@ -134,11 +145,14 @@ describe("PersonalEndpoints", () => {
     codeMock.mockResolvedValue({ code: "482913", expiresAtMs: EXPIRES_AT_MS });
     await renderPage();
     const nameInput = container.querySelector<HTMLInputElement>('input[aria-label="페어링 봇 이름"]')!;
+    const folderInput = container.querySelector<HTMLInputElement>('input[aria-label="페어링 허용 폴더"]')!;
+    expect(folderInput.value).toBe("/Users/me/Projects");
+    expect(container.textContent).toContain("절대 경로");
     await setInput(nameInput, "lab-top");
     await click(issueButton());
     expect(codeMock).toHaveBeenCalledWith("company-1", {
       botName: "lab-top",
-      requestedFolders: [{ path: "~/Projects", mode: "ro" }],
+      requestedFolders: [{ path: "/Users/me/Projects", mode: "ro" }],
     });
     const code = container.querySelector("[data-pairing-code]")!;
     expect(code.textContent).toContain("482913");
