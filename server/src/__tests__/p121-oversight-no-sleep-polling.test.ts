@@ -106,6 +106,21 @@ describe("P1-21 Layer 2b: oversight-sleep-guard", () => {
     "for i in 1 2 3; do sleep 1; done",
     "while ($true) { Start-Sleep 2 }",
     "while true; do { echo ok; }; sleep 2; done",
+    "sleep 30 >/dev/null 2>&1",
+    "sleep 30 > /dev/null",
+    "sleep 30s>/dev/null",
+    "2>/dev/null sleep 30",
+    "sleep 30 &>/dev/null",
+    "sleep 30 >&/dev/null",
+    "while true; do sleep 2 >/dev/null 2>&1; done",
+    "while sleep 2; do echo polling; done",
+    "while sleep 30; do echo polling; done",
+    "until sleep 2; do echo polling; done",
+    "if sleep 30; then echo done; fi",
+    "if sleep 30 >/dev/null 2>&1; then echo done; fi",
+    "while true; do sleep $WAIT; done",
+    "for i in 1 2 3; do sleep $i; done",
+    "while ($true) { Start-Sleep $delay }",
   ])("blocks oversight foreground polling command: %s", async (cmd) => {
     expect(detectOversightSleepCommand(cmd)).not.toBeNull();
     const handler = createOversightSleepGuardHandler({
@@ -142,6 +157,8 @@ describe("P1-21 Layer 2b: oversight-sleep-guard", () => {
 
   it.each([
     "sleep 2",
+    "sleep 2 >/dev/null 2>&1",
+    "if sleep 2; then echo ok; fi",
     "sleep 9",
     "sleep 0.5",
     "Start-Sleep -Seconds 2",

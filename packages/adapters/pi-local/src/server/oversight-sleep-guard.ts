@@ -8,7 +8,8 @@ const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=.*/, DURATION_RE = /^(\d+(?:\.\d+
 const SHELL_CLIS = new Set(["sh", "bash", "zsh", "dash", "ash"]), PWSH_CLIS = new Set(["powershell", "pwsh"]);
 const SHELL_ARG_FLAGS = new Set(["-o", "+o", "--rcfile", "--init-file"]);
 const WRAPPER_ARG_FLAGS = new Set(["-u", "-C", "-S", "-n", "-k", "-s", "-o", "-e", "-i"]);
-const LOOP_KEYWORDS = new Set(["while", "until", "for", "foreach"]), COMPOUND_PREFIXES = new Set(["do", "then", "else", "elif", "!", "{"]);
+const LOOP_KEYWORDS = new Set(["while", "until", "for", "foreach"]), COMPOUND_PREFIXES = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{"]);
+const REDIR_ONLY_RE = /^(?:\d*(?:>>|>\||<>|>&|<&|>|<)|&>>?)$/, REDIR_SELF_RE = /^(?:\d*(?:>&|<&)[\d-]+)$/;
 const UNIT_SEC: Record<string, number> = { "": 1, s: 1, m: 60, h: 3600, d: 86400 };
 const CLI_NAME = (tok: string) => path.posix.basename(tok.replace(/\\/g, "/")).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
 type HeredocSpec = { delimiter: string; quoted: boolean; stripTabs: boolean };
@@ -84,6 +85,15 @@ function scanShellInto(cmd: string, start: number, stopOnParen: boolean, segment
     else if (ch === ")") { pushSeg(); if (stopOnParen) return i; }
     else if (ch === "#" && !inTok) { while (i + 1 < cmd.length && cmd[i + 1] !== "\n") i += 1; }
     else if (ch === "\n") { pushSeg(); if (heredocs.length) i = consumeHeredocs(cmd, i + 1, heredocs.splice(0), segments, depth) - 1; }
+    else if (ch === "&" && next === ">") { pushTok(); const op = cmd[i + 2] === ">" ? "&>>" : "&>"; tokens.push(op); i += op.length - 1; }
+    else if (ch === ">" || ch === "<") {
+      const fd = inTok && /^\d+$/.test(cur) ? cur : "";
+      if (fd) { cur = ""; inTok = false; } else pushTok();
+      let op = ch;
+      if ((ch === ">" && (next === ">" || next === "|" || next === "&")) || (ch === "<" && (next === "&" || next === ">"))) { op += next; i += 1; }
+      if (op.endsWith("&")) { let dup = ""; while (i + 1 < cmd.length && /[\d-]/.test(cmd[i + 1]!)) dup += cmd[++i]!; tokens.push(`${fd}${op}${dup}`); }
+      else tokens.push(`${fd}${op}`);
+    }
     else if (";\r&|".includes(ch)) { pushSeg(); if ((ch === "&" || ch === "|") && next === ch) i += 1; }
     else if (/\s/.test(ch)) pushTok();
     else { cur += ch; inTok = true; }
@@ -92,7 +102,19 @@ function scanShellInto(cmd: string, start: number, stopOnParen: boolean, segment
   return cmd.length;
 }
 
-function stripWrappers(tokens: string[]): string[] {
+function stripRedirections(tokens: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (REDIR_SELF_RE.test(tok)) continue;
+    if (REDIR_ONLY_RE.test(tok)) { if (i + 1 < tokens.length) i += 1; continue; }
+    out.push(tok);
+  }
+  return out;
+}
+
+function stripWrappers(rawTokens: string[]): string[] {
+  const tokens = stripRedirections(rawTokens);
   let i = 0;
   while (i < tokens.length && COMPOUND_PREFIXES.has(tokens[i]!)) i += 1;
   while (i < tokens.length) {
@@ -168,8 +190,9 @@ export function detectOversightSleepCommand(command: string, depth = 0, inLoop =
         const sub = extractSubcommand(cli, args);
         if (sub) { const hit = detectOversightSleepCommand(sub, depth + 1, activeLoop); if (hit) return hit; }
       } else if (cli === "sleep" || cli === "start-sleep") {
+        if (activeLoop) return `loop ${cli} (${args.join(" ") || "0"})`;
         const secs = parseSleepSeconds(cli, args);
-        if (secs !== null && (activeLoop || secs >= SLEEP_THRESHOLD_SECONDS)) return activeLoop ? `loop ${cli} (${args.join(" ") || "0"})` : `${cli} ${args.join(" ")}`.trim();
+        if (secs !== null && secs >= SLEEP_THRESHOLD_SECONDS) return `${cli} ${args.join(" ")}`.trim();
       }
     }
     if (head === "done") { const idx = closers.lastIndexOf("done"); if (idx >= 0) closers.splice(idx, 1); pendingBrace = false; }
