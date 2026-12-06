@@ -61,4 +61,75 @@ describe("buildPiExecutionResult", () => {
     expect(result.resultJson).toEqual({ stdout, stderr: "still running\n" });
     expect(result.summary).toBe("more findings");
   });
+
+  it("fails exit-0 truncated runs with output_length_exceeded while preserving usage and session", () => {
+    const stdout = JSON.stringify({
+      type: "turn_end",
+      message: {
+        role: "assistant",
+        stopReason: "length",
+        content: [{ type: "thinking", thinking: "..." }, { type: "text", text: "-" }],
+        usage: { input: 12187, output: 16384, cacheRead: 0, cost: { total: 0.042 } },
+      },
+    });
+    const parsed = parsePiJsonl(stdout);
+    const result = buildPiExecutionResult({
+      proc: { exitCode: 0, signal: null, timedOut: false, stdout, stderr: "" },
+      parsed,
+      turnLoopAbort: null,
+      processTreeShutdown: null,
+      sessionFile: "/tmp/sessions/s2.jsonl",
+      cwd: "/tmp/workspace",
+      timeoutSec: 180,
+      provider: "ocx",
+      biller: "ocx",
+      model: "ocx/glm-zcode/glm-5.3-flash",
+      unknownSession: false,
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.errorCode).toBe("output_length_exceeded");
+    expect(result.errorMessage).toContain("stopReason=length");
+    expect(result.clearSession).toBe(false);
+    expect(result.usage).toMatchObject({ inputTokens: 12187, outputTokens: 16384, cachedInputTokens: 0 });
+    expect(result.costUsd).toBeCloseTo(0.042);
+    expect(result.resultJson).toEqual({
+      stdout,
+      stderr: "",
+      truncated: true,
+      stopReason: "length",
+      toolCallCount: 0,
+    });
+  });
+
+  it("keeps resultJson backward-compatible and errorCode undefined on normal non-truncated output", () => {
+    const stdout = JSON.stringify({
+      type: "turn_end",
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Done cleanly" }],
+        usage: { input: 100, output: 20, cacheRead: 0 },
+      },
+    });
+    const parsed = parsePiJsonl(stdout);
+    const result = buildPiExecutionResult({
+      proc: { exitCode: 0, signal: null, timedOut: false, stdout, stderr: "" },
+      parsed,
+      turnLoopAbort: null,
+      processTreeShutdown: null,
+      sessionFile: "/tmp/sessions/s3.jsonl",
+      cwd: "/tmp/workspace",
+      timeoutSec: 180,
+      provider: "ocx",
+      biller: "ocx",
+      model: "ocx/glm-zcode/glm-5.3-flash",
+      unknownSession: false,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.errorCode).toBeUndefined();
+    expect(result.errorMessage).toBeNull();
+    expect(result.resultJson).toEqual({ stdout, stderr: "" });
+  });
 });
