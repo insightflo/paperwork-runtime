@@ -1,7 +1,12 @@
 export const HUMAN_INPUT_INSTRUCTIONS_START_MARKER = "<!-- papercompany:mission-owner-human-input-instructions:start -->";
 export const HUMAN_INPUT_INSTRUCTIONS_END_MARKER = "<!-- papercompany:mission-owner-human-input-instructions:end -->";
 
-export const MISSION_OWNER_HUMAN_INPUT_INSTRUCTIONS = `When you judge that this mission cannot proceed without a human decision:
+export const MISSION_OWNER_HUMAN_INPUT_INSTRUCTIONS = `Single-shot oversight check-in contract:
+- Each oversight run is a single-shot check-in, NOT a persistent monitoring daemon.
+- When child steps/issues are actively progressing normally, NEVER wait with foreground bash sleep or while polling loops — post a brief status update (or a no_action_waiting decision) and exit immediately.
+- Runtime supervision/timers automatically wake this oversight issue on downstream completion, failure, or stall.
+
+When you judge that this mission cannot proceed without a human decision:
 1. Check the current structured mission, run and recovery state. Keep existing safe recovery limits.
 2. A scheduler periodically recreates runs, so a single failed run is not terminal. Prefer no_action_waiting or a retry-family decision (retry_source_issue, replan_mission, recover_artifact, or waiting) over a human card.
 3. escalate and request_input are the last resort: submit one only after automatic recovery paths — retry, replanning, artifact recovery, and waiting — are exhausted, with the exhausted attempts named in reason/evidence.
@@ -42,13 +47,18 @@ export function buildMainExecutorOversightDescription(input: {
   workflowName: string;
 }): string {
   return appendOrRefreshMissionOwnerHumanInputInstructions([
-    "Monitor this mission and keep execution moving.",
+    "Oversee this mission with single-shot check-ins and keep execution moving.",
     "",
     `Mission: ${input.missionTitle}`,
     `Scope: ${input.workflowName}`,
     "",
+    "Single-shot check-in contract:",
+    "- Each oversight run is a single-shot check-in, NOT a persistent monitoring daemon.",
+    "- When child steps/issues are actively progressing normally, NEVER wait with foreground bash sleep / while polling loops — post a brief status update (or no_action_waiting decision) and exit immediately.",
+    "- Runtime supervision/timers automatically wake this oversight issue on downstream completion, failure, or stall.",
+    "",
     "Main executor duties:",
-    "- Watch step progress and comments.",
+    "- Inspect current step progress, runs, and comments.",
     "- Comment on failed, stale, undispatched, or blocked steps with the current judgement.",
     "- Retry failed workflow steps when retry is safe and within the retry limit.",
     "- Recover/replan toward completion, or escalate/report impossible states with evidence.",
