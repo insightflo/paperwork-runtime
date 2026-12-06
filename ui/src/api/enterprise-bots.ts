@@ -45,10 +45,7 @@ export interface BotCapabilityMatrixEntry {
 }
 
 export interface EnterpriseBotsCompatibility {
-  protocol: {
-    minimum: number;
-    maximum: number;
-  };
+  protocol: { minimum: number; maximum: number };
   capabilities: string[];
 }
 
@@ -73,9 +70,7 @@ export interface EnterpriseBotAuditEvent {
   createdAt: string;
 }
 
-export interface EnterpriseBotAuditResponse {
-  events: EnterpriseBotAuditEvent[];
-}
+export interface EnterpriseBotAuditResponse { events: EnterpriseBotAuditEvent[] }
 
 export interface EnterpriseBotRecord {
   id: string;
@@ -176,8 +171,7 @@ export interface DecideApprovalResponse {
 }
 
 export interface EnterpriseBotTeam {
-  id: string;
-  name: string;
+  id: string; companyId?: string; name: string; slug?: string; createdAt?: string; updatedAt?: string;
 }
 
 /** Server `PublicBotTerminal`: the stored record minus `tokenHash`. */
@@ -294,6 +288,12 @@ export const enterpriseBotsApi = {
   /** `GET /companies/:companyId/teams` → 200 `[{ id, name }]` (worker_node registration selector source). */
   listTeams: (companyId: string) =>
     api.get<EnterpriseBotTeam[]>(`${BASE}/companies/${encodeURIComponent(companyId)}/teams`),
+
+  createTeam: (companyId: string, body: { name: string; slug?: string }) =>
+    api.post<EnterpriseBotTeam>(`${BASE}/companies/${encodeURIComponent(companyId)}/teams`, body),
+
+  deleteTeam: (companyId: string, teamId: string) =>
+    api.delete<{ deleted: true; teamId: string }>(`${BASE}/companies/${encodeURIComponent(companyId)}/teams/${encodeURIComponent(teamId)}`),
 
   /** `PATCH /companies/:companyId/bots/:botId/capabilities` → 200 `{ bot, capabilities }`. */
   updateBotCapabilities: (

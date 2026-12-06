@@ -4,16 +4,8 @@ import { z } from "zod";
 import { companyMemberships, type Db } from "@paperwork/db";
 import { badRequest, forbidden, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
-import {
-  ENTERPRISE_BOTS_COMPATIBILITY,
-  type BotActor,
-  type BotCapabilityRecord,
-  type BotTerminalChannelService,
-  type BotTerminalRecord,
-  type EnterpriseBotRecord,
-  type TerminalTelemetry,
-  type TerminalTransport,
-} from "../services/bot-terminal-channel.js";
+import { ENTERPRISE_BOTS_COMPATIBILITY, type BotActor, type BotCapabilityRecord, type BotTerminalChannelService, type BotTerminalRecord, type EnterpriseBotRecord, type TerminalTelemetry, type TerminalTransport } from "../services/bot-terminal-channel.js";
+import { createEnterpriseTeam, deleteEnterpriseTeam } from "../services/enterprise-teams-crud.js";
 
 /**
  * Enterprise bot terminal, channel relay, and external bot attachment routes.
@@ -24,7 +16,7 @@ import {
  * - `POST /channels/:channelId/invoke`      → 200 | 202 relay decision
  * Stage 19 Relay Bot routes:
  * - `GET  /companies/:companyId/snapshot`
- * - `GET  /companies/:companyId/teams`     → 200 `[{ id, name }]` (worker_node registration selector)
+ * - `GET/POST /companies/:companyId/teams`; `DELETE /companies/:companyId/teams/:teamId`
  * - `POST /companies/:companyId/bots`
  * - `PATCH /companies/:companyId/bots/:botId`
  * - `DELETE /companies/:companyId/bots/:botId`
@@ -50,10 +42,7 @@ const registerSchema = z.object({
   transport: z.enum(["outbound_wss", "tailscale_direct"]).optional(),
 }).strict();
 
-const commandSchema = z.object({
-  companyId: uuidSchema,
-  action: z.enum(["exec", "stop", "revoke"]),
-}).strict();
+const commandSchema = z.object({ companyId: uuidSchema, action: z.enum(["exec", "stop", "revoke"]) }).strict();
 
 const invokeSchema = z.object({
   companyId: uuidSchema,
@@ -107,10 +96,7 @@ const inboundSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
 });
 
-const approvalDecisionSchema = z.object({
-  decision: z.enum(["approve", "deny"]),
-  note: z.string().max(2000).nullable().optional(),
-}).strict();
+const approvalDecisionSchema = z.object({ decision: z.enum(["approve", "deny"]), note: z.string().max(2000).nullable().optional() }).strict();
 
 const terminalTelemetrySchema = z.object({
   os: z.string().trim().min(1).max(64).optional(),
@@ -124,13 +110,9 @@ const terminalTelemetrySchema = z.object({
   lastRttMs: z.number().finite().nonnegative().max(600_000).optional(),
 }).strict();
 
-const heartbeatBodySchema = z.object({
-  telemetry: terminalTelemetrySchema.optional(),
-}).strict();
-
-const updateBotCapabilitiesSchema = z.object({
-  capabilities: z.array(botCapabilitySchema).max(50),
-}).strict();
+const heartbeatBodySchema = z.object({ telemetry: terminalTelemetrySchema.optional() }).strict();
+const updateBotCapabilitiesSchema = z.object({ capabilities: z.array(botCapabilitySchema).max(50) }).strict();
+const createTeamSchema = z.object({ name: z.string().trim().min(1).max(120), slug: z.string().optional() }).strict();
 
 const callerRoles = new Set<BotActor["role"]>(["owner", "admin", "member", "viewer"]);
 
@@ -138,8 +120,10 @@ function toCallerRole(value: unknown): BotActor["role"] | null {
   return typeof value === "string" && callerRoles.has(value as BotActor["role"]) ? value as BotActor["role"] : null;
 }
 
+const enterpriseTeamsDbs = new WeakMap<ResolveBotActor, Db>();
+
 export function resolveEnterpriseBotActor(db: Db): ResolveBotActor {
-  return async (req, companyId) => {
+  const resolver: ResolveBotActor = async (req, companyId) => {
     if (req.actor.type !== "board" || !req.actor.userId) return null;
     const userId = req.actor.userId;
     if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) {
@@ -161,6 +145,8 @@ export function resolveEnterpriseBotActor(db: Db): ResolveBotActor {
     if (!role) throw forbidden("company_scope_denied");
     return { userId, companyId, teamId: null, role };
   };
+  enterpriseTeamsDbs.set(resolver, db);
+  return resolver;
 }
 
 export interface PublicBotTerminal extends Omit<BotTerminalRecord, "tokenHash"> {}
@@ -206,6 +192,7 @@ export function requireEnterpriseBotsBoardActor(req: Request, _res: Response, ne
 
 export function createEnterpriseBotsRouter(service: BotTerminalChannelService, resolveActor: ResolveBotActor) {
   const router = Router();
+  const enterpriseTeamsDb = enterpriseTeamsDbs.get(resolveActor);
 
   async function requireActor(req: Request, companyId: string): Promise<BotActor> {
     const actor = await resolveActor(req, companyId);
@@ -309,6 +296,21 @@ export function createEnterpriseBotsRouter(service: BotTerminalChannelService, r
     res.json(await service.listTeams(companyId));
   };
 
+  const createTeam: RequestHandler = async (req, res) => {
+    const companyId = idParam(req, "companyId");
+    const actor = await requireAdminActor(req, companyId);
+    if (!enterpriseTeamsDb) throw new Error("enterprise_teams_db_unavailable");
+    res.status(201).json(await createEnterpriseTeam(enterpriseTeamsDb, companyId, actor, req.body as z.infer<typeof createTeamSchema>));
+  };
+
+  const deleteTeam: RequestHandler = async (req, res) => {
+    const companyId = idParam(req, "companyId");
+    const teamId = idParam(req, "teamId");
+    const actor = await requireAdminActor(req, companyId);
+    if (!enterpriseTeamsDb) throw new Error("enterprise_teams_db_unavailable");
+    res.json(await deleteEnterpriseTeam(enterpriseTeamsDb, companyId, actor, teamId));
+  };
+
   const createBot: RequestHandler = async (req, res) => {
     const companyId = idParam(req, "companyId");
     const actor = await requireAdminActor(req, companyId);
@@ -402,14 +404,12 @@ export function createEnterpriseBotsRouter(service: BotTerminalChannelService, r
 
   router.get("/companies/:companyId/snapshot", snapshot);
   router.get("/companies/:companyId/teams", listTeams);
+  router.post("/companies/:companyId/teams", validate(createTeamSchema), createTeam);
+  router.delete("/companies/:companyId/teams/:teamId", deleteTeam);
   router.get("/companies/:companyId/audit", audit);
   router.post("/companies/:companyId/bots", validate(createBotSchema), createBot);
   router.patch("/companies/:companyId/bots/:botId", validate(updateBotSchema), updateBot);
-  router.patch(
-    "/companies/:companyId/bots/:botId/capabilities",
-    validate(updateBotCapabilitiesSchema),
-    updateBotCapabilities,
-  );
+  router.patch("/companies/:companyId/bots/:botId/capabilities", validate(updateBotCapabilitiesSchema), updateBotCapabilities);
   router.delete("/companies/:companyId/bots/:botId", deleteBot);
   router.post("/companies/:companyId/bots/:botId/ping", pingBot);
   router.post("/bots/:botId/inbound", validate(inboundSchema), inbound);
