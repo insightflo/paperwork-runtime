@@ -3,17 +3,20 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
-import { issues, toolDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns } from '@paperwork/db';
-import type { ArtifactContract } from '@paperwork/shared';
+import { effectIntents, issues, toolDefinitions, workflowRuns, workflowStepOutputBindings, workflowStepRuns } from '@paperwork/db';
+import type { ArtifactContract, ArtifactPublicationConfig } from '@paperwork/shared';
 import { fixture, database } from './helpers/qa-receipt-fixture.js';
 import { freezeArtifactAttempt } from '../services/workflow/artifact-contract-runtime.js';
 import { executeCoreWorkflowTool } from '../services/workflow/core-tool-executor.js';
 import { resolveWorkflowToolStepArgs } from '../services/workflow/tool-step-args.js';
 import { workProductService } from '../services/work-products.js';
+import { resolveMissionWorkProductPaths } from '../services/work-products/output-paths.js';
 import * as selector from '../services/workflow/workproduct-selector.js';
 
 // Explicit machine producer doubles; these do not claim the unavailable external verifier's format.
-async function setup(receiptParam = 'publishResultPath', mutation = '') {
+type SetupOpts = { publishId?: string; verifyIdentity?: ArtifactPublicationConfig['identity'] };
+async function setup(receiptParam = 'publishResultPath', mutation = '', opts?: SetupOpts) {
+  const pubId = opts?.publishId ?? 'article';
   const f = await fixture(), db = database(), qa = await f.invoke();
   expect(qa.status).toBe(200);
   const [qaStep] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, f.qaId));
@@ -40,21 +43,21 @@ async function setup(receiptParam = 'publishResultPath', mutation = '') {
   const publishMetadata = await add(publishId, 'publisher', contract, `import fs from 'node:fs';
 const v=JSON.parse(fs.readFileSync(0,'utf8')),url='https://example.org/article';
 const r={schemaVersion:'workflow.publication-result.v1',ok:true,command:'publish',mode:'content',section:'articles',
-id:'article',date:'2026-10-01',title:null,publishedAt:'2026-10-01T00:00:00Z',publicUrl:url,
+id:'${pubId}',date:'2026-10-01',title:null,publishedAt:'2026-10-01T00:00:00Z',publicUrl:url,
 scope:JSON.parse(process.env.PAPERCOMPANY_ARTIFACT_SCOPE),
 inputDigest:{mode:'content',sha256:v.content.sha256,qaSha256:v.qa.sha256,assetManifest:v.assets.map(({fileName,sha256,byteSize})=>({fileName,sha256,byteSize}))},
-cms:{ok:true,audience:'public',contentId:'article',slug:'article',publicUrl:url,liveStatus:200,blocks:1,assets:1,commandKey:'article:1',contentHash:'a'.repeat(64),contentBytes:123}};
+cms:{ok:true,audience:'public',contentId:'${pubId}',slug:'${pubId}',publicUrl:url,liveStatus:200,blocks:1,assets:1,commandKey:'${pubId}:1',contentHash:'a'.repeat(64),contentBytes:123}};
 fs.writeFileSync(4,JSON.stringify(r));`);
   const published = await executeCoreWorkflowTool({ db, companyId: f.companyId, workflowRunId: f.runId, stepRunId: publishId,
     stepId: 'publisher', requestId: 'publisher', toolName: 'publisher', parameters: {
-      review: path.join(qa.toolArtifactReceipt!.outputRoot, qa.toolArtifactReceipt!.relativePath), source: f.content, entry: 'article', day: '2026-10-01' } });
+      review: path.join(qa.toolArtifactReceipt!.outputRoot, qa.toolArtifactReceipt!.relativePath), source: f.content, entry: pubId, day: '2026-10-01' } });
   expect(published.status, JSON.stringify(published.body)).toBe(200);
   const completedMetadata = { ...publishMetadata, toolResult: { success: true, requestId: 'publisher',
     artifactPath: published.artifactPath, data: published.body.data } };
   await db.update(workflowStepRuns).set({ status: 'completed', metadata: completedMetadata }).where(eq(workflowStepRuns.id, publishId));
   const verifyContract: ArtifactContract = { ...contract, role: 'publication-verify', resultFileName: 'verified.json',
     consumerParams: { receipt: receiptParam }, deploymentFiles: ['inspector.mjs'], publication: {
-      ...contract.publication, identity: undefined, bindings: undefined, publishedAt: undefined, command: 'verify' } };
+      ...contract.publication, identity: opts?.verifyIdentity, bindings: undefined, publishedAt: undefined, command: 'verify' } };
   await add(verifyId, 'inspector', verifyContract, `import fs from 'node:fs';
 const v=JSON.parse(fs.readFileSync(0,'utf8')),r=JSON.parse(Buffer.from(v.content.base64,'base64'));
 const args=process.argv.slice(2);if(!args.includes('${receiptParam === 'publishResultPath' ? '--publish-result-path' : '--durable-receipt'}'))process.exit(8);
@@ -185,4 +188,51 @@ it.each(['missing', 'bytes', 'company', 'run'])(
     consumerArtifactContract: f.verifyContract,
   })).rejects.toThrow(scenario === 'bytes' ? 'qa_publication_receipt_bytes_changed'
     : 'could not resolve an active local workProduct');
+}, 45000);
+
+const verifyIdentity: ArtifactPublicationConfig['identity'] = {
+  param: 'id', format: 'date-prefixed-slug', dateParam: 'expectedDate',
+  sourcePathParam: 'idSourcePath', sourceFieldParam: 'idSourceField',
+};
+
+it('resolves runOutputDir for publication-verify idSourcePath without creating effectIntents', async () => {
+  const f = await setup('publishResultPath', '', { publishId: '20261001-article', verifyIdentity }), db = database();
+  const runPaths = await resolveMissionWorkProductPaths(db, { companyId: f.companyId, missionId: f.missionId, workflowRunId: f.runId });
+  const idSourcePath = path.join(runPaths!.runOutputDir!, 'selection.json');
+  await mkdir(path.dirname(idSourcePath), { recursive: true });
+  await writeFile(idSourcePath, JSON.stringify({ selection: { publicTopicSlug: 'article' } }));
+  const beforeIntents = await db.select().from(effectIntents).where(eq(effectIntents.companyId, f.companyId));
+  const result = await f.invoke({ publishResultPath: f.published.artifactPath, expectedDate: '2026-10-01',
+    idSourcePath, idSourceField: 'selection.publicTopicSlug' });
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  expect(result.artifactPath).toMatch(/\/verified\.json$/);
+  const afterIntents = await db.select().from(effectIntents).where(eq(effectIntents.companyId, f.companyId));
+  expect(afterIntents).toEqual(beforeIntents);
+  expect(afterIntents.some(row => row.attemptRunId === 'inspector')).toBe(false);
+}, 45000);
+
+it('rejects publication-verify when idSourcePath inside runOutputDir has a mismatched slug', async () => {
+  const f = await setup('publishResultPath', '', { publishId: '20261001-article', verifyIdentity }), db = database();
+  const runPaths = await resolveMissionWorkProductPaths(db, { companyId: f.companyId, missionId: f.missionId, workflowRunId: f.runId });
+  const idSourcePath = path.join(runPaths!.runOutputDir!, 'selection.json');
+  await mkdir(path.dirname(idSourcePath), { recursive: true });
+  await writeFile(idSourcePath, JSON.stringify({ selection: { publicTopicSlug: 'other-slug' } }));
+  const result = await f.invoke({ publishResultPath: f.published.artifactPath, expectedDate: '2026-10-01',
+    idSourcePath, idSourceField: 'selection.publicTopicSlug' });
+  expect(result.status, JSON.stringify(result.body)).toBe(500);
+  expect(result.artifactPath).toBeUndefined();
+  expect(String((result.body as { error?: string }).error)).toContain('qa_publish_result_target_mismatch');
+}, 45000);
+
+it('rejects publication-verify when idSourcePath points to a valid JSON file outside runOutputDir', async () => {
+  const f = await setup('publishResultPath', '', { publishId: '20261001-article', verifyIdentity }), db = database();
+  const runPaths = await resolveMissionWorkProductPaths(db, { companyId: f.companyId, missionId: f.missionId, workflowRunId: f.runId });
+  const outsidePath = path.resolve(runPaths!.runOutputDir!, '..', 'outside-selection.json');
+  await mkdir(path.dirname(outsidePath), { recursive: true });
+  await writeFile(outsidePath, JSON.stringify({ selection: { publicTopicSlug: 'article' } }));
+  const result = await f.invoke({ publishResultPath: f.published.artifactPath, expectedDate: '2026-10-01',
+    idSourcePath: outsidePath, idSourceField: 'selection.publicTopicSlug' });
+  expect(result.status, JSON.stringify(result.body)).toBe(500);
+  expect(result.artifactPath).toBeUndefined();
+  expect(String((result.body as { error?: string }).error)).toContain('qa_publish_result_id_source_invalid');
 }, 45000);
