@@ -117,7 +117,7 @@ const typedFailureRequiredAction: Partial<Record<ToolStepFailureClass, string>> 
   permission_denied: "Repair filesystem or upstream permissions before retrying.",
   auth_missing: "Configure the missing credential before retrying.",
   parse_error: "Repair the producer output contract before retrying.",
-  input_contract: "Repair the input contract before retrying.",
+  input_contract: "Verify the failing input or target URL from recorded evidence; do not inspect or edit tool runtime code. If an unambiguous corrected input is verified, record restart_from_start and submit corrected metadata via POST /api/issues/{id}/owner-recovery/replacement; if uncertain or missing, ask the human operator via request_input.",
   unsupported_step: "Fix the workflow step definition before retrying.",
   side_effect_risk: "Require a human owner decision because side effects are not proven idempotent.",
 };
