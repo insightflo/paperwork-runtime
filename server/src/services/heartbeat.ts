@@ -3435,8 +3435,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       : await evaluateSessionCompaction(db, {
           agent,
           sessionId: runtimeSessionIdForAdapter ?? previousSessionDisplayId,
-          issueId,
-          missionId,
+          issueId, missionId,
+          isTurnBudgetContinuation: isTurnBudgetContinuationContext(context),
         });
     if (issueScopedRawSessionResume.rotate) {
       context.paperclipSessionRotationReason = issueScopedRawSessionResume.reason;

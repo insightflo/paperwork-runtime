@@ -27,8 +27,7 @@ const DEFAULT_SESSION_COMPACTION_POLICY: SessionCompactionPolicy = {
   maxSessionRuns: 200,
   maxRawInputTokens: 2_000_000,
   maxSessionAgeHours: 72,
-  // [session hygiene] Pi 기본 턴 예산(DEFAULT_PI_MAX_TURNS = 60)과 정합. 40이면 정상적인
-  // 60턴 런이 세션 회전으로 판정돼 턴예산 continuation이 스퓨리어스하게 차단된다.
+  // [session hygiene] 기본 세션 메시지 상한. pi_local은 PI_LOCAL_SESSION_COMPACTION_POLICY에서 별도 상향한다.
   maxSessionMessages: 60,
 };
 
@@ -45,6 +44,8 @@ const ADAPTER_MANAGED_SESSION_POLICY: SessionCompactionPolicy = {
 const PI_LOCAL_SESSION_COMPACTION_POLICY: SessionCompactionPolicy = {
   ...DEFAULT_SESSION_COMPACTION_POLICY,
   maxRawInputTokens: 300_000,
+  // [session hygiene] Pi 60턴 런은 턴당 ~2.5~3개 JSONL message 엔트리(135~180개)를 생성하므로 180으로 정합화한다.
+  maxSessionMessages: 180,
 };
 
 export const LEGACY_SESSIONED_ADAPTER_TYPES = new Set([
