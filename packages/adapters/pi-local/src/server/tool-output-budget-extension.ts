@@ -3,6 +3,7 @@ import {
   createNestedCliSpawnGuardHandler,
   type PiToolCallHandler,
 } from "./nested-cli-spawn-guard.js";
+import { createOversightSleepGuardHandler } from "./oversight-sleep-guard.js";
 import {
   capContentBlock,
   capDetailsValue,
@@ -204,6 +205,10 @@ type PiExtensionApi = {
 
 export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
   if (typeof pi?.on !== "function") return;
-  pi.on("tool_call", createNestedCliSpawnGuardHandler());
+  const nestedCliGuard = createNestedCliSpawnGuardHandler();
+  const oversightSleepGuard = createOversightSleepGuardHandler();
+  pi.on("tool_call", async (event) => {
+    return (await nestedCliGuard(event)) ?? (await oversightSleepGuard(event));
+  });
   pi.on("tool_result", createPiToolOutputBudgetHandler(resolvePiToolOutputBudgets(), resolvePiToolOutputDedupEnabled()));
 }

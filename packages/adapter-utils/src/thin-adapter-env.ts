@@ -103,6 +103,8 @@ export function redactAdapterEnv(env: Record<string, string>): Record<string, st
 export function buildThinAdapterBaseEnv(input: BuildThinAdapterBaseEnvInput): ThinAdapterBaseEnvResult {
   const cwdInfo = resolveThinAdapterCwd(input.config, input.context, input.fallbackCwd);
   const workspace = asRecord(input.context.paperclipWorkspace);
+  const missionOwnerTaskContext = asRecord(input.context.paperclipMissionOwnerTaskContext);
+  const ownerTaskIssue = asRecord(missionOwnerTaskContext.ownerTaskIssue);
   const paperclipEnv: Record<string, string> = {
     ...buildPaperclipEnv(input.agent, { context: input.context, apiUrl: input.apiUrl }),
     PAPERCLIP_RUN_ID: input.runId,
@@ -139,6 +141,7 @@ export function buildThinAdapterBaseEnv(input: BuildThinAdapterBaseEnvInput): Th
     ["PAPERCLIP_HUDDLE_THREAD_ID", nonEmptyString(input.context.threadId)],
     ["PAPERCLIP_WORKFLOW_RUN_ID", nonEmptyString(input.context.workflowRunId)],
     ["PAPERCLIP_HUDDLE_SOURCE_STEP_ID", nonEmptyString(input.context.sourceStepId)],
+    ["PAPERCLIP_ISSUE_ORIGIN_KIND", nonEmptyString(ownerTaskIssue.originKind)],
   ];
   for (const [key, value] of optionalEntries) {
     if (value) paperclipEnv[key] = value;
