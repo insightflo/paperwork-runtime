@@ -136,6 +136,16 @@ export function createBotTerminalWsRegistry() {
     return wasOpen ? 1 : 0;
   }
 
+  function revokeEndpointSocket(companyId: string, deviceId: string, reason = "endpoint_revoked"): number {
+    const key = endpointKey(companyId, deviceId);
+    const entry = endpointSockets.get(key);
+    if (!entry) return 0;
+    endpointSockets.delete(key);
+    const wasOpen = entry.socket.readyState === 0 || entry.socket.readyState === 1;
+    closeSafely(entry.socket, WS_CLOSE_TERMINAL_REVOKED, reason);
+    return wasOpen ? 1 : 0;
+  }
+
   function notifyEndpointTaskAvailable(companyId: string, deviceId: string, taskId: string): boolean {
     const entry = endpointSockets.get(endpointKey(companyId, deviceId));
     if (!entry || entry.socket.readyState !== WebSocket.OPEN) return false;
@@ -158,6 +168,7 @@ export function createBotTerminalWsRegistry() {
     registerEndpoint,
     pushTerminalCommand,
     revokeTerminalSocket,
+    revokeEndpointSocket,
     notifyEndpointTaskAvailable,
     activeTerminalCount: () => terminalSockets.size,
     activeEndpointCount: () => endpointSockets.size,
