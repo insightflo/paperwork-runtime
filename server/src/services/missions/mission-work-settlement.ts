@@ -248,7 +248,8 @@ export function createMissionWorkSettlement(db: Db) {
         eq(issues.missionId, missionId),
         isNull(issues.hiddenAt),
         sql`${issues.status} not in ('done', 'cancelled')`,
-        sql`${issues.originKind} <> 'mission_main_executor_oversight'`,
+        // Literal matches MISSION_KNOWLEDGE_COMPILE_ORIGIN_KIND in mission-knowledge-compile.ts (avoid ESM cycle via issues.ts).
+        sql`${issues.originKind} not in ('mission_main_executor_oversight', 'mission_knowledge_compile')`,
       ));
     const proof = await loadMissionLatestCompletedRunProof(db, companyId, missionId);
     if (!proof) return openRows[0] ? { id: openRows[0].id, status: openRows[0].status } : null;

@@ -145,6 +145,14 @@ export async function settleMissionTerminalResources(
   if (status === "cancelled") {
     await executor.update(issues).set({ status: "cancelled", cancelledAt: now, updatedAt: now })
       .where(and(issueScope, sql`${issues.status} not in ('done', 'cancelled')`));
+  } else if (status === "completed") {
+    // Literal matches MISSION_KNOWLEDGE_COMPILE_ORIGIN_KIND in mission-knowledge-compile.ts (avoid ESM cycle via issues.ts).
+    await executor.update(issues).set({ status: "cancelled", cancelledAt: now, updatedAt: now })
+      .where(and(
+        issueScope,
+        eq(issues.originKind, "mission_knowledge_compile"),
+        sql`${issues.status} not in ('done', 'cancelled')`,
+      ));
   }
 
   const runtimeScope = and(eq(missionAgentRuntimes.companyId, companyId), eq(missionAgentRuntimes.missionId, missionId),
