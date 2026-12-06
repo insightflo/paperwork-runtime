@@ -744,10 +744,12 @@ function EnterpriseBotsCockpit({
     }),
     [data, q],
   );
-  const list = lists[tab];
-  const currentId = list.some((item) => item.id === selected[tab]) ? selected[tab] : list[0]?.id;
-  const pick = (id: string) => setSelected((s) => ({ ...s, [tab]: id }));
-  const meta = TABS.find((t) => t.key === tab)!;
+  const visibleTabs = useMemo(() => TABS.filter((t) => t.key !== "channels" || data.channels.length > 0), [data.channels.length]);
+  const activeTab: Tab = visibleTabs.some((t) => t.key === tab) ? tab : "bots";
+  const list = lists[activeTab];
+  const currentId = list.some((item) => item.id === selected[activeTab]) ? selected[activeTab] : list[0]?.id;
+  const pick = (id: string) => setSelected((s) => ({ ...s, [activeTab]: id }));
+  const meta = visibleTabs.find((t) => t.key === activeTab) ?? TABS[0];
 
   const strip = [
     { label: "활성 봇", value: data.bots.filter((b) => b.status === "active").length, dot: STATUS_DOT.active, tab: "bots" as Tab, openApprovals: false },
@@ -789,13 +791,20 @@ function EnterpriseBotsCockpit({
         aria-label="Enterprise bot telemetry"
       >
         {strip.map((cell) => {
-          const isActive = cell.openApprovals ? approvalDrawerOpen : tab === cell.tab && !approvalDrawerOpen;
+          const isActive = cell.openApprovals ? approvalDrawerOpen : activeTab === cell.tab && !approvalDrawerOpen;
+          const cellDisabled = cell.tab === "channels" && data.channels.length === 0;
+          const activate = () => {
+            if (cellDisabled) return;
+            if (cell.openApprovals) setApprovalDrawerOpen(true);
+            else setTab(cell.tab);
+          };
           return (
             <button
               key={cell.label}
               type="button"
-              onClick={() => (cell.openApprovals ? setApprovalDrawerOpen(true) : setTab(cell.tab))}
-              className={`cockpit-cell flex-1 min-w-0 cursor-pointer justify-center px-3 transition-colors ${
+              disabled={cellDisabled}
+              onClick={activate}
+              className={`cockpit-cell flex-1 min-w-0 cursor-pointer justify-center px-3 transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
                 isActive
                   ? "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_var(--primary)] dark:bg-[#151d2b] dark:text-[#edf2fb]"
                   : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-[#8b97ad] dark:hover:bg-[#141b29] dark:hover:text-[#edf2fb]"
@@ -816,12 +825,7 @@ function EnterpriseBotsCockpit({
           aria-label="Enterprise bot views"
           className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-white/[0.08] dark:bg-[#07090d]"
         >
-          {TABS.map((t) => (
-            <button key={t.key} type="button" data-tab={t.key} aria-pressed={tab === t.key} onClick={() => setTab(t.key)} className={TAB_CLASS}>
-              <t.icon className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />
-              {t.label}
-            </button>
-          ))}
+          {visibleTabs.map((t) => <button key={t.key} type="button" data-tab={t.key} aria-pressed={activeTab === t.key} onClick={() => setTab(t.key)} className={TAB_CLASS}><t.icon className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />{t.label}</button>)}
         </div>
         <div className="relative min-w-[160px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-[#8b97ad]" />
@@ -1011,7 +1015,7 @@ function EnterpriseBotsCockpit({
         </div>
 
         <section aria-label={`${meta.label} detail`} className={`${PANEL} order-first min-w-0 self-start p-4 xl:order-none`}>
-          {tab === "bots" && (
+          {activeTab === "bots" && (
             <BotDetail
               bot={data.bots.find((b) => b.id === currentId)}
               canAdmin={canAdmin}
@@ -1063,7 +1067,7 @@ function EnterpriseBotsCockpit({
               }
             />
           )}
-          {tab === "terminals" && (
+          {activeTab === "terminals" && (
             <TerminalDetail
               terminal={data.terminals.find((t) => t.id === currentId)}
               viewerId={viewerId}
@@ -1080,7 +1084,7 @@ function EnterpriseBotsCockpit({
               }
             />
           )}
-          {tab === "channels" && (
+          {activeTab === "channels" && (
             <ChannelDetail
               channel={data.channels.find((c) => c.id === currentId)}
               bots={data.bots}
@@ -1129,6 +1133,7 @@ function EnterpriseBotsCockpit({
       {attachOpen && (
         <AttachConnectorModal
           secrets={secrets}
+          teams={teams}
           busy={busyAction === "create-bot"}
           onClose={() => setAttachOpen(false)}
           onSubmit={async (payload) => {
@@ -1463,17 +1468,19 @@ function ChannelDetail({
 
 function AttachConnectorModal({
   secrets,
+  teams,
   busy,
   onClose,
   onSubmit,
 }: {
   secrets: CompanySecret[];
+  teams: EnterpriseBotTeam[];
   busy: boolean;
   onClose: () => void;
   onSubmit: (payload: AttachBotSubmitPayload) => Promise<void>;
 }) {
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<BotKind>("team");
+  const [kind, setKind] = useState<BotKind>("company");
   const [callableBy, setCallableBy] = useState<EnterpriseBotCallableBy>("team");
   const [dataScope, setDataScope] = useState<DataScope>("team");
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -1482,10 +1489,13 @@ function AttachConnectorModal({
   const [newSecretName, setNewSecretName] = useState("");
   const [newSecretValue, setNewSecretValue] = useState("");
   const [capabilitiesText, setCapabilitiesText] = useState("");
+  const [teamId, setTeamId] = useState("");
+  const requiresTeam = kind === "team";
+  const teamMissing = requiresTeam && !teamId;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || teamMissing) return;
     const capabilities = capabilitiesText
       .split(",")
       .map((s) => s.trim())
@@ -1495,6 +1505,7 @@ function AttachConnectorModal({
       kind,
       callableBy,
       dataScope,
+      ...(requiresTeam && teamId ? { teamId } : {}),
       webhookUrl: webhookUrl.trim() || null,
       apiSecretId: secretMode === "existing" && apiSecretId ? apiSecretId : null,
       newSecretName: secretMode === "new" ? newSecretName.trim() : undefined,
@@ -1538,38 +1549,31 @@ function AttachConnectorModal({
             <label className="block space-y-1">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">종류</span>
               <select aria-label="봇 종류" value={kind} onChange={(e) => setKind(e.target.value as BotKind)} className={INPUT_CLASS}>
-                <option value="personal">personal</option>
-                <option value="team">team</option>
-                <option value="company">company</option>
+                <option value="personal">personal</option><option value="team">team</option><option value="company">company</option>
               </select>
             </label>
             <label className="block space-y-1">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">호출 권한</span>
-              <select
-                aria-label="호출 권한"
-                value={callableBy}
-                onChange={(e) => setCallableBy(e.target.value as EnterpriseBotCallableBy)}
-                className={INPUT_CLASS}
-              >
-                <option value="self_only">self_only</option>
-                <option value="team">team</option>
-                <option value="company">company</option>
+              <select aria-label="호출 권한" value={callableBy} onChange={(e) => setCallableBy(e.target.value as EnterpriseBotCallableBy)} className={INPUT_CLASS}>
+                <option value="self_only">self_only</option><option value="team">team</option><option value="company">company</option>
               </select>
             </label>
             <label className="block space-y-1">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">데이터 범위</span>
-              <select
-                aria-label="데이터 범위"
-                value={dataScope}
-                onChange={(e) => setDataScope(e.target.value as DataScope)}
-                className={INPUT_CLASS}
-              >
-                <option value="self">self</option>
-                <option value="team">team</option>
-                <option value="company">company</option>
+              <select aria-label="데이터 범위" value={dataScope} onChange={(e) => setDataScope(e.target.value as DataScope)} className={INPUT_CLASS}>
+                <option value="self">self</option><option value="team">team</option><option value="company">company</option>
               </select>
             </label>
           </div>
+
+          {requiresTeam && (
+            <label className="block space-y-1">
+              <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">팀</span>
+              <select aria-label="봇 팀" value={teamId} onChange={(e) => setTeamId(e.target.value)} className={INPUT_CLASS}>
+                <option value="">팀 선택...</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
+          )}
 
           <label className="block space-y-1">
             <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">웹훅 URL (선택)</span>
@@ -1646,16 +1650,9 @@ function AttachConnectorModal({
           </label>
 
           <div className="flex justify-end gap-2 border-t border-slate-200/80 pt-3 dark:border-white/[0.06]">
-            <button type="button" onClick={onClose} className={ACTION}>
-              취소
-            </button>
-            <button
-              type="submit"
-              disabled={busy || !name.trim()}
-              className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors hover:bg-primary/90 disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden />
-              {busy ? "연결 중..." : "연결"}
+            <button type="button" onClick={onClose} className={ACTION}>취소</button>
+            <button type="submit" disabled={busy || !name.trim() || teamMissing} className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors hover:bg-primary/90 disabled:opacity-50">
+              <Plus className="h-3.5 w-3.5" aria-hidden />{busy ? "연결 중..." : "연결"}
             </button>
           </div>
         </form>
