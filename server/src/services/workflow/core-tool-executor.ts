@@ -237,15 +237,17 @@ export async function executeCoreWorkflowTool(input: {
       publicationScope = "publicationScope" in prepared ? prepared.publicationScope : undefined;
     let cmsIntent: Awaited<ReturnType<typeof prepareCmsPublishIntent>> | undefined, cmsReplayBytes: Buffer | undefined,
       runPaths: Awaited<ReturnType<typeof resolveMissionWorkProductPaths>> | undefined;
-    if (!qaRequest && consumerRoot && publicationScope && prepared.inputBytes && artifactExecution?.contract.role === "publication") {
+    if (!qaRequest && consumerRoot && publicationScope && prepared.inputBytes && (artifactExecution?.contract.role === "publication" || artifactExecution?.contract.role === "publication-verify")) {
       runPaths = await resolveMissionWorkProductPaths(input.db, { companyId: publicationScope.companyId, missionId: publicationScope.missionId, workflowRunId: publicationScope.workflowRunId });
-      const contentId = await expectedPublicationId(readObject(input.parameters), runPaths?.runOutputDir, artifactExecution.contract.publication?.identity);
-      if (contentId) {
-        cmsIntent = await prepareCmsPublishIntent(input.db, { companyId: input.companyId, contentId, attemptRunId: input.requestId, effectKind: resolvePublicationEffectKind(artifactExecution.contract), publicationScope,
-          payload: buildCmsPublishPayload({ toolName: input.toolName, contractHash: artifactExecution.contractHash, inputBytes: prepared.inputBytes, parameters: readObject(input.parameters), contract: artifactExecution.contract }) });
-        if (cmsIntent.kind === "conflict" || cmsIntent.kind === "busy") return { status: 409, body: { error: cmsIntent.kind === "conflict" ? "cms_publish_intent_conflict" : "cms_publish_intent_busy",
-          details: { contentId, storedIntent: cmsIntent.storedIntent }, tool: input.toolName, source: "core", invocationProvenance: null } };
-        if (cmsIntent.kind === "replay") cmsReplayBytes = Buffer.from(cmsIntent.resultJson, "utf8");
+      if (artifactExecution.contract.role === "publication") {
+        const contentId = await expectedPublicationId(readObject(input.parameters), runPaths?.runOutputDir, artifactExecution.contract.publication?.identity);
+        if (contentId) {
+          cmsIntent = await prepareCmsPublishIntent(input.db, { companyId: input.companyId, contentId, attemptRunId: input.requestId, effectKind: resolvePublicationEffectKind(artifactExecution.contract), publicationScope,
+            payload: buildCmsPublishPayload({ toolName: input.toolName, contractHash: artifactExecution.contractHash, inputBytes: prepared.inputBytes, parameters: readObject(input.parameters), contract: artifactExecution.contract }) });
+          if (cmsIntent.kind === "conflict" || cmsIntent.kind === "busy") return { status: 409, body: { error: cmsIntent.kind === "conflict" ? "cms_publish_intent_conflict" : "cms_publish_intent_busy",
+            details: { contentId, storedIntent: cmsIntent.storedIntent }, tool: input.toolName, source: "core", invocationProvenance: null } };
+          if (cmsIntent.kind === "replay") cmsReplayBytes = Buffer.from(cmsIntent.resultJson, "utf8");
+        }
       }
     }
     const policy = readToolProgressPolicy(adapterConfig);
