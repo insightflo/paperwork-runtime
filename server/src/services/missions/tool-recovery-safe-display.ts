@@ -74,15 +74,15 @@ function trySanitizeJsonText(rawStr: string, sortedSecrets: string[]): string | 
     const m = trimmed.match(SAFE_JSON_LABEL_RE);
     if (!m) return null;
     const labelName = m[1]!.slice(0, -1);
-    if (isSensitiveToolEnvKey(labelName) || AUTH_KEY_RE.test(labelName)) return null;
+    if (isSensitiveToolEnvKey(labelName) || AUTH_KEY_RE.test(labelName) || redactSecrets(m[1]!, sortedSecrets) !== m[1]!) return null;
     label = m[1]!; jsonCandidate = m[2]!;
   }
   if (jsonCandidate.length > MAX_JSON_PARSE_CHARS) return null;
   try {
     const parsed: unknown = JSON.parse(jsonCandidate);
     if (parsed === null || typeof parsed !== "object") return null;
-    const serialized = redactSecrets(JSON.stringify(sanitizeJsonValue(parsed, sortedSecrets)), sortedSecrets);
-    return label ? `${label} ${serialized}` : serialized;
+    const serialized = JSON.stringify(sanitizeJsonValue(parsed, sortedSecrets));
+    return redactSecrets(label ? `${label} ${serialized}` : serialized, sortedSecrets);
   } catch { return null; }
 }
 /** Display only. Never interpret the sanitized text as a command or a decision. */

@@ -258,4 +258,17 @@ describe("P1-25 toolRecoverySafeText URL display and fail-closed redaction", () 
     expect(performance.now() - start).toBeLessThan(100);
     expect(safe.startsWith("https://example.test/a)")).toBe(true);
   });
+
+  it.each([
+    ["ghp PAT label", 'ghp_1234567890abcdef: {"message":"Bad credentials"}', "ghp_1234567890abcdef"],
+    ["AWS key label", 'AKIAIOSFODNN7EXAMPLE: {"url":"https://example.test/a"}', "AKIAIOSFODNN7EXAMPLE"],
+    ["OpenAI key label", 'sk-proj-abc123XYZ789: {"error":"denied"}', "sk-proj-abc123XYZ789"],
+    ["Slack token label", 'xoxb-123456-abcdef: {"ok":false}', "xoxb-123456-abcdef"],
+    ["substring secret in label", 'user_sk-live-987654: {"ok":false}', "sk-live-987654"],
+    ["secret spanning label and json", 'err: {"k":"v"}', 'err: {"k"'],
+  ])("redacts explicit secrets in SAFE_JSON_LABEL_RE prefix: %s", (_name, input, secret) => {
+    const safe = toolRecoverySafeText(input, [secret]);
+    expect(safe).not.toContain(secret);
+    expect(safe).toContain("[REDACTED]");
+  });
 });
