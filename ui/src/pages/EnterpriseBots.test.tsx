@@ -2,7 +2,10 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EnterpriseBots, EXEC_OWNER_ONLY_REASON, execPolicy, type EnterpriseBotsData } from "./EnterpriseBots";
+import { enterpriseBotsApi } from "../api/enterprise-bots";
+import { queryKeys } from "../lib/queryKeys";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -266,6 +269,44 @@ describe("EnterpriseBots cockpit", () => {
     expect(submitBtn.hasAttribute("disabled")).toBe(false);
     await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     expect(onCreateBot).toHaveBeenCalledWith(expect.objectContaining({ name: "Team Helper", kind: "team", teamId: "team-2" }));
+  });
+
+  it("creates a team inline in 커넥터 연결, selects it, and submits its teamId", async () => {
+    const createdTeam = { id: "team-new", companyId: "company-1", name: "Revenue Operations", slug: "revenue-operations" };
+    const createTeam = vi.spyOn(enterpriseBotsApi, "createTeam").mockResolvedValue(createdTeam);
+    const onCreateBot = vi.fn().mockResolvedValue(undefined);
+    const queryClient = new QueryClient();
+    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+    await render(
+      <QueryClientProvider client={queryClient}>
+        <EnterpriseBots initialData={DATA} companyId="company-1" teams={[]} onCreateBot={onCreateBot} />
+      </QueryClientProvider>,
+    );
+    await click(button("커넥터 연결"));
+
+    const dialog = container.querySelector('[role="dialog"][aria-label="커넥터 연결"]')!;
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="봇 이름"]')!, "Team Helper");
+    await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 종류"]')!, "team");
+
+    const inline = dialog.querySelector<HTMLFormElement>("[data-create-team-inline]")!;
+    expect(inline).toBeTruthy();
+    expect(inline.parentElement!.closest("form")).toBeNull();
+    await setControlValue(inline.querySelector<HTMLInputElement>('input[aria-label="Team name"]')!, "Revenue Operations");
+    await setControlValue(inline.querySelector<HTMLInputElement>('input[aria-label="Team slug"]')!, "revenue-operations");
+    await act(async () => {
+      inline.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(createTeam).toHaveBeenCalledWith("company-1", { name: "Revenue Operations", slug: "revenue-operations" });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.enterpriseBots.teams("company-1") });
+    const teamSelect = dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 팀"]')!;
+    expect([...teamSelect.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["팀 선택...", "Revenue Operations"]);
+    expect(teamSelect.value).toBe("team-new");
+    const submitBtn = [...dialog.querySelectorAll("button")].find((b) => b.getAttribute("type") === "submit")!;
+    expect(submitBtn.hasAttribute("disabled")).toBe(false);
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(onCreateBot).toHaveBeenCalledWith(expect.objectContaining({ name: "Team Helper", kind: "team", teamId: "team-new" }));
+    queryClient.clear();
   });
 
   it("opens Register Terminal dialog and shows TerminalPairingBanner with env-var daemon & doctor commands on submit", async () => {

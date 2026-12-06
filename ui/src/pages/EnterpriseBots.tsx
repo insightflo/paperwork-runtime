@@ -45,6 +45,7 @@ import { EndpointBotPairingCard } from "../components/EndpointBotPairingCard";
 import { ApprovalQueueDrawer } from "../components/enterprise-bots/ApprovalQueueDrawer";
 import { BotHealthSparkline } from "../components/enterprise-bots/BotHealthSparkline";
 import { CapabilityMatrix, type BotCapabilityRule } from "../components/enterprise-bots/CapabilityMatrix";
+import { CreateTeamInline } from "../components/enterprise-bots/CreateTeamInline";
 import {
   ChannelInvokePreview,
   type ChannelAuditEntry,
@@ -140,6 +141,7 @@ export interface RegisterTerminalSubmitPayload {
 }
 
 export interface EnterpriseBotsProps {
+  companyId?: string;
   /** Injected state; when omitted in live mode, fetches company snapshot via API. */
   initialData?: EnterpriseBotsData;
   viewerId?: string;
@@ -404,6 +406,7 @@ export function EnterpriseBots(props: EnterpriseBotsProps) {
 
   return (
     <EnterpriseBotsCockpit
+      companyId={props.companyId ?? companyCtx?.selectedCompanyId ?? ""}
       data={props.initialData ?? DEMO}
       viewerId={props.viewerId ?? ""}
       viewerRole={resolveViewerRole(props.viewerRole, companyCtx?.selectedCompany ?? null)}
@@ -633,6 +636,7 @@ function LiveEnterpriseBots({
 
   return (
     <EnterpriseBotsCockpit
+      companyId={companyId}
       data={normalizedData}
       viewerId={resolvedViewerId}
       viewerRole={resolvedViewerRole}
@@ -665,6 +669,7 @@ function LiveEnterpriseBots({
 }
 
 interface EnterpriseBotsCockpitProps {
+  companyId: string;
   data: EnterpriseBotsData;
   viewerId: string;
   viewerRole: ViewerRole;
@@ -693,6 +698,7 @@ interface EnterpriseBotsCockpitProps {
 }
 
 function EnterpriseBotsCockpit({
+  companyId,
   data,
   viewerId,
   viewerRole,
@@ -715,6 +721,8 @@ function EnterpriseBotsCockpit({
   teams,
   teamsLoadError,
 }: EnterpriseBotsCockpitProps) {
+  const queryClient = useContext(QueryClientContext);
+  const [createdTeams, setCreatedTeams] = useState<Record<string, EnterpriseBotTeam[]>>({});
   const [tab, setTab] = useState<Tab>("bots");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Partial<Record<Tab, string>>>({});
@@ -768,6 +776,23 @@ function EnterpriseBotsCockpit({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const mergedTeams = useMemo(() => {
+    const byId = new Map<string, EnterpriseBotTeam>();
+    for (const team of teams) byId.set(team.id, team);
+    for (const team of createdTeams[companyId] ?? []) byId.set(team.id, team);
+    return [...byId.values()];
+  }, [teams, createdTeams, companyId]);
+
+  const handleTeamCreated = (team: EnterpriseBotTeam) => {
+    setCreatedTeams((current) => {
+      const scoped = current[companyId] ?? [];
+      return scoped.some((item) => item.id === team.id)
+        ? current
+        : { ...current, [companyId]: [...scoped, team] };
+    });
+    void queryClient?.invalidateQueries({ queryKey: queryKeys.enterpriseBots.teams(companyId) });
   };
 
   const handleCopyToken = async () => {
@@ -1132,8 +1157,10 @@ function EnterpriseBotsCockpit({
 
       {attachOpen && (
         <AttachConnectorModal
+          companyId={companyId}
           secrets={secrets}
-          teams={teams}
+          teams={mergedTeams}
+          onTeamCreated={handleTeamCreated}
           busy={busyAction === "create-bot"}
           onClose={() => setAttachOpen(false)}
           onSubmit={async (payload) => {
@@ -1155,7 +1182,9 @@ function EnterpriseBotsCockpit({
       {registerTerminalOpen && (
         <RegisterTerminalModal
           busy={busyAction === "register-terminal"}
-          teams={teams}
+          companyId={companyId}
+          teams={mergedTeams}
+          onTeamCreated={handleTeamCreated}
           teamsLoadError={teamsLoadError}
           onClose={() => setRegisterTerminalOpen(false)}
           onSubmit={async (payload) => {
@@ -1469,15 +1498,19 @@ function ChannelDetail({
 function AttachConnectorModal({
   secrets,
   teams,
+  companyId,
   busy,
   onClose,
   onSubmit,
+  onTeamCreated,
 }: {
   secrets: CompanySecret[];
   teams: EnterpriseBotTeam[];
+  companyId: string;
   busy: boolean;
   onClose: () => void;
   onSubmit: (payload: AttachBotSubmitPayload) => Promise<void>;
+  onTeamCreated: (team: EnterpriseBotTeam) => void;
 }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<BotKind>("company");
@@ -1496,10 +1529,7 @@ function AttachConnectorModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim() || teamMissing) return;
-    const capabilities = capabilitiesText
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const capabilities = capabilitiesText.split(",").map((s) => s.trim()).filter(Boolean);
     await onSubmit({
       name: name.trim(),
       kind,
@@ -1516,12 +1546,7 @@ function AttachConnectorModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="커넥터 연결"
-        className={`${PANEL} w-full max-w-lg space-y-4 p-5`}
-      >
+      <div role="dialog" aria-modal="true" aria-label="커넥터 연결" className={`${PANEL} w-full max-w-lg space-y-4 p-5`}>
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-3 dark:border-white/[0.06]">
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-primary" aria-hidden />
@@ -1535,14 +1560,7 @@ function AttachConnectorModal({
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
           <label className="block space-y-1">
             <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">봇 이름</span>
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="예: Research Copilot"
-              aria-label="봇 이름"
-              className={INPUT_CLASS}
-            />
+            <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="예: Research Copilot" aria-label="봇 이름" className={INPUT_CLASS} />
           </label>
 
           <div className="grid grid-cols-3 gap-2.5">
@@ -1577,76 +1595,32 @@ function AttachConnectorModal({
 
           <label className="block space-y-1">
             <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">웹훅 URL (선택)</span>
-            <input
-              type="url"
-              value={webhookUrl}
-              onChange={(e) => setWebhookUrl(e.target.value)}
-              placeholder="https://bot.example.com/webhook"
-              aria-label="웹훅 URL"
-              className={INPUT_CLASS}
-            />
+            <input type="url" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://bot.example.com/webhook" aria-label="웹훅 URL" className={INPUT_CLASS} />
           </label>
 
           <div className="space-y-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-white/[0.06] dark:bg-[#090d14]">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">API 시크릿 (선택)</span>
-              <select
-                aria-label="API 시크릿 모드"
-                value={secretMode}
-                onChange={(e) => setSecretMode(e.target.value as "none" | "existing" | "new")}
-                className="h-7 rounded-md border border-slate-200/90 bg-white px-2 text-[11px] text-slate-800 dark:border-white/[0.09] dark:bg-[#0e131d] dark:text-[#edf2fb]"
-              >
-                <option value="none">없음</option>
-                <option value="existing">기존 시크릿 사용</option>
-                <option value="new">새 시크릿 생성</option>
+              <select aria-label="API 시크릿 모드" value={secretMode} onChange={(e) => setSecretMode(e.target.value as "none" | "existing" | "new")} className="h-7 rounded-md border border-slate-200/90 bg-white px-2 text-[11px] text-slate-800 dark:border-white/[0.09] dark:bg-[#0e131d] dark:text-[#edf2fb]">
+                <option value="none">없음</option><option value="existing">기존 시크릿 사용</option><option value="new">새 시크릿 생성</option>
               </select>
             </div>
             {secretMode === "existing" && (
-              <select
-                aria-label="기존 시크릿"
-                value={apiSecretId}
-                onChange={(e) => setApiSecretId(e.target.value)}
-                className={INPUT_CLASS}
-              >
-                <option value="">회사 시크릿 선택...</option>
-                {secrets.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
+              <select aria-label="기존 시크릿" value={apiSecretId} onChange={(e) => setApiSecretId(e.target.value)} className={INPUT_CLASS}>
+                <option value="">회사 시크릿 선택...</option>{secrets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             )}
             {secretMode === "new" && (
               <div className="grid grid-cols-2 gap-2">
-                <input
-                  value={newSecretName}
-                  onChange={(e) => setNewSecretName(e.target.value)}
-                  placeholder="시크릿 이름 (예: PAPERWORK_CONNECTOR_KEY)"
-                  aria-label="새 시크릿 이름"
-                  className={INPUT_CLASS}
-                />
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={newSecretValue}
-                  onChange={(e) => setNewSecretValue(e.target.value)}
-                  placeholder="시크릿 값"
-                  aria-label="새 시크릿 값"
-                  className={INPUT_CLASS}
-                />
+                <input value={newSecretName} onChange={(e) => setNewSecretName(e.target.value)} placeholder="시크릿 이름 (예: PAPERWORK_CONNECTOR_KEY)" aria-label="새 시크릿 이름" className={INPUT_CLASS} />
+                <input type="password" autoComplete="new-password" value={newSecretValue} onChange={(e) => setNewSecretValue(e.target.value)} placeholder="시크릿 값" aria-label="새 시크릿 값" className={INPUT_CLASS} />
               </div>
             )}
           </div>
 
           <label className="block space-y-1">
             <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">역량 (쉼표 구분)</span>
-            <input
-              value={capabilitiesText}
-              onChange={(e) => setCapabilitiesText(e.target.value)}
-              placeholder="web.search, doc.summarize"
-              aria-label="역량"
-              className={INPUT_CLASS}
-            />
+            <input value={capabilitiesText} onChange={(e) => setCapabilitiesText(e.target.value)} placeholder="web.search, doc.summarize" aria-label="역량" className={INPUT_CLASS} />
           </label>
 
           <div className="flex justify-end gap-2 border-t border-slate-200/80 pt-3 dark:border-white/[0.06]">
@@ -1656,6 +1630,12 @@ function AttachConnectorModal({
             </button>
           </div>
         </form>
+        {requiresTeam && (
+          <CreateTeamInline
+            companyId={companyId}
+            onCreated={(team) => { onTeamCreated(team); setTeamId(team.id); }}
+          />
+        )}
       </div>
     </div>
   );
@@ -1663,16 +1643,20 @@ function AttachConnectorModal({
 
 function RegisterTerminalModal({
   busy,
+  companyId,
   teams,
   teamsLoadError,
   onClose,
   onSubmit,
+  onTeamCreated,
 }: {
   busy: boolean;
+  companyId: string;
   teams: EnterpriseBotTeam[];
   teamsLoadError: string | null;
   onClose: () => void;
   onSubmit: (payload: RegisterTerminalSubmitPayload) => Promise<void>;
+  onTeamCreated: (team: EnterpriseBotTeam) => void;
 }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<TerminalKind>("personal_terminal");
@@ -1689,12 +1673,7 @@ function RegisterTerminalModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Register Terminal"
-        className={`${PANEL} w-full max-w-md space-y-4 p-5`}
-      >
+      <div role="dialog" aria-modal="true" aria-label="Register Terminal" className={`${PANEL} w-full max-w-md space-y-4 p-5`}>
         <div className="flex items-center justify-between border-b border-slate-200/80 pb-3 dark:border-white/[0.06]">
           <div className="flex items-center gap-2">
             <Monitor className="h-4 w-4 text-primary" aria-hidden />
@@ -1708,39 +1687,20 @@ function RegisterTerminalModal({
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
           <label className="block space-y-1">
             <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">Terminal Name</span>
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. maya-macbook"
-              aria-label="Terminal Name"
-              className={INPUT_CLASS}
-            />
+            <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. maya-macbook" aria-label="Terminal Name" className={INPUT_CLASS} />
           </label>
 
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block space-y-1">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">Kind</span>
-              <select
-                aria-label="Terminal Kind"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as TerminalKind)}
-                className={INPUT_CLASS}
-              >
-                <option value="personal_terminal">personal_terminal</option>
-                <option value="worker_node">worker_node</option>
+              <select aria-label="Terminal Kind" value={kind} onChange={(e) => setKind(e.target.value as TerminalKind)} className={INPUT_CLASS}>
+                <option value="personal_terminal">personal_terminal</option><option value="worker_node">worker_node</option>
               </select>
             </label>
             <label className="block space-y-1">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">Transport</span>
-              <select
-                aria-label="Terminal Transport"
-                value={transport}
-                onChange={(e) => setTransport(e.target.value as BotTerminalTransport)}
-                className={INPUT_CLASS}
-              >
-                <option value="outbound_wss">outbound_wss</option>
-                <option value="tailscale_direct">tailscale_direct</option>
+              <select aria-label="Terminal Transport" value={transport} onChange={(e) => setTransport(e.target.value as BotTerminalTransport)} className={INPUT_CLASS}>
+                <option value="outbound_wss">outbound_wss</option><option value="tailscale_direct">tailscale_direct</option>
               </select>
             </label>
           </div>
@@ -1748,18 +1708,8 @@ function RegisterTerminalModal({
           {requiresTeam && (
             <label className="block space-y-1">
               <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">Team</span>
-              <select
-                aria-label="Terminal Team"
-                value={teamId}
-                onChange={(e) => setTeamId(e.target.value)}
-                className={INPUT_CLASS}
-              >
-                <option value="">Select a team...</option>
-                {teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
+              <select aria-label="Terminal Team" value={teamId} onChange={(e) => setTeamId(e.target.value)} className={INPUT_CLASS}>
+                <option value="">Select a team...</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
               {teamsLoadError ? (
                 <span role="note" aria-live="polite" data-teams-error="true" className="text-[11px] text-rose-600 dark:text-rose-400">
@@ -1774,19 +1724,18 @@ function RegisterTerminalModal({
           )}
 
           <div className="flex justify-end gap-2 border-t border-slate-200/80 pt-3 dark:border-white/[0.06]">
-            <button type="button" onClick={onClose} className={ACTION}>
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy || !name.trim() || teamMissing}
-              className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors hover:bg-primary/90 disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden />
-              {busy ? "Registering..." : "Create Terminal"}
+            <button type="button" onClick={onClose} className={ACTION}>Cancel</button>
+            <button type="submit" disabled={busy || !name.trim() || teamMissing} className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors hover:bg-primary/90 disabled:opacity-50">
+              <Plus className="h-3.5 w-3.5" aria-hidden />{busy ? "Registering..." : "Create Terminal"}
             </button>
           </div>
         </form>
+        {requiresTeam && (
+          <CreateTeamInline
+            companyId={companyId}
+            onCreated={(team) => { onTeamCreated(team); setTeamId(team.id); }}
+          />
+        )}
       </div>
     </div>
   );
