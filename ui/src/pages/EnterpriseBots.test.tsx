@@ -79,6 +79,7 @@ afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = null;
   container.remove();
+  window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
 });
 
@@ -588,5 +589,43 @@ describe("EnterpriseBots cockpit", () => {
     expect(container.querySelector('[data-testid="bot-control-plane-external-channels"]')).toBeTruthy();
     expect(tabButton("external-channels")?.getAttribute("aria-pressed")).toBe("true");
     expect(container.textContent).toContain("Channel Configuration");
+  });
+
+  it("syncs ?tab= URL state while preserving params/hash, responds to popstate, hides non-cockpit controls, and passes companyId/embedded to ChannelConfig", async () => {
+    mockEndpointApis();
+    mockChannelApis();
+    window.history.replaceState(null, "", "/bots?view=compact#top");
+    await renderShell(<EnterpriseBots initialData={DATA} companyId="company-custom-42" />);
+    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeTruthy();
+    expect(button("커넥터 연결")).toBeTruthy();
+    expect(button("터미널 등록")).toBeTruthy();
+
+    await click(tabButton("endpoints"));
+    await flush();
+    expect(window.location.pathname).toBe("/bots");
+    expect(window.location.search).toBe("?view=compact&tab=endpoints");
+    expect(window.location.hash).toBe("#top");
+    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeNull();
+    expect(button("커넥터 연결")).toBeUndefined();
+    expect(button("터미널 등록")).toBeUndefined();
+
+    await click(tabButton("external-channels"));
+    await flush();
+    expect(window.location.search).toBe("?view=compact&tab=external-channels");
+    expect(channelApi.getConfig).toHaveBeenCalledWith("company-custom-42");
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("h2")?.textContent).toContain("Channel Configuration");
+    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeNull();
+
+    // Telemetry strip activation also routes through selectTab
+    const stripCells = [...container.querySelectorAll(".cockpit-strip .cockpit-cell")];
+    await click(stripCells[1]);
+    expect(window.location.search).toBe("?view=compact&tab=terminals");
+    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeTruthy();
+
+    // Browser history popstate updates active tab
+    window.history.replaceState(null, "", "/bots?view=compact&tab=endpoints#top");
+    await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(tabButton("endpoints")?.getAttribute("aria-pressed")).toBe("true");
   });
 });

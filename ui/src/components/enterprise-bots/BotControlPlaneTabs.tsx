@@ -61,13 +61,13 @@ export function BotControlPlaneEndpointsTab({ companyId }: { companyId?: string 
   );
 }
 
-export function BotControlPlaneExternalChannelsTab() {
+export function BotControlPlaneExternalChannelsTab({ companyId }: { companyId?: string }) {
   return (
     <section
       data-testid="bot-control-plane-external-channels"
       className="rounded-xl border border-border bg-card p-3 text-foreground shadow-sm sm:p-4"
     >
-      <ChannelConfig />
+      <ChannelConfig companyId={companyId} embedded />
     </section>
   );
 }
