@@ -52,7 +52,7 @@ const roleLabels = AGENT_ROLE_LABELS as Record<string, string>;
 type ViewMode = "cards" | "list" | "org";
 
 const CONTROL =
-  "h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground outline-none transition-colors focus:border-primary placeholder:text-muted-foreground dark:border-white/[0.09] dark:bg-background dark:text-[#eef2f8] dark:focus:border-primary dark:placeholder:text-[#627089]";
+  "h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground outline-none transition-colors focus:border-primary placeholder:text-muted-foreground dark:border-white/[0.09] dark:bg-background dark:text-foreground dark:focus:border-primary dark:placeholder:text-muted-foreground";
 
 const STATUS_ROUTES: Partial<Record<TelemetryStatusFilter, string>> = {
   all: "/agents/all",
@@ -101,16 +101,16 @@ function FleetCell({
       onClick={onClick}
       className={cn(
         "flex min-w-0 cursor-pointer flex-col gap-0.5 px-3.5 py-2.5 text-left transition-colors",
-        "hover:bg-muted/50 dark:hover:bg-[#141b2a]",
-        active && "bg-muted/70 dark:bg-[#121826]",
+        "hover:bg-muted/50 dark:hover:bg-muted",
+        active && "bg-muted/70 dark:bg-muted",
       )}
     >
-      <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground dark:text-[#9aa7bd]">
+      <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground">
         <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
         <span className="truncate">{label}</span>
       </span>
-      <span className="truncate font-mono text-xl font-bold leading-tight tabular-nums text-foreground dark:text-[#eef2f8]">{value}</span>
-      <span className="truncate text-[11px] tabular-nums text-muted-foreground dark:text-[#627089]">{sub}</span>
+      <span className="truncate font-mono text-xl font-bold leading-tight tabular-nums text-foreground">{value}</span>
+      <span className="truncate text-[11px] tabular-nums text-muted-foreground">{sub}</span>
     </button>
   );
 }
@@ -370,7 +370,7 @@ export function Agents() {
       {/* 1-row 4-column fleet telemetry strip */}
       <section
         aria-label="Fleet telemetry"
-        className="tactile-card grid grid-cols-2 divide-x divide-slate-200/80 overflow-hidden rounded-[12px] border border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] lg:grid-cols-4 dark:divide-white/[0.07] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_28px_-18px_rgba(0,0,0,0.85)]"
+        className="tactile-card grid grid-cols-2 divide-x divide-slate-200/80 overflow-hidden rounded-[12px] lg:grid-cols-4 dark:divide-white/[0.07]"
       >
         <FleetCell
           label="전체 에이전트"
@@ -394,7 +394,7 @@ export function Agents() {
         <FleetCell
           label="대기"
           value={fleet.idle}
-          dot="bg-amber-500 dark:bg-[#f59e0b]"
+          dot="bg-amber-500 dark:bg-amber-400"
           sub={`대기 중 ${fleet.idle}`}
           active={statusFilter === "idle"}
           onClick={() => handleStatusSelect("idle")}
@@ -404,10 +404,10 @@ export function Agents() {
           value={fleet.attention}
           dot={
             fleet.errors > 0
-              ? "bg-rose-500 dark:bg-[#fb7185]"
+              ? "bg-rose-500 dark:bg-rose-400"
               : fleet.attention > 0
-                ? "bg-amber-500 dark:bg-[#f59e0b]"
-                : "bg-slate-400 dark:bg-[#627089]"
+                ? "bg-amber-500 dark:bg-amber-400"
+                : "bg-slate-400 dark:bg-slate-500"
           }
           sub={`오류 ${fleet.errors} · 일시정지 ${fleet.paused} · 승인 ${fleet.approvals}`}
           active={statusFilter === "attention"}
@@ -416,12 +416,12 @@ export function Agents() {
       </section>
 
       {/* Widescreen primary toolbar: search + adapter/role filters + view toggle + new agent */}
-      <div className="tactile-card flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-slate-200/90 bg-white px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_6px_20px_-12px_rgba(0,0,0,0.7)]">
+      <div className="tactile-card flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-2.5 py-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           {/* Search input */}
           <label className="relative flex min-w-[180px] flex-1 max-w-xs items-center">
             <Search
-              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground dark:text-[#627089]"
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
               aria-hidden
             />
             <input
@@ -476,9 +476,9 @@ export function Agents() {
             </button>
           )}
 
-          <span className="hidden text-[11px] text-muted-foreground xl:inline dark:text-[#627089]">
+          <span className="hidden text-[11px] text-muted-foreground xl:inline dark:text-muted-foreground">
             표시{" "}
-            <span className="font-mono font-semibold text-foreground dark:text-[#eef2f8]">
+            <span className="font-mono font-semibold text-foreground">
               {filtered.length}
             </span>
             명
@@ -493,8 +493,8 @@ export function Agents() {
               className={cn(
                 "flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-xs transition-colors dark:border-white/[0.09] dark:bg-background",
                 filtersOpen || activeExtraFilterCount > 0
-                  ? "text-foreground dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                  : "text-muted-foreground hover:text-foreground dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]",
+                  ? "text-foreground dark:bg-muted dark:text-foreground"
+                  : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
               )}
               aria-expanded={filtersOpen}
               aria-label="에이전트 필터 옵션"
@@ -509,10 +509,10 @@ export function Agents() {
               )}
             </button>
             {filtersOpen && (
-              <div className="tactile-card absolute right-0 top-full z-50 mt-1.5 w-56 rounded-[12px] border border-slate-200/90 bg-white p-1.5 shadow-lg dark:border-white/[0.12] dark:bg-[#121826] dark:bg-none">
+              <div className="tactile-card absolute right-0 top-full z-50 mt-1.5 w-56 rounded-[12px] p-1.5 shadow-lg">
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted dark:text-[#eef2f8] dark:hover:bg-white/[0.06]"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted dark:text-foreground dark:hover:bg-white/[0.06]"
                   onClick={() => setShowTerminated(!showTerminated)}
                 >
                   <span
@@ -523,7 +523,7 @@ export function Agents() {
                   >
                     {showTerminated && (
                       <span className="text-[10px] leading-none text-background">
-                        &#10003;
+                        ✓
                       </span>
                     )}
                   </span>
@@ -532,7 +532,7 @@ export function Agents() {
                 {(adapterFilter !== "all" || roleFilter !== "all" || query.trim() !== "") && (
                   <button
                     type="button"
-                    className="mt-1 flex w-full items-center justify-center rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground dark:border-white/[0.08] dark:text-[#9aa7bd] dark:hover:bg-white/[0.06]"
+                    className="mt-1 flex w-full items-center justify-center rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground dark:border-white/[0.08] dark:text-muted-foreground dark:hover:bg-white/[0.06]"
                     onClick={() => {
                       setAdapterFilter("all");
                       setRoleFilter("all");
@@ -560,8 +560,8 @@ export function Agents() {
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
                 effectiveView === "cards"
-                  ? "bg-background text-foreground shadow-xs dark:bg-[#151d2e] dark:text-emerald-300"
-                  : "text-muted-foreground hover:text-foreground dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]",
+                  ? "bg-background text-foreground shadow-xs dark:bg-muted dark:text-emerald-300"
+                  : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
               )}
               onClick={() => setView("cards")}
             >
@@ -575,8 +575,8 @@ export function Agents() {
               className={cn(
                 "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
                 effectiveView === "list"
-                  ? "bg-background text-foreground shadow-xs dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                  : "text-muted-foreground hover:text-foreground dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]",
+                  ? "bg-background text-foreground shadow-xs dark:bg-muted dark:text-foreground"
+                  : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
               )}
               onClick={() => setView("list")}
             >
@@ -591,8 +591,8 @@ export function Agents() {
                 className={cn(
                   "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors",
                   effectiveView === "org"
-                    ? "bg-background text-foreground shadow-xs dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                    : "text-muted-foreground hover:text-foreground dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]",
+                    ? "bg-background text-foreground shadow-xs dark:bg-muted dark:text-foreground"
+                    : "text-muted-foreground hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
                 )}
                 onClick={() => setView("org")}
               >
@@ -666,14 +666,14 @@ export function Agents() {
       )}
 
       {effectiveView === "cards" && agents && agents.length > 0 && filtered.length === 0 && (
-        <div className="tactile-card rounded-[12px] border border-dashed border-slate-300/90 bg-white/80 py-10 text-center text-sm text-slate-500 dark:border-white/[0.12] dark:bg-card dark:bg-none dark:text-[#9aa7bd]">
+        <div className="tactile-card rounded-[12px] border-dashed py-10 text-center text-sm text-slate-500 dark:text-muted-foreground">
           선택한 필터에 해당하는 에이전트가 없습니다.
         </div>
       )}
 
       {/* Compact List view */}
       {effectiveView === "list" && filtered.length > 0 && (
-        <div className="tactile-card overflow-hidden rounded-[12px] border border-slate-200/90 bg-white divide-y divide-slate-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:divide-white/[0.065] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_-18px_rgba(0,0,0,0.85)]">
+        <div className="tactile-card overflow-hidden rounded-[12px] divide-y divide-slate-200/75 dark:divide-white/[0.065]">
           {filtered.map((agent) => (
             <AgentRow
               key={agent.id}
@@ -692,14 +692,14 @@ export function Agents() {
       )}
 
       {effectiveView === "list" && agents && agents.length > 0 && filtered.length === 0 && (
-        <p className="tactile-card rounded-[12px] border border-dashed border-slate-300/90 bg-white/80 py-10 text-center text-sm text-slate-500 dark:border-white/[0.12] dark:bg-card dark:bg-none dark:text-[#9aa7bd]">
+        <p className="tactile-card rounded-[12px] border-dashed py-10 text-center text-sm text-slate-500 dark:text-muted-foreground">
           선택한 필터에 해당하는 에이전트가 없습니다.
         </p>
       )}
 
       {/* Org chart view */}
       {effectiveView === "org" && filteredOrg.length > 0 && (
-        <div className="tactile-card overflow-hidden rounded-[12px] border border-slate-200/90 bg-white divide-y divide-slate-200/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:divide-white/[0.065] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_-18px_rgba(0,0,0,0.85)]">
+        <div className="tactile-card overflow-hidden rounded-[12px] divide-y divide-slate-200/75 dark:divide-white/[0.065]">
           {filteredOrg.map((node) => (
             <OrgTreeNode
               key={node.id}
@@ -714,13 +714,13 @@ export function Agents() {
       )}
 
       {effectiveView === "org" && orgTree && orgTree.length > 0 && filteredOrg.length === 0 && (
-        <p className="tactile-card rounded-[12px] border border-dashed border-slate-300/90 bg-white/80 py-10 text-center text-sm text-slate-500 dark:border-white/[0.12] dark:bg-card dark:bg-none dark:text-[#9aa7bd]">
+        <p className="tactile-card rounded-[12px] border-dashed py-10 text-center text-sm text-slate-500 dark:text-muted-foreground">
           선택한 필터에 해당하는 에이전트가 없습니다.
         </p>
       )}
 
       {effectiveView === "org" && orgTree && orgTree.length === 0 && (
-        <p className="tactile-card rounded-[12px] border border-dashed border-slate-300/90 bg-white/80 py-10 text-center text-sm text-slate-500 dark:border-white/[0.12] dark:bg-card dark:bg-none dark:text-[#9aa7bd]">
+        <p className="tactile-card rounded-[12px] border-dashed py-10 text-center text-sm text-slate-500 dark:text-muted-foreground">
           정의된 조직 계층 구조가 없습니다.
         </p>
       )}
@@ -758,27 +758,27 @@ function AgentRow({
       style={style}
       className={cn(
         ROW_TRACKS,
-        "w-full px-3.5 py-2.5 text-left no-underline text-inherit transition-colors hover:bg-muted/50 dark:hover:bg-[#141b2a]",
+        "w-full px-3.5 py-2.5 text-left no-underline text-inherit transition-colors hover:bg-muted/50 dark:hover:bg-muted",
       )}
     >
       <span className="relative flex h-2.5 w-2.5">
         <span className={`absolute inline-flex h-full w-full rounded-full ${dot}`} />
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-medium text-foreground dark:text-[#eef2f8]">{name}</span>
-        <span className="truncate text-xs text-muted-foreground dark:text-[#9aa7bd]">{sub}</span>
+        <span className="truncate text-sm font-medium text-foreground">{name}</span>
+        <span className="truncate text-xs text-muted-foreground">{sub}</span>
       </span>
       <span
         title={adapter ?? undefined}
-        className="hidden truncate font-mono text-xs text-muted-foreground sm:block dark:text-[#9aa7bd]"
+        className="hidden truncate font-mono text-xs text-muted-foreground sm:block dark:text-muted-foreground"
       >
         {adapter ?? "—"}
       </span>
       <span
         title={executionAt ? new Date(executionAt).toLocaleString() : "최근 실행 기록 없음"}
-        className="hidden min-w-0 flex-col text-right font-mono text-xs tabular-nums text-muted-foreground sm:flex dark:text-[#627089]"
+        className="hidden min-w-0 flex-col text-right font-mono text-xs tabular-nums text-muted-foreground sm:flex dark:text-muted-foreground"
       >
-        <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-muted-foreground/80 dark:text-[#627089]">최근 실행</span>
+        <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-muted-foreground/80 dark:text-muted-foreground">최근 실행</span>
         <span className="truncate">{executionAt ? relativeTime(executionAt) : "—"}</span>
       </span>
       <span className="flex items-center justify-end gap-2">
