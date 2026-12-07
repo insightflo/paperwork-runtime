@@ -1,6 +1,7 @@
 import type { Db } from "@paperwork/db";
 import { ensurePersonalEndpointTables, listEndpointsDb, enqueueLocalTaskDb } from "./endpoint-bot-db-store.js";
 import type { EndpointBotPairingService, LocalTask, LocalTaskKind } from "./endpoint-bot-pairing.js";
+import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 
 type EndpointStore = Pick<EndpointBotPairingService, "listEndpoints" | "enqueueLocalTask">;
 type AsyncTaskStore = Omit<EndpointStore, "enqueueLocalTask"> & {
@@ -88,8 +89,12 @@ export async function dispatchChannelMessageToEndpointDb(
   await ready;
   const nowMs = input.nowMs ?? Date.now();
   const endpoints = await listEndpointsDb(db, input.companyId, nowMs);
-  return dispatchChannelMessageToEndpoint({
+  const result = await dispatchChannelMessageToEndpoint({
     ...input, nowMs,
     store: { listEndpoints: () => endpoints, enqueueLocalTask: (task) => enqueueLocalTaskDb(db, task) },
   });
+  if (result.matched && result.ok) {
+    globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(input.companyId, result.deviceId, result.taskId);
+  }
+  return result;
 }

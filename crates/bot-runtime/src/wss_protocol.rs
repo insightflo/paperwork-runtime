@@ -142,6 +142,14 @@ pub enum ServerWsFrame {
         #[serde(default)]
         ts: Option<String>,
     },
+    #[serde(rename = "endpoint.task_cancel")]
+    EndpointTaskCancel {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+        #[serde(rename = "taskId")]
+        task_id: String,
+        ts: String,
+    },
     #[serde(rename = "error")]
     Error { code: String },
     #[serde(other)]
@@ -179,5 +187,15 @@ mod tests {
             r#"{"type":"endpoint.tasks_available","deviceId":"d1","taskId":"tk1"}"#,
         ).unwrap();
         assert!(matches!(wake, ServerWsFrame::EndpointTasksAvailable { task_id, .. } if task_id == "tk1"));
+    }
+
+    #[test]
+    fn deserializes_endpoint_task_cancel_and_unknown_frames() {
+        let cancel: ServerWsFrame = serde_json::from_str(
+            r#"{"type":"endpoint.task_cancel","deviceId":"d1","taskId":"tk1","ts":"2026-01-01T00:00:00.000Z"}"#,
+        ).unwrap();
+        assert!(matches!(cancel, ServerWsFrame::EndpointTaskCancel { task_id, .. } if task_id == "tk1"));
+        let unknown: ServerWsFrame = serde_json::from_str(r#"{"type":"endpoint.future","x":1}"#).unwrap();
+        assert_eq!(unknown, ServerWsFrame::Unknown);
     }
 }

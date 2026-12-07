@@ -19,29 +19,16 @@ use std::{collections::HashSet, fs, path::{Component, Path, PathBuf}, sync::{Arc
 pub enum EndpointTransportMode { Auto, Wss, Http }
 
 pub struct EndpointRunOptions {
-    pub config_path: PathBuf,
-    pub credential_path: PathBuf,
-    pub token_file: PathBuf,
-    pub audit_log: PathBuf,
-    pub poll_ms: u64,
-    pub heartbeat_ms: u64,
-    pub max_ticks: Option<u64>,
-    pub transport_mode: Option<EndpointTransportMode>,
+    pub config_path: PathBuf, pub credential_path: PathBuf, pub token_file: PathBuf, pub audit_log: PathBuf,
+    pub poll_ms: u64, pub heartbeat_ms: u64, pub max_ticks: Option<u64>, pub transport_mode: Option<EndpointTransportMode>,
 }
 #[derive(Default, Serialize)]
 pub struct EndpointRunSummary {
-    pub ticks: u64,
-    pub heartbeats: usize,
-    pub executed: usize,
-    pub acked: usize,
-    pub pending: usize,
-    pub transport_errors: usize,
-    pub dropped: usize,
+    pub ticks: u64, pub heartbeats: usize, pub executed: usize, pub acked: usize,
+    pub pending: usize, pub transport_errors: usize, pub dropped: usize,
 }
 pub struct HttpDaemonTransport {
-    pub config: HttpTransportConfig,
-    pub urls: EndpointUrls,
-    pub device_id: String,
+    pub config: HttpTransportConfig, pub urls: EndpointUrls, pub device_id: String,
     pending_acks: HashSet<String>,
 }
 impl HttpDaemonTransport {
@@ -73,8 +60,7 @@ impl DaemonTransport for HttpDaemonTransport {
             let id = v.get("taskId").and_then(Value::as_str).ok_or("missing taskId")?;
             self.urls.ack_task_url(&self.device_id, id)?;
             Ok(DaemonTask {
-                task_id: id.into(),
-                kind: v.get("kind").and_then(Value::as_str).ok_or("missing task kind")?.into(), payload: v.to_string(),
+                task_id: id.into(), kind: v.get("kind").and_then(Value::as_str).ok_or("missing task kind")?.into(), payload: v.to_string(),
             })
         }).collect()
     }
@@ -91,10 +77,8 @@ impl DaemonTransport for HttpDaemonTransport {
 }
 
 pub struct LocalDaemonExecutor {
-    pub grants: Vec<FolderGrant>,
-    pub audit: AuditLogger,
-    token: String,
-    audit_failed: bool,
+    pub grants: Vec<FolderGrant>, pub audit: AuditLogger,
+    token: String, audit_failed: bool, cancelled: Arc<Mutex<HashSet<String>>>,
 }
 fn task_request(value: &Value) -> Result<EndpointTaskRequest, String> {
     let kind = value["kind"].as_str().ok_or("missing task kind")?;
@@ -133,6 +117,15 @@ impl DaemonExecutor for LocalDaemonExecutor {
     fn execute(&mut self, task: &DaemonTask) -> DaemonTaskResult {
         if self.audit_failed { return DaemonTaskResult { task_id: task.task_id.clone(), ok: false,
             output: "null".into(), error: Some("endpoint audit write failed".into()) }; }
+        if self.cancelled.lock().ok().is_some_and(|mut s| s.remove(&task.task_id)) {
+            let safe_cancel = |s: &str| redact_sensitive(&s.replace(&self.token, "[REDACTED]"));
+            let entry = AuditEntry { timestamp_ms: now_ms(), task_id: safe_cancel(&task.task_id), action: safe_cancel(&task.kind),
+                target_path: String::new(), allowed: false, exit_code: None, duration_ms: 0,
+                summary: "task_cancelled_by_server".into() };
+            if self.audit.append(&entry).is_err() { self.audit_failed = true; }
+            return DaemonTaskResult { task_id: task.task_id.clone(), ok: false,
+                output: "null".into(), error: Some("task_cancelled_by_server".into()) };
+        }
         let start = Instant::now();
         let parsed = serde_json::from_str::<Value>(&task.payload).map_err(|_| "invalid task JSON".into());
         let outcome = parsed.as_ref().map_err(Clone::clone).and_then(task_request)
@@ -217,13 +210,13 @@ pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary,
     }
     log_options.open(&opts.audit_log).map_err(|_| "endpoint audit open failed")?;
     let use_wss = resolve_endpoint_wss(&config.server_url, opts.transport_mode, opts.max_ticks.is_some());
-    let (wake, wss_shutdown, wss_thread) = start_endpoint_wss_wake(
-        use_wss, config.server_url.clone(), cred.identity.device_id.clone(), cred.company_id.clone(), token.clone(), opts.heartbeat_ms,
-    );
+    let cancelled = Arc::new(Mutex::new(HashSet::new()));
+    let (wake, wss_shutdown, wss_thread) = start_endpoint_wss_wake(use_wss, config.server_url.clone(),
+        cred.identity.device_id.clone(), cred.company_id.clone(), token.clone(), opts.heartbeat_ms, cancelled.clone());
     let mut transport = HttpDaemonTransport { urls, pending_acks: HashSet::new(), device_id: cred.identity.device_id,
         config: HttpTransportConfig { server_url: config.server_url, timeout_secs: 15,
             company_id: Some(cred.company_id), device_token: Some(token.clone()) } };
-    let mut executor = LocalDaemonExecutor { grants, audit: AuditLogger::new(opts.audit_log, 4 * 1024 * 1024), token, audit_failed: false };
+    let mut executor = LocalDaemonExecutor { grants, audit: AuditLogger::new(opts.audit_log, 4 * 1024 * 1024), token, audit_failed: false, cancelled };
     let mut daemon = EndpointDaemon::new(DaemonConfig { poll_batch_size: 16,
         heartbeat_interval_ms: opts.heartbeat_ms, max_outbox_entries: 1024 });
     let mut summary = EndpointRunSummary::default();
@@ -260,14 +253,17 @@ fn wait_for_poll_or_wake(wake: &Arc<(Mutex<bool>, Condvar)>, duration: Duration)
     if let Ok((mut g, _)) = wake.1.wait_timeout_while(guard, duration, |woken| !*woken) { *g = false; }
 }
 
-struct EndpointWakeHandler { wake: Arc<(Mutex<bool>, Condvar)> }
+struct EndpointWakeHandler { wake: Arc<(Mutex<bool>, Condvar)>, cancelled: Arc<Mutex<HashSet<String>>> }
 impl WssHandler for EndpointWakeHandler {
     fn build_heartbeat(&mut self, _: u64, _: Option<u64>) -> Option<String> {
         let clis = detect_local_clis().into_iter().filter(|c| c.available).map(|c| json!(c.id)).collect();
         serde_json::to_string(&EndpointWsHeartbeatFrame::new(clis, 0)).ok()
     }
     fn on_frame(&mut self, frame: ServerWsFrame) -> Option<String> {
-        if matches!(frame, ServerWsFrame::EndpointTasksAvailable { .. }) {
+        if let ServerWsFrame::EndpointTaskCancel { task_id, .. } = &frame {
+            if let Ok(mut set) = self.cancelled.lock() { if set.len() < 1024 { set.insert(task_id.clone()); } }
+        }
+        if matches!(frame, ServerWsFrame::EndpointTasksAvailable { .. } | ServerWsFrame::EndpointTaskCancel { .. }) {
             if let Ok(mut woken) = self.wake.0.lock() { *woken = true; self.wake.1.notify_all(); }
         }
         None
@@ -276,7 +272,7 @@ impl WssHandler for EndpointWakeHandler {
 
 type WakePair = (Arc<(Mutex<bool>, Condvar)>, ShutdownSignal, Option<thread::JoinHandle<()>>);
 fn start_endpoint_wss_wake(
-    enabled: bool, server_url: String, device_id: String, company_id: String, token: String, heartbeat_ms: u64,
+    enabled: bool, server_url: String, device_id: String, company_id: String, token: String, heartbeat_ms: u64, cancelled: Arc<Mutex<HashSet<String>>>,
 ) -> WakePair {
     let wake = Arc::new((Mutex::new(false), Condvar::new()));
     let shutdown = ShutdownSignal::new();
@@ -289,7 +285,7 @@ fn start_endpoint_wss_wake(
             connect_timeout: Duration::from_secs(10), heartbeat_interval: Duration::from_millis(heartbeat_ms.max(1000)),
             backoff: BackoffConfig::default(), tls: TlsConfig::from_env(), max_sessions: None,
         };
-        let _ = run_wss_loop(&cfg, &shut_clone, &mut EndpointWakeHandler { wake: wake_clone });
+        let _ = run_wss_loop(&cfg, &shut_clone, &mut EndpointWakeHandler { wake: wake_clone, cancelled });
     });
     (wake, shutdown, Some(handle))
 }
