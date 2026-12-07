@@ -21,7 +21,7 @@ const RULES = [
   },
   {
     name: "private-a1-deploy-config",
-    re: new RegExp("(?:deploy-" + "a1\\\\?\\.(?:yml|sh)|reviewed-resume-policies\\\\?\\." + "a1\\\\?\\.json|papercompany-deploy-" + "a1|deploy-github-actions|ga" + "zua-a1|\\bssh\\s+a1\\b|hwagin-" + "check)", "gi"),
+    re: new RegExp("(?:deploy-" + "a1\\\\?\\.(?:yml|sh)|reviewed-resume-policies\\\\?\\." + "a1\\\\?\\.json|papercompany-deploy-" + "a1|a1-" + "github-actions|ga" + "zua-a1|\\bssh\\s+a1\\b|hwagin-" + "check)", "gi"),
   },
   {
     name: "private-prod-domains",
@@ -37,7 +37,7 @@ const RULES = [
   },
   {
     name: "private-internal-repos-or-ops",
-    re: new RegExp("(?:paperwork-oper" + "ations|papercompany-oper" + "ations|papercompany-arti" + "facts|alpha-prime-per" + "sonal|gazua-dash" + "board|Personal/obsi" + "dian|ocx/glm-zc" + "ode|\\bwrapper watchdog\\b|\\.naver-bri" + "dge)", "gi"),
+    re: new RegExp("(?:paperwork-oper" + "ations|papercompany-oper" + "ations|papercompany-arti" + "facts|alpha-prime-per" + "sonal|gazua-dash" + "board|Personal/obsi" + "dian|ocx/glm-zc" + "ode|\\bdg " + "wrap\\b|\\.naver-bri" + "dge)", "gi"),
   },
 ];
 
