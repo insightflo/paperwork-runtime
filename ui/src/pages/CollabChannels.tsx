@@ -285,7 +285,7 @@ export function CollabChannels() {
           </div>}
           {messagesQuery.error && <p role="alert" className="px-3 py-2 text-xs text-destructive">메시지를 불러오지 못했습니다.</p>}
           <ul className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-            {messages.map((message) => <MessageRow key={message.id} message={message} author={authorLabel(message)} onSelectChoice={(value) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input: { body: value, actionKind: "user_steer" } }))} disabled={postMessageMutation.isPending || selectedThread.status === "resolved"} />)}
+            {messages.map((message) => <MessageRow key={message.id} message={message} author={authorLabel(message)} onSelectChoice={(value) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input: { body: value, actionKind: "user_steer" } }))} disabled={postMessageMutation.isPending || selectedThread.status === "resolved" || selectedThread.status === "paused"} />)}
           </ul>
           <Composer agents={agents} onSend={(input) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input }))} />
         </>}

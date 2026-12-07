@@ -46,7 +46,6 @@ const WAKEUP_SOURCE = "on_demand";
 const WAKEUP_TRIGGER = "collab_channel";
 const WAKEUP_REASON = "collab_thread_message";
 const RESUME_SYSTEM_NOTE = "Human operator approved resuming this thread.";
-const INTERRUPT_SYSTEM_NOTE = "Operator interrupted this thread (queued wakeups cancelled; in-flight runs unaffected).";
 const emit = (companyId: string, type: "collab.message.created" | "collab.thread.updated", payload: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type, payload });
 
@@ -260,14 +259,13 @@ export function collabChannelsService(
     return updated;
   }
 
-  async function interruptThread(companyId: string, channelId: string, threadId: string, actorUserId: string | null) {
+  async function interruptThread(companyId: string, channelId: string, threadId: string, actorType: CollabThreadAuthorType = "user") {
     const [thread, channel] = await Promise.all([loadThread(companyId, channelId, threadId), loadChannel(companyId, channelId)]);
     if (!thread) throw notFound("Thread not found");
     if (!channel) throw notFound("Channel not found");
-    void actorUserId;
     const now = new Date();
     const cancelled = await db.update(agentWakeupRequests).set({
-      status: "cancelled", finishedAt: now, updatedAt: now, error: "thread_interrupted_by_operator",
+      status: "cancelled", finishedAt: now, updatedAt: now, error: actorType === "agent" ? "thread_interrupted_by_agent" : "thread_interrupted_by_operator",
     }).where(and(
       eq(agentWakeupRequests.companyId, companyId),
       eq(agentWakeupRequests.triggerDetail, WAKEUP_TRIGGER),
@@ -282,7 +280,7 @@ export function collabChannelsService(
     if (transition.changed || cancelled.length > 0) {
       const [note] = await db.insert(collabMessages).values({
         companyId, channelId, threadId: thread.id, authorType: "system",
-        actionKind: "message", body: INTERRUPT_SYSTEM_NOTE, expectsReply: false,
+        actionKind: "message", body: actorType === "agent" ? "Agent interrupted this thread (queued wakeups cancelled; in-flight runs unaffected)." : "Operator interrupted this thread (queued wakeups cancelled; in-flight runs unaffected).", expectsReply: false,
       }).returning();
       emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: updated.status });
       emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: note.id, actionKind: "message" });
