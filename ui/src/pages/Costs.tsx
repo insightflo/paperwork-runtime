@@ -81,7 +81,7 @@ function BillerTabLabel({ biller, rows }: { biller: string; rows: CostByBiller[]
 }
 
 const TACTILE_CARD_CLASS =
-  "tactile-card rounded-xl border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-card";
+  "tactile-card rounded-xl";
 
 function MetricTile({
   label,
@@ -98,12 +98,12 @@ function MetricTile({
     <div className="rounded-xl border border-slate-200/80 bg-slate-50/75 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.07] dark:bg-muted/40 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8b97ad]">{label}</div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-slate-950 dark:text-[#edf2fb]">{value}</div>
-          <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-[#8b97ad]">{subtitle}</div>
+          <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground">{label}</div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-slate-950 dark:text-foreground">{value}</div>
+          <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-muted-foreground">{subtitle}</div>
         </div>
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-card">
-          <Icon className="h-4 w-4 text-slate-500 dark:text-[#8b97ad]" />
+          <Icon className="h-4 w-4 text-slate-500 dark:text-muted-foreground" />
         </div>
       </div>
     </div>
@@ -115,14 +115,14 @@ function TelemetryCell({ label, value, sub, dot, visual }: { label: string; valu
   return (
     <div className="flex min-w-0 flex-col gap-1 px-4 py-3">
       <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#8b97ad]">
+        <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-muted-foreground">
           <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
           <span className="truncate">{label}</span>
         </span>
         {visual && <span className="shrink-0">{visual}</span>}
       </div>
-      <span className="truncate text-xl font-bold leading-tight tabular-nums text-slate-950 dark:text-[#edf2fb]">{value}</span>
-      <span className="truncate text-[11px] tabular-nums text-slate-500 dark:text-[#8b97ad]">{sub}</span>
+      <span className="truncate text-xl font-bold leading-tight tabular-nums text-slate-950 dark:text-foreground">{value}</span>
+      <span className="truncate text-[11px] tabular-nums text-slate-500 dark:text-muted-foreground">{sub}</span>
     </div>
   );
 }
@@ -141,8 +141,8 @@ function CockpitCard({ title, description, action, children }: { title: string; 
     <section className={cn(TACTILE_CARD_CLASS, "flex min-w-0 flex-col overflow-hidden")}>
       <header className="flex items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/80 px-4 py-2.5 dark:border-white/[0.06] dark:bg-muted/40">
         <div className="min-w-0">
-          <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-600 dark:text-[#8b97ad]">{title}</h2>
-          <p className="truncate text-[11px] text-slate-500 dark:text-[#8b97ad]">{description}</p>
+          <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-600 dark:text-muted-foreground">{title}</h2>
+          <p className="truncate text-[11px] text-slate-500 dark:text-muted-foreground">{description}</p>
         </div>
         {action}
       </header>
@@ -167,7 +167,7 @@ function FinanceSummaryCard({
   return (
     <Card className={TACTILE_CARD_CLASS}>
       <CardHeader className="px-5 pt-5 pb-2">
-        <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8b97ad]">Finance ledger</CardTitle>
+        <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground">Finance ledger</CardTitle>
         <CardDescription>
           Account-level charges that do not map to a single inference request.
         </CardDescription>
@@ -620,24 +620,24 @@ export function Costs() {
   return (
     <div className="space-y-3 tabular-nums">
       <div className="space-y-2">
-          <div className="cockpit-toolbar tactile-card h-10 w-full rounded-xl border-slate-200/90 bg-white pl-2 pr-1.5 dark:border-white/[0.08] dark:bg-none dark:bg-card">
+          <div className="cockpit-toolbar tactile-card h-10 w-full rounded-xl pl-2 pr-1.5">
             <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
-              <h1 className="truncate text-sm font-semibold tracking-tight text-slate-950 dark:text-[#eef2f8]">Costs</h1>
-              <p className="hidden truncate text-xs text-slate-500 dark:text-[#8b97ad] sm:block">
+              <h1 className="truncate text-sm font-semibold tracking-tight text-slate-950 dark:text-foreground">Costs</h1>
+              <p className="hidden truncate text-xs text-slate-500 dark:text-muted-foreground sm:block">
                 Inference spend, platform fees, credits, and live quota windows.
               </p>
             </div>
-            <div role="group" aria-label="Cost date range presets" className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-white/[0.08] dark:bg-[#090c12]">
+            <div role="group" aria-label="Cost date range presets" className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-white/[0.08] dark:bg-background">
               {PRESET_KEYS.map((key) => (
                 <button
                   key={key}
                   type="button"
                   aria-pressed={preset === key}
                   className={cn(
-                    "h-6 cursor-pointer whitespace-nowrap rounded-md px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/35 dark:focus-visible:ring-primary/35",
+                    "h-6 cursor-pointer whitespace-nowrap rounded-md px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cyan-500/35 dark:focus-visible:ring-primary/35",
                     preset === key
-                      ? "bg-white font-semibold text-slate-950 shadow-sm dark:bg-[#151d2b] dark:text-[#eef2f8] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                      : "text-slate-600 hover:text-slate-950 dark:text-[#8b97ad] dark:hover:text-[#eef2f8]",
+                      ? "bg-white font-semibold text-slate-950 shadow-sm dark:bg-muted dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                      : "text-slate-600 hover:text-slate-950 dark:text-muted-foreground dark:hover:text-foreground",
                   )}
                   onClick={() => setPreset(key)}
                 >
@@ -648,22 +648,22 @@ export function Costs() {
           </div>
 
           {preset === "custom" ? (
-            <div className="tactile-card flex min-h-10 flex-wrap items-center gap-2 rounded-xl py-1 border-slate-200/90 bg-white px-2 dark:border-white/[0.08] dark:bg-none dark:bg-card">
-              <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-slate-500 dark:text-[#8b97ad]">Custom range</span>
+            <div className="tactile-card flex min-h-10 flex-wrap items-center gap-2 rounded-xl px-2 py-1">
+              <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-slate-500 dark:text-muted-foreground">Custom range</span>
               <input
                 type="date"
                 aria-label="Custom start date"
                 value={customFrom}
                 onChange={(event) => setCustomFrom(event.target.value)}
-                className="h-7 rounded-md border border-slate-200/90 bg-white px-2 text-xs text-slate-950 outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#eef2f8] dark:focus:border-primary dark:focus:ring-primary/25"
+                className="h-7 rounded-md border border-slate-200/90 bg-white px-2 text-xs text-slate-950 outline-none transition-colors focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 dark:border-white/[0.09] dark:bg-background dark:text-foreground dark:focus:border-primary dark:focus:ring-primary/25"
               />
-              <span className="text-xs text-slate-500 dark:text-[#8b97ad]">to</span>
+              <span className="text-xs text-slate-500 dark:text-muted-foreground">to</span>
               <input
                 type="date"
                 aria-label="Custom end date"
                 value={customTo}
                 onChange={(event) => setCustomTo(event.target.value)}
-                className="h-7 rounded-md border border-slate-200/90 bg-white px-2 text-xs text-slate-950 outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#eef2f8] dark:focus:border-primary dark:focus:ring-primary/25"
+                className="h-7 rounded-md border border-slate-200/90 bg-white px-2 text-xs text-slate-950 outline-none transition-colors focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 dark:border-white/[0.09] dark:bg-background dark:text-foreground dark:focus:border-primary dark:focus:ring-primary/25"
               />
             </div>
           ) : null}
@@ -690,13 +690,13 @@ export function Costs() {
                 : budgetCents > 0 ? `${formatCents(spendCents)} of ${formatCents(budgetCents)} monthly cap` : "No monthly cap configured"}
               dot={
                 activeBudgetIncidents.length > 0
-                  ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.75)] animate-pulse dark:bg-[#f87171]"
+                  ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.75)] animate-pulse dark:bg-rose-400"
                   : budgetCents <= 0
-                    ? "bg-slate-400 dark:bg-[#64748b]"
+                    ? "bg-slate-400 dark:bg-slate-500"
                     : utilization > 90
-                      ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.65)] dark:bg-[#f87171]"
+                      ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.65)] dark:bg-rose-400"
                       : utilization > 70
-                        ? "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.6)] dark:bg-[#f59e0b]"
+                        ? "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.6)] dark:bg-amber-400"
                         : "bg-emerald-700 dark:bg-emerald-300"
               }
               visual={
@@ -705,9 +705,9 @@ export function Costs() {
                     percent={utilization}
                     tone={
                       utilization > 90
-                        ? "bg-rose-500 dark:bg-[#f87171]"
+                        ? "bg-rose-500 dark:bg-rose-400"
                         : utilization > 70
-                          ? "bg-amber-500 dark:bg-[#f59e0b]"
+                          ? "bg-amber-500 dark:bg-amber-400"
                           : "bg-emerald-700 dark:bg-emerald-300"
                     }
                   />
@@ -718,16 +718,16 @@ export function Costs() {
               label="Active spend rate"
               value={rangeDays ? `${formatCents(dailyCents)} / day` : "—"}
               sub={budgetCents > 0 && preset === "mtd" ? `~${formatCents(projectedMonthCents)} by month end` : `${formatCents(spendCents)} over ${rangeDays ? `${rangeDays}d` : "all time"}`}
-              dot="bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.5)] dark:bg-[#f59e0b]"
+              dot="bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.5)] dark:bg-amber-400"
               visual={
                 budgetCents > 0 ? (
                   <MiniBar
                     percent={(projectedMonthCents / budgetCents) * 100}
                     tone={
                       projectedMonthCents > budgetCents
-                        ? "bg-rose-500 dark:bg-[#f87171]"
+                        ? "bg-rose-500 dark:bg-rose-400"
                         : projectedMonthCents > budgetCents * 0.8
-                          ? "bg-amber-500 dark:bg-[#f59e0b]"
+                          ? "bg-amber-500 dark:bg-amber-400"
                           : "bg-emerald-700 dark:bg-emerald-300"
                     }
                   />
@@ -796,7 +796,7 @@ export function Costs() {
                 <CockpitCard
                   title="Spend by agent"
                   description="What each agent consumed in the selected period."
-                  action={<span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#8b97ad]">{spendData?.byAgent.length ?? 0} agents</span>}
+                  action={<span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-muted-foreground">{spendData?.byAgent.length ?? 0} agents</span>}
                 >
                   {(spendData?.byAgent.length ?? 0) === 0 ? (
                     <p className="px-4 py-3 text-sm text-muted-foreground">No cost events yet.</p>
@@ -812,13 +812,13 @@ export function Costs() {
                             type="button"
                             disabled={!hasBreakdown}
                             onClick={() => hasBreakdown && toggleAgent(row.agentId)}
-                            className="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-3 px-4 py-2.5 text-left transition-colors hover:bg-slate-50/90 disabled:cursor-default disabled:hover:bg-transparent dark:hover:bg-[#141b29]"
+                            className="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-3 px-4 py-2.5 text-left transition-colors hover:bg-slate-50/90 disabled:cursor-default disabled:hover:bg-transparent dark:hover:bg-muted"
                           >
                             <div className="flex min-w-0 items-center gap-2">
                               {hasBreakdown ? (
                                 isExpanded
-                                  ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-400 dark:text-[#8b97ad]" />
-                                  : <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-[#8b97ad]" />
+                                  ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-400 dark:text-muted-foreground" />
+                                  : <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 dark:text-muted-foreground" />
                               ) : (
                                 <span className="h-3 w-3 shrink-0" />
                               )}
@@ -826,11 +826,11 @@ export function Costs() {
                               {row.agentStatus === "terminated" ? <StatusBadge status="terminated" /> : null}
                             </div>
                             <div className="text-right text-xs tabular-nums">
-                              <div className="text-sm font-semibold text-slate-950 dark:text-[#edf2fb]">
+                              <div className="text-sm font-semibold text-slate-950 dark:text-foreground">
                                 {formatCents(row.costCents)}
-                                <span className="ml-1 font-mono text-xs font-normal text-slate-500 dark:text-[#8b97ad]">{sharePct}%</span>
+                                <span className="ml-1 font-mono text-xs font-normal text-slate-500 dark:text-muted-foreground">{sharePct}%</span>
                               </div>
-                              <div className="text-slate-500 dark:text-[#8b97ad]">
+                              <div className="text-slate-500 dark:text-muted-foreground">
                                 in {formatTokens(row.inputTokens + row.cachedInputTokens)} · out {formatTokens(row.outputTokens)}
                                 {(row.apiRunCount > 0 || row.subscriptionRunCount > 0)
                                   ? ` · ${row.apiRunCount} api · ${row.subscriptionRunCount} sub`
@@ -852,21 +852,21 @@ export function Costs() {
                                     className="grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-3 text-xs"
                                   >
                                     <div className="min-w-0">
-                                      <div className="truncate font-medium text-slate-900 dark:text-[#edf2fb]">
+                                      <div className="truncate font-medium text-slate-900 dark:text-foreground">
                                         {providerDisplayName(modelRow.provider)}
-                                        <span className="mx-1 text-slate-400 dark:text-[#4a5670]">/</span>
+                                        <span className="mx-1 text-slate-400 dark:text-muted-foreground">/</span>
                                         <span className="font-mono">{modelRow.model}</span>
                                       </div>
-                                      <div className="truncate text-slate-500 dark:text-[#8b97ad]">
+                                      <div className="truncate text-slate-500 dark:text-muted-foreground">
                                         {providerDisplayName(modelRow.biller)} · {billingTypeDisplayName(modelRow.billingType)}
                                       </div>
                                     </div>
                                     <div className="text-right tabular-nums">
-                                      <div className="font-medium text-slate-950 dark:text-[#edf2fb]">
+                                      <div className="font-medium text-slate-950 dark:text-foreground">
                                         {formatCents(modelRow.costCents)}
-                                        <span className="ml-1 font-mono font-normal text-slate-500 dark:text-[#8b97ad]">({modelSharePct}%)</span>
+                                        <span className="ml-1 font-mono font-normal text-slate-500 dark:text-muted-foreground">({modelSharePct}%)</span>
                                       </div>
-                                      <div className="text-slate-500 dark:text-[#8b97ad]">
+                                      <div className="text-slate-500 dark:text-muted-foreground">
                                         {formatTokens(modelRow.inputTokens + modelRow.cachedInputTokens + modelRow.outputTokens)} tok
                                       </div>
                                     </div>
@@ -884,7 +884,7 @@ export function Costs() {
                 <CockpitCard
                   title="Spend by model"
                   description="Provider / model totals across all agents in the selected period."
-                  action={<span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#8b97ad]">{modelTotals.length} models</span>}
+                  action={<span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-muted-foreground">{modelTotals.length} models</span>}
                 >
                   {modelTotals.length === 0 ? (
                     <p className="px-4 py-3 text-sm text-muted-foreground">No cost events yet.</p>
@@ -897,9 +897,9 @@ export function Costs() {
                           className="grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-3 px-4 py-2.5 text-xs"
                         >
                           <div className="min-w-0">
-                            <div className="truncate font-medium text-slate-900 dark:text-[#edf2fb]">
+                            <div className="truncate font-medium text-slate-900 dark:text-foreground">
                               {providerDisplayName(row.provider)}
-                              <span className="mx-1 text-slate-400 dark:text-[#4a5670]">/</span>
+                              <span className="mx-1 text-slate-400 dark:text-muted-foreground">/</span>
                               <span className="font-mono">{row.model}</span>
                             </div>
                             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full border border-slate-200/80 bg-slate-100 dark:border-white/[0.06] dark:bg-background">
@@ -907,11 +907,11 @@ export function Costs() {
                             </div>
                           </div>
                           <div className="text-right tabular-nums">
-                            <div className="font-semibold text-slate-950 dark:text-[#edf2fb]">
+                            <div className="font-semibold text-slate-950 dark:text-foreground">
                               {formatCents(row.costCents)}
-                              <span className="ml-1 font-mono font-normal text-slate-500 dark:text-[#8b97ad]">{sharePct}%</span>
+                              <span className="ml-1 font-mono font-normal text-slate-500 dark:text-muted-foreground">{sharePct}%</span>
                             </div>
-                            <div className="text-slate-500 dark:text-[#8b97ad]">{formatTokens(row.tokens)} tok</div>
+                            <div className="text-slate-500 dark:text-muted-foreground">{formatTokens(row.tokens)} tok</div>
                           </div>
                         </div>
                       );
@@ -925,7 +925,7 @@ export function Costs() {
                   <CockpitCard
                     title="By work context"
                     description="Run costs attributed through work-context-linked items."
-                    action={<span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#8b97ad]">{spendData?.byProject.length ?? 0} contexts</span>}
+                    action={<span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-muted-foreground">{spendData?.byProject.length ?? 0} contexts</span>}
                   >
                     {(spendData?.byProject.length ?? 0) === 0 ? (
                       <p className="px-4 py-3 text-sm text-muted-foreground">No work-context-attributed run costs yet.</p>
@@ -935,8 +935,8 @@ export function Costs() {
                           key={row.projectId ?? `unattributed-${index}`}
                           className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
                         >
-                          <span className="truncate text-slate-800 dark:text-[#cbd5e1]">{row.projectName ?? row.projectId ?? "Unattributed"}</span>
-                          <span className="font-mono font-semibold tabular-nums text-slate-950 dark:text-[#edf2fb]">{formatCents(row.costCents)}</span>
+                          <span className="truncate text-slate-800 dark:text-foreground">{row.projectName ?? row.projectId ?? "Unattributed"}</span>
+                          <span className="font-mono font-semibold tabular-nums text-slate-950 dark:text-foreground">{formatCents(row.costCents)}</span>
                         </div>
                       ))
                     )}
@@ -967,10 +967,10 @@ export function Costs() {
               <Card className={TACTILE_CARD_CLASS}>
                 <CardHeader className="px-5 pt-5 pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8b97ad]">Budget control plane</CardTitle>
+                    <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground">Budget control plane</CardTitle>
                     {!canAdmin && (
                       <span
-                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#fde68a]"
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-300"
                         title="Admin or owner role required to edit budget policies or resolve incidents"
                       >
                         <Lock className="h-3 w-3 shrink-0" />
@@ -1229,7 +1229,7 @@ export function Costs() {
                 <div className="space-y-4">
                   <Card className={TACTILE_CARD_CLASS}>
                     <CardHeader className="px-5 pt-5 pb-2">
-                      <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8b97ad]">By biller</CardTitle>
+                      <CardTitle className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground">By biller</CardTitle>
                       <CardDescription>Account-level financial events grouped by who charged or credited them.</CardDescription>
                     </CardHeader>
                     <CardContent className="grid gap-4 px-5 pb-5 pt-2 md:grid-cols-2">
