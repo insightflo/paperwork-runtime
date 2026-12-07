@@ -10,11 +10,7 @@ import { logger } from "../middleware/logger.js";
 import { redactSecretText } from "../services/bot-audit-sanitize.js";
 import { recordHeartbeatDb } from "../services/endpoint-bot-db-store.js";
 import {
-  authorizeEndpointWsUpgrade,
-  authorizeTerminalWsUpgrade,
-  matchEndpointWsPath,
-  matchTerminalWsPath,
-  type BotWsAuthSuccess,
+  authorizeEndpointWsUpgrade, authorizeTerminalWsUpgrade, matchEndpointWsPath, matchTerminalWsPath, type BotWsAuthSuccess,
 } from "./bot-terminal-ws-auth.js";
 import { rejectUpgrade, type WsUpgradeHandler } from "./ws-upgrade-router.js";
 
@@ -117,12 +113,8 @@ export function createBotTerminalWsRegistry() {
       return false;
     }
     entry.socket.send(JSON.stringify({
-      type: "terminal.command",
-      commandId: payload.commandId ?? randomUUID(),
-      terminalId,
-      companyId: payload.companyId,
-      action: payload.action,
-      ts: new Date().toISOString(),
+      type: "terminal.command", commandId: payload.commandId ?? randomUUID(), terminalId,
+      companyId: payload.companyId, action: payload.action, ts: new Date().toISOString(),
     }));
     return true;
   }
@@ -146,16 +138,23 @@ export function createBotTerminalWsRegistry() {
     return wasOpen ? 1 : 0;
   }
 
-  function notifyEndpointTaskAvailable(companyId: string, deviceId: string, taskId: string): boolean {
+  function sendEndpointFrame(companyId: string, deviceId: string, payload: Record<string, unknown>): boolean {
     const entry = endpointSockets.get(endpointKey(companyId, deviceId));
     if (!entry || entry.socket.readyState !== WebSocket.OPEN) return false;
-    entry.socket.send(JSON.stringify({
-      type: "endpoint.tasks_available",
-      deviceId,
-      taskId,
-      ts: new Date().toISOString(),
-    }));
+    entry.socket.send(JSON.stringify(payload));
     return true;
+  }
+
+  function notifyEndpointTaskAvailable(companyId: string, deviceId: string, taskId: string): boolean {
+    return sendEndpointFrame(companyId, deviceId, {
+      type: "endpoint.tasks_available", deviceId, taskId, ts: new Date().toISOString(),
+    });
+  }
+
+  function cancelEndpointTask(companyId: string, deviceId: string, taskId: string): boolean {
+    return sendEndpointFrame(companyId, deviceId, {
+      type: "endpoint.task_cancel", deviceId, taskId, ts: new Date().toISOString(),
+    });
   }
 
   function clear() {
@@ -170,6 +169,7 @@ export function createBotTerminalWsRegistry() {
     revokeTerminalSocket,
     revokeEndpointSocket,
     notifyEndpointTaskAvailable,
+    cancelEndpointTask,
     activeTerminalCount: () => terminalSockets.size,
     activeEndpointCount: () => endpointSockets.size,
     clear,

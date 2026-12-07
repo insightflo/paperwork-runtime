@@ -229,6 +229,19 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       throw error;
     }
   }));
+  router.post("/companies/:companyId/endpoints/:deviceId/tasks/:taskId/cancel", run(async (req, res) => {
+    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId"), taskId = param(req, "taskId");
+    requireCompanyActor(req, companyId);
+    assertBoard(req);
+    await assertCompanyWriteAccess(writeAccess, req, companyId);
+    const exists = (await serviceCall(() => service.listEndpoints(companyId))).some((e) => e.deviceId === deviceId);
+    if (!exists) throw notFound("Endpoint or task not found");
+    const notified = globalBotTerminalWsRegistry.cancelEndpointTask(companyId, deviceId, taskId);
+    if (db) await recordEndpointAdminActivity(db, {
+      companyId, deviceId, action: "endpoint_bot.task_cancelled", actorId: auditActorId(req), details: { taskId, notified },
+    });
+    res.json({ cancelled: true, deviceId, taskId, notified });
+  }));
   router.post("/endpoints/pair", run(async (req, res) => {
     const body = parse(pairInput, req.body);
     const paired = await serviceCall(() => service.completePairing({
