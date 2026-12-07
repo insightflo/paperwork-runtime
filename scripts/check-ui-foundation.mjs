@@ -25,7 +25,6 @@ const TARGET_FILES = [
   "ui/src/components/QueuePanel.tsx",
   "ui/src/components/SubagentDockAndSteps.tsx",
   "ui/src/components/DashboardCommandHeader.tsx",
-  "ui/src/components/ChannelCollaborationBoard.tsx",
   "ui/src/components/HermitGateAndOpsPanel.tsx",
   "ui/src/pages/Activity.tsx",
 ];
