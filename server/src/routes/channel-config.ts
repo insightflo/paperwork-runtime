@@ -4,6 +4,7 @@ import { channelConfigs, type Db } from "@paperwork/db";
 import { assertCompanyAccess, assertCompanyAdminAccess, getActorInfo } from "./authz.js";
 import { logActivity, secretService } from "../services/index.js";
 import { accessService } from "../services/access.js";
+import { logger } from "../middleware/logger.js";
 
 type ChannelConfigRow = typeof channelConfigs.$inferSelect;
 
@@ -76,6 +77,20 @@ function serializeChannelConfig(row: ChannelConfigRow) {
   };
 }
 
+async function disconnectLiveTelegramSafely(companyId: string): Promise<boolean> {
+  try {
+    const channelModule = await import("../channel/index.js");
+    const registry = typeof channelModule.getOptionalChannelRegistry === "function"
+      ? channelModule.getOptionalChannelRegistry()
+      : null;
+    if (!registry || typeof registry.disconnectTelegramCompany !== "function") return false;
+    return await registry.disconnectTelegramCompany(companyId);
+  } catch (err) {
+    logger.warn({ msg: "Failed to disconnect live Telegram channel", companyId, error: err });
+    return false;
+  }
+}
+
 export function channelConfigRoutes(db: Db) {
   const router = Router();
   const access = accessService(db);
@@ -91,6 +106,40 @@ export function channelConfigRoutes(db: Db) {
       .limit(1);
 
     res.json(row ? serializeChannelConfig(row) : null);
+  });
+
+  router.delete("/companies/:companyId/channel/config", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    await assertCompanyAdminAccess(access, req, companyId);
+
+    const actor = getActorInfo(req);
+    const deleted = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .delete(channelConfigs)
+        .where(and(eq(channelConfigs.companyId, companyId), eq(channelConfigs.kind, "telegram")))
+        .returning({ id: channelConfigs.id });
+      if (!row) return null;
+
+      await logActivity(tx as unknown as Db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        action: "channel.config.deleted",
+        entityType: "channel_config",
+        entityId: row.id,
+        details: { kind: "telegram" },
+      });
+      return row;
+    });
+
+    if (!deleted) {
+      res.status(404).json({ error: "Telegram channel not configured" });
+      return;
+    }
+
+    const liveDisconnected = await disconnectLiveTelegramSafely(companyId);
+    res.json({ deleted: true, liveDisconnected });
   });
 
   router.put("/companies/:companyId/channel/config", async (req, res) => {
@@ -149,16 +198,20 @@ export function channelConfigRoutes(db: Db) {
       .returning();
 
     const actor = getActorInfo(req);
-    await logActivity(db, {
-      companyId,
-      actorType: actor.actorType,
-      actorId: actor.actorId,
-      agentId: actor.agentId,
-      action: "channel.config.updated",
-      entityType: "channel_config",
-      entityId: row.id,
-      details: { kind: "telegram", botUsername, enabled },
-    });
+    try {
+      await logActivity(db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        action: "channel.config.updated",
+        entityType: "channel_config",
+        entityId: row.id,
+        details: { kind: "telegram", botUsername, enabled },
+      });
+    } finally {
+      if (!enabled) await disconnectLiveTelegramSafely(companyId);
+    }
 
     res.json(serializeChannelConfig(row));
   });
