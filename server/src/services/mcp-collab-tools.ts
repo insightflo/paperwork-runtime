@@ -128,6 +128,18 @@ async function writeActivity(db: Db, actor: McpCollabActorContext, input: {
   });
 }
 
+function normalizeNotifyHumanChoices(rawArgs: unknown) {
+  if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) return rawArgs;
+  const input = rawArgs as Record<string, unknown>;
+  if (!Array.isArray(input.choices)) return rawArgs;
+  const choices = input.choices.slice(0, 8).flatMap((choice, idx) => {
+    if (typeof choice !== "string") return [choice];
+    const label = choice.trim();
+    return label ? [{ id: `choice-${idx + 1}`, label: label.slice(0, 120), value: label.slice(0, 200) }] : [];
+  });
+  return { ...input, choices };
+}
+
 export async function executeMcpCollabTool(
   db: Db,
   actor: McpCollabActorContext,
@@ -137,7 +149,8 @@ export async function executeMcpCollabTool(
 ): Promise<unknown> {
   const schema = mcpCollabToolInputSchemas[toolName as keyof typeof mcpCollabToolInputSchemas] as z.ZodTypeAny | undefined;
   if (!schema) throw invalidParams(`Unknown tool: ${toolName}`);
-  const parsed = schema.safeParse(rawArgs ?? {});
+  const normalizedArgs = toolName === "notify_human" ? normalizeNotifyHumanChoices(rawArgs) : rawArgs;
+  const parsed = schema.safeParse(normalizedArgs ?? {});
   if (!parsed.success) {
     throw invalidParams(`Invalid params: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`);
   }
@@ -175,11 +188,14 @@ export async function executeMcpCollabTool(
 
   if (toolName === "notify_human") {
     const input = args as z.infer<typeof notifyHumanInputSchema>;
+    const choices = (input.choices ?? []).slice(0, 8).map((choice, idx) => ({
+      id: choice.id || `choice-${idx + 1}`, label: choice.label.trim().slice(0, 120), value: choice.value.trim().slice(0, 200),
+    })).filter((choice) => choice.label.length > 0);
     const message = await mapCollabError(() => collabSvc.postMessage(actor.companyId, input.channelId, input.threadId, {
-      body: input.body, authorType: actor.actorType, authorId: actor.actorId, actionKind: "message",
+      body: input.body, authorType: actor.actorType, authorId: actor.actorId, actionKind: "message", choices,
     }));
-    await writeActivity(db, actor, { action: "mcp_collab.notify_human", entityType: "collab_thread", entityId: input.threadId, details: { channelId: input.channelId, choicesCount: input.choices?.length ?? 0, choices: input.choices } }, deps);
-    return { message: serializeMessage(message), choices: input.choices ?? [] };
+    await writeActivity(db, actor, { action: "mcp_collab.notify_human", entityType: "collab_thread", entityId: input.threadId, details: { channelId: input.channelId, choicesCount: choices.length, choices } }, deps);
+    return { message: serializeMessage(message), choices };
   }
 
   if (toolName === "check_inbox") {

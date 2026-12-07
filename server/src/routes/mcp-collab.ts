@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import type { Db } from "@paperwork/db";
+import { HttpError } from "../errors.js";
 import { accessService } from "../services/index.js";
 import {
   executeMcpCollabTool, McpToolError, type McpCollabActorContext, type McpCollabToolDeps,
@@ -14,6 +15,7 @@ import { assertCompanyAccess, assertCompanyWriteAccess, getActorInfo } from "./a
 const toolsCallParamsSchema = z.object({
   name: z.string().min(1),
   arguments: z.unknown().optional(),
+  _meta: z.record(z.unknown()).optional(),
 }).strict();
 
 type JsonRpcId = string | number | null | undefined;
@@ -65,6 +67,15 @@ export function mcpCollabRoutes(db: Db, deps: McpCollabRouteDeps = {}) {
       return;
     }
     const { id, method, params } = envelope.data;
+
+    if (id === undefined && method.startsWith("notifications/")) {
+      res.status(202).end();
+      return;
+    }
+    if (id === undefined) {
+      res.status(200).json(rpcError(null, -32600, "Invalid Request: id is required for non-notification methods"));
+      return;
+    }
 
     if (method === "initialize") {
       res.status(200).json(rpcResult(id, {
@@ -118,6 +129,10 @@ export function mcpCollabRoutes(db: Db, deps: McpCollabRouteDeps = {}) {
     } catch (err) {
       if (err instanceof McpToolError) {
         res.status(200).json(rpcError(id, err.rpcCode, err.message));
+        return;
+      }
+      if (err instanceof HttpError) {
+        res.status(200).json(rpcError(id, err.status === 400 || err.status === 422 ? -32602 : -32000, err.message));
         return;
       }
       throw err;
