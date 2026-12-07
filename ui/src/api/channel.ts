@@ -26,11 +26,18 @@ export interface ChannelTestResult {
   error?: string;
 }
 
+export interface DeleteChannelConfigResult {
+  deleted: boolean;
+  liveDisconnected?: boolean;
+}
+
 export const channelApi = {
   getConfig: (companyId: string) =>
     api.get<ChannelConfig | null>(`/companies/${companyId}/channel/config`),
   updateConfig: (companyId: string, data: UpdateChannelConfigInput) =>
     api.put<ChannelConfig>(`/companies/${companyId}/channel/config`, data),
+  deleteConfig: (companyId: string) =>
+    api.delete<DeleteChannelConfigResult>(`/companies/${companyId}/channel/config`),
   test: (companyId: string) =>
     api.post<ChannelTestResult>(`/companies/${companyId}/channel/test`, {}),
 };
