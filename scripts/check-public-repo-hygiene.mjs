@@ -17,15 +17,15 @@ const RULES = [
   },
   {
     name: "private-server-paths",
-    re: new RegExp("(?:/home/" + "op" + "c\\b|/srv/paper" + "company\\b|/srv/ga" + "zua\\b|oracle" + "vcn\\.com)", "gi"),
+    re: new RegExp("(?:\\\\?/home\\\\?/" + "op" + "c\\b|\\\\?/srv\\\\?/paper" + "company\\b|\\\\?/srv\\\\?/ga" + "zua\\b|oracle" + "vcn\\\\?\\.com)", "gi"),
   },
   {
     name: "private-a1-deploy-config",
-    re: new RegExp("(?:deploy-" + "a1\\.(?:yml|sh)|reviewed-resume-policies\\." + "a1\\.json|papercompany-deploy-" + "a1|a1-github-actions|ga" + "zua-a1|\\bssh\\s+a1\\b|hwagin-" + "check)", "gi"),
+    re: new RegExp("(?:deploy-" + "a1\\\\?\\.(?:yml|sh)|reviewed-resume-policies\\\\?\\." + "a1\\\\?\\.json|papercompany-deploy-" + "a1|a1-github-actions|ga" + "zua-a1|\\bssh\\s+a1\\b|hwagin-" + "check)", "gi"),
   },
   {
     name: "private-prod-domains",
-    re: new RegExp("(?:paperwork\\.insight" + "flo\\.si|showk\\.ing|manual-onboarding\\.pages\\.dev)", "gi"),
+    re: new RegExp("(?:paperwork\\\\?\\.insight" + "flo\\\\?\\.si|showk\\\\?\\.ing|manual-onboarding\\\\?\\.pages\\\\?\\.dev)", "gi"),
   },
   {
     name: "private-company-uuid",

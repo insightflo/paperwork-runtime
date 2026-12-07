@@ -39,8 +39,8 @@ const SECRET_PATTERNS: Array<{ rule: string; re: RegExp }> = [
 ];
 
 const TENANT_PATTERNS: Array<{ rule: string; re: RegExp }> = [
-  { rule: "deploy-path", re: /\/srv\/papercompany\// },
-  { rule: "tenant-host", re: /\bpapercompany\.showk\.ing\b/ },
+  { rule: "deploy-path", re: /\/(?:srv|var\/lib)\/[a-z0-9._-]+\//i },
+  { rule: "tenant-host", re: /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:internal|corp|prod|tailnet\.ts\.net)\b/i },
   {
     rule: "hardcoded-uuid",
     re: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/,
