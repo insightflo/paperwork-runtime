@@ -13,7 +13,8 @@ use crate::wss_client::{run_wss_loop, WssClientConfig, WssHandler};
 use crate::wss_protocol::{endpoint_ws_path, EndpointLinkErrorReportFrame, EndpointWsHeartbeatFrame, SchemaInfo, ServerWsFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, fs, path::{Component, Path, PathBuf}, sync::{Arc, Condvar, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{collections::{HashMap, HashSet}, fs, path::{Component, Path, PathBuf}, sync::{Arc, Condvar, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+const CANCEL_TTL: Duration = Duration::from_secs(600); const CANCEL_CAP: usize = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum EndpointTransportMode { Auto, Wss, Http }
 pub struct EndpointRunOptions { pub config_path: PathBuf, pub credential_path: PathBuf, pub token_file: PathBuf, pub audit_log: PathBuf,
     pub poll_ms: u64, pub heartbeat_ms: u64, pub max_ticks: Option<u64>, pub transport_mode: Option<EndpointTransportMode> }
@@ -67,7 +68,7 @@ impl DaemonTransport for HttpDaemonTransport {
     }
 }
 pub struct LocalDaemonExecutor { pub grants: Vec<FolderGrant>, pub audit: AuditLogger,
-    token: String, audit_failed: bool, cancelled: Arc<Mutex<HashSet<String>>> }
+    token: String, audit_failed: bool, cancelled: Arc<Mutex<HashMap<String, Instant>>> }
 fn task_request(value: &Value) -> Result<EndpointTaskRequest, String> {
     let kind = value["kind"].as_str().ok_or("missing task kind")?;
     let path = value.get("targetPath").and_then(Value::as_str).unwrap_or("");
@@ -105,7 +106,7 @@ impl DaemonExecutor for LocalDaemonExecutor {
     fn execute(&mut self, task: &DaemonTask) -> DaemonTaskResult {
         if self.audit_failed { return DaemonTaskResult { task_id: task.task_id.clone(), ok: false,
             output: "null".into(), error: Some("endpoint audit write failed".into()) }; }
-        if self.cancelled.lock().ok().is_some_and(|mut s| s.remove(&task.task_id)) {
+        if self.cancelled.lock().ok().is_some_and(|mut set| set.remove(&task.task_id).is_some_and(|t| t.elapsed() < CANCEL_TTL)) {
             let safe_cancel = |s: &str| redact_sensitive(&s.replace(&self.token, "[REDACTED]"));
             let entry = AuditEntry { timestamp_ms: now_ms(), task_id: safe_cancel(&task.task_id), action: safe_cancel(&task.kind),
                 target_path: String::new(), allowed: false, exit_code: None, duration_ms: 0,
@@ -197,7 +198,7 @@ pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary,
     }
     log_options.open(&opts.audit_log).map_err(|_| "endpoint audit open failed")?;
     let use_wss = resolve_endpoint_wss(&config.server_url, opts.transport_mode, opts.max_ticks.is_some());
-    let cancelled = Arc::new(Mutex::new(HashSet::new()));
+    let cancelled = Arc::new(Mutex::new(HashMap::new()));
     let (wake, wss_shutdown, wss_thread) = start_endpoint_wss_wake(use_wss, config.server_url.clone(),
         cred.identity.device_id.clone(), cred.company_id.clone(), token.clone(), opts.heartbeat_ms, cancelled.clone());
     let mut transport = HttpDaemonTransport { urls, pending_acks: HashSet::new(), device_id: cred.identity.device_id,
@@ -238,7 +239,7 @@ fn wait_for_poll_or_wake(wake: &Arc<(Mutex<bool>, Condvar)>, duration: Duration)
     if let Ok((mut g, _)) = wake.1.wait_timeout_while(guard, duration, |woken| !*woken) { *g = false; }
 }
 struct EndpointWakeHandler {
-    wake: Arc<(Mutex<bool>, Condvar)>, cancelled: Arc<Mutex<HashSet<String>>>,
+    wake: Arc<(Mutex<bool>, Condvar)>, cancelled: Arc<Mutex<HashMap<String, Instant>>>,
     server_supports_schema: bool, reported_mismatch: bool, pending_disconnect_error: Option<String>,
 }
 impl WssHandler for EndpointWakeHandler {
@@ -254,7 +255,7 @@ impl WssHandler for EndpointWakeHandler {
     }
     fn on_frame(&mut self, frame: ServerWsFrame) -> Option<String> {
         if let ServerWsFrame::EndpointTaskCancel { task_id, .. } = &frame {
-            if let Ok(mut set) = self.cancelled.lock() { if set.len() < 1024 { set.insert(task_id.clone()); } }
+            if let Ok(mut map) = self.cancelled.lock() { map.retain(|_, t| t.elapsed() < CANCEL_TTL); if map.len() >= CANCEL_CAP { if let Some(old) = map.iter().min_by_key(|(_, t)| *t).map(|(k, _)| k.clone()) { map.remove(&old); } } map.insert(task_id.clone(), Instant::now()); }
         }
         if matches!(frame, ServerWsFrame::EndpointTasksAvailable { .. } | ServerWsFrame::EndpointTaskCancel { .. }) {
             if let Ok(mut woken) = self.wake.0.lock() { *woken = true; self.wake.1.notify_all(); }
@@ -277,7 +278,7 @@ impl WssHandler for EndpointWakeHandler {
 }
 type WakePair = (Arc<(Mutex<bool>, Condvar)>, ShutdownSignal, Option<thread::JoinHandle<()>>);
 fn start_endpoint_wss_wake(
-    enabled: bool, server_url: String, device_id: String, company_id: String, token: String, heartbeat_ms: u64, cancelled: Arc<Mutex<HashSet<String>>>,
+    enabled: bool, server_url: String, device_id: String, company_id: String, token: String, heartbeat_ms: u64, cancelled: Arc<Mutex<HashMap<String, Instant>>>,
 ) -> WakePair {
     let wake = Arc::new((Mutex::new(false), Condvar::new()));
     let shutdown = ShutdownSignal::new();

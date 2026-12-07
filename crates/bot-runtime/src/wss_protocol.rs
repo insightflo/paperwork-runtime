@@ -202,7 +202,7 @@ pub enum ServerWsFrame {
         device_id: String,
         #[serde(rename = "taskId")]
         task_id: String,
-        ts: String,
+        #[serde(default)] ts: Option<String>,
     },
     #[serde(rename = "link.error_report.ack")]
     LinkErrorReportAck { ok: bool, #[serde(default)] ts: Option<String> },
@@ -287,7 +287,9 @@ mod tests {
         let cancel: ServerWsFrame = serde_json::from_str(
             r#"{"type":"endpoint.task_cancel","deviceId":"d1","taskId":"tk1","ts":"2026-01-01T00:00:00.000Z"}"#,
         ).unwrap();
-        assert!(matches!(cancel, ServerWsFrame::EndpointTaskCancel { task_id, .. } if task_id == "tk1"));
+        assert!(matches!(cancel, ServerWsFrame::EndpointTaskCancel { task_id, ts: Some(_), .. } if task_id == "tk1"));
+        for raw in [r#"{"type":"endpoint.task_cancel","deviceId":"d1","taskId":"tk1"}"#, r#"{"type":"endpoint.task_cancel","deviceId":"d1","taskId":"tk1","ts":null}"#] { assert!(matches!(serde_json::from_str::<ServerWsFrame>(raw).unwrap(),
+            ServerWsFrame::EndpointTaskCancel { task_id, ts: None, .. } if task_id == "tk1")); }
         let unknown: ServerWsFrame = serde_json::from_str(r#"{"type":"endpoint.future","x":1}"#).unwrap();
         assert_eq!(unknown, ServerWsFrame::Unknown);
     }

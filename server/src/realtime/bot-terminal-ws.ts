@@ -19,6 +19,8 @@ export const WS_CLOSE_TERMINAL_REVOKED = 4003;
 export const WS_CLOSE_SESSION_SUPERSEDED = 4009;
 export const BOT_WS_MAX_PAYLOAD_BYTES = 256 * 1024;
 const HEALTH_HISTORY_MAX = 20;
+const ERROR_REPORT_WINDOW_MS = 60_000;
+const ERROR_REPORT_MAX_PER_WINDOW = 10;
 
 interface BotWsSocket {
   readyState: number;
@@ -31,7 +33,6 @@ interface BotWsSocket {
   on(event: "close", listener: () => void): void;
   on(event: "error", listener: (err: Error) => void): void;
 }
-
 interface BotWsServer {
   clients: Set<BotWsSocket>;
   close(callback?: (err?: Error) => void): void;
@@ -60,7 +61,6 @@ function closeSafely(socket: BotWsSocket, code: number, reason: string) {
     try { socket.terminate(); } catch { /* Best-effort terminate on broken socket. */ }
   }
 }
-
 export function createBotTerminalWsRegistry() {
   const terminalSockets = new Map<string, SocketEntry>();
   const endpointSockets = new Map<string, SocketEntry>();
@@ -150,7 +150,6 @@ export function createBotTerminalWsRegistry() {
     clear,
   };
 }
-
 export const globalBotTerminalWsRegistry = createBotTerminalWsRegistry();
 
 interface IncomingBotRequest extends IncomingMessage {
@@ -179,6 +178,8 @@ async function persistTerminalHeartbeat(
 export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWsRegistry) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: BOT_WS_MAX_PAYLOAD_BYTES });
   const aliveByClient = new Map<BotWsSocket, boolean>();
+  const errorReportQuota = new Map<BotWsSocket, { windowStart: number; count: number }>();
+  const schemaMismatchLogged = new Set<BotWsSocket>();
   const pingInterval = setInterval(() => {
     for (const socket of wss.clients) {
       if (!aliveByClient.get(socket)) { socket.terminate(); continue; }
@@ -196,7 +197,7 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
       : registry.registerEndpoint(auth.companyId, auth.deviceId, socket);
     aliveByClient.set(socket, true);
     socket.on("pong", () => aliveByClient.set(socket, true));
-    socket.on("close", () => { unregister(); aliveByClient.delete(socket); });
+    socket.on("close", () => { unregister(); aliveByClient.delete(socket); errorReportQuota.delete(socket); schemaMismatchLogged.delete(socket); });
     socket.on("error", (err) => logger.warn({ err: redactSecretText(err.message) }, "bot ws socket error"));
 
     socket.on("message", (raw) => {
@@ -232,11 +233,24 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
       if (frame.data.type === "link.error_report") {
         const sanitized = sanitizeLinkErrorReport(frame.data, rawBytes);
         if (!sanitized.ok) { socket.send(JSON.stringify({ type: "error", code: sanitized.code })); return; }
+        const now = Date.now();
+        let quota = errorReportQuota.get(socket);
+        if (!quota || now - quota.windowStart >= ERROR_REPORT_WINDOW_MS) quota = { windowStart: now, count: 0 };
+        quota.count += 1;
+        errorReportQuota.set(socket, quota);
+        if (quota.count > ERROR_REPORT_MAX_PER_WINDOW) {
+          socket.send(JSON.stringify({ type: "link.error_report.ack", ok: true, throttled: true, ts: new Date().toISOString() }));
+          return;
+        }
         logger.warn({ companyId: auth.companyId, deviceId: auth.deviceId, ...sanitized.report }, "bot ws endpoint link error report");
         socket.send(JSON.stringify({ type: "link.error_report.ack", ok: true, ts: new Date().toISOString() }));
         return;
       }
       const schemaMismatch = hasSchemaMismatch(frame.data.schema);
+      if (schemaMismatch && !schemaMismatchLogged.has(socket)) {
+        schemaMismatchLogged.add(socket);
+        logger.warn({ companyId: auth.companyId, deviceId: auth.deviceId, clientSchema: frame.data.schema }, "bot ws endpoint schema mismatch");
+      }
       void recordHeartbeatDb(db, {
         companyId: auth.companyId, deviceId: auth.deviceId,
         detectedClis: frame.data.detectedClis, pendingOutboxCount: frame.data.pendingOutboxCount,

@@ -6,6 +6,10 @@ export const BOT_WS_MAX_ERROR_REPORT_BYTES = 512;
 
 const SAFE_TAG_RE = /^[a-zA-Z0-9_.-]+$/;
 const SECRET_SHAPED_TAG_RE = /^(?:sk-[a-zA-Z0-9_-]{8,}|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{10,}|pw_[a-zA-Z0-9_-]{8,}|AKIA[0-9A-Z]{16})$/i;
+const JWT_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LONG_HEX_RE = /^[0-9a-f]{24,}$/i;
+const HIGH_ENTROPY_TOKEN_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9_+/=-]{28,}$/;
 
 export const telemetrySchema = z.object({
   os: z.string().trim().min(1).max(64).optional(), arch: z.string().trim().min(1).max(64).optional(),
@@ -23,12 +27,12 @@ export const terminalFrameSchema = z.discriminatedUnion("type", [
   }).strict(),
 ]);
 
-export const endpointCliSchema = z.union([
+const endpointCliSchema = z.union([
   z.string().min(1),
   z.object({ id: z.string().min(1), binary: z.string().min(1), path: z.string().nullable(), available: z.boolean() }).strict(),
 ]);
 
-export const schemaInfoSchema = z.object({
+const schemaInfoSchema = z.object({
   version: z.string().trim().min(1).max(64),
   epoch: z.number().int().min(1).max(10_000),
   fingerprint: z.string().trim().min(1).max(64),
@@ -49,26 +53,30 @@ const linkErrorReportSchema = z.object({
 }).strict();
 
 export const endpointFrameSchema = z.discriminatedUnion("type", [heartbeatSchema, linkErrorReportSchema]);
+export type SchemaInfo = z.infer<typeof schemaInfoSchema>;
 
-export function hasSchemaMismatch(clientSchema?: z.infer<typeof schemaInfoSchema>): boolean {
+export function hasSchemaMismatch(clientSchema?: SchemaInfo): boolean {
   if (!clientSchema) return false;
   return clientSchema.version !== BOT_WS_SCHEMA_INFO.version
     || clientSchema.epoch !== BOT_WS_SCHEMA_INFO.epoch
     || clientSchema.fingerprint !== BOT_WS_SCHEMA_INFO.fingerprint;
 }
 
+function isSensitiveShape(value: string): boolean {
+  return SECRET_SHAPED_TAG_RE.test(value) || JWT_RE.test(value) || UUID_RE.test(value)
+    || LONG_HEX_RE.test(value) || HIGH_ENTROPY_TOKEN_RE.test(value);
+}
+
 function redactSensitiveToken(token: string): string {
-  const at = token.indexOf("@");
-  const emailLike = at >= 0 && token.slice(at + 1).includes(".");
-  const absolutePath = (token.startsWith("/") && token.length > 1) || /^[A-Za-z]:[\\/]/.test(token);
   const bare = token.replace(/^["'([{<]+|["')\]}>.,;:]+$/g, "");
-  return emailLike || absolutePath || SECRET_SHAPED_TAG_RE.test(bare) ? "[redacted]" : token;
+  const absolutePath = (bare.startsWith("/") && bare.length > 1) || /^[A-Za-z]:[\\/]/.test(bare);
+  return token.includes("@") || absolutePath || isSensitiveShape(bare) ? "[redacted]" : token;
 }
 
 function sanitizeTag(value: string, fallback: string): string {
   const trimmed = value.trim();
   const redacted = redactSecretText(trimmed);
-  if (redacted !== trimmed || SECRET_SHAPED_TAG_RE.test(redacted) || !SAFE_TAG_RE.test(redacted)) return fallback;
+  if (redacted !== trimmed || isSensitiveShape(redacted) || !SAFE_TAG_RE.test(redacted)) return fallback;
   return redacted;
 }
 
