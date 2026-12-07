@@ -1,28 +1,25 @@
 /**
- * Channel Registry
- *
- * Starts and manages all channel integrations (Telegram v1).
- * - Loads enabled channel configs from channel_configs table
- * - Starts Telegram long-poll bots
- * - Subscribes to live-events for outbound notifications
- *
- * Startup is called from server/src/app.ts on server boot.
+ * Channel registry — starts and manages channel integrations (Telegram v1).
+ * Loads enabled configs, starts long-poll bots, and routes live events outbound.
  */
-
-import type { Db } from "@paperwork/db";
+import { and, eq } from "drizzle-orm";
+import { channelConfigs, type Db } from "@paperwork/db";
 import { setDefaultAutoSelectFamily } from "node:net";
 import { createTelegramBot, loadTelegramBotConfigs, type TelegramSender, type TelegramBot } from "./telegram/bot.js";
+import type { TelegramMessage } from "./telegram/types.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 import { logger } from "../middleware/logger.js";
-import { initOutboundNotifier } from "./telegram/outbound.js";
+import { initOutboundNotifier, registerOutboundNotifierForCompany } from "./telegram/outbound.js";
 
-/**
- * Channel registry — manages all active channel integrations.
- */
+type LiveEventHandler = (event: { type: string; payload?: Record<string, unknown> }) => void;
+
 export class ChannelRegistry {
   private bots: Map<string, TelegramBot> = new Map();
   private unsubscribers: Array<() => void> = [];
-  private liveEventHandlers: Map<string, (event: { type: string; payload?: Record<string, unknown> }) => void> = new Map();
+  private liveEventHandlers: Map<string, LiveEventHandler> = new Map();
+  private companyMutatedEpoch = new Map<string, number>();
+  private companyLocks = new Map<string, Promise<void>>();
+  private mutationEpoch = 0;
   private db: Db;
   private initialized = false;
 
@@ -30,19 +27,33 @@ export class ChannelRegistry {
     this.db = db;
   }
 
-  /**
-   * Initialize all channels — load configs and start bots.
-   * Safe to call multiple times (idempotent).
-   */
+  getMutationEpoch(): number {
+    return this.mutationEpoch;
+  }
+
+  /** Serialize mutations for one company while allowing different companies to proceed. */
+  private async withCompanyLock<T>(companyId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.companyLocks.get(companyId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tail = previous.then(() => gate, () => gate);
+    this.companyLocks.set(companyId, tail);
+
+    await previous.catch(() => undefined);
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.companyLocks.get(companyId) === tail) this.companyLocks.delete(companyId);
+    }
+  }
+
+  /** Initialize all channels. Safe to call multiple times. */
   async start(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
 
-    // IPv6-less hosts (Oracle A1): Node's default autoSelectFamily (Happy Eyeballs)
-    // intermittently kills NEW outbound connections with ETIMEDOUT at the 250ms
-    // attempt timeout — 2026-08-19 A1 probe: 7/12 fresh TLS connections failed with
-    // it enabled, 12/12 succeeded with it disabled (TCP itself was 15/15 OK).
-    // This server has no global IPv6 route, so sequential connect by DNS order is safe.
+    // IPv6-less hosts: sequential connect avoids Happy Eyeballs killing fresh TLS sockets.
     setDefaultAutoSelectFamily(false);
 
     await this.startTelegramBots();
@@ -52,9 +63,7 @@ export class ChannelRegistry {
     logger.info({ msg: "Channel registry started" });
   }
 
-  /**
-   * Stop all channels gracefully.
-   */
+  /** Stop all channels gracefully. */
   async stop(): Promise<void> {
     for (const [companyId, bot] of this.bots) {
       try {
@@ -66,78 +75,57 @@ export class ChannelRegistry {
     }
     this.bots.clear();
 
-    for (const unsub of this.unsubscribers) {
-      unsub();
-    }
+    for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers = [];
 
     this.initialized = false;
     logger.info({ msg: "Channel registry stopped" });
   }
 
-  /**
-   * Start Telegram bots for all enabled companies.
-   */
+  /** Start Telegram bots for enabled companies, skipping companies mutated after the config snapshot. */
   private async startTelegramBots(): Promise<void> {
+    const snapshotEpoch = this.mutationEpoch;
     const configs = await loadTelegramBotConfigs(this.db);
 
     for (const config of configs) {
       try {
-        const bot = await createTelegramBot(
-          this.db,
-          config.companyId,
-          config.botTokenSecretId,
-          config.botUsername,
-        );
-
-        // Register a default handler that logs inbound messages
-        // The actual command handler is registered via registerTelegramHandler
-        bot.start((message, ctx) => this.defaultMessageHandler(message, ctx));
-
-        this.bots.set(config.companyId, bot);
-        logger.info({ msg: "Telegram bot started", companyId: config.companyId });
-      } catch (err) {
-        logger.error({
-          msg: "Failed to start Telegram bot",
-          companyId: config.companyId,
-          error: err,
+        await this.withCompanyLock(config.companyId, async () => {
+          if ((this.companyMutatedEpoch.get(config.companyId) ?? 0) > snapshotEpoch || this.bots.has(config.companyId)) return;
+          const bot = await createTelegramBot(
+            this.db,
+            config.companyId,
+            config.botTokenSecretId,
+            config.botUsername,
+          );
+          bot.start((message, ctx) => this.defaultMessageHandler(message, ctx));
+          this.bots.set(config.companyId, bot);
+          logger.info({ msg: "Telegram bot started", companyId: config.companyId });
         });
+      } catch (err) {
+        logger.error({ msg: "Failed to start Telegram bot", companyId: config.companyId, error: err });
       }
     }
   }
 
-  /**
-   * Subscribe to live events for outbound Telegram notifications.
-   * Agents emit events → we forward to Telegram.
-   */
+  /** Subscribe once to live events for outbound notifications. */
   private subscribeToLiveEvents(): void {
-    // Subscribe to mission and issue events for all companies
-    // Outbound notifier (#30) will populate liveEventHandlers per company
+    if (this.unsubscribers.length > 0) return;
     const unsub = subscribeCompanyLiveEvents("*", (event) => {
       this.handleLiveEvent(event);
     });
     this.unsubscribers.push(unsub);
   }
 
-  /**
-   * Handle a live event — forward to Telegram if a handler is registered.
-   */
   private handleLiveEvent(event: { companyId: string; type: string; payload?: Record<string, unknown> }): void {
-    const handler = this.liveEventHandlers.get(event.companyId);
-    if (handler) {
-      handler(event);
-    }
+    this.liveEventHandlers.get(event.companyId)?.(event);
   }
 
-  /**
-   * Register a Telegram message handler for a company.
-   * Called by commands.ts (#27) to wire up the actual command handlers.
-   */
+  /** Register the command handler for a company's bot. */
   registerTelegramHandler(
     companyId: string,
-    handler: (message: import("./telegram/types.js").TelegramMessage, context: { companyId: string; botJwt: string }) => Promise<void>,
+    handler: (message: TelegramMessage, context: { companyId: string; botJwt: string }) => Promise<void>,
   ): void {
-    const bot = this.bots.get(companyId) as import("./telegram/bot.js").TelegramBot | undefined;
+    const bot = this.bots.get(companyId);
     if (bot) {
       bot.setHandler(handler);
       logger.info({ msg: "Telegram command handler registered", companyId });
@@ -146,44 +134,26 @@ export class ChannelRegistry {
     }
   }
 
-  /**
-   * Register an outbound event handler for a company.
-   * Called by outbound notifier (#30) to handle live events → Telegram sends.
-   */
-  registerOutboundHandler(
-    companyId: string,
-    handler: (event: { type: string; payload?: Record<string, unknown> }) => void,
-  ): void {
+  /** Register an outbound handler; startup registrations with stale epochs are ignored. */
+  registerOutboundHandler(companyId: string, handler: LiveEventHandler, snapshotEpoch?: number): void {
+    if (snapshotEpoch !== undefined && (this.companyMutatedEpoch.get(companyId) ?? 0) > snapshotEpoch) return;
     this.liveEventHandlers.set(companyId, handler);
   }
 
-  /**
-   * Get a Telegram sender function for a company.
-   * Used by outbound notifier to send messages.
-   */
   getTelegramSender(companyId: string): TelegramSender | null {
     const bot = this.bots.get(companyId);
-    if (!bot) return null;
-    return bot.sendMessage.bind(bot);
+    return bot ? bot.sendMessage.bind(bot) : null;
   }
 
-  /**
-   * Get all active company IDs that have a running Telegram bot.
-   * Used by alert rules to broadcast to all registered companies.
-   */
   getActiveCompanyIds(): string[] {
     return Array.from(this.bots.keys());
   }
 
-  /**
-   * Disconnect a company's live Telegram bot and outbound handler.
-   * Returns true when live state was removed.
-   */
-  async disconnectTelegramCompany(companyId: string): Promise<boolean> {
+  /** Remove live Telegram state. Caller must already hold the company lock. */
+  private async teardownCompanyUnlocked(companyId: string): Promise<boolean> {
     const bot = this.bots.get(companyId);
-    const hadBot = Boolean(bot);
     const hadHandler = this.liveEventHandlers.delete(companyId);
-    this.bots.delete(companyId);
+    const hadBot = this.bots.delete(companyId);
 
     if (bot) {
       try {
@@ -193,15 +163,60 @@ export class ChannelRegistry {
         logger.warn({ msg: "Error disconnecting Telegram bot", companyId, error: err });
       }
     }
-
     return hadBot || hadHandler;
   }
 
-  /**
-   * Default message handler — logs inbound messages when no command handler is registered.
-   */
+  /** Disconnect a company's live Telegram bot and outbound handler. */
+  async disconnectTelegramCompany(companyId: string): Promise<boolean> {
+    return this.withCompanyLock(companyId, async () => {
+      this.mutationEpoch += 1;
+      this.companyMutatedEpoch.set(companyId, this.mutationEpoch);
+      return this.teardownCompanyUnlocked(companyId);
+    });
+  }
+
+  /** Reconcile live Telegram state with the latest committed channel config row. */
+  async syncTelegramCompany(companyId: string): Promise<"connected" | "disconnected"> {
+    return this.withCompanyLock(companyId, async () => {
+      this.mutationEpoch += 1;
+      this.companyMutatedEpoch.set(companyId, this.mutationEpoch);
+      await this.teardownCompanyUnlocked(companyId);
+
+      const [row] = await this.db
+        .select()
+        .from(channelConfigs)
+        .where(and(eq(channelConfigs.companyId, companyId), eq(channelConfigs.kind, "telegram")))
+        .limit(1);
+      const cfg = (row?.configJson as { botTokenSecretId?: unknown; botUsername?: unknown; telegramChatId?: unknown } | null) ?? null;
+      if (!row || !row.enabled || typeof cfg?.botTokenSecretId !== "string" || !cfg.botTokenSecretId.trim()) {
+        return "disconnected";
+      }
+
+      const botUsername = typeof cfg.botUsername === "string" ? cfg.botUsername : null;
+      const bot = await createTelegramBot(this.db, companyId, cfg.botTokenSecretId, botUsername as string);
+      try {
+        bot.start((message, ctx) => this.defaultMessageHandler(message, ctx));
+        this.bots.set(companyId, bot);
+        this.subscribeToLiveEvents();
+        const { registerTelegramCommands } = await import("./telegram/commands.js");
+        registerTelegramCommands(this.db, companyId);
+        registerOutboundNotifierForCompany(this.db, companyId, cfg.telegramChatId);
+      } catch (err) {
+        this.liveEventHandlers.delete(companyId);
+        this.bots.delete(companyId);
+        try {
+          await bot.stop();
+        } catch (stopErr) {
+          logger.warn({ msg: "Error stopping partial Telegram bot", companyId, error: stopErr });
+        }
+        throw err;
+      }
+      return "connected";
+    });
+  }
+
   private async defaultMessageHandler(
-    message: import("./telegram/types.js").TelegramMessage,
+    message: TelegramMessage,
     context: { companyId: string; botJwt: string },
   ): Promise<void> {
     logger.debug({
@@ -216,31 +231,18 @@ export class ChannelRegistry {
 
 let registry: ChannelRegistry | null = null;
 
-/**
- * Get the global channel registry instance.
- */
 export function getChannelRegistry(): ChannelRegistry {
-  if (!registry) {
-    throw new Error("Channel registry not initialized — call createChannelRegistry first");
-  }
+  if (!registry) throw new Error("Channel registry not initialized — call createChannelRegistry first");
   return registry;
 }
 
-/**
- * Get the global channel registry when it has already been initialized.
- */
 export function getOptionalChannelRegistry(): ChannelRegistry | null {
   return registry;
 }
 
-/**
- * Create and initialize the channel registry.
- * Called from app.ts on server startup.
- */
+/** Create the global channel registry. Called from app.ts on server startup. */
 export function createChannelRegistry(db: Db): ChannelRegistry {
-  if (registry) {
-    return registry;
-  }
+  if (registry) return registry;
   registry = new ChannelRegistry(db);
   return registry;
 }

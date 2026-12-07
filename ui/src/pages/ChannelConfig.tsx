@@ -30,9 +30,7 @@ const INFO_DOT = "bg-cyan-700 dark:bg-cyan-400";
 const STATUS_DOT: Record<ConnectionStatus, string> = { unknown: NEUTRAL_DOT, checking: WARNING_DOT, connected: SUCCESS_DOT, error: ERROR_DOT };
 const STATUS_LABEL: Record<ConnectionStatus, string> = { unknown: "Not tested", checking: "Testing", connected: "Connected", error: "Failed" };
 
-// ---------------------------------------------------------------------------
 // Status indicator
-// ---------------------------------------------------------------------------
 
 interface StatusIndicatorProps {
   status: ConnectionStatus;
@@ -77,9 +75,7 @@ function StatusIndicator({ status, errorMessage, botUsername }: StatusIndicatorP
   );
 }
 
-// ---------------------------------------------------------------------------
 // TelegramSection
-// ---------------------------------------------------------------------------
 
 interface TelegramSectionProps {
   companyId: string;
@@ -102,6 +98,15 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
   const [testStatus, setTestStatus] = useState<ConnectionStatus>("unknown");
   const [testBotUsername, setTestBotUsername] = useState<string | undefined>();
   const [testError, setTestError] = useState<string | undefined>();
+
+  useEffect(() => {
+    if (!config) {
+      setTestStatus("unknown");
+      setTestBotUsername(undefined);
+      setTestError(undefined);
+      onStatusChange?.("unknown");
+    }
+  }, [config, companyId, onStatusChange]);
 
   // Existing secrets for secret selector
   const { data: secrets } = useQuery({
@@ -326,35 +331,30 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
   );
 }
 
-// ---------------------------------------------------------------------------
 // ChannelConfig page
-// ---------------------------------------------------------------------------
 
-export function ChannelConfig() {
+export function ChannelConfig({ companyId: companyIdProp, embedded = false }: { companyId?: string; embedded?: boolean } = {}) {
   const { selectedCompanyId, canWrite = true, currentRole } = useCompany();
+  const companyId = companyIdProp ?? selectedCompanyId;
   const { setBreadcrumbs } = useBreadcrumbs();
   const [testStatus, setTestStatus] = useState<ConnectionStatus>("unknown");
-  const handleStatusChange = useCallback((status: ConnectionStatus) => {
-    setTestStatus(status);
-  }, []);
+  const handleStatusChange = useCallback((status: ConnectionStatus) => setTestStatus(status), []);
 
   useEffect(() => {
-    setBreadcrumbs([{ label: "Channel" }]);
-  }, [setBreadcrumbs]);
+    if (!embedded) setBreadcrumbs([{ label: "Channel" }]);
+  }, [embedded, setBreadcrumbs]);
 
   const { data: config, isLoading, error } = useQuery({
-    queryKey: queryKeys.channel.config(selectedCompanyId!),
-    queryFn: () => channelApi.getConfig(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
+    queryKey: queryKeys.channel.config(companyId!),
+    queryFn: () => channelApi.getConfig(companyId!),
+    enabled: !!companyId,
   });
 
-  if (!selectedCompanyId) {
+  if (!companyId) {
     return <EmptyState icon={MessageSquare} message="Select a company to configure channels." />;
   }
 
-  if (isLoading) {
-    return <PageSkeleton variant="detail" />;
-  }
+  if (isLoading) return <PageSkeleton variant="detail" />;
 
   const isConfigured = !!config?.botTokenSecretId;
   const strip = [
@@ -386,7 +386,7 @@ export function ChannelConfig() {
       {/* 40px unified toolbar: title */}
       <div className="cockpit-toolbar tactile-card h-10 rounded-xl px-2">
         <div className="flex min-w-0 items-baseline gap-2">
-          <h1 className="truncate text-sm font-semibold text-foreground">Channel Configuration</h1>
+          {embedded ? <h2 className="truncate text-sm font-semibold text-foreground">Channel Configuration</h2> : <h1 className="truncate text-sm font-semibold text-foreground">Channel Configuration</h1>}
           <span className="hidden truncate text-xs text-muted-foreground md:inline">Configure external messaging channels for agent notifications.</span>
         </div>
         {!canWrite && (
@@ -416,7 +416,7 @@ export function ChannelConfig() {
           )}
         </div>
 
-        <TelegramSection companyId={selectedCompanyId} config={config ?? null} canWrite={canWrite} onStatusChange={handleStatusChange} />
+        <TelegramSection key={companyId} companyId={companyId} config={config ?? null} canWrite={canWrite} onStatusChange={handleStatusChange} />
       </div>
     </div>
   );
