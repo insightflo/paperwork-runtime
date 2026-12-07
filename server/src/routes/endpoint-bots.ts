@@ -20,7 +20,9 @@ import {
   revokeEndpointDb, updateEndpointFoldersDb,
 } from "../services/endpoint-bot-db-store.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
+import { publishLiveEvent } from "../services/live-events.js";
 
+const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string) => publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: taskId ? { deviceId, action, taskId } : { deviceId, action } });
 const endpointTablesReady = new WeakMap<Db, Promise<void>>();
 function ensureEndpointTables(db: Db): Promise<void> {
   const existing = endpointTablesReady.get(db);
@@ -183,6 +185,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     await assertCompanyWriteAccess(writeAccess, req, companyId);
     const revoked = await serviceCall(() => service.revokeEndpoint(companyId, deviceId));
     if (!revoked) throw notFound("Endpoint or task not found");
+    emitEndpoint(companyId, deviceId, "revoked");
     globalBotTerminalWsRegistry.revokeEndpointSocket(companyId, deviceId, "endpoint_revoked");
     if (db) await recordEndpointAdminActivity(db, {
       companyId, deviceId, action: "endpoint_bot.revoked", actorId: auditActorId(req), details: { revoked: true },
@@ -198,6 +201,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const allowedFolders = canonicalizeFolderGrants(body.allowedFolders);
     const updated = await serviceCall(() => service.updateEndpointFolders(companyId, deviceId, allowedFolders));
     if (!updated) throw notFound("Endpoint or task not found");
+    emitEndpoint(companyId, deviceId, "folders_updated");
     if (db) await recordEndpointAdminActivity(db, {
       companyId, deviceId, action: "endpoint_bot.folders_updated", actorId: auditActorId(req),
       details: { allowedFolders: updated.allowedFolders },
@@ -212,6 +216,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       const task = await serviceCall(() => service.enqueueLocalTask({
         companyId, deviceId, kind: body.kind, targetPath: body.targetPath, command: body.command, args: body.args,
       }));
+      emitEndpoint(companyId, deviceId, "task_queued", task.taskId);
       globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(companyId, deviceId, task.taskId);
       await auditTask(companyId, deviceId, "enqueued", task,
         `enqueued ${body.kind} ${body.targetPath}${body.command ? ` via ${body.command}` : ""}`, auditActorId(req));
@@ -226,9 +231,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.post("/endpoints/pair", run(async (req, res) => {
     const body = parse(pairInput, req.body);
-    res.status(201).json(await serviceCall(() => service.completePairing({
+    const paired = await serviceCall(() => service.completePairing({
       code: body.code, os: body.os, arch: body.arch, detectedClis: body.detectedClis,
-    })));
+    }));
+    if (paired?.companyId && paired?.deviceId) emitEndpoint(paired.companyId, paired.deviceId, "paired");
+    res.status(201).json(paired);
   }));
   router.post("/endpoints/:deviceId/heartbeat", run(async (req, res) => {
     const deviceId = param(req, "deviceId"), companyId = await requireDevice(req, service, deviceId);
@@ -248,6 +255,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const result = await serviceCall(() => service.ackTaskResult({
       companyId, deviceId, taskId, ok: body.ok, output: body.output, error: body.error,
     }));
+    emitEndpoint(companyId, deviceId, body.ok ? "task_completed" : "task_failed", taskId);
     await auditTask(companyId, deviceId, body.ok ? "completed" : "failed", result,
       `${body.ok ? "completed" : "failed"} ${result.kind} ${result.targetPath}`
         + (body.output ? ` output: ${body.output}` : "") + (body.error ? ` error: ${body.error}` : ""));

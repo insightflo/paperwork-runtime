@@ -395,6 +395,7 @@ export const LIVE_EVENT_TYPES = [
   "member.role_updated", "member.revoked",
   "org_memory.proposed", "org_memory.approved",
   "session.turn_started", "session.turn_finished",
+  "collab.message.created", "collab.thread.updated", "endpoint.task.updated",
 ] as const;
 export type LiveEventType = (typeof LIVE_EVENT_TYPES)[number];
 
