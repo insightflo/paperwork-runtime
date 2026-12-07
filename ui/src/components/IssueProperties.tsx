@@ -48,9 +48,9 @@ export function paperworkIssueStatusLabel(status: string): string {
 }
 
 const PROPERTY_SECTION_CARD_CLASS =
-  "tactile-card space-y-1 rounded-xl border-slate-200/90 bg-white px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_24px_-10px_rgba(0,0,0,0.65)]";
+  "tactile-card space-y-1 rounded-xl border-border bg-card px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_24px_-10px_rgba(0,0,0,0.65)]";
 const PROPERTY_POPOVER_CARD_CLASS =
-  "tactile-card rounded-xl border-slate-200/90 bg-white p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.14)] dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.42)]";
+  "tactile-card rounded-xl border-border bg-card p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.42)]";
 
 function defaultProjectWorkspaceIdForProject(project: {
   workspaces?: Array<{ id: string; isPrimary: boolean }>;
@@ -84,9 +84,9 @@ interface IssuePropertiesProps {
 
 function PropertyRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 border-b border-border/55 py-2 last:border-b-0 dark:border-white/[0.055]">
-      <span className="w-20 shrink-0 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground dark:text-[#8f9db3]">{label}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground dark:text-[#eef2f8]">{children}</div>
+    <div className="flex items-center gap-3 border-b border-border/55 py-2 last:border-b-0 dark:border-border">
+      <span className="w-20 shrink-0 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{label}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground">{children}</div>
     </div>
   );
 }
@@ -116,7 +116,7 @@ function PropertyPicker({
   children: React.ReactNode;
 }) {
   const btnCn = cn(
-    "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-transparent px-1.5 -mx-1 py-0.5 transition-colors hover:border-border hover:bg-accent/60 dark:hover:border-white/[0.09] dark:hover:bg-[#0e131d]",
+    "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-transparent px-1.5 -mx-1 py-0.5 transition-colors hover:border-border hover:bg-accent/60 dark:hover:border-border dark:hover:bg-accent",
     triggerClassName,
   );
 
@@ -186,11 +186,11 @@ function CopyableValue({ value, label, mono, className }: { value: string; label
       </span>
       <button
         type="button"
-        className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-colors hover:bg-accent/60 hover:text-foreground focus:opacity-100 group-hover:opacity-100 dark:hover:bg-white/[0.06]"
+        className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-colors hover:bg-accent/60 hover:text-foreground focus:opacity-100 group-hover:opacity-100 dark:hover:bg-accent"
         onClick={handleCopy}
         title={copied ? "Copied!" : "Copy to clipboard"} aria-label={copied ? "Copied!" : "Copy to clipboard"} aria-live="polite"
       >
-        {copied ? <Check className="h-3 w-3 text-lime-600 dark:text-[#a3e635]" /> : <Copy className="h-3 w-3" />}
+        {copied ? <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3 w-3" />}
       </button>
     </div>
   );
@@ -373,7 +373,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
   const labelsContent = (
     <>
       <input
-        className="mb-1 w-full border-b border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-blue-500 dark:border-white/[0.08] dark:text-[#eef2f8] dark:focus:border-[#60a5fa]"
+        className="mb-1 w-full border-b border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-[var(--pw-cobalt)] dark:border-border dark:text-foreground dark:focus:border-[var(--pw-cobalt)]"
         placeholder="Search labels..." aria-label="Search labels"
         value={labelSearch}
         onChange={(e) => setLabelSearch(e.target.value)}
@@ -391,8 +391,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
               <div key={label.id} className="flex items-center gap-1">
                 <button type="button"
                   className={cn(
-                    "flex items-center gap-2 flex-1 px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06] text-left",
-                    selected && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]"
+                    "flex items-center gap-2 flex-1 px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent text-left",
+                    selected && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
                   )}
                   onClick={() => toggleLabel(label.id)}
                 >
@@ -427,7 +427,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
           />
         </div>
         <button type="button"
-          className="flex items-center justify-center gap-1.5 w-full px-2 py-1.5 text-xs rounded border border-border hover:bg-accent/60 dark:hover:bg-white/[0.06] disabled:opacity-50"
+          className="flex items-center justify-center gap-1.5 w-full px-2 py-1.5 text-xs rounded border border-border hover:bg-accent/60 dark:hover:bg-accent disabled:opacity-50"
           disabled={!newLabelName.trim() || createLabel.isPending} aria-live="polite"
           onClick={() =>
             createLabel.mutate({
@@ -460,7 +460,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
   const assigneeContent = (
     <>
       <input
-        className="mb-1 w-full border-b border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-blue-500 dark:border-white/[0.08] dark:text-[#eef2f8] dark:focus:border-[#60a5fa]"
+        className="mb-1 w-full border-b border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-[var(--pw-cobalt)] dark:border-border dark:text-foreground dark:focus:border-[var(--pw-cobalt)]"
         placeholder="Search assignees..." aria-label="Search assignees"
         value={assigneeSearch}
         onChange={(e) => setAssigneeSearch(e.target.value)}
@@ -469,8 +469,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
       <div className="max-h-48 overflow-y-auto overscroll-contain">
         <button type="button"
           className={cn(
-            "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06]",
-            !issue.assigneeAgentId && !issue.assigneeUserId && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]"
+            "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent",
+            !issue.assigneeAgentId && !issue.assigneeUserId && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
           )}
           onClick={() => { onUpdate({ assigneeAgentId: null, assigneeUserId: null }); setAssigneeOpen(false); }}
         >
@@ -479,8 +479,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
         {currentUserId && (
           <button type="button"
             className={cn(
-              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06]",
-              issue.assigneeUserId === currentUserId && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]",
+              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent",
+              issue.assigneeUserId === currentUserId && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]",
             )}
             onClick={() => {
               onUpdate({ assigneeAgentId: null, assigneeUserId: currentUserId });
@@ -494,8 +494,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
         {issue.createdByUserId && issue.createdByUserId !== currentUserId && (
           <button type="button"
             className={cn(
-              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06]",
-              issue.assigneeUserId === issue.createdByUserId && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]",
+              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent",
+              issue.assigneeUserId === issue.createdByUserId && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]",
             )}
             onClick={() => {
               onUpdate({ assigneeAgentId: null, assigneeUserId: issue.createdByUserId });
@@ -516,8 +516,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
           <button type="button"
             key={a.id}
             className={cn(
-              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06]",
-              a.id === issue.assigneeAgentId && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]"
+              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent",
+              a.id === issue.assigneeAgentId && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
             )}
             onClick={() => { trackRecentAssignee(a.id); onUpdate({ assigneeAgentId: a.id, assigneeUserId: null }); setAssigneeOpen(false); }}
           >
@@ -547,7 +547,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
   const projectContent = (
     <>
       <input
-        className="mb-1 w-full border-b border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-blue-500 dark:border-white/[0.08] dark:text-[#eef2f8] dark:focus:border-[#60a5fa]"
+        className="mb-1 w-full border-b border-border/70 bg-transparent px-2 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-[var(--pw-cobalt)] dark:border-border dark:text-foreground dark:focus:border-[var(--pw-cobalt)]"
         placeholder="Search work contexts..." aria-label="Search work contexts"
         value={projectSearch}
         onChange={(e) => setProjectSearch(e.target.value)}
@@ -556,8 +556,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
       <div className="max-h-48 overflow-y-auto overscroll-contain">
         <button type="button"
           className={cn(
-            "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06] whitespace-nowrap",
-            !issue.projectId && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]"
+            "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent whitespace-nowrap",
+            !issue.projectId && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
           )}
           onClick={() => {
             onUpdate({
@@ -582,8 +582,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
           <button type="button"
             key={p.id}
             className={cn(
-              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-white/[0.06] whitespace-nowrap",
-              p.id === issue.projectId && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]"
+              "flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/60 dark:hover:bg-accent whitespace-nowrap",
+              p.id === issue.projectId && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
             )}
             onClick={() => {
               const defaultMode = defaultExecutionWorkspaceModeForProject(p);
@@ -632,8 +632,8 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
               key={option.value}
               type="button"
               className={cn(
-                "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent/60 dark:hover:bg-white/[0.06]",
-                option.value === issue.status && "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]",
+                "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent/60 dark:hover:bg-accent",
+                option.value === issue.status && "bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]",
               )}
               onClick={() => {
                 onUpdate({ status: option.value });
@@ -676,7 +676,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
           extra={issue.assigneeAgentId ? (
             <Link
               to={`/agents/${issue.assigneeAgentId}`}
-              className="inline-flex items-center justify-center h-5 w-5 rounded hover:bg-accent/60 dark:hover:bg-white/[0.06] transition-colors text-muted-foreground hover:text-foreground"
+              className="inline-flex items-center justify-center h-5 w-5 rounded hover:bg-accent/60 dark:hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
               onClick={(e) => e.stopPropagation()}
             >
               <ArrowUpRight className="h-3 w-3" />
@@ -697,7 +697,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
           extra={issue.projectId ? (
             <Link
               to={projectLink(issue.projectId)!}
-              className="inline-flex items-center justify-center h-5 w-5 rounded hover:bg-accent/60 dark:hover:bg-white/[0.06] transition-colors text-muted-foreground hover:text-foreground"
+              className="inline-flex items-center justify-center h-5 w-5 rounded hover:bg-accent/60 dark:hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
               onClick={(e) => e.stopPropagation()}
             >
               <ArrowUpRight className="h-3 w-3" />
@@ -711,7 +711,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
           <PropertyRow label="Execution Context">
             <div className="w-full space-y-2">
               <select aria-label="Execution context mode"
-                className="w-full rounded-md border border-border/80 bg-background/70 px-2 py-1.5 text-xs outline-none transition-colors focus:border-blue-500 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#eef2f8] dark:focus:border-[#60a5fa]"
+                className="w-full rounded-md border border-border/80 bg-background/70 px-2 py-1.5 text-xs outline-none transition-colors focus:border-[var(--pw-cobalt)] dark:border-border dark:bg-background dark:text-foreground dark:focus:border-[var(--pw-cobalt)]"
                 value={currentExecutionWorkspaceSelection}
                 onChange={(e) => {
                   const nextMode = e.target.value;
@@ -736,7 +736,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
 
               {currentExecutionWorkspaceSelection === "reuse_existing" && (
                 <select aria-label="Existing execution context"
-                  className="w-full rounded-md border border-border/80 bg-background/70 px-2 py-1.5 text-xs outline-none transition-colors focus:border-blue-500 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#eef2f8] dark:focus:border-[#60a5fa]"
+                  className="w-full rounded-md border border-border/80 bg-background/70 px-2 py-1.5 text-xs outline-none transition-colors focus:border-[var(--pw-cobalt)] dark:border-border dark:bg-background dark:text-foreground dark:focus:border-[var(--pw-cobalt)]"
                   value={issue.executionWorkspaceId ?? ""}
                   onChange={(e) => {
                     const nextExecutionWorkspaceId = e.target.value || null;
@@ -762,7 +762,7 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
               )}
 
               {issue.currentExecutionWorkspace && (
-                <div aria-live="polite" className="space-y-0.5 border-l-2 border-l-amber-500 pl-2 text-[11px] text-muted-foreground dark:border-l-[#f59e0b] dark:text-[#9aa7bd]">
+                <div aria-live="polite" className="space-y-0.5 border-l-2 border-l-amber-500 pl-2 text-[11px] text-muted-foreground dark:border-l-amber-400 dark:text-muted-foreground">
                   <div style={{ overflowWrap: "anywhere" }}>
                     Current:{" "}
                     <Link
@@ -805,12 +805,12 @@ export function IssueProperties({ issue, onUpdate, inline }: IssuePropertiesProp
 
         {issue.requestDepth > 0 && (
           <PropertyRow label="Depth">
-            <span className="font-mono text-sm font-semibold tabular-nums text-blue-700 dark:text-[#60a5fa]">{issue.requestDepth}</span>
+            <span className="font-mono text-sm font-semibold tabular-nums text-[var(--pw-cobalt)] dark:text-[var(--pw-cobalt)]">{issue.requestDepth}</span>
           </PropertyRow>
         )}
       </section>
 
-      <Separator className="dark:bg-white/[0.07]" />
+      <Separator className="dark:bg-border" />
 
       <section className={PROPERTY_SECTION_CARD_CLASS}>
         {(issue.createdByAgentId || issue.createdByUserId) && (
