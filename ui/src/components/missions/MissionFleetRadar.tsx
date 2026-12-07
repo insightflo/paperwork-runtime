@@ -2,7 +2,7 @@ import { useMemo, type RefObject } from "react";
 import type { MissionListItem } from "../../api/missions";
 import { Search, X } from "lucide-react";
 
-export type RadarStatusBucket = "all" | "need" | "run" | "wait" | "done";
+export type RadarStatusBucket = "all" | "need" | "run" | "wait" | "done" | "cancelled";
 export type MissionRadarBucket = Exclude<RadarStatusBucket, "all">;
 
 export const RADAR_PRIORITY: Record<MissionRadarBucket, number> = {
@@ -10,6 +10,7 @@ export const RADAR_PRIORITY: Record<MissionRadarBucket, number> = {
   run: 1,
   wait: 2,
   done: 3,
+  cancelled: 4,
 };
 
 export interface RadarBucketMeta {
@@ -30,29 +31,33 @@ export const RADAR_CHIPS: readonly RadarBucketMeta[] = [
   {
     key: "need",
     label: "개입 필요",
-    dotClass: "bg-[#f43f5e] shadow-[0_0_8px_rgba(244,63,94,0.8)]",
-    activeChipClass:
-      "border-[#f43f5e]/60 bg-[#f43f5e]/15 text-rose-700 dark:text-[#ffb3c1] dark:shadow-[0_0_14px_-4px_rgba(244,63,94,0.75)]",
+    dotClass: "bg-red-500 dark:bg-red-400",
+    activeChipClass: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300",
   },
   {
     key: "run",
     label: "실행 중",
-    dotClass: "bg-emerald-700 dark:bg-emerald-300",
-    activeChipClass:
-      "border-emerald-700/60 bg-emerald-700/15 text-emerald-800 dark:border-emerald-300/60 dark:bg-emerald-300/15 dark:text-emerald-300",
+    dotClass: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
+    activeChipClass: "border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300",
   },
   {
     key: "wait",
     label: "대기",
-    dotClass: "bg-[#f59e0b] shadow-[0_0_7px_rgba(245,158,11,0.7)]",
-    activeChipClass:
-      "border-[#f59e0b]/60 bg-[#f59e0b]/15 text-amber-800 dark:text-[#fde68a] dark:shadow-[0_0_14px_-4px_rgba(245,158,11,0.65)]",
+    dotClass: "bg-amber-500 dark:bg-amber-400",
+    activeChipClass: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300",
   },
   {
     key: "done",
     label: "완료",
-    dotClass: "bg-primary",
-    activeChipClass: "border-primary/60 bg-primary/15 text-primary",
+    dotClass: "bg-emerald-500 dark:bg-emerald-400",
+    activeChipClass:
+      "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
+  {
+    key: "cancelled",
+    label: "취소됨",
+    dotClass: "bg-slate-400 dark:bg-slate-500",
+    activeChipClass: "border-slate-400/50 bg-slate-500/10 text-slate-600 dark:text-slate-300",
   },
 ];
 
@@ -61,6 +66,7 @@ export const BUCKET_LABELS: Record<MissionRadarBucket, string> = {
   run: "실행 중",
   wait: "대기",
   done: "완료",
+  cancelled: "취소됨",
 };
 
 export function getMissionRadarBucket(
@@ -70,6 +76,7 @@ export function getMissionRadarBucket(
   if (attentionMissionIds.has(mission.id)) return "need";
   if (mission.status === "active") return "run";
   if (mission.status === "planning" || mission.status === "paused") return "wait";
+  if (mission.status === "cancelled") return "cancelled";
   return "done";
 }
 
@@ -160,6 +167,7 @@ export function MissionFleetRadar({
       run: 0,
       wait: 0,
       done: 0,
+      cancelled: 0,
     };
     for (const mission of missions) {
       next[getMissionRadarBucket(mission, attentionMissionIds)] += 1;
@@ -259,20 +267,24 @@ export function MissionFleetRadar({
 
       <div className="ml-auto hidden items-center gap-2.5 text-[10px] font-semibold text-muted-foreground xl:flex">
         <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#f43f5e]" />
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-red-500 dark:bg-red-400" />
           개입 경고
         </span>
         <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-700 dark:bg-emerald-300" />
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-cyan-500 dark:bg-cyan-400 animate-pulse" />
           실행 맥동
         </span>
         <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#f59e0b]" />
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
           대기
         </span>
         <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary/80" />
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
           완료
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
+          취소
         </span>
       </div>
     </section>

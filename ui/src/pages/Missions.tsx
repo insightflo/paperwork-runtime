@@ -11,7 +11,6 @@ import {
 } from "../api/missions";
 import { agentsApi } from "../api/agents";
 import { api } from "../api/client";
-import { heartbeatsApi } from "../api/heartbeats";
 import { operatorDecisionsApi } from "../api/operator-decisions";
 import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";
@@ -32,7 +31,6 @@ import {
   type RadarStatusBucket,
 } from "../components/missions/MissionFleetRadar";
 import { sortMissions } from "../lib/mission-sort";
-import { FAILED_RUN_STATUSES } from "../lib/inbox";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { normalizeQueueItems, queueItemLabel } from "../components/QueuePanel";
@@ -59,27 +57,24 @@ const SORT_OPTIONS = [
   { value: "status:asc", label: "Status" },
 ] as const;
 
-const DOT = {
-  emerald: "bg-[#34d399]",
-  lime: "bg-emerald-500 dark:bg-emerald-300",
-  cobalt: "bg-primary",
-  amber: "bg-[#fbbf24]",
-  crimson: "bg-[#f87171]",
-  muted: "bg-[#4a5670]",
+const PROGRESS_BAR_CLASS = {
+  complete: "bg-emerald-500 dark:bg-emerald-400",
+  active: "bg-cyan-500 dark:bg-cyan-400",
 } as const;
 
 const BUCKET_DOT_CLASS: Record<MissionRadarBucket, string> = {
-  need: "bg-[#f43f5e] shadow-[0_0_8px_rgba(244,63,94,0.85)] animate-pulse",
-  run: "bg-emerald-500 dark:bg-emerald-300 animate-pulse",
-  wait: "bg-[#f59e0b] shadow-[0_0_6px_rgba(245,158,11,0.65)]",
-  done: "bg-primary/70",
+  need: "bg-red-500 dark:bg-red-400 animate-pulse",
+  run: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
+  wait: "bg-amber-500 dark:bg-amber-400",
+  done: "bg-emerald-500 dark:bg-emerald-400",
+  cancelled: "bg-slate-400 dark:bg-slate-500",
 };
 
 const STEP_DOT: Record<MissionWorkflowStep["status"], string> = {
-  completed: "bg-emerald-500 dark:bg-emerald-300",
-  running: "bg-primary animate-pulse",
-  failed: "bg-[#f43f5e] animate-pulse dark:shadow-[0_0_7px_rgba(244,63,94,0.8)]",
-  skipped: "bg-muted-foreground/40",
+  completed: "bg-emerald-500 dark:bg-emerald-400",
+  running: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
+  failed: "bg-red-500 dark:bg-red-400 animate-pulse",
+  skipped: "bg-slate-400 dark:bg-slate-500",
   pending: "bg-muted-foreground/30",
 };
 
@@ -152,23 +147,6 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return Boolean(element && (element.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName)));
 }
 
-export interface MissionFailedRunAlertRun {
-  id: string;
-  agentId: string;
-  status: string;
-  createdAt: Date | string;
-}
-
-/** Newest-first failed/timed-out heartbeat runs for the compact missions alert strip. */
-export function selectMissionFailedRunAlerts<T extends MissionFailedRunAlertRun>(
-  runs: readonly T[] | null | undefined,
-): { runs: T[]; totalCount: number } {
-  const failedRuns = (runs ?? [])
-    .filter((run) => FAILED_RUN_STATUSES.has(run.status))
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  return { runs: failedRuns.slice(0, 3), totalCount: failedRuns.length };
-}
-
 function ToolbarField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -213,11 +191,11 @@ function RowStepDots({
   }
 
   // Status-derived compact 5-dot progress gauge when per-row workflow runs are not yet expanded.
-  const dotStates: Array<"done" | "active" | "need" | "wait" | "idle"> =
+  const dotStates: Array<"done" | "active" | "need" | "wait" | "idle" | "cancelled"> =
     status === "completed"
       ? ["done", "done", "done", "done", "done"]
       : status === "cancelled"
-        ? ["idle", "idle", "idle", "idle", "idle"]
+        ? ["cancelled", "cancelled", "cancelled", "cancelled", "cancelled"]
         : bucket === "need"
           ? ["done", "done", "need", "idle", "idle"]
           : status === "active"
@@ -227,11 +205,12 @@ function RowStepDots({
               : ["wait", "idle", "idle", "idle", "idle"];
 
   const cls = {
-    done: "bg-emerald-500 dark:bg-emerald-300",
-    active: "bg-emerald-500 dark:bg-emerald-300 animate-pulse",
-    need: "bg-[#f43f5e] animate-pulse shadow-[0_0_6px_rgba(244,63,94,0.8)]",
-    wait: "bg-[#f59e0b]",
+    done: "bg-emerald-500 dark:bg-emerald-400",
+    active: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
+    need: "bg-red-500 dark:bg-red-400 animate-pulse",
+    wait: "bg-amber-500 dark:bg-amber-400",
     idle: "bg-muted-foreground/25 dark:bg-white/[0.12]",
+    cancelled: "bg-slate-400 dark:bg-slate-500",
   };
 
   return (
@@ -334,21 +313,12 @@ export function Missions() {
     refetchInterval: 15_000,
     retry: false,
   });
-  const { data: recentRuns } = useQuery({
-    queryKey: [...queryKeys.heartbeats(selectedCompanyId!), "missions-failed-runs"] as const,
-    queryFn: () => heartbeatsApi.list(selectedCompanyId!, undefined, 100),
-    enabled: Boolean(selectedCompanyId),
-    refetchInterval: 30_000,
-    retry: false,
-  });
-
   const agentMap = useMemo(
     () => (agents ? Object.fromEntries(agents.map((a) => [a.id, a.name])) : {}),
     [agents],
   );
   const queueItems = useMemo(() => normalizeQueueItems(queueRaw), [queueRaw]);
   const pendingCards = useMemo(() => pending?.data ?? [], [pending]);
-  const failedRunAlerts = useMemo(() => selectMissionFailedRunAlerts(recentRuns), [recentRuns]);
 
   // Identify missions that need immediate operator attention from pending decisions.
   const { attentionMissionIds, attentionReasons } = useMemo(() => {
@@ -618,44 +588,13 @@ export function Missions() {
         </p>
       )}
 
-      {failedRunAlerts.totalCount > 0 && (
-        <div
-          role="alert"
-          data-testid="missions-failed-runs-strip"
-          className="tactile-card flex h-8 items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-[10px] border border-rose-500/35 bg-rose-500/[0.07] px-3 text-xs text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-rose-400/30 dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-        >
-          <span className="flex shrink-0 items-center gap-1.5 font-semibold text-rose-800 dark:text-rose-300">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            {`실패한 실행 ${failedRunAlerts.totalCount}건`}
-          </span>
-          {failedRunAlerts.runs.map((run) => (
-            <Link
-              key={run.id}
-              to={`/agents/${run.agentId}/runs/${run.id}`}
-              title={`${agentMap[run.agentId] ?? run.agentId} · ${formatCompactTime(run.createdAt)}`}
-              className="max-w-56 shrink-0 truncate rounded border border-rose-500/30 bg-card px-2 py-0.5 text-[11px] text-inherit no-underline transition-colors hover:border-rose-500/60 dark:border-rose-400/25 dark:bg-background dark:hover:border-rose-400/60"
-            >
-              <span className="font-semibold text-rose-700 dark:text-rose-300">
-                {agentMap[run.agentId] ?? "Unknown agent"}
-              </span>{" "}
-              {formatCompactTime(run.createdAt)}
-            </Link>
-          ))}
-          {failedRunAlerts.totalCount > failedRunAlerts.runs.length && (
-            <span className="shrink-0 text-[11px] text-rose-800 dark:text-rose-300">
-              +{failedRunAlerts.totalCount - failedRunAlerts.runs.length} more
-            </span>
-          )}
-        </div>
-      )}
-
       {/* Compact escalation ticker (only shown when human decisions or queued items await action) */}
       {waitCount > 0 && (
         <div
           role="status"
           className="tactile-card flex h-8 items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-[10px] border border-amber-500/35 bg-amber-500/[0.07] px-3 text-xs text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-amber-500/35 dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
-          <span className="flex shrink-0 items-center gap-1.5 font-semibold text-amber-800 dark:text-[#fde68a]">
+          <span className="flex shrink-0 items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
             <Inbox className="h-3.5 w-3.5" />
             {`${waitCount} waiting on humans`}
           </span>
@@ -666,18 +605,18 @@ export function Missions() {
               title={chip.label}
               className="max-w-56 shrink-0 truncate rounded border border-border bg-card px-2 py-0.5 text-[11px] no-underline text-inherit transition-colors hover:border-amber-500/60 dark:border-white/[0.08] dark:bg-background dark:hover:border-amber-500/60"
             >
-              <span className="font-semibold text-amber-700 dark:text-[#fbbf24]">{chip.kind}</span>{" "}
+              <span className="font-semibold text-amber-700 dark:text-amber-300">{chip.kind}</span>{" "}
               {chip.label}
             </Link>
           ))}
           {waitCount > waitChips.length && (
-            <span className="shrink-0 text-[11px] text-amber-800 dark:text-[#fde68a]">
+            <span className="shrink-0 text-[11px] text-amber-800 dark:text-amber-300">
               +{waitCount - waitChips.length} more
             </span>
           )}
           <Link
             to="/human-operator"
-            className="ml-auto shrink-0 font-semibold text-amber-800 no-underline hover:underline dark:text-[#fde68a]"
+            className="ml-auto shrink-0 font-semibold text-amber-800 no-underline hover:underline dark:text-amber-300"
           >
             Review →
           </Link>
@@ -927,9 +866,9 @@ export function Missions() {
                         isSelected
                           ? "bg-primary/12 shadow-[inset_2px_0_0_var(--primary)]"
                           : bucket === "need"
-                            ? "bg-[#f43f5e]/[0.06] hover:bg-[#f43f5e]/[0.11]"
+                            ? "bg-red-500/5 hover:bg-red-500/10"
                             : "hover:bg-accent/50 dark:hover:bg-white/[0.04]"
-                      } ${bucket === "done" ? "opacity-75" : ""}`}
+                      } ${bucket === "done" || bucket === "cancelled" ? "opacity-75" : ""}`}
                     >
                       <span
                         aria-hidden
@@ -960,7 +899,7 @@ export function Missions() {
                           </span>
                         </div>
                         {reason && (
-                          <span className="truncate text-[10.5px] font-medium text-rose-600 dark:text-[#ffb3c1]">
+                          <span className="truncate text-[10.5px] font-medium text-red-600 dark:text-red-300">
                             개입 필요 · {reason}
                           </span>
                         )}
@@ -1087,17 +1026,17 @@ export function Missions() {
 
                   {/* Attention Alert Callout (when pending decision exists) */}
                   {selectedReason && (
-                    <div className="flex items-center gap-2 rounded-lg border border-[#f43f5e]/45 bg-[#f43f5e]/10 px-2.5 py-2 text-xs">
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-[#f43f5e]" />
+                    <div className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-xs">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
                       <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-rose-700 dark:text-[#ffb3c1]">
+                        <div className="font-semibold text-red-700 dark:text-red-300">
                           개입 필요 · 승인/결정 대기
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground">{selectedReason}</div>
                       </div>
                       <Link
                         to="/human-operator"
-                        className="shrink-0 rounded-md bg-[#f43f5e] px-2 py-1 text-[11px] font-bold text-white no-underline hover:brightness-110"
+                        className="shrink-0 rounded-md bg-red-600 px-2 py-1 text-[11px] font-bold text-white no-underline hover:bg-red-500"
                       >
                         결정함 →
                       </Link>
@@ -1189,7 +1128,9 @@ export function Missions() {
                     <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                       <div
                         className={`h-full rounded-full transition-[width] ${
-                          totalSteps > 0 && completedSteps === totalSteps ? DOT.lime : DOT.cobalt
+                          totalSteps > 0 && completedSteps === totalSteps
+                            ? PROGRESS_BAR_CLASS.complete
+                            : PROGRESS_BAR_CLASS.active
                         }`}
                         style={{ width: `${progressPct}%` }}
                       />
