@@ -197,7 +197,7 @@ export async function recheckValidationStepIssues(input: {
     //   the QA step (producer → intermediate QA/gate → semantic QA). Direct-dep
     //   freshness then never advances after a producer rework and the recheck is
     //   skipped forever — the QA re-fire chain dead-ends silently and the run
-    //   finalizes failed (gazua-evening 2026-08-20: producer gen2 completed 09:22,
+    //   finalizes failed (scheduled-evening-mission 2026-08-20: producer gen2 completed 09:22,
     //   direct-dep max stayed 09:04 < RC verdict 09:11 → owner-action stall).
     //   Include gate-validated producers' completion times so a reworked producer
     //   generation re-arms the recheck regardless of DAG topology.

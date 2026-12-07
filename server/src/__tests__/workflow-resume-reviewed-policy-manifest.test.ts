@@ -11,13 +11,13 @@ import {
 /**
  * [purpose] Externalized reviewed resume policy manifest validation.
  *   Core defaults to [] when PAPERCLIP_REVIEWED_RESUME_POLICIES_PATH is unset,
- *   while config/reviewed-resume-policies.example.json carries the 5 reviewed A1 policies.
+ *   while config/reviewed-resume-policies.example.json carries the 5 reviewed example policies.
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const SHA256_RE = /^[0-9a-f]{64}$/u;
 const EFFECTS: ReadonlySet<string> = new Set(["none", "read_only", "external"]);
-const A1_MANIFEST_PATH = fileURLToPath(new URL("../../../config/reviewed-resume-policies.example.json", import.meta.url));
+const EXAMPLE_MANIFEST_PATH = fileURLToPath(new URL("../../../config/reviewed-resume-policies.example.json", import.meta.url));
 
 describe("REVIEWED_RESUME_POLICIES — externalized manifest contract", () => {
   const tempDirs: string[] = [];
@@ -31,15 +31,15 @@ describe("REVIEWED_RESUME_POLICIES — externalized manifest contract", () => {
     expect(Object.isFrozen(REVIEWED_RESUME_POLICIES)).toBe(true);
   });
 
-  it("(companyId, definitionHash) combinations are unique in A1 manifest", () => {
-    const policies = loadReviewedResumePolicies(A1_MANIFEST_PATH);
+  it("(companyId, definitionHash) combinations are unique in example manifest", () => {
+    const policies = loadReviewedResumePolicies(EXAMPLE_MANIFEST_PATH);
     expect(policies).toHaveLength(5);
     const keys = policies.map((policy) => `${policy.companyId}:${policy.definitionHash}`);
     expect(new Set(keys).size).toBe(keys.length);
   });
 
   it("all A1 manifest entries satisfy schema 1 contract", () => {
-    const policies = loadReviewedResumePolicies(A1_MANIFEST_PATH);
+    const policies = loadReviewedResumePolicies(EXAMPLE_MANIFEST_PATH);
     expect(policies.length).toBeGreaterThan(0);
     for (const policy of policies) {
       expect(policy.schemaVersion).toBe(1);
@@ -69,8 +69,8 @@ describe("REVIEWED_RESUME_POLICIES — externalized manifest contract", () => {
     }
   });
 
-  it("youtube-report policy (ff3e3efd) declares gate, publication, and generation mappings", () => {
-    const policies = loadReviewedResumePolicies(A1_MANIFEST_PATH);
+  it("youtube-report policy (example company) declares gate, publication, and generation mappings", () => {
+    const policies = loadReviewedResumePolicies(EXAMPLE_MANIFEST_PATH);
     const policy = policies.find(
       (candidate) => candidate.companyId === "00000000-0000-4000-8000-000000000001",
     );
@@ -87,7 +87,7 @@ describe("REVIEWED_RESUME_POLICIES — externalized manifest contract", () => {
     const badJson = path.join(dir, "bad.json");
     writeFileSync(badJson, "{not-json");
     expect(loadReviewedResumePolicies(badJson)).toEqual([]);
-    const valid = JSON.parse(readFileSync(A1_MANIFEST_PATH, "utf8")) as Array<Record<string, unknown>>;
+    const valid = JSON.parse(readFileSync(EXAMPLE_MANIFEST_PATH, "utf8")) as Array<Record<string, unknown>>;
     const dupShape = path.join(dir, "dup-shape.json");
     writeFileSync(dupShape, JSON.stringify([valid[0], { ...valid[1], stepsHash: valid[0]!.stepsHash }]));
     expect(loadReviewedResumePolicies(dupShape)).toEqual([]);

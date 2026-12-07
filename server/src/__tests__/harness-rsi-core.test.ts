@@ -191,7 +191,7 @@ describe("rrsi-critic", () => {
     const r = screen(
       diffOf("src/x.ts", [
         '+const dir = "/var/lib/paperwork/runtime"',
-        '+const host = "paperwork.example.com"',
+        '+const host = "app.tenant.prod"',
         '+const id = "3f8a2b4c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"',
       ]),
     );

@@ -494,7 +494,7 @@ export function createOwnerActions({ db, deps }: { db: Db; deps: MissionServiceD
     if (input.issue.status !== "done" || input.stepRun.status !== "failed") return false;
     await issueService(db).update(input.issue.id, { status: "todo" });
     // [진단 강제] 같은 실패가 반복됐다는 건 이전 복구 액션이 원인을 못 다룬 것.
-    // 2026-08-27 gazua-evening 2: 오너가 “생산자 재작업→재시도”를 반복했으나 원인은
+    // 2026-08-27 scheduled-evening-mission 2: 오너가 “생산자 재작업→재시도”를 반복했으나 원인은
     // 정의의 toolArgs 누락이었다. 반복 실패 시 원인 좁히기 절차를 코멘트로 강제한다.
     const attempts = readToolStepAttemptCount(input.stepRun);
     const identicalRepeat = attempts >= 2;

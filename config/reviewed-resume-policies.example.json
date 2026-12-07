@@ -1,0 +1,431 @@
+[
+  {
+    "schemaVersion": 1,
+    "companyId": "00000000-0000-4000-8000-000000000001",
+    "definitionHash": "d0b3eca4019e01d75ef97661351f6a9e03954eb585c0e610d71b69d8bf9a97c6",
+    "stepsHash": "34960e17005591437057a0f1399f94226f99212d0b77f6cd70a8f7ab5d903411",
+    "steps": {
+      "collect-youtube-evidence": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000101",
+            "updatedAt": "2026-11-26T03:58:10.820Z",
+            "configHash": "09e50e670033688ef93ec4c57af18dbda183fca25807866e1e3eb7bffd311482"
+          }
+        ]
+      },
+      "summarize-select-scenes": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "stage-youtube-video": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000102",
+            "updatedAt": "2026-11-26T03:58:10.866Z",
+            "configHash": "65e3e4ae45fd3a8281a6c92d6b3e086e11dd9278d5c1295efe6225e3e38d012d"
+          }
+        ]
+      },
+      "capture-youtube-frames": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000103",
+            "updatedAt": "2026-08-28T13:12:54.623Z",
+            "configHash": "af15397063aa980988491878739bb90b8a53a43fbb9cbb4b03f5ae57f9f8f3c8"
+          }
+        ]
+      },
+      "build-youtube-report-content": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "validate-youtube-report-content": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "qa-youtube-report-content": {
+        "effect": "none",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000104",
+            "updatedAt": "2026-10-02T00:02:12.308Z",
+            "configHash": "91be83e8546bf63c2b11c37873d6f0b5b7940f60e3ea02748b300f0822473f50"
+          }
+        ]
+      },
+      "publish-onboarding-manual": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000105",
+            "updatedAt": "2026-10-03T07:21:49.187Z",
+            "configHash": "ec9bd5eda6af5c3e6db2c2f342e4899290f00cebf2d62b05c1056488589cb993"
+          }
+        ]
+      },
+      "verify-onboarding-manual-publish": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000106",
+            "updatedAt": "2026-10-02T00:02:12.723Z",
+            "configHash": "4f16e4ad1884ae70782afe12baf91075e066cef41187ef2fe373c5e16504eb3d"
+          }
+        ]
+      }
+    },
+    "requiredGateStepIds": [
+      "qa-youtube-report-content"
+    ],
+    "publicationStepIds": [
+      "publish-onboarding-manual"
+    ],
+    "generationStepIds": [
+      "summarize-select-scenes",
+      "capture-youtube-frames",
+      "build-youtube-report-content"
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "companyId": "00000000-0000-4000-8000-000000000001",
+    "definitionHash": "d57fd45e6eb9d7aeee24d2742f0a2a3a09f7d8d4d988abe2681b610addce42bb",
+    "stepsHash": "0ad558dcdc213ae6014c11eb14facb4ed2c4ceb53c1104082188ff284a7e7542",
+    "steps": {
+      "action-1-4ae1f74ba7": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "qa-2-cd874c856d": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "qa-3-bb9e492d5f": {
+        "effect": "none",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000104",
+            "updatedAt": "2026-10-02T00:02:12.308Z",
+            "configHash": "91be83e8546bf63c2b11c37873d6f0b5b7940f60e3ea02748b300f0822473f50"
+          }
+        ]
+      },
+      "action-4-64dcc548f7": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000105",
+            "updatedAt": "2026-10-03T07:21:49.187Z",
+            "configHash": "ec9bd5eda6af5c3e6db2c2f342e4899290f00cebf2d62b05c1056488589cb993"
+          }
+        ]
+      },
+      "qa-5-a57c357b38": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000106",
+            "updatedAt": "2026-10-02T00:02:12.723Z",
+            "configHash": "4f16e4ad1884ae70782afe12baf91075e066cef41187ef2fe373c5e16504eb3d"
+          }
+        ]
+      },
+      "qa-e4612efd83": {
+        "effect": "none",
+        "toolBindings": []
+      }
+    },
+    "requiredGateStepIds": [],
+    "publicationStepIds": [
+      "action-4-64dcc548f7"
+    ],
+    "generationStepIds": [
+      "action-1-4ae1f74ba7"
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "companyId": "00000000-0000-4000-8000-000000000001",
+    "definitionHash": "83e6b5495464417c80d0ef49b95dad4ba9bec2a2df9c437f1849cc85a90d6219",
+    "stepsHash": "53e4efaed26ec6c0234a026375b35e8eca4c7a55029dec16c0263747da161c8a",
+    "steps": {
+      "collect-service-source": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000107",
+            "updatedAt": "2026-11-26T00:56:06.348Z",
+            "configHash": "1410265ff1d637749e0948cecc57fe5b6dec134c7ca529f86b1b8d010ce6db0d"
+          }
+        ]
+      },
+      "collect-repo-meta": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000108",
+            "updatedAt": "2026-08-30T14:28:37.457Z",
+            "configHash": "bc4c286a2d58222abaeac444dae25b8756073a1880ed772c63a54b39d1cb75c8"
+          }
+        ]
+      },
+      "analyze-service-profile": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "build-service-report-content": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "prescreen-service-content": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000109",
+            "updatedAt": "2026-09-18T10:37:12.079Z",
+            "configHash": "cd843e46a7696c078103d9f3948635f14132f09777c96ced110f964b9aabcf2f"
+          }
+        ]
+      },
+      "validate-service-report-content": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "qa-service-report-content": {
+        "effect": "none",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000104",
+            "updatedAt": "2026-10-02T00:02:12.308Z",
+            "configHash": "91be83e8546bf63c2b11c37873d6f0b5b7940f60e3ea02748b300f0822473f50"
+          }
+        ]
+      },
+      "publish-onboarding-manual": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000105",
+            "updatedAt": "2026-10-03T07:21:49.187Z",
+            "configHash": "ec9bd5eda6af5c3e6db2c2f342e4899290f00cebf2d62b05c1056488589cb993"
+          }
+        ]
+      },
+      "verify-onboarding-manual-publish": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000106",
+            "updatedAt": "2026-10-02T00:02:12.723Z",
+            "configHash": "4f16e4ad1884ae70782afe12baf91075e066cef41187ef2fe373c5e16504eb3d"
+          }
+        ]
+      }
+    },
+    "requiredGateStepIds": [],
+    "publicationStepIds": [
+      "publish-onboarding-manual"
+    ],
+    "generationStepIds": [
+      "analyze-service-profile",
+      "build-service-report-content"
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "companyId": "00000000-0000-4000-8000-000000000001",
+    "definitionHash": "fb64f39784df1b5152b90b070158c1b10b70887426f728386dcb725527a3360d",
+    "stepsHash": "3e9719e40d6f3cbd39bb08adf9e7ebb6771f92c4335e3579b11a1c362c4cc15f",
+    "steps": {
+      "collect-arxiv-candidates": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000110",
+            "updatedAt": "2026-11-26T03:51:05.683Z",
+            "configHash": "b67feaf36285981122578b43cb67ae165124aa71f93eff82e82aef7439dd5f56"
+          }
+        ]
+      },
+      "scout-social-ai-concepts": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000111",
+            "updatedAt": "2026-11-26T00:19:48.416Z",
+            "configHash": "44d1294dab52f58eb64a491f111bca4d420a9a734659623f58102b2827d32f29"
+          }
+        ]
+      },
+      "select-novel-concept": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "validate-novelty-decision": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "if-has-selected-topic": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "complete-no-novel-topic": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "research-selected-concept": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "draft-beginner-concept": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "validate-concept-content": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "build-concept-content": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "validate-concept-contentv1": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "qa-concept-content": {
+        "effect": "none",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000104",
+            "updatedAt": "2026-10-02T00:02:12.308Z",
+            "configHash": "91be83e8546bf63c2b11c37873d6f0b5b7940f60e3ea02748b300f0822473f50"
+          }
+        ]
+      },
+      "publish-concept-conditionally": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000105",
+            "updatedAt": "2026-10-03T07:21:49.187Z",
+            "configHash": "ec9bd5eda6af5c3e6db2c2f342e4899290f00cebf2d62b05c1056488589cb993"
+          }
+        ]
+      },
+      "verify-concept-conditionally": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000106",
+            "updatedAt": "2026-10-02T00:02:12.723Z",
+            "configHash": "4f16e4ad1884ae70782afe12baf91075e066cef41187ef2fe373c5e16504eb3d"
+          }
+        ]
+      }
+    },
+    "requiredGateStepIds": [],
+    "publicationStepIds": [
+      "publish-concept-conditionally"
+    ],
+    "generationStepIds": [
+      "select-novel-concept",
+      "research-selected-concept",
+      "draft-beginner-concept",
+      "build-concept-content"
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "companyId": "00000000-0000-4000-8000-000000000001",
+    "definitionHash": "a7367c27f29888e3888368992e21c8ab80075d9312adc6f79c640bc6e33c12a8",
+    "stepsHash": "b1f937ca9c92fa6186475397798134355ffd47d9d10bfa7bdd2e83231b7e2e43",
+    "steps": {
+      "collect-youtube-evidence": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000101",
+            "updatedAt": "2026-11-26T03:58:10.820Z",
+            "configHash": "09e50e670033688ef93ec4c57af18dbda183fca25807866e1e3eb7bffd311482"
+          }
+        ]
+      },
+      "summarize-select-scenes": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "stage-youtube-video": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000102",
+            "updatedAt": "2026-11-26T03:58:10.866Z",
+            "configHash": "65e3e4ae45fd3a8281a6c92d6b3e086e11dd9278d5c1295efe6225e3e38d012d"
+          }
+        ]
+      },
+      "capture-youtube-frames": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000103",
+            "updatedAt": "2026-08-28T13:12:54.623Z",
+            "configHash": "af15397063aa980988491878739bb90b8a53a43fbb9cbb4b03f5ae57f9f8f3c8"
+          }
+        ]
+      },
+      "build-youtube-report-content": {
+        "effect": "read_only",
+        "toolBindings": []
+      },
+      "validate-youtube-report-content": {
+        "effect": "none",
+        "toolBindings": []
+      },
+      "qa-youtube-report-content": {
+        "effect": "none",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000104",
+            "updatedAt": "2026-10-02T00:02:12.308Z",
+            "configHash": "91be83e8546bf63c2b11c37873d6f0b5b7940f60e3ea02748b300f0822473f50"
+          }
+        ]
+      },
+      "publish-onboarding-manual": {
+        "effect": "external",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000105",
+            "updatedAt": "2026-10-03T07:21:49.187Z",
+            "configHash": "ec9bd5eda6af5c3e6db2c2f342e4899290f00cebf2d62b05c1056488589cb993"
+          }
+        ]
+      },
+      "verify-onboarding-manual-publish": {
+        "effect": "read_only",
+        "toolBindings": [
+          {
+            "id": "00000000-0000-4000-8000-000000000106",
+            "updatedAt": "2026-10-02T00:02:12.723Z",
+            "configHash": "4f16e4ad1884ae70782afe12baf91075e066cef41187ef2fe373c5e16504eb3d"
+          }
+        ]
+      }
+    },
+    "requiredGateStepIds": [],
+    "publicationStepIds": [
+      "publish-onboarding-manual"
+    ],
+    "generationStepIds": [
+      "summarize-select-scenes",
+      "capture-youtube-frames",
+      "build-youtube-report-content"
+    ]
+  }
+]

@@ -228,7 +228,7 @@ export function CompanyDataStorageSettings({ companyId }: { companyId: string })
               </label>
               <label className="block space-y-1.5 text-sm">
                 <span className="block text-xs font-medium text-slate-600 dark:text-[#9aa7bd]">Key prefix (required company data root)</span>
-                <Input className={FIELD_CLASS} value={form.keyPrefix} onChange={(event) => setForm({ ...form, keyPrefix: event.target.value })} placeholder="gazua" />
+                <Input className={FIELD_CLASS} value={form.keyPrefix} onChange={(event) => setForm({ ...form, keyPrefix: event.target.value })} placeholder="company-data" />
               </label>
             </div>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-[#cbd5e1]">

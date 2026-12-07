@@ -44,7 +44,7 @@ export interface WorkflowHarnessThresholds {
   maxMs: number;
 }
 
-/** Mirrors `wrapper watchdog` defaults: 10 minutes without output, 60 minutes total. */
+/** Mirrors default wrapper watchdog limits: 10 minutes without output, 60 minutes total. */
 export const DEFAULT_HARNESS_THRESHOLDS: WorkflowHarnessThresholds = {
   stallMs: 10 * 60 * 1_000,
   maxMs: 60 * 60 * 1_000,

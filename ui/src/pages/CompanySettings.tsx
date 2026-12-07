@@ -353,7 +353,7 @@ export function CompanySettings() {
               type="text" aria-label="Paperwork local work folder"
               className={`w-full px-2.5 py-1.5 text-sm ${FIELD}`}
               value={workProductRoot}
-              placeholder="e.g. /var/lib/paperwork/projects/sample-company/produced_work"
+              placeholder="e.g. /var/lib/paperwork/projects/my-company/produced_work"
               onChange={(e) => setWorkProductRoot(e.target.value)}
             />
           </Field>

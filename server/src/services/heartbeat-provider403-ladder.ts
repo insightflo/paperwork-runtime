@@ -3,7 +3,7 @@
 // [파일 목적] provider 403(auth/forbidden·quota) 계열 실패가 기존 자동 재시작 계기
 //   (adapter_failed_transient 1회 재시도 → fallback run)까지 모두 소진되어 종단한 뒤,
 //   일시적 provider 장애라면 유일한 회복 계기가 우연한 주기 wake가 되는 공백(2026-08-25
-//   gazua-evening mission 50fc2476 run 64c1b0bf: ~45분 정체)을 메운다.
+//   scheduled-evening-mission mission 50fc2476 run 64c1b0bf: ~45분 정체)을 메운다.
 //
 // [설계] 기존 agent_wakeup_requests 큐를 그대로 쓴다(스키마 컬럼 추가 없음, promote/claim
 //   경로 무변경 — 실행통제 규칙 7 준수). 주기 reconciler tick이 이 모듈의 scan을 호출하고,

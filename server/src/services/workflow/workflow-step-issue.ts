@@ -328,7 +328,7 @@ export async function createWorkflowStepIssue(input: {
 
   // [idempotency] 같은 run + 같은 STEP 의 기존 workflow_execution issue 가 살아있으면
   // (cancelled 제외) 재사용. step 실패→재시도/Unblock 시 createWorkflowStepIssue 가 매번 새
-  // issue 를 찍어 signal/sector/narrative 가 처음부터 반복되는 것(가즈아 gazua-morning
+  // issue 를 찍어 signal/sector/narrative 가 처음부터 반복되는 것(scheduled-morning-mission
   // CMPA-5415→5419→5424→5427→5430 반복) 을 막는다. done/blocked issue 도 재사용 — 이후
   // dispatch 의 wake/skip 이 상태를 판단한다(이미 done 이면 재실행 안 함).
   // [B: same-title step collision] title 만으로 재사용하면 같은 run 안에서 서로 다른 stepId 가

@@ -201,7 +201,7 @@ describeEP("resume stepsHash 안정 매칭 — preview 결합", () => {
   });
 });
 
-const A1_MANIFEST_PATH = fileURLToPath(new URL("../../../config/reviewed-resume-policies.example.json", import.meta.url));
+const EXAMPLE_MANIFEST_PATH = fileURLToPath(new URL("../../../config/reviewed-resume-policies.example.json", import.meta.url));
 
 describe("실제 매니페스트 stepsHash 계약(원본 — 모의 없음)", () => {
   it("stepsHash 엔트리는 sha256 형식이고 (companyId, stepsHash) 가 유일하다", async () => {
@@ -209,7 +209,7 @@ describe("실제 매니페스트 stepsHash 계약(원본 — 모의 없음)", ()
       "../services/workflow/resume/reviewed-policy.js",
     );
     expect(actual.REVIEWED_RESUME_POLICIES).toEqual([]);
-    const policies = actual.loadReviewedResumePolicies(A1_MANIFEST_PATH);
+    const policies = actual.loadReviewedResumePolicies(EXAMPLE_MANIFEST_PATH);
     const withShape = policies.filter((policy) => policy.stepsHash !== undefined);
     expect(withShape.length).toBeGreaterThanOrEqual(5); // 기존 2 + 초안 3
     const keys = withShape.map((policy) => `${policy.companyId}:${policy.stepsHash}`);
@@ -221,7 +221,7 @@ describe("실제 매니페스트 stepsHash 계약(원본 — 모의 없음)", ()
     const actual = await vi.importActual<typeof import("../services/workflow/resume/reviewed-policy.js")>(
       "../services/workflow/resume/reviewed-policy.js",
     );
-    const policies = actual.loadReviewedResumePolicies(A1_MANIFEST_PATH);
+    const policies = actual.loadReviewedResumePolicies(EXAMPLE_MANIFEST_PATH);
     const drafts = new Map(policies
       .filter((policy) => policy.stepsHash !== undefined)
       .map((policy) => [policy.stepsHash, policy] as const));

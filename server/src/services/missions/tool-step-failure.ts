@@ -70,7 +70,7 @@ export function toolStepFailureEvidence(stepRun: typeof workflowStepRuns.$inferS
   const toolResult = isRecord(metadata.toolResult) ? metadata.toolResult : {};
   const toolInvocation = isRecord(metadata.toolInvocation) ? metadata.toolInvocation : {};
   // [오너 진단 키] 실제 디스패치된 도구 인자. 빈 {}도 명시적으로 노출한다 —
-  // 2026-08-27 gazua-evening 2 사고: 인자 없는 호출이 원인이었으나 오너 카드에 안 보여
+  // 2026-08-27 scheduled-evening-mission 2 사고: 인자 없는 호출이 원인이었으나 오너 카드에 안 보여
   // “생산자 문제”로 오진단. 인자 가시성이 원인 좁히기의 출발점.
   const invocationArgsRecorded = Object.prototype.hasOwnProperty.call(toolInvocation, "args");
   const values = [
