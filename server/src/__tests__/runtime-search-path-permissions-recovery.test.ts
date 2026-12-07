@@ -44,7 +44,7 @@ describeEmbeddedPostgres("mission recovery search permissions", () => {
     const missionId = randomUUID();
     const recoveryIssueId = randomUUID();
     const producerIssueId = randomUUID();
-    const workProductPath = "/srv/papercompany/projects/research-company/produced_work/missions/m1/index.html";
+    const workProductPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/index.html";
 
     await db.insert(companies).values({
       id: companyId,
@@ -91,14 +91,14 @@ describeEmbeddedPostgres("mission recovery search permissions", () => {
       db,
       companyId,
       issueId: recoveryIssueId,
-      workingDirectory: "/srv/papercompany/projects/research-company",
+      workingDirectory: "/var/lib/paperwork/projects/sample-company",
     });
 
     expect(permissions).toMatchObject({
       allowedSearchScopes: ["workProduct"],
       dependencyFiles: [workProductPath],
       dependencyDirectories: [
-        "/srv/papercompany/projects/research-company/produced_work/missions/m1",
+        "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1",
       ],
     });
   });

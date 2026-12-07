@@ -32,7 +32,7 @@ describe("judgment override settings", () => {
       enableWorkProductSelectorRejectV1: true,
     })).toEqual({ enableWorkProductSelectorRejectV1: true });
     expect(patchInstanceExperimentalSettingsSchema.parse({
-      enableWorkProductSelectorRejectCompanyIdsV1: ["ff3e3efd-e30c-45c2-b893-497164405629"],
+      enableWorkProductSelectorRejectCompanyIdsV1: ["00000000-0000-4000-8000-000000000001"],
     }).enableWorkProductSelectorRejectCompanyIdsV1).toHaveLength(1);
     expect(instanceExperimentalSettingsSchema.parse({}).enableWorkProductSelectorRejectV1).toBe(false);
     expect(instanceExperimentalSettingsSchema.parse({}).enableWorkProductSelectorRejectCompanyIdsV1).toEqual([]);

@@ -193,7 +193,7 @@ describeEmbeddedPostgres("quality routes", () => {
       status: "awaiting_review",
       targetType: "public_url",
       triggerSource: "post_completion_audit",
-      triggerMetadata: { url: "https://manual-onboarding.pages.dev/onboarding/example/" },
+      triggerMetadata: { url: "https://docs.example.com/onboarding/example/" },
       priority: "critical",
     });
 
@@ -249,7 +249,7 @@ describeEmbeddedPostgres("quality routes", () => {
       status: "awaiting_review",
       targetType: "public_url",
       triggerSource: "post_completion_audit",
-      triggerMetadata: { url: "https://manual-onboarding.pages.dev/onboarding/example/" },
+      triggerMetadata: { url: "https://docs.example.com/onboarding/example/" },
       priority: "high",
     });
 
@@ -617,7 +617,7 @@ describeEmbeddedPostgres("quality routes", () => {
       title: "report.md",
       status: "active",
       isPrimary: true,
-      metadata: { path: "/srv/papercompany/projects/research-company/report.md" },
+      metadata: { path: "/var/lib/paperwork/projects/sample-company/report.md" },
     });
 
     await db.insert(qualityReviewItems).values({
@@ -655,7 +655,7 @@ describeEmbeddedPostgres("quality routes", () => {
         stepId: "synthesize-tech-scout-report-draft",
         plannedOutput: "Synthesis Editor step. Write approved-source Korean Tech Scout markdown draft and save as report.md.",
         workProductTitle: "report.md",
-        workProductPath: "/srv/papercompany/projects/research-company/report.md",
+        workProductPath: "/var/lib/paperwork/projects/sample-company/report.md",
       },
       mismatchSummary: "glossary definitions for PoC, AppSec, ToS are missing.",
     });

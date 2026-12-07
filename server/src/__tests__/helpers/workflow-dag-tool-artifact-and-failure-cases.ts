@@ -16,7 +16,7 @@ export function registerWorkflowDagToolArtifactAndFailureCases(
     const workflowId = randomUUID();
     const runId = randomUUID();
     const missionId = randomUUID();
-    const workProductRoot = "/srv/papercompany/projects/research-company/produced_work";
+    const workProductRoot = "/var/lib/paperwork/projects/sample-company/produced_work";
     const artifactPath = `${workProductRoot}/missions/${missionId}/runs/${runId}/steps/normalize/normalized_news_ledger.json`;
     const executeToolStep = vi.fn().mockResolvedValue({ accepted: true });
 
@@ -131,7 +131,7 @@ export function registerWorkflowDagToolArtifactAndFailureCases(
       db,
       companyId,
       issueId: analyzeStep!.issueId!,
-      workingDirectory: "/srv/papercompany/projects/research-company",
+      workingDirectory: "/var/lib/paperwork/projects/sample-company",
     });
     expect(permissions?.dependencyFiles).toEqual([artifactPath]);
   });

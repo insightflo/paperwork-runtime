@@ -2,7 +2,7 @@
 
 ## Final integration verification — 2026-09-30
 
-The approved Oversight v3.1 code/isolated-verification work is complete; production is unapplied. Final typecheck/build exited 0. All 966 test files were collected; two initially failed shards passed one same-source/settings rerun. The combined result is 7,236 passed, 0 failed, 2 pre-existing skipped, not a single all-green run. Runtime 3,011 and tools 35 source files stayed unchanged; tools independently passed 121 tests in `--network none`. Full evidence and limitations are preserved in `/Users/kwak/Projects/ai/papercompany/papercompany-artifacts/reports/oversight-v31-implementation-20260930/README.md` and `VERIFICATION.md`. This does not change `loadedBytesAttested:false` or promote diagnostic provenance into authority.
+The approved Oversight v3.1 code/isolated-verification work is complete; production is unapplied. Final typecheck/build exited 0. All 966 test files were collected; two initially failed shards passed one same-source/settings rerun. The combined result is 7,236 passed, 0 failed, 2 pre-existing skipped, not a single all-green run. Runtime 3,011 and tools 35 source files stayed unchanged; tools independently passed 121 tests in `--network none`. Full evidence and limitations are preserved in `/Users/dev/workspace/artifacts-repo/reports/oversight-v31-implementation-20260930/README.md` and `VERIFICATION.md`. This does not change `loadedBytesAttested:false` or promote diagnostic provenance into authority.
 
 ## Contract
 

@@ -141,7 +141,7 @@ describe("quality-ui-helpers", () => {
           stepId: "synthesize-tech-scout-report-draft",
           plannedOutput: "Synthesis Editor step. Write approved-source Korean Tech Scout markdown draft and save as report.md.",
           workProductTitle: "report.md",
-          workProductPath: "/srv/papercompany/report.md",
+          workProductPath: "/var/lib/paperwork/report.md",
         },
         mismatchSummary: "glossary definitions for PoC, AppSec, ToS are missing.",
         recommendedAction: "Request changes and route the affected producer step for rework.",

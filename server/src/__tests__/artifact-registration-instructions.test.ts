@@ -48,7 +48,7 @@ describe("artifact registration instructions", () => {
   });
 
   it("points recovery runs at the existing file instead of regeneration", () => {
-    const artifactPath = "/srv/papercompany/projects/research-company/produced_work/missions/m1/report.md";
+    const artifactPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/report.md";
     const lines = buildExistingArtifactRegistrationActionLines({ artifactPath });
     const text = lines.join("\n");
 
@@ -62,7 +62,7 @@ describe("artifact registration instructions", () => {
   });
 
   it("pins producer output to the assigned directory", () => {
-    const outputDir = "/srv/papercompany/projects/research-company/produced_work/missions/m1/runs/r1/steps/s1";
+    const outputDir = "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/runs/r1/steps/s1";
     const lines = buildArtifactOutputDirectoryLines({ outputDir });
     const text = lines.join("\n");
 
@@ -96,8 +96,8 @@ describe("artifact registration instructions", () => {
   it("includes the shared contract in missing-registration gate comments", () => {
     const text = buildMissingWorkProductRegistrationGateComment({
       runId: "run-1",
-      claimedArtifactPaths: ["/srv/papercompany/projects/research-company/produced_work/missions/m1/report.md"],
-      allowedArtifactRoot: "/srv/papercompany/projects/research-company/produced_work/missions/m1",
+      claimedArtifactPaths: ["/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/report.md"],
+      allowedArtifactRoot: "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1",
     });
 
     expect(text).toContain("Mission artifact gate: workProduct registration missing");

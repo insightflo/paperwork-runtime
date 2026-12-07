@@ -6,7 +6,7 @@ Audience: runtime/API maintainers. Scope: P6–P8 plus the P9/P10 replacement ad
 
 The frozen candidate passed `pnpm -r typecheck` and `pnpm build` (exit 0). The first whole run covered all 966 files and retained two failures. Their full shards were rerun once with unchanged source/environment/concurrency; six original passing shards plus two fresh shards yield **7,236 passed, 0 failed, 2 existing skipped**. This is not a single all-green run. All 7,238 test identities match, files have no omissions/duplicates, and 3,011 runtime source hashes remain unchanged. The two skips are an existing async-cleanup test and a Windows-only probe on macOS.
 
-Durable evidence: `/Users/kwak/Projects/ai/papercompany/papercompany-artifacts/reports/oversight-v31-implementation-20260930/{README.md,VERIFICATION.md,verification-identity.json,manifest.json}`. Historical focused records below are preserved; their pending-whole-check statements are superseded by this section. No product-code commit, deployment, live migration or mission mutation was performed. Accepted queue requests remain distinct from completed execution, and already-started external effects are not undone.
+Durable evidence: `/Users/dev/workspace/artifacts-repo/reports/oversight-v31-implementation-20260930/{README.md,VERIFICATION.md,verification-identity.json,manifest.json}`. Historical focused records below are preserved; their pending-whole-check statements are superseded by this section. No product-code commit, deployment, live migration or mission mutation was performed. Accepted queue requests remain distinct from completed execution, and already-started external effects are not undone.
 
 ## Submission
 

@@ -35,7 +35,7 @@ export function registerWorkflowDagQaDownstreamCases(
 
     await syncWorkflowRunForIssue(db, producerIssueId);
 
-    const reportPath = "/srv/papercompany/projects/research-company/produced_work/missions/rework-report.md";
+    const reportPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/rework-report.md";
     await db.insert(issueWorkProducts).values({
       companyId,
       issueId: producerIssueId,

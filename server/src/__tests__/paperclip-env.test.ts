@@ -122,20 +122,20 @@ describe("buildPaperclipEnv", () => {
       {
         context: {
           paperclipWorkspace: {
-            runScratchDir: "/srv/papercompany/instances/default/companies/c1/scratch/runs/r1",
-            agentHome: "/srv/papercompany/instances/default/workspaces/agent-1",
+            runScratchDir: "/var/lib/paperwork/instances/default/companies/c1/scratch/runs/r1",
+            agentHome: "/var/lib/paperwork/instances/default/workspaces/agent-1",
           },
         },
       },
     );
 
     expect(env.PAPERWORK_RUN_SCRATCH_DIR).toBe(
-      "/srv/papercompany/instances/default/companies/c1/scratch/runs/r1",
+      "/var/lib/paperwork/instances/default/companies/c1/scratch/runs/r1",
     );
     expect(env.PAPERWORK_AGENT_HOME_DIR).toBe(
-      "/srv/papercompany/instances/default/workspaces/agent-1",
+      "/var/lib/paperwork/instances/default/workspaces/agent-1",
     );
-    expect(env.AGENT_HOME).toBe("/srv/papercompany/instances/default/workspaces/agent-1");
+    expect(env.AGENT_HOME).toBe("/var/lib/paperwork/instances/default/workspaces/agent-1");
     expect(env.TMPDIR).toBeUndefined();
     expect(env.TEMP).toBeUndefined();
     expect(env.TMP).toBeUndefined();

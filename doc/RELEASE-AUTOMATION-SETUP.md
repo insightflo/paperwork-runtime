@@ -280,4 +280,4 @@ Check:
 
 - [doc/RELEASING.md](RELEASING.md)
 - [doc/PUBLISHING.md](PUBLISHING.md)
-- [papercompany-artifacts/doc/plans/2026-03-17-release-automation-and-versioning.md](../../papercompany-artifacts/doc/plans/2026-03-17-release-automation-and-versioning.md)
+- [artifacts-repo/doc/plans/2026-03-17-release-automation-and-versioning.md](./archive/plans/2026-03-17-release-automation-and-versioning.md)

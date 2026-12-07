@@ -25,7 +25,7 @@ bash scripts/install-paperwork-bot.sh --server https://paperwork.example.com --n
 - 설치 설정: `~/.paperwork-bot/config.json`; 디렉터리 `0700`, 파일 `0600`.
 - 설치 옵션: `--server URL`, `--name NAME`, 반복 가능한 `--folder PATH`,
   `--pair-code CODE`, `-h`/`--help`.
-  기본 서버는 `https://paperwork.insightflo.si`, 이름은 짧은 호스트명입니다.
+  기본 서버는 `https://paperwork.example.com`, 이름은 짧은 호스트명입니다.
 - **주의 / Installer mismatch:** 스크립트가 출력하는 `install-service`는 CLI에 없습니다.
   `--pair-code`는 안내문만 출력하며, `init`에는 페어링 기능이 없습니다.
   출력된 next steps를 서비스 설치·페어링 완료 절차로 사용하지 마세요.

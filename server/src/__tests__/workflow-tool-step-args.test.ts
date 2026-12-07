@@ -49,7 +49,7 @@ describeEmbeddedPostgres("workflow tool step args", () => {
     const workflowId = randomUUID();
     const runId = randomUUID();
     const producerIssueId = randomUUID();
-    const sourceHtmlPath = "/srv/papercompany/projects/research-company/produced_work/missions/m1/build/index.html";
+    const sourceHtmlPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/build/index.html";
     const steps = [
       { id: "build-html", dependencies: [], agentId, toolNames: [] },
       { id: "validate-html", dependencies: ["build-html"], agentId, toolNames: [] },
@@ -172,7 +172,7 @@ describeEmbeddedPostgres("workflow tool step args", () => {
     const companyId = randomUUID();
     const runId = randomUUID();
     const publishIssueId = null;
-    const artifactPath = "/srv/papercompany/projects/research-company/produced_work/missions/m1/runs/r1/steps/publish/manual-onboarding-publish-result.json";
+    const artifactPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/runs/r1/steps/publish/manual-onboarding-publish-result.json";
     const steps = [
       { id: "publish-onboarding-manual", dependencies: [], toolNames: ["manual-onboarding-publish"], toolArgs: {} },
       {
@@ -245,8 +245,8 @@ describeEmbeddedPostgres("workflow tool step args", () => {
     const companyId = randomUUID();
     const runId = randomUUID();
     const producerIssueId = randomUUID();
-    const registeredPath = "/srv/papercompany/registered/build/index.html";
-    const metadataOnlyPath = "/srv/papercompany/metadata-only/build/other.html";
+    const registeredPath = "/var/lib/paperwork/registered/build/index.html";
+    const metadataOnlyPath = "/var/lib/paperwork/metadata-only/build/other.html";
     const steps = [
       { id: "build-html", dependencies: [], agentId: randomUUID(), toolNames: [] },
       {

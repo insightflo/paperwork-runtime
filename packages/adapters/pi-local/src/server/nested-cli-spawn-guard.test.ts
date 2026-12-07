@@ -22,7 +22,7 @@ describe("detectNestedAgentCliCommand", () => {
     ['echo "$(pi -p hi)"', "pi"],
     ['echo "`pi -p hi`"', "pi"],
     ['echo "$(bash -c \'codex exec fix\')"', "codex"],
-    ['OUT="prefix $(/home/opc/.npm-global/bin/pi -p audit)"', "pi"],
+    ['OUT="prefix $(/home/dev/.npm-global/bin/pi -p audit)"', "pi"],
     ['echo "$(pi -p "hello world")"', "pi"],
     ['bash -ec "pi -p hi"', "pi"],
     ['bash -c -- "pi -p hi"', "pi"],

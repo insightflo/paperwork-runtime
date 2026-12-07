@@ -30,18 +30,18 @@ describe("issue execution card contract", () => {
       workflowDefinitionId: "workflow-1",
       workflowRunId: "run-1",
       step: { id: "merge", dependencies: ["normalize-government"], graphWorkProductRequired: true },
-      stepOutputDir: "/srv/papercompany/projects/inflo/produced_work/current",
+      stepOutputDir: "/var/lib/paperwork/projects/inflo/produced_work/current",
       evidenceRefs: [
         {
           type: "dependency_work_product",
           id: "work-product-1",
-          path: "/srv/papercompany/projects/inflo/produced_work/parent/government-iris-candidates.md",
+          path: "/var/lib/paperwork/projects/inflo/produced_work/parent/government-iris-candidates.md",
           description: "Registered workProduct from normalize-government",
         },
         {
           type: "dependency_work_product",
           id: "work-product-1",
-          path: "/srv/papercompany/projects/inflo/produced_work/parent/government-iris-candidates.md",
+          path: "/var/lib/paperwork/projects/inflo/produced_work/parent/government-iris-candidates.md",
           description: "Duplicate dependency ref",
         },
       ],
@@ -51,12 +51,12 @@ describe("issue execution card contract", () => {
     expect(card.evidenceRefs).toEqual(expect.arrayContaining([
       expect.objectContaining({
         type: "output_dir",
-        path: "/srv/papercompany/projects/inflo/produced_work/current",
+        path: "/var/lib/paperwork/projects/inflo/produced_work/current",
       }),
       expect.objectContaining({
         type: "dependency_work_product",
         id: "work-product-1",
-        path: "/srv/papercompany/projects/inflo/produced_work/parent/government-iris-candidates.md",
+        path: "/var/lib/paperwork/projects/inflo/produced_work/parent/government-iris-candidates.md",
       }),
     ]));
     expect(card.evidenceRefs.filter((ref) => ref.type === "dependency_work_product")).toHaveLength(1);

@@ -224,7 +224,7 @@ export function registerWorkflowDagDeliveryGateCases(
       type: "url",
       provider: "manual-onboarding",
       externalId: "manual-onboarding/concepts/feynman-technique-v1/index.html",
-      url: "https://manual-onboarding.pages.dev/onboarding/concepts/feynman-technique-v1/index.html",
+      url: "https://docs.example.com/onboarding/concepts/feynman-technique-v1/index.html",
       title: "Published manual URL",
       status: "active",
       isPrimary: true,

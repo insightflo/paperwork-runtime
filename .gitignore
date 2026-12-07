@@ -1,4 +1,4 @@
-# Local-only and generated artifacts. Keep tracked runtime source in GitHub. Long-horizon docs/plans live in the sibling papercompany-artifacts repo.
+# Local-only and generated artifacts. Keep tracked runtime source in GitHub. Long-horizon docs/plans live in the sibling artifacts-repo repo.
 
 # Dependencies
 node_modules/

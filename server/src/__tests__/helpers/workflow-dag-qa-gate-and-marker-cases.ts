@@ -58,7 +58,7 @@ export function registerWorkflowDagQaGateAndMarkerCases(
       ],
     });
 
-    const evidencePath = "/srv/papercompany/projects/research-company/produced_work/missions/run/steps/collect/evidence.json";
+    const evidencePath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/run/steps/collect/evidence.json";
     await db.insert(issueWorkProducts).values({
       companyId,
       issueId: upstream.collect!.id,
@@ -130,7 +130,7 @@ export function registerWorkflowDagQaGateAndMarkerCases(
         provider: "local",
         title: "unrelated.md",
         status: "active",
-        metadata: { path: "/srv/papercompany/projects/research-company/unrelated.md" },
+        metadata: { path: "/var/lib/paperwork/projects/sample-company/unrelated.md" },
       },
       {
         id: archivedProductId,
@@ -140,7 +140,7 @@ export function registerWorkflowDagQaGateAndMarkerCases(
         provider: "local",
         title: "archived.md",
         status: "archived",
-        metadata: { path: "/srv/papercompany/projects/research-company/archived.md" },
+        metadata: { path: "/var/lib/paperwork/projects/sample-company/archived.md" },
       },
       {
         id: delegatedProductId,
@@ -150,7 +150,7 @@ export function registerWorkflowDagQaGateAndMarkerCases(
         provider: "delegated",
         title: "delegated.md",
         status: "active",
-        metadata: { path: "/srv/papercompany/projects/other-company/delegated.md" },
+        metadata: { path: "/var/lib/paperwork/projects/other-company/delegated.md" },
       },
     ]);
     await db
@@ -171,14 +171,14 @@ export function registerWorkflowDagQaGateAndMarkerCases(
       db,
       companyId,
       issueId: outlineIssue!.id,
-      workingDirectory: "/srv/papercompany/projects/research-company",
+      workingDirectory: "/var/lib/paperwork/projects/sample-company",
     });
     expect(runtimeSearchPaths).toMatchObject({
       version: 1,
-      workingDirectory: "/srv/papercompany/projects/research-company",
+      workingDirectory: "/var/lib/paperwork/projects/sample-company",
       dependencyFiles: [evidencePath],
       dependencyDirectories: [
-        "/srv/papercompany/projects/research-company/produced_work/missions/run/steps/collect",
+        "/var/lib/paperwork/projects/sample-company/produced_work/missions/run/steps/collect",
       ],
     });
   });
@@ -204,8 +204,8 @@ export function registerWorkflowDagQaGateAndMarkerCases(
         { id: "audit", name: "Audit", agentId: agentBId, dependencies: ["collect"], description: "Audit the evidence" },
       ],
     });
-    const depPath = "/srv/papercompany/produced_work/collect/evidence.json";
-    const orphanPath = "/srv/papercompany/produced_work/orphan/unrelated.json";
+    const depPath = "/var/lib/paperwork/produced_work/collect/evidence.json";
+    const orphanPath = "/var/lib/paperwork/produced_work/orphan/unrelated.json";
     // The dependency description and an unrelated comment both contain non-authoritative markers.
     const collectIssue = upstream.collect!;
     await db

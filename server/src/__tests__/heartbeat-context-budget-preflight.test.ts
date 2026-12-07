@@ -549,7 +549,7 @@ describe("heartbeat context budget preflight", () => {
     const missionId = randomUUID();
     const workflowRunId = randomUUID();
     const issueId = randomUUID();
-    const workProductRoot = "/srv/papercompany/projects/research-company/produced_work";
+    const workProductRoot = "/var/lib/paperwork/projects/sample-company/produced_work";
     const outputDir = `${workProductRoot}/missions/${missionId}/runs/${workflowRunId}/steps/audit-tech-scout-coverage`;
     const artifactPath = `${outputDir}/audit.json`;
 

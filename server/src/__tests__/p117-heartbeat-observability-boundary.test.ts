@@ -71,7 +71,7 @@ function makeRun(overrides: Partial<ObservableHeartbeatRun> = {}): ObservableHea
     stderrExcerpt: null,
     contextSnapshot: {
       missionId: "mission-p117",
-      paperclipExecutionTarget: { adapterType: "pi_local", provider: "ocx", model: "ocx/glm-zcode/glm-5.3-flash" },
+      paperclipExecutionTarget: { adapterType: "pi_local", provider: "ocx", model: "provider/model-example/glm-5.3-flash" },
     },
     ...overrides,
   };
@@ -136,7 +136,7 @@ describe("P1-17 heartbeat observability boundary & in-batch span coalescing", ()
           inputTokens: 32801,
           outputTokens: 3435,
           cachedInputTokens: 126592,
-          model: "ocx/glm-zcode/glm-5.3-flash",
+          model: "provider/model-example/glm-5.3-flash",
           provider: "ocx",
           costUsd: 0.012,
         },
@@ -158,8 +158,8 @@ describe("P1-17 heartbeat observability boundary & in-batch span coalescing", ()
     expect(span.spanId).toBe(deriveHeartbeatSpanId(runId));
     expect(getAttr(span, "gen_ai.usage.input_tokens")?.intValue).toBe("32801");
     expect(getAttr(span, "gen_ai.usage.output_tokens")?.intValue).toBe("3435");
-    expect(getAttr(span, "gen_ai.request.model")?.stringValue).toBe("ocx/glm-zcode/glm-5.3-flash");
-    expect(getAttr(span, "gen_ai.response.model")?.stringValue).toBe("ocx/glm-zcode/glm-5.3-flash");
+    expect(getAttr(span, "gen_ai.request.model")?.stringValue).toBe("provider/model-example/glm-5.3-flash");
+    expect(getAttr(span, "gen_ai.response.model")?.stringValue).toBe("provider/model-example/glm-5.3-flash");
     expect(getAttr(span, "langfuse.observation.cost_details")?.stringValue).toBe('{"total":0.012}');
     expect(JSON.parse(getAttr(span, "langfuse.observation.usage_details")?.stringValue ?? "{}")).toEqual({
       input: 32801,
@@ -182,7 +182,7 @@ describe("P1-17 heartbeat observability boundary & in-batch span coalescing", ()
           inputTokens: 1500,
           outputTokens: 320,
           cachedInputTokens: 4096,
-          model: "ocx/glm-zcode/glm-5.3-flash",
+          model: "provider/model-example/glm-5.3-flash",
           provider: "ocx",
           costUsd: 0.0045,
         },
@@ -198,7 +198,7 @@ describe("P1-17 heartbeat observability boundary & in-batch span coalescing", ()
     expect(getAttr(spans[0]!, "gen_ai.usage.input_tokens")).toBeUndefined();
     expect(getAttr(spans[1]!, "gen_ai.usage.input_tokens")?.intValue).toBe("1500");
     expect(getAttr(spans[1]!, "gen_ai.usage.output_tokens")?.intValue).toBe("320");
-    expect(getAttr(spans[1]!, "gen_ai.request.model")?.stringValue).toBe("ocx/glm-zcode/glm-5.3-flash");
+    expect(getAttr(spans[1]!, "gen_ai.request.model")?.stringValue).toBe("provider/model-example/glm-5.3-flash");
     expect(getAttr(spans[1]!, "langfuse.observation.cost_details")?.stringValue).toBe('{"total":0.0045}');
   });
 

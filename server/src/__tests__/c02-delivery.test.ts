@@ -115,7 +115,7 @@ describeEP("C02 stage 1: preserve validation recheck delivery boundary", () => {
     expect(heartbeatWakeup).not.toHaveBeenCalled();
     expect(await recheckComments()).toHaveLength(0);
     expect(await recheckActivities()).toHaveLength(0);
-    const reportPath = "/srv/papercompany/produced_work/c02-current-report.md";
+    const reportPath = "/var/lib/paperwork/produced_work/c02-current-report.md";
     await db.insert(issueWorkProducts).values({
       companyId, issueId: producerIssueId, type: "file", provider: "local",
       externalId: reportPath, title: "c02-current-report.md", status: "active",

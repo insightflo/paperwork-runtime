@@ -5,10 +5,10 @@ describe("stripShellEscapeResidue", () => {
   it("strips a leading $ from bash ANSI-C residue paths ($/srv/...)", () => {
     expect(stripShellEscapeResidue({
       workflow: "agent-team-concept-radar",
-      verifyResult: "$/srv/papercompany/projects/research-company/produced_work/missions/m1/runs/r1/steps/verify/manual.json",
+      verifyResult: "$/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/runs/r1/steps/verify/manual.json",
     })).toEqual({
       workflow: "agent-team-concept-radar",
-      verifyResult: "/srv/papercompany/projects/research-company/produced_work/missions/m1/runs/r1/steps/verify/manual.json",
+      verifyResult: "/var/lib/paperwork/projects/sample-company/produced_work/missions/m1/runs/r1/steps/verify/manual.json",
     });
   });
 

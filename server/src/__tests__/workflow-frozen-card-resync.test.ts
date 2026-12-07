@@ -93,7 +93,7 @@ describeEP("issue execution card resync follows the frozen execution definition 
       workflowDefinitionId: workflowId,
       workflowRunId: run.id,
       step: capturedStep,
-      stepOutputDir: "/srv/papercompany/projects/frozen-cards/out",
+      stepOutputDir: "/var/lib/paperwork/projects/frozen-cards/out",
     });
     const [card] = await db.select().from(issueExecutionCards).where(eq(issueExecutionCards.issueId, issueId));
     if (!card) throw new Error("execution card was not created");
@@ -151,7 +151,7 @@ describeEP("issue execution card resync follows the frozen execution definition 
       dependencyStepIds: ["produce"],
     }));
     expect(after.cardJson.toolPermissionContract?.requiredToolNames).toEqual(["missionSearch"]);
-    expect(after.cardJson.requiredOutputs.workProduct.outputDir).toBe("/srv/papercompany/projects/frozen-cards/out");
+    expect(after.cardJson.requiredOutputs.workProduct.outputDir).toBe("/var/lib/paperwork/projects/frozen-cards/out");
     expect(after.workflowRunId).toBe(seeded.runId);
     expect(after.contentHash).toBe(result!.nextHash);
     expect(after.contentHash).toBe(hashStructuredValue(after.cardJson));

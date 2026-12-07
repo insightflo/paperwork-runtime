@@ -83,7 +83,7 @@ describe("run-harness-telemetry", () => {
       status: "failed",
       errorCode: "timeout",
       adapterType: "pi_local",
-      pacingKey: { provider: "ocx", model: "ocx/glm-zcode/glm-5.3-flash" },
+      pacingKey: { provider: "ocx", model: "provider/model-example/glm-5.3-flash" },
       startedAtMs: 1_733_400_000_000,
       finishedAtMs: 1_733_400_240_000,
       result: {
@@ -94,7 +94,7 @@ describe("run-harness-telemetry", () => {
         errorCode: "timeout",
         provider: "ocx",
         biller: "ocx",
-        model: "ocx/glm-zcode/glm-5.3-flash",
+        model: "provider/model-example/glm-5.3-flash",
         costUsd: 0.042,
         usage,
       },
@@ -126,7 +126,7 @@ describe("run-harness-telemetry", () => {
     expect(span.parentSpanId).toBe(deriveHeartbeatSpanId(parentRun.id));
     expect(span.status).toEqual({ code: 2, message: "Timed out after 240s" });
     expect(getAttr(span, "langfuse.observation.type")?.stringValue).toBe("generation");
-    expect(getAttr(span, "gen_ai.request.model")?.stringValue).toBe("ocx/glm-zcode/glm-5.3-flash");
+    expect(getAttr(span, "gen_ai.request.model")?.stringValue).toBe("provider/model-example/glm-5.3-flash");
     expect(getAttr(span, "gen_ai.usage.input_tokens")?.intValue).toBe("18500");
     expect(getAttr(span, "gen_ai.usage.output_tokens")?.intValue).toBe("1200");
     expect(JSON.parse(getAttr(span, "langfuse.observation.usage_details")?.stringValue ?? "{}")).toEqual({

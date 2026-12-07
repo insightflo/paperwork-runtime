@@ -75,7 +75,7 @@ describeEmbeddedPostgres("mission planning search permissions", () => {
       db,
       companyId,
       issueId: planningIssueId,
-      workingDirectory: "/srv/papercompany/projects/plan-company",
+      workingDirectory: "/var/lib/paperwork/projects/plan-company",
     });
 
     // PLAN gets the minimum real server-side Mission Search repo-discovery scope.
@@ -119,7 +119,7 @@ describeEmbeddedPostgres("mission planning search permissions", () => {
       db,
       companyId,
       issueId: oversightIssueId,
-      workingDirectory: "/srv/papercompany/projects/plan-company",
+      workingDirectory: "/var/lib/paperwork/projects/plan-company",
     });
 
     // Oversight (and other non-PLAN/non-recovery origins) get no scopes — preserved.
@@ -132,7 +132,7 @@ describeEmbeddedPostgres("mission planning search permissions", () => {
     const reviewerAgentId = randomUUID();
     const missionId = randomUUID();
     const planQaIssueId = randomUUID();
-    const workingDirectory = "/srv/papercompany/projects/plan-qa-company";
+    const workingDirectory = "/var/lib/paperwork/projects/plan-qa-company";
 
     await db.insert(companies).values({
       id: companyId,

@@ -78,7 +78,7 @@ POST /api/companies/{companyId}/skills/{skillId}/install-update
 ```
 POST /api/companies/{companyId}/skills/import
 {
-  "source": "insightflo/paperwork-operations/company-skills/html-for-beginners"
+  "source": "your-org/ops-repo/company-skills/html-for-beginners"
 }
 ```
 

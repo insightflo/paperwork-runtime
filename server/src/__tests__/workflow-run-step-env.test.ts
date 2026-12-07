@@ -45,7 +45,7 @@ describeEmbeddedPostgres("resolveWorkflowRunStepEnv (native tool-step env)", () 
     const workflowId = randomUUID();
     const runId = randomUUID();
     const stepId = "capture-frames";
-    const workProductRoot = "/srv/papercompany/projects/research-company/produced_work";
+    const workProductRoot = "/var/lib/paperwork/projects/sample-company/produced_work";
 
     await db.insert(companies).values({
       id: companyId,
@@ -88,7 +88,7 @@ describeEmbeddedPostgres("resolveWorkflowRunStepEnv (native tool-step env)", () 
       name: "No Mission Co",
       issuePrefix: `NM${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
       requireBoardApprovalForNewAgents: false,
-      workProductRoot: "/srv/papercompany/projects/research-company/produced_work",
+      workProductRoot: "/var/lib/paperwork/projects/sample-company/produced_work",
     });
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "ad-hoc", stepsJson: [] });
     await db.insert(workflowRuns).values({

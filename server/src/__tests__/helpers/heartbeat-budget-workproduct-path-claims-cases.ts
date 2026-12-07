@@ -50,7 +50,7 @@ export function registerHeartbeatWorkProductPathClaimsCases({ getDb, heartbeatSe
     });
 
     executeSpy.mockImplementation(async ({ onLog }) => {
-      const outputPath = "/Users/kwak/Downloads/google_agentic_rag_for_beginners.html";
+      const outputPath = "/Users/dev/Downloads/google_agentic_rag_for_beginners.html";
       await onLog("stdout", `Deliverable: ${outputPath}\n`);
       await db.insert(issueWorkProducts).values({
         companyId,
@@ -96,8 +96,8 @@ export function registerHeartbeatWorkProductPathClaimsCases({ getDb, heartbeatSe
     const agentId = randomUUID();
     const missionId = randomUUID();
     const issueId = randomUUID();
-    const declaredOutputPath = "/Users/kwak/Projects/ai/gazua-dashboard/reports/deep_dive/202606/Sector_Rotation_Analysis_2026-06-14.md";
-    const unrelatedLoggedPath = "/ai/gazua-dashboard/reports/daily/202606/KR_Market_Report_2026-06-14.md";
+    const declaredOutputPath = "/Users/dev/workspace/sample-dashboard/reports/deep_dive/202606/Sector_Rotation_Analysis_2026-06-14.md";
+    const unrelatedLoggedPath = "/ai/sample-dashboard/reports/daily/202606/KR_Market_Report_2026-06-14.md";
 
     await db.insert(companies).values({
       id: companyId,
@@ -223,7 +223,7 @@ export function registerHeartbeatWorkProductPathClaimsCases({ getDb, heartbeatSe
     });
 
     executeSpy.mockImplementation(async ({ onLog }) => {
-      await onLog("stdout", "Approved existing artifact path: /Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260609.md\n");
+      await onLog("stdout", "Approved existing artifact path: /Users/dev/notes/600. Improvements/603.TechNews/202606/20260609.md\n");
       return {
         ...successfulAdapterResult(),
         resultJson: { result: "Lead approval: APPROVED. Existing artifact path reviewed." },

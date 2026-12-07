@@ -18,9 +18,9 @@ import type { IssueAssignmentWakeupDeps } from "../../services/issue-assignment-
 import { createWorkflowRun } from "../../services/workflow/workflow-store.js";
 
 const CHILD_ARTIFACT_PATH =
-  "/srv/papercompany/projects/gazua-addon/produced_work/missions/m/runs/r/steps/strategy/report.md";
+  "/var/lib/paperwork/projects/gazua-addon/produced_work/missions/m/runs/r/steps/strategy/report.md";
 const PARENT_ARTIFACT_PATH =
-  "/srv/papercompany/projects/gazua-addon/produced_work/missions/m/runs/r/steps/strategy/parent.md";
+  "/var/lib/paperwork/projects/gazua-addon/produced_work/missions/m/runs/r/steps/strategy/parent.md";
 
 export type DelegatedArtifactSeed = {
   readonly assigneeAgentId: string;

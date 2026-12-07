@@ -637,7 +637,7 @@ describeEmbeddedPostgres("issueService assertCheckoutOwner malformed same-run lo
     const workerAgentId = randomUUID();
     const missionId = randomUUID();
     const issueId = randomUUID();
-    const productUrl = "https://manual-onboarding.pages.dev/onboarding/concepts/feynman-method-v2/index.html";
+    const productUrl = "https://docs.example.com/onboarding/concepts/feynman-method-v2/index.html";
 
     await db.insert(companies).values({
       id: companyId,

@@ -703,7 +703,7 @@ curl -s -X POST "$PAPERCLIP_API_URL/api/issues/$ISSUE_ID/work-products" \
     "status": "active",
     "isPrimary": true,
     "metadata": {
-      "path": "/Users/kwak/Personal/obsidian/600. Improvements/602.Tech/202606/20260610.md"
+      "path": "/Users/dev/notes/600. Improvements/602.Tech/202606/20260610.md"
     }
   }'
 ```

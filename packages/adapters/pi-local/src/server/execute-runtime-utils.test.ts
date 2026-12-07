@@ -34,7 +34,7 @@ describe("buildPiExecutionResult", () => {
       timeoutSec: 180,
       provider: "ocx",
       biller: "ocx",
-      model: "ocx/glm-zcode/glm-5.3-flash",
+      model: "provider/model-example/glm-5.3-flash",
       unknownSession: false,
     });
 
@@ -53,7 +53,7 @@ describe("buildPiExecutionResult", () => {
     });
     expect(result.provider).toBe("ocx");
     expect(result.biller).toBe("ocx");
-    expect(result.model).toBe("ocx/glm-zcode/glm-5.3-flash");
+    expect(result.model).toBe("provider/model-example/glm-5.3-flash");
     expect(result.costUsd).toBeCloseTo(0.039);
     expect(result.costPricingStatus).toBe("measured");
     expect(result.sessionId).toBe("/tmp/sessions/s1.jsonl");
@@ -83,7 +83,7 @@ describe("buildPiExecutionResult", () => {
       timeoutSec: 180,
       provider: "ocx",
       biller: "ocx",
-      model: "ocx/glm-zcode/glm-5.3-flash",
+      model: "provider/model-example/glm-5.3-flash",
       unknownSession: false,
     });
 
@@ -123,7 +123,7 @@ describe("buildPiExecutionResult", () => {
       timeoutSec: 180,
       provider: "ocx",
       biller: "ocx",
-      model: "ocx/glm-zcode/glm-5.3-flash",
+      model: "provider/model-example/glm-5.3-flash",
       unknownSession: false,
     });
 

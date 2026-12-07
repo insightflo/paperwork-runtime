@@ -52,8 +52,8 @@ describe("heartbeat failure wiki lessons", () => {
 describe("workProduct failure wiki lessons", () => {
   it("distinguishes an explicit artifact path outside the assigned output root", () => {
     const failure = classifyWorkProductFailure({
-      allowedArtifactRoot: "/srv/papercompany/projects/inflo/produced_work/missions/mission-1",
-      explicitArtifactPaths: ["/srv/papercompany/projects/inflo/old-run/report.md"],
+      allowedArtifactRoot: "/var/lib/paperwork/projects/inflo/produced_work/missions/mission-1",
+      explicitArtifactPaths: ["/var/lib/paperwork/projects/inflo/old-run/report.md"],
     });
 
     expect(failure.failureClass).toBe("workproduct_path_outside_allowed_root");
@@ -67,7 +67,7 @@ describe("workProduct failure wiki lessons", () => {
 
   it("keeps the missing-registration lesson when no explicit outside path exists", () => {
     const failure = classifyWorkProductFailure({
-      allowedArtifactRoot: "/srv/papercompany/projects/inflo/produced_work/missions/mission-1",
+      allowedArtifactRoot: "/var/lib/paperwork/projects/inflo/produced_work/missions/mission-1",
       explicitArtifactPaths: [],
     });
 
@@ -80,8 +80,8 @@ describe("workProduct failure wiki lessons", () => {
 
   it("does not classify a non-deliverable instruction path as a workProduct path error", () => {
     const failure = classifyWorkProductFailure({
-      allowedArtifactRoot: "/srv/papercompany/projects/inflo/produced_work/missions/mission-1",
-      explicitArtifactPaths: ["/srv/papercompany/papercompany-runtime/node_modules/tool/README.md"],
+      allowedArtifactRoot: "/var/lib/paperwork/projects/inflo/produced_work/missions/mission-1",
+      explicitArtifactPaths: ["/var/lib/paperwork/papercompany-runtime/node_modules/tool/README.md"],
     });
 
     expect(failure.failureClass).toBe("missing_work_product_registration");

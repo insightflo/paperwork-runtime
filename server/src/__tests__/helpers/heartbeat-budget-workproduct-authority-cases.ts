@@ -14,7 +14,7 @@ export function registerHeartbeatWorkProductAuthorityCases({ getDb, heartbeatSer
     const missionId = randomUUID();
     const issueId = randomUUID();
     const documentId = randomUUID();
-    const outputPath = "/Users/kwak/Personal/obsidian/600. Improvements/602.Tech/202606/20260610.md";
+    const outputPath = "/Users/dev/notes/600. Improvements/602.Tech/202606/20260610.md";
 
     await db.insert(companies).values({
       id: companyId,
@@ -108,7 +108,7 @@ export function registerHeartbeatWorkProductAuthorityCases({ getDb, heartbeatSer
     const missionId = randomUUID();
     const workflowRunId = randomUUID();
     const issueId = randomUUID();
-    const workProductRoot = "/srv/papercompany/projects/research-company/produced_work";
+    const workProductRoot = "/var/lib/paperwork/projects/sample-company/produced_work";
     const outputDir = `${workProductRoot}/missions/${missionId}/runs/${workflowRunId}/steps/collect-tech-scout-evidence`;
     const artifactPath = `${outputDir}/evidence.json`;
 

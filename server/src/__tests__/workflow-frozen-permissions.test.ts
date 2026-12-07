@@ -29,9 +29,9 @@ import {
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEP = embeddedPostgresSupport.supported ? describe : describe.skip;
 
-const WORKING_DIRECTORY = "/srv/papercompany/projects/frozen-permissions";
+const WORKING_DIRECTORY = "/var/lib/paperwork/projects/frozen-permissions";
 const TOOL_ARTIFACT_IN_SCOPE = `${WORKING_DIRECTORY}/tool-artifacts/summary.json`;
-const TOOL_ARTIFACT_OUT_OF_SCOPE = "/srv/papercompany/other-company/leak.json";
+const TOOL_ARTIFACT_OUT_OF_SCOPE = "/var/lib/paperwork/other-company/leak.json";
 
 describeEP("runtime search permissions follow the frozen execution definition (Task5a2c)", () => {
   let fixture: Extract<ExecutionDefinitionFixture, { supported: true }>;

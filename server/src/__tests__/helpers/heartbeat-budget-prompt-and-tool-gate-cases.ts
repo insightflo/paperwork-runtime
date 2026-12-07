@@ -9,7 +9,7 @@ export function registerHeartbeatPromptAndToolGateCases({ getDb, heartbeatServic
     const companyId = randomUUID();
     const agentId = randomUUID();
     const issueId = randomUUID();
-    const outputDir = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1/runs/run-1/steps/collect-tech-scout-evidence";
+    const outputDir = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1/runs/run-1/steps/collect-tech-scout-evidence";
     let invocationPromptTemplate = "";
 
     await db.insert(companies).values({

@@ -20,7 +20,7 @@ describe("redactForEgress — 규칙별 검출/치환", () => {
   });
 
   it("이메일을 치환한다", () => {
-    const result = redactForEgress("담당자: kwak@example.co.kr 로 연락");
+    const result = redactForEgress("담당자: owner@example.co.kr 로 연락");
     expect(result.status).toBe("checked_redacted");
     expect(result.findings).toEqual([{ rule: "email", count: 1 }]);
     expect(result.redacted).toBe("담당자: «REDACTED_EMAIL_1» 로 연락");

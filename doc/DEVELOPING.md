@@ -13,11 +13,11 @@ Use `.gitignore` only for local-only state, generated artifacts, caches, logs, a
 | Track in repo / included in GitHub distribution | Source and repository metadata that should ship with the repo | `.github/`, application code, package manifests, CI, release automation, checked-in docs |
 | Track in repo but not required at runtime | Guidance and standards that shape contributors, not the running app | `doc/` |
 | Local-only / always ignore | Developer machine state and generated outputs | workspace-root `.claude/settings.local.json`, `.claude/worktrees/`, `.claude/memory/`, `.claude/memento/`, `.mintlify/`, `.paperclip-worktrees/`, `data/`, logs, coverage, build output, temp files |
-| Case-by-case / policy decision needed | Mixed directories that can contain both tracked instructions and local state | workspace-root `.claude/` and `.sisyphus/` remain shared across `papercompany-runtime/` and `papercompany-artifacts/`. Track intentional shared instruction content there, ignore only the local/generated subpaths listed above. |
+| Case-by-case / policy decision needed | Mixed directories that can contain both tracked instructions and local state | workspace-root `.claude/` and `.sisyphus/` remain shared across `papercompany-runtime/` and `artifacts-repo/`. Track intentional shared instruction content there, ignore only the local/generated subpaths listed above. |
 
 Rule of thumb: if a file helps everyone who clones the repo, track it. If it is only useful on one machine or can be regenerated, ignore it.
 
-In the split workspace layout, project-process artifacts such as `TASKS.md`, `management/`, `doc/plans/`, `doc/CLIPHUB.md`, `design/system/`, and `database/standards.md` live in the sibling repo at `../papercompany-artifacts/`.
+In the split workspace layout, project-process artifacts such as `TASKS.md`, `management/`, `doc/plans/`, `doc/CLIPHUB.md`, `design/system/`, and `database/standards.md` live in the sibling repo at `../artifacts-repo/`.
 
 ## Deployment Modes
 
@@ -534,7 +534,7 @@ verification, and actual `cu_reuse_sketch.py` intake — are covered only by the
 external suite and are **not** silently verified on CI:
 
 ```sh
-OPERATIONS_ROOT=/path/to/papercompany-operations/shorts-cu-resume
+OPERATIONS_ROOT=/path/to/ops-repo/shorts-cu-resume
 CU_TEST_PYTHON="$(python3 -c 'import sys; print(sys.executable)')" \
 CU_TEST_RECEIVER_SCRIPT="$OPERATIONS_ROOT/scripts/shorts-flow-runner/cu_receiver_cli.py" \
 SHORTS_OPERATIONS_ROOT="$OPERATIONS_ROOT" \

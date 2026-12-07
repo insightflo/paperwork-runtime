@@ -32,7 +32,7 @@ async function writeSkillDir(skillDir: string, name: string) {
 describe("company skill import source parsing", () => {
   it("accepts local path create payloads without a manual name", () => {
     expect(companySkillCreateSchema.safeParse({
-      sourceLocator: "/srv/papercompany/company-skills/report-for-beginners",
+      sourceLocator: "/var/lib/paperwork/company-skills/report-for-beginners",
     }).success).toBe(true);
   });
 

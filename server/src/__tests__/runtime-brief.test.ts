@@ -341,7 +341,7 @@ describe("buildPaperclipRuntimeBrief", () => {
                     type: "document",
                     provider: "local",
                     status: "active",
-                    metadata: { path: "/srv/papercompany/projects/research-company/source_coverage.md" },
+                    metadata: { path: "/var/lib/paperwork/projects/sample-company/source_coverage.md" },
                   },
                 ],
               },
@@ -368,7 +368,7 @@ describe("buildPaperclipRuntimeBrief", () => {
     expect(brief).toContain("Current Paperwork page:");
     expect(brief).toContain("Current page issue evidence:");
     expect(brief).toContain("Selected work item: RES-163");
-    expect(brief).toContain("Source Coverage Audit [document/active] provider=local ref=/srv/papercompany/projects/research-company/source_coverage.md");
+    expect(brief).toContain("Source Coverage Audit [document/active] provider=local ref=/var/lib/paperwork/projects/sample-company/source_coverage.md");
     expect(brief).toContain("Verdict: REQUEST_CHANGES. Fix the stale Anthropic reference.");
     expect(brief).toContain("- Kind: mission");
     expect(brief).toContain("- Path: /RES/missions/mission-1");

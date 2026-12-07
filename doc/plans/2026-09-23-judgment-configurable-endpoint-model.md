@@ -19,7 +19,7 @@
 - Files >300 lines must not grow (runtime AGENTS.md rule 8): extract judgment pricing out of `judgment-service.ts` to keep its net size flat-or-smaller.
 - Full verification before hand-off: `pnpm -r typecheck`, `pnpm test:run`, `pnpm build` in the worktree.
 - No deployment, no live provider swap, no company-specific settings, no `providerId` selector, no Laya work.
-- Worktree: `/Users/kwak/orca/workspaces/papercompany-runtime/judgment-configurable-provider`, branch `insightflo/judgment-configurable-provider`, based on `origin/main` (1c03e7e).
+- Worktree: `/Users/dev/workspace/paperwork-runtime/judgment-configurable-provider`, branch `insightflo/judgment-configurable-provider`, based on `origin/main` (1c03e7e).
 
 ## Global-progress record (user rule)
 

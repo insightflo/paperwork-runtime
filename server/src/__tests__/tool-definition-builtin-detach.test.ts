@@ -58,7 +58,7 @@ describe("builtin Tool Registry ownership detachment", () => {
     const detachedConfig = {
       source: "",
       command: "python3 send_telegram_wrapper.py",
-      workingDirectory: "/srv/papercompany/tools/notifications",
+      workingDirectory: "/var/lib/paperwork/tools/notifications",
     };
     mockToolService.getDefinitionById.mockResolvedValue(definition({
       ...detachedConfig,

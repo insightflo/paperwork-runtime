@@ -60,7 +60,7 @@ describe("evaluateStepStall", () => {
       elapsedMs: 10_000,
     });
   });
-  it("treats non-positive thresholds as disabled like dg wrap", () => {
+  it("treats non-positive thresholds as disabled like wrapper watchdog", () => {
     expect(evaluateStepStall({
       startedAtMs: 0,
       lastActivityAtMs: 0,

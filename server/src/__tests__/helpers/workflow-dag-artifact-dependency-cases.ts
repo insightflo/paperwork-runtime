@@ -159,7 +159,7 @@ export function registerWorkflowDagArtifactDependencyCases(
         { id: "audit", name: "Audit", agentId: agentBId, dependencies: ["collect"], description: "Audit the evidence" },
       ],
     });
-    const artifactPath = "/srv/papercompany/projects/research-company/produced_work/tech-scout/202606/tech_scout_20260624/evidence.json";
+    const artifactPath = "/var/lib/paperwork/projects/sample-company/produced_work/tech-scout/202606/tech_scout_20260624/evidence.json";
     await seedArtifactRun({ companyId, agentId: agentAId, issueId: upstream.collect!.id, artifactPath });
     await completeStepIssue(upstream.collect!.id);
 
@@ -195,8 +195,8 @@ export function registerWorkflowDagArtifactDependencyCases(
         { id: "b", name: "Synthesize", agentId: agentCId, dependencies: ["a1", "a2"], description: "Synthesize A1+A2" },
       ],
     });
-    const a1Path = "/srv/papercompany/produced_work/a1/evidence_a1.json";
-    const a2Path = "/srv/papercompany/produced_work/a2/evidence_a2.json";
+    const a1Path = "/var/lib/paperwork/produced_work/a1/evidence_a1.json";
+    const a2Path = "/var/lib/paperwork/produced_work/a2/evidence_a2.json";
     await seedArtifactRun({ companyId, agentId: agentAId, issueId: upstream.a1!.id, artifactPath: a1Path });
     await seedArtifactComment({ companyId, agentId: agentBId, issueId: upstream.a2!.id, artifactPath: a2Path });
     await completeStepIssue(upstream.a1!.id);
@@ -239,7 +239,7 @@ export function registerWorkflowDagArtifactDependencyCases(
         { id: "audit", name: "Audit", agentId: auditorAgentId, dependencies: ["collect"], description: "Audit the evidence" },
       ],
     });
-    const artifactPath = "/srv/papercompany/produced_work/collect/evidence.json";
+    const artifactPath = "/var/lib/paperwork/produced_work/collect/evidence.json";
     await seedArtifactRun({ companyId, agentId: collectorAgentId, issueId: upstream.collect!.id, artifactPath });
     await db
       .update(issues)

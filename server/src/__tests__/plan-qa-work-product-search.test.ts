@@ -107,7 +107,7 @@ describeEmbeddedPostgres("PLAN-QA search permissions integration", () => {
       db,
       companyId,
       issueId: planQaIssueId,
-      workingDirectory: "/srv/papercompany/projects/plan-qa-review",
+      workingDirectory: "/var/lib/paperwork/projects/plan-qa-review",
     });
 
     expect(permissions).not.toBeNull();
@@ -131,7 +131,7 @@ describeEmbeddedPostgres("PLAN-QA search permissions integration", () => {
       db,
       companyId,
       issueId: planQaIssueId,
-      workingDirectory: "/srv/papercompany/projects/plan-qa-review",
+      workingDirectory: "/var/lib/paperwork/projects/plan-qa-review",
     });
 
     expect(permissions).not.toBeNull();

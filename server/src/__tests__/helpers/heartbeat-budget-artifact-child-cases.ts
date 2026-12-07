@@ -63,10 +63,10 @@ export function registerHeartbeatArtifactChildCases({ getDb, heartbeatService, e
     ]);
 
     executeSpy.mockImplementation(async ({ onLog }) => {
-      await onLog("stdout", "Output: /Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260608.md\n");
+      await onLog("stdout", "Output: /Users/dev/notes/600. Improvements/603.TechNews/202606/20260608.md\n");
       return {
         ...successfulAdapterResult(),
-        resultJson: { outputPath: "/Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260608.md" },
+        resultJson: { outputPath: "/Users/dev/notes/600. Improvements/603.TechNews/202606/20260608.md" },
       };
     });
 
@@ -143,7 +143,7 @@ export function registerHeartbeatArtifactChildCases({ getDb, heartbeatService, e
     });
 
     executeSpy.mockImplementation(async ({ onLog }) => {
-      await onLog("stdout", "Output: /Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260609.md\n");
+      await onLog("stdout", "Output: /Users/dev/notes/600. Improvements/603.TechNews/202606/20260609.md\n");
       await db
         .update(issues)
         .set({
@@ -158,7 +158,7 @@ export function registerHeartbeatArtifactChildCases({ getDb, heartbeatService, e
         .where(eq(issues.id, childIssueId));
       return {
         ...successfulAdapterResult(),
-        resultJson: { outputPath: "/Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260609.md" },
+        resultJson: { outputPath: "/Users/dev/notes/600. Improvements/603.TechNews/202606/20260609.md" },
       };
     });
 

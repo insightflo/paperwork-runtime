@@ -30,7 +30,7 @@ describe("resolveStepRunRequiresWorkProduct (graphWorkProductRequired 3-state)",
 
 describe("extractExplicitArtifactPaths (backslash + dedup)", () => {
   it("strips trailing backslash from command-escaped paths and dedupes identical marker declarations", () => {
-    const clean = "/srv/papercompany/projects/research-company/produced_work/missions/m/runs/r/steps/collect-tech-scout-evidence/evidence.json";
+    const clean = "/var/lib/paperwork/projects/sample-company/produced_work/missions/m/runs/r/steps/collect-tech-scout-evidence/evidence.json";
     // One occurrence trailing a backslash (shell/command escaping), one clean final-line marker.
     const paths = extractExplicitArtifactPaths(
       `wrote file\n[ARTIFACT]: ${clean}\\\nrepeated: [ARTIFACT]: ${clean}\n`,
@@ -50,13 +50,13 @@ describe("isSucceededHeartbeatRunStatus", () => {
 });
 describe("heartbeat missing workProduct artifact gate", () => {
   it("extracts artifact file paths from run output text", () => {
-    const artifactPath = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1/runs/run-1/steps/draft/report.md";
+    const artifactPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1/runs/run-1/steps/draft/report.md";
 
     expect(extractClaimedArtifactPathsFromText(`Artifact: ${artifactPath}`)).toEqual([artifactPath]);
   });
 
   it("allows auto-registration from a single same-run comment artifact path under the mission output root", () => {
-    const root = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1";
+    const root = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1";
     const artifactPath = `${root}/runs/run-1/steps/draft/report.md`;
 
     expect(resolveCommentArtifactPathCandidates({
@@ -88,7 +88,7 @@ describe("heartbeat missing workProduct artifact gate", () => {
   });
 
   it("keeps comment-derived registration blocked when the comment has multiple artifact candidates", () => {
-    const root = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1";
+    const root = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1";
     const reportPath = `${root}/runs/run-1/steps/draft/report.md`;
     const sourcePath = `${root}/runs/run-1/steps/draft/source-summary.md`;
 
@@ -111,7 +111,7 @@ describe("heartbeat missing workProduct artifact gate", () => {
   });
 
   it("ignores generic absolute paths in comments without an artifact marker", () => {
-    const root = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1";
+    const root = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1";
     const artifactPath = `${root}/runs/run-1/steps/draft/report.md`;
 
     expect(resolveCommentArtifactPathCandidates({
@@ -133,7 +133,7 @@ describe("heartbeat missing workProduct artifact gate", () => {
   });
 
   it("collects one generic same-run comment path only in existing-file recovery mode", () => {
-    const root = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1";
+    const root = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1";
     const artifactPath = `${root}/runs/run-1/steps/draft/evidence.md`;
 
     expect(resolveCommentArtifactPathCandidates({
@@ -156,9 +156,9 @@ describe("heartbeat missing workProduct artifact gate", () => {
   });
 
   it("ignores agent instruction files when extracting claimed artifact paths", () => {
-    const instructionPath = "/Users/kwak/.paperclip-worktrees/instances/papercompany-runtime/companies/e7e3e98c-e720-4ddb-8f8b-36dd75805cc3/agents/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/instructions/AGENTS.md";
-    const commonInstructionPath = "/Users/kwak/.paperclip-worktrees/instances/papercompany-runtime/companies/e7e3e98c-e720-4ddb-8f8b-36dd75805cc3/instructions/research-company-common.md";
-    const artifactPath = "/Users/kwak/.paperclip-worktrees/instances/papercompany-runtime/workspaces/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/produced_work/tech_scout_20260616.md";
+    const instructionPath = "/Users/dev/.paperclip-worktrees/instances/papercompany-runtime/companies/e7e3e98c-e720-4ddb-8f8b-36dd75805cc3/agents/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/instructions/AGENTS.md";
+    const commonInstructionPath = "/Users/dev/.paperclip-worktrees/instances/papercompany-runtime/companies/e7e3e98c-e720-4ddb-8f8b-36dd75805cc3/instructions/research-company-common.md";
+    const artifactPath = "/Users/dev/.paperclip-worktrees/instances/papercompany-runtime/workspaces/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/produced_work/tech_scout_20260616.md";
 
     expect(isActionableClaimedArtifactPath(instructionPath)).toBe(false);
     expect(isActionableClaimedArtifactPath(commonInstructionPath)).toBe(false);
@@ -181,7 +181,7 @@ describe("heartbeat missing workProduct artifact gate", () => {
   });
 
   it("keeps explicit [ARTIFACT] paths ahead of noisy path-like output", () => {
-    const artifactPath = "/srv/papercompany/projects/research-company/produced_work/missions/mission-1/runs/run-1/steps/collect-tech-scout-evidence/evidence.json";
+    const artifactPath = "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1/runs/run-1/steps/collect-tech-scout-evidence/evidence.json";
     const noisyPaths = ["/tool-index.md", "/tool-index.json", "/README-kali.md", "/platforms/macos.md", "/platforms/linux.md", "/README_en.md", "/README_ja.md", "/docs/install.md", "/docs/usage.md", "/examples/basic.json", "/examples/advanced.json"].join("\n");
 
     const paths = extractClaimedArtifactPaths({
@@ -204,7 +204,7 @@ describe("heartbeat missing workProduct artifact gate", () => {
         status: "active",
         isPrimary: true,
         metadata: {
-          path: "/Users/kwak/.paperclip-worktrees/instances/papercompany-runtime/workspaces/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/produced_work/tech_scout_20260616.md",
+          path: "/Users/dev/.paperclip-worktrees/instances/papercompany-runtime/workspaces/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/produced_work/tech_scout_20260616.md",
         },
       },
       [],
@@ -245,13 +245,13 @@ describe("heartbeat missing workProduct artifact gate", () => {
           status: "active",
           isPrimary: true,
           metadata: {
-            path: "/srv/papercompany/projects/research-company/produced_work/tech-scout/202606/old/report.md",
+            path: "/var/lib/paperwork/projects/sample-company/produced_work/tech-scout/202606/old/report.md",
           },
         },
       ],
       claimedArtifactPaths: [],
       issue: { description: null },
-      allowedArtifactRoot: "/srv/papercompany/projects/research-company/produced_work/missions/mission-1",
+      allowedArtifactRoot: "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1",
     })).toBe(false);
   });
 
@@ -264,20 +264,20 @@ describe("heartbeat missing workProduct artifact gate", () => {
           status: "active",
           isPrimary: true,
           metadata: {
-            path: "/srv/papercompany/projects/research-company/produced_work/missions/mission-1/runs/run-1/steps/collect/report.md",
+            path: "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1/runs/run-1/steps/collect/report.md",
           },
         },
       ],
       claimedArtifactPaths: [],
       issue: { description: null },
-      allowedArtifactRoot: "/srv/papercompany/projects/research-company/produced_work/missions/mission-1",
+      allowedArtifactRoot: "/var/lib/paperwork/projects/sample-company/produced_work/missions/mission-1",
     })).toBe(true);
   });
 
   it("does not satisfy registration when a deliverable path is claimed without a matching workProduct", () => {
     expect(hasSatisfiedWorkProductRegistration({
       existingWorkProducts: [],
-      claimedArtifactPaths: ["/Users/kwak/Projects/ai/gazua-dashboard/reports/x.html"],
+      claimedArtifactPaths: ["/Users/dev/workspace/sample-dashboard/reports/x.html"],
       issue: { description: null },
     })).toBe(false);
   });
@@ -287,7 +287,7 @@ describe("heartbeat missing workProduct artifact gate", () => {
     expect(isActionableClaimedArtifactPath("/input/foo.csv")).toBe(false);
     expect(isActionableClaimedArtifactPath("/source/bar.md")).toBe(false);
     expect(isActionableClaimedArtifactPath(
-      "/Users/kwak/.paperclip-worktrees/instances/papercompany-runtime/workspaces/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/produced_work/tech_scout_20260616.md",
+      "/Users/dev/.paperclip-worktrees/instances/papercompany-runtime/workspaces/9d56d53b-7a3a-4046-ba0d-08d18083a0cc/produced_work/tech_scout_20260616.md",
     )).toBe(true);
   });
 });

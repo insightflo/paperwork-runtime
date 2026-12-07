@@ -126,7 +126,7 @@ export function registerMissionUnblockCases(getDb: () => ReturnType<typeof creat
       status: "ready_for_review",
       isPrimary: true,
       metadata: {
-        artifactPath: "/Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260614.md",
+        artifactPath: "/Users/dev/notes/600. Improvements/603.TechNews/202606/20260614.md",
       },
     });
     await db.insert(issueComments).values({

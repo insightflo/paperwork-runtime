@@ -72,7 +72,7 @@ describe("proposeHarnessCandidates", () => {
       report: report([bn({
         component: "adapter_config", severity: "high", metric: "leak",
         hypothesis: 'hardcode api_key: "sk-abcdefghijklmnop1234" for this company',
-        recommendedAction: "deploy it to /srv/papercompany/runtime",
+        recommendedAction: "deploy it to /var/lib/paperwork/runtime",
       })]),
     });
     const codes = out.proposals[0]!.critic.objections.map((o) => o.code);

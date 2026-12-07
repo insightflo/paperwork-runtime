@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Work only in `/Users/kwak/orca/workspaces/papercompany-runtime/adapter-adoption-integration` on branch `insightflo/adapter-adoption-integration` from base `22b73b8201449a049d3da63f964906c7ccc96228`.
+- Work only in `/Users/dev/workspace/paperwork-runtime/adapter-adoption-integration` on branch `insightflo/adapter-adoption-integration` from base `22b73b8201449a049d3da63f964906c7ccc96228`.
 - The approved pre-plan dirty baseline is exactly **45 tracked modified + 20 untracked = 65 paths**, with **0 staged paths**. Preserve it. The plan document itself is a separate planning artifact and raises the visible count by one before implementation.
 - Keep company boundaries, actual-user binding, single-use plaintext credentials, mutating activity logs, HTTP/WebSocket fail-closed behavior, and existing agent status guards intact.
 - Use an explicit authority context. Never globally authorize the string `local-board`.
@@ -1148,7 +1148,7 @@ export function probeGateway(
   At execution start, exclude this planning artifact and assert the approved count:
 
   ```sh
-  cd /Users/kwak/orca/workspaces/papercompany-runtime/adapter-adoption-integration
+  cd /Users/dev/workspace/paperwork-runtime/adapter-adoption-integration
   BASE=22b73b8201449a049d3da63f964906c7ccc96228
   PLAN=doc/plans/2026-08-12-adapter-adoption-compatibility-fixes.md
   {

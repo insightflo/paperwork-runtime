@@ -67,7 +67,7 @@ describe("prompt contract byte budget", () => {
   });
 
   it("keeps the assembled producer static contract under the tighter ceiling", () => {
-    const outputDir = "/srv/papercompany/projects/acme/produced_work/missions/m1/runs/r1/steps/s1";
+    const outputDir = "/var/lib/paperwork/projects/acme/produced_work/missions/m1/runs/r1/steps/s1";
     const assembled = [
       text(buildArtifactOutputDirectoryLines({ outputDir })),
       text(buildWorkflowApiCloseoutLines({ requiresWorkProduct: true, requiresVerdict: false })),

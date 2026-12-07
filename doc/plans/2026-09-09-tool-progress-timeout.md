@@ -11,7 +11,7 @@
 ## Global constraints
 - Authorized implementation + local verification only. No deployment, live DB writes, registered-tool changes, new retries or scheduler changes.
 - Parent analyses/reviews/verifies. Delegate implementation to `zai/glm-5.3 --thinking max` (available verified via `pi --list-models glm-5.3`); no worker-spawned agents, process management, cleanup or self-issued separate QA.
-- Worktree `/Users/kwak/orca/workspaces/papercompany-runtime/tool-progress-timeout`, branch `insightflo/tool-progress-timeout`, baseline a5e8b8f.
+- Worktree `/Users/dev/workspace/paperwork-runtime/tool-progress-timeout`, branch `insightflo/tool-progress-timeout`, baseline a5e8b8f.
 - Source/test/support files <=300 lines. Legacy >300 files must shrink, not grow. Extract only cohesive affected helpers, preserve existing exports.
 - New timeout semantics only when adapterConfig.progress is explicitly present. Opaque HTTP/builtin tools retain fixed mode. MCP and plugin dispatcher remain unchanged.
 - No prose/stdout/stderr heuristics, regex JSON extraction, periodic fake heartbeats, percentage equality resets, or progress-as-success. No DB credentials provided to producers.
@@ -25,7 +25,7 @@
 - `app.ts` and `routes/plugins.ts` call core and handle final workflow completion separately: do not alter their queue/result semantics or expand these large files.
 - `routes/tool-definitions.ts` is199 lines and mounted after actor middleware/boardMutationGuard. Mount callback router inside it; callback uses a dedicated header capability, NEVER board/agent authority alone. No global auth exemption.
 - `workflow_step_runs` unique(run,step), retryCount,iterationIndex,executionGeneration bind progress scope; new attempt UUID additionally prevents requestId reuse from reviving older calls.
-- A1 read-only producer sample: `/srv/papercompany/services/shorts-assemble/current` resolves to release20260904-b. assemble_service.py:112 blocks on subprocess.run; runner.py:275-277 likewise wraps subprocess.run. No real-progress protocol established in this sample. Do not auto-enable it or claim existing services now report progress.
+- A1 read-only producer sample: `/var/lib/paperwork/services/shorts-assemble/current` resolves to release20260904-b. assemble_service.py:112 blocks on subprocess.run; runner.py:275-277 likewise wraps subprocess.run. No real-progress protocol established in this sample. Do not auto-enable it or claim existing services now report progress.
 
 ## Contract decisions (locked)
 

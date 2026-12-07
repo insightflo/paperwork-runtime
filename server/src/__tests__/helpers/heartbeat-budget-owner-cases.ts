@@ -153,7 +153,7 @@ export function registerHeartbeatOwnerContextCases({ getDb, heartbeatService, ex
     // Structured authority only: comment/stdout [ARTIFACT] URLs are display-only and must not
     // auto-register workProducts or mark the linked source issue done.
     const fixture = await seedMissionOwnerTaskContextFixture(db, "mission_main_executor_unblock");
-    const artifactUrl = "https://manual-onboarding.pages.dev/onboarding/concepts/feynman-method-v2/index.html";
+    const artifactUrl = "https://docs.example.com/onboarding/concepts/feynman-method-v2/index.html";
     executeSpy.mockResolvedValue({
       ...successfulAdapterResult(),
       resultJson: {

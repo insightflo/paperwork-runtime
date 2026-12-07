@@ -195,7 +195,7 @@ Agents report workflow outcomes through these endpoints during heartbeats.
 ```
 POST /api/issues/{issueId}/workflow/artifacts
 {
-  "path": "/srv/papercompany/projects/inflo/report.md",
+  "path": "/var/lib/paperwork/projects/inflo/report.md",
   "title": "Market analysis",
   "type": "artifact",
   "summary": "Analysis of market conditions",

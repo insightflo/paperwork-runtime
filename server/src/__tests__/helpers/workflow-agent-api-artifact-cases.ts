@@ -62,7 +62,7 @@ export function registerWorkflowAgentApiArtifactCases(deps: {
 
   it("registers public preview URLs as official issue workProducts", async () => {
     const issue = await seedWorkflowIssue({ stepId: "publish-entry", title: "[ACTION] Publish entry" });
-    const publicUrl = "https://manual-onboarding.pages.dev/onboarding/concepts/260707-llm-document-search/index.html";
+    const publicUrl = "https://docs.example.com/onboarding/concepts/260707-llm-document-search/index.html";
 
     const product = await registerWorkflowArtifact({
       db,
@@ -366,7 +366,7 @@ export function registerWorkflowAgentApiArtifactCases(deps: {
 
   it("routes agent preview URL registration through the workflow API", async () => {
     const { issue, agentId, runId } = await seedAssignedWorkflowIssue();
-    const publicUrl = "https://manual-onboarding.pages.dev/onboarding/concepts/260707-llm-document-search/index.html";
+    const publicUrl = "https://docs.example.com/onboarding/concepts/260707-llm-document-search/index.html";
 
     const response = await request(createApp(db, {
       type: "agent",

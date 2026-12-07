@@ -96,7 +96,7 @@ describeEmbeddedPostgres("delegated artifact handback", () => {
     expect(comments).toHaveLength(1);
     expect(comments[0]?.body).toContain("Delegated artifact ready");
     expect(comments[0]?.body).toContain("GAZ-261");
-    expect(comments[0]?.body).not.toContain("/srv/papercompany");
+    expect(comments[0]?.body).not.toContain("/var/lib/paperwork");
   });
 
   it("is idempotent without parsing parent comments", async () => {

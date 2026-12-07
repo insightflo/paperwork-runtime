@@ -148,9 +148,9 @@ describe("P1-17 heartbeat terminal observability wiring contracts", () => {
       runRow.id,
       {
         exitCode: 0,
-        usageJson: { inputTokens: 32801, outputTokens: 3435, cachedInputTokens: 126592, model: "ocx/glm-zcode/glm-5.3-flash", provider: "ocx", costUsd: 0.012 },
+        usageJson: { inputTokens: 32801, outputTokens: 3435, cachedInputTokens: 126592, model: "provider/model-example/glm-5.3-flash", provider: "ocx", costUsd: 0.012 },
       },
-      { paperclipExecutionTarget: { adapterType: "pi_local", provider: "ocx", model: "ocx/glm-zcode/glm-5.3-flash" } },
+      { paperclipExecutionTarget: { adapterType: "pi_local", provider: "ocx", model: "provider/model-example/glm-5.3-flash" } },
     );
     await exporter.flush();
 
@@ -161,7 +161,7 @@ describe("P1-17 heartbeat terminal observability wiring contracts", () => {
     expect(span!.spanId).toBe(deriveHeartbeatSpanId(runRow.id));
     expect(getAttr(span!, "gen_ai.usage.input_tokens")?.intValue).toBe("32801");
     expect(getAttr(span!, "gen_ai.usage.output_tokens")?.intValue).toBe("3435");
-    expect(getAttr(span!, "gen_ai.request.model")?.stringValue).toBe("ocx/glm-zcode/glm-5.3-flash");
+    expect(getAttr(span!, "gen_ai.request.model")?.stringValue).toBe("provider/model-example/glm-5.3-flash");
     expect(getAttr(span!, "paperwork.adapter_type")?.stringValue).toBe("pi_local");
     expect(JSON.parse(getAttr(span!, "langfuse.observation.usage_details")?.stringValue ?? "{}")).toEqual({
       input: 32801, output: 3435, cache_read_input_tokens: 126592,
@@ -177,7 +177,7 @@ describe("P1-17 heartbeat terminal observability wiring contracts", () => {
     await exporter.flush();
     expect(fetchMock).not.toHaveBeenCalled();
 
-    const usage = { inputTokens: 700, outputTokens: 120, model: "ocx/glm-zcode/glm-5.3-flash", provider: "ocx" };
+    const usage = { inputTokens: 700, outputTokens: 120, model: "provider/model-example/glm-5.3-flash", provider: "ocx" };
     expect(await committedSvc.preserveActualRunEvidence(committedRow as never, { usageJson: usage })).toBe(true);
     await exporter.flush();
     expect(fetchMock).toHaveBeenCalledTimes(1);

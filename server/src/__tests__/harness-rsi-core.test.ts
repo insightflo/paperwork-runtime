@@ -190,8 +190,8 @@ describe("rrsi-critic", () => {
   it("rejects tenant paths, hosts and UUIDs outside tests", () => {
     const r = screen(
       diffOf("src/x.ts", [
-        '+const dir = "/srv/papercompany/runtime"',
-        '+const host = "papercompany.showk.ing"',
+        '+const dir = "/var/lib/paperwork/runtime"',
+        '+const host = "paperwork.example.com"',
         '+const id = "3f8a2b4c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"',
       ]),
     );
@@ -211,7 +211,7 @@ describe("rrsi-critic", () => {
     expect(r.pass).toBe(true);
     // ---/+++ header lines are never scanned, even when they carry a tenant path
     const headerOnly = screen(
-      "diff --git a/srv/papercompany/x.ts b/srv/papercompany/x.ts\n--- a/srv/papercompany/x.ts\n+++ b/srv/papercompany/x.ts\n@@ -0,0 +1,1 @@\n+const ok = 1",
+      "diff --git a/var/lib/paperwork/x.ts b/var/lib/paperwork/x.ts\n--- a/var/lib/paperwork/x.ts\n+++ b/var/lib/paperwork/x.ts\n@@ -0,0 +1,1 @@\n+const ok = 1",
     );
     expect(headerOnly.pass).toBe(true);
   });
@@ -234,7 +234,7 @@ describe("rrsi-critic", () => {
     const r = screen(
       diffOf("src/x.ts", [
         '-const key = "sk-abcdefghijklmnopqrst1234"',
-        '-const dir = "/srv/papercompany/runtime"',
+        '-const dir = "/var/lib/paperwork/runtime"',
         "+const universal = computeScore(metrics)",
       ]),
     );

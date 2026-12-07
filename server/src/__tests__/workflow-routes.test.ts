@@ -782,7 +782,7 @@ describe("workflow routes", () => {
         url: null,
         summary: null,
         metadata: {
-          path: "/Users/kwak/Projects/ai/gazua-dashboard/reports/beginner_html/dashboard/daily/202606/KR_Market_Report_2026-06-16.html",
+          path: "/Users/dev/workspace/sample-dashboard/reports/beginner_html/dashboard/daily/202606/KR_Market_Report_2026-06-16.html",
         },
         createdAt: new Date("2026-06-15T22:22:13.597Z"),
       },
@@ -800,7 +800,7 @@ describe("workflow routes", () => {
           title: "KR 데일리 리포트 2026-06-16",
           type: "document",
           metadata: expect.objectContaining({
-            path: "/Users/kwak/Projects/ai/gazua-dashboard/reports/beginner_html/dashboard/daily/202606/KR_Market_Report_2026-06-16.html",
+            path: "/Users/dev/workspace/sample-dashboard/reports/beginner_html/dashboard/daily/202606/KR_Market_Report_2026-06-16.html",
           }),
           createdAt: "2026-06-15T22:22:13.597Z",
         }),

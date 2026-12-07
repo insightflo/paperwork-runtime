@@ -19,7 +19,7 @@ describe("workflow rework runtime brief", () => {
             feedback: "REQUEST_CHANGES: Risk-Off still permits starter/new-entry action.",
           },
         ],
-        dependencyArtifacts: "- blog: /srv/papercompany/projects/gazua-dashboard/reports/beginner_html/dashboard",
+        dependencyArtifacts: "- blog: /var/lib/paperwork/projects/sample-dashboard/reports/beginner_html/dashboard",
       },
     });
 

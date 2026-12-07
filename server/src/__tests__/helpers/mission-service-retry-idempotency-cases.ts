@@ -65,7 +65,7 @@ export function registerMissionRetryIdempotencyCases(getDb: () => ReturnType<typ
     const validatorAgentId = randomUUID();
     const missionId = randomUUID();
     const succeededRunId = randomUUID();
-    const correctedPngPath = "/Users/kwak/Personal/obsidian/600. Improvements/603.TechNews/202606/20260602-techcrunch-ai-knowledge-comic.png";
+    const correctedPngPath = "/Users/dev/notes/600. Improvements/603.TechNews/202606/20260602-techcrunch-ai-knowledge-comic.png";
     const onOwnerDecisionRetrySourceIssueApplied = vi.fn().mockResolvedValue({ wakeupRequestId: "wake-validator" });
     await db.insert(companies).values({ id: companyId, name: "Validator Child Correction Company", issuePrefix: `VC${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`, requireBoardApprovalForNewAgents: false });
     await db.insert(agents).values([

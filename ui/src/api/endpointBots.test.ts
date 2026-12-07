@@ -35,7 +35,7 @@ const botRecord: EndpointBotRecord = {
   os: "darwin",
   arch: "arm64",
   detectedClis: [{ id: "pi", binary: "pi", path: "/usr/local/bin/pi", available: true }],
-  allowedFolders: [{ path: "/Users/kwak/Projects", mode: "rw" }],
+  allowedFolders: [{ path: "/Users/dev/workspace", mode: "rw" }],
   lastSeenAt: "2026-01-01T09:00:00.000Z",
   pendingOutboxCount: 0,
   online: true,
@@ -62,7 +62,7 @@ describe("endpointBotsApi", () => {
 
     const body: IssuePairingCodeInput = {
       botName: "warehouse-bot",
-      requestedFolders: [{ path: "/Users/kwak/Projects", mode: "rw" }],
+      requestedFolders: [{ path: "/Users/dev/workspace", mode: "rw" }],
       ttlMs: 600_000,
     };
     await expect(endpointBotsApi.issuePairingCode("company-1", body)).resolves.toEqual(pairing);
@@ -78,14 +78,14 @@ describe("endpointBotsApi", () => {
       deviceId: "device-1",
       taskId: "task-1",
       kind: "read_file",
-      targetPath: "/Users/kwak/Projects/notes.md",
+      targetPath: "/Users/dev/workspace/notes.md",
       status: "pending",
       createdAtMs: 1_730_000_000_000,
     };
     const fetchMock = vi.fn(async () => mockResponse(201, task));
     setFetchMock(fetchMock);
 
-    const body: EnqueueLocalTaskInput = { kind: "read_file", targetPath: "/Users/kwak/Projects/notes.md" };
+    const body: EnqueueLocalTaskInput = { kind: "read_file", targetPath: "/Users/dev/workspace/notes.md" };
     await expect(endpointBotsApi.enqueueTask("company-1", "device-1", body)).resolves.toEqual(task);
     expect(fetchMock).toHaveBeenCalledWith("/api/companies/company-1/endpoints/device-1/tasks", expect.objectContaining({
       method: "POST",
@@ -105,7 +105,7 @@ describe("endpointBotsApi", () => {
   });
 
   it("updates allowed folders for an endpoint bot", async () => {
-    const allowedFolders = [{ path: "/Users/kwak/Projects", mode: "rw" as const }];
+    const allowedFolders = [{ path: "/Users/dev/workspace", mode: "rw" as const }];
     const updated: EndpointBotRecord = { ...botRecord, allowedFolders };
     const fetchMock: FetchMock = vi.fn(async () => mockResponse(200, updated));
     setFetchMock(fetchMock);

@@ -10,7 +10,7 @@ import {
 
 const validItem = {
   op: "string_replace",
-  file: "/srv/papercompany/out/issue-1/index.html",
+  file: "/var/lib/paperwork/out/issue-1/index.html",
   find: "internal-only term: leads/evidence.json",
   replace: "선별 기준 요약",
 };

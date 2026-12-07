@@ -42,7 +42,7 @@ export function registerIssuesServiceLockCasesA(deps: {
     const [issue] = await db.select().from(issues).where(eq(issues.id, issueId));
     expect(updated).toEqual(expect.objectContaining({ id: issueId, status: "done" }));
     expect(readbackUrl).toBe("");
-    expect(productUrl).toContain("manual-onboarding.pages.dev");
+    expect(productUrl).toContain("docs.example.com");
     expect(issue?.status).toBe("done");
     expect(issue?.completedAt).toBeInstanceOf(Date);
   });
@@ -107,11 +107,11 @@ export function registerIssuesServiceLockCasesA(deps: {
       type: "document",
       provider: "local_file",
       title: "orca_beginner_manual_ko.html",
-      externalId: "/srv/papercompany/projects/research-company/produced_work/orca_beginner_manual_ko.html",
+      externalId: "/var/lib/paperwork/projects/sample-company/produced_work/orca_beginner_manual_ko.html",
       status: "active",
       isPrimary: true,
       metadata: {
-        path: "/srv/papercompany/projects/research-company/produced_work/orca_beginner_manual_ko.html",
+        path: "/var/lib/paperwork/projects/sample-company/produced_work/orca_beginner_manual_ko.html",
         registeredVia: "workflow_api",
       },
     });

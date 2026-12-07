@@ -6,7 +6,7 @@
 
 - 최종 후보 전체 타입 검사·빌드 exit 0. 966파일 최초 검사에서 실패 2건을 보존하고 해당 묶음 전체를 같은 조건으로 1회 재검증했습니다. 최초 6묶음+재검증 2묶음 합산은 **7,236개 통과·실패 0·기존 건너뜀 2**입니다. 한 번에 모두 통과한 결과가 아닙니다.
 - 파일·시험 이름 누락/중복 0, 런타임 소스 3,011개·도구 소스 35개 전후 동일. 도구 최종 121개 통과·건너뜀 0. 건너뜀은 원래 비활성화된 비동기 정리 경합 시험과 Windows 전용 시험입니다.
-- 영구 근거: `/Users/kwak/Projects/ai/papercompany/papercompany-artifacts/reports/oversight-v31-implementation-20260930/README.md`, `VERIFICATION.md`, `verification-identity.json` 및 `manifest.json`. 아래의 과거 부분 검사 기록은 보존하되 최종 상태는 이 절을 따릅니다.
+- 영구 근거: `/Users/dev/workspace/artifacts-repo/reports/oversight-v31-implementation-20260930/README.md`, `VERIFICATION.md`, `verification-identity.json` 및 `manifest.json`. 아래의 과거 부분 검사 기록은 보존하되 최종 상태는 이 절을 따릅니다.
 - 실제 CMS 시험의 D1/SQLite·R2 메모리 대역, 전체 13단계 미션 미실행, 같은 OS 사용자 장악 방어 제외 등 아래 한계는 그대로입니다. 운영 배포·DB 적용·미션 조작은 하지 않았습니다.
 
 ## 현재 범위 / 완료 조건

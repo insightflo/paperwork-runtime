@@ -13,7 +13,7 @@ import { findRuntimeBroadScanCommand } from "../services/runtime-broad-scan-comm
 // repo scope allows all.
 
 describe("evaluateRuntimeBroadScanToolGuard explicit-file policy", () => {
-  const WORKDIR = "/srv/papercompany/projects/research-company";
+  const WORKDIR = "/var/lib/paperwork/projects/sample-company";
 
   it("allows rg when escaped quotes merge the pattern and an absolute target into one token (RES-1346 item_8)", () => {
     // shellTokenize has no backslash-escape handling, so \"TODO\"<abs>/index.html
@@ -137,11 +137,11 @@ describe("evaluateRuntimeBroadScanToolGuard explicit-file policy", () => {
     // repoSearchRoot is normalized (.. collapsed); a non-matching workingDirectory isolates
     // the repoRoot comparison so the block fires on the normalized root match alone.
     const matched = findRuntimeBroadScanCommand({
-      command: "rg -n TODO /srv/papercompany/projects/repo",
+      command: "rg -n TODO /var/lib/paperwork/projects/repo",
       allowedPaths: [],
       allowedDirectories: [],
-      workingDirectory: "/srv/papercompany/projects/elsewhere",
-      repoSearchRoot: "/srv/papercompany/projects/repo/dir/..",
+      workingDirectory: "/var/lib/paperwork/projects/elsewhere",
+      repoSearchRoot: "/var/lib/paperwork/projects/repo/dir/..",
       shellVariables: new Map(),
     });
     expect(matched).not.toBeNull();

@@ -195,7 +195,7 @@ issue 뒤의 워크플로우 스텝을 수동으로 완료로 표시합니다.
 ```
 POST /api/issues/{issueId}/workflow/artifacts
 {
-  "path": "/srv/papercompany/projects/inflo/report.md",
+  "path": "/var/lib/paperwork/projects/inflo/report.md",
   "title": "Market analysis",
   "type": "artifact",
   "summary": "Analysis of market conditions",

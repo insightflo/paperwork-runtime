@@ -12,7 +12,7 @@ export function registerHeartbeatArtifactMarkerCases({ getDb, heartbeatService, 
     const missionId = randomUUID();
     const workflowRunId = randomUUID();
     const issueId = randomUUID();
-    const workProductRoot = "/srv/papercompany/projects/research-company/produced_work";
+    const workProductRoot = "/var/lib/paperwork/projects/sample-company/produced_work";
     const outputDir = `${workProductRoot}/missions/${missionId}/runs/${workflowRunId}/steps/reuse-existing-research`;
     const artifactPath = `${outputDir}/feynman-methodology-storm-research.md`;
 
@@ -110,7 +110,7 @@ export function registerHeartbeatArtifactMarkerCases({ getDb, heartbeatService, 
     const agentId = randomUUID();
     const missionId = randomUUID();
     const issueId = randomUUID();
-    const outputPath = "/Users/kwak/Projects/ai/gazua-dashboard/reports/beginner_html/dashboard/deep_dive/202606/Narrative_Deep_Dive_2026-06-12_US.html";
+    const outputPath = "/Users/dev/workspace/sample-dashboard/reports/beginner_html/dashboard/deep_dive/202606/Narrative_Deep_Dive_2026-06-12_US.html";
 
     await db.insert(companies).values({
       id: companyId,
@@ -163,9 +163,9 @@ export function registerHeartbeatArtifactMarkerCases({ getDb, heartbeatService, 
         [
           "=== Narrative_Deep_Dive_2026-06-12_US.html ===",
           "/table: 4\\nkpi-grid: 2\\nrisk-grid: 2\\nscenario-grid: 2\\nreferences: 4",
-          "/srv/papercompany/company-skills/report-for-beginners/SKILL.md",
-          "/Users/kwak/Projects/ai/papercompany/papercompany-operations/scripts/paperclip-addon/agents/gazua/harry.md",
-          "/Users/kwak/Projects/ai/gazua-dashboard/reports/beginner_html/dashboard/deep_dive/YYYYMM/Narrative_Deep_Dive_2026-06-12_US.html",
+          "/var/lib/paperwork/company-skills/report-for-beginners/SKILL.md",
+          "/Users/dev/workspace/ops-repo/scripts/paperclip-addon/agents/gazua/harry.md",
+          "/Users/dev/workspace/sample-dashboard/reports/beginner_html/dashboard/deep_dive/YYYYMM/Narrative_Deep_Dive_2026-06-12_US.html",
         ].join("\n"),
       );
       return {

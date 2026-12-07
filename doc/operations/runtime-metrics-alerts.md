@@ -23,7 +23,7 @@ the old query finishes, only a new successful sample marks collection recovered.
 The monitor sends an alert when HTTP 5xx errors reach five since the previous
 successful sample, when HTTP or DB sampling fails, and when those conditions
 recover. The existing backup alert's private file is the default:
-`/srv/papercompany/projects/research-company/tools/notifications/.env`. The
+`/var/lib/paperwork/notifications/.env`. The
 runtime user must be able to read this regular file, with no group or other
 permissions. `PAPERCOMPANY_METRICS_ALERT_ENV_FILE` overrides the path for another
 installation or an isolated test. The file supplies `TELEGRAM_BOT_TOKEN` and
