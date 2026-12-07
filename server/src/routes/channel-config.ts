@@ -91,6 +91,23 @@ async function disconnectLiveTelegramSafely(companyId: string): Promise<boolean>
   }
 }
 
+async function syncLiveTelegramSafely(companyId: string, enabled: boolean): Promise<void> {
+  try {
+    const channelModule = await import("../channel/index.js");
+    const registry = typeof channelModule.getOptionalChannelRegistry === "function"
+      ? channelModule.getOptionalChannelRegistry()
+      : null;
+    if (!registry) return;
+    if (typeof registry.syncTelegramCompany === "function") {
+      await registry.syncTelegramCompany(companyId);
+    } else if (!enabled) {
+      await registry.disconnectTelegramCompany(companyId);
+    }
+  } catch (err) {
+    logger.warn({ msg: "Failed to sync live Telegram channel", companyId, error: err });
+  }
+}
+
 export function channelConfigRoutes(db: Db) {
   const router = Router();
   const access = accessService(db);
@@ -210,7 +227,7 @@ export function channelConfigRoutes(db: Db) {
         details: { kind: "telegram", botUsername, enabled },
       });
     } finally {
-      if (!enabled) await disconnectLiveTelegramSafely(companyId);
+      await syncLiveTelegramSafely(companyId, enabled);
     }
 
     res.json(serializeChannelConfig(row));

@@ -1,11 +1,4 @@
-/**
- * Telegram Outbound Notifier
- *
- * Subscribes to live-events and forwards them as Telegram notifications.
- * Each company with a Telegram bot gets notifications for its events.
- *
- * Used by: channel/index.ts startup (#30)
- */
+/** Telegram outbound notifier — forwards live events as Telegram notifications. */
 
 import { and, eq } from "drizzle-orm";
 import { agents, channelConfigs, companies, heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
@@ -120,6 +113,26 @@ function buildOutboundHandler(db: Db, companyId: string) {
       });
     }
   };
+}
+
+/** Hydrate the chat map and register one company's outbound handler. */
+export function registerOutboundNotifierForCompany(
+  db: Db,
+  companyId: string,
+  persistedChatId?: unknown,
+  snapshotEpoch?: number,
+): void {
+  if (typeof persistedChatId === "number" && Number.isFinite(persistedChatId) && !companyChatIds.has(companyId)) {
+    companyChatIds.set(companyId, persistedChatId);
+    logger.info({ msg: "Telegram chatId restored from channel config", companyId });
+  }
+  const handler = buildOutboundHandler(db, companyId);
+  const reg = getChannelRegistry();
+  if (snapshotEpoch === undefined) {
+    reg.registerOutboundHandler(companyId, handler);
+  } else {
+    reg.registerOutboundHandler(companyId, handler, snapshotEpoch);
+  }
 }
 
 function readRecord(value: unknown): Record<string, unknown> | null {
@@ -437,47 +450,31 @@ function formatError(message: string): string {
   return `*Error*\n${message}`;
 }
 
-/**
- * Initialize the outbound notifier for all enabled Telegram companies.
- *
- * Loads all enabled Telegram channel configs and registers outbound handlers
- * for each company's live events. Safe to call multiple times.
- *
- * @param db - Database instance
- */
+/** Initialize outbound handlers for all enabled Telegram companies. */
 export async function initOutboundNotifier(db: Db): Promise<void> {
-  // Load all enabled Telegram configs
+  let reg: ReturnType<typeof getChannelRegistry> | null = null;
+  try {
+    reg = getChannelRegistry();
+  } catch {
+    reg = null;
+  }
+  const snapshotEpoch = reg && typeof reg.getMutationEpoch === "function" ? reg.getMutationEpoch() : undefined;
   const rows = await db
     .select()
     .from(channelConfigs)
     .where(eq(channelConfigs.kind, "telegram"));
 
   const enabledConfigs = rows.filter((row: typeof rows[0]) => row.enabled);
-
   for (const config of enabledConfigs) {
     const companyId = config.companyId;
-    // [outbound persistence] 재시작 전에 저장된 chatId 로 인메모리 맵을 복원한다.
     const persistedChatId = (config.configJson as { telegramChatId?: unknown } | null)?.telegramChatId;
-    if (typeof persistedChatId === "number" && Number.isFinite(persistedChatId) && !companyChatIds.has(companyId)) {
-      companyChatIds.set(companyId, persistedChatId);
-      logger.info({ msg: "Telegram chatId restored from channel config", companyId });
-    }
-    const handler = buildOutboundHandler(db, companyId);
-
     try {
-      getChannelRegistry().registerOutboundHandler(companyId, handler);
+      registerOutboundNotifierForCompany(db, companyId, persistedChatId, snapshotEpoch);
       logger.info({ msg: "Outbound notifier registered", companyId });
     } catch (err) {
-      logger.error({
-        msg: "Failed to register outbound handler",
-        companyId,
-        error: err,
-      });
+      logger.error({ msg: "Failed to register outbound handler", companyId, error: err });
     }
   }
 
-  logger.info({
-    msg: "Outbound notifier initialized",
-    companyCount: enabledConfigs.length,
-  });
+  logger.info({ msg: "Outbound notifier initialized", companyCount: enabledConfigs.length });
 }
