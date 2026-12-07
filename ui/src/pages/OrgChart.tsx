@@ -5,7 +5,8 @@ import { agentsApi, type OrgNode } from "../api/agents";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
-import { agentUrl } from "../lib/utils";
+import { agentUrl, cn } from "../lib/utils";
+import { agentStatusDot, agentStatusDotDefault } from "../lib/status-colors";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { AgentIcon } from "../components/AgentIconPicker";
@@ -94,8 +95,6 @@ function collectEdges(nodes: LayoutNode[]): Array<{ parent: LayoutNode; child: L
   return edges;
 }
 
-// ── Status dot colors (raw hex for SVG) ─────────────────────────────────
-
 const adapterLabels: Record<string, string> = {
   claude_local: "Claude",
   codex_local: "Codex",
@@ -108,16 +107,6 @@ const adapterLabels: Record<string, string> = {
   process: "Process",
   http: "HTTP",
 };
-
-const statusDotColor: Record<string, string> = {
-  running: "#60a5fa",
-  active: "#a3e635",
-  paused: "#f59e0b",
-  idle: "#f59e0b",
-  error: "#f87171",
-  terminated: "#8b97ad",
-};
-const defaultDotColor = "#8b97ad";
 
 // ── Main component ──────────────────────────────────────────────────────
 
@@ -252,9 +241,9 @@ export function OrgChart() {
   }
 
   return (
-    <div className="-m-4 flex min-h-[calc(100dvh-3rem)] flex-col gap-3 bg-slate-50 p-3 tabular-nums text-slate-900 md:-m-6 md:p-4 dark:bg-[#07090d] dark:text-[#edf2fb]">
+    <div className="-m-4 flex min-h-[calc(100dvh-3rem)] flex-col gap-3 bg-background p-3 tabular-nums text-foreground md:-m-6 md:p-4">
       {/* 1-row cockpit strip: reporting-structure telemetry for the canvas below */}
-      <div className="cockpit-strip tactile-card w-full shrink-0 gap-0 border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-[#0e131d]" role="group" aria-label="Org chart summary">
+      <div className="cockpit-strip tactile-card w-full shrink-0 gap-0 border-border bg-card" role="group" aria-label="Org chart summary">
         <span className="cockpit-cell shrink-0">
           <Network className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="uppercase tracking-wide">Org Chart</span>
@@ -263,11 +252,11 @@ export function OrgChart() {
         <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Top-level agents">Roots <b className="ml-1 font-mono">{layout.length}</b></span>
         <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Reporting lines">Reports <b className="ml-1 font-mono">{edges.length}</b></span>
         <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Deepest reporting level">Depth <b className="ml-1 font-mono">{depth}</b></span>
-        <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Current canvas zoom">Zoom <b className="ml-1 font-mono text-blue-600 dark:text-[#60a5fa]">{Math.round(zoom * 100)}%</b></span>
+        <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Current canvas zoom">Zoom <b className="ml-1 font-mono text-[var(--pw-cobalt)]">{Math.round(zoom * 100)}%</b></span>
       </div>
       <div
         ref={containerRef}
-        className="tactile-card relative min-h-[420px] w-full flex-1 overflow-hidden rounded-[12px] border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-[#090c12]"
+        className="tactile-card relative min-h-[420px] w-full flex-1 overflow-hidden rounded-[12px] border-border bg-card"
         style={{ cursor: dragging ? "grabbing" : "grab" }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -276,29 +265,29 @@ export function OrgChart() {
         onWheel={handleWheel}
       >
         {/* Zoom controls */}
-        <div className="tactile-card absolute right-3 top-3 z-10 w-12 overflow-hidden rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-[#0e131d]">
-          <div className="border-b border-slate-200/90 px-1 py-1 text-center text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:text-[#8b97ad]">
+        <div className="tactile-card absolute right-3 top-3 z-10 w-12 overflow-hidden rounded-[12px] border-border bg-card">
+          <div className="border-b border-border px-1 py-1 text-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             Zoom
           </div>
           <button type="button"
-            className="flex h-7 w-full items-center justify-center text-sm text-slate-900 transition-colors hover:bg-slate-100 dark:text-[#edf2fb] dark:hover:bg-[#141b29]"
+            className="flex h-7 w-full items-center justify-center text-sm text-foreground transition-colors hover:bg-muted"
             onClick={() => applyCenterZoom(Math.min(zoom * 1.2, 2))}
             aria-label="Zoom in"
           >
             +
           </button>
           <button type="button"
-            className="flex h-7 w-full items-center justify-center border-t border-slate-200/90 text-sm text-slate-900 transition-colors hover:bg-slate-100 dark:border-white/[0.08] dark:text-[#edf2fb] dark:hover:bg-[#141b29]"
+            className="flex h-7 w-full items-center justify-center border-t border-border text-sm text-foreground transition-colors hover:bg-muted"
             onClick={() => applyCenterZoom(Math.max(zoom * 0.8, 0.2))}
             aria-label="Zoom out"
           >
             &minus;
           </button>
-          <div aria-live="polite" aria-atomic="true" className="border-t border-slate-200/90 px-1 py-1 text-center font-mono text-[10px] text-slate-500 tabular-nums dark:border-white/[0.08] dark:text-[#8b97ad]">
+          <div aria-live="polite" aria-atomic="true" className="border-t border-border px-1 py-1 text-center font-mono text-[10px] text-muted-foreground tabular-nums">
             {Math.round(zoom * 100)}%
           </div>
           <button type="button"
-            className="flex h-7 w-full items-center justify-center border-t border-slate-200/90 bg-blue-600 text-[10px] font-semibold uppercase tracking-wider text-white transition-colors hover:bg-blue-500 dark:border-white/[0.08] dark:bg-[#2563eb] dark:hover:bg-[#3b82f6]"
+            className="flex h-7 w-full items-center justify-center border-t border-border bg-[var(--pw-cobalt)] text-[10px] font-semibold uppercase tracking-wider text-primary-foreground transition-colors hover:bg-[var(--pw-cobalt)]/90"
             onClick={fitChartToScreen}
             title="Fit to screen"
             aria-label="Fit chart to screen"
@@ -308,7 +297,7 @@ export function OrgChart() {
         </div>
 
         {/* SVG layer for edges */}
-        <svg className="pointer-events-none absolute inset-0 text-slate-300 dark:text-white/[0.14]" style={{ width: "100%", height: "100%" }}>
+        <svg className="pointer-events-none absolute inset-0 text-border" style={{ width: "100%", height: "100%" }}>
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
             {edges.map(({ parent, child }) => {
               const x1 = parent.x + CARD_W / 2;
@@ -336,36 +325,37 @@ export function OrgChart() {
         >
           {allNodes.map((node) => {
             const agent = agentMap.get(node.id);
-            const dotColor = statusDotColor[node.status] ?? defaultDotColor;
             return (
               <div
                 key={node.id}
                 data-org-card role="link" tabIndex={0} aria-label={`Open agent ${node.name}`} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.click(); } }}
-                className="tactile-card absolute cursor-pointer select-none rounded-[12px] border-slate-200/90 bg-white/95 transition-colors duration-150 hover:border-blue-500/60 dark:border-white/[0.08] dark:bg-[#0e131d] dark:hover:border-[#60a5fa]/70"
+                className="tactile-card absolute cursor-pointer select-none rounded-[12px] border-border bg-card transition-colors duration-150 hover:border-[var(--pw-cobalt)]/60"
                 style={{ left: node.x, top: node.y, width: CARD_W, minHeight: CARD_H }}
                 onClick={() => navigate(agent ? agentUrl(agent) : `/agents/${node.id}`)}
               >
                 <div className="flex items-center gap-3 px-4 py-3">
                   {/* Agent icon + status dot */}
                   <div className="relative shrink-0">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-50 dark:border-white/[0.08] dark:bg-[#090c12]">
-                      <AgentIcon icon={agent?.icon} className="h-4.5 w-4.5 text-slate-500 dark:text-[#edf2fb]/70" />
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-muted">
+                      <AgentIcon icon={agent?.icon} className="h-4.5 w-4.5 text-muted-foreground" />
                     </div>
                     <span
-                      className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[#0e131d]"
-                      style={{ backgroundColor: dotColor }}
+                      className={cn(
+                        "absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card",
+                        agentStatusDot[node.status] ?? agentStatusDotDefault,
+                      )}
                     />
                   </div>
                   {/* Name + role + adapter type */}
                   <div className="flex min-w-0 flex-1 flex-col items-start">
-                    <span className="w-full truncate text-sm font-semibold leading-tight text-slate-900 dark:text-[#edf2fb]">
+                    <span className="w-full truncate text-sm font-semibold leading-tight text-foreground">
                       {node.name}
                     </span>
-                    <span className="mt-0.5 w-full truncate text-[10px] font-semibold uppercase leading-tight tracking-wider text-slate-500 dark:text-[#8b97ad]">
+                    <span className="mt-0.5 w-full truncate text-[10px] font-semibold uppercase leading-tight tracking-wider text-muted-foreground">
                       {agent?.title ?? ((AGENT_ROLE_LABELS as Record<string, string>)[node.role] ?? node.role)}
                     </span>
                     {agent && (
-                      <span className="mt-1 w-full truncate font-mono text-[10px] uppercase leading-tight text-slate-400 dark:text-[#8b97ad]/70">
+                      <span className="mt-1 w-full truncate font-mono text-[10px] uppercase leading-tight text-muted-foreground">
                         {adapterLabels[agent.adapterType] ?? agent.adapterType}
                       </span>
                     )}

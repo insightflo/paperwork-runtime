@@ -23,20 +23,17 @@ type StatusFilter = "all" | "active" | "idle";
 type SortKey = "recent" | "total" | "burn" | "latest";
 
 const ACTIVE_STATUSES = new Set(["running", "queued", "in_progress", "active"]);
-const FAILED_STATUSES = new Set(["failed", "timed_out", "error", "cancelled"]);
-const DONE_STATUSES = new Set(["succeeded", "completed", "done"]);
+const RUNNING_STATUSES = new Set(["running", "in_progress"]);
+const FAILED_STATUSES = new Set(["failed", "timed_out", "error"]);
+const DONE_STATUSES = new Set(["succeeded", "completed", "done", "active"]);
+const CANCELLED_STATUSES = new Set(["cancelled", "canceled", "skipped"]);
+const PAUSED_STATUSES = new Set(["paused", "pending", "queued"]);
 
-const PROVIDER_COLORS: Record<string, string> = {
-  claude: "#f59e0b",
-  anthropic: "#f59e0b",
-  codex: "#a3e635",
-  openai: "#a3e635",
-  gemini: "#60a5fa",
-  google: "#60a5fa",
-  pi: "#a855f7",
-  hermes: "#06b6d4",
-  commandcode: "#a3e635",
+const PROVIDER_DOT_CLASSES: Record<string, string> = {
+  claude: "bg-amber-500", anthropic: "bg-amber-500", codex: "bg-emerald-500", openai: "bg-emerald-500",
+  gemini: "bg-sky-500", google: "bg-sky-500", pi: "bg-violet-500", hermes: "bg-cyan-500", commandcode: "bg-emerald-500",
 };
+const DEFAULT_PROVIDER_DOT_CLASS = "bg-slate-400";
 
 function isSessionActive(status: string): boolean {
   return ACTIVE_STATUSES.has(status.toLowerCase());
@@ -74,12 +71,12 @@ function shortModelName(model?: string | null): string {
   return parts[parts.length - 1] || model;
 }
 
-function providerDotColor(adapterType?: string | null, model?: string | null): string {
+function providerDotClass(adapterType?: string | null, model?: string | null): string {
   const hay = `${adapterType ?? ""} ${model ?? ""}`.toLowerCase();
-  for (const [key, color] of Object.entries(PROVIDER_COLORS)) {
-    if (hay.includes(key)) return color;
+  for (const [key, dotClass] of Object.entries(PROVIDER_DOT_CLASSES)) {
+    if (hay.includes(key)) return dotClass;
   }
-  return "#64748b";
+  return DEFAULT_PROVIDER_DOT_CLASS;
 }
 
 function adapterLabel(adapterType?: string | null): string {
@@ -103,10 +100,10 @@ function computeBurnRate(session: LiveSessionRow): number {
 }
 
 function burnArcColor(ratio: number): string {
-  if (ratio >= 0.85) return "#f43f5e";
-  if (ratio >= 0.6) return "#f59e0b";
-  if (ratio >= 0.25) return "#60a5fa";
-  return "#a3e635";
+  if (ratio >= 0.85) return "var(--pw-crimson)";
+  if (ratio >= 0.6) return "var(--pw-amber)";
+  if (ratio >= 0.25) return "var(--pw-cobalt)";
+  return "var(--pw-emerald)";
 }
 
 function MiniBurnGauge({ rate, maxRate }: { rate: number; maxRate: number }) {
@@ -127,7 +124,7 @@ function MiniBurnGauge({ rate, maxRate }: { rate: number; maxRate: number }) {
       <path
         d="M 4 13 A 10 10 0 0 1 24 13"
         fill="none"
-        className="stroke-muted-foreground/20 dark:stroke-slate-700/70"
+        className="stroke-muted-foreground/20"
         strokeWidth={2.6}
         strokeLinecap="round"
       />
@@ -148,37 +145,25 @@ function MiniBurnGauge({ rate, maxRate }: { rate: number; maxRate: number }) {
 
 function StatusPill({ status }: { status: string }) {
   const normalized = status.toLowerCase();
-  if (ACTIVE_STATUSES.has(normalized)) {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#a3e635]/35 bg-[#a3e635]/10 px-2 py-0.5 text-[10px] font-semibold text-[#4d7c0f] dark:text-[#a3e635]">
-        <span className="relative flex h-1.5 w-1.5">
-          <span className="absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full bg-[#a3e635] opacity-75" />
-          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#65a30d] dark:bg-[#a3e635]" />
-        </span>
-        작업 중
-      </span>
-    );
-  }
-  if (FAILED_STATUSES.has(normalized)) {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
-        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-        실패
-      </span>
-    );
-  }
-  if (DONE_STATUSES.has(normalized)) {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-100/80 px-2 py-0.5 text-[10px] font-medium text-muted-foreground dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#8b97ad]">
-        <span className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
-        완료
-      </span>
-    );
-  }
+  const meta = RUNNING_STATUSES.has(normalized)
+    ? { cls: "border-cyan-500/35 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400", dot: "bg-cyan-500", label: "작업 중", pulse: true }
+    : FAILED_STATUSES.has(normalized)
+      ? { cls: "border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-400", dot: "bg-rose-500", label: "실패", pulse: false }
+      : DONE_STATUSES.has(normalized)
+        ? { cls: "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", dot: "bg-emerald-500", label: normalized === "active" ? "활성" : "완료", pulse: false }
+        : CANCELLED_STATUSES.has(normalized)
+          ? { cls: "border-border bg-muted text-muted-foreground", dot: "bg-slate-400", label: normalized === "skipped" ? "건너뜀" : "취소됨", pulse: false }
+          : PAUSED_STATUSES.has(normalized)
+            ? { cls: "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400", dot: "bg-amber-500", label: normalized === "paused" ? "일시정지" : "대기", pulse: false }
+            : { cls: "border-border bg-muted text-muted-foreground", dot: "bg-muted-foreground/50", label: "대기", pulse: false };
+
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-100/70 px-2 py-0.5 text-[10px] font-medium text-muted-foreground dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#8b97ad]">
-      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/50" />
-      대기
+    <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold", meta.cls)}>
+      <span className="relative flex h-1.5 w-1.5">
+        {meta.pulse && <span className={cn("absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full opacity-75", meta.dot)} />}
+        <span className={cn("relative inline-flex h-1.5 w-1.5 rounded-full", meta.dot)} />
+      </span>
+      {meta.label}
     </span>
   );
 }
@@ -281,7 +266,7 @@ export function LiveSessionsTable({
     return (
       <div
         className={cn(
-          "tactile-card border rounded-[12px] border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
+          "tactile-card border rounded-[12px] border-border bg-card p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
           className,
         )}
         aria-busy="true"
@@ -295,7 +280,7 @@ export function LiveSessionsTable({
           {[0, 1, 2, 3].map((idx) => (
             <div
               key={idx}
-              className="h-11 w-full animate-pulse rounded-md border border-slate-200/80 bg-slate-100/80 dark:border-white/[0.07] dark:bg-[#07090d]"
+              className="h-11 w-full animate-pulse rounded-md border border-border bg-muted"
             />
           ))}
         </div>
@@ -304,32 +289,32 @@ export function LiveSessionsTable({
   }
 
   const selectClass =
-    "h-7 rounded-md border border-slate-200/90 bg-white px-2 text-[11px] text-foreground outline-none transition-colors hover:border-slate-300 focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15 dark:border-white/[0.09] dark:bg-[#07090d] dark:text-[#edf2fb] dark:hover:border-white/[0.16] dark:focus:border-[#60a5fa] dark:focus:ring-[#60a5fa]/20";
+    "h-7 rounded-md border border-border bg-card px-2 text-[11px] text-foreground outline-none transition-colors hover:border-foreground/20 focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15";
 
   return (
     <div
       className={cn(
-        "tactile-card border flex flex-col rounded-[12px] border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
+        "tactile-card border flex flex-col rounded-[12px] border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
         className,
       )}
     >
       {/* Header & Status Counters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/70 px-4 py-3 dark:border-white/[0.07] dark:bg-[#090d14]/85">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-semibold tracking-tight text-foreground">실행 중인 세션</h3>
-          <span className="rounded-full border border-slate-200/90 bg-slate-100/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums dark:border-white/[0.08] dark:bg-[#07090d]">
+          <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums">
             {sessions.length}
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#a3e635]/35 bg-[#a3e635]/10 px-2 py-0.5 text-[10px] font-medium text-[#4d7c0f] tabular-nums dark:text-[#a3e635]">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-600 dark:text-cyan-400 tabular-nums">
             <span className="relative flex h-1.5 w-1.5">
               {activeCount > 0 && (
-                <span className="absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full bg-[#a3e635] opacity-75" />
+                <span className="absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full bg-cyan-500 opacity-75" />
               )}
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#65a30d] dark:bg-[#a3e635]" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-cyan-600 dark:bg-cyan-500" />
             </span>
             작업 중 {activeCount}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-slate-100/75 px-2 py-0.5 text-[10px] text-muted-foreground tabular-nums dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#8b97ad]">
+          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] text-muted-foreground tabular-nums">
             대기 중 {idleCount}
           </span>
         </div>
@@ -344,7 +329,7 @@ export function LiveSessionsTable({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="에이전트, 프로젝트, 이슈, 모델 검색"
               aria-label="에이전트, 프로젝트, 이슈, 모델 검색"
-              className="h-7 w-52 rounded-md border border-slate-200/90 bg-white pl-7 pr-2 text-[11px] text-foreground placeholder:text-muted-foreground/75 outline-none transition-colors focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15 dark:border-white/[0.09] dark:bg-[#07090d] dark:text-[#edf2fb] dark:focus:border-[#60a5fa] dark:focus:ring-[#60a5fa]/20"
+              className="h-7 w-52 rounded-md border border-border bg-card pl-7 pr-2 text-[11px] text-foreground placeholder:text-muted-foreground/75 outline-none transition-colors focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15"
             />
           </div>
 
@@ -403,7 +388,7 @@ export function LiveSessionsTable({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-100/70 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground dark:border-white/[0.07] dark:bg-[#07090d]">
+              <tr className="border-b border-border bg-muted text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <th className="px-4 py-2">상태</th>
                 <th className="px-3 py-2">실행 위치 · 프로젝트 / 이슈</th>
                 <th className="px-3 py-2">AI 도구 · 모델</th>
@@ -413,19 +398,19 @@ export function LiveSessionsTable({
                 <th className="px-4 py-2 text-right">경과 시간</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200/75 dark:divide-white/[0.06]">
+            <tbody className="divide-y divide-border">
               {filtered.map(({ raw, recentTokens, totalTokens, outputTokens, burnRate }) => {
                 const targetHref = raw.issueId
                   ? `/issues/${raw.issueIdentifier ?? raw.issueId}`
                   : `/agents/${raw.agentId}/runs/${raw.runId}`;
-                const dotColor = providerDotColor(raw.adapterType, raw.model);
+                const dotClass = providerDotClass(raw.adapterType, raw.model);
                 const costCents = typeof raw.costCents === "number" && Number.isFinite(raw.costCents) ? raw.costCents : 0;
 
                 return (
                   <tr
                     key={raw.runId}
                     data-session-row={raw.runId}
-                    className="transition-colors hover:bg-slate-50/90 dark:hover:bg-[#111927]/75"
+                    className="transition-colors hover:bg-muted"
                   >
                     {/* Status */}
                     <td className="whitespace-nowrap px-4 py-2.5">
@@ -440,11 +425,11 @@ export function LiveSessionsTable({
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           {raw.issueIdentifier && (
-                            <span className="shrink-0 rounded border border-slate-200/90 bg-slate-100/85 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground dark:border-white/[0.08] dark:bg-[#07090d]">
+                            <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
                               {raw.issueIdentifier}
                             </span>
                           )}
-                          <span className="truncate font-medium text-foreground group-hover:text-[#2563eb] dark:group-hover:text-[#60a5fa] transition-colors">
+                          <span className="truncate font-medium text-foreground group-hover:text-[var(--pw-cobalt)] transition-colors">
                             {raw.issueTitle ?? raw.agentName}
                           </span>
                         </div>
@@ -463,10 +448,7 @@ export function LiveSessionsTable({
                     {/* AI Tool / Model */}
                     <td className="max-w-[14rem] px-3 py-2.5">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: dotColor }}
-                        />
+                        <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass)} />
                         <span className="truncate font-medium text-foreground">
                           {adapterLabel(raw.adapterType)}
                         </span>
