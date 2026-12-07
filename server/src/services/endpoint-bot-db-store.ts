@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { personalEndpointBots as bots, personalEndpointPairingCodes as codes,
   personalEndpointTasks as tasks } from "@paperwork/db/schema/personal_endpoint_bots";
@@ -10,6 +10,7 @@ import { canonicalizeFolderGrants, createEndpointBotPairingService, createMemory
   type DetectedCli, type EndpointRecord, type FolderGrant, type LocalTask, type StoredEndpoint } from "./endpoint-bot-pairing.js";
 
 type Service = ReturnType<typeof createEndpointBotPairingService>;
+export type EndpointDbTask = LocalTask & { collabChannelId?: string; collabThreadId?: string; replyPostedAtMs?: number };
 type Input<K extends keyof Service> = Parameters<Service[K]>[0];
 type Scope = { companyId: string; deviceId: string };
 type Bot = typeof bots.$inferSelect;
@@ -34,11 +35,14 @@ function validator(row: Bot) {
   store.putEndpoint(endpoint);
   return createEndpointBotPairingService(store);
 }
-function taskView(row: typeof tasks.$inferSelect): LocalTask {
+function taskView(row: typeof tasks.$inferSelect): EndpointDbTask {
   return { companyId: row.companyId, deviceId: row.deviceId, taskId: row.taskId, kind: row.kind,
     targetPath: row.targetPath, command: row.command ?? undefined, args: row.argsJson ?? undefined,
     status: row.status, ok: row.ok ?? undefined, output: row.output ?? undefined, error: row.error ?? undefined,
-    createdAtMs: row.createdAt.getTime(), completedAtMs: row.ackedAt?.getTime() };
+    createdAtMs: row.createdAt.getTime(), completedAtMs: row.ackedAt?.getTime(),
+    ...(row.collabChannelId ? { collabChannelId: row.collabChannelId } : {}),
+    ...(row.collabThreadId ? { collabThreadId: row.collabThreadId } : {}),
+    ...(row.replyPostedAt ? { replyPostedAtMs: row.replyPostedAt.getTime() } : {}) };
 }
 async function activeEndpoint(db: Db | Tx, scope: Scope) {
   const [row] = await db.select().from(bots).where(botScope(scope)).for("share");
@@ -48,11 +52,16 @@ async function activeEndpoint(db: Db | Tx, scope: Scope) {
 /** Replay the packaged migration; serializes concurrent boots without modifying the journal. */
 export async function ensurePersonalEndpointTables(db: Db): Promise<void> {
   const entry = pathToFileURL(createRequire(import.meta.url).resolve("@paperwork/db"));
-  const ddl = await readFile(new URL("./migrations/0141_personal_endpoint_bots.sql", entry), "utf8");
+  const migrations = await Promise.all([
+    readFile(new URL("./migrations/0141_personal_endpoint_bots.sql", entry), "utf8"),
+    readFile(new URL("./migrations/0151_endpoint_task_thread_link.sql", entry), "utf8"),
+  ]);
   await db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(3500141)`);
-    for (const statement of ddl.split("--> statement-breakpoint")) {
-      if (statement.trim()) await tx.execute(sql.raw(statement));
+    for (const ddl of migrations) {
+      for (const statement of ddl.split("--> statement-breakpoint")) {
+        if (statement.trim()) await tx.execute(sql.raw(statement));
+      }
     }
   });
 }
@@ -121,17 +130,33 @@ export async function listEndpointsDb(db: Db, companyId: string, nowMs?: number)
     .orderBy(asc(bots.createdAt), asc(bots.deviceId));
   return rows.map(row => validator(row).listEndpoints(companyId, at)[0]);
 }
-export async function enqueueLocalTaskDb(db: Db, input: Input<"enqueueLocalTask">): Promise<LocalTask> {
+export async function enqueueLocalTaskDb(db: Db, input: Input<"enqueueLocalTask"> & {
+  collabChannelId?: string; collabThreadId?: string;
+}): Promise<EndpointDbTask> {
+  if ((input.collabChannelId === undefined) !== (input.collabThreadId === undefined)) throw new Error("invalid collab thread link");
+  if (input.collabChannelId !== undefined) {
+    required(input.collabChannelId);
+    required(input.collabThreadId);
+  }
   return db.transaction(async tx => {
     const row = await activeEndpoint(tx, input);
     // Reuse the existing POSIX/Windows lexical policy; the device must still check real paths/symlinks.
     const task = validator(row).enqueueLocalTask(input);
     const [inserted] = await tx.insert(tasks).values({ companyId: input.companyId, deviceId: input.deviceId,
       taskId: task.taskId, kind: task.kind, targetPath: task.targetPath, command: task.command,
-      argsJson: task.args, createdAt: timestamp(task.createdAtMs) }).returning();
+      argsJson: task.args, createdAt: timestamp(task.createdAtMs),
+      collabChannelId: input.collabChannelId ?? null, collabThreadId: input.collabThreadId ?? null }).returning();
     return taskView(inserted);
   });
 }
+/** First-wins reply claim: one terminal thread-linked task can claim exactly one reply publication. */
+export async function claimTaskThreadReplyDb(db: Db | Tx, input: Scope & { taskId: string; nowMs?: number }): Promise<EndpointDbTask | null> {
+  const [row] = await db.update(tasks).set({ replyPostedAt: timestamp(input.nowMs) })
+    .where(and(taskScope(input), inArray(tasks.status, ["completed", "failed"]),
+      isNotNull(tasks.collabThreadId), isNull(tasks.replyPostedAt))).returning();
+  return row ? taskView(row) : null;
+}
+
 /** At-least-once: tasks remain pending until a device-scoped, first-wins acknowledgement. */
 export async function pollPendingTasksDb(db: Db, input: Input<"pollPendingTasks">): Promise<LocalTask[]> {
   const limit = input.limit ?? 50;

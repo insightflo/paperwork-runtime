@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, foreignKey, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { collabThreads } from "./collab_channels.js";
 import { companies } from "./companies.js";
 
 type FolderGrant = { path: string; mode: "ro" | "rw" };
@@ -51,10 +52,19 @@ export const personalEndpointTasks = pgTable("personal_endpoint_tasks", {
   error: text("error"),
   createdAt: createdAt(),
   ackedAt: timestamp("acked_at", { withTimezone: true }),
+  collabChannelId: uuid("collab_channel_id"),
+  collabThreadId: uuid("collab_thread_id"),
+  replyPostedAt: timestamp("reply_posted_at", { withTimezone: true }),
 }, t => ({
   deviceFk: foreignKey({ name: "personal_endpoint_tasks_device_fk", columns: [t.companyId, t.deviceId],
     foreignColumns: [personalEndpointBots.companyId, personalEndpointBots.deviceId] }).onDelete("cascade"),
   pendingIdx: index("personal_endpoint_tasks_pending_idx").on(t.companyId, t.deviceId, t.status, t.createdAt, t.taskId),
+  collabThreadFk: foreignKey({ name: "personal_endpoint_tasks_collab_thread_fk", columns: [t.companyId, t.collabChannelId, t.collabThreadId],
+    foreignColumns: [collabThreads.companyId, collabThreads.channelId, collabThreads.id] }),
+  threadLinkCheck: check("personal_endpoint_tasks_thread_link_check",
+    sql`(${t.collabChannelId} IS NULL AND ${t.collabThreadId} IS NULL) OR (${t.collabChannelId} IS NOT NULL AND ${t.collabThreadId} IS NOT NULL)`),
+  threadReplyIdx: index("personal_endpoint_tasks_thread_reply_idx").on(t.companyId, t.collabThreadId, t.taskId)
+    .where(sql`${t.collabThreadId} IS NOT NULL AND ${t.replyPostedAt} IS NULL`),
   kindCheck: check("personal_endpoint_tasks_kind_check", sql`${t.kind} IN ('read_file', 'write_file', 'list_dir', 'shell_exec')`),
   statusCheck: check("personal_endpoint_tasks_status_check", sql`${t.status} IN ('pending', 'completed', 'failed')`),
 }));
