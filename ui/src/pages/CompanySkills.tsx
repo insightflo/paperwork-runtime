@@ -57,13 +57,13 @@ import {
 } from "lucide-react";
 
 // Cockpit primitives (approved Linear + Datadog palette; mirrors .cockpit-strip/.cockpit-toolbar).
-const CARD = "tactile-card rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
-const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
-const TOOLBAR_CLASS = "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 px-2 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
-const LABEL = "text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8b97ad]";
-const CTA = "bg-blue-600 text-[#f8fafc] hover:bg-blue-500 dark:bg-[#2563eb] dark:hover:bg-[#3b82f6]";
+const CARD = "tactile-card rounded-[12px] transition-colors";
+const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px]";
+const TOOLBAR_CLASS = "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-[12px] px-2";
+const LABEL = "text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-muted-foreground";
+const CTA = "bg-cyan-700 text-white hover:bg-cyan-800 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400";
 const TAB_CLASS =
-  "h-7 cursor-pointer rounded-md px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 dark:focus-visible:ring-[#60a5fa]/30 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-[inset_0_-2px_0_#65a30d,0_1px_2px_rgba(15,23,42,0.08)] dark:aria-pressed:bg-[#141c2b] dark:aria-pressed:text-[#edf2fb] dark:aria-pressed:shadow-[inset_0_-2px_0_#a3e635,inset_0_1px_0_rgba(255,255,255,0.08)] text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]";
+  "h-7 cursor-pointer rounded-md px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/35 dark:focus-visible:ring-cyan-400/30 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-[inset_0_-2px_0_var(--pw-cobalt),0_1px_2px_rgba(15,23,42,0.08)] dark:aria-pressed:bg-muted dark:aria-pressed:text-foreground dark:aria-pressed:shadow-[inset_0_-2px_0_var(--pw-cobalt),inset_0_1px_0_rgba(255,255,255,0.08)] text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground";
 
 type SkillTreeNode = {
   name: string;
@@ -267,34 +267,34 @@ function NewSkillForm({
   const canCreate = name.trim().length > 0 || sourceLocator.trim().length > 0;
 
   return (
-    <div className="border-b border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e131d] px-4 py-4">
+    <div className="border-b border-slate-200/90 dark:border-border bg-white dark:bg-card px-4 py-4">
       <div className="space-y-3">
         <Input
           aria-label="Skill name" value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="Skill name"
-          className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-white/[0.08] px-0 text-slate-900 dark:text-[#edf2fb] shadow-none focus-visible:ring-0"
+          className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-border px-0 text-slate-900 dark:text-foreground shadow-none focus-visible:ring-0"
         />
         <Input
           aria-label="Skill shortname (optional)" value={slug}
           onChange={(event) => setSlug(event.target.value)}
           placeholder="optional-shortname"
-          className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-white/[0.08] px-0 text-slate-900 dark:text-[#edf2fb] shadow-none focus-visible:ring-0"
+          className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-border px-0 text-slate-900 dark:text-foreground shadow-none focus-visible:ring-0"
         />
         <Input
           aria-label="Skill source path" value={sourceLocator}
           onChange={(event) => setSourceLocator(event.target.value)}
           placeholder="/var/lib/paperwork/company-skills/my-skill"
-          className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-white/[0.08] px-0 text-slate-900 dark:text-[#edf2fb] shadow-none focus-visible:ring-0"
+          className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-border px-0 text-slate-900 dark:text-foreground shadow-none focus-visible:ring-0"
         />
         <Textarea
           aria-label="Short description" value={description}
           onChange={(event) => setDescription(event.target.value)}
           placeholder="Short description"
-          className="min-h-20 rounded-none border-0 border-b border-slate-200/90 dark:border-white/[0.08] px-0 text-slate-900 dark:text-[#edf2fb] shadow-none focus-visible:ring-0"
+          className="min-h-20 rounded-none border-0 border-b border-slate-200/90 dark:border-border px-0 text-slate-900 dark:text-foreground shadow-none focus-visible:ring-0"
         />
         <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" size="sm" className="text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]" onClick={onCancel} disabled={isPending}>
+          <Button variant="ghost" size="sm" className="text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground" onClick={onCancel} disabled={isPending}>
             Cancel
           </Button>
           <Button
@@ -387,7 +387,7 @@ function SkillTree({
             className={cn(
               "flex w-full items-center gap-2 pr-3 text-left text-sm text-muted-foreground hover:bg-accent/30 hover:text-foreground",
               SKILL_TREE_ROW_HEIGHT_CLASS,
-              node.path === selectedPath && "bg-slate-50 text-foreground shadow-[inset_2px_0_0_#65a30d] dark:bg-[#141b29] dark:shadow-[inset_2px_0_0_#a3e635]",
+              node.path === selectedPath && "bg-slate-50 text-foreground shadow-[inset_2px_0_0_var(--pw-cobalt)] dark:bg-muted dark:shadow-[inset_2px_0_0_var(--pw-cobalt)]",
             )}
             style={{ paddingInlineStart: `${SKILL_TREE_BASE_INDENT + depth * SKILL_TREE_STEP_INDENT}px` }}
             to={skillRoute(skillId, node.path)}
@@ -453,7 +453,7 @@ function SkillList({
             <div
               className={cn(
                 "group grid grid-cols-[minmax(0,1fr)_2.25rem] items-center gap-x-1 px-3 py-1.5 hover:bg-accent/30",
-                skill.id === selectedSkillId && "bg-slate-50 text-foreground shadow-[inset_2px_0_0_#65a30d] dark:bg-[#141b29] dark:shadow-[inset_2px_0_0_#a3e635]",
+                skill.id === selectedSkillId && "bg-slate-50 text-foreground shadow-[inset_2px_0_0_var(--pw-cobalt)] dark:bg-muted dark:shadow-[inset_2px_0_0_var(--pw-cobalt)]",
               )}
             >
               <Link
@@ -570,14 +570,14 @@ function SkillPane({
 
   return (
     <div className="min-w-0">
-      <div className="cockpit-toolbar h-10 border-b border-slate-200/90 px-3 dark:border-white/[0.08]">
-        <SourceIcon className="h-4 w-4 shrink-0 text-slate-500 dark:text-[#8b97ad]" />
-        <h1 className="min-w-0 truncate text-sm font-semibold text-slate-900 dark:text-[#edf2fb]">{detail.name}</h1>
-        <span className="min-w-0 flex-1 truncate text-xs text-slate-500 dark:text-[#8b97ad]">{detail.description ?? ""}</span>
+      <div className="cockpit-toolbar h-10 border-b border-slate-200/90 px-3 dark:border-border">
+        <SourceIcon className="h-4 w-4 shrink-0 text-slate-500 dark:text-muted-foreground" />
+        <h1 className="min-w-0 truncate text-sm font-semibold text-slate-900 dark:text-foreground">{detail.name}</h1>
+        <span className="min-w-0 flex-1 truncate text-xs text-slate-500 dark:text-muted-foreground">{detail.description ?? ""}</span>
         {detail.editable && canWrite ? (
           <button
             type="button"
-            className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-950 dark:text-[#8b97ad] dark:hover:bg-[#141b29] dark:hover:text-[#edf2fb]"
+            className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-950 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground"
             onClick={() => setEditMode(!editMode)}
           >
             <Pencil className="h-3.5 w-3.5" />
@@ -585,7 +585,7 @@ function SkillPane({
           </button>
         ) : (
           <span
-            className="ml-auto min-w-0 truncate text-xs text-slate-500 dark:text-[#8b97ad]"
+            className="ml-auto min-w-0 truncate text-xs text-slate-500 dark:text-muted-foreground"
             title={detail.editable ? "Member, admin, or owner role required to edit skills" : undefined}
           >
             {detail.editable ? "Read-only (role)" : detail.editableReason}
@@ -593,16 +593,16 @@ function SkillPane({
         )}
       </div>
 
-      <div className="space-y-2 border-b border-slate-200/90 px-3 py-2 text-xs dark:border-white/[0.08]">
+      <div className="space-y-2 border-b border-slate-200/90 px-3 py-2 text-xs dark:border-border">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <div className="flex min-w-0 items-center gap-2">
               <span className={LABEL}>Source</span>
               <span className="flex min-w-0 items-center gap-2">
-                <SourceIcon className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-[#8b97ad]" />
+                <SourceIcon className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-muted-foreground" />
                 {detail.sourcePath ? (
                   <button
                     type="button"
-                    className="truncate text-slate-500 dark:text-[#8b97ad] transition-colors hover:text-slate-950 dark:hover:text-[#edf2fb] cursor-pointer"
+                    className="truncate text-slate-500 dark:text-muted-foreground transition-colors hover:text-slate-950 dark:hover:text-foreground cursor-pointer"
                     onClick={() => {
                       navigator.clipboard.writeText(detail.sourcePath!);
                       pushToast({ title: "Copied path to workspace" });
@@ -611,21 +611,21 @@ function SkillPane({
                     {source.label}
                   </button>
                 ) : (
-                  <span className="truncate text-slate-500 dark:text-[#8b97ad]">{source.label}</span>
+                  <span className="truncate text-slate-500 dark:text-muted-foreground">{source.label}</span>
                 )}
               </span>
             </div>
             {detail.sourceType === "github" && (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className={LABEL}>Pin</span>
-                <span className="font-mono text-xs text-blue-600 dark:text-[#60a5fa]">{currentPin ?? "untracked"}</span>
+                <span className="font-mono text-xs text-cyan-600 dark:text-cyan-300">{currentPin ?? "untracked"}</span>
                 {updateStatus?.trackingRef && (
-                  <span className="truncate text-xs text-slate-500 dark:text-[#8b97ad]">tracking {updateStatus.trackingRef}</span>
+                  <span className="truncate text-xs text-slate-500 dark:text-muted-foreground">tracking {updateStatus.trackingRef}</span>
                 )}
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e131d] text-xs text-slate-900 dark:text-[#edf2fb] hover:bg-slate-100 dark:hover:bg-[#141b29] hover:text-slate-950 dark:hover:text-[#edf2fb]"
+                  className="h-7 border border-slate-200/90 dark:border-border bg-white dark:bg-card text-xs text-slate-900 dark:text-foreground hover:bg-slate-100 dark:hover:bg-muted hover:text-slate-950 dark:hover:text-foreground"
                   onClick={onCheckUpdates}
                   disabled={checkUpdatesPending || updateStatusLoading}
                 >
@@ -648,33 +648,33 @@ function SkillPane({
                   </Button>
                 )}
                 {updateStatus?.supported && !updateStatus.hasUpdate && !updateStatusLoading && (
-                  <span aria-live="polite" className="text-xs text-lime-700 dark:text-[#a3e635]">Up to date</span>
+                  <span aria-live="polite" className="text-xs text-emerald-700 dark:text-emerald-300">Up to date</span>
                 )}
                 {!updateStatus?.supported && updateStatus?.reason && (
-                  <span aria-live="polite" className="min-w-0 truncate text-xs text-slate-500 dark:text-[#8b97ad]">{updateStatus.reason}</span>
+                  <span aria-live="polite" className="min-w-0 truncate text-xs text-slate-500 dark:text-muted-foreground">{updateStatus.reason}</span>
                 )}
               </div>
             )}
             <div className="flex min-w-0 items-center gap-2">
               <span className={LABEL}>Key</span>
-              <span className="truncate font-mono text-xs text-slate-900 dark:text-[#edf2fb]">{detail.key}</span>
+              <span className="truncate font-mono text-xs text-slate-900 dark:text-foreground">{detail.key}</span>
             </div>
             <div className="flex items-center gap-2">
               <span className={LABEL}>Mode</span>
-              <span className={detail.editable ? "text-lime-700 dark:text-[#a3e635]" : "text-slate-500 dark:text-[#8b97ad]"}>{detail.editable ? "Editable" : "Read only"}</span>
+              <span className={detail.editable ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500 dark:text-muted-foreground"}>{detail.editable ? "Editable" : "Read only"}</span>
             </div>
           </div>
           <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
             <span className={LABEL}>Used by</span>
             {usedBy.length === 0 ? (
-              <span className="text-slate-500 dark:text-[#8b97ad]">No agents attached</span>
+              <span className="text-slate-500 dark:text-muted-foreground">No agents attached</span>
             ) : (
               <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
                 {usedBy.map((agent) => (
                   <Link
                     key={agent.id}
                     to={`/agents/${agent.urlKey}/skills`}
-                    className="min-w-0 truncate text-slate-900 dark:text-[#edf2fb] no-underline hover:underline"
+                    className="min-w-0 truncate text-slate-900 dark:text-foreground no-underline hover:underline"
                   >
                     {agent.name}
                   </Link>
@@ -684,17 +684,17 @@ function SkillPane({
           </div>
         </div>
 
-      <div className="border-b border-slate-200/90 px-3 py-2 dark:border-white/[0.08]">
+      <div className="border-b border-slate-200/90 px-3 py-2 dark:border-border">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="truncate font-mono text-sm text-slate-900 dark:text-[#edf2fb]">{file?.path ?? "SKILL.md"}</div>
+            <div className="truncate font-mono text-sm text-slate-900 dark:text-foreground">{file?.path ?? "SKILL.md"}</div>
           </div>
           <div className="flex items-center gap-2">
             {file?.markdown && !editMode && (
-              <div className="flex items-center overflow-hidden rounded-md border border-slate-200/90 bg-slate-100 dark:border-white/[0.08] dark:bg-[#090c12]">
+              <div className="flex items-center overflow-hidden rounded-md border border-slate-200/90 bg-slate-100 dark:border-border dark:bg-background">
                 <button
                   type="button"
-                  className={cn("px-3 py-1.5 text-sm", viewMode === "preview" && "bg-white text-slate-900 shadow-[inset_0_-2px_0_#65a30d] dark:bg-[#0e131d] dark:text-[#edf2fb] dark:shadow-[inset_0_-2px_0_#a3e635]", viewMode !== "preview" && "text-slate-500 dark:text-[#8b97ad]")}
+                  className={cn("px-3 py-1.5 text-sm", viewMode === "preview" && "bg-white text-slate-900 shadow-[inset_0_-2px_0_var(--pw-cobalt)] dark:bg-card dark:text-foreground dark:shadow-[inset_0_-2px_0_var(--pw-cobalt)]", viewMode !== "preview" && "text-slate-500 dark:text-muted-foreground")}
                   onClick={() => setViewMode("preview")}
                 >
                   <span className="flex items-center gap-1.5">
@@ -704,7 +704,7 @@ function SkillPane({
                 </button>
                 <button
                   type="button"
-                  className={cn("border-l border-slate-200/90 dark:border-white/[0.08] px-3 py-1.5 text-sm", viewMode === "code" && "bg-white text-slate-900 shadow-[inset_0_-2px_0_#65a30d] dark:bg-[#0e131d] dark:text-[#edf2fb] dark:shadow-[inset_0_-2px_0_#a3e635]", viewMode !== "code" && "text-slate-500 dark:text-[#8b97ad]")}
+                  className={cn("border-l border-slate-200/90 dark:border-border px-3 py-1.5 text-sm", viewMode === "code" && "bg-white text-slate-900 shadow-[inset_0_-2px_0_var(--pw-cobalt)] dark:bg-card dark:text-foreground dark:shadow-[inset_0_-2px_0_var(--pw-cobalt)]", viewMode !== "code" && "text-slate-500 dark:text-muted-foreground")}
                   onClick={() => setViewMode("code")}
                 >
                   <span className="flex items-center gap-1.5">
@@ -716,7 +716,7 @@ function SkillPane({
             )}
             {editMode && file?.editable && (
               <>
-                <Button variant="ghost" size="sm" className="text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]" onClick={() => setEditMode(false)} disabled={savePending}>
+                <Button variant="ghost" size="sm" className="text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground" onClick={() => setEditMode(false)} disabled={savePending}>
                   Cancel
                 </Button>
                 <Button size="sm" className={`h-7 text-xs ${CTA}`} onClick={() => { if (!canWrite) return; onSave(); }} disabled={savePending || !canWrite} title={!canWrite ? "Member, admin, or owner role required to edit skills" : undefined}>
@@ -733,7 +733,7 @@ function SkillPane({
         {fileLoading ? (
           <PageSkeleton variant="detail" />
         ) : !file ? (
-          <div className="text-sm text-slate-500 dark:text-[#8b97ad]">Select a file to inspect.</div>
+          <div className="text-sm text-slate-500 dark:text-muted-foreground">Select a file to inspect.</div>
         ) : editMode && file.editable ? (
           file.markdown ? (
             <MarkdownEditor
@@ -1035,11 +1035,11 @@ export function CompanySkills() {
   const skillList = skillsQuery.data ?? [];
   const editableCount = skillList.filter((skill) => skill.editable).length;
   const skillStrip = [
-    { label: "Skills", value: skillsQuery.data ? skillList.length : "—", dot: "bg-blue-500 dark:bg-[#60a5fa]" },
-    { label: "Editable", value: skillsQuery.data ? editableCount : "—", dot: "bg-lime-500 dark:bg-[#a3e635]" },
-    { label: "Read only", value: skillsQuery.data ? skillList.length - editableCount : "—", dot: "bg-slate-400 dark:bg-[#8b97ad]" },
-    { label: "GitHub pinned", value: skillsQuery.data ? skillList.filter((skill) => skill.sourceBadge === "github").length : "—", dot: "bg-amber-500 dark:bg-[#f59e0b]" },
-    { label: "Agent attachments", value: skillsQuery.data ? skillList.reduce((sum, skill) => sum + skill.attachedAgentCount, 0) : "—", dot: "bg-blue-500 dark:bg-[#60a5fa]" },
+    { label: "Skills", value: skillsQuery.data ? skillList.length : "—", dot: "bg-cyan-500 dark:bg-cyan-400" },
+    { label: "Editable", value: skillsQuery.data ? editableCount : "—", dot: "bg-emerald-500 dark:bg-emerald-400" },
+    { label: "Read only", value: skillsQuery.data ? skillList.length - editableCount : "—", dot: "bg-slate-400 dark:bg-muted-foreground" },
+    { label: "GitHub pinned", value: skillsQuery.data ? skillList.filter((skill) => skill.sourceBadge === "github").length : "—", dot: "bg-amber-500 dark:bg-amber-400" },
+    { label: "Agent attachments", value: skillsQuery.data ? skillList.reduce((sum, skill) => sum + skill.attachedAgentCount, 0) : "—", dot: "bg-cyan-500 dark:bg-cyan-400" },
   ];
 
   return (
@@ -1057,29 +1057,29 @@ export function CompanySkills() {
               href="https://skills.sh"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-start justify-between px-3 py-3 text-slate-900 dark:text-[#edf2fb] no-underline transition-colors hover:bg-slate-100 dark:hover:bg-[#141b29] border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e131d] rounded-md"
+              className="flex items-start justify-between px-3 py-3 text-slate-900 dark:text-foreground no-underline transition-colors hover:bg-slate-100 dark:hover:bg-muted border border-slate-200/90 dark:border-border bg-white dark:bg-card rounded-md"
             >
               <span className="min-w-0">
                 <span className="block font-medium">Browse skills.sh</span>
-                <span className="mt-1 block text-slate-500 dark:text-[#8b97ad]">
+                <span className="mt-1 block text-slate-500 dark:text-muted-foreground">
                   Find install commands and paste one here.
                 </span>
               </span>
-              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-[#8b97ad]" />
+              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-muted-foreground" />
             </a>
             <a
               href="https://github.com/search?q=SKILL.md&type=code"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-start justify-between px-3 py-3 text-slate-900 dark:text-[#edf2fb] no-underline transition-colors hover:bg-slate-100 dark:hover:bg-[#141b29] border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e131d] rounded-md"
+              className="flex items-start justify-between px-3 py-3 text-slate-900 dark:text-foreground no-underline transition-colors hover:bg-slate-100 dark:hover:bg-muted border border-slate-200/90 dark:border-border bg-white dark:bg-card rounded-md"
             >
               <span className="min-w-0">
                 <span className="block font-medium">Search GitHub</span>
-                <span className="mt-1 block text-slate-500 dark:text-[#8b97ad]">
+                <span className="mt-1 block text-slate-500 dark:text-muted-foreground">
                   Look for repositories with `SKILL.md`, then paste the repo URL here.
                 </span>
               </span>
-              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-[#8b97ad]" />
+              <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-muted-foreground" />
             </a>
           </div>
           <DialogFooter showCloseButton />
@@ -1093,14 +1093,14 @@ export function CompanySkills() {
           <div key={cell.label} className="cockpit-cell min-w-[5.5rem] flex-1 justify-center">
             <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${cell.dot}`} />
             <span className="truncate uppercase tracking-wide">{cell.label}</span>
-            <b className="ml-1 min-w-0 truncate font-semibold text-slate-950 dark:text-[#edf2fb]">{cell.value}</b>
+            <b className="ml-1 min-w-0 truncate font-semibold text-slate-950 dark:text-foreground">{cell.value}</b>
           </div>
         ))}
       </div>
 
       {/* 40px unified toolbar: Skills / Tools surface switch */}
       <div className={TOOLBAR_CLASS}>
-        <div role="group" aria-label="Skills surfaces" className="flex shrink-0 items-center gap-0.5 rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-100 dark:bg-[#090c12] p-0.5">
+        <div role="group" aria-label="Skills surfaces" className="flex shrink-0 items-center gap-0.5 rounded-md border border-slate-200/90 dark:border-border bg-slate-100 dark:bg-background p-0.5">
           {([
             { key: "skills", label: "Skills", icon: Boxes },
             { key: "tools", label: "Tools", icon: Wrench },
@@ -1110,11 +1110,11 @@ export function CompanySkills() {
             </button>
           ))}
         </div>
-        <h1 className="ml-3 truncate text-sm font-semibold text-slate-900 dark:text-[#edf2fb]">Company Skills</h1>
-        <span className="truncate text-xs text-slate-500 dark:text-[#8b97ad]">Skill library shared by agents in this company</span>
+        <h1 className="ml-3 truncate text-sm font-semibold text-slate-900 dark:text-foreground">Company Skills</h1>
+        <span className="truncate text-xs text-slate-500 dark:text-muted-foreground">Skill library shared by agents in this company</span>
         {!canWrite && (
           <span
-            className="ml-auto inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#fde68a]"
+            className="ml-auto inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-300"
             title="Member, admin, or owner role required to import, create, edit, or update skills"
           >
             Read-only{currentRole ? ` (${currentRole})` : ""}
@@ -1127,11 +1127,11 @@ export function CompanySkills() {
       ) : (
       <div className="grid min-h-[calc(100vh-13rem)] min-w-0 gap-3 tabular-nums xl:grid-cols-[21rem_minmax(0,1fr)] 2xl:grid-cols-[22rem_minmax(0,1fr)]">
         <aside className={cn(CARD, "min-w-0 overflow-hidden")}>
-          <div className="border-b border-slate-200/90 dark:border-white/[0.08] px-4 py-3">
+          <div className="border-b border-slate-200/90 dark:border-border px-4 py-3">
             <div className="flex min-w-0 items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className={LABEL}>Skills</h2>
-                <p className="truncate text-xs text-slate-500 dark:text-[#8b97ad] tabular-nums">
+                <p className="truncate text-xs text-slate-500 dark:text-muted-foreground tabular-nums">
                   {skillsQuery.data?.length ?? 0} available
                 </p>
               </div>
@@ -1139,7 +1139,7 @@ export function CompanySkills() {
                 <Button
                   variant="ghost"
                   size="icon-sm" type="button" aria-label="Scan project workspaces for skills"
-                  className="text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]"
+                  className="text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground"
                   onClick={() => {
                     if (!canWrite) return;
                     scanProjects.mutate();
@@ -1149,34 +1149,34 @@ export function CompanySkills() {
                 >
                   <RefreshCw className={cn("h-4 w-4", scanProjects.isPending && "animate-spin")} />
                 </Button>
-                <Button variant="ghost" size="icon-sm" type="button" aria-label="Create a new skill" className="text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]" onClick={() => { if (!canWrite) return; setCreateOpen((value) => !value); }} disabled={!canWrite} title={!canWrite ? "Member, admin, or owner role required to create skills" : "Create a new skill"}>
+                <Button variant="ghost" size="icon-sm" type="button" aria-label="Create a new skill" className="text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground" onClick={() => { if (!canWrite) return; setCreateOpen((value) => !value); }} disabled={!canWrite} title={!canWrite ? "Member, admin, or owner role required to create skills" : "Create a new skill"}>
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
             </div>
 
-            <div className="mt-3 flex min-w-0 items-center gap-2 rounded-md border border-slate-200/90 bg-white px-2 pb-2 pt-2 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:border-white/[0.08] dark:bg-[#0e131d] dark:focus-within:border-[#60a5fa] dark:focus-within:ring-[#60a5fa]/25">
-              <Search className="h-4 w-4 shrink-0 text-slate-500 dark:text-[#8b97ad]" />
+            <div className="mt-3 flex min-w-0 items-center gap-2 rounded-md border border-slate-200/90 bg-white px-2 pb-2 pt-2 focus-within:border-cyan-500 focus-within:ring-2 focus-within:ring-cyan-500/20 dark:border-border dark:bg-card dark:focus-within:border-cyan-400 dark:focus-within:ring-cyan-400/25">
+              <Search className="h-4 w-4 shrink-0 text-slate-500 dark:text-muted-foreground" />
               <input
                 aria-label="Filter skills" value={skillFilter}
                 onChange={(event) => setSkillFilter(event.target.value)}
                 placeholder="Filter skills"
-                className="w-full bg-transparent text-sm text-slate-900 dark:text-[#edf2fb] outline-none placeholder:text-slate-400 dark:placeholder:text-[#8b97ad]"
+                className="w-full bg-transparent text-sm text-slate-900 dark:text-foreground outline-none placeholder:text-slate-400 dark:placeholder:text-muted-foreground"
               />
             </div>
 
-            <div className="mt-3 flex min-w-0 items-center gap-2 rounded-md border border-slate-200/90 bg-white px-2 pb-2 pt-2 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:border-white/[0.08] dark:bg-[#0e131d] dark:focus-within:border-[#60a5fa] dark:focus-within:ring-[#60a5fa]/25">
+            <div className="mt-3 flex min-w-0 items-center gap-2 rounded-md border border-slate-200/90 bg-white px-2 pb-2 pt-2 focus-within:border-cyan-500 focus-within:ring-2 focus-within:ring-cyan-500/20 dark:border-border dark:bg-card dark:focus-within:border-cyan-400 dark:focus-within:ring-cyan-400/25">
               <input
                 aria-label="Skill source to import" value={source}
                 onChange={(event) => setSource(event.target.value)}
                 placeholder="Paste path, GitHub URL, or skills.sh command"
                 disabled={!canWrite}
-                className="w-full bg-transparent text-sm text-slate-900 dark:text-[#edf2fb] outline-none placeholder:text-slate-400 dark:placeholder:text-[#8b97ad] disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full bg-transparent text-sm text-slate-900 dark:text-foreground outline-none placeholder:text-slate-400 dark:placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
               />
               <Button
                 size="sm" type="button" aria-label="Add skill source"
                 variant="ghost"
-                className="shrink-0 text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]"
+                className="shrink-0 text-slate-500 dark:text-muted-foreground hover:text-slate-950 dark:hover:text-foreground"
                 onClick={handleAddSkillSource}
                 disabled={importSkill.isPending || !canWrite}
                 title={!canWrite ? "Member, admin, or owner role required to import skills" : undefined}
@@ -1185,7 +1185,7 @@ export function CompanySkills() {
               </Button>
             </div>
             {scanStatusMessage && (
-              <p aria-live="polite" className="mt-3 truncate text-xs text-slate-500 dark:text-[#8b97ad] tabular-nums">
+              <p aria-live="polite" className="mt-3 truncate text-xs text-slate-500 dark:text-muted-foreground tabular-nums">
                 {scanStatusMessage}
               </p>
             )}
