@@ -284,7 +284,7 @@ function NewSkillForm({
         <Input
           aria-label="Skill source path" value={sourceLocator}
           onChange={(event) => setSourceLocator(event.target.value)}
-          placeholder="/srv/papercompany/company-skills/my-skill"
+          placeholder="/var/lib/paperwork/company-skills/my-skill"
           className="h-9 rounded-none border-0 border-b border-slate-200/90 dark:border-white/[0.08] px-0 text-slate-900 dark:text-[#edf2fb] shadow-none focus-visible:ring-0"
         />
         <Textarea

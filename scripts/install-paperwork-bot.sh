@@ -7,7 +7,7 @@
 #                                         [--folder PATH] [--pair-code CODE]
 set -euo pipefail
 
-SERVER_URL="https://paperwork.insightflo.si"
+SERVER_URL="${PAPERWORK_SERVER_URL:-}"
 ENDPOINT_NAME="$(hostname -s)"
 PAIR_CODE=""
 FOLDERS=()
@@ -15,7 +15,7 @@ FOLDERS=()
 usage() {
   cat <<'EOF'
 Usage: install-paperwork-bot.sh [options]
-  --server URL       Paperwork server URL (default: https://paperwork.insightflo.si)
+  --server URL       Paperwork server URL (or set PAPERWORK_SERVER_URL, e.g. https://paperwork.example.com)
   --name NAME        Endpoint name (default: short hostname)
   --folder PATH      Allowed folder, repeatable
   --pair-code CODE   Pairing code shown on the Paperwork board (optional)
@@ -32,6 +32,12 @@ while [ $# -gt 0 ]; do
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [ -z "$SERVER_URL" ]; then
+  echo "error: --server URL or PAPERWORK_SERVER_URL is required (e.g. https://paperwork.example.com)" >&2
+  usage >&2
+  exit 2
+fi
 
 OS="$(uname -s)"
 case "$(uname -m)" in

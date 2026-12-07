@@ -44,8 +44,8 @@ export function isActionableClaimedArtifactPath(value: string): boolean {
   if (/\{\$date\}|YYYY(?:MM|-MM-DD)?|MMDD/u.test(value)) return false;
 
   const nonDeliverablePathMarkers = [
-    "/papercompany-runtime/skills/",
-    "/papercompany-operations/scripts/paperclip-addon/agents/",
+    "/skills/",
+    "/scripts/paperclip-addon/agents/",
     "/instructions/",
     "/node_modules/",
     "/.git/",

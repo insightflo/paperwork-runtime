@@ -121,7 +121,7 @@ export function stepTimeoutSignalsFromStep(step: {
 }
 
 // [provider 403 ladder] 일시적 provider 403(auth/forbidden·quota) 실패가 기존 자동 재시작 계기
-//   소진 후에도 방치되지 않도록 하는 bounded backoff 사다리 노브. 근거(2026-08-25 gazua-evening
+//   소진 후에도 방치되지 않도록 하는 bounded backoff 사다리 노브. 근거(2026-08-25 scheduled-evening-mission
 //   mission 50fc2476 run 64c1b0bf): 403 종단 후 ~45분 무관한 주기 wake까지 정체.
 export const DEFAULT_PROVIDER_403_RETRY_DELAYS_MIN = [5, 15, 30];
 export const DEFAULT_PROVIDER_403_LADDER_REASON_CODES = [

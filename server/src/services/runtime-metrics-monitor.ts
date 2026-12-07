@@ -94,7 +94,7 @@ export function createRuntimeMetricsMonitor(read: () => Promise<CounterSample>, 
   };
 }
 
-const DEFAULT_ALERT_ENV = "/srv/papercompany/projects/research-company/tools/notifications/.env";
+const DEFAULT_ALERT_ENV = "";
 const MISSION_STATES = ["planning", "active", "paused", "completed", "cancelled", "other"] as const;
 const WORKFLOW_STATES = ["pending", "running", "completed", "failed", "cancelled", "other"] as const;
 const RULE_SEVERITIES = ["MUST", "SHOULD", "MAY", "other"] as const;
@@ -244,6 +244,7 @@ export function createTelegramMetricsSender(): MonitorAlertSender {
   const envFile = process.env.PAPERCOMPANY_METRICS_ALERT_ENV_FILE || DEFAULT_ALERT_ENV;
   return async (message) => {
     try {
+      if (!envFile) throw new Error("alert env file not configured");
       const handle = await open(envFile, constants.O_RDONLY | constants.O_NOFOLLOW);
       let token: string;
       let chat: string;

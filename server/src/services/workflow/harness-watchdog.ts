@@ -74,7 +74,7 @@ function requireNonNegativeInteger(name: string, value: number): void {
 /**
  * Evaluate output-idle and wall-clock watchdog state for one workflow step.
  *
- * Non-positive thresholds disable their respective watchdog, matching `dg wrap`.
+ * Non-positive thresholds disable their respective watchdog, matching the wrapper watchdog contract.
  * The exact threshold is reached inclusively. When both fire, `stalled` wins,
  * matching dgate's failure-cause precedence. Returned durations are clamped at
  * zero so small clock skew cannot produce negative idle or elapsed values.

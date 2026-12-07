@@ -23,7 +23,10 @@ const RUST_BIN_TIMEOUT_MS = 25_000;
 const RUST_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 const RUST_MAX_STDERR_BYTES = 64 * 1024;
 const PROVIDER_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
-const COMMON_PI_PATHS = ["/home/opc/.npm-global/bin/pi", "/home/opc/.bun/bin/pi", path.join(os.homedir(), ".bun", "bin", "pi")];
+const COMMON_PI_PATHS = [
+  path.join(os.homedir(), ".npm-global", "bin", "pi"),
+  path.join(os.homedir(), ".bun", "bin", "pi"),
+];
 const VALID_RUNTIME_IDS = new Set<CliRuntimeId>([
   "pi", "codex", "claude", "opencode", "commandcode", "antigravity", "gemini", "hermes", "cursor",
 ]);

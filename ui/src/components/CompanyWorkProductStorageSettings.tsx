@@ -218,7 +218,7 @@ export function CompanyWorkProductStorageSettings({ companyId }: { companyId: st
               </label>
               <label className="block space-y-1.5 text-sm">
                 <span className="block text-xs font-medium text-slate-600 dark:text-[#9aa7bd]">Key prefix (optional)</span>
-                <Input className={FIELD_CLASS} value={form.keyPrefix} onChange={(event) => setForm({ ...form, keyPrefix: event.target.value })} placeholder="research-company" />
+                <Input className={FIELD_CLASS} value={form.keyPrefix} onChange={(event) => setForm({ ...form, keyPrefix: event.target.value })} placeholder="my-company" />
               </label>
             </div>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-[#cbd5e1]">
