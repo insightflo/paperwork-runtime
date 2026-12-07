@@ -176,6 +176,28 @@ export class ChannelRegistry {
   }
 
   /**
+   * Disconnect a company's live Telegram bot and outbound handler.
+   * Returns true when live state was removed.
+   */
+  async disconnectTelegramCompany(companyId: string): Promise<boolean> {
+    const bot = this.bots.get(companyId);
+    const hadBot = Boolean(bot);
+    const hadHandler = this.liveEventHandlers.delete(companyId);
+    this.bots.delete(companyId);
+
+    if (bot) {
+      try {
+        await bot.stop();
+        logger.info({ msg: "Telegram bot disconnected", companyId });
+      } catch (err) {
+        logger.warn({ msg: "Error disconnecting Telegram bot", companyId, error: err });
+      }
+    }
+
+    return hadBot || hadHandler;
+  }
+
+  /**
    * Default message handler — logs inbound messages when no command handler is registered.
    */
   private async defaultMessageHandler(
@@ -201,6 +223,13 @@ export function getChannelRegistry(): ChannelRegistry {
   if (!registry) {
     throw new Error("Channel registry not initialized — call createChannelRegistry first");
   }
+  return registry;
+}
+
+/**
+ * Get the global channel registry when it has already been initialized.
+ */
+export function getOptionalChannelRegistry(): ChannelRegistry | null {
   return registry;
 }
 
