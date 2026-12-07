@@ -67,15 +67,15 @@ export function collabChannelsService(
   db: Db,
   endpointStore?: Pick<EndpointBotPairingService, "listEndpoints" | "enqueueLocalTask">,
 ) {
-  async function loadChannel(companyId: string, channelId: string) {
-    const [channel] = await db.select().from(collabChannels).where(and(
+  async function loadChannel(companyId: string, channelId: string, database: Pick<Db, "select"> = db) {
+    const [channel] = await database.select().from(collabChannels).where(and(
       eq(collabChannels.id, channelId), eq(collabChannels.companyId, companyId), isNull(collabChannels.archivedAt),
     )).limit(1);
     return channel ?? null;
   }
 
-  async function loadThread(companyId: string, channelId: string, threadId: string) {
-    const [thread] = await db.select().from(collabThreads).where(and(
+  async function loadThread(companyId: string, channelId: string, threadId: string, database: Pick<Db, "select"> = db) {
+    const [thread] = await database.select().from(collabThreads).where(and(
       eq(collabThreads.id, threadId), eq(collabThreads.companyId, companyId), eq(collabThreads.channelId, channelId),
     )).limit(1);
     return thread ?? null;
@@ -260,36 +260,39 @@ export function collabChannelsService(
   }
 
   async function interruptThread(companyId: string, channelId: string, threadId: string, actorType: CollabThreadAuthorType = "user") {
-    const [thread, channel] = await Promise.all([loadThread(companyId, channelId, threadId), loadChannel(companyId, channelId)]);
-    if (!thread) throw notFound("Thread not found");
-    if (!channel) throw notFound("Channel not found");
-    const now = new Date();
-    const cancelled = await db.update(agentWakeupRequests).set({
-      status: "cancelled", finishedAt: now, updatedAt: now, error: actorType === "agent" ? "thread_interrupted_by_agent" : "thread_interrupted_by_operator",
-    }).where(and(
-      eq(agentWakeupRequests.companyId, companyId),
-      eq(agentWakeupRequests.triggerDetail, WAKEUP_TRIGGER),
-      eq(agentWakeupRequests.status, "queued"),
-      sql`${agentWakeupRequests.payload}->>'threadId' = ${threadId}`,
-    )).returning({ id: agentWakeupRequests.id });
-    const transition = evaluateThreadInterrupt(thread.status as ChannelThreadStatus);
-    const updated = transition.changed
-      ? (await db.update(collabThreads).set({ status: transition.nextStatus, updatedAt: now })
-        .where(eq(collabThreads.id, thread.id)).returning())[0] ?? thread
-      : thread;
-    if (transition.changed || cancelled.length > 0) {
-      const [note] = await db.insert(collabMessages).values({
+    const result = await db.transaction(async (tx) => {
+      const [thread, channel] = await Promise.all([
+        loadThread(companyId, channelId, threadId, tx), loadChannel(companyId, channelId, tx),
+      ]);
+      if (!thread) throw notFound("Thread not found");
+      if (!channel) throw notFound("Channel not found");
+      const now = new Date();
+      const cancelled = await tx.update(agentWakeupRequests).set({
+        status: "cancelled", finishedAt: now, updatedAt: now, error: actorType === "agent" ? "thread_interrupted_by_agent" : "thread_interrupted_by_operator",
+      }).where(and(
+        eq(agentWakeupRequests.companyId, companyId),
+        eq(agentWakeupRequests.triggerDetail, WAKEUP_TRIGGER),
+        eq(agentWakeupRequests.status, "queued"),
+        sql`${agentWakeupRequests.payload}->>'threadId' = ${threadId}`,
+      )).returning({ id: agentWakeupRequests.id });
+      const transition = evaluateThreadInterrupt(thread.status as ChannelThreadStatus);
+      const updated = transition.changed
+        ? (await tx.update(collabThreads).set({ status: transition.nextStatus, updatedAt: now })
+          .where(eq(collabThreads.id, thread.id)).returning())[0] ?? thread
+        : thread;
+      if (!transition.changed && cancelled.length === 0) return { thread: updated, cancelledWakeups: cancelled.length, note: null };
+      const [note] = await tx.insert(collabMessages).values({
         companyId, channelId, threadId: thread.id, authorType: "system",
         actionKind: "message", body: actorType === "agent" ? "Agent interrupted this thread (queued wakeups cancelled; in-flight runs unaffected)." : "Operator interrupted this thread (queued wakeups cancelled; in-flight runs unaffected).", expectsReply: false,
       }).returning();
-      emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: updated.status });
-      emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: note.id, actionKind: "message" });
+      return { thread: updated, cancelledWakeups: cancelled.length, note };
+    });
+    if (result.note) {
+      emit(companyId, "collab.thread.updated", { channelId, threadId, status: result.thread.status });
+      emit(companyId, "collab.message.created", { channelId, threadId, messageId: result.note.id, actionKind: "message" });
     }
-    return { thread: updated, cancelledWakeups: cancelled.length, scope: "queued_wakeups_only" as const };
+    return { thread: result.thread, cancelledWakeups: result.cancelledWakeups, scope: "queued_wakeups_only" as const };
   }
 
-  return {
-    listChannels, createChannel, listThreads, createThread,
-    listMessages, postMessage, resumeThread, interruptThread,
-  };
+  return { listChannels, createChannel, listThreads, createThread, listMessages, postMessage, resumeThread, interruptThread };
 }

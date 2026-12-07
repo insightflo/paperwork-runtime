@@ -51,6 +51,7 @@ const taskInput = z.object({
   command: z.string().min(1).optional(), args: z.array(z.string()).optional(),
 }).strict();
 const folderUpdateInput = z.object({ allowedFolders: z.array(folder).max(64) }).strict();
+const taskIdParam = z.string().trim().min(1).max(128);
 const auditQuery = z.object({ deviceId: z.string().min(1).optional(),
   limit: z.coerce.number().int().positive().optional() }).strict();
 
@@ -185,11 +186,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     await assertCompanyWriteAccess(writeAccess, req, companyId);
     const revoked = await serviceCall(() => service.revokeEndpoint(companyId, deviceId));
     if (!revoked) throw notFound("Endpoint or task not found");
-    emitEndpoint(companyId, deviceId, "revoked");
     globalBotTerminalWsRegistry.revokeEndpointSocket(companyId, deviceId, "endpoint_revoked");
     if (db) await recordEndpointAdminActivity(db, {
       companyId, deviceId, action: "endpoint_bot.revoked", actorId: auditActorId(req), details: { revoked: true },
     });
+    emitEndpoint(companyId, deviceId, "revoked");
     res.json({ revoked: true, deviceId });
   }));
   router.patch("/companies/:companyId/endpoints/:deviceId/folders", run(async (req, res) => {
@@ -201,11 +202,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const allowedFolders = canonicalizeFolderGrants(body.allowedFolders);
     const updated = await serviceCall(() => service.updateEndpointFolders(companyId, deviceId, allowedFolders));
     if (!updated) throw notFound("Endpoint or task not found");
-    emitEndpoint(companyId, deviceId, "folders_updated");
     if (db) await recordEndpointAdminActivity(db, {
       companyId, deviceId, action: "endpoint_bot.folders_updated", actorId: auditActorId(req),
       details: { allowedFolders: updated.allowedFolders },
     });
+    emitEndpoint(companyId, deviceId, "folders_updated");
     res.json(publicEndpoint(updated));
   }));
   router.post("/companies/:companyId/endpoints/:deviceId/tasks", run(async (req, res) => {
@@ -216,10 +217,10 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       const task = await serviceCall(() => service.enqueueLocalTask({
         companyId, deviceId, kind: body.kind, targetPath: body.targetPath, command: body.command, args: body.args,
       }));
-      emitEndpoint(companyId, deviceId, "task_queued", task.taskId);
       globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(companyId, deviceId, task.taskId);
       await auditTask(companyId, deviceId, "enqueued", task,
         `enqueued ${body.kind} ${body.targetPath}${body.command ? ` via ${body.command}` : ""}`, auditActorId(req));
+      emitEndpoint(companyId, deviceId, "task_queued", task.taskId);
       res.status(201).json(task);
     } catch (error) {
       if (error instanceof HttpError && error.status === 403) {
@@ -230,16 +231,18 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     }
   }));
   router.post("/companies/:companyId/endpoints/:deviceId/tasks/:taskId/cancel", run(async (req, res) => {
-    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId"), taskId = param(req, "taskId");
+    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
     requireCompanyActor(req, companyId);
     assertBoard(req);
     await assertCompanyWriteAccess(writeAccess, req, companyId);
+    const taskId = parse(taskIdParam, param(req, "taskId"));
     const exists = (await serviceCall(() => service.listEndpoints(companyId))).some((e) => e.deviceId === deviceId);
     if (!exists) throw notFound("Endpoint or task not found");
     const notified = globalBotTerminalWsRegistry.cancelEndpointTask(companyId, deviceId, taskId);
     if (db) await recordEndpointAdminActivity(db, {
       companyId, deviceId, action: "endpoint_bot.task_cancelled", actorId: auditActorId(req), details: { taskId, notified },
     });
+    emitEndpoint(companyId, deviceId, "task_cancelled", taskId);
     res.json({ cancelled: true, deviceId, taskId, notified });
   }));
   router.post("/endpoints/pair", run(async (req, res) => {
@@ -268,10 +271,10 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const result = await serviceCall(() => service.ackTaskResult({
       companyId, deviceId, taskId, ok: body.ok, output: body.output, error: body.error,
     }));
-    emitEndpoint(companyId, deviceId, body.ok ? "task_completed" : "task_failed", taskId);
     await auditTask(companyId, deviceId, body.ok ? "completed" : "failed", result,
       `${body.ok ? "completed" : "failed"} ${result.kind} ${result.targetPath}`
         + (body.output ? ` output: ${body.output}` : "") + (body.error ? ` error: ${body.error}` : ""));
+    emitEndpoint(companyId, deviceId, body.ok ? "task_completed" : "task_failed", taskId);
     res.json(result);
   }));
   router.get("/companies/:companyId/endpoints/audit", run(async (req, res) => {

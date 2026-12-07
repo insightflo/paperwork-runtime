@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CornerDownRight, MessageSquare, Pause, Plus, Send } from "lucide-react";
 import { agentsApi } from "../api/agents";
-import { collabChannelsApi, type CollabActionKind, type CollabCreateChannelInput, type CollabCreateThreadInput, type CollabMessage, type CollabPostMessageInput, type CollabThread } from "../api/collabChannels";
+import { collabChannelsApi, type CollabActionKind, type CollabCreateChannelInput, type CollabChoiceOption, type CollabCreateThreadInput, type CollabMessage, type CollabPostMessageInput, type CollabThread } from "../api/collabChannels";
 import { decideExceptionHuddle, getExceptionHuddle, type ExceptionHuddleRecord } from "../api/exceptionHuddles";
 import { useCompany } from "../context/CompanyContext";
 import { useParams } from "@/lib/router";
@@ -46,7 +46,8 @@ function MessageRow({ message, author, onSelectChoice, disabled }: {
 }) {
   const badge = ACTION_BADGE[message.actionKind];
   const rawChoices = message.metadata?.choices;
-  const choices = Array.isArray(rawChoices) ? rawChoices : [];
+  const choices = (Array.isArray(rawChoices) ? rawChoices : []).filter((c): c is CollabChoiceOption =>
+    typeof c?.id === "string" && typeof c?.label === "string" && typeof c?.value === "string" && !!c.id && !!c.label && !!c.value);
   return (
     <li data-testid="message-row" className="rounded-lg border border-slate-200/75 bg-slate-50/70 px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-white/[0.03] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -190,7 +191,7 @@ export function CollabChannels() {
   });
   const postMessageMutation = useMutation({
     mutationFn: ({ threadId, input }: { threadId: string; input: CollabPostMessageInput }) => collabChannelsApi.postMessage(companyId!, selectedChannel!.id, threadId, input),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["collab-messages"] }),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["collab-messages"] }); void queryClient.invalidateQueries({ queryKey: ["collab-threads"] }); },
   });
   const resumeThreadMutation = useMutation({
     mutationFn: ({ channelId, threadId }: { channelId: string; threadId: string }) => collabChannelsApi.resumeThread(companyId!, channelId, threadId),
@@ -278,14 +279,14 @@ export function CollabChannels() {
             <Button type="button" data-testid="resume-continue" size="sm" disabled={resumeThreadMutation.isPending} onClick={() => void runMutation(() => resumeThreadMutation.mutateAsync({ channelId: selectedChannel!.id, threadId: selectedThread.id }))}>승인 후 계속 (Continue)</Button>
           </div>}
           {isHuddleThread && <div className="border-b border-slate-200/80 bg-slate-50/55 px-2.5 py-2 dark:border-white/[0.07] dark:bg-white/[0.025]">
-            {huddleQuery.isLoading ? <p role="status" aria-live="polite" className="text-xs text-slate-500 dark:text-muted-foreground">예외 허들 정보를 불러오는 중입니다.</p>
-              : huddleQuery.error ? <p role="alert" className="text-xs text-destructive">예외 허들 정보를 불러오지 못했습니다.</p>
-                : huddleQuery.data ? <ExceptionHuddleCard huddle={huddleCardModel(selectedThread.id, huddleQuery.data.huddle, agents)} canDecide isSubmitting={decideHuddleMutation.isPending}
-                  onDecide={(decision) => decideHuddleMutation.mutateAsync({ threadId: selectedThread.id, actorAgentId: huddleQuery.data.huddle.participants.ownerAgentId, decision }).then(() => undefined)} /> : null}
+            {huddleQuery.isLoading ? <p role="status" aria-live="polite" className="text-xs text-slate-500 dark:text-muted-foreground">예외 허들 정보를 불러오는 중입니다.</p> : huddleQuery.error ? <p role="alert" className="text-xs text-destructive">예외 허들 정보를 불러오지 못했습니다.</p> : huddleQuery.data ? <ExceptionHuddleCard huddle={huddleCardModel(selectedThread.id, huddleQuery.data.huddle, agents)} canDecide isSubmitting={decideHuddleMutation.isPending} onDecide={(decision) => decideHuddleMutation.mutateAsync({ threadId: selectedThread.id, actorAgentId: huddleQuery.data.huddle.participants.ownerAgentId, decision }).then(() => undefined)} /> : null}
           </div>}
           {messagesQuery.error && <p role="alert" className="px-3 py-2 text-xs text-destructive">메시지를 불러오지 못했습니다.</p>}
           <ul className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-            {messages.map((message) => <MessageRow key={message.id} message={message} author={authorLabel(message)} onSelectChoice={(value) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input: { body: value, actionKind: "user_steer" } }))} disabled={postMessageMutation.isPending || selectedThread.status === "resolved" || selectedThread.status === "paused"} />)}
+            {messages.map((message, index) => {
+              const answered = messages.slice(index + 1).some((m) => m.authorType === "user");
+              return <MessageRow key={message.id} message={message} author={authorLabel(message)} onSelectChoice={(value) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input: { body: value, actionKind: "user_steer" } }))} disabled={postMessageMutation.isPending || selectedThread.status === "resolved" || selectedThread.status === "paused" || answered} />;
+            })}
           </ul>
           <Composer agents={agents} onSend={(input) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input }))} />
         </>}
