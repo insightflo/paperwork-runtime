@@ -694,10 +694,10 @@ export function IssueDetail() {
   return (
     <div className="space-y-3 tabular-nums">
       {/* 48px detail header — full-bleed inside <main> padding, sticky within the desktop scroll container. */}
-      <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-slate-200/90 bg-white/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.08] dark:bg-[#090c12]/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
-        <nav aria-label="Work item breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-slate-500 dark:text-[#8f9db3]">
-          <Link to={sourceBreadcrumb.href} state={location.state} className="shrink-0 hover:text-slate-950 dark:hover:text-[#eef2f8]">{sourceBreadcrumb.label}</Link>
-          <span aria-hidden className="shrink-0 text-[#4a5670]">/</span>
+      <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-border dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
+        <nav aria-label="Work item breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <Link to={sourceBreadcrumb.href} state={location.state} className="shrink-0 hover:text-foreground">{sourceBreadcrumb.label}</Link>
+          <span aria-hidden className="shrink-0 text-muted-foreground">/</span>
           <span className="shrink-0 font-mono tabular-nums">{issue.identifier ?? issue.id.slice(0, 8)}</span>
         </nav>
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -707,22 +707,22 @@ export function IssueDetail() {
           <div className="min-w-0 flex-1 truncate">
             {canWrite ? (
               <InlineEditor value={issue.title} onSave={(title) => updateIssue.mutateAsync({ title })} as="h2"
-                className="inline text-sm font-semibold text-slate-950 dark:text-[#eef2f8]" />
+                className="inline text-sm font-semibold text-foreground" />
             ) : (
-              <h2 className="inline text-sm font-semibold text-slate-950 dark:text-[#eef2f8]" title={writeRequiredTitle}>{issue.title}</h2>
+              <h2 className="inline text-sm font-semibold text-foreground" title={writeRequiredTitle}>{issue.title}</h2>
             )}
           </div>
         </div>
         <StatusBadge status={issue.status} />
         {hasLiveRuns && (
-          <span aria-live="polite" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-lime-500/30 dark:border-[#a3e635]/30 bg-lime-500/10 dark:bg-[#a3e635]/10 px-2 py-0.5 text-[10px] font-semibold text-lime-700 dark:text-[#a3e635]">
-            <span className="pw-live-dot" aria-hidden="true" />
+          <span aria-live="polite" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-500/10 dark:bg-cyan-400/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-cyan-500 animate-pulse dark:bg-cyan-400" aria-hidden="true" />
             실행 중
           </span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {/* Single deep-cobalt primary for this screen; reuses the existing new-issue dialog with this item as parent. */}
-          <Button type="button" aria-label="Sub-item" size="sm" className="h-7 shrink-0 bg-[#2563eb] px-2.5 text-xs font-semibold text-[#f8fafc] hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-50"
+          <Button type="button" aria-label="Sub-item" size="sm" className="h-7 shrink-0 bg-cyan-600 px-2.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={() => openNewIssue({ parentId: issue.id, projectId: issue.projectId ?? undefined })}
             disabled={!canWrite}
             title={!canWrite ? "Member, admin, or owner role required to create work items" : undefined}>
@@ -758,7 +758,7 @@ export function IssueDetail() {
       </header>
 
       {issue.hiddenAt && (
-        <div aria-live="polite" className="flex items-center gap-2 rounded-lg border border-[#f87171]/30 bg-[#f87171]/10 px-3 py-2 text-sm text-rose-600 dark:text-[#fb7185]">
+        <div aria-live="polite" className="flex items-center gap-2 rounded-lg border border-rose-600/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
           <EyeOff className="h-4 w-4 shrink-0" />
           This work item is hidden
         </div>
@@ -766,20 +766,20 @@ export function IssueDetail() {
 
       {/* Parent chain (oldest → immediate parent); the current item is the header title. */}
       {ancestors.length > 0 && (
-        <nav aria-label="Parent work items" className="flex items-center gap-1 overflow-hidden whitespace-nowrap text-xs text-slate-500 dark:text-[#8f9db3]">
+        <nav aria-label="Parent work items" className="flex items-center gap-1 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
           {[...ancestors].reverse().map((ancestor) => (
             <span key={ancestor.id} className="flex min-w-0 items-center gap-1">
-              <ChevronRight className="h-3 w-3 shrink-0 text-[#4a5670]" />
-              <Link to={`/issues/${ancestor.identifier ?? ancestor.id}`} state={location.state} title={ancestor.title} className="truncate hover:text-slate-950 dark:hover:text-[#eef2f8]">{ancestor.title}</Link>
+              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <Link to={`/issues/${ancestor.identifier ?? ancestor.id}`} state={location.state} title={ancestor.title} className="truncate hover:text-foreground">{ancestor.title}</Link>
             </span>
           ))}
         </nav>
       )}
 
       {/* 1-row key-metric summary strip (secondary cells fold below sm; the row never wraps or widens the page). */}
-      <div className="cockpit-strip tactile-card w-full gap-0 overflow-hidden rounded-xl border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Work item summary">
+      <div className="cockpit-strip tactile-card w-full gap-0 overflow-hidden rounded-xl border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Work item summary">
         {issue.projectId ? (
-          <Link to={`/projects/${issue.projectId}`} className="cockpit-cell min-w-0 hover:text-slate-950 dark:hover:text-[#eef2f8]">
+          <Link to={`/projects/${issue.projectId}`} className="cockpit-cell min-w-0 hover:text-foreground">
             <Hexagon className="h-3 w-3 shrink-0" /><span className={metricLabel}>Project</span><b className="truncate" title={projectName}>{projectName}</b>
           </Link>
         ) : (
@@ -800,7 +800,7 @@ export function IssueDetail() {
         <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Created</span><b>{formatDate(issue.createdAt)}</b></span>
       </div>
 
-      <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] px-3 py-2">
+      <section className="tactile-card border-border bg-card dark:border-border dark:bg-card px-3 py-2">
         {/* [RBAC] 설명 수정·이미지 첨부는 쓰기 권한 필요 — 읽기 전용은 표시만. */}
         {canWrite ? (
           <InlineEditor
@@ -837,14 +837,14 @@ export function IssueDetail() {
       <Collapsible
         open={showDataGraphContext}
         onOpenChange={setShowDataGraphContext}
-        className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]"
+        className="tactile-card border-border bg-card dark:border-border dark:bg-card"
       >
         <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-left">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">연결 맥락 (Data Graph · 2-hop)</span>
           <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", showDataGraphContext && "rotate-180")} />
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="border-t border-slate-200/90 px-3 py-2 dark:border-white/[0.08]">
+          <div className="border-t border-border px-3 py-2 dark:border-border">
             <DataGraphContextPanel
               companyId={issue.companyId}
               seedKind="issue"
@@ -859,7 +859,7 @@ export function IssueDetail() {
       {hasAttachments ? (
         <div
         className={cn(
-          "space-y-3 tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-3 transition-colors",
+          "space-y-3 tactile-card border-border bg-card dark:border-border dark:bg-card p-3 transition-colors",
         )}
         onDragEnter={(evt) => {
           evt.preventDefault();
@@ -886,7 +886,7 @@ export function IssueDetail() {
 
         <div className="space-y-2">
           {attachmentList.map((attachment) => (
-            <div key={attachment.id} className="rounded-[10px] border border-slate-200/80 bg-slate-50/85 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.82)] dark:border-white/[0.07] dark:bg-[#090c12] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+            <div key={attachment.id} className="rounded-[10px] border border-border bg-muted/40 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.82)] dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
               <div className="flex items-center justify-between gap-2">
                 <a
                   href={attachment.contentPath}
@@ -907,7 +907,7 @@ export function IssueDetail() {
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <p className="font-mono text-[11px] text-slate-500 dark:text-[#8f9db3]">
+              <p className="font-mono text-[11px] text-muted-foreground">
                 {attachment.contentType} · {(attachment.byteSize / 1024).toFixed(1)} KB
               </p>
               {isImageAttachment(attachment) && (
@@ -928,7 +928,7 @@ export function IssueDetail() {
 
       <Tabs value={detailTab} onValueChange={setDetailTab} className="space-y-3">
         {/* 32px cockpit toolbar with hairline tabs. */}
-        <div className="cockpit-toolbar tactile-card h-auto min-h-8 flex-wrap rounded-xl border-slate-200/90 bg-white px-1.5 py-1 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]">
+        <div className="cockpit-toolbar tactile-card h-auto min-h-8 flex-wrap rounded-xl border-border bg-card px-1.5 py-1 dark:border-border dark:bg-card">
         <TabsList variant="line" className="h-7 shrink-0">
           <TabsTrigger value="comments" className="gap-1.5 text-xs">
             <MessageSquare className="h-3.5 w-3.5" />
@@ -986,7 +986,7 @@ export function IssueDetail() {
           ) : childIssues.length === 0 ? (
             <p aria-live="polite" className="text-xs text-muted-foreground">No sub-items.</p>
           ) : (
-            <div className="overflow-hidden tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] divide-y divide-slate-200/80 dark:divide-white/[0.07]">
+            <div className="overflow-hidden tactile-card border-border bg-card dark:border-border dark:bg-card divide-y divide-border dark:divide-border">
               {childIssues.map((child) => (
                 <Link
                   key={child.id}
@@ -1016,7 +1016,7 @@ export function IssueDetail() {
 
         <TabsContent value="activity">
           {linkedRuns && linkedRuns.length > 0 && (
-            <div className="mb-3 tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] px-3 py-2">
+            <div className="mb-3 tactile-card border-border bg-card dark:border-border dark:bg-card px-3 py-2">
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">실행 비용</div>
               {!issueCostSummary.hasCost && !issueCostSummary.hasTokens ? (
                 <div className="text-xs text-muted-foreground">아직 실행 비용 데이터가 없습니다.</div>
@@ -1042,7 +1042,7 @@ export function IssueDetail() {
           {!activity || activity.length === 0 ? (
             <p aria-live="polite" className="text-xs text-muted-foreground">No activity yet.</p>
           ) : (
-            <div className="tactile-card overflow-hidden rounded-xl border-slate-200/90 bg-white divide-y divide-slate-200/80 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] dark:divide-white/[0.07]">
+            <div className="tactile-card overflow-hidden rounded-xl border-border bg-card divide-y divide-border dark:border-border dark:bg-card dark:divide-border">
               {activity.slice(0, 20).map((evt) => (
                 <div key={evt.id} className="flex items-center gap-1.5 px-3 py-2 text-xs text-muted-foreground">
                   <ActorIdentity evt={evt} agentMap={agentMap} />
@@ -1060,13 +1060,13 @@ export function IssueDetail() {
           id="work-products"
           open={secondaryOpen.workProducts}
           onOpenChange={(open) => setSecondaryOpen((prev) => ({ ...prev, workProducts: open }))}
-          className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]"
+          className="tactile-card border-border bg-card dark:border-border dark:bg-card"
         >
           <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-left">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">Work Products ({workProducts.length})</span>
             <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", secondaryOpen.workProducts && "rotate-180")} />
           </CollapsibleTrigger>
-          <CollapsibleContent><div className="border-t border-slate-200/90 dark:border-white/[0.08] divide-y divide-slate-200/80 dark:divide-white/[0.07]">
+          <CollapsibleContent><div className="border-t border-border dark:border-border divide-y divide-border dark:divide-border">
             {workProducts.map((product) => <div key={product.id} id={`work-product-${product.id}`} className="flex items-start justify-between gap-3 px-3 py-2 text-xs">
               <div><p className="font-medium">{product.title}</p><p className="text-muted-foreground">{product.summary ?? `${product.provider} · ${product.type}`}</p><p className="mt-1 font-mono text-[11px] text-muted-foreground tabular-nums">{product.id}</p></div>
               <Button size="sm" variant="outline" onClick={() => void openWorkProductInBrowser(product.id)}>원본 열기</Button>
@@ -1079,7 +1079,7 @@ export function IssueDetail() {
         <Collapsible
           open={secondaryOpen.approvals}
           onOpenChange={(open) => setSecondaryOpen((prev) => ({ ...prev, approvals: open }))}
-          className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]"
+          className="tactile-card border-border bg-card dark:border-border dark:bg-card"
         >
           <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-left">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">
@@ -1090,7 +1090,7 @@ export function IssueDetail() {
             />
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <div className="border-t border-slate-200/90 dark:border-white/[0.08] divide-y divide-slate-200/80 dark:divide-white/[0.07]">
+            <div className="border-t border-border dark:border-border divide-y divide-border dark:divide-border">
               {linkedApprovals.map((approval) => (
                 <Link
                   key={approval.id}
