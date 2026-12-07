@@ -46,6 +46,7 @@ describe("heartbeat per_call_time_fuse_exceeded fallback eligibility", () => {
       "turn_budget_exceeded",
       "per_call_time_fuse_exceeded",
       "adapter_failed",
+      "output_length_exceeded",
     ]);
     expect(adapterFallbackEligibility("turn_budget_exceeded", { consecutivePerCallTimeFuseCount: 5 })).toEqual({
       eligible: false,
@@ -77,27 +78,30 @@ describe("heartbeat per_call_time_fuse_exceeded fallback eligibility", () => {
     }
   });
 
-  it("promotes all 3 non-executable failure classes at consecutiveNonExecutableFailureCount >= 2", () => {
-    expect(adapterFallbackEligibility("adapter_failed", { consecutiveNonExecutableFailureCount: 1 })).toEqual({
-      eligible: true,
-      failureClass: "adapter_failed",
-      recoveryOrder: "transient_retry_then_fallback",
-    });
-    expect(adapterFallbackEligibility("turn_budget_exceeded", { consecutiveNonExecutableFailureCount: 2 })).toEqual({
-      eligible: true,
-      failureClass: "turn_budget_exceeded",
-      recoveryOrder: "consecutive_non_executable_fallback",
-    });
-    expect(adapterFallbackEligibility("per_call_time_fuse_exceeded", { consecutiveNonExecutableFailureCount: 2 })).toEqual({
-      eligible: true,
-      failureClass: "per_call_time_fuse_exceeded",
-      recoveryOrder: "consecutive_fuse_fallback",
-    });
-    expect(adapterFallbackEligibility("adapter_failed", { consecutiveNonExecutableFailureCount: 2 })).toEqual({
-      eligible: true,
-      failureClass: "adapter_failed",
-      recoveryOrder: "consecutive_non_executable_fallback",
-    });
+  it("promotes all 4 non-executable failure classes at consecutiveNonExecutableFailureCount >= 2", () => {
+    const direct = [
+      ["adapter_failed", "transient_retry_then_fallback"],
+      ["output_length_exceeded", "fallback_directly"],
+    ] as const;
+    for (const [errorCode, recoveryOrder] of direct) {
+      const expected = { eligible: true, failureClass: errorCode, recoveryOrder } as const;
+      expect(adapterFallbackEligibility(errorCode)).toEqual(expected);
+      expect(adapterFallbackEligibility(errorCode, { consecutiveNonExecutableFailureCount: 1 })).toEqual(expected);
+      expect(isAdapterFallbackEligibleFailureClass(errorCode)).toBe(true);
+    }
+    const promoted = [
+      ["turn_budget_exceeded", "consecutive_non_executable_fallback"],
+      ["per_call_time_fuse_exceeded", "consecutive_fuse_fallback"],
+      ["adapter_failed", "consecutive_non_executable_fallback"],
+      ["output_length_exceeded", "consecutive_non_executable_fallback"],
+    ] as const;
+    for (const [errorCode, recoveryOrder] of promoted) {
+      expect(adapterFallbackEligibility(errorCode, { consecutiveNonExecutableFailureCount: 2 })).toEqual({
+        eligible: true,
+        failureClass: errorCode,
+        recoveryOrder,
+      });
+    }
   });
 });
 
@@ -196,9 +200,9 @@ describe("execution target resolution and consecutive fuse row walk", () => {
     })).toBe(1);
   });
 
-  it("counts 3x3 cross-code consecutive non-executable streaks and tracks allPerCallTimeFuse accurately", () => {
+  it("counts 4x4 cross-code consecutive non-executable streaks and tracks allPerCallTimeFuse accurately", () => {
     const currentKey = JSON.stringify(["pi_local", "openai", "gpt-5.4"]);
-    const codes = ["turn_budget_exceeded", "per_call_time_fuse_exceeded", "adapter_failed"] as const;
+    const codes = ["turn_budget_exceeded", "per_call_time_fuse_exceeded", "adapter_failed", "output_length_exceeded"] as const;
     const makeRow = (id: string, errorCode: string, model = "gpt-5.4", status: ConsecutiveFuseScanRow["status"] = "failed"): ConsecutiveFuseScanRow => ({
       id, status, errorCode, retryOfRunId: null,
       contextSnapshot: { [EXECUTION_TARGET_CONTEXT_KEY]: { adapterType: "pi_local", provider: "openai", model } },
