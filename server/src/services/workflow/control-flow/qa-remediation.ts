@@ -47,6 +47,7 @@ import { QA_REMEDIATION_PREPARATION_EVENT_TYPE } from "./qa-remediation-preparat
 import { hashQaCorrectionPayload } from "./qa-correction-contract.js";
 import { collectQualifiableQaRemediations } from "./qa-remediation-qualification.js";
 import { readQaCorrectionWakeRef } from "../../work-products/qa-correction-producer-attempt.js";
+import { isSettledRemediationSupersededByNonMechanicalRejection } from "./qa-remediation-settled-history.js";
 
 export {
   QA_REMEDIATION_EVENT_TYPE,
@@ -124,8 +125,10 @@ export async function tryQaRemediationPass(input: TryQaRemediationInput): Promis
     if (currentQualification.status === "qualified") {
       throw new QaRemediationReconcileError("root_resolution_stale");
     }
-    if (!await hasRemediationHistory(db, request)) {
-      return { outcome: "not_applicable", detail: "guarded root and current history re-read found no applicable or attempted effect" };
+    if (!await hasRemediationHistory(db, request)
+      || await isSettledRemediationSupersededByNonMechanicalRejection(db, { ...request,
+        qaRuns: input.rejectedQas.map(({ qaRun }) => qaRun!) })) {
+      return { outcome: "not_applicable", detail: "guarded root and current history re-read found no applicable or attempted effect, or settled mechanical remediation was superseded by a non-mechanical rejection" };
     }
   }
   throw new QaRemediationReconcileRequired(request, syncIdentity);
