@@ -1,5 +1,5 @@
 // collab-channels REST routes: company-scoped channel/thread/huddle APIs.
-import { Router, type Request } from "express";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { exceptionHuddleDecisionSchema, exceptionHuddleStatusSchema } from "@paperwork/shared/validators/exception-huddle";
@@ -18,71 +18,41 @@ type ThreadRow = typeof collabThreads.$inferSelect;
 type MessageRow = typeof collabMessages.$inferSelect;
 
 const iso = (value: Date) => value.toISOString();
-
 const serializeChannel = (row: ChannelRow) => ({
-  id: row.id, companyId: row.companyId, slug: row.slug, name: row.name, description: row.description,
-  memberAgentIds: row.memberAgentIds, leadAgentId: row.leadAgentId,
-  createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
+  id: row.id, companyId: row.companyId, slug: row.slug, name: row.name, description: row.description, memberAgentIds: row.memberAgentIds, leadAgentId: row.leadAgentId, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
 });
-
 const serializeThread = (row: ThreadRow) => ({
-  id: row.id, companyId: row.companyId, channelId: row.channelId, title: row.title, status: row.status,
-  ownerAgentId: row.ownerAgentId, assignmentCount: row.assignmentCount, replyCount: row.replyCount,
-  createdByActorType: row.createdByActorType, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
+  id: row.id, companyId: row.companyId, channelId: row.channelId, title: row.title, status: row.status, ownerAgentId: row.ownerAgentId, assignmentCount: row.assignmentCount, replyCount: row.replyCount, createdByActorType: row.createdByActorType, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
 });
-
 const serializeMessage = (row: MessageRow) => ({
-  id: row.id, companyId: row.companyId, channelId: row.channelId, threadId: row.threadId,
-  authorType: row.authorType, authorId: row.authorId, actionKind: row.actionKind, targetAgentId: row.targetAgentId,
-  body: row.body, expectsReply: row.expectsReply, createdAt: iso(row.createdAt),
+  id: row.id, companyId: row.companyId, channelId: row.channelId, threadId: row.threadId, authorType: row.authorType, authorId: row.authorId, actionKind: row.actionKind, targetAgentId: row.targetAgentId, body: row.body, expectsReply: row.expectsReply, metadata: row.metadata ?? null, createdAt: iso(row.createdAt),
 });
 
 const createChannelSchema = z.object({
-  name: z.string().min(1),
-  description: z.string().optional(),
-  memberAgentIds: z.array(z.string().uuid()).min(1),
-  leadAgentId: z.string().uuid().nullable().optional(),
+  name: z.string().min(1), description: z.string().optional(),
+  memberAgentIds: z.array(z.string().uuid()).min(1), leadAgentId: z.string().uuid().nullable().optional(),
 });
-
 const createThreadSchema = z.object({
-  title: z.string().min(1),
-  body: z.string().min(1),
-  targetAgentId: z.string().uuid().nullable().optional(),
+  title: z.string().min(1), body: z.string().min(1), targetAgentId: z.string().uuid().nullable().optional(),
 });
-
+const choiceOptionSchema = z.object({
+  id: z.string().trim().min(1).max(64), label: z.string().trim().min(1).max(120), value: z.string().trim().min(1).max(200),
+}).strict();
 const postMessageSchema = z.object({
-  body: z.string().min(1),
-  actionKind: z.enum(["message", "user_steer"]).optional(),
-  targetAgentId: z.string().uuid().nullable().optional(),
+  body: z.string().min(1), actionKind: z.enum(["message", "user_steer"]).optional(),
+  targetAgentId: z.string().uuid().nullable().optional(), choices: z.array(choiceOptionSchema).max(8).optional(),
 });
 
 const uuid = z.string().uuid();
 const conveneHuddleSchema = z.object({
-  missionId: uuid,
-  workflowRunId: uuid,
-  sourceStepId: z.string().trim().min(1),
-  sourceIssueId: uuid.nullish(),
-  ownerAgentId: uuid,
-  producerAgentId: uuid,
-  validatorAgentId: uuid,
-  workProductLinks: z.array(z.string().min(1)).default([]),
-  failureSummary: z.string().trim().min(1),
-  errorCode: z.string().nullish(),
-  errorSummary: z.string().nullish(),
-  verdict: z.string().nullish(),
-  stepRole: z.string().nullish(),
-  failureKind: z.string().nullish(),
-  qaFailureCount: z.number().int().nullish(),
+  missionId: uuid, workflowRunId: uuid, sourceStepId: z.string().trim().min(1), sourceIssueId: uuid.nullish(),
+  ownerAgentId: uuid, producerAgentId: uuid, validatorAgentId: uuid,
+  workProductLinks: z.array(z.string().min(1)).default([]), failureSummary: z.string().trim().min(1),
+  errorCode: z.string().nullish(), errorSummary: z.string().nullish(), verdict: z.string().nullish(),
+  stepRole: z.string().nullish(), failureKind: z.string().nullish(), qaFailureCount: z.number().int().nullish(),
 }).strict();
-const huddleTurnSchema = z.object({
-  actorAgentId: uuid.optional(),
-  body: z.string().trim().min(1),
-}).strict();
-const huddleDecisionSchema = z.object({
-  actorAgentId: uuid.optional(),
-  decision: exceptionHuddleDecisionSchema,
-}).strict();
-const serializeHuddleMessage = (row: MessageRow) => ({ ...serializeMessage(row), metadata: row.metadata ?? null });
+const huddleTurnSchema = z.object({ actorAgentId: uuid.optional(), body: z.string().trim().min(1) }).strict();
+const huddleDecisionSchema = z.object({ actorAgentId: uuid.optional(), decision: exceptionHuddleDecisionSchema }).strict();
 
 const singleTrimmedQueryParam = (value: unknown, name: string) => {
   if (value === undefined) return undefined;
@@ -111,6 +81,15 @@ export function collabChannelsRoutes(db: Db) {
     });
   }
 
+  function parseBody<S extends z.ZodTypeAny>(schema: S, req: Request, res: Response): z.infer<S> | null {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
+      return null;
+    }
+    return parsed.data;
+  }
+
   function resolveHuddleActor(req: Request, requestedAgentId: string | undefined) {
     const actor = getActorInfo(req);
     if (actor.actorType === "agent") {
@@ -123,22 +102,18 @@ export function collabChannelsRoutes(db: Db) {
   }
 
   router.get("/companies/:companyId/collab-channels", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
     res.json((await svc.listChannels(companyId)).map(serializeChannel));
   });
 
   router.post("/companies/:companyId/collab-channels", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId } = req.params as Record<string, string>;
     await assertCompanyWriteAccess(access, req, companyId);
-    const parsed = createChannelSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
-      return;
-    }
+    const input = parseBody(createChannelSchema, req, res); if (!input) return;
     const actor = getActorInfo(req);
     const channel = await svc.createChannel(companyId, {
-      ...parsed.data,
+      ...input,
       createdByUserId: actor.actorType === "user" ? actor.actorId : null,
     });
     await logMutation(req, "collab.channel.created", "collab_channel", channel.id, { name: channel.name, slug: channel.slug });
@@ -146,57 +121,43 @@ export function collabChannelsRoutes(db: Db) {
   });
 
   router.get("/companies/:companyId/collab-channels/:channelId/threads", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId, channelId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
-    res.json((await svc.listThreads(companyId, req.params.channelId as string)).map(serializeThread));
+    res.json((await svc.listThreads(companyId, channelId)).map(serializeThread));
   });
 
   router.post("/companies/:companyId/collab-channels/:channelId/threads", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const channelId = req.params.channelId as string;
+    const { companyId, channelId } = req.params as Record<string, string>;
     await assertCompanyWriteAccess(access, req, companyId);
-    const parsed = createThreadSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
-      return;
-    }
+    const input = parseBody(createThreadSchema, req, res); if (!input) return;
     const actor = getActorInfo(req);
     const thread = await svc.createThread(companyId, channelId, {
-      ...parsed.data, authorType: actor.actorType, authorId: actor.actorId,
+      ...input, authorType: actor.actorType, authorId: actor.actorId,
     });
     await logMutation(req, "collab.thread.created", "collab_thread", thread.id, { channelId, title: thread.title });
     res.status(201).json(serializeThread(thread));
   });
 
   router.get("/companies/:companyId/collab-channels/:channelId/threads/:threadId/messages", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId, channelId, threadId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
-    const messages = await svc.listMessages(companyId, req.params.channelId as string, req.params.threadId as string);
-    res.json(messages.map(serializeMessage));
+    res.json((await svc.listMessages(companyId, channelId, threadId)).map(serializeMessage));
   });
 
   router.post("/companies/:companyId/collab-channels/:channelId/threads/:threadId/messages", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const channelId = req.params.channelId as string;
-    const threadId = req.params.threadId as string;
+    const { companyId, channelId, threadId } = req.params as Record<string, string>;
     await assertCompanyWriteAccess(access, req, companyId);
-    const parsed = postMessageSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
-      return;
-    }
+    const input = parseBody(postMessageSchema, req, res); if (!input) return;
     const actor = getActorInfo(req);
     const message = await svc.postMessage(companyId, channelId, threadId, {
-      ...parsed.data, authorType: actor.actorType, authorId: actor.actorId,
+      ...input, authorType: actor.actorType, authorId: actor.actorId,
     });
     await logMutation(req, "collab.message.posted", "collab_message", message.id, { channelId, threadId, actionKind: message.actionKind });
     res.status(201).json(serializeMessage(message));
   });
 
   router.post("/companies/:companyId/collab-channels/:channelId/threads/:threadId/resume", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const channelId = req.params.channelId as string;
-    const threadId = req.params.threadId as string;
+    const { companyId, channelId, threadId } = req.params as Record<string, string>;
     await assertCompanyWriteAccess(access, req, companyId);
     const actor = getActorInfo(req);
     const thread = await svc.resumeThread(companyId, channelId, threadId, actor.actorType === "user" ? actor.actorId : null);
@@ -204,15 +165,22 @@ export function collabChannelsRoutes(db: Db) {
     res.json(serializeThread(thread));
   });
 
+  router.post("/companies/:companyId/collab-channels/:channelId/threads/:threadId/interrupt", async (req, res) => {
+    const { companyId, channelId, threadId } = req.params as Record<string, string>;
+    await assertCompanyWriteAccess(access, req, companyId);
+    const actor = getActorInfo(req);
+    const result = await svc.interruptThread(companyId, channelId, threadId, actor.actorType);
+    await logMutation(req, "collab.thread.interrupted", "collab_thread", result.thread.id, {
+      channelId, actorType: actor.actorType, cancelledWakeups: result.cancelledWakeups, scope: result.scope,
+    });
+    res.json({ thread: serializeThread(result.thread), cancelledWakeups: result.cancelledWakeups, scope: result.scope });
+  });
+
   router.get("/companies/:companyId/collab-channels/missions/:missionId/huddles", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId, missionId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
-    const missionId = req.params.missionId as string;
     const parsedStatus = req.query.status === undefined ? undefined : exceptionHuddleStatusSchema.safeParse(req.query.status);
-    if (parsedStatus && !parsedStatus.success) {
-      res.status(400).json({ error: "Invalid huddle status filter" });
-      return;
-    }
+    if (parsedStatus && !parsedStatus.success) { res.status(400).json({ error: "Invalid huddle status filter" }); return; }
     const rawLimit = req.query.limit;
     const limit = typeof rawLimit === "string" && /^\d+$/.test(rawLimit) ? Number(rawLimit) : undefined;
     if (rawLimit !== undefined && (limit === undefined || !Number.isSafeInteger(limit) || limit <= 0)) {
@@ -225,40 +193,30 @@ export function collabChannelsRoutes(db: Db) {
   });
 
   router.post("/companies/:companyId/collab-channels/huddles", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId } = req.params as Record<string, string>;
     await assertCompanyWriteAccess(access, req, companyId);
-    const parsed = conveneHuddleSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
-      return;
-    }
-    const result = await conveneExceptionHuddle(db, { ...parsed.data, companyId });
-    if (!result.convened) {
-      res.status(200).json(result);
-      return;
-    }
+    const input = parseBody(conveneHuddleSchema, req, res); if (!input) return;
+    const result = await conveneExceptionHuddle(db, { ...input, companyId });
+    if (!result.convened) { res.status(200).json(result); return; }
     await logMutation(req, "collab.huddle.convened", "collab_thread", result.threadId, {
-      channelId: result.channelId, missionId: parsed.data.missionId, sourceStepId: parsed.data.sourceStepId,
+      channelId: result.channelId, missionId: input.missionId, sourceStepId: input.sourceStepId,
     });
     res.status(201).json(result);
   });
 
   router.get("/companies/:companyId/collab-channels/huddles/telemetry", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
     const rawMissionId = req.query.missionId;
     if (rawMissionId !== undefined && typeof rawMissionId !== "string") { res.status(400).json({ error: "missionId must be a string" }); return; }
     const trimmedMissionId = typeof rawMissionId === "string" ? rawMissionId.trim() : "";
     const missionId = trimmedMissionId.length > 0 ? trimmedMissionId : undefined;
-    const summary = await getExceptionHuddleTelemetrySummary(db, {
-      companyId,
-      ...(missionId ? { missionId } : {}),
-    });
+    const summary = await getExceptionHuddleTelemetrySummary(db, { companyId, ...(missionId ? { missionId } : {}) });
     res.json({ companyId, missionId: missionId ?? null, summary });
   });
 
   router.get("/companies/:companyId/collab-channels/huddles/audit", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
     const missionId = singleTrimmedQueryParam(req.query.missionId, "missionId");
     const threadId = singleTrimmedQueryParam(req.query.threadId, "threadId");
@@ -268,59 +226,32 @@ export function collabChannelsRoutes(db: Db) {
   });
 
   router.get("/companies/:companyId/collab-channels/huddles/:threadId", async (req, res) => {
-    const companyId = req.params.companyId as string;
+    const { companyId, threadId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
-    const result = await getExceptionHuddle(db, companyId, req.params.threadId as string);
-    if (!result) {
-      res.status(404).json({ error: "Huddle not found" });
-      return;
-    }
-    res.json({
-      thread: serializeThread(result.thread),
-      huddle: result.huddle,
-      messages: result.messages.map(serializeHuddleMessage),
-    });
+    const result = await getExceptionHuddle(db, companyId, threadId);
+    if (!result) { res.status(404).json({ error: "Huddle not found" }); return; }
+    res.json({ thread: serializeThread(result.thread), huddle: result.huddle, messages: result.messages.map(serializeMessage) });
   });
 
   router.post("/companies/:companyId/collab-channels/huddles/:threadId/turns", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const threadId = req.params.threadId as string;
+    const { companyId, threadId } = req.params as Record<string, string>;
     await assertCompanyWriteAccess(access, req, companyId);
-    const parsed = huddleTurnSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
-      return;
-    }
-    const actorAgentId = resolveHuddleActor(req, parsed.data.actorAgentId);
-    if (!actorAgentId) {
-      res.status(400).json({ error: "actorAgentId is required" });
-      return;
-    }
-    const result = await postExceptionHuddleTurn(db, {
-      companyId, threadId, actorAgentId, body: parsed.data.body,
-    });
+    const input = parseBody(huddleTurnSchema, req, res); if (!input) return;
+    const actorAgentId = resolveHuddleActor(req, input.actorAgentId);
+    if (!actorAgentId) { res.status(400).json({ error: "actorAgentId is required" }); return; }
+    const result = await postExceptionHuddleTurn(db, { companyId, threadId, actorAgentId, body: input.body });
     await logMutation(req, "collab.huddle.turn_posted", "collab_thread", threadId, { actorAgentId });
     res.status(201).json({ ...result, message: serializeMessage(result.message) });
   });
 
   router.post("/companies/:companyId/collab-channels/huddles/:threadId/decide", async (req, res) => {
-    const companyId = req.params.companyId as string;
-    const threadId = req.params.threadId as string;
+    const { companyId, threadId } = req.params as Record<string, string>;
     if (req.actor.type === "agent") assertCompanyAccess(req, companyId);
     else await assertCompanyAdminAccess(access, req, companyId);
-    const parsed = huddleDecisionSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: "Validation error", details: parsed.error.errors });
-      return;
-    }
-    const actorAgentId = resolveHuddleActor(req, parsed.data.actorAgentId);
-    if (!actorAgentId) {
-      res.status(400).json({ error: "actorAgentId is required" });
-      return;
-    }
-    const result = await decideExceptionHuddle(db, {
-      companyId, threadId, actorAgentId, decision: parsed.data.decision,
-    });
+    const input = parseBody(huddleDecisionSchema, req, res); if (!input) return;
+    const actorAgentId = resolveHuddleActor(req, input.actorAgentId);
+    if (!actorAgentId) { res.status(400).json({ error: "actorAgentId is required" }); return; }
+    const result = await decideExceptionHuddle(db, { companyId, threadId, actorAgentId, decision: input.decision });
     const execution = result.executionPlan ? await executePlannedExceptionHuddleDecision(db, { companyId, threadId, plan: result.executionPlan }) : null;
     await logMutation(req, "collab.huddle.decided", "collab_thread", threadId, { actorAgentId, decisionKind: result.nextAction });
     res.json({ ...result, execution });

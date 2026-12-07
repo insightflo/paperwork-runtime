@@ -1,16 +1,17 @@
-// [파일 목적] Stage 29 W2 — 스레드 협업 채널 서비스: 채널·스레드·메시지 영속화와
-//   on-demand wakeup 큐(agent_wakeup_requests) 브리지. 순수 ChannelTask 상태머신의
-//   결정론적 결과를 구조화된 DB 쓰기로 반영하며, 댓글·자연어를 실행 권한으로 읽지 않는다.
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+// Threaded collaboration channel service: durable channel/thread/message writes plus the on-demand wakeup bridge.
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { HttpError, notFound } from "../errors.js";
 import {
   evaluateChannelAction,
+  evaluateThreadInterrupt,
   resolveDeterministicTargets,
+  sanitizeCollabChoices,
   type ChannelActionKind,
   type ChannelAuthorType,
   type ChannelRoutingMember,
   type ChannelThreadStatus,
+  type CollabChoiceOption,
 } from "./collab-channel-state.js";
 import { dispatchChannelMessageToEndpoint, dispatchChannelMessageToEndpointDb } from "./endpoint-channel-dispatch.js";
 import { globalEndpointBotPairingStore, type EndpointBotPairingService } from "./endpoint-bot-pairing.js";
@@ -19,29 +20,17 @@ import { publishLiveEvent } from "./live-events.js";
 export type CollabThreadAuthorType = Exclude<ChannelAuthorType, "system">;
 
 export interface CollabCreateChannelInput {
-  name: string;
-  description?: string;
-  memberAgentIds: string[];
-  leadAgentId?: string | null;
-  createdByUserId?: string | null;
+  name: string; description?: string; memberAgentIds: string[]; leadAgentId?: string | null; createdByUserId?: string | null;
 }
 
 export interface CollabCreateThreadInput {
-  title: string;
-  body: string;
-  authorType: CollabThreadAuthorType;
-  authorId?: string | null;
-  targetAgentId?: string | null;
+  title: string; body: string; authorType: CollabThreadAuthorType; authorId?: string | null; targetAgentId?: string | null;
 }
 
 export interface CollabPostMessageInput {
-  body: string;
-  authorType: ChannelAuthorType;
-  authorId?: string | null;
-  actionKind?: ChannelActionKind;
-  targetAgentId?: string | null;
-  hasOpenSubtasks?: boolean;
-  triggeredByChannelReply?: boolean;
+  body: string; authorType: ChannelAuthorType; authorId?: string | null; actionKind?: ChannelActionKind;
+  targetAgentId?: string | null; hasOpenSubtasks?: boolean; triggeredByChannelReply?: boolean;
+  choices?: CollabChoiceOption[] | null;
 }
 
 /** 상태머신 거부를 타입화된 409/422 로 변환한다. code 로 UI·에이전트가 원인을 구분한다. */
@@ -57,7 +46,8 @@ const WAKEUP_SOURCE = "on_demand";
 const WAKEUP_TRIGGER = "collab_channel";
 const WAKEUP_REASON = "collab_thread_message";
 const RESUME_SYSTEM_NOTE = "Human operator approved resuming this thread.";
-const emit = (companyId: string, type: "collab.message.created" | "collab.thread.updated", payload: Record<string, unknown>) => publishLiveEvent({ companyId, type, payload });
+const emit = (companyId: string, type: "collab.message.created" | "collab.thread.updated", payload: Record<string, unknown>) =>
+  publishLiveEvent({ companyId, type, payload });
 
 function rejectionToError(code: string, message: string): ChannelActionError {
   return new ChannelActionError(code === "target_agent_required" ? 422 : 409, code, message);
@@ -86,9 +76,7 @@ export function collabChannelsService(
 
   async function loadThread(companyId: string, channelId: string, threadId: string) {
     const [thread] = await db.select().from(collabThreads).where(and(
-      eq(collabThreads.id, threadId),
-      eq(collabThreads.companyId, companyId),
-      eq(collabThreads.channelId, channelId),
+      eq(collabThreads.id, threadId), eq(collabThreads.companyId, companyId), eq(collabThreads.channelId, channelId),
     )).limit(1);
     return thread ?? null;
   }
@@ -100,8 +88,6 @@ export function collabChannelsService(
       .where(and(eq(agents.companyId, companyId), inArray(agents.id, memberAgentIds)));
   }
 
-  /** [wakeup 큐 브리지] on-demand 비동기 우편함 행을 적는다. 상태 기본 queued 로 heartbeat 가
-   *  소비하며, requestedByActorType:"user" 행은 기존 user-first 선매(preemption)를 그대로 누린다. */
   async function enqueueChannelWakeup(input: {
     companyId: string; agentId: string; requestedByActorType: "user" | "agent"; requestedByActorId: string | null;
     channelId: string; threadId: string; messageId: string; actionKind: ChannelActionKind;
@@ -110,10 +96,7 @@ export function collabChannelsService(
       companyId: input.companyId, agentId: input.agentId,
       source: WAKEUP_SOURCE, triggerDetail: WAKEUP_TRIGGER, reason: WAKEUP_REASON,
       requestedByActorType: input.requestedByActorType, requestedByActorId: input.requestedByActorId,
-      payload: {
-        channelId: input.channelId, threadId: input.threadId,
-        messageId: input.messageId, actionKind: input.actionKind,
-      },
+      payload: { channelId: input.channelId, threadId: input.threadId, messageId: input.messageId, actionKind: input.actionKind },
     });
   }
 
@@ -157,8 +140,7 @@ export function collabChannelsService(
     }).returning();
     const members = await loadMembers(companyId, channel.memberAgentIds);
     const targets = resolveDeterministicTargets({
-      body: input.body, members, leadAgentId: channel.leadAgentId,
-      explicitTargetAgentId: input.targetAgentId ?? null,
+      body: input.body, members, leadAgentId: channel.leadAgentId, explicitTargetAgentId: input.targetAgentId ?? null,
     });
     for (const agentId of targets.targetAgentIds) {
       await enqueueChannelWakeup({
@@ -174,17 +156,18 @@ export function collabChannelsService(
 
   async function listMessages(companyId: string, channelId: string, threadId: string) {
     return db.select().from(collabMessages).where(and(
-      eq(collabMessages.companyId, companyId),
-      eq(collabMessages.channelId, channelId),
-      eq(collabMessages.threadId, threadId),
+      eq(collabMessages.companyId, companyId), eq(collabMessages.channelId, channelId), eq(collabMessages.threadId, threadId),
     )).orderBy(asc(collabMessages.createdAt));
   }
 
   async function postMessage(companyId: string, channelId: string, threadId: string, input: CollabPostMessageInput) {
-    const [thread, channel] = await Promise.all([
-      loadThread(companyId, channelId, threadId),
-      loadChannel(companyId, channelId),
-    ]);
+    let choices: CollabChoiceOption[] | null;
+    try {
+      choices = sanitizeCollabChoices(input.choices);
+    } catch (error) {
+      throw new ChannelActionError(422, "invalid_choices", error instanceof Error ? error.message : String(error));
+    }
+    const [thread, channel] = await Promise.all([loadThread(companyId, channelId, threadId), loadChannel(companyId, channelId)]);
     if (!thread) throw notFound("Thread not found");
     if (!channel) throw notFound("Channel not found");
     const actionKind = input.actionKind ?? "message";
@@ -203,25 +186,23 @@ export function collabChannelsService(
     const [message] = await db.insert(collabMessages).values({
       companyId, channelId, threadId: thread.id, authorType: input.authorType, authorId: input.authorId ?? null,
       actionKind, targetAgentId: input.targetAgentId ?? null, body: input.body, expectsReply: evaluation.expectsReply,
+      ...(choices ? { metadata: { choices } } : {}),
     }).returning();
     await db.update(collabThreads).set({
       status: evaluation.nextStatus,
       assignmentCount: evaluation.nextAssignmentCount,
       replyCount: evaluation.nextReplyCount,
-      // 상태머신이 소유자를 내려주지 않으면(undefined) 기존 소유자를 유지한다.
       ownerAgentId: evaluation.nextOwnerAgentId ?? thread.ownerAgentId,
       updatedAt: new Date(),
     }).where(eq(collabThreads.id, thread.id));
 
-    // [wakeup 조건] paused 전이가 아니면서 (사람 message/steer 또는 assign/transfer) 일 때만 깨운다.
     if (!evaluation.pausedForApproval) {
       const wakeable = actionKind === "channel_assign" || actionKind === "channel_transfer"
         || (input.authorType === "user" && (actionKind === "message" || actionKind === "user_steer"));
       if (wakeable) {
         const members = await loadMembers(companyId, channel.memberAgentIds);
         const targets = resolveDeterministicTargets({
-          body: input.body, members, leadAgentId: channel.leadAgentId,
-          explicitTargetAgentId: input.targetAgentId ?? null,
+          body: input.body, members, leadAgentId: channel.leadAgentId, explicitTargetAgentId: input.targetAgentId ?? null,
         });
         for (const agentId of targets.targetAgentIds) {
           await enqueueChannelWakeup({
@@ -233,10 +214,7 @@ export function collabChannelsService(
       }
     }
 
-    // [endpoint 브리지] 발화가 `@<botName> list|read|run` 단일행 명령이면 페어링된 개인 엔드포인트 봇에
-    //   폴더 스코프 로컬 작업을 큐잉하고, 결과 설명을 같은 스레드의 시스템 답글로 남긴다.
-    //   matched:false 는 기존 동작과 100% 동일하며, 에이전트 @mention wakeup 흐름을 건드리지 않는다.
-    //   시스템 답글은 직접 insert 되므로 상태머신 카운터나 재디스패치를 유발하지 않는다.
+    // Endpoint commands are direct structured inserts; their system replies bypass counters and recursive dispatch.
     const endpointDispatch = endpointStore !== undefined || !db
       ? dispatchChannelMessageToEndpoint({
         companyId, messageText: input.body, store: endpointStore ?? globalEndpointBotPairingStore,
@@ -281,8 +259,37 @@ export function collabChannelsService(
     return updated;
   }
 
+  async function interruptThread(companyId: string, channelId: string, threadId: string, actorType: CollabThreadAuthorType = "user") {
+    const [thread, channel] = await Promise.all([loadThread(companyId, channelId, threadId), loadChannel(companyId, channelId)]);
+    if (!thread) throw notFound("Thread not found");
+    if (!channel) throw notFound("Channel not found");
+    const now = new Date();
+    const cancelled = await db.update(agentWakeupRequests).set({
+      status: "cancelled", finishedAt: now, updatedAt: now, error: actorType === "agent" ? "thread_interrupted_by_agent" : "thread_interrupted_by_operator",
+    }).where(and(
+      eq(agentWakeupRequests.companyId, companyId),
+      eq(agentWakeupRequests.triggerDetail, WAKEUP_TRIGGER),
+      eq(agentWakeupRequests.status, "queued"),
+      sql`${agentWakeupRequests.payload}->>'threadId' = ${threadId}`,
+    )).returning({ id: agentWakeupRequests.id });
+    const transition = evaluateThreadInterrupt(thread.status as ChannelThreadStatus);
+    const updated = transition.changed
+      ? (await db.update(collabThreads).set({ status: transition.nextStatus, updatedAt: now })
+        .where(eq(collabThreads.id, thread.id)).returning())[0] ?? thread
+      : thread;
+    if (transition.changed || cancelled.length > 0) {
+      const [note] = await db.insert(collabMessages).values({
+        companyId, channelId, threadId: thread.id, authorType: "system",
+        actionKind: "message", body: actorType === "agent" ? "Agent interrupted this thread (queued wakeups cancelled; in-flight runs unaffected)." : "Operator interrupted this thread (queued wakeups cancelled; in-flight runs unaffected).", expectsReply: false,
+      }).returning();
+      emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: updated.status });
+      emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: note.id, actionKind: "message" });
+    }
+    return { thread: updated, cancelledWakeups: cancelled.length, scope: "queued_wakeups_only" as const };
+  }
+
   return {
     listChannels, createChannel, listThreads, createThread,
-    listMessages, postMessage, resumeThread,
+    listMessages, postMessage, resumeThread, interruptThread,
   };
 }

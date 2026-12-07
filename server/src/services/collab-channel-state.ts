@@ -5,6 +5,12 @@
 export const CHANNEL_ASSIGNMENT_LIMIT = 8;
 export const CHANNEL_REPLY_LIMIT = 2;
 export const CHANNEL_REPLY_MAX_CHARS = 2000;
+export const MAX_COLLAB_CHOICES = 8;
+export const MAX_COLLAB_CHOICE_ID = 64;
+export const MAX_COLLAB_CHOICE_LABEL = 120;
+export const MAX_COLLAB_CHOICE_VALUE = 200;
+
+export interface CollabChoiceOption { id: string; label: string; value: string }
 
 export type ChannelThreadStatus = "open" | "waiting" | "paused" | "resolved";
 export type ChannelActionKind =
@@ -132,6 +138,33 @@ function evaluation(
 
 function rejection(code: string, message: string): ChannelActionEvaluation {
   return { ok: false, code, message };
+}
+
+export function sanitizeCollabChoices(
+  choices?: ReadonlyArray<CollabChoiceOption> | null,
+): CollabChoiceOption[] | null {
+  if (!choices || choices.length === 0) return null;
+  if (choices.length > MAX_COLLAB_CHOICES) throw new Error("choices_limit_exceeded");
+  const seen = new Set<string>();
+  return choices.map((choice, index) => {
+    const id = choice.id.trim();
+    const label = choice.label.trim();
+    const value = choice.value.trim();
+    if (!id) throw new Error(`choices[${index}].id must not be empty`);
+    if (!label) throw new Error(`choices[${index}].label must not be empty`);
+    if (!value) throw new Error(`choices[${index}].value must not be empty`);
+    if (id.length > MAX_COLLAB_CHOICE_ID) throw new Error(`choices[${index}].id exceeds ${MAX_COLLAB_CHOICE_ID} characters`);
+    if (label.length > MAX_COLLAB_CHOICE_LABEL) throw new Error(`choices[${index}].label exceeds ${MAX_COLLAB_CHOICE_LABEL} characters`);
+    if (value.length > MAX_COLLAB_CHOICE_VALUE) throw new Error(`choices[${index}].value exceeds ${MAX_COLLAB_CHOICE_VALUE} characters`);
+    if (seen.has(id)) throw new Error(`duplicate choice id: ${id}`);
+    seen.add(id);
+    return { id, label, value };
+  });
+}
+
+export function evaluateThreadInterrupt(status: ChannelThreadStatus): { ok: true; nextStatus: ChannelThreadStatus; changed: boolean } {
+  const changed = status === "open" || status === "waiting";
+  return { ok: true, nextStatus: changed ? "paused" : status, changed };
 }
 
 export function evaluateChannelAction(input: EvaluateChannelActionInput): ChannelActionEvaluation {
