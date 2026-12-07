@@ -38,16 +38,18 @@ const PRIMARY_TRANSITION: Partial<Record<MissionStatus, { to: MissionStatus; lab
   active: { to: "completed", label: "Complete" },
 };
 
-// Cockpit status pill tones: active=lime pulse, running/in-progress=cobalt, attention=amber, blocked/failed=crimson.
+// Cockpit status pill tones follow the shared mission palette: emerald done/active, cyan running, blue planning, amber waiting, red failures, slate cancellations.
 const PILL_TONE: Record<string, string> = {
-  active: "text-lime-700 dark:text-[#a3e635]", running: "text-blue-600 dark:text-[#60a5fa]", in_progress: "text-blue-600 dark:text-[#60a5fa]",
-  planning: "text-amber-600 dark:text-[#f59e0b]", paused: "text-amber-600 dark:text-[#f59e0b]", pending_approval: "text-amber-600 dark:text-[#f59e0b]",
-  failed: "text-rose-600 dark:text-[#fb7185]", blocked: "text-rose-600 dark:text-[#fb7185]", cancelled: "text-rose-600 dark:text-[#fb7185]", canceled: "text-rose-600 dark:text-[#fb7185]", terminated: "text-rose-600 dark:text-[#fb7185]",
+  active: "text-emerald-700 dark:text-emerald-300", completed: "text-emerald-700 dark:text-emerald-300", done: "text-emerald-700 dark:text-emerald-300",
+  running: "text-cyan-700 dark:text-cyan-300", in_progress: "text-cyan-700 dark:text-cyan-300",
+  planning: "text-blue-700 dark:text-blue-300", paused: "text-amber-700 dark:text-amber-300", pending_approval: "text-amber-700 dark:text-amber-300",
+  failed: "text-red-700 dark:text-red-300", blocked: "text-red-700 dark:text-red-300", terminated: "text-red-700 dark:text-red-300",
+  cancelled: "text-slate-600 dark:text-slate-300", canceled: "text-slate-600 dark:text-slate-300",
 };
 
 function StatusPill({ status }: { status: string }) {
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-2 text-[10.5px] font-semibold capitalize shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.08] dark:bg-[#090c12] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${PILL_TONE[status.toLowerCase()] ?? "text-slate-500 dark:text-[#8f9db3]"}`}>
+    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2 text-[10.5px] font-semibold capitalize shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${PILL_TONE[status.toLowerCase()] ?? "text-slate-500 dark:text-slate-400"}`}>
       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
       {status.replace(/_/g, " ")}
     </span>
@@ -99,24 +101,9 @@ function proposedEditLabel(record: JsonRecord): string | null {
 }
 
 function statusTone(status: string | null): string {
-  switch (status?.toLowerCase()) {
-    case "completed":
-    case "done":
-      return "text-lime-700 dark:text-[#a3e635]";
-    case "failed":
-    case "blocked":
-    case "aborted":
-    case "cancelled":
-    case "canceled":
-    case "timed_out":
-    case "timed-out":
-      return "text-rose-600 dark:text-[#fb7185]";
-    case "running":
-    case "in_progress":
-      return "text-blue-600 dark:text-[#60a5fa]";
-    default:
-      return "text-slate-500 dark:text-[#8f9db3]";
-  }
+  const key = status?.toLowerCase() ?? "";
+  if (key === "aborted" || key === "timed_out" || key === "timed-out") return "text-red-600 dark:text-red-400";
+  return PILL_TONE[key] ?? "text-slate-500 dark:text-slate-400";
 }
 
 function getPlanRefArray(plan: MissionPlanRuntimeSummary | undefined, key: string): JsonRecord[] {
@@ -164,7 +151,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
 
   if (!plan?.available) {
     return (
-      <div className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-8 text-center">
+      <div className="tactile-card border-border bg-muted/40 dark:bg-card p-8 text-center">
         <Settings className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
         <p className="text-sm text-muted-foreground mb-1">No active mission execution plan yet</p>
         <p className="text-xs text-muted-foreground">
@@ -179,7 +166,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
 
   return (
     <div className="space-y-4">
-      <div className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+      <div className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Latest Maintenance Decision</p>
@@ -196,7 +183,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
             ["Suggested status/action", "Owner decision required for retry/replan/escalation"],
             ["Handoff target", "Main executor / operator as required"],
           ].map(([label, value]) => (
-            <div key={label} className="rounded-lg border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-3">
+            <div key={label} className="rounded-lg border border-border bg-muted/40 dark:bg-card p-3">
               <p className="text-xs font-medium text-muted-foreground">{label}</p>
               <p className="mt-1 text-sm">{value}</p>
             </div>
@@ -205,12 +192,12 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Plan steps</p>
           {stepSummary.length > 0 ? (
             <ol className="mt-3 space-y-2 text-sm">
               {stepSummary.map((step, index) => (
-                <li key={`${step}-${index}`} className="rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-2">
+                <li key={`${step}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
                   <span className="mr-2 text-xs text-muted-foreground">{index + 1}.</span>
                   <span>{step}</span>
                 </li>
@@ -221,7 +208,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
           )}
         </section>
 
-        <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Execution units</p>
           {executionUnits.length > 0 ? (
             <ul className="mt-3 space-y-2 text-sm">
@@ -229,7 +216,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
                 const status = textValue(unit.status);
                 const source = sourceRefLabel(unit);
                 return (
-                  <li key={`${source ?? labelForRecord(unit, "Execution unit")}-${index}`} className="rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-2">
+                  <li key={`${source ?? labelForRecord(unit, "Execution unit")}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="min-w-0 truncate font-medium">{labelForRecord(unit, `Execution unit ${index + 1}`)}</span>
                       {status && <span className={`shrink-0 text-xs ${statusTone(status)}`}>{status}</span>}
@@ -246,7 +233,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
       </div>
 
       {selectedUnitCount > 0 && (
-        <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Selected execution units</p>
             <span className="text-xs text-muted-foreground">{selectedUnitCount} total</span>
@@ -260,7 +247,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
           {selectedUnitLabels.length > 0 && (
             <ul className="mt-3 flex flex-wrap gap-2 text-sm">
               {selectedUnitLabels.map((label) => (
-                <li key={label} className="rounded-full border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] px-2 py-1">{label}</li>
+                <li key={label} className="rounded-full border border-border bg-muted/40 dark:bg-card px-2 py-1">{label}</li>
               ))}
             </ul>
           )}
@@ -268,14 +255,14 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Applied Worktree Rules</p>
           {ruleRefs.length > 0 || ruleNames.length > 0 ? (
             <ul className="mt-3 space-y-2 text-sm">
               {(ruleRefs.length > 0 ? ruleRefs : ruleNames.map<JsonRecord>((name) => ({ name }))).slice(0, 10).map((rule, index) => {
                 const mode = textValue(rule.mode) ?? ruleModes[index] ?? null;
                 return (
-                  <li key={`${labelForRecord(rule, "Rule")}-${index}`} className="rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-2">
+                  <li key={`${labelForRecord(rule, "Rule")}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
                     <span className="min-w-0 truncate font-medium">{labelForRecord(rule, `Rule ${index + 1}`)}</span>
                     {mode && <span className="ml-2 text-xs text-muted-foreground">{mode}</span>}
                   </li>
@@ -287,12 +274,12 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
           )}
         </section>
 
-        <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Injected KB references/excerpts</p>
           {kbRefs.length > 0 ? (
             <ul className="mt-3 space-y-2 text-sm">
               {kbRefs.slice(0, 5).map((kb, index) => (
-                <li key={`${labelForRecord(kb, "KB")}-${index}`} className="rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-2">
+                <li key={`${labelForRecord(kb, "KB")}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
                   <span className="min-w-0 truncate font-medium">{labelForRecord(kb, `KB ${index + 1}`)}</span>
                   {textValue(kb.excerpt) && <p className="mt-1 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-600 dark:text-[#b6c2d6]">{textValue(kb.excerpt)}</p>}
                 </li>
@@ -304,7 +291,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
         </section>
       </div>
 
-      <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+      <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Self-improvement candidates</p>
           <span className="text-xs text-muted-foreground">{selfImprovementCandidates.length} candidates</span>
@@ -319,7 +306,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
               const gateOwner = textValue(candidate.gateOwner);
               const pattern = textValue(candidate.pattern);
               return (
-                <li key={`${assetRef}-${index}`} className="rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-2">
+                <li key={`${assetRef}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="min-w-0 truncate font-mono text-[13px]">{assetRef}</span>
                     {result && <span className={`shrink-0 text-xs ${statusTone(result)}`}>{result}</span>}
@@ -339,23 +326,23 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
         )}
       </section>
 
-      <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+      <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Required inputs</p>
         {openRequiredInputs.length > 0 ? (
           <ul className="mt-3 flex flex-wrap gap-2 text-sm">
-            {openRequiredInputs.map((input) => <li key={input} className="rounded-full border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] px-2 py-1">{input}</li>)}
+            {openRequiredInputs.map((input) => <li key={input} className="rounded-full border border-border bg-muted/40 dark:bg-card px-2 py-1">{input}</li>)}
           </ul>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">No open required inputs reported.</p>
         )}
       </section>
 
-      <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] p-4">
+      <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Audit timeline</p>
         {auditEvents.length > 0 ? (
           <ul className="mt-3 space-y-2 text-sm">
             {auditEvents.slice(0, 8).map((event) => (
-              <li key={event.id} className="rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090c12] p-2">
+              <li key={event.id} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 truncate font-mono text-[12px]">{event.action}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{formatDate(event.createdAt)}</span>
@@ -499,7 +486,7 @@ export function MissionDetail() {
   return (
     <div className="space-y-3 tabular-nums">
       {/* 48px detail header — full-bleed inside <main> padding, sticky within the desktop scroll container. */}
-      <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-slate-200/90 bg-white/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.08] dark:bg-[#090c12]/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
+      <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
         <nav aria-label="Mission breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-slate-500 dark:text-[#8f9db3]">
           <Link to="/missions" className="shrink-0 hover:text-slate-950 dark:hover:text-[#eef2f8]">Missions</Link>
           <span aria-hidden className="shrink-0 text-[#4a5670]">/</span><span className="shrink-0 font-mono tabular-nums">{missionId.slice(0, 8)}</span>
@@ -524,14 +511,14 @@ export function MissionDetail() {
       </header>
 
       {/* 1-row key-metric summary strip (secondary cells fold below sm; the row never wraps or widens the page). */}
-      <div className="cockpit-strip w-full gap-0 overflow-hidden border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Mission summary">
+      <div className="cockpit-strip w-full gap-0 overflow-hidden border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Mission summary">
         <span className="cockpit-cell min-w-0">
           <span className={metricLabel}>Main executor</span>
           <b className="truncate" title={agentMap[mission.ownerAgentId] ?? mission.ownerAgentId ?? undefined}>{agentMap[mission.ownerAgentId] ?? mission.ownerAgentId ?? "—"}</b>
         </span>
         <span className="cockpit-cell"><span className={metricLabel}>Duration</span><b>{formatDuration(mission.startedAt, mission.completedAt) ?? "—"}</b></span>
         <span className="cockpit-cell"><span className={metricLabel}>Plan</span><b>{plan?.available ? `rev ${plan.revision ?? "—"}` : "none"}</b></span>
-        <span className="cockpit-cell"><span className={metricLabel}>Exec units</span><b>{plan?.executionUnitCount ?? 0}</b>{plan?.blockedOrFailedUnitCount ? <span className="text-rose-600 dark:text-[#fb7185]">{plan.blockedOrFailedUnitCount} blocked/failed</span> : null}</span>
+        <span className="cockpit-cell"><span className={metricLabel}>Exec units</span><b>{plan?.executionUnitCount ?? 0}</b>{plan?.blockedOrFailedUnitCount ? <span className="text-red-600 dark:text-red-300">{plan.blockedOrFailedUnitCount} blocked/failed</span> : null}</span>
         {mission.project && (
           <span className="cockpit-cell min-w-0">
             <span className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: mission.project.color ?? "#6366f1" }} />
@@ -544,7 +531,7 @@ export function MissionDetail() {
         {mission.completedAt && <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Completed</span><b>{formatDate(mission.completedAt)}</b></span>}
       </div>
 
-      <section className="tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] px-3 py-2">
+      <section className="tactile-card border-border bg-muted/40 dark:bg-card px-3 py-2">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Description</p>
         <div className="mt-1.5 max-h-[32dvh] min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
           {canWrite
@@ -593,7 +580,7 @@ export function MissionDetail() {
           </div>
         </div>
 
-        <TabsContent value="overview" className="mt-4 [&>div>div:first-child>div]:rounded-lg [&>div>div:first-child>div]:border [&>div>div:first-child>div]:border-slate-200/90 dark:[&>div>div:first-child>div]:border-white/[0.08] [&>div>div:first-child>div]:bg-white dark:[&>div>div:first-child>div]:bg-[#0e131d] [&>div>div:first-child>div]:shadow-[inset_0_1px_0_var(--pw-specular)] [&>div>div:first-child>div]:tabular-nums">
+        <TabsContent value="overview" className="mt-4 [&>div>div:first-child>div]:rounded-lg [&>div>div:first-child>div]:border [&>div>div:first-child>div]:border-border [&>div>div:first-child>div]:bg-muted/40 dark:[&>div>div:first-child>div]:bg-card [&>div>div:first-child>div]:shadow-[inset_0_1px_0_var(--pw-specular)] [&>div>div:first-child>div]:tabular-nums">
           <MissionExecutionOverview missionId={missionId} mission={mission} />
         </TabsContent>
 

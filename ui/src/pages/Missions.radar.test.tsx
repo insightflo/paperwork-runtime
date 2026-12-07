@@ -13,7 +13,7 @@ const setSearchParamsMock = vi.fn();
 const FLEET_MISSIONS = Array.from({ length: 42 }, (_, idx) => {
   const num = idx + 1;
   const status =
-    num <= 26 ? "active" : num <= 34 ? "paused" : num <= 37 ? "planning" : "completed";
+    num <= 26 ? "active" : num <= 34 ? "paused" : num <= 37 ? "planning" : num <= 40 ? "completed" : "cancelled";
   const projects = [
     { id: "p-1", name: "youtube-report", color: "#fb7185" },
     { id: "p-2", name: "tech-blog-radar", color: "#2dd4bf" },
@@ -155,9 +155,7 @@ vi.mock("../api/missions", async (importOriginal) => {
 
 vi.mock("@/lib/router", () => ({
   Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => (
-    <a href={to} className={className}>
-      {children}
-    </a>
+    <a href={to} className={className}>{children}</a>
   ),
   useSearchParams: () => [new URLSearchParams(), setSearchParamsMock],
 }));
@@ -178,28 +176,18 @@ vi.mock("../components/EmptyState", () => ({
   EmptyState: ({ message, action, onAction }: { message: string; action?: string; onAction?: () => void }) => (
     <div>
       <span>{message}</span>
-      {action && (
-        <button type="button" onClick={onAction}>
-          {action}
-        </button>
-      )}
+      {action && <button type="button" onClick={onAction}>{action}</button>}
     </div>
   ),
 }));
 
-vi.mock("../components/PageSkeleton", () => ({
-  PageSkeleton: () => <div data-testid="page-skeleton" />,
-}));
+vi.mock("../components/PageSkeleton", () => ({ PageSkeleton: () => <div data-testid="page-skeleton" /> }));
 
 vi.mock("@/components/ui/button", () => ({
-  Button: ({ children, variant, size, ...props }: { children: ReactNode } & Record<string, unknown>) => (
-    <button {...props}>{children}</button>
-  ),
+  Button: ({ children, variant, size, ...props }: { children: ReactNode } & Record<string, unknown>) => <button {...props}>{children}</button>,
 }));
 
-vi.mock("@/components/StatusBadge", () => ({
-  StatusBadge: ({ status }: { status: string }) => <span>{status}</span>,
-}));
+vi.mock("@/components/StatusBadge", () => ({ StatusBadge: ({ status }: { status: string }) => <span>{status}</span> }));
 
 describe("Missions Combo 4 High-Scale Fleet Radar & Split View", () => {
   let host: HTMLDivElement | null = null;
@@ -230,15 +218,15 @@ describe("Missions Combo 4 High-Scale Fleet Radar & Split View", () => {
   it("renders status filter chips with live fleet counts and omits the legacy mission mosaic", async () => {
     const container = await mount();
 
-    expect(container.querySelector('[data-radar-status="all"]')?.textContent).toContain("전체42");
-    expect(container.querySelector('[data-radar-status="need"]')?.textContent).toContain("개입 필요2");
-    expect(container.querySelector('[data-radar-status="run"]')?.textContent).toContain("실행 중25");
-    expect(container.querySelector('[data-radar-status="wait"]')?.textContent).toContain("대기10");
-    expect(container.querySelector('[data-radar-status="done"]')?.textContent).toContain("완료5");
+    for (const [key, text] of [["all", "전체42"], ["need", "개입 필요2"], ["run", "실행 중25"], ["wait", "대기10"], ["done", "완료3"], ["cancelled", "취소됨2"]] as const) {
+      expect(container.querySelector(`[data-radar-status="${key}"]`)?.textContent).toContain(text);
+    }
+    expect(container.querySelector('[data-radar-status="done"]')?.innerHTML).toContain("bg-emerald-500");
+    expect(container.querySelector('[data-radar-status="done"]')?.innerHTML).not.toContain("bg-primary");
+    expect(container.querySelector('[data-radar-status="run"]')?.innerHTML).toContain("bg-cyan-500");
 
-    // Regression guard: legacy 1,900-block visual mosaic must never be rendered.
-    expect(container.querySelector("[data-mission-mosaic]")).toBeNull();
-    expect(container.querySelectorAll("[data-mosaic-tile]")).toHaveLength(0);
+    // Regression guard: legacy mosaic and failed-runs noise strip must never be rendered.
+    expect(container.querySelectorAll("[data-mission-mosaic],[data-mosaic-tile],[data-testid='missions-failed-runs-strip']")).toHaveLength(0);
   });
 
   it("sorts the split list by the active sort (default updatedAt:desc, id tie-break) and shows permanent Live Inspector", async () => {
@@ -271,21 +259,32 @@ describe("Missions Combo 4 High-Scale Fleet Radar & Split View", () => {
     expect(needRows[0]?.getAttribute("data-mission-row")).toBe("mission-10");
     expect(needRows[1]?.getAttribute("data-mission-row")).toBe("mission-30");
 
-    // Switch to 완료 chip and select mission-42 directly from the mission list to update Live Inspector
+    // Switch to 완료 chip and select mission-39 directly from the mission list to update Live Inspector
     const doneChip = container.querySelector('[data-radar-status="done"]') as HTMLButtonElement;
     await act(async () => {
       doneChip.click();
     });
     const doneRows = container.querySelectorAll("[data-mission-row]");
-    expect(doneRows).toHaveLength(5);
+    expect(doneRows).toHaveLength(3);
+    expect(Array.from(doneRows).some((row) => row.getAttribute("data-mission-row") === "mission-42")).toBe(false);
 
-    const row42 = container.querySelector('[data-mission-row="mission-42"]') as HTMLElement;
-    expect(row42).not.toBeNull();
+    const row39 = container.querySelector('[data-mission-row="mission-39"]') as HTMLElement;
+    expect(row39).not.toBeNull();
     await act(async () => {
-      row42.click();
+      row39.click();
     });
     const inspector = container.querySelector("[data-mission-preview]") as HTMLElement;
-    expect(inspector.textContent).toContain("Mission Alpha 42");
+    expect(inspector.textContent).toContain("Mission Alpha 39");
+
+    // Switch to 취소됨 chip: cancelled rows are separate from 완료 rows.
+    const cancelledChip = container.querySelector('[data-radar-status="cancelled"]') as HTMLButtonElement;
+    await act(async () => {
+      cancelledChip.click();
+    });
+    const cancelledRows = Array.from(container.querySelectorAll("[data-mission-row]"));
+    expect(cancelledRows).toHaveLength(2);
+    expect(cancelledRows.every((row) => row.getAttribute("data-radar-bucket") === "cancelled")).toBe(true);
+    expect(cancelledRows.map((row) => row.getAttribute("data-mission-row"))).toEqual(["mission-41", "mission-42"]);
 
     // Reset radar status to 전체 and filter by workflow dropdown
     const allChip = container.querySelector('[data-radar-status="all"]') as HTMLButtonElement;
