@@ -9,10 +9,12 @@ import {
   Copy,
   Hash,
   KeyRound,
+  Laptop,
   Lock,
   Monitor,
   Pause,
   Play,
+  PlugZap,
   Plus,
   RefreshCw,
   Search,
@@ -41,7 +43,6 @@ import {
 } from "../api/enterprise-bots";
 import { secretsApi } from "../api/secrets";
 import { EmptyState } from "../components/EmptyState";
-import { EndpointBotPairingCard } from "../components/EndpointBotPairingCard";
 import { ApprovalQueueDrawer } from "../components/enterprise-bots/ApprovalQueueDrawer";
 import { BotHealthSparkline } from "../components/enterprise-bots/BotHealthSparkline";
 import { CapabilityMatrix, type BotCapabilityRule } from "../components/enterprise-bots/CapabilityMatrix";
@@ -52,6 +53,7 @@ import {
   type ChannelInvokePreviewRequest,
   type ChannelInvokePreviewResult,
 } from "../components/enterprise-bots/ChannelInvokePreview";
+import { BotControlPlaneEndpointsTab, BotControlPlaneExternalChannelsTab } from "../components/enterprise-bots/BotControlPlaneTabs";
 import { TerminalPairingBanner } from "../components/enterprise-bots/TerminalPairingBanner";
 import { TerminalTelemetryCard } from "../components/enterprise-bots/TerminalTelemetryCard";
 import { CompanyContext } from "../context/CompanyContext";
@@ -142,6 +144,7 @@ export interface RegisterTerminalSubmitPayload {
 
 export interface EnterpriseBotsProps {
   companyId?: string;
+  initialTab?: ShellTab;
   /** Injected state; when omitted in live mode, fetches company snapshot via API. */
   initialData?: EnterpriseBotsData;
   viewerId?: string;
@@ -245,12 +248,21 @@ const DEMO: EnterpriseBotsData = {
   ],
 };
 
-const TABS = [
+const SHELL_TABS = [
   { key: "bots", label: "커넥터 · 권한", icon: Bot, empty: "No bots registered." },
   { key: "terminals", label: "런타임 노드", icon: Monitor, empty: "No terminals registered." },
   { key: "channels", label: "채널 · 멘션", icon: Hash, empty: "No shared channels yet." },
+  { key: "endpoints", label: "개인 단말", icon: Laptop, empty: "No personal endpoints registered." },
+  { key: "external-channels", label: "외부 채널", icon: PlugZap, empty: "No external channels configured." },
 ] as const;
-type Tab = (typeof TABS)[number]["key"];
+type CockpitTab = "bots" | "terminals" | "channels";
+type ShellTab = CockpitTab | "endpoints" | "external-channels";
+
+function queryShellTab(): ShellTab | null {
+  if (typeof window === "undefined") return null;
+  const key = new URLSearchParams(window.location.search).get("tab");
+  return SHELL_TABS.some((t) => t.key === key) ? (key as ShellTab) : null;
+}
 
 interface IssuedTokenBanner {
   label: string;
@@ -407,6 +419,7 @@ export function EnterpriseBots(props: EnterpriseBotsProps) {
   return (
     <EnterpriseBotsCockpit
       companyId={props.companyId ?? companyCtx?.selectedCompanyId ?? ""}
+      initialTab={props.initialTab}
       data={props.initialData ?? DEMO}
       viewerId={props.viewerId ?? ""}
       viewerRole={resolveViewerRole(props.viewerRole, companyCtx?.selectedCompany ?? null)}
@@ -435,6 +448,7 @@ function LiveEnterpriseBots({
   selectedCompany,
   viewerId,
   viewerRole,
+  initialTab,
   onRegisterTerminal,
   onApprovalDecision,
   onCreateBot,
@@ -637,6 +651,7 @@ function LiveEnterpriseBots({
   return (
     <EnterpriseBotsCockpit
       companyId={companyId}
+      initialTab={initialTab}
       data={normalizedData}
       viewerId={resolvedViewerId}
       viewerRole={resolvedViewerRole}
@@ -670,6 +685,7 @@ function LiveEnterpriseBots({
 
 interface EnterpriseBotsCockpitProps {
   companyId: string;
+  initialTab?: ShellTab;
   data: EnterpriseBotsData;
   viewerId: string;
   viewerRole: ViewerRole;
@@ -699,6 +715,7 @@ interface EnterpriseBotsCockpitProps {
 
 function EnterpriseBotsCockpit({
   companyId,
+  initialTab,
   data,
   viewerId,
   viewerRole,
@@ -723,9 +740,9 @@ function EnterpriseBotsCockpit({
 }: EnterpriseBotsCockpitProps) {
   const queryClient = useContext(QueryClientContext);
   const [createdTeams, setCreatedTeams] = useState<Record<string, EnterpriseBotTeam[]>>({});
-  const [tab, setTab] = useState<Tab>("bots");
+  const [tab, setTab] = useState<ShellTab>(() => initialTab ?? queryShellTab() ?? "bots");
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Partial<Record<Tab, string>>>({});
+  const [selected, setSelected] = useState<Partial<Record<CockpitTab, string>>>({});
   const [attachOpen, setAttachOpen] = useState(false);
   const [registerTerminalOpen, setRegisterTerminalOpen] = useState(false);
   const [approvalDrawerOpen, setApprovalDrawerOpen] = useState(false);
@@ -752,17 +769,19 @@ function EnterpriseBotsCockpit({
     }),
     [data, q],
   );
-  const visibleTabs = useMemo(() => TABS.filter((t) => t.key !== "channels" || data.channels.length > 0), [data.channels.length]);
-  const activeTab: Tab = visibleTabs.some((t) => t.key === tab) ? tab : "bots";
-  const list = lists[activeTab];
-  const currentId = list.some((item) => item.id === selected[activeTab]) ? selected[activeTab] : list[0]?.id;
-  const pick = (id: string) => setSelected((s) => ({ ...s, [activeTab]: id }));
-  const meta = visibleTabs.find((t) => t.key === activeTab) ?? TABS[0];
+  const visibleTabs = useMemo(() => SHELL_TABS.filter((t) => t.key !== "channels" || data.channels.length > 0), [data.channels.length]);
+  const activeTab: ShellTab = visibleTabs.some((t) => t.key === tab) ? tab : "bots";
+  const isCockpitTab = (t: ShellTab): t is CockpitTab => t === "bots" || t === "terminals" || t === "channels";
+  const cockpitTab: CockpitTab = isCockpitTab(activeTab) ? activeTab : "bots";
+  const list = lists[cockpitTab];
+  const currentId = list.some((item) => item.id === selected[cockpitTab]) ? selected[cockpitTab] : list[0]?.id;
+  const pick = (id: string) => setSelected((s) => ({ ...s, [cockpitTab]: id }));
+  const meta = visibleTabs.find((t) => t.key === activeTab) ?? SHELL_TABS[0];
 
   const strip = [
-    { label: "활성 봇", value: data.bots.filter((b) => b.status === "active").length, dot: STATUS_DOT.active, tab: "bots" as Tab, openApprovals: false },
-    { label: "온라인 노드", value: data.terminals.filter((t) => t.status === "online").length, dot: STATUS_DOT.online, tab: "terminals" as Tab, openApprovals: false },
-    { label: "공유 채널", value: data.channels.length, dot: "bg-primary", tab: "channels" as Tab, openApprovals: false },
+    { label: "활성 봇", value: data.bots.filter((b) => b.status === "active").length, dot: STATUS_DOT.active, tab: "bots" as CockpitTab, openApprovals: false },
+    { label: "온라인 노드", value: data.terminals.filter((t) => t.status === "online").length, dot: STATUS_DOT.online, tab: "terminals" as CockpitTab, openApprovals: false },
+    { label: "공유 채널", value: data.channels.length, dot: "bg-primary", tab: "channels" as CockpitTab, openApprovals: false },
     { label: "승인 대기", value: data.pendingApprovals.length, dot: data.pendingApprovals.length ? STATUS_DOT.paused : STATUS_DOT.offline, tab: null, openApprovals: true },
   ] as const;
 
@@ -808,7 +827,6 @@ function EnterpriseBotsCockpit({
 
   return (
     <div className="space-y-3 tabular-nums">
-      <EndpointBotPairingCard />
       {/* 1-row 4-cell Combo 1 telemetry strip; cells jump to their tab */}
       <div
         className="cockpit-strip h-10 w-full gap-0 overflow-x-auto rounded-xl border border-slate-200/90 bg-white px-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)]"
@@ -950,6 +968,7 @@ function EnterpriseBotsCockpit({
       )}
 
       {/* Balanced widescreen 58/42 master-detail split with 2-3 col tactile card grid */}
+      {activeTab === "endpoints" ? <BotControlPlaneEndpointsTab companyId={companyId} /> : activeTab === "external-channels" ? <BotControlPlaneExternalChannelsTab /> : (
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,58%)_minmax(0,42%)] xl:items-start">
         <div aria-live="polite" className={`${PANEL} min-w-0 p-3`}>
           {isLoading ? (
@@ -1136,6 +1155,7 @@ function EnterpriseBotsCockpit({
           )}
         </section>
       </div>
+      )}
 
       <ApprovalQueueDrawer
         open={approvalDrawerOpen}

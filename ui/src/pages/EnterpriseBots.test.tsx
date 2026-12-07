@@ -5,9 +5,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EnterpriseBots, EXEC_OWNER_ONLY_REASON, execPolicy, type EnterpriseBotsData } from "./EnterpriseBots";
 import { enterpriseBotsApi } from "../api/enterprise-bots";
+import { endpointBotsApi } from "../api/endpointBots";
+import { channelApi } from "../api/channel";
+import { secretsApi } from "../api/secrets";
 import { queryKeys } from "../lib/queryKeys";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+vi.mock("../context/CompanyContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../context/CompanyContext")>()),
+  useCompany: () => ({ selectedCompanyId: "company-1", canWrite: true, currentRole: "admin" }),
+}));
+vi.mock("../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }) }));
 
 const DATA: EnterpriseBotsData = {
   now: "2026-11-26T01:00:00.000Z",
@@ -32,6 +41,21 @@ const container = document.createElement("div");
 async function render(ui: ReactElement) {
   if (!root) { document.body.appendChild(container); root = createRoot(container); }
   await act(async () => { root!.render(ui); });
+}
+async function flush() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); }
+async function renderShell(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  await flush();
+}
+const EMPTY_ENDPOINT_AUDIT = { items: [], stats: { total: 0, enqueued: 0, completed: 0, failed: 0, denied: 0 } };
+function mockEndpointApis() {
+  vi.spyOn(endpointBotsApi, "list").mockResolvedValue([]);
+  vi.spyOn(endpointBotsApi, "listAudit").mockResolvedValue(EMPTY_ENDPOINT_AUDIT);
+}
+function mockChannelApis() {
+  vi.spyOn(channelApi, "getConfig").mockResolvedValue(null);
+  vi.spyOn(secretsApi, "list").mockResolvedValue([]);
 }
 async function click(el: Element | null | undefined) {
   expect(el, "click target exists").toBeTruthy();
@@ -525,5 +549,44 @@ describe("EnterpriseBots cockpit", () => {
       executionTarget: "channel_only",
     });
     expect(preview.querySelector('[data-preview-outcome="allowed"]')).toBeTruthy();
+  });
+
+  it("renders unified shell tabs without the duplicate page-top pairing card", async () => {
+    await render(<EnterpriseBots initialData={DATA} />);
+    expect(tabButton("endpoints")?.textContent).toContain("개인 단말");
+    expect(tabButton("external-channels")?.textContent).toContain("외부 채널");
+    expect(container.querySelector('[aria-label="개인 단말 봇 설치 · 연결"]')).toBeNull();
+  });
+
+  it("opens endpoints tab with the device.guide checklist and embedded personal endpoints", async () => {
+    mockEndpointApis();
+    await renderShell(<EnterpriseBots initialData={DATA} companyId="company-1" />);
+    await click(tabButton("endpoints"));
+    await flush();
+    expect(container.querySelector('[data-testid="bot-control-plane-endpoints"]')).toBeTruthy();
+    expect(container.textContent).toContain("device.guide");
+    expect(container.textContent).toContain("paperwork-bot doctor --server https://paperwork.example.com");
+    expect(container.querySelector('[aria-label="페어링 코드 발급"]')).toBeTruthy();
+    expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("uses the ?tab= query as the initial shell tab fallback", async () => {
+    mockEndpointApis();
+    window.history.pushState({}, "", "/bots?tab=endpoints");
+    try {
+      await renderShell(<EnterpriseBots initialData={DATA} companyId="company-1" />);
+      expect(tabButton("endpoints")?.getAttribute("aria-pressed")).toBe("true");
+      expect(container.querySelector('[data-testid="bot-control-plane-endpoints"]')).toBeTruthy();
+    } finally {
+      window.history.pushState({}, "", "/bots");
+    }
+  });
+
+  it("renders the external channels panel for initialTab", async () => {
+    mockChannelApis();
+    await renderShell(<EnterpriseBots initialData={DATA} companyId="company-1" initialTab="external-channels" />);
+    expect(container.querySelector('[data-testid="bot-control-plane-external-channels"]')).toBeTruthy();
+    expect(tabButton("external-channels")?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Channel Configuration");
   });
 });
