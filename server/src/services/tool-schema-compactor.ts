@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export const DEFAULT_MAX_DESCRIPTION_CHARS = 160;
 
 const MIN_MAX_DESCRIPTION_CHARS = 24;
@@ -14,9 +16,10 @@ export interface CompactedToolSchemaResult {
   tools: ToolSchemaDefinition[];
   droppedCount: number;
   savedDescriptionChars: number;
+  schemaFingerprint: string;
 }
 
-interface CompactToolSchemasOptions {
+export interface CompactToolSchemasOptions {
   allowedNames?: ReadonlySet<string> | string[];
   maxDescriptionChars?: number;
 }
@@ -36,18 +39,46 @@ function truncateDescription(value: string, maxChars: number): string {
   return `${value.slice(0, prefixLength).trimEnd()}${TRUNCATION_SUFFIX}`;
 }
 
-function toAllowedNameSet(allowedNames: ReadonlySet<string> | string[]): Set<string> {
-  if (Array.isArray(allowedNames)) return new Set(allowedNames);
-  const names = new Set<string>();
-  allowedNames.forEach((name) => names.add(name));
-  return names;
+function normalizeAllowedNames(
+  allowedNames: ReadonlySet<string> | string[] | undefined,
+): string[] | null {
+  if (allowedNames === undefined) return null;
+  const values = Array.isArray(allowedNames) ? allowedNames : Array.from(allowedNames);
+  return Array.from(new Set(values)).sort();
+}
+
+export function canonicalJson(value: unknown): string {
+  if (value === undefined) return "null";
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const entries = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
+  return `{${entries.join(",")}}`;
+}
+
+export function computeToolSchemaFingerprint(
+  tools: ToolSchemaDefinition[],
+  opts: CompactToolSchemasOptions = {},
+): string {
+  const canonical = canonicalJson({
+    tools,
+    allowedNames: normalizeAllowedNames(opts.allowedNames),
+    maxDescriptionChars: normalizeMaxDescriptionChars(opts.maxDescriptionChars),
+  });
+  return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
 }
 
 export function compactToolSchemas(
   tools: ToolSchemaDefinition[],
   opts: CompactToolSchemasOptions = {},
 ): CompactedToolSchemaResult {
-  const allowedNames = opts.allowedNames === undefined ? null : toAllowedNameSet(opts.allowedNames);
+  const normalizedAllowedNames = normalizeAllowedNames(opts.allowedNames);
+  const allowedNames = normalizedAllowedNames === null ? null : new Set(normalizedAllowedNames);
   const maxDescriptionChars = normalizeMaxDescriptionChars(opts.maxDescriptionChars);
   const compactedTools: ToolSchemaDefinition[] = [];
   let droppedCount = 0;
@@ -73,5 +104,40 @@ export function compactToolSchemas(
     tools: compactedTools,
     droppedCount,
     savedDescriptionChars,
+    schemaFingerprint: computeToolSchemaFingerprint(tools, opts),
+  };
+}
+
+export interface ToolSchemaCompactionCache {
+  getOrCompact(
+    tools: ToolSchemaDefinition[],
+    opts?: CompactToolSchemasOptions,
+  ): CompactedToolSchemaResult;
+  size(): number;
+  clear(): void;
+  has(fingerprint: string): boolean;
+}
+
+export function createToolSchemaCompactionCache(maxEntries = 64): ToolSchemaCompactionCache {
+  const entries = new Map<string, CompactedToolSchemaResult>();
+  const boundedMaxEntries = Math.max(1, Math.floor(maxEntries));
+
+  return {
+    getOrCompact(tools, opts = {}) {
+      const fingerprint = computeToolSchemaFingerprint(tools, opts);
+      const cached = entries.get(fingerprint);
+      if (cached) return structuredClone(cached);
+
+      const compacted = compactToolSchemas(tools, opts);
+      entries.set(fingerprint, structuredClone(compacted));
+      if (entries.size > boundedMaxEntries) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) entries.delete(oldest);
+      }
+      return structuredClone(compacted);
+    },
+    size: () => entries.size,
+    clear: () => entries.clear(),
+    has: (fingerprint) => entries.has(fingerprint),
   };
 }
