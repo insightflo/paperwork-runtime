@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "@/lib/router";
+import { useLocation, useNavigate, useSearchParams } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import type { HeartbeatRunAttentionItem } from "@paperwork/shared";
 import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
@@ -24,12 +24,12 @@ import {
   prefetchIssuePage,
   useIssuePaging,
 } from "../components/IssuesListChrome";
-import { AlertTriangle, CircleDot, Lock } from "lucide-react";
+import { CircleDot, Lock } from "lucide-react";
 
 /* ── Cockpit telemetry strip ──
  * One row, four columns. Each cell is both a count and a status-group filter
  * shortcut. `cancelled` is intentionally not surfaced. Dot colors follow the
- * Paperwork telemetry palette (slate / cobalt via --pw-cobalt / amber / calm sage emerald). */
+ * Paperwork telemetry palette (muted / canonical cyan / amber / calm sage emerald). */
 type StatusGroup = "open" | "in_progress" | "blocked" | "completed";
 
 const STATUS_GROUPS: {
@@ -43,22 +43,22 @@ const STATUS_GROUPS: {
     key: "open",
     label: "Open",
     statuses: ["todo", "backlog"],
-    dot: "bg-slate-400 dark:bg-[#8b97ad]",
-    activeAccent: "shadow-[inset_0_-2px_0_#64748b] dark:shadow-[inset_0_-2px_0_#8b97ad]",
+    dot: "bg-slate-400 dark:bg-muted-foreground",
+    activeAccent: "shadow-[inset_0_-2px_0_var(--muted-foreground)]",
   },
   {
     key: "in_progress",
     label: "In Progress",
     statuses: ["in_progress", "in_review"],
-    dot: "bg-blue-500 dark:bg-[var(--pw-cobalt)] shadow-[0_0_6px_rgba(96,165,250,0.45)]",
-    activeAccent: "shadow-[inset_0_-2px_0_var(--pw-cobalt)]",
+    dot: "bg-cyan-500 dark:bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.35)]",
+    activeAccent: "shadow-[inset_0_-2px_0_var(--color-cyan-600)] dark:shadow-[inset_0_-2px_0_var(--color-cyan-300)]",
   },
   {
     key: "blocked",
     label: "Blocked",
     statuses: ["blocked"],
-    dot: "bg-amber-500 dark:bg-[#f59e0b] shadow-[0_0_6px_rgba(245,158,11,0.45)]",
-    activeAccent: "shadow-[inset_0_-2px_0_#d97706] dark:shadow-[inset_0_-2px_0_#f59e0b]",
+    dot: "bg-amber-500 dark:bg-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.45)]",
+    activeAccent: "shadow-[inset_0_-2px_0_var(--color-amber-600)] dark:shadow-[inset_0_-2px_0_var(--color-amber-400)]",
   },
   {
     key: "completed",
@@ -190,21 +190,6 @@ export function Issues() {
     enabled: !!selectedCompanyId,
     refetchInterval: 5000,
   });
-
-  const { data: runAttention } = useQuery({
-    queryKey: queryKeys.heartbeatAttention(selectedCompanyId!),
-    queryFn: () => heartbeatsApi.attention(selectedCompanyId!, { limit: 50 }),
-    enabled: Boolean(selectedCompanyId),
-  });
-
-  const failedRuns = useMemo(
-    () => selectWorkFailedRuns(runAttention?.items),
-    [runAttention?.items],
-  );
-  const failedRunPreviews = useMemo(
-    () => selectWorkFailedRuns(runAttention?.items, WORK_FAILED_RUN_PREVIEW_LIMIT),
-    [runAttention?.items],
-  );
 
   const liveIssueIds = useMemo(() => {
     const ids = new Set<string>();
@@ -393,8 +378,8 @@ export function Issues() {
               onClick={() => setActiveGroup(active ? null : group.key)}
               className={`flex h-10 min-w-0 cursor-pointer items-center justify-center gap-2 px-3 text-xs transition-colors disabled:cursor-default disabled:opacity-60 ${
                 active
-                  ? `bg-slate-100/90 text-slate-950 dark:bg-[#151d2b] dark:text-[#edf2fb] ${group.activeAccent}`
-                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-[#8b97ad] dark:hover:bg-[#141b29] dark:hover:text-[#edf2fb]"
+                  ? `bg-slate-100/90 text-slate-950 dark:bg-muted/40 dark:text-foreground ${group.activeAccent}`
+                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted/40 dark:hover:text-foreground"
               }`}
             >
               <span
@@ -402,7 +387,7 @@ export function Issues() {
                 className={`h-2 w-2 shrink-0 rounded-full ${group.dot} ${isLivePulse ? "animate-pulse" : ""}`}
               />
               <span className="truncate text-[11px] font-semibold uppercase tracking-[0.12em]">{group.label}</span>
-              <b className="ml-0.5 font-mono text-xs font-semibold tabular-nums text-slate-950 dark:text-[#edf2fb]">
+              <b className="ml-0.5 font-mono text-xs font-semibold tabular-nums text-slate-950 dark:text-foreground">
                 {groupCount(group.key)}
               </b>
               {isLivePulse && (
@@ -419,42 +404,11 @@ export function Issues() {
       {!canWrite && (
         <div
           role="status" aria-live="polite"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#fde68a]"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-200"
         >
           <Lock className="h-3.5 w-3.5 shrink-0" />
           <span>
             Read-only{currentRole ? ` (${currentRole})` : ""} · Member, admin, or owner role required to create or update work items
-          </span>
-        </div>
-      )}
-
-      {failedRuns.length > 0 && (
-        <div
-          role="alert"
-          data-testid="work-failed-runs-strip"
-          className="tactile-card flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[12px] border-rose-500/30 bg-rose-500/[0.06] px-3 py-2 text-xs dark:border-[#f87171]/35 dark:bg-[#f87171]/10"
-        >
-          <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-rose-700 dark:text-[#fca5a5]">
-            <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
-            실패한 실행 {failedRuns.length}건
-          </span>
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            {failedRunPreviews.map((run) => {
-              const agentName = agents?.find((agent) => agent.id === run.agentId)?.name ?? run.agentId;
-              return (
-                <Link
-                  key={run.id}
-                  to={run.href}
-                  title={run.detail}
-                  className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-rose-500/25 bg-white/80 px-2 py-1 font-medium text-rose-800 no-underline transition-colors hover:bg-rose-50 dark:border-[#f87171]/30 dark:bg-[#090c12] dark:text-[#fca5a5] dark:hover:bg-[#f87171]/15"
-                >
-                  <span className="max-w-[8rem] truncate">{agentName}</span>
-                  <span className="shrink-0 rounded-full bg-rose-500/10 px-1.5 py-px text-[10px] font-semibold uppercase tracking-[0.08em]">
-                    {run.statusLabel}
-                  </span>
-                </Link>
-              );
-            })}
           </span>
         </div>
       )}
