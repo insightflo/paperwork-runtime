@@ -1,26 +1,8 @@
-import { useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity,
-  Ban,
-  Bot,
-  Check,
-  Clock,
-  Copy,
-  Hash,
-  KeyRound,
-  Laptop,
-  Lock,
-  Monitor,
-  Pause,
-  Play,
-  PlugZap,
-  Plus,
-  RefreshCw,
-  Search,
-  Square,
-  Trash2,
-  X,
+  Activity, Ban, Bot, Check, Clock, Copy, Hash, KeyRound, Laptop, Lock,
+  Monitor, Pause, Play, PlugZap, Plus, RefreshCw, Search, Square, Trash2, X,
 } from "lucide-react";
 import type { Company, CompanySecret } from "@paperwork/shared";
 import { authApi } from "../api/auth";
@@ -741,6 +723,19 @@ function EnterpriseBotsCockpit({
   const queryClient = useContext(QueryClientContext);
   const [createdTeams, setCreatedTeams] = useState<Record<string, EnterpriseBotTeam[]>>({});
   const [tab, setTab] = useState<ShellTab>(() => initialTab ?? queryShellTab() ?? "bots");
+  const selectTab = (next: ShellTab) => {
+    setTab(next);
+    if (initialTab || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url);
+  };
+  useEffect(() => {
+    if (initialTab || typeof window === "undefined") return;
+    const onPopState = () => setTab(queryShellTab() ?? "bots");
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [initialTab]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Partial<Record<CockpitTab, string>>>({});
   const [attachOpen, setAttachOpen] = useState(false);
@@ -839,7 +834,7 @@ function EnterpriseBotsCockpit({
           const activate = () => {
             if (cellDisabled) return;
             if (cell.openApprovals) setApprovalDrawerOpen(true);
-            else setTab(cell.tab);
+            else selectTab(cell.tab);
           };
           return (
             <button
@@ -868,8 +863,9 @@ function EnterpriseBotsCockpit({
           aria-label="Enterprise bot views"
           className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-white/[0.08] dark:bg-[#07090d]"
         >
-          {visibleTabs.map((t) => <button key={t.key} type="button" data-tab={t.key} aria-pressed={activeTab === t.key} onClick={() => setTab(t.key)} className={TAB_CLASS}><t.icon className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />{t.label}</button>)}
+          {visibleTabs.map((t) => <button key={t.key} type="button" data-tab={t.key} aria-pressed={activeTab === t.key} onClick={() => selectTab(t.key)} className={TAB_CLASS}><t.icon className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />{t.label}</button>)}
         </div>
+        {isCockpitTab(activeTab) && (<>
         <div className="relative min-w-[160px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-[#8b97ad]" />
           <input
@@ -899,6 +895,7 @@ function EnterpriseBotsCockpit({
           <Monitor className="h-3.5 w-3.5" aria-hidden />
           터미널 등록
         </button>
+        </>)}
       </div>
 
       {/* Terminal pairing banner (env-var daemon & doctor commands + live heartbeat) */}
@@ -968,7 +965,9 @@ function EnterpriseBotsCockpit({
       )}
 
       {/* Balanced widescreen 58/42 master-detail split with 2-3 col tactile card grid */}
-      {activeTab === "endpoints" ? <BotControlPlaneEndpointsTab companyId={companyId} /> : activeTab === "external-channels" ? <BotControlPlaneExternalChannelsTab /> : (
+      {activeTab === "endpoints" && <BotControlPlaneEndpointsTab companyId={companyId} />}
+      {activeTab === "external-channels" && <BotControlPlaneExternalChannelsTab companyId={companyId} />}
+      {isCockpitTab(activeTab) && (
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,58%)_minmax(0,42%)] xl:items-start">
         <div aria-live="polite" className={`${PANEL} min-w-0 p-3`}>
           {isLoading ? (
