@@ -19,6 +19,7 @@ permissions: { contents: read }
 # [F3] 샤드 수 단일 출처 — matrix 는 env 를 못 읽어 리터럴이지만, verify-tests 드리프트 가드·full-gate 검증기(EXP)·형제 잡 목록이 이 값을 읽는다.
 env:
   SHARD_TOTAL: "8"
+  NODE_OPTIONS: "--max-old-space-size=4096"
 
 concurrency:
   group: pr-${{ github.event.pull_request.number || github.ref }}-${{ ((github.event_name == 'pull_request' && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full'))) || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full')) && format('full-{0}-{1}', github.event.pull_request.head.sha || github.sha, github.event.pull_request.base.sha || 'dispatch') || 'fast' }}
