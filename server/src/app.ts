@@ -32,10 +32,7 @@ import { missionSearchRoutes } from "./routes/mission-search.js";
 import { workflowAgentApiRoutes } from "./routes/workflow-agent-api.js";
 import { workflowRoutes } from "./routes/workflows.js";
 import { createWorkflowHarnessFleetRouter } from "./routes/workflow-harness-fleet.js";
-import {
-  webhookRawBodyErrorHandler,
-  workflowWebhookRoutes,
-} from "./routes/workflow-webhooks.js";
+import { webhookRawBodyErrorHandler, workflowWebhookRoutes } from "./routes/workflow-webhooks.js";
 import { requireMaintenanceCompany } from "./middleware/company-kind-gate.js";
 import { executionWorkspaceRoutes } from "./routes/execution-workspaces.js";
 import { approvalRoutes } from "./routes/approvals.js";
@@ -48,6 +45,7 @@ import { knowledgeBasesRoutes } from "./routes/knowledge-bases.js";
 import { selfImprovementAdoptionsRoutes } from "./routes/self-improvement-adoptions.js";
 import { channelConfigRoutes } from "./routes/channel-config.js";
 import { collabChannelsRoutes } from "./routes/collab-channels.js";
+import { botProactiveRoutes } from "./routes/bot-proactive.js";
 import { mcpCollabRoutes } from "./routes/mcp-collab.js";
 import { strategyPlaybookRoutes } from "./routes/strategy-playbook.js";
 import { authAccountRoutes } from "./routes/auth-account.js";
@@ -691,6 +689,7 @@ export async function createApp(
   api.use(selfImprovementAdoptionsRoutes(db));
   api.use(channelConfigRoutes(db));
   api.use(collabChannelsRoutes(db));
+  api.use(botProactiveRoutes(db));
   api.use(mcpCollabRoutes(db));
   api.use(strategyPlaybookRoutes(db));
   api.use(activityRoutes(db));
