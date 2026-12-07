@@ -106,8 +106,7 @@ export async function writeRetainedWorkflowCompletionInTransaction(
     }
     return;
   }
-  const updated = await writePreparedToolCompletion(scope.tx as unknown as Db, row, spec, input, prepared,
-    condition, { requireFailureObservation: true });
+  const updated = await writePreparedToolCompletion(scope.tx as unknown as Db, row, spec, input, prepared, condition);
   const next = prepared.completionPlan.effectiveSuccess ? "completed" : "failed";
   if (!updated || updated.transitionVersion !== scope.step.statusTransitionVersion + 1 || updated.status !== next ||
       updated.requestId !== owner.workflow!.requestId || updated.generation !== owner.workflow!.executionGeneration ||

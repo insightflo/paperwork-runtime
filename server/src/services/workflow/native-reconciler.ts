@@ -8,7 +8,6 @@ import { reconcileProvider403LadderWakeups } from "../heartbeat-provider403-ladd
 import { reconcileQualityIntents } from "../quality/native-reconcile.js";
 import { sweepTerminalMissionOrphanRuns } from "../missions/terminal-mission-orphan-sweep.js";
 import { sweepTerminalAnchorDeadCards } from "../operator-decision-dead-card-sweep.js";
-import { sweepQaRebindCandidates } from "./qa-rebind-candidate.js";
 // [run-terminal-boundary v1] 종결 부작용 인텐트의 지연 재처리(플래그 게이팅, tick 깨뜨리지 않음).
 import { processPendingTerminalEffectIntents } from "./run-terminal-boundary.js";
 
@@ -205,13 +204,6 @@ export function createNativeWorkflowReconciler(
             "Terminal-anchor dead-card sweep failed",
           );
         }
-      }
-      // Classify first; B recovery is flag-gated, C human cards are independent of the flag.
-      try {
-        const classified = await sweepQaRebindCandidates(options.db, now);
-        if (classified > 0) log.info({ classified }, "QA rebind candidates classified");
-      } catch (error) {
-        log.warn({ err: error instanceof Error ? error.message : String(error) }, "QA rebind candidate sweep failed");
       }
       // [run-terminal-boundary v1] 종결 부작용 인텐트의 지연 재처리 — 즉시 실행 실패분을 회수한다.
       //   실패해도 reconciler tick 은 깨지지 않는다(같은 파일의 나머지 sweep 들과 동일 계약).
