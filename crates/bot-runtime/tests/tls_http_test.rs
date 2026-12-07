@@ -208,7 +208,7 @@ fn rejects_bad_urls_does_not_follow_302_and_preserves_loopback_http() {
         "https://user:pass@localhost:443",
         "https://localhost:443?token=abc",
         "https://localhost:443/a\r\nb",
-        "http://paperwork.insightflo.si",
+        "http://paperwork.example.com",
     ] {
         assert!(
             http_request_json(bad, "GET", "/x", None, None, Duration::from_secs(1), &TlsConfig::default()).is_err(),

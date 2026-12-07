@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 fn sample_cfg() -> EndpointInitConfig {
     EndpointInitConfig {
-        server_url: "https://paperwork.insightflo.si".to_string(),
+        server_url: "https://paperwork.example.com".to_string(),
         endpoint_name: "my-laptop".to_string(),
         binary_path: PathBuf::from("/usr/local/bin/paperwork-bot & <go>"),
         config_path: PathBuf::from("/tmp/with space & <angle>/config.json"),
@@ -34,7 +34,7 @@ fn remove_dir_all_lossy(dir: &PathBuf) {
 #[test]
 fn init_config_exposes_public_fields() {
     let cfg = sample_cfg();
-    assert_eq!(cfg.server_url, "https://paperwork.insightflo.si");
+    assert_eq!(cfg.server_url, "https://paperwork.example.com");
     assert_eq!(cfg.allowed_folders, vec!["~/Projects".to_string()]);
 }
 
@@ -48,7 +48,7 @@ fn rejects_plain_http_url() {
 
 #[test]
 fn accepts_https_url() {
-    let url = "https://paperwork.insightflo.si";
+    let url = "https://paperwork.example.com";
     assert_eq!(validate_server_url(url).expect("https must be allowed"), url);
 }
 
@@ -83,7 +83,7 @@ fn writes_config_json_with_owner_only_permissions() {
 
     write_endpoint_config(
         &path,
-        "https://paperwork.insightflo.si",
+        "https://paperwork.example.com",
         "my-laptop",
         &folders,
     )
@@ -100,7 +100,7 @@ fn writes_config_json_with_owner_only_permissions() {
 
     let raw = std::fs::read_to_string(&path).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid JSON config");
-    assert_eq!(parsed["server_url"], "https://paperwork.insightflo.si");
+    assert_eq!(parsed["server_url"], "https://paperwork.example.com");
     assert_eq!(parsed["endpoint_name"], "my-laptop");
     assert_eq!(parsed["allowed_folders"][1], "~/Documents/paper \"q\"");
     remove_dir_all_lossy(&dir);

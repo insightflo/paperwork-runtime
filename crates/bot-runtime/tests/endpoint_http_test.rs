@@ -171,8 +171,8 @@ fn reports_transport_failure_fail_closed() {
 
 #[test]
 fn rejects_prefix_spoofed_server_url() {
-    let config = plain_config("https://paperwork.insightflo.si");
-    let err = post_json(&config, "https://paperwork.insightflo.si.evil.com/api/endpoints/pair", "{}")
+    let config = plain_config("https://paperwork.example.com");
+    let err = post_json(&config, "https://paperwork.example.com.evil.com/api/endpoints/pair", "{}")
         .expect_err("lookalike domain must be rejected");
     assert!(err.contains("server_url"), "unexpected err: {err}");
 }
@@ -180,7 +180,7 @@ fn rejects_prefix_spoofed_server_url() {
 #[test]
 fn enforces_tlsv12_no_redirects_and_proto_in_curl_config() {
     let remote_cfg = build_curl_config(
-        "https://paperwork.insightflo.si/api/endpoints/pair",
+        "https://paperwork.example.com/api/endpoints/pair",
         "{}",
         &[("Content-Type".into(), "application/json".into())],
         10,

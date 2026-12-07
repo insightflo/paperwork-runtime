@@ -1050,8 +1050,8 @@ mod tests {
 
     #[test]
     fn parse_http_url_accepts_https_and_rejects_remote_plain_http() {
-        let remote = parse_http_url("https://paperwork.insightflo.si").unwrap();
-        assert_eq!((remote.host.as_str(), remote.port), ("paperwork.insightflo.si", 443));
+        let remote = parse_http_url("https://paperwork.example.com").unwrap();
+        assert_eq!((remote.host.as_str(), remote.port), ("paperwork.example.com", 443));
         assert!(remote.is_https());
 
         let custom = parse_http_url("https://127.0.0.1:8443/api").unwrap();
@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(custom.base_path, "/api");
 
         // Remote plain HTTP remains rejected without opt-in; loopback plain HTTP stays accepted.
-        assert!(parse_http_url_with_policy("http://paperwork.insightflo.si", false).is_err());
+        assert!(parse_http_url_with_policy("http://paperwork.example.com", false).is_err());
         assert!(parse_http_url("http://127.0.0.1:3100").is_ok());
     }
 

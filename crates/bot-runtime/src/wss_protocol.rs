@@ -155,15 +155,15 @@ mod tests {
     #[test]
     fn derives_wss_and_loopback_ws_and_rejects_query_tokens() {
         assert_eq!(
-            derive_ws_url("https://paperwork.insightflo.si", "/api/enterprise-bots/terminals/t1/ws").unwrap(),
-            "wss://paperwork.insightflo.si/api/enterprise-bots/terminals/t1/ws"
+            derive_ws_url("https://paperwork.example.com", "/api/enterprise-bots/terminals/t1/ws").unwrap(),
+            "wss://paperwork.example.com/api/enterprise-bots/terminals/t1/ws"
         );
         assert_eq!(
             derive_ws_url("http://127.0.0.1:3100", "/api/endpoints/d1/ws").unwrap(),
             "ws://127.0.0.1:3100/api/endpoints/d1/ws"
         );
-        assert!(derive_ws_url("http://paperwork.insightflo.si", "/api/endpoints/d1/ws").is_err());
-        assert!(derive_ws_url("https://paperwork.insightflo.si", "/ws?token=abc").is_err());
+        assert!(derive_ws_url("http://paperwork.example.com", "/api/endpoints/d1/ws").is_err());
+        assert!(derive_ws_url("https://paperwork.example.com", "/ws?token=abc").is_err());
         assert!(is_fatal_auth_close(4001) && is_fatal_auth_close(4003) && is_fatal_auth_close(4009));
         assert!(!is_fatal_auth_close(1000));
     }

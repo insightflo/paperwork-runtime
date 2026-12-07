@@ -169,7 +169,7 @@ fn rejects_bad_token_audit_paths_and_renders_live_services() {
     std::os::unix::fs::symlink(dir.join("device.token"),dir.join("audit.jsonl")).unwrap();
     assert!(assert_failed_cleanly(&run_command(&dir).output().unwrap()).contains("overlaps"));
     for os in ["macos","linux","windows"] {
-        let out = bot_command(&dir,&["render-service","--os",os,"--server","https://paperwork.insightflo.si","--name","test"]).output().unwrap();
+        let out = bot_command(&dir,&["render-service","--os",os,"--server","https://paperwork.example.com","--name","test"]).output().unwrap();
         assert!(out.status.success()); assert!(String::from_utf8(out.stdout).unwrap().contains("endpoint-run"));
     }
 }
