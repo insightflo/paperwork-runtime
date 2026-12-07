@@ -24,6 +24,11 @@ export const ADAPTER_FALLBACK_ELIGIBLE_FAILURE_CLASSES = Object.freeze({
     recoveryOrder: "transient_retry_then_fallback",
     note: "subject to existing transient-duration/config-failure/fallback-run suppression gates",
   },
+  output_length_exceeded: {
+    eligible: true,
+    recoveryOrder: "fallback_directly",
+    note: "truncated length-limited output; fallback directly to the next configured target",
+  },
 } as const);
 
 export const ADAPTER_FALLBACK_INELIGIBLE_FAILURE_CLASSES = Object.freeze({
@@ -46,11 +51,13 @@ export const CONSECUTIVE_NON_EXECUTABLE_FALLBACK_CODES = new Set([
   "turn_budget_exceeded",
   "per_call_time_fuse_exceeded",
   "adapter_failed",
+  "output_length_exceeded",
 ] as const);
 export type ConsecutiveNonExecutableFallbackCode =
   | "turn_budget_exceeded"
   | "per_call_time_fuse_exceeded"
-  | "adapter_failed";
+  | "adapter_failed"
+  | "output_length_exceeded";
 export const EXECUTION_TARGET_CONTEXT_KEY = "paperclipExecutionTarget" as const;
 
 export function isConsecutiveNonExecutableFailureCode(
@@ -109,6 +116,13 @@ export function adapterFallbackEligibility(
     return {
       eligible: true,
       failureClass: "adapter_failed",
+      recoveryOrder: "consecutive_non_executable_fallback",
+    };
+  }
+  if (errorCode === "output_length_exceeded" && nonExecCount >= CONSECUTIVE_NON_EXECUTABLE_FALLBACK_THRESHOLD) {
+    return {
+      eligible: true,
+      failureClass: "output_length_exceeded",
       recoveryOrder: "consecutive_non_executable_fallback",
     };
   }
