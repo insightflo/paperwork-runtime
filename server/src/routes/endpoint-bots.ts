@@ -22,7 +22,8 @@ import {
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 import { publishLiveEvent } from "../services/live-events.js";
 
-const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string) => publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: taskId ? { deviceId, action, taskId } : { deviceId, action } });
+const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string, extra?: Record<string, unknown>) =>
+  publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: { deviceId, action, ...(taskId ? { taskId } : {}), ...(extra ?? {}) } });
 const endpointTablesReady = new WeakMap<Db, Promise<void>>();
 function ensureEndpointTables(db: Db): Promise<void> {
   const existing = endpointTablesReady.get(db);
@@ -242,7 +243,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     if (db) await recordEndpointAdminActivity(db, {
       companyId, deviceId, action: "endpoint_bot.task_cancelled", actorId: auditActorId(req), details: { taskId, notified },
     });
-    emitEndpoint(companyId, deviceId, "task_cancelled", taskId);
+    emitEndpoint(companyId, deviceId, "task_cancelled", taskId, { notified });
     res.json({ cancelled: true, deviceId, taskId, notified });
   }));
   router.post("/endpoints/pair", run(async (req, res) => {
@@ -266,8 +267,9 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     res.json(await serviceCall(() => service.pollPendingTasks({ companyId, deviceId, limit: body.limit })));
   }));
   router.post("/endpoints/:deviceId/tasks/:taskId/ack", run(async (req, res) => {
-    const deviceId = param(req, "deviceId"), taskId = param(req, "taskId");
-    const companyId = await requireDevice(req, service, deviceId), body = parse(ackInput, req.body);
+    const deviceId = param(req, "deviceId");
+    const companyId = await requireDevice(req, service, deviceId);
+    const taskId = parse(taskIdParam, param(req, "taskId")), body = parse(ackInput, req.body);
     const result = await serviceCall(() => service.ackTaskResult({
       companyId, deviceId, taskId, ok: body.ok, output: body.output, error: body.error,
     }));

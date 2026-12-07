@@ -132,12 +132,24 @@ function normalizeNotifyHumanChoices(rawArgs: unknown) {
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) return rawArgs;
   const input = rawArgs as Record<string, unknown>;
   if (!Array.isArray(input.choices)) return rawArgs;
-  const choices = input.choices.slice(0, 8).flatMap((choice, idx) => {
-    if (typeof choice !== "string") return [choice];
-    const label = choice.trim();
-    return label ? [{ id: `choice-${idx + 1}`, label: label.slice(0, 120), value: label.slice(0, 200) }] : [];
+  type ChoiceEntry = { raw: true; value: unknown } | { raw: false; explicitId: string | null; rest: Record<string, unknown>; label: string; value: string };
+  const items = input.choices.slice(0, 8).flatMap<ChoiceEntry>((choice) => {
+    if (typeof choice === "string") {
+      const t = choice.trim();
+      return t ? [{ raw: false, explicitId: null, rest: {}, label: t.slice(0, 120), value: t.slice(0, 200) }] : [];
+    }
+    if (!choice || typeof choice !== "object" || Array.isArray(choice)) return [{ raw: true, value: choice }];
+    const obj = choice as Record<string, unknown>;
+    if (typeof obj.label !== "string" || typeof obj.value !== "string" || (obj.id !== undefined && typeof obj.id !== "string")) return [{ raw: true, value: choice }];
+    const label = obj.label.trim().slice(0, 120), value = obj.value.trim().slice(0, 200);
+    if (!label || !value) return [];
+    const explicitId = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 64) : null;
+    return [{ raw: false, explicitId, rest: obj, label, value }];
   });
-  return { ...input, choices };
+  const usedIds = new Set(items.flatMap((it) => (!it.raw && it.explicitId ? [it.explicitId] : [])));
+  let seq = 1;
+  const nextId = () => { while (usedIds.has(`choice-${seq}`)) seq += 1; const id = `choice-${seq++}`; usedIds.add(id); return id; };
+  return { ...input, choices: items.map((it) => (it.raw ? it.value : { ...it.rest, id: it.explicitId ?? nextId(), label: it.label, value: it.value })) };
 }
 
 export async function executeMcpCollabTool(
@@ -188,9 +200,7 @@ export async function executeMcpCollabTool(
 
   if (toolName === "notify_human") {
     const input = args as z.infer<typeof notifyHumanInputSchema>;
-    const choices = (input.choices ?? []).slice(0, 8).map((choice, idx) => ({
-      id: choice.id || `choice-${idx + 1}`, label: choice.label.trim().slice(0, 120), value: choice.value.trim().slice(0, 200),
-    })).filter((choice) => choice.label.length > 0);
+    const choices = input.choices ?? [];
     const message = await mapCollabError(() => collabSvc.postMessage(actor.companyId, input.channelId, input.threadId, {
       body: input.body, authorType: actor.actorType, authorId: actor.actorId, actionKind: "message", choices,
     }));

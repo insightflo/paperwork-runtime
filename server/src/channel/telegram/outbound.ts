@@ -17,9 +17,7 @@ export { composeRunFailureNotification } from "./run-failure-notification.js";
  */
 const companyChatIds = new Map<string, number>();
 
-/**
- * Register a chat ID for a company (called when a user sends an inbound message).
- */
+/** Register a chat ID for a company (called on inbound messages). */
 export function registerChatId(companyId: string, chatId: number): void {
   companyChatIds.set(companyId, chatId);
 }
@@ -56,16 +54,15 @@ export async function persistChatId(db: Db, companyId: string, chatId: number): 
   }
 }
 
-/**
- * Get the registered chat ID for a company.
- */
+/** Get the registered chat ID for a company. */
 export function getChatId(companyId: string): number | undefined {
   return companyChatIds.get(companyId);
 }
-
-/**
- * Build the outbound handler for a specific company.
- */
+/** Remove any cached chat ID for a company (used on disconnect/sync teardown). */
+export function clearChatId(companyId: string): void {
+  companyChatIds.delete(companyId);
+}
+/** Build the outbound handler for a specific company. */
 function buildOutboundHandler(db: Db, companyId: string) {
   return async function handleOutboundEvent(event: { type: string; payload?: Record<string, unknown> }): Promise<void> {
     const chatId = companyChatIds.get(companyId);
@@ -115,24 +112,27 @@ function buildOutboundHandler(db: Db, companyId: string) {
   };
 }
 
-/** Hydrate the chat map and register one company's outbound handler. */
+/** Register one company's outbound handler and hydrate/sync its chat ID only if registered. */
 export function registerOutboundNotifierForCompany(
-  db: Db,
-  companyId: string,
-  persistedChatId?: unknown,
-  snapshotEpoch?: number,
-): void {
-  if (typeof persistedChatId === "number" && Number.isFinite(persistedChatId) && !companyChatIds.has(companyId)) {
-    companyChatIds.set(companyId, persistedChatId);
-    logger.info({ msg: "Telegram chatId restored from channel config", companyId });
-  }
+  db: Db, companyId: string, persistedChatId?: unknown, snapshotEpoch?: number, overwriteChatId = snapshotEpoch === undefined,
+): boolean {
   const handler = buildOutboundHandler(db, companyId);
   const reg = getChannelRegistry();
-  if (snapshotEpoch === undefined) {
-    reg.registerOutboundHandler(companyId, handler);
-  } else {
-    reg.registerOutboundHandler(companyId, handler, snapshotEpoch);
+  const registered = snapshotEpoch === undefined
+    ? reg.registerOutboundHandler(companyId, handler)
+    : reg.registerOutboundHandler(companyId, handler, snapshotEpoch);
+  if (registered === false) return false;
+  const validChatId = typeof persistedChatId === "number" && Number.isFinite(persistedChatId) ? persistedChatId : null;
+  if (overwriteChatId) {
+    if (validChatId !== null) {
+      companyChatIds.set(companyId, validChatId);
+      logger.info({ msg: "Telegram chatId synchronized from channel config", companyId });
+    } else companyChatIds.delete(companyId);
+  } else if (validChatId !== null && !companyChatIds.has(companyId)) {
+    companyChatIds.set(companyId, validChatId);
+    logger.info({ msg: "Telegram chatId restored from channel config", companyId });
   }
+  return true;
 }
 
 function readRecord(value: unknown): Record<string, unknown> | null {
@@ -453,28 +453,19 @@ function formatError(message: string): string {
 /** Initialize outbound handlers for all enabled Telegram companies. */
 export async function initOutboundNotifier(db: Db): Promise<void> {
   let reg: ReturnType<typeof getChannelRegistry> | null = null;
-  try {
-    reg = getChannelRegistry();
-  } catch {
-    reg = null;
-  }
-  const snapshotEpoch = reg && typeof reg.getMutationEpoch === "function" ? reg.getMutationEpoch() : undefined;
-  const rows = await db
-    .select()
-    .from(channelConfigs)
-    .where(eq(channelConfigs.kind, "telegram"));
-
+  try { reg = getChannelRegistry(); } catch { reg = null; }
+  const snapshotEpoch = reg?.getMutationEpoch?.();
+  const rows = await db.select().from(channelConfigs).where(eq(channelConfigs.kind, "telegram"));
   const enabledConfigs = rows.filter((row: typeof rows[0]) => row.enabled);
   for (const config of enabledConfigs) {
-    const companyId = config.companyId;
+    const { companyId } = config;
     const persistedChatId = (config.configJson as { telegramChatId?: unknown } | null)?.telegramChatId;
     try {
-      registerOutboundNotifierForCompany(db, companyId, persistedChatId, snapshotEpoch);
-      logger.info({ msg: "Outbound notifier registered", companyId });
+      const ok = registerOutboundNotifierForCompany(db, companyId, persistedChatId, snapshotEpoch, false);
+      logger.info({ msg: ok === false ? "Outbound notifier skipped (stale epoch)" : "Outbound notifier registered", companyId });
     } catch (err) {
       logger.error({ msg: "Failed to register outbound handler", companyId, error: err });
     }
   }
-
   logger.info({ msg: "Outbound notifier initialized", companyCount: enabledConfigs.length });
 }

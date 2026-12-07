@@ -9,7 +9,7 @@ import { createTelegramBot, loadTelegramBotConfigs, type TelegramSender, type Te
 import type { TelegramMessage } from "./telegram/types.js";
 import { subscribeCompanyLiveEvents } from "../services/live-events.js";
 import { logger } from "../middleware/logger.js";
-import { initOutboundNotifier, registerOutboundNotifierForCompany } from "./telegram/outbound.js";
+import * as telegramOutbound from "./telegram/outbound.js";
 
 type LiveEventHandler = (event: { type: string; payload?: Record<string, unknown> }) => void;
 
@@ -58,7 +58,7 @@ export class ChannelRegistry {
 
     await this.startTelegramBots();
     this.subscribeToLiveEvents();
-    await initOutboundNotifier(this.db);
+    await telegramOutbound.initOutboundNotifier(this.db);
 
     logger.info({ msg: "Channel registry started" });
   }
@@ -134,10 +134,11 @@ export class ChannelRegistry {
     }
   }
 
-  /** Register an outbound handler; startup registrations with stale epochs are ignored. */
-  registerOutboundHandler(companyId: string, handler: LiveEventHandler, snapshotEpoch?: number): void {
-    if (snapshotEpoch !== undefined && (this.companyMutatedEpoch.get(companyId) ?? 0) > snapshotEpoch) return;
+  /** Register an outbound handler; returns false when skipped due to stale startup epoch. */
+  registerOutboundHandler(companyId: string, handler: LiveEventHandler, snapshotEpoch?: number): boolean {
+    if (snapshotEpoch !== undefined && (this.companyMutatedEpoch.get(companyId) ?? 0) > snapshotEpoch) return false;
     this.liveEventHandlers.set(companyId, handler);
+    return true;
   }
 
   getTelegramSender(companyId: string): TelegramSender | null {
@@ -149,11 +150,18 @@ export class ChannelRegistry {
     return Array.from(this.bots.keys());
   }
 
+  private clearOutboundChatId(companyId: string): void {
+    if (Object.prototype.hasOwnProperty.call(telegramOutbound, "clearChatId")) {
+      telegramOutbound.clearChatId(companyId);
+    }
+  }
+
   /** Remove live Telegram state. Caller must already hold the company lock. */
   private async teardownCompanyUnlocked(companyId: string): Promise<boolean> {
     const bot = this.bots.get(companyId);
     const hadHandler = this.liveEventHandlers.delete(companyId);
     const hadBot = this.bots.delete(companyId);
+    this.clearOutboundChatId(companyId);
 
     if (bot) {
       try {
@@ -187,23 +195,27 @@ export class ChannelRegistry {
         .from(channelConfigs)
         .where(and(eq(channelConfigs.companyId, companyId), eq(channelConfigs.kind, "telegram")))
         .limit(1);
-      const cfg = (row?.configJson as { botTokenSecretId?: unknown; botUsername?: unknown; telegramChatId?: unknown } | null) ?? null;
-      if (!row || !row.enabled || typeof cfg?.botTokenSecretId !== "string" || !cfg.botTokenSecretId.trim()) {
+      if (!row || !row.enabled) return "disconnected";
+      const cfg = (row.configJson as { botTokenSecretId?: unknown; botUsername?: unknown; telegramChatId?: unknown } | null) ?? null;
+      const botTokenSecretId = typeof cfg?.botTokenSecretId === "string" ? cfg.botTokenSecretId.trim() : "";
+      const botUsername = typeof cfg?.botUsername === "string" ? cfg.botUsername.trim() : "";
+      if (!botTokenSecretId || !botUsername) {
+        logger.warn({ msg: "Telegram channel config missing botUsername or botTokenSecretId, skipping live sync", companyId });
         return "disconnected";
       }
 
-      const botUsername = typeof cfg.botUsername === "string" ? cfg.botUsername : null;
-      const bot = await createTelegramBot(this.db, companyId, cfg.botTokenSecretId, botUsername as string);
+      const bot = await createTelegramBot(this.db, companyId, botTokenSecretId, botUsername);
       try {
         bot.start((message, ctx) => this.defaultMessageHandler(message, ctx));
         this.bots.set(companyId, bot);
         this.subscribeToLiveEvents();
         const { registerTelegramCommands } = await import("./telegram/commands.js");
         registerTelegramCommands(this.db, companyId);
-        registerOutboundNotifierForCompany(this.db, companyId, cfg.telegramChatId);
+        telegramOutbound.registerOutboundNotifierForCompany(this.db, companyId, cfg?.telegramChatId);
       } catch (err) {
         this.liveEventHandlers.delete(companyId);
         this.bots.delete(companyId);
+        this.clearOutboundChatId(companyId);
         try {
           await bot.stop();
         } catch (stopErr) {
