@@ -4905,6 +4905,14 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             });
           }
         }
+      } else if (!c5Held && missionAgentRuntimeForRun) {
+        const current = await getRun(run.id);
+        if (current && ["succeeded", "failed", "cancelled", "timed_out"].includes(current.status)) {
+          await completeMissionAgentRuntimeRun(db, { runtimeId: missionAgentRuntimeForRun.runtime.id,
+            status: current.status === "succeeded" ? "succeeded" : current.status === "cancelled" ? "cancelled" : "failed",
+            sessionId: current.sessionIdAfter ?? null, error: current.status === "succeeded" ? null : message,
+          }).catch((runtimeErr) => { logger.warn({ err: runtimeErr, runId, agentId: agent.id }, "failed to complete terminalized mission runtime"); });
+        }
       }
 
       if (!c5Held) await finalizeAgentStatus(agent.id, "failed");
