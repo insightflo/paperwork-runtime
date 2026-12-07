@@ -59,7 +59,7 @@ const COCKPIT_CSS = `
 #wf-page table { font-variant-numeric: tabular-nums; }
 `;
 
-const PAGE_CLASS = "-m-4 md:-m-6 flex min-h-[calc(100dvh-3rem)] flex-col bg-slate-50 text-slate-900 tabular-nums dark:bg-background dark:text-[#edf2fb]";
+const PAGE_CLASS = "-m-4 md:-m-6 flex min-h-[calc(100dvh-3rem)] flex-col bg-slate-50 text-slate-900 tabular-nums dark:bg-background dark:text-foreground";
 const ACTION_CLASS = "inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-primary/40";
 
 function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, onToggleHelp, showNewWorkflowForm, onNewWorkflow, isRefreshing, refreshButtonLabel, onRefresh, canWrite, currentRole }: {
@@ -74,14 +74,14 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
       id="wf-header"
       className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2.5 border-b border-slate-200/90 bg-white/95 px-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur dark:border-white/[0.08] dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
     >
-      <h1 className="truncate text-sm font-semibold tracking-tight text-slate-950 dark:text-[#edf2fb]">Workflows</h1>
+      <h1 className="truncate text-sm font-semibold tracking-tight text-slate-950 dark:text-foreground">Workflows</h1>
       <button
         type="button"
         aria-label="Help"
         aria-pressed={showHelp}
         title={showHelp ? "도움말 닫기" : "도움말"}
         onClick={onToggleHelp}
-        className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border border-slate-300/90 bg-slate-50 text-[11px] font-bold leading-none text-slate-600 transition-colors hover:border-blue-500/50 hover:text-slate-950 dark:border-white/[0.12] dark:bg-muted/40 dark:text-[#8b97ad] dark:hover:border-primary/50 dark:hover:text-[#edf2fb]"
+        className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border border-slate-300/90 bg-slate-50 text-[11px] font-bold leading-none text-slate-600 transition-colors hover:border-blue-500/50 hover:text-slate-950 dark:border-white/[0.12] dark:bg-muted/40 dark:text-muted-foreground dark:hover:border-primary/50 dark:hover:text-foreground"
       >
         ?
       </button>
@@ -89,30 +89,30 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
         role="status"
         className={`hidden min-w-0 items-center gap-2 rounded-full border px-3 py-1 text-[11px] tabular-nums sm:inline-flex ${
           hasRunning
-            ? "border-emerald-700/35 bg-emerald-700/10 text-emerald-800 dark:border-emerald-300/35 dark:bg-emerald-300/10 dark:text-emerald-300"
-            : "border-slate-200/90 bg-slate-100/80 text-slate-600 dark:border-white/[0.08] dark:bg-muted/40 dark:text-[#8b97ad]"
+            ? "border-cyan-600/35 bg-cyan-500/10 text-cyan-800 dark:border-cyan-400/35 dark:bg-cyan-400/10 dark:text-cyan-300"
+            : "border-slate-200/90 bg-slate-100/80 text-slate-600 dark:border-white/[0.08] dark:bg-muted/40 dark:text-muted-foreground"
         }`}
       >
         <span
           aria-hidden
           className={`h-2 w-2 shrink-0 rounded-full ${
             hasRunning
-              ? "bg-emerald-700 animate-pulse dark:bg-emerald-300"
-              : "bg-blue-500 dark:bg-primary"
+              ? "bg-cyan-500 animate-pulse dark:bg-cyan-400"
+              : "bg-slate-400 dark:bg-slate-500"
           }`}
         />
         <span className="truncate">
-          <b className="font-mono font-semibold text-slate-950 dark:text-[#edf2fb]">{runningCount}</b> running
+          <b className="font-mono font-semibold text-slate-950 dark:text-foreground">{runningCount}</b> running
           <span className="mx-1.5 opacity-40">·</span>
-          <b className="font-mono font-semibold text-slate-950 dark:text-[#edf2fb]">{workflowCount}</b> workflows
+          <b className="font-mono font-semibold text-slate-950 dark:text-foreground">{workflowCount}</b> workflows
           <span className="mx-1.5 opacity-40">·</span>
-          <b className="font-mono font-semibold text-slate-950 dark:text-[#edf2fb]">{runCount}</b> runs
+          <b className="font-mono font-semibold text-slate-950 dark:text-foreground">{runCount}</b> runs
         </span>
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {!canWrite && (
           <span
-            className="inline-flex items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#fde68a]"
+            className="inline-flex items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-200"
             title="Member, admin, or owner role required to create, edit, delete, or run workflows"
           >
             Read-only{currentRole ? ` (${currentRole})` : ""}
@@ -132,7 +132,7 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
         </button>
         <button
           type="button"
-          className={`${ACTION_CLASS} border border-slate-200/90 bg-white text-slate-700 hover:border-blue-500/40 hover:bg-slate-50 dark:border-white/[0.1] dark:bg-[#0b0f18] dark:text-[#edf2fb] dark:hover:border-primary/40 dark:hover:bg-[#141b29]`}
+          className={`${ACTION_CLASS} border border-slate-200/90 bg-white text-slate-700 hover:border-blue-500/40 hover:bg-slate-50 dark:border-white/[0.1] dark:bg-card dark:text-foreground dark:hover:border-primary/40 dark:hover:bg-muted/60`}
           disabled={isRefreshing}
           onClick={() => { void onRefresh(); }}
         >
