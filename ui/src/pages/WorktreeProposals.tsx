@@ -32,25 +32,25 @@ const DATE_FORMAT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric"
 
 type StatusFilter = ProposalStatus | "all";
 
-// Combo 1 tactile cockpit signals: lime approved, amber pending, cobalt informational.
+// Combo 1 tactile cockpit signals: emerald approved, amber pending, cobalt informational.
 /** One table drives the strip cells (filter shortcuts) and the per-row status styling. */
 const STATUS_TABLE: { value: ProposalStatus; label: string; dot: string; text: string; icon: React.ElementType }[] = [
-  { value: "proposed", label: "Pending", dot: "bg-amber-500 dark:bg-[#f59e0b]", text: "text-amber-700 dark:text-[#f59e0b]", icon: Clock },
-  { value: "approved", label: "Approved", dot: "bg-lime-500 dark:bg-[#a3e635]", text: "text-lime-700 dark:text-[#a3e635]", icon: CheckCircle2 },
-  { value: "rejected", label: "Rejected", dot: "bg-rose-500 dark:bg-[#fb7185]", text: "text-rose-600 dark:text-[#fb7185]", icon: XCircle },
+  { value: "proposed", label: "Pending", dot: "bg-amber-500 dark:bg-amber-400", text: "text-amber-700 dark:text-amber-300", icon: Clock },
+  { value: "approved", label: "Approved", dot: "bg-emerald-500 dark:bg-emerald-400", text: "text-emerald-700 dark:text-emerald-300", icon: CheckCircle2 },
+  { value: "rejected", label: "Rejected", dot: "bg-rose-500 dark:bg-rose-400", text: "text-rose-600 dark:text-rose-300", icon: XCircle },
 ];
 
 const SEVERITY_COLORS: Record<string, string> = {
-  MUST: "bg-rose-500/10 text-rose-700 dark:bg-[#fb7185]/15 dark:text-[#fb7185]",
-  SHOULD: "bg-amber-500/10 text-amber-700 dark:bg-[#f59e0b]/15 dark:text-[#f59e0b]",
-  MAY: "bg-blue-500/10 text-blue-700 dark:bg-[#60a5fa]/15 dark:text-[#60a5fa]",
+  MUST: "bg-rose-500/10 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300",
+  SHOULD: "bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
+  MAY: "bg-cyan-500/10 text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300",
 };
 
 /** Fixed column tracks: name (flexes, truncates) | severity | agent | date | status | action (never wrap). */
 const ROW_TRACKS =
   "grid grid-cols-[minmax(0,1fr)_max-content_max-content] items-center gap-3 px-3 sm:grid-cols-[minmax(0,1fr)_4rem_max-content_max-content] lg:grid-cols-[minmax(0,1fr)_4rem_10rem_9.5rem_max-content_max-content]";
-const STRIP_CELL_ACTIVE = "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_#2563eb] dark:bg-[#151d2b] dark:text-[#edf2fb] dark:shadow-[inset_0_-2px_0_#60a5fa]";
-const STRIP_CELL_IDLE = "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-[#8b97ad] dark:hover:bg-[#141b29] dark:hover:text-[#edf2fb]";
+const STRIP_CELL_ACTIVE = "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_var(--pw-cobalt)] dark:bg-muted dark:text-foreground dark:shadow-[inset_0_-2px_0_var(--pw-cobalt)]";
+const STRIP_CELL_IDLE = "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -63,23 +63,23 @@ function formatDate(date: string | null | undefined): string {
 
 function DiffView({ change }: { change: ProposedRuleChange }) {
   return (
-    <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 tactile-card p-3 text-xs dark:bg-none dark:border-white/[0.08] dark:bg-[#0e131d]">
-      <span className="pt-0.5 font-medium text-slate-500 dark:text-[#8b97ad]">Name</span>
-      <span className="min-w-0 truncate font-medium text-slate-950 dark:text-[#eef2f8]">{change.name}</span>
-      <span className="pt-0.5 font-medium text-slate-500 dark:text-[#8b97ad]">Severity</span>
-      <span className={cn("justify-self-start rounded px-1.5 py-0.5 font-mono font-medium text-xs", SEVERITY_COLORS[change.severity] ?? "bg-slate-100 dark:bg-[#151d2b] text-slate-500 dark:text-[#8b97ad]")}>
+    <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 tactile-card p-3 text-xs">
+      <span className="pt-0.5 font-medium text-slate-500 dark:text-muted-foreground">Name</span>
+      <span className="min-w-0 truncate font-medium text-slate-950 dark:text-foreground">{change.name}</span>
+      <span className="pt-0.5 font-medium text-slate-500 dark:text-muted-foreground">Severity</span>
+      <span className={cn("justify-self-start rounded px-1.5 py-0.5 font-mono font-medium text-xs", SEVERITY_COLORS[change.severity] ?? "bg-slate-100 dark:bg-muted text-slate-500 dark:text-muted-foreground")}>
         {change.severity}
       </span>
-      <span className="pt-0.5 font-medium text-slate-500 dark:text-[#8b97ad]">Action</span>
-      <span className="min-w-0 truncate font-mono text-slate-950 dark:text-[#eef2f8]">{change.action}</span>
+      <span className="pt-0.5 font-medium text-slate-500 dark:text-muted-foreground">Action</span>
+      <span className="min-w-0 truncate font-mono text-slate-950 dark:text-foreground">{change.action}</span>
       {change.message && (
         <>
-          <span className="pt-0.5 font-medium text-slate-500 dark:text-[#8b97ad]">Message</span>
-          <span className="whitespace-pre-wrap break-words text-slate-500 dark:text-[#8b97ad]">{change.message}</span>
+          <span className="pt-0.5 font-medium text-slate-500 dark:text-muted-foreground">Message</span>
+          <span className="whitespace-pre-wrap break-words text-slate-500 dark:text-muted-foreground">{change.message}</span>
         </>
       )}
-      <span className="self-start pt-0.5 font-medium text-slate-500 dark:text-[#8b97ad]">Predicate</span>
-      <pre className="overflow-x-auto rounded-md border border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-[#090c12] p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
+      <span className="self-start pt-0.5 font-medium text-slate-500 dark:text-muted-foreground">Predicate</span>
+      <pre className="overflow-x-auto rounded-md border border-slate-200/90 bg-white dark:border-border dark:bg-background p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
         {JSON.stringify(change.predicate, null, 2)}
       </pre>
     </div>
@@ -112,7 +112,7 @@ function ReviewForm({ proposal, canAdmin, onDone }: ReviewFormProps) {
   });
 
   return (
-    <div className="mt-3 space-y-2 border-t border-slate-200/90 dark:border-white/[0.08] pt-3">
+    <div className="mt-3 space-y-2 border-t border-slate-200/90 dark:border-border pt-3">
       <HumanReviewPacket packet={{
         schemaVersion: "human-review-v1", decisionSubject: `${proposal.proposedChange.name} 운영 규칙 변경을 적용할까요?`,
         evidence: [{ label: "규칙 변경 제안 원본", href: `/worktree/proposals#proposal-${proposal.id}`, location: `제안 ${proposal.id} > Proposed rule`, description: proposal.rationale }],
@@ -123,7 +123,7 @@ function ReviewForm({ proposal, canAdmin, onDone }: ReviewFormProps) {
       }} />
       <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={reviewAcknowledged} onChange={(event) => setReviewAcknowledged(event.target.checked)} /><span>원본 규칙, 적용 영향과 오판 위험을 확인했습니다.</span></label>
       <textarea
-        className="h-16 w-full resize-none rounded-md border border-slate-200/90 bg-white text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#090c12] dark:text-[#eef2f8] dark:placeholder:text-[#627089] px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+        className="h-16 w-full resize-none rounded-md border border-slate-200/90 bg-white text-slate-900 placeholder:text-slate-400 dark:border-border dark:bg-background dark:text-foreground dark:placeholder:text-muted-foreground px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
         placeholder={L(lang, { en: "Review note (optional)", ko: "검토 메모(선택)" })}
         value={reviewNote}
         onChange={(e) => setReviewNote(e.target.value)}
@@ -131,17 +131,17 @@ function ReviewForm({ proposal, canAdmin, onDone }: ReviewFormProps) {
       {reviewError && <p className="text-xs text-destructive">{reviewError}</p>}
       <div className="flex items-center gap-2">
         {/* Deep-cobalt primary: the one governing action of this page */}
-        <Button size="sm" variant="outline" className="h-7 bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 dark:bg-[#2563eb] dark:text-[#f8fafc] dark:hover:bg-[#3b82f6]"
+        <Button size="sm" variant="outline" className="h-7 bg-cyan-700 px-2.5 text-xs font-semibold text-white hover:bg-cyan-800 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
           onClick={() => { if (!canAdmin) return; mutation.mutate("approved"); }} disabled={!canAdmin || mutation.isPending || !reviewAcknowledged}
           title={!canAdmin ? L(lang, { en: "Admin or owner role required to approve proposals", ko: "제안 승인은 관리자 이상 권한이 필요합니다." }) : undefined}>
           <CheckCircle2 className="h-3.5 w-3.5" />{L(lang, { en: "Approve", ko: "승인" })}
         </Button>
-        <Button size="sm" variant="outline" className="h-7 border-rose-500/40 text-xs text-rose-600 hover:bg-rose-500/10 hover:text-rose-700 dark:border-[#fb7185]/45 dark:text-[#fb7185] dark:hover:bg-[#fb7185]/10 dark:hover:text-[#fb7185]"
+        <Button size="sm" variant="outline" className="h-7 border-rose-500/40 text-xs text-rose-600 hover:bg-rose-500/10 hover:text-rose-700 dark:border-rose-400/45 dark:text-rose-300 dark:hover:bg-rose-400/10 dark:hover:text-rose-300"
           onClick={() => { if (!canAdmin) return; mutation.mutate("rejected"); }} disabled={!canAdmin || mutation.isPending}
           title={!canAdmin ? L(lang, { en: "Admin or owner role required to reject proposals", ko: "제안 거절은 관리자 이상 권한이 필요합니다." }) : undefined}>
           <XCircle className="h-3.5 w-3.5" />{L(lang, { en: "Reject", ko: "거절" })}
         </Button>
-        <Button size="sm" variant="ghost" className="h-7 text-xs text-slate-500 dark:text-[#8b97ad] hover:text-slate-900 dark:hover:text-[#eef2f8]" onClick={onDone} disabled={mutation.isPending}>
+        <Button size="sm" variant="ghost" className="h-7 text-xs text-slate-500 dark:text-muted-foreground hover:text-slate-900 dark:hover:text-foreground" onClick={onDone} disabled={mutation.isPending}>
           {L(lang, { en: "Cancel", ko: "취소" })}
         </Button>
       </div>
@@ -180,12 +180,12 @@ function ProposalRow({ proposal, agentMap, canAdmin, reviewSeq }: ProposalRowPro
   const change = proposal.proposedChange;
 
   return (
-    <div id={`proposal-${proposal.id}`} className="border-b border-slate-200/90 transition-colors last:border-b-0 hover:bg-slate-50 dark:border-white/[0.08] dark:hover:bg-[#141b29]">
+    <div id={`proposal-${proposal.id}`} className="border-b border-slate-200/90 transition-colors last:border-b-0 hover:bg-slate-50 dark:border-border dark:hover:bg-muted">
       {/* Row header */}
       <div className={cn(ROW_TRACKS, "h-10 text-sm")}>
         <span className="flex min-w-0 items-center gap-3">
           <button
-            className="shrink-0 p-0.5 text-slate-500 dark:text-[#8b97ad] hover:text-slate-900 dark:hover:text-[#eef2f8]"
+            className="shrink-0 p-0.5 text-slate-500 dark:text-muted-foreground hover:text-slate-900 dark:hover:text-foreground"
             onClick={() => { setExpanded((v) => !v); if (reviewing) setReviewing(false); }}
             aria-label={expanded ? "Collapse proposal" : "Expand proposal"}
           >
@@ -193,26 +193,26 @@ function ProposalRow({ proposal, agentMap, canAdmin, reviewSeq }: ProposalRowPro
               ? <ChevronDown className="h-3.5 w-3.5" />
               : <ChevronRight className="h-3.5 w-3.5" />}
           </button>
-          <GitPullRequest className="h-4 w-4 shrink-0 text-slate-500 dark:text-[#8b97ad]" />
-          <span className="min-w-0 flex-1 truncate font-medium text-slate-950 dark:text-[#eef2f8]">{change.name}</span>
+          <GitPullRequest className="h-4 w-4 shrink-0 text-slate-500 dark:text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate font-medium text-slate-950 dark:text-foreground">{change.name}</span>
         </span>
 
         {/* Severity badge */}
         <span className={cn(
           "justify-self-start rounded px-1.5 py-0.5 font-mono font-medium text-xs",
-          SEVERITY_COLORS[change.severity] ?? "bg-slate-100 dark:bg-[#151d2b] text-slate-500 dark:text-[#8b97ad]",
+          SEVERITY_COLORS[change.severity] ?? "bg-slate-100 dark:bg-muted text-slate-500 dark:text-muted-foreground",
         )}>
           {change.severity}
         </span>
 
         {/* Agent */}
-        <span className="hidden min-w-0 items-center gap-1 text-xs text-slate-500 dark:text-[#8b97ad] sm:flex">
+        <span className="hidden min-w-0 items-center gap-1 text-xs text-slate-500 dark:text-muted-foreground sm:flex">
           <Bot className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{agentMap[proposal.proposedBy] ?? proposal.proposedBy}</span>
         </span>
 
         {/* Date */}
-        <span className="hidden min-w-0 truncate text-xs text-slate-500 dark:text-[#8b97ad] lg:block">{formatDate(proposal.createdAt)}</span>
+        <span className="hidden min-w-0 truncate text-xs text-slate-500 dark:text-muted-foreground lg:block">{formatDate(proposal.createdAt)}</span>
 
         {/* Status */}
         <span className={cn("hidden shrink-0 items-center gap-1 text-xs lg:flex", statusInfo?.text)}>
@@ -240,21 +240,21 @@ function ProposalRow({ proposal, agentMap, canAdmin, reviewSeq }: ProposalRowPro
       {expanded && (
         <div className="space-y-3 px-10 pb-4">
           <div>
-            <p className="mb-1 text-xs font-medium text-slate-500 dark:text-[#8b97ad]">Rationale</p>
-            <p className="whitespace-pre-wrap break-words text-xs text-slate-950 dark:text-[#eef2f8]">{proposal.rationale}</p>
+            <p className="mb-1 text-xs font-medium text-slate-500 dark:text-muted-foreground">Rationale</p>
+            <p className="whitespace-pre-wrap break-words text-xs text-slate-950 dark:text-foreground">{proposal.rationale}</p>
           </div>
           <div>
-            <p className="mb-2 text-xs font-medium text-slate-500 dark:text-[#8b97ad]">Proposed rule</p>
+            <p className="mb-2 text-xs font-medium text-slate-500 dark:text-muted-foreground">Proposed rule</p>
             <DiffView change={change} />
           </div>
 
           {/* Review info if already decided */}
           {!isPending && proposal.reviewedBy && (
-            <div className="space-y-0.5 border-t border-slate-200/90 dark:border-white/[0.08] pt-2 text-xs text-slate-500 dark:text-[#8b97ad]">
-              <p><span className="font-medium text-slate-950 dark:text-[#eef2f8]">Reviewed by:</span> {agentMap[proposal.reviewedBy] ?? proposal.reviewedBy}</p>
-              <p><span className="font-medium text-slate-950 dark:text-[#eef2f8]">Reviewed at:</span> {formatDate(proposal.reviewedAt)}</p>
+            <div className="space-y-0.5 border-t border-slate-200/90 dark:border-border pt-2 text-xs text-slate-500 dark:text-muted-foreground">
+              <p><span className="font-medium text-slate-950 dark:text-foreground">Reviewed by:</span> {agentMap[proposal.reviewedBy] ?? proposal.reviewedBy}</p>
+              <p><span className="font-medium text-slate-950 dark:text-foreground">Reviewed at:</span> {formatDate(proposal.reviewedAt)}</p>
               {proposal.ruleId && (
-                <p><span className="font-medium text-slate-950 dark:text-[#eef2f8]">Rule ID:</span> <span className="font-mono">{proposal.ruleId}</span></p>
+                <p><span className="font-medium text-slate-950 dark:text-foreground">Rule ID:</span> <span className="font-mono">{proposal.ruleId}</span></p>
               )}
             </div>
           )}
@@ -283,23 +283,23 @@ function AgentRateLimitBar({ proposals, agentMap }: { proposals: WorktreeProposa
   if (agents.length === 0) return null;
 
   return (
-    <div className="space-y-1.5 tactile-card px-3 py-2 dark:bg-none dark:border-white/[0.08] dark:bg-[#090c12]">
-      <p className="text-[10.5px] uppercase tracking-[0.08em] text-slate-500 dark:text-[#8b97ad]">Today's proposal usage</p>
+    <div className="space-y-1.5 tactile-card px-3 py-2">
+      <p className="text-[10.5px] uppercase tracking-[0.08em] text-slate-500 dark:text-muted-foreground">Today's proposal usage</p>
       {agents.map(([agentId, count]) => {
         const capped = count >= MAX_PROPOSALS_PER_AGENT_PER_DAY;
         return (
           <div key={agentId} className="flex items-center gap-3 text-xs">
-            <span className="flex min-w-0 w-48 items-center gap-1.5 text-slate-500 dark:text-[#8b97ad]">
+            <span className="flex min-w-0 w-48 items-center gap-1.5 text-slate-500 dark:text-muted-foreground">
               <Bot className="h-3 w-3 shrink-0" />
               <span className="truncate">{agentMap[agentId] ?? agentId}</span>
             </span>
-            <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-[#151d2b]">
+            <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-muted">
               <span
-                className={cn("block h-full rounded-full transition-all", capped ? "bg-rose-500 dark:bg-[#fb7185]" : "bg-blue-600 dark:bg-[#60a5fa]")}
+                className={cn("block h-full rounded-full transition-all", capped ? "bg-rose-500 dark:bg-rose-400" : "bg-cyan-600 dark:bg-cyan-400")}
                 style={{ width: `${Math.min((count / MAX_PROPOSALS_PER_AGENT_PER_DAY) * 100, 100)}%` }}
               />
             </span>
-            <span className={cn("shrink-0 font-mono", capped ? "font-medium text-rose-600 dark:text-[#fb7185]" : "text-slate-500 dark:text-[#8b97ad]")}>
+            <span className={cn("shrink-0 font-mono", capped ? "font-medium text-rose-600 dark:text-rose-300" : "text-slate-500 dark:text-muted-foreground")}>
               {count}/{MAX_PROPOSALS_PER_AGENT_PER_DAY}
             </span>
           </div>
@@ -378,7 +378,7 @@ export function WorktreeProposals() {
       {error && <p className="text-sm text-destructive">{error instanceof Error ? error.message : String(error)}</p>}
 
       {/* 1-row cockpit strip: proposal counts double as status-filter shortcuts */}
-      <div className="cockpit-strip h-10 w-full gap-0 overflow-hidden rounded-xl border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)]" role="group" aria-label="Rule-change proposals by status">
+      <div className="cockpit-strip h-10 w-full gap-0 overflow-hidden rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)]" role="group" aria-label="Rule-change proposals by status">
         <span className="cockpit-cell shrink-0">
           <GitPullRequest className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="uppercase tracking-wide">Proposals</span>
@@ -390,7 +390,7 @@ export function WorktreeProposals() {
           onClick={() => setStatusFilter("all")}
           className={cn("cockpit-cell min-w-0 flex-1 cursor-pointer justify-center transition-colors", statusFilter === "all" ? STRIP_CELL_ACTIVE : STRIP_CELL_IDLE)}
         >
-          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600 dark:bg-[#60a5fa]" />
+          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-600 dark:bg-cyan-400" />
           <span className="truncate uppercase tracking-wide">Total</span>
           <b className="ml-1">{allProposals.length}</b>
         </button>
@@ -414,16 +414,16 @@ export function WorktreeProposals() {
       </div>
 
       {/* Tight single-row 40px toolbar: visible/total readout · deep-cobalt review CTA. */}
-      <div className="cockpit-toolbar tactile-card h-10 w-full rounded-xl pl-1.5 pr-1.5 dark:bg-none dark:border-white/[0.08] dark:bg-[#0e131d]">
-        <span className="shrink-0 text-[11px] text-slate-500 dark:text-[#8b97ad]">
-          <b className="font-mono text-slate-950 dark:text-[#eef2f8]">{filtered.length}</b> of {allProposals.length} shown
+      <div className="cockpit-toolbar tactile-card h-10 w-full rounded-xl pl-1.5 pr-1.5">
+        <span className="shrink-0 text-[11px] text-slate-500 dark:text-muted-foreground">
+          <b className="font-mono text-slate-950 dark:text-foreground">{filtered.length}</b> of {allProposals.length} shown
         </span>
-        <span className="hidden shrink-0 text-[11px] text-slate-500 dark:text-[#8b97ad] sm:block">
-          · <b className="font-mono text-slate-950 dark:text-[#eef2f8]">{counts.proposed}</b> awaiting review
+        <span className="hidden shrink-0 text-[11px] text-slate-500 dark:text-muted-foreground sm:block">
+          · <b className="font-mono text-slate-950 dark:text-foreground">{counts.proposed}</b> awaiting review
         </span>
         {!canAdmin && (
           <span
-            className="ml-auto inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#fde68a]"
+            className="ml-auto inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-300"
             title={L(lang, { en: "Admin or owner role required to review proposals", ko: "제안 검토(승인·거절)는 관리자 이상 권한이 필요합니다." })}
           >
             Read-only{currentRole ? ` (${currentRole})` : ""}
@@ -435,7 +435,7 @@ export function WorktreeProposals() {
           disabled={!nextPending || !canAdmin}
           onClick={reviewNext}
           title={!canAdmin ? L(lang, { en: "Admin or owner role required to review proposals", ko: "제안 검토(승인·거절)는 관리자 이상 권한이 필요합니다." }) : undefined}
-          className="h-7 shrink-0 bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 dark:bg-[#2563eb] dark:text-[#f8fafc] dark:hover:bg-[#3b82f6] disabled:opacity-45"
+          className="h-7 shrink-0 bg-cyan-700 px-2.5 text-xs font-semibold text-white hover:bg-cyan-800 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400 disabled:opacity-45"
         >
           Review next
         </Button>
@@ -460,8 +460,8 @@ export function WorktreeProposals() {
 
       {/* Proposal list */}
       {filtered.length > 0 && (
-        <div aria-label="Rule-change proposals" className="tactile-card overflow-hidden dark:bg-none dark:border-white/[0.08] dark:bg-[#0e131d]">
-          <div className={cn(ROW_TRACKS, "h-7 text-[10.5px] uppercase tracking-[0.08em] text-slate-500 dark:text-[#8b97ad]")}>
+        <div aria-label="Rule-change proposals" className="tactile-card overflow-hidden">
+          <div className={cn(ROW_TRACKS, "h-7 text-[10.5px] uppercase tracking-[0.08em] text-slate-500 dark:text-muted-foreground")}>
             <span>Proposed rule</span>
             <span>Sev.</span>
             <span className="hidden sm:block">Agent</span>
