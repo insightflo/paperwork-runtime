@@ -7,6 +7,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -62,6 +63,11 @@ export const collabThreads = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    companyChannelIdUnique: unique("collab_threads_company_channel_id_uq").on(
+      table.companyId,
+      table.channelId,
+      table.id,
+    ),
     companyChannelUpdatedIdx: index("collab_threads_company_channel_updated_idx").on(
       table.companyId,
       table.channelId,
