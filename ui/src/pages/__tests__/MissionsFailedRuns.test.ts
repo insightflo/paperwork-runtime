@@ -1,56 +1,69 @@
 import { describe, expect, it } from "vitest";
-import { selectMissionFailedRunAlerts } from "../Missions";
+import type { MissionListItem, MissionStatus } from "../../api/missions";
+import {
+  BUCKET_LABELS,
+  RADAR_CHIPS,
+  RADAR_PRIORITY,
+  getMissionRadarBucket,
+} from "../../components/missions/MissionFleetRadar";
 
-const run = (id: string, status: string, createdAt: string, agentId = "agent-1") => ({
-  id,
-  agentId,
-  status,
-  createdAt,
-});
+function mission(id: string, status: MissionStatus): MissionListItem {
+  return {
+    id,
+    companyId: "company-1",
+    ownerAgentId: "agent-1",
+    title: `Mission ${id}`,
+    description: null,
+    status,
+    goalId: null,
+    project: null,
+    startedAt: null,
+    completedAt: null,
+    createdAt: new Date("2026-12-07T09:00:00.000Z"),
+    updatedAt: new Date("2026-12-07T09:30:00.000Z"),
+  };
+}
 
-describe("selectMissionFailedRunAlerts", () => {
-  it("returns an empty selection for empty input", () => {
-    expect(selectMissionFailedRunAlerts([])).toEqual({ runs: [], totalCount: 0 });
-    expect(selectMissionFailedRunAlerts(undefined)).toEqual({ runs: [], totalCount: 0 });
+describe("mission radar bucket contract", () => {
+  it("separates cancelled missions from completed missions", () => {
+    const noAttention = new Set<string>();
+
+    expect(getMissionRadarBucket(mission("completed-mission", "completed"), noAttention)).toBe("done");
+    expect(getMissionRadarBucket(mission("cancelled-mission", "cancelled"), noAttention)).toBe("cancelled");
   });
 
-  it("excludes succeeded and running runs", () => {
-    const result = selectMissionFailedRunAlerts([
-      run("succeeded-run", "succeeded", "2026-04-28T10:00:00.000Z"),
-      run("running-run", "running", "2026-04-28T11:00:00.000Z"),
-      run("failed-run", "failed", "2026-04-28T09:00:00.000Z"),
-    ]);
+  it("preserves attention precedence and active/wait bucket mapping", () => {
+    const attention = new Set(["cancelled-mission"]);
 
-    expect(result.runs.map((item) => item.id)).toEqual(["failed-run"]);
-    expect(result.totalCount).toBe(1);
+    expect(getMissionRadarBucket(mission("cancelled-mission", "cancelled"), attention)).toBe("need");
+    expect(getMissionRadarBucket(mission("active-mission", "active"), new Set<string>())).toBe("run");
+    expect(getMissionRadarBucket(mission("planning-mission", "planning"), new Set<string>())).toBe("wait");
+    expect(getMissionRadarBucket(mission("paused-mission", "paused"), new Set<string>())).toBe("wait");
   });
 
-  it("includes failed and timed_out runs newest-first with exact totalCount", () => {
-    const result = selectMissionFailedRunAlerts([
-      run("oldest-failed", "failed", "2026-04-28T08:00:00.000Z"),
-      run("newest-timed-out", "timed_out", "2026-04-28T12:00:00.000Z"),
-      run("middle-failed", "failed", "2026-04-28T10:00:00.000Z"),
-      run("cancelled-run", "cancelled", "2026-04-28T13:00:00.000Z"),
-    ]);
-
-    expect(result.runs.map((item) => item.id)).toEqual([
-      "newest-timed-out",
-      "middle-failed",
-      "oldest-failed",
-    ]);
-    expect(result.totalCount).toBe(3);
+  it("exposes the six-chip contract including 취소됨", () => {
+    expect(RADAR_CHIPS.map((chip) => chip.key)).toEqual(["all", "need", "run", "wait", "done", "cancelled"]);
+    expect(RADAR_CHIPS.find((chip) => chip.key === "cancelled")?.label).toBe("취소됨");
+    expect(RADAR_PRIORITY).toEqual({ need: 0, run: 1, wait: 2, done: 3, cancelled: 4 });
+    expect(BUCKET_LABELS.cancelled).toBe("취소됨");
   });
 
-  it("caps visible runs at three while keeping the exact total count", () => {
-    const result = selectMissionFailedRunAlerts([
-      run("failure-1", "failed", "2026-04-28T08:00:00.000Z"),
-      run("failure-2", "timed_out", "2026-04-28T09:00:00.000Z"),
-      run("failure-3", "failed", "2026-04-28T10:00:00.000Z"),
-      run("failure-4", "timed_out", "2026-04-28T11:00:00.000Z"),
-      run("failure-5", "failed", "2026-04-28T12:00:00.000Z"),
-    ]);
+  it("uses semantic status palette classes without primary or raw hex on status chips", () => {
+    const byKey = new Map(RADAR_CHIPS.map((chip) => [chip.key, chip]));
 
-    expect(result.runs.map((item) => item.id)).toEqual(["failure-5", "failure-4", "failure-3"]);
-    expect(result.totalCount).toBe(5);
+    expect(byKey.get("need")?.dotClass).toContain("bg-red-500");
+    expect(byKey.get("run")?.dotClass).toContain("bg-cyan-500");
+    expect(byKey.get("wait")?.dotClass).toContain("bg-amber-500");
+    expect(byKey.get("done")?.dotClass).toContain("bg-emerald-500");
+    expect(byKey.get("cancelled")?.dotClass).toContain("bg-slate-400");
+    expect(byKey.get("cancelled")?.activeChipClass).toContain("border-slate-400/50");
+
+    for (const chip of RADAR_CHIPS.filter((item) => item.key !== "all")) {
+      expect(chip.dotClass).not.toContain("bg-primary");
+      expect(chip.activeChipClass).not.toContain("bg-primary");
+      expect(chip.activeChipClass).not.toContain("text-primary");
+      expect(chip.dotClass).not.toContain("#");
+      expect(chip.activeChipClass).not.toContain("#");
+    }
   });
 });
