@@ -27,6 +27,7 @@ import {
 import { readQaRemediationPreparation } from "./qa-remediation-preparation-reader.js";
 import { collectQualifiableQaRemediations } from "./qa-remediation-qualification.js";
 import { writeQaRemediationPreparation, type QaRemediationPreparationTransaction } from "./qa-remediation-preparation-writer.js";
+import { isSettledRemediationSupersededByNonMechanicalRejection } from "./qa-remediation-settled-history.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
@@ -174,7 +175,12 @@ export async function buildQaRemediationPreparationCandidate(
   for (const qaRun of qaRuns) {
     if (!qaRun!.issueId) return await unresolvable("rejected qa missing issue binding");
     const loaded = await loadLatestQaRemediations({ db: tx, companyId: run.companyId, issueId: qaRun!.issueId });
-    if (!loaded) return await unresolvable(`qa ${qaRun!.stepId} has no applicable remediations`);
+    if (!loaded) {
+      const settled = await isSettledRemediationSupersededByNonMechanicalRejection(tx, { companyId: run.companyId,
+        workflowRunId: run.id, producerStepRunId: producerRun.id, qaRuns: qaRuns.map(q => q!) });
+      if (settled) return { outcome: "not_applicable", detail: "prior mechanical remediation(s) completed and latest QA request_changes verdict is non-mechanical" };
+      return await unresolvable(`qa ${qaRun!.stepId} has no applicable remediations`);
+    }
     if (!loaded.workflowStepRunId || loaded.workflowStepRunId !== qaRun!.id) {
       return await unresolvable(`qa ${qaRun!.stepId} remediation bound to foreign step run`);
     }
