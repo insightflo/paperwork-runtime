@@ -14,6 +14,7 @@ import {
 } from "./collab-channel-state.js";
 import { dispatchChannelMessageToEndpoint, dispatchChannelMessageToEndpointDb } from "./endpoint-channel-dispatch.js";
 import { globalEndpointBotPairingStore, type EndpointBotPairingService } from "./endpoint-bot-pairing.js";
+import { publishLiveEvent } from "./live-events.js";
 
 export type CollabThreadAuthorType = Exclude<ChannelAuthorType, "system">;
 
@@ -56,6 +57,7 @@ const WAKEUP_SOURCE = "on_demand";
 const WAKEUP_TRIGGER = "collab_channel";
 const WAKEUP_REASON = "collab_thread_message";
 const RESUME_SYSTEM_NOTE = "Human operator approved resuming this thread.";
+const emit = (companyId: string, type: "collab.message.created" | "collab.thread.updated", payload: Record<string, unknown>) => publishLiveEvent({ companyId, type, payload });
 
 function rejectionToError(code: string, message: string): ChannelActionError {
   return new ChannelActionError(code === "target_agent_required" ? 422 : 409, code, message);
@@ -165,6 +167,8 @@ export function collabChannelsService(
         messageId: message.id, actionKind: "message",
       });
     }
+    emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: thread.status });
+    emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: message.id, actionKind: message.actionKind });
     return thread;
   }
 
@@ -239,11 +243,14 @@ export function collabChannelsService(
       })
       : await dispatchChannelMessageToEndpointDb(db, { companyId, messageText: input.body });
     if (endpointDispatch.matched) {
-      await db.insert(collabMessages).values({
+      const [sysReply] = await db.insert(collabMessages).values({
         companyId, channelId, threadId: thread.id, authorType: "system",
         actionKind: "message", body: endpointDispatch.replyText, expectsReply: false,
-      });
+      }).returning();
+      emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: sysReply?.id, actionKind: "message" });
     }
+    emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: message.id, actionKind: message.actionKind });
+    emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: evaluation.nextStatus });
     return message;
   }
 
@@ -269,6 +276,8 @@ export function collabChannelsService(
         channelId, threadId: thread.id, messageId: note.id, actionKind: "message",
       });
     }
+    emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: updated.status });
+    emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: note.id, actionKind: "message" });
     return updated;
   }
 

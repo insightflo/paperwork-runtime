@@ -351,6 +351,25 @@ function handleLiveEvent(
 
   const nameOf = (id: string) => resolveAgentName(queryClient, expectedCompanyId, id);
   const payload = event.payload ?? {};
+  if (event.type === "collab.message.created") {
+    const channelId = readString(payload.channelId), threadId = readString(payload.threadId);
+    queryClient.invalidateQueries({ queryKey: channelId && threadId ? ["collab-messages", expectedCompanyId, channelId, threadId] : ["collab-messages", expectedCompanyId] });
+    queryClient.invalidateQueries({ queryKey: channelId ? ["collab-threads", expectedCompanyId, channelId] : ["collab-threads", expectedCompanyId] });
+    if (threadId) queryClient.invalidateQueries({ queryKey: ["exception-huddle", expectedCompanyId, threadId] });
+    return;
+  }
+  if (event.type === "collab.thread.updated") {
+    const channelId = readString(payload.channelId), threadId = readString(payload.threadId);
+    queryClient.invalidateQueries({ queryKey: ["collab-channels", expectedCompanyId] });
+    queryClient.invalidateQueries({ queryKey: channelId ? ["collab-threads", expectedCompanyId, channelId] : ["collab-threads", expectedCompanyId] });
+    if (threadId) queryClient.invalidateQueries({ queryKey: ["exception-huddle", expectedCompanyId, threadId] });
+    return;
+  }
+  if (event.type === "endpoint.task.updated") {
+    queryClient.invalidateQueries({ queryKey: ["endpoint-bots", expectedCompanyId] });
+    queryClient.invalidateQueries({ queryKey: ["endpoint-bot-audit", expectedCompanyId] });
+    return;
+  }
   if (event.type === "heartbeat.run.log") {
     return;
   }
@@ -389,7 +408,7 @@ function handleLiveEvent(
   }
 }
 
-export const __liveUpdatesTestUtils = { invalidateActivityQueries, resolveActorLabel, buildActivityToast };
+export const __liveUpdatesTestUtils = { invalidateActivityQueries, resolveActorLabel, buildActivityToast, handleLiveEvent };
 
 export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
   const { selectedCompanyId } = useCompany();
