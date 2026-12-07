@@ -8,6 +8,7 @@ import type { Db } from "@paperwork/db";
 import { clientTerminals } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { redactSecretText } from "../services/bot-audit-sanitize.js";
+import { BOT_WS_SCHEMA_INFO, endpointFrameSchema, hasSchemaMismatch, sanitizeLinkErrorReport, telemetrySchema, terminalFrameSchema } from "./bot-ws-protocol.js";
 import { recordHeartbeatDb } from "../services/endpoint-bot-db-store.js";
 import {
   authorizeEndpointWsUpgrade, authorizeTerminalWsUpgrade, matchEndpointWsPath, matchTerminalWsPath, type BotWsAuthSuccess,
@@ -45,32 +46,6 @@ const { WebSocket, WebSocketServer } = require("ws") as {
   WebSocket: { OPEN: number };
   WebSocketServer: new (opts: { noServer: boolean; maxPayload: number }) => BotWsServer;
 };
-
-const telemetrySchema = z.object({
-  os: z.string().trim().min(1).max(64).optional(), arch: z.string().trim().min(1).max(64).optional(),
-  daemonVersion: z.string().trim().min(1).max(64).optional(), protocolVersion: z.number().int().min(1).max(100).optional(),
-  uptimeSecs: z.number().finite().nonnegative().max(1e12).optional(), cpuPct: z.number().finite().min(0).max(10_000).optional(),
-  memRssMb: z.number().finite().nonnegative().max(1e9).optional(), activeChildren: z.number().int().nonnegative().max(100_000).optional(),
-  lastRttMs: z.number().finite().nonnegative().max(600_000).optional(),
-}).strict();
-
-const terminalFrameSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("heartbeat"), telemetry: telemetrySchema.optional() }).strict(),
-  z.object({
-    type: z.literal("command_ack"), commandId: z.string().trim().min(1).max(128),
-    ok: z.boolean(), exitCode: z.number().int().optional(), error: z.string().max(4000).optional(),
-  }).strict(),
-]);
-
-const endpointCliSchema = z.union([
-  z.string().min(1),
-  z.object({ id: z.string().min(1), binary: z.string().min(1), path: z.string().nullable(), available: z.boolean() }).strict(),
-]);
-
-const endpointFrameSchema = z.object({
-  type: z.literal("heartbeat"), detectedClis: z.array(endpointCliSchema).max(64),
-  pendingOutboxCount: z.number().int().nonnegative().max(100_000),
-}).strict();
 
 interface SocketEntry {
   socket: BotWsSocket;
@@ -225,9 +200,11 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
     socket.on("error", (err) => logger.warn({ err: redactSecretText(err.message) }, "bot ws socket error"));
 
     socket.on("message", (raw) => {
+      const rawText = typeof raw === "string" ? raw : raw.toString("utf8");
+      const rawBytes = Buffer.byteLength(rawText, "utf8");
       let parsed: unknown;
       try {
-        parsed = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+        parsed = JSON.parse(rawText);
       } catch {
         socket.send(JSON.stringify({ type: "error", code: "invalid_json" }));
         return;
@@ -239,7 +216,7 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
           void persistTerminalHeartbeat(db, auth.terminalId, frame.data.telemetry)
             .then((seenAt) => {
               if (socket.readyState === WebSocket.OPEN) {
-                socket.send(JSON.stringify({ type: "heartbeat.ack", terminalId: auth.terminalId, ts: seenAt.toISOString(), ok: true }));
+                socket.send(JSON.stringify({ type: "heartbeat.ack", terminalId: auth.terminalId, ts: seenAt.toISOString(), ok: true, schema: BOT_WS_SCHEMA_INFO }));
               }
             })
             .catch((err) => logger.warn({ err: redactSecretText(String(err)) }, "bot ws terminal heartbeat failed"));
@@ -248,13 +225,21 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
       }
       const frame = endpointFrameSchema.safeParse(parsed);
       if (!frame.success) { socket.send(JSON.stringify({ type: "error", code: "invalid_frame" })); return; }
+      if (frame.data.type === "link.error_report") {
+        const sanitized = sanitizeLinkErrorReport(frame.data, rawBytes);
+        if (!sanitized.ok) { socket.send(JSON.stringify({ type: "error", code: sanitized.code })); return; }
+        logger.warn({ companyId: auth.companyId, deviceId: auth.deviceId, ...sanitized.report }, "bot ws endpoint link error report");
+        socket.send(JSON.stringify({ type: "link.error_report.ack", ok: true, ts: new Date().toISOString() }));
+        return;
+      }
+      const schemaMismatch = hasSchemaMismatch(frame.data.schema);
       void recordHeartbeatDb(db, {
         companyId: auth.companyId, deviceId: auth.deviceId,
         detectedClis: frame.data.detectedClis, pendingOutboxCount: frame.data.pendingOutboxCount,
       })
         .then((view) => {
           if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ type: "heartbeat.ack", deviceId: auth.deviceId, ts: new Date(view.lastSeenMs).toISOString(), ok: true }));
+            socket.send(JSON.stringify({ type: "heartbeat.ack", deviceId: auth.deviceId, ts: new Date(view.lastSeenMs).toISOString(), ok: true, schema: BOT_WS_SCHEMA_INFO, schemaMismatch }));
           }
         })
         .catch((err) => logger.warn({ err: redactSecretText(String(err)) }, "bot ws endpoint heartbeat failed"));

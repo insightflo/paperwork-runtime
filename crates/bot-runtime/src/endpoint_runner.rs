@@ -10,27 +10,18 @@ use crate::local_tools::{detect_local_clis, FolderGrant, FolderMode};
 use crate::tls::TlsConfig;
 use crate::token::verify_token_sha256;
 use crate::wss_client::{run_wss_loop, WssClientConfig, WssHandler};
-use crate::wss_protocol::{endpoint_ws_path, EndpointWsHeartbeatFrame, ServerWsFrame};
+use crate::wss_protocol::{endpoint_ws_path, EndpointLinkErrorReportFrame, EndpointWsHeartbeatFrame, SchemaInfo, ServerWsFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashSet, fs, path::{Component, Path, PathBuf}, sync::{Arc, Condvar, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EndpointTransportMode { Auto, Wss, Http }
-
-pub struct EndpointRunOptions {
-    pub config_path: PathBuf, pub credential_path: PathBuf, pub token_file: PathBuf, pub audit_log: PathBuf,
-    pub poll_ms: u64, pub heartbeat_ms: u64, pub max_ticks: Option<u64>, pub transport_mode: Option<EndpointTransportMode>,
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum EndpointTransportMode { Auto, Wss, Http }
+pub struct EndpointRunOptions { pub config_path: PathBuf, pub credential_path: PathBuf, pub token_file: PathBuf, pub audit_log: PathBuf,
+    pub poll_ms: u64, pub heartbeat_ms: u64, pub max_ticks: Option<u64>, pub transport_mode: Option<EndpointTransportMode> }
 #[derive(Default, Serialize)]
-pub struct EndpointRunSummary {
-    pub ticks: u64, pub heartbeats: usize, pub executed: usize, pub acked: usize,
-    pub pending: usize, pub transport_errors: usize, pub dropped: usize,
-}
-pub struct HttpDaemonTransport {
-    pub config: HttpTransportConfig, pub urls: EndpointUrls, pub device_id: String,
-    pending_acks: HashSet<String>,
-}
+pub struct EndpointRunSummary { pub ticks: u64, pub heartbeats: usize, pub executed: usize, pub acked: usize,
+    pub pending: usize, pub transport_errors: usize, pub dropped: usize }
+pub struct HttpDaemonTransport { pub config: HttpTransportConfig, pub urls: EndpointUrls, pub device_id: String,
+    pending_acks: HashSet<String> }
 impl HttpDaemonTransport {
     fn post(&self, url: String, body: Value) -> Result<Value, String> {
         let response = post_json(&self.config, &url, &body.to_string())
@@ -75,11 +66,8 @@ impl DaemonTransport for HttpDaemonTransport {
         sent
     }
 }
-
-pub struct LocalDaemonExecutor {
-    pub grants: Vec<FolderGrant>, pub audit: AuditLogger,
-    token: String, audit_failed: bool, cancelled: Arc<Mutex<HashSet<String>>>,
-}
+pub struct LocalDaemonExecutor { pub grants: Vec<FolderGrant>, pub audit: AuditLogger,
+    token: String, audit_failed: bool, cancelled: Arc<Mutex<HashSet<String>>> }
 fn task_request(value: &Value) -> Result<EndpointTaskRequest, String> {
     let kind = value["kind"].as_str().ok_or("missing task kind")?;
     let path = value.get("targetPath").and_then(Value::as_str).unwrap_or("");
@@ -161,7 +149,6 @@ fn now_ms() -> u64 {
 struct Config { server_url: String, allowed_folders: Vec<String> }
 #[derive(Deserialize)]
 struct Credentials { #[serde(flatten)] identity: DeviceCredential, #[serde(rename = "companyId")] company_id: String }
-
 pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary, String> {
     if opts.poll_ms == 0 || opts.heartbeat_ms == 0 { return Err("endpoint intervals must be positive".into()); }
     let audit_path = endpoint_file_path(&opts.audit_log)?;
@@ -237,7 +224,6 @@ pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary,
     if let Some(h) = wss_thread { let _ = h.join(); }
     Ok(summary)
 }
-
 fn resolve_endpoint_wss(server_url: &str, mode: Option<EndpointTransportMode>, has_max_ticks: bool) -> bool {
     match mode.unwrap_or(if has_max_ticks { EndpointTransportMode::Http } else { EndpointTransportMode::Auto }) {
         EndpointTransportMode::Http => false,
@@ -246,18 +232,25 @@ fn resolve_endpoint_wss(server_url: &str, mode: Option<EndpointTransportMode>, h
             .is_ok_and(|r| r.reachable && r.body["capabilities"].as_array().is_some_and(|c| c.iter().any(|v| v.as_str() == Some("terminal.outbound_wss.v1")))),
     }
 }
-
 fn wait_for_poll_or_wake(wake: &Arc<(Mutex<bool>, Condvar)>, duration: Duration) {
     let Ok(mut guard) = wake.0.lock() else { thread::sleep(duration); return; };
     if *guard { *guard = false; return; }
     if let Ok((mut g, _)) = wake.1.wait_timeout_while(guard, duration, |woken| !*woken) { *g = false; }
 }
-
-struct EndpointWakeHandler { wake: Arc<(Mutex<bool>, Condvar)>, cancelled: Arc<Mutex<HashSet<String>>> }
+struct EndpointWakeHandler {
+    wake: Arc<(Mutex<bool>, Condvar)>, cancelled: Arc<Mutex<HashSet<String>>>,
+    server_supports_schema: bool, reported_mismatch: bool, pending_disconnect_error: Option<String>,
+}
 impl WssHandler for EndpointWakeHandler {
+    fn on_connected(&mut self) { self.server_supports_schema = false; self.reported_mismatch = false; }
+    fn on_disconnect(&mut self, reason: &str) {
+        if !reason.trim().is_empty() { self.pending_disconnect_error = Some(reason.to_string()); }
+    }
     fn build_heartbeat(&mut self, _: u64, _: Option<u64>) -> Option<String> {
         let clis = detect_local_clis().into_iter().filter(|c| c.available).map(|c| json!(c.id)).collect();
-        serde_json::to_string(&EndpointWsHeartbeatFrame::new(clis, 0)).ok()
+        let frame = EndpointWsHeartbeatFrame::new(clis, 0);
+        let frame = if self.server_supports_schema { frame.with_schema(SchemaInfo::current()) } else { frame };
+        serde_json::to_string(&frame).ok()
     }
     fn on_frame(&mut self, frame: ServerWsFrame) -> Option<String> {
         if let ServerWsFrame::EndpointTaskCancel { task_id, .. } = &frame {
@@ -266,10 +259,22 @@ impl WssHandler for EndpointWakeHandler {
         if matches!(frame, ServerWsFrame::EndpointTasksAvailable { .. } | ServerWsFrame::EndpointTaskCancel { .. }) {
             if let Ok(mut woken) = self.wake.0.lock() { *woken = true; self.wake.1.notify_all(); }
         }
+        if let ServerWsFrame::HeartbeatAck { schema, schema_mismatch, .. } = &frame {
+            if schema.is_some() { self.server_supports_schema = true; }
+            if self.server_supports_schema {
+                if *schema_mismatch && !self.reported_mismatch {
+                    self.reported_mismatch = true;
+                    return serde_json::to_string(&EndpointLinkErrorReportFrame::new_sanitized(
+                        "schema_mismatch", "protocol", "endpoint schema drift detected")).ok();
+                }
+                if let Some(reason) = self.pending_disconnect_error.take() {
+                    return serde_json::to_string(&EndpointLinkErrorReportFrame::new_sanitized("wss_reconnect", "transport", &reason)).ok();
+                }
+            }
+        }
         None
     }
 }
-
 type WakePair = (Arc<(Mutex<bool>, Condvar)>, ShutdownSignal, Option<thread::JoinHandle<()>>);
 fn start_endpoint_wss_wake(
     enabled: bool, server_url: String, device_id: String, company_id: String, token: String, heartbeat_ms: u64, cancelled: Arc<Mutex<HashSet<String>>>,
@@ -285,7 +290,9 @@ fn start_endpoint_wss_wake(
             connect_timeout: Duration::from_secs(10), heartbeat_interval: Duration::from_millis(heartbeat_ms.max(1000)),
             backoff: BackoffConfig::default(), tls: TlsConfig::from_env(), max_sessions: None,
         };
-        let _ = run_wss_loop(&cfg, &shut_clone, &mut EndpointWakeHandler { wake: wake_clone, cancelled });
+        let _ = run_wss_loop(&cfg, &shut_clone, &mut EndpointWakeHandler {
+            wake: wake_clone, cancelled, server_supports_schema: false, reported_mismatch: false, pending_disconnect_error: None,
+        });
     });
     (wake, shutdown, Some(handle))
 }

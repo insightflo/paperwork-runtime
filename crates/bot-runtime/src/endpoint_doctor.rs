@@ -1,4 +1,5 @@
 //! Local readiness diagnostics only; performs no network or CLI execution.
+use paperwork_bot_runtime::wss_protocol::{MAX_LINK_ERROR_REPORT_BYTES, PROTOCOL_SCHEMA_EPOCH, PROTOCOL_SCHEMA_FINGERPRINT, PROTOCOL_SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -18,12 +19,36 @@ pub struct DoctorCheck {
     pub detail: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceGuide {
+    pub protocol_version: String,
+    pub schema_epoch: u32,
+    pub schema_fingerprint: String,
+    pub commands: Vec<String>,
+    pub capabilities: Vec<String>,
+    pub max_error_report_bytes: usize,
+}
+pub fn build_device_guide() -> DeviceGuide {
+    DeviceGuide {
+        protocol_version: PROTOCOL_SCHEMA_VERSION.into(),
+        schema_epoch: PROTOCOL_SCHEMA_EPOCH,
+        schema_fingerprint: PROTOCOL_SCHEMA_FINGERPRINT.into(),
+        commands: vec!["doctor".into(), "pair".into(), "run".into(), "sync".into()],
+        capabilities: vec![
+            "endpoint.wss_wake.v1".into(), "endpoint.task_cancel.v1".into(),
+            "endpoint.schema_handshake.v1".into(), "endpoint.link_error_report.v1".into(),
+        ],
+        max_error_report_bytes: MAX_LINK_ERROR_REPORT_BYTES,
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoctorReport {
     pub ready: bool,
     pub checks: Vec<DoctorCheck>,
     pub pass_count: usize,
     pub warn_count: usize,
     pub fail_count: usize,
+    #[serde(default = "build_device_guide")]
+    pub device_guide: DeviceGuide,
 }
 impl DoctorReport {
     pub fn format_human(&self) -> String {
@@ -32,6 +57,10 @@ impl DoctorReport {
             "{state}: {} passed, {} warnings, {} failed\n",
             self.pass_count, self.warn_count, self.fail_count
         );
+        text.push_str(&format!(
+            "Protocol: {} (epoch {}, fp {})\n",
+            self.device_guide.protocol_version, self.device_guide.schema_epoch, self.device_guide.schema_fingerprint
+        ));
         for check in &self.checks {
             let marker = match check.status {
                 CheckStatus::Pass => "OK",
@@ -123,7 +152,7 @@ pub fn run_endpoint_doctor(input: &DoctorInput) -> DoctorReport {
     let pass_count = count(CheckStatus::Pass);
     let warn_count = count(CheckStatus::Warn);
     let fail_count = checks.len() - pass_count - warn_count;
-    DoctorReport { ready: fail_count == 0, checks, pass_count, warn_count, fail_count }
+    DoctorReport { ready: fail_count == 0, checks, pass_count, warn_count, fail_count, device_guide: build_device_guide() }
 }
 fn config_check(path: &Path) -> Result<String, String> {
     let meta = fs::metadata(path).map_err(|e| format!("Cannot access {}: {e}", path.display()))?;
@@ -217,4 +246,23 @@ fn probe_write(dir: &Path) -> io::Result<()> {
         return written.and(removed);
     }
     Err(io::Error::other("Could not reserve a write probe"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn device_guide_is_deterministic_and_matches_wss_protocol() {
+        let guide = build_device_guide();
+        assert_eq!(guide, build_device_guide());
+        assert_eq!(guide.protocol_version, PROTOCOL_SCHEMA_VERSION);
+        assert_eq!(guide.schema_epoch, PROTOCOL_SCHEMA_EPOCH);
+        assert_eq!(guide.schema_fingerprint, PROTOCOL_SCHEMA_FINGERPRINT);
+        assert_eq!(guide.max_error_report_bytes, MAX_LINK_ERROR_REPORT_BYTES);
+        assert_eq!(guide.commands, vec!["doctor", "pair", "run", "sync"]);
+        assert!(guide.capabilities.contains(&"endpoint.schema_handshake.v1".to_string()));
+        assert!(guide.capabilities.contains(&"endpoint.link_error_report.v1".to_string()));
+        let report = DoctorReport { ready: true, checks: vec![], pass_count: 0, warn_count: 0, fail_count: 0, device_guide: guide };
+        assert!(report.format_human().contains("Protocol: paperwork.bot.ws.v1 (epoch 1, fp 7c4f2a91e8b30d56)\n"));
+    }
 }
