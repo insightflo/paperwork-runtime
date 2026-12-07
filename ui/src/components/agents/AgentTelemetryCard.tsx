@@ -21,7 +21,7 @@ export interface AgentUsageSummary {
   sharePct: number;
 }
 
-export type TelemetryTone = "lime" | "cobalt" | "amber" | "rose" | "neutral";
+export type TelemetryTone = "cyan" | "emerald" | "amber" | "rose" | "neutral";
 
 export interface BudgetMetrics {
   hasBudget: boolean;
@@ -64,37 +64,37 @@ const STATUS_META: Record<
   string,
   { label: string; tone: TelemetryTone; pulse: boolean }
 > = {
-  running: { label: "실행 중", tone: "lime", pulse: true },
-  active: { label: "활성", tone: "cobalt", pulse: false },
-  idle: { label: "대기", tone: "amber", pulse: false },
-  paused: { label: "일시정지", tone: "amber", pulse: false },
+  running: { label: "실행 중", tone: "cyan", pulse: true },
+  active: { label: "활성", tone: "emerald", pulse: false },
+  idle: { label: "대기", tone: "neutral", pulse: false }, cancelled: { label: "취소됨", tone: "neutral", pulse: false }, canceled: { label: "취소됨", tone: "neutral", pulse: false }, skipped: { label: "건너뜀", tone: "neutral", pulse: false },
+  paused: { label: "일시정지", tone: "amber", pulse: false }, pending: { label: "대기", tone: "amber", pulse: false },
   pending_approval: { label: "승인 대기", tone: "amber", pulse: false },
-  error: { label: "오류", tone: "rose", pulse: false },
+  error: { label: "오류", tone: "rose", pulse: false }, failed: { label: "실패", tone: "rose", pulse: false }, blocked: { label: "차단됨", tone: "rose", pulse: false },
   terminated: { label: "종료", tone: "neutral", pulse: false },
 };
 
-const TONE_HEX: Record<TelemetryTone, { stroke: string; glow: string }> = {
-  lime: { stroke: "#a3e635", glow: "rgba(163, 230, 53, 0.42)" },
-  cobalt: { stroke: "#60a5fa", glow: "rgba(96, 165, 250, 0.35)" },
-  amber: { stroke: "#f59e0b", glow: "rgba(245, 158, 11, 0.35)" },
-  rose: { stroke: "#fb7185", glow: "rgba(251, 113, 133, 0.38)" },
-  neutral: { stroke: "#627089", glow: "rgba(98, 112, 137, 0.25)" },
+const TONE_STROKE: Record<TelemetryTone, string> = {
+  cyan: "var(--pw-cobalt)",
+  emerald: "var(--pw-emerald)",
+  amber: "var(--pw-amber)",
+  rose: "var(--pw-crimson)",
+  neutral: "var(--pw-muted)",
 };
 
 const TONE_BADGE_CLASSES: Record<TelemetryTone, string> = {
-  lime: "border-lime-500/30 bg-lime-500/12 text-lime-700 dark:border-[#a3e635]/30 dark:bg-[#a3e635]/14 dark:text-[#a3e635]",
-  cobalt: "border-blue-500/30 bg-blue-500/12 text-blue-700 dark:border-[#60a5fa]/30 dark:bg-[#60a5fa]/14 dark:text-[#60a5fa]",
-  amber: "border-amber-500/30 bg-amber-500/12 text-amber-700 dark:border-[#f59e0b]/30 dark:bg-[#f59e0b]/15 dark:text-[#f59e0b]",
-  rose: "border-rose-500/30 bg-rose-500/12 text-rose-700 dark:border-[#fb7185]/30 dark:bg-[#fb7185]/14 dark:text-[#fb7185]",
-  neutral: "border-border bg-muted text-muted-foreground dark:border-white/10 dark:bg-white/5 dark:text-[#9aa7bd]",
+  cyan: "border-cyan-500/30 bg-cyan-500/12 text-cyan-600 dark:border-cyan-400/30 dark:bg-cyan-400/14 dark:text-cyan-400",
+  emerald: "border-emerald-500/30 bg-emerald-500/12 text-emerald-600 dark:border-emerald-400/30 dark:bg-emerald-400/14 dark:text-emerald-400",
+  amber: "border-amber-500/30 bg-amber-500/12 text-amber-600 dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-400",
+  rose: "border-rose-500/30 bg-rose-500/12 text-rose-600 dark:border-rose-400/30 dark:bg-rose-400/14 dark:text-rose-400",
+  neutral: "border-border bg-muted text-muted-foreground",
 };
 
 const TONE_DOT_CLASSES: Record<TelemetryTone, string> = {
-  lime: "bg-lime-500 dark:bg-[#a3e635] dark:shadow-[0_0_8px_rgba(163,230,53,0.55)]",
-  cobalt: "bg-blue-500 dark:bg-[#60a5fa] dark:shadow-[0_0_8px_rgba(96,165,250,0.45)]",
-  amber: "bg-amber-500 dark:bg-[#f59e0b] dark:shadow-[0_0_8px_rgba(245,158,11,0.45)]",
-  rose: "bg-rose-500 dark:bg-[#fb7185] dark:shadow-[0_0_8px_rgba(251,113,133,0.45)]",
-  neutral: "bg-slate-400 dark:bg-[#627089]",
+  cyan: "bg-cyan-500 dark:bg-cyan-400",
+  emerald: "bg-emerald-500 dark:bg-emerald-400",
+  amber: "bg-amber-500 dark:bg-amber-400",
+  rose: "bg-rose-500 dark:bg-rose-400",
+  neutral: "bg-slate-400 dark:bg-slate-500",
 };
 
 export function extractAgentModel(agent: Agent): string | null {
@@ -152,7 +152,7 @@ export function computeBudgetMetrics(
   const clampedPct = Math.min(100, Math.max(0, rawPct));
   const filledDots = spent > 0 ? Math.max(1, Math.round((clampedPct / 100) * DOT_COUNT)) : 0;
   const tone: TelemetryTone =
-    rawPct >= 95 ? "rose" : rawPct >= 75 ? "amber" : rawPct > 0 ? "lime" : "cobalt";
+    rawPct >= 95 ? "rose" : rawPct >= 75 ? "amber" : rawPct > 0 ? "emerald" : "cyan";
 
   return {
     hasBudget: true,
@@ -286,13 +286,13 @@ function ActivitySparkline({
   const gradId = useId();
   const width = 220;
   const height = 34;
-  const hex = TONE_HEX[tone].stroke;
+  const stroke = TONE_STROKE[tone];
 
   if (points.length === 0) {
     return (
       <div
         data-testid="agent-sparkline-empty"
-        className="flex h-[34px] items-center justify-between rounded-md border border-dashed border-border/70 bg-muted/30 px-2.5 text-[10.5px] text-muted-foreground dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-[#627089]"
+        className="flex h-[34px] items-center justify-between rounded-md border border-dashed border-border/70 bg-muted/30 px-2.5 text-[10.5px] text-muted-foreground"
       >
         <span>최근 실행 기록 없음</span>
         <span className="font-mono text-[10px]">—</span>
@@ -326,15 +326,15 @@ function ActivitySparkline({
     >
       <defs>
         <linearGradient id={gradId} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stopColor={hex} stopOpacity="0.32" />
-          <stop offset="100%" stopColor={hex} stopOpacity="0" />
+          <stop offset="0%" stopColor={stroke} stopOpacity="0.32" />
+          <stop offset="100%" stopColor={stroke} stopOpacity="0" />
         </linearGradient>
       </defs>
       <path d={areaPath} fill={`url(#${gradId})`} />
       <path
         d={linePath}
         fill="none"
-        stroke={hex}
+        stroke={stroke}
         strokeWidth="1.8"
         strokeLinejoin="round"
         strokeLinecap="round"
@@ -344,9 +344,9 @@ function ActivitySparkline({
         cx={last[0]}
         cy={last[1]}
         r="3"
-        fill={hex}
+        fill={stroke}
         stroke="currentColor"
-        className="text-background dark:text-[#0e131d]"
+        className="text-background"
         strokeWidth="1.5"
         vectorEffect="non-scaling-stroke"
       />
@@ -367,7 +367,7 @@ function MiniRadialMeter({
   const circumference = 2 * Math.PI * radius;
   const clamped = pct === null ? 0 : Math.min(100, Math.max(0, pct));
   const dash = ((circumference * clamped) / 100).toFixed(1);
-  const hex = TONE_HEX[tone].stroke;
+  const stroke = TONE_STROKE[tone];
 
   return (
     <div
@@ -382,7 +382,7 @@ function MiniRadialMeter({
           r={radius}
           fill="none"
           stroke="currentColor"
-          className="text-border dark:text-white/[0.08]"
+          className="text-border"
           strokeWidth="5"
         />
         <circle
@@ -390,7 +390,7 @@ function MiniRadialMeter({
           cy="28"
           r={radius}
           fill="none"
-          stroke={hex}
+          stroke={stroke}
           strokeWidth="5"
           strokeLinecap="round"
           strokeDasharray={`${dash} ${circumference.toFixed(1)}`}
@@ -398,10 +398,10 @@ function MiniRadialMeter({
         />
       </svg>
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center leading-none">
-        <span className="font-mono text-xs font-bold tabular-nums text-foreground dark:text-[#eef2f8]">
+        <span className="font-mono text-xs font-bold tabular-nums text-foreground">
           {pct === null ? "—" : `${pct}%`}
         </span>
-        <span className="mt-0.5 text-[9px] font-medium text-muted-foreground dark:text-[#627089]">
+        <span className="mt-0.5 text-[9px] font-medium text-muted-foreground">
           {label}
         </span>
       </div>
@@ -427,7 +427,7 @@ export function AgentTelemetryCard({
     tone: "neutral" as TelemetryTone,
     pulse: false,
   };
-  const effectiveTone: TelemetryTone = isLive ? "lime" : statusMeta.tone;
+  const effectiveTone: TelemetryTone = isLive ? "cyan" : statusMeta.tone;
   const model = extractAgentModel(agent);
   const budget = computeBudgetMetrics(agent.spentMonthlyCents, agent.budgetMonthlyCents);
   const sparkPoints = buildActivitySparklinePoints(recentRuns);
@@ -440,7 +440,7 @@ export function AgentTelemetryCard({
     ? budget.tone
     : successRate !== null
       ? successRate >= 85
-        ? "lime"
+        ? "emerald"
         : successRate >= 60
           ? "amber"
           : "rose"
@@ -472,9 +472,8 @@ export function AgentTelemetryCard({
       data-agent-status={agent.status}
       className={cn(
         "tactile-card tactile-card-interactive group relative flex min-w-0 flex-col justify-between gap-3 rounded-[12px] border p-4 tabular-nums transition-all duration-150",
-        "border-slate-200/90 bg-white text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 hover:shadow-md",
-        "dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:text-[#eef2f8] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_28px_-18px_rgba(0,0,0,0.85)] dark:hover:border-white/[0.16] dark:hover:bg-[#121826]",
-        isLive && "border-lime-500/35 dark:border-[#a3e635]/30",
+        "border-border bg-card text-card-foreground shadow-sm hover:border-foreground/20 hover:shadow-md",
+        isLive && "border-cyan-500/35 dark:border-cyan-400/30",
         className,
       )}
     >
@@ -484,8 +483,8 @@ export function AgentTelemetryCard({
           <div
             className={cn(
               "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-xs font-bold tracking-tight",
-              "border-border bg-muted/60 text-foreground dark:border-white/10 dark:bg-[#161e2e] dark:text-[#eef2f8]",
-              isLive && "dark:border-[#a3e635]/35",
+              "border-border bg-muted/60 text-foreground",
+              isLive && "border-cyan-500/35",
             )}
           >
             {getInitials(agent.name)}
@@ -493,7 +492,7 @@ export function AgentTelemetryCard({
               data-testid="agent-status-dot"
               data-live={isLive ? "true" : "false"}
               className={cn(
-                "absolute -right-1 -top-1 flex h-2.5 w-2.5 rounded-full ring-2 ring-card dark:ring-[#0e131d]",
+                "absolute -right-1 -top-1 flex h-2.5 w-2.5 rounded-full ring-2 ring-card",
                 TONE_DOT_CLASSES[effectiveTone],
                 (isLive || statusMeta.pulse) && "animate-pulse",
               )}
@@ -505,7 +504,7 @@ export function AgentTelemetryCard({
               <Link
                 to={detailHref}
                 onClick={() => onSelect?.(agent)}
-                className="truncate text-sm font-semibold tracking-tight text-foreground no-underline transition-colors hover:text-primary dark:text-[#eef2f8] dark:hover:text-[#a3e635]"
+                className="truncate text-sm font-semibold tracking-tight text-foreground no-underline transition-colors hover:text-[var(--pw-cobalt)]"
               >
                 {agent.name}
               </Link>
@@ -522,11 +521,11 @@ export function AgentTelemetryCard({
               </span>
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground dark:text-[#9aa7bd]">
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
               <span className="truncate font-medium">{roleLabel}</span>
               {agent.title && (
                 <>
-                  <span aria-hidden className="text-border dark:text-white/20">·</span>
+                  <span aria-hidden className="text-border">·</span>
                   <span className="truncate">{agent.title}</span>
                 </>
               )}
@@ -536,14 +535,14 @@ export function AgentTelemetryCard({
 
         {/* Adapter + Model chip */}
         <div className="flex shrink-0 flex-col items-end gap-1">
-          <span className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground dark:border-white/[0.08] dark:bg-[#090c12] dark:text-[#9aa7bd]">
+          <span className="inline-flex max-w-[160px] items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground">
             <Cpu className="h-3 w-3 shrink-0 opacity-75" aria-hidden />
             <span className="truncate">{adapterLabel}</span>
           </span>
           {model && (
             <span
               title={model}
-              className="max-w-[160px] truncate font-mono text-[10px] text-muted-foreground/80 dark:text-[#627089]"
+              className="max-w-[160px] truncate font-mono text-[10px] text-muted-foreground/80"
             >
               {model}
             </span>
@@ -552,11 +551,11 @@ export function AgentTelemetryCard({
       </div>
 
       {/* Telemetry Body: Sparkline + Key Metric (left) & Mini Radial Meter (right) */}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] border border-slate-200/80 bg-slate-50/80 px-3 py-2.5 dark:border-white/[0.06] dark:bg-[#07090d]/85">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] border border-border bg-muted/60 px-3 py-2.5">
         <div className="min-w-0 space-y-1.5">
           <div className="flex items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-1.5 min-w-0">
-              <span className="font-mono text-base font-bold leading-none tabular-nums text-foreground dark:text-[#eef2f8]">
+              <span className="font-mono text-base font-bold leading-none tabular-nums text-foreground">
                 {displayTokens > 0
                   ? formatTokens(displayTokens)
                   : budget.spentCents > 0
@@ -565,7 +564,7 @@ export function AgentTelemetryCard({
                       ? String(recentRuns.length)
                       : "—"}
               </span>
-              <span className="truncate text-[10.5px] font-medium text-muted-foreground dark:text-[#627089]">
+              <span className="truncate text-[10.5px] font-medium text-muted-foreground">
                 {displayTokens > 0
                   ? "토큰"
                   : budget.spentCents > 0
@@ -575,7 +574,7 @@ export function AgentTelemetryCard({
                       : "활동 대기"}
               </span>
             </div>
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground dark:text-[#627089]">
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
               {recentRuns.length > 0 ? `최근 ${recentRuns.length}회` : "활동 없음"}
             </span>
           </div>
@@ -589,10 +588,10 @@ export function AgentTelemetryCard({
       {/* 20-Dot Budget / Utilization Bar */}
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2 text-[10.5px]">
-          <span className="font-medium text-muted-foreground dark:text-[#9aa7bd]">
+          <span className="font-medium text-muted-foreground">
             {budget.hasBudget ? "월 예산 사용률" : "실행 상태 / 비용"}
           </span>
-          <span className="font-mono text-[10.5px] font-medium tabular-nums text-foreground dark:text-[#eef2f8]">
+          <span className="font-mono text-[10.5px] font-medium tabular-nums text-foreground">
             {dotBarLabel}
           </span>
         </div>
@@ -605,12 +604,12 @@ export function AgentTelemetryCard({
           {Array.from({ length: DOT_COUNT }, (_, idx) => {
             const filled = idx < dotBarFilled;
             const dotToneClass = !filled
-              ? "bg-border/70 dark:bg-white/[0.08]"
+              ? "bg-border/70"
               : idx >= 17
-                ? "bg-rose-500 dark:bg-[#fb7185] dark:shadow-[0_0_6px_rgba(251,113,133,0.45)]"
+                ? "bg-rose-500 dark:bg-rose-400"
                 : idx >= 14
-                  ? "bg-amber-500 dark:bg-[#f59e0b]"
-                  : "bg-lime-500 dark:bg-[#a3e635] dark:shadow-[0_0_6px_rgba(163,230,53,0.45)]";
+                  ? "bg-amber-500 dark:bg-amber-400"
+                  : "bg-emerald-500 dark:bg-emerald-400";
             return (
               <span
                 key={idx}
@@ -619,20 +618,20 @@ export function AgentTelemetryCard({
               />
             );
           })}
-          <span className="ml-1.5 shrink-0 font-mono text-[10px] font-semibold tabular-nums text-muted-foreground dark:text-[#9aa7bd]">
+          <span className="ml-1.5 shrink-0 font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
             {dotBarFilled}/{DOT_COUNT}
           </span>
         </div>
       </div>
 
       {/* Current Work Footer: Live Run / Recent Status + Heartbeat + 1-Click Detail Jump */}
-      <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11px] dark:border-white/[0.065]">
+      <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11px]">
         <div className="flex min-w-0 items-center gap-2">
           {liveRun && liveRunHref ? (
             <Link
               to={liveRunHref}
               onClick={(e) => e.stopPropagation()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-lime-500/35 bg-lime-500/12 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-lime-700 no-underline transition-colors hover:bg-lime-500/20 dark:border-[#a3e635]/35 dark:bg-[#a3e635]/14 dark:text-[#a3e635] dark:hover:bg-[#a3e635]/22"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-cyan-500/35 bg-cyan-500/12 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-cyan-600 no-underline transition-colors hover:bg-cyan-500/20"
             >
               <Radio className="h-3 w-3 animate-pulse" aria-hidden />
               <span>
@@ -640,19 +639,19 @@ export function AgentTelemetryCard({
               </span>
             </Link>
           ) : latestRun ? (
-            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground dark:text-[#9aa7bd]">
+            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
               <Activity className="h-3 w-3 opacity-75" aria-hidden />
               <span>최근: {formatRunStatusKorean(latestRun.status)}</span>
             </span>
           ) : (
-            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground dark:text-[#627089]">
+            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
               <Activity className="h-3 w-3 opacity-60" aria-hidden />
               <span>대기 중</span>
             </span>
           )}
 
           <span
-            className="inline-flex min-w-0 items-center gap-1 truncate text-muted-foreground dark:text-[#627089]"
+            className="inline-flex min-w-0 items-center gap-1 truncate text-muted-foreground"
             title={
               agent.lastHeartbeatAt
                 ? new Date(agent.lastHeartbeatAt).toLocaleString()
@@ -667,7 +666,7 @@ export function AgentTelemetryCard({
         <Link
           to={detailHref}
           onClick={() => onSelect?.(agent)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold text-foreground no-underline transition-colors hover:border-foreground/25 hover:bg-muted dark:border-white/[0.09] dark:bg-white/[0.04] dark:text-[#eef2f8] dark:hover:border-[#a3e635]/40 dark:hover:text-[#a3e635]"
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold text-foreground no-underline transition-colors hover:border-foreground/25 hover:bg-muted"
         >
           <span>상세</span>
           <ArrowUpRight className="h-3 w-3" aria-hidden />
