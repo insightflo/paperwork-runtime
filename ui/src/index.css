@@ -33,7 +33,7 @@
   --pw-hairline: rgba(31, 27, 22, 0.12); --pw-hairline-strong: rgba(31, 27, 22, 0.24); --pw-hairline-width: 1px;
   --pw-specular: rgba(255, 255, 255, 0.55); --pw-ink: #1f1b16; --pw-muted: #6b6358;
   --pw-lime: #4f7d5a; --pw-lime-soft: rgba(79, 125, 90, 0.12); --pw-lime-glow: rgba(79, 125, 90, 0.22);
-  --pw-cobalt: #9a3b2e; --pw-cobalt-soft: rgba(154, 59, 46, 0.1); --pw-cobalt-glow: rgba(154, 59, 46, 0.22);
+  --pw-cobalt: #0369a1; --pw-cobalt-soft: rgba(3, 105, 161, 0.1); --pw-cobalt-glow: rgba(3, 105, 161, 0.22);
   --pw-emerald: #4f7d5a; --pw-amber: #a16207; --pw-amber-soft: rgba(161, 98, 7, 0.12);
   --pw-crimson: #b91c1c; --pw-crimson-soft: rgba(185, 28, 28, 0.1);
   --pw-ease-press: cubic-bezier(0.2, 0.8, 0.2, 1); --pw-ease-spring: cubic-bezier(0.3, 1.45, 0.5, 1); --pw-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -49,7 +49,7 @@
   --pw-hairline: rgba(239, 233, 221, 0.1); --pw-hairline-strong: rgba(239, 233, 221, 0.2); --pw-hairline-width: 1px;
   --pw-specular: rgba(255, 255, 255, 0.04); --pw-ink: #efe9dd; --pw-muted: #a39b8f;
   --pw-lime: #8fbf9a; --pw-lime-soft: rgba(143, 191, 154, 0.14); --pw-lime-glow: rgba(143, 191, 154, 0.28);
-  --pw-cobalt: #d9705f; --pw-cobalt-soft: rgba(217, 112, 95, 0.14); --pw-cobalt-glow: rgba(217, 112, 95, 0.3);
+  --pw-cobalt: #38bdf8; --pw-cobalt-soft: rgba(56, 189, 248, 0.14); --pw-cobalt-glow: rgba(56, 189, 248, 0.28);
   --pw-emerald: #8fbf9a; --pw-amber: #d2a648; --pw-amber-soft: rgba(210, 166, 72, 0.15);
   --pw-crimson: #e2574a; --pw-crimson-soft: rgba(226, 87, 74, 0.14);
 }
