@@ -61,9 +61,11 @@ function errorMessage(error: unknown): string {
 interface PersonalEndpointsProps {
   /** Optional company id override; defaults to the board-selected company. */
   companyId?: string;
+  /** Render without the standalone page heading when embedded in another shell. */
+  embedded?: boolean;
 }
 
-export function PersonalEndpoints({ companyId: companyIdProp }: PersonalEndpointsProps) {
+export function PersonalEndpoints({ companyId: companyIdProp, embedded = false }: PersonalEndpointsProps) {
   const { selectedCompanyId } = useCompany();
   const companyId = companyIdProp ?? selectedCompanyId;
   const [botName, setBotName] = useState(DEFAULT_BOT_NAME);
@@ -135,13 +137,18 @@ export function PersonalEndpoints({ companyId: companyIdProp }: PersonalEndpoint
         </span>
       </div>
 
-      <header className="space-y-1 px-1">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground">Local execution</p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-950 dark:text-foreground">개인 단말 봇 · 로컬 실행기</h1>
-        <p className="max-w-2xl text-sm leading-6 text-slate-600 dark:text-muted-foreground">
-          내 컴퓨터에서 직접 도는 개인 단말 봇을 설치하고, 페어링 코드를 발급받아 연결 상태를 확인하세요.
-        </p>
-      </header>
+      {embedded ? (
+        <div className="mb-3">
+          <h2 className="text-base font-semibold text-foreground">개인 단말 봇 · 로컬 실행기</h2>
+          <p className="mt-1 text-sm text-muted-foreground">내 컴퓨터에서 직접 도는 개인 단말 봇을 연결 상태와 함께 관리하세요.</p>
+        </div>
+      ) : (
+        <header className="space-y-1 px-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground">Local execution</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-950 dark:text-foreground">개인 단말 봇 · 로컬 실행기</h1>
+          <p className="max-w-2xl text-sm leading-6 text-slate-600 dark:text-muted-foreground">내 컴퓨터에서 직접 도는 개인 단말 봇을 설치하고, 페어링 코드를 발급받아 연결 상태를 확인하세요.</p>
+        </header>
+      )}
 
       <div className={cn(CARD_SURFACE, EMBEDDED_CARD_RESET, "p-4 sm:p-5")}>
         <EndpointBotPairingCard />
