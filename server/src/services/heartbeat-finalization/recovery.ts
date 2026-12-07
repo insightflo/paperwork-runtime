@@ -9,6 +9,7 @@ import { publishLiveEvent } from "../live-events.js";
 import { logger } from "../../middleware/logger.js";
 import { completeMissionAgentRuntimeRun } from "../missions/mission-runtime-manager.js";
 import { runRustSettlerRecoverOnce } from "./settler-client.js";
+import { backfillSettledDeadRunActualDrain, sweepSettledDeadWorkflowRunsMissingActualDrain } from "./dead-terminal-drain-backfill.js";
 
 /**
  * [C2 2026-11-08] 정산 후 표시/슬롯 기준 일치: 이 run 의 정산으로 해당 에이전트의
@@ -141,8 +142,6 @@ export async function recoverTerminalUnsettledRuns(
       sql`COALESCE(${heartbeatRuns.finishedAt}, ${heartbeatRuns.updatedAt}) < ${cutoffIso}`,
     ))
     .limit(50);
-  if (candidates.length === 0) return 0;
-
   // 사전호출 실패 held mission runtime 안전망은 정산 엔진 선택(TS 파이프라인 vs rust
   // settler)과 무관하게 후보 확정 직후 1회 돌린다. rust settler(crates/settler)는 Q 증명을
   // fail-closed 로만 재시도하므로 잔류 held runtime 을 완결하지 않는다 — 이 안전망을
@@ -159,9 +158,13 @@ export async function recoverTerminalUnsettledRuns(
     }
   }
 
+  const settledRunIds = new Set<string>();
+  let processed = 0;
   const rustResult = await runRustSettlerRecoverOnce(db, now, graceMs);
   if (rustResult) {
+    processed = rustResult.processed;
     for (const item of rustResult.settled) {
+      if (item.workflowStepRunId) settledRunIds.add(item.runId);
       if (item.agentStatusReleased) {
         publishLiveEvent({
           companyId: item.agentStatusReleased.companyId,
@@ -186,33 +189,45 @@ export async function recoverTerminalUnsettledRuns(
         }
       }
     }
-    return rustResult.processed;
+  } else {
+    for (const candidate of candidates) {
+      try {
+        const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, candidate.id));
+        if (!run || run.finalizationVersion !== 1 || run.settledAt) continue;
+
+        // Every terminal-unsettled v1 run replays the same full settlement pipeline
+        // the normal execution path uses. settleRunIfReady alone never materializes
+        // the compensable C stages (issue promotion / workflow evidence sync), so
+        // runs that terminalized with any other error code (adapter_failed,
+        // issue_status_blocked, cancelled, timed_out, ...) stayed pending forever,
+        // kept their sources classified as stale, and fed the unblock-anchor loop.
+        const settlement = await attemptFullSettlement(db, run, now);
+        if (settlement === "settled") {
+          if (run.workflowStepRunId) settledRunIds.add(run.id);
+          // [C2 2026-11-08] 정산이 슬롯 점유를 회수하면 표시 상태도 같은 기준으로 회복한다.
+          // 종료 정리/시작 스윕이 미정산 점유 동안 유지한 'running' 표시만 교정한다(best-effort,
+          // 워크플로 동기화를 막지 않는다). paused/terminated·idle 에이전트는 건드리지 않는다.
+          await releaseAgentDisplayStatusAfterSettlement(db, run, now).catch(() => undefined);
+          await syncWorkflowAfterHeartbeatSettlement(db, run);
+        }
+        processed += 1;
+      } catch {
+        // Recovery is best-effort; individual failures are retried on the next tick.
+      }
+    }
   }
 
-  let processed = 0;
-  for (const candidate of candidates) {
+  for (const runId of settledRunIds) {
     try {
-      const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, candidate.id));
-      if (!run || run.finalizationVersion !== 1 || run.settledAt) continue;
-
-      // Every terminal-unsettled v1 run replays the same full settlement pipeline
-      // the normal execution path uses. settleRunIfReady alone never materializes
-      // the compensable C stages (issue promotion / workflow evidence sync), so
-      // runs that terminalized with any other error code (adapter_failed,
-      // issue_status_blocked, cancelled, timed_out, ...) stayed pending forever,
-      // kept their sources classified as stale, and fed the unblock-anchor loop.
-      const settlement = await attemptFullSettlement(db, run, now);
-      if (settlement === "settled") {
-        // [C2 2026-11-08] 정산이 슬롯 점유를 회수하면 표시 상태도 같은 기준으로 회복한다.
-        // 종료 정리/시작 스윕이 미정산 점유 동안 유지한 'running' 표시만 교정한다(best-effort,
-        // 워크플로 동기화를 막지 않는다). paused/terminated·idle 에이전트는 건드리지 않는다.
-        await releaseAgentDisplayStatusAfterSettlement(db, run, now).catch(() => undefined);
-        await syncWorkflowAfterHeartbeatSettlement(db, run);
-      }
-      processed += 1;
-    } catch {
-      // Recovery is best-effort; individual failures are retried on the next tick.
+      await backfillSettledDeadRunActualDrain(db, runId, now, cutoff);
+    } catch (err) {
+      logger.warn({ err, runId }, "dead terminal actual-drain backfill failed");
     }
+  }
+  try {
+    await sweepSettledDeadWorkflowRunsMissingActualDrain(db, now, cutoff);
+  } catch (err) {
+    logger.warn({ err }, "dead terminal actual-drain sweep failed");
   }
   return processed;
 }

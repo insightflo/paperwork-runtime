@@ -18,6 +18,7 @@ import { sha256Text } from "../issue-execution-cards/hash.js";
 import { truncateHandoffText } from "./handoff-text-cap.js";
 import { applyMissionDecisionEvidenceStaleness } from "./mission-decision-evidence-staleness.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
+import { isProvablyDeadPid } from "../heartbeat-finalization/dead-terminal-drain-backfill.js";
 import type { SessionHandoffDecisionLogPointer } from "../session-handoff-artifact.js";
 
 export { MISSION_RUNTIME_WORK_BLOCKING_STATUSES, buildMissionRuntimeKey, assertMissionRuntimeAcceptsWork, ensureMissionAgentRuntime } from "./mission-runtime-admission.js";
@@ -701,15 +702,21 @@ export async function hasBackingHeartbeatRun(db: Db, runtime: {
   agentId: string;
   missionId: string;
   currentIssueId: string | null;
-}): Promise<boolean> {
-  const activeRuns = await db
-    .select({ id: heartbeatRuns.id, issueId: heartbeatRuns.issueId })
+  lastRunId?: string | null;
+}, opts?: { cutoff?: Date }): Promise<boolean> {
+  const rows = await db
+    .select({ id: heartbeatRuns.id, status: heartbeatRuns.status, issueId: heartbeatRuns.issueId, processPid: heartbeatRuns.processPid, finishedAt: heartbeatRuns.finishedAt, updatedAt: heartbeatRuns.updatedAt, settledAt: heartbeatRuns.settledAt })
     .from(heartbeatRuns)
     .where(and(
       eq(heartbeatRuns.agentId, runtime.agentId),
       await lifecycleInFlightClause(db),
     ))
     .limit(20);
+  const activeRuns = rows.filter((run) => {
+    if (run.status === "queued" || run.status === "running") return true;
+    return !(opts?.cutoff && run.id === runtime.lastRunId && run.settledAt === null
+      && (run.finishedAt ?? run.updatedAt).getTime() < opts.cutoff.getTime() && isProvablyDeadPid(run.processPid));
+  });
 
   if (activeRuns.length === 0) return false;
   if (runtime.currentIssueId && activeRuns.some((run) => run.issueId === runtime.currentIssueId)) {
@@ -847,7 +854,7 @@ export async function reapStaleBusyMissionRuntimes(db: Db, opts?: {
     .limit(MISSION_RUNTIME_BUSY_REAP_SWEEP_LIMIT);
 
   for (const runtime of busyRuntimes) {
-    const backed = await hasBackingHeartbeatRun(db, runtime);
+    const backed = await hasBackingHeartbeatRun(db, runtime, { cutoff });
     if (backed) {
       result.skippedActiveRun += 1;
       continue;
