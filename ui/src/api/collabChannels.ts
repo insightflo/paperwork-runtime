@@ -11,6 +11,8 @@ export type CollabActionKind =
   | "channel_result"
   | "user_steer";
 
+export interface CollabChoiceOption { id: string; label: string; value: string }
+
 export interface CollabChannel {
   id: string;
   companyId: string;
@@ -48,6 +50,7 @@ export interface CollabMessage {
   targetAgentId: string | null;
   body: string;
   expectsReply: boolean;
+  metadata?: { choices?: CollabChoiceOption[]; [key: string]: unknown } | null;
   createdAt: string;
 }
 
@@ -68,6 +71,7 @@ export interface CollabPostMessageInput {
   body: string;
   actionKind?: "message" | "user_steer";
   targetAgentId?: string | null;
+  choices?: CollabChoiceOption[];
 }
 
 const channelBase = (companyId: string, channelId?: string) =>
@@ -88,4 +92,6 @@ export const collabChannelsApi = {
     api.post<CollabMessage>(`${threadBase(companyId, channelId, threadId)}/messages`, body),
   resumeThread: (companyId: string, channelId: string, threadId: string) =>
     api.post<CollabThread>(`${threadBase(companyId, channelId, threadId)}/resume`, {}),
+  interruptThread: (companyId: string, channelId: string, threadId: string): Promise<{ thread: CollabThread; cancelledWakeups: number; scope: "queued_wakeups_only" }> =>
+    api.post(`${threadBase(companyId, channelId, threadId)}/interrupt`, {}),
 };

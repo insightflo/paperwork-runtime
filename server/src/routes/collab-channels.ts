@@ -34,7 +34,7 @@ const serializeThread = (row: ThreadRow) => ({
 const serializeMessage = (row: MessageRow) => ({
   id: row.id, companyId: row.companyId, channelId: row.channelId, threadId: row.threadId,
   authorType: row.authorType, authorId: row.authorId, actionKind: row.actionKind, targetAgentId: row.targetAgentId,
-  body: row.body, expectsReply: row.expectsReply, createdAt: iso(row.createdAt),
+  body: row.body, expectsReply: row.expectsReply, metadata: row.metadata ?? null, createdAt: iso(row.createdAt),
 });
 
 const createChannelSchema = z.object({
@@ -50,10 +50,15 @@ const createThreadSchema = z.object({
   targetAgentId: z.string().uuid().nullable().optional(),
 });
 
+const choiceOptionSchema = z.object({
+  id: z.string().trim().min(1).max(64), label: z.string().trim().min(1).max(120), value: z.string().trim().min(1).max(200),
+}).strict();
+
 const postMessageSchema = z.object({
   body: z.string().min(1),
   actionKind: z.enum(["message", "user_steer"]).optional(),
   targetAgentId: z.string().uuid().nullable().optional(),
+  choices: z.array(choiceOptionSchema).max(8).optional(),
 });
 
 const uuid = z.string().uuid();
@@ -187,7 +192,7 @@ export function collabChannelsRoutes(db: Db) {
     }
     const actor = getActorInfo(req);
     const message = await svc.postMessage(companyId, channelId, threadId, {
-      ...parsed.data, authorType: actor.actorType, authorId: actor.actorId,
+      ...parsed.data, choices: parsed.data.choices, authorType: actor.actorType, authorId: actor.actorId,
     });
     await logMutation(req, "collab.message.posted", "collab_message", message.id, { channelId, threadId, actionKind: message.actionKind });
     res.status(201).json(serializeMessage(message));
@@ -202,6 +207,20 @@ export function collabChannelsRoutes(db: Db) {
     const thread = await svc.resumeThread(companyId, channelId, threadId, actor.actorType === "user" ? actor.actorId : null);
     await logMutation(req, "collab.thread.resumed", "collab_thread", thread.id, { channelId });
     res.json(serializeThread(thread));
+  });
+
+  router.post("/companies/:companyId/collab-channels/:channelId/threads/:threadId/interrupt", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    const channelId = req.params.channelId as string;
+    const threadId = req.params.threadId as string;
+    await assertCompanyWriteAccess(access, req, companyId);
+    const actor = getActorInfo(req);
+    const actorUserId = actor.actorType === "user" ? actor.actorId : null;
+    const result = await svc.interruptThread(companyId, channelId, threadId, actorUserId);
+    await logMutation(req, "collab.thread.interrupted", "collab_thread", result.thread.id, {
+      channelId, cancelledWakeups: result.cancelledWakeups, scope: result.scope,
+    });
+    res.json({ thread: serializeThread(result.thread), cancelledWakeups: result.cancelledWakeups, scope: result.scope });
   });
 
   router.get("/companies/:companyId/collab-channels/missions/:missionId/huddles", async (req, res) => {

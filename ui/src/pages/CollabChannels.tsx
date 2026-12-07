@@ -29,12 +29,7 @@ const COLUMN_HEAD = "flex items-center justify-between gap-2 border-b border-sla
 
 interface AgentRef { id: string; name: string; }
 function hasHuddleSeed(thread: CollabThread, messages: CollabMessage[]) {
-  if (thread.title.startsWith("[Huddle]")) return true;
-  return messages.some((message) => {
-    const metadata = (message as CollabMessage & { metadata?: unknown }).metadata;
-    return !!metadata && typeof metadata === "object" && !Array.isArray(metadata)
-      && (metadata as Record<string, unknown>).schemaVersion === HUDDLE_SCHEMA_VERSION;
-  });
+  return thread.title.startsWith("[Huddle]") || messages.some((message) => message.metadata?.schemaVersion === HUDDLE_SCHEMA_VERSION);
 }
 function huddleCardModel(threadId: string, huddle: ExceptionHuddleRecord, agents: AgentRef[]): ExceptionHuddleCardModel {
   const name = (agentId: string) => agents.find((agent) => agent.id === agentId)?.name ?? agentId;
@@ -46,8 +41,12 @@ function huddleCardModel(threadId: string, huddle: ExceptionHuddleRecord, agents
   };
 }
 function StatusPill({ status }: { status: CollabThread["status"] }) { return <span data-testid="status-badge" data-status={status} className={cn(PILL, "shrink-0", STATUS_PILL[status])}>{status}</span>; }
-function MessageRow({ message, author }: { message: CollabMessage; author: string }) {
+function MessageRow({ message, author, onSelectChoice, disabled }: {
+  message: CollabMessage; author: string; onSelectChoice?: (value: string) => void; disabled?: boolean;
+}) {
   const badge = ACTION_BADGE[message.actionKind];
+  const rawChoices = message.metadata?.choices;
+  const choices = Array.isArray(rawChoices) ? rawChoices : [];
   return (
     <li data-testid="message-row" className="rounded-lg border border-slate-200/75 bg-slate-50/70 px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-white/[0.03] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -57,6 +56,9 @@ function MessageRow({ message, author }: { message: CollabMessage; author: strin
         {message.expectsReply && <span className={cn(PILL, "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-300")}>답변 요망</span>}
       </div>
       <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-slate-700 dark:text-foreground">{message.body}</p>
+      {choices.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {choices.map((choice) => <button key={choice.id} type="button" data-choice-id={choice.id} disabled={disabled} onClick={() => onSelectChoice?.(choice.value)} className="rounded-full border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 shadow-sm transition-colors hover:border-cyan-500/40 hover:bg-cyan-500/[0.08] hover:text-cyan-800 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/[0.09] dark:bg-white/[0.04] dark:text-muted-foreground dark:hover:border-cyan-400/40 dark:hover:bg-cyan-400/[0.1] dark:hover:text-cyan-200">{choice.label}</button>)}
+      </div>}
     </li>
   );
 }
@@ -194,6 +196,10 @@ export function CollabChannels() {
     mutationFn: ({ channelId, threadId }: { channelId: string; threadId: string }) => collabChannelsApi.resumeThread(companyId!, channelId, threadId),
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["collab-threads"] }); void queryClient.invalidateQueries({ queryKey: ["collab-messages"] }); },
   });
+  const interruptThreadMutation = useMutation({
+    mutationFn: ({ channelId, threadId }: { channelId: string; threadId: string }) => collabChannelsApi.interruptThread(companyId!, channelId, threadId),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ["collab-threads"] }); void queryClient.invalidateQueries({ queryKey: ["collab-messages"] }); },
+  });
   const decideHuddleMutation = useMutation({
     mutationFn: ({ threadId, actorAgentId, decision }: { threadId: string; actorAgentId: string; decision: ExceptionHuddleDecisionInput }) =>
       decideExceptionHuddle(companyId!, threadId, { actorAgentId, decision }),
@@ -261,28 +267,25 @@ export function CollabChannels() {
               <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-slate-950 dark:text-foreground">{selectedThread.title}</h2>
               <StatusPill status={selectedThread.status} />
             </div>
-            <span className="text-[10.5px] text-slate-500 dark:text-muted-foreground">담당 {selectedThread.ownerAgentId ? agentLabel(selectedThread.ownerAgentId) : "미지정"} · 할당 {selectedThread.assignmentCount}/{ASSIGNMENT_CAP}</span>
+            <span className="flex items-center gap-2">
+              <span className="text-[10.5px] text-slate-500 dark:text-muted-foreground">담당 {selectedThread.ownerAgentId ? agentLabel(selectedThread.ownerAgentId) : "미지정"} · 할당 {selectedThread.assignmentCount}/{ASSIGNMENT_CAP}</span>
+              {(selectedThread.status === "open" || selectedThread.status === "waiting") && <Button type="button" data-testid="interrupt-thread" size="sm" variant="outline" className="h-7 rounded-lg px-2 text-xs" disabled={interruptThreadMutation.isPending} title="대기 중인 호출을 취소하고 스레드를 일시 중지합니다 (실행 중 작업은 유지)" onClick={() => void runMutation(() => interruptThreadMutation.mutateAsync({ channelId: selectedChannel!.id, threadId: selectedThread.id }))}>중단</Button>}
+            </span>
           </header>
           {selectedThread.status === "paused" && <div data-testid="paused-banner" aria-live="polite" className="flex flex-wrap items-center gap-2 border-b border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 dark:border-amber-400/25 dark:bg-amber-500/[0.09]">
             <Pause className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
-            <span className="min-w-0 flex-1 text-xs text-amber-700 dark:text-amber-200">할당 한도({ASSIGNMENT_CAP})에 도달해 일시 중지되었습니다. 승인 후 계속 진행할 수 있습니다.</span>
+            <span className="min-w-0 flex-1 text-xs text-amber-700 dark:text-amber-200">{selectedThread.assignmentCount >= ASSIGNMENT_CAP ? `할당 한도(${ASSIGNMENT_CAP})에 도달해 일시 중지되었습니다. 승인 후 계속 진행할 수 있습니다.` : "스레드가 일시 중지되었습니다(대기 중인 호출 취소됨, 실행 중 작업은 유지). 승인 후 계속 진행할 수 있습니다."}</span>
             <Button type="button" data-testid="resume-continue" size="sm" disabled={resumeThreadMutation.isPending} onClick={() => void runMutation(() => resumeThreadMutation.mutateAsync({ channelId: selectedChannel!.id, threadId: selectedThread.id }))}>승인 후 계속 (Continue)</Button>
           </div>}
           {isHuddleThread && <div className="border-b border-slate-200/80 bg-slate-50/55 px-2.5 py-2 dark:border-white/[0.07] dark:bg-white/[0.025]">
             {huddleQuery.isLoading ? <p role="status" aria-live="polite" className="text-xs text-slate-500 dark:text-muted-foreground">예외 허들 정보를 불러오는 중입니다.</p>
               : huddleQuery.error ? <p role="alert" className="text-xs text-destructive">예외 허들 정보를 불러오지 못했습니다.</p>
-                : huddleQuery.data ? <ExceptionHuddleCard
-                  huddle={huddleCardModel(selectedThread.id, huddleQuery.data.huddle, agents)}
-                  canDecide
-                  isSubmitting={decideHuddleMutation.isPending}
-                  onDecide={(decision) => decideHuddleMutation.mutateAsync({
-                    threadId: selectedThread.id, actorAgentId: huddleQuery.data.huddle.participants.ownerAgentId, decision,
-                  }).then(() => undefined)}
-                /> : null}
+                : huddleQuery.data ? <ExceptionHuddleCard huddle={huddleCardModel(selectedThread.id, huddleQuery.data.huddle, agents)} canDecide isSubmitting={decideHuddleMutation.isPending}
+                  onDecide={(decision) => decideHuddleMutation.mutateAsync({ threadId: selectedThread.id, actorAgentId: huddleQuery.data.huddle.participants.ownerAgentId, decision }).then(() => undefined)} /> : null}
           </div>}
           {messagesQuery.error && <p role="alert" className="px-3 py-2 text-xs text-destructive">메시지를 불러오지 못했습니다.</p>}
           <ul className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-            {messages.map((message) => <MessageRow key={message.id} message={message} author={authorLabel(message)} />)}
+            {messages.map((message) => <MessageRow key={message.id} message={message} author={authorLabel(message)} onSelectChoice={(value) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input: { body: value, actionKind: "user_steer" } }))} disabled={postMessageMutation.isPending || selectedThread.status === "resolved"} />)}
           </ul>
           <Composer agents={agents} onSend={(input) => void runMutation(() => postMessageMutation.mutateAsync({ threadId: selectedThread.id, input }))} />
         </>}
