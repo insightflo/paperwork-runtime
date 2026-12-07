@@ -8,7 +8,7 @@ import type { Db } from "@paperwork/db";
 import { clientTerminals } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { redactSecretText } from "../services/bot-audit-sanitize.js";
-import { BOT_WS_SCHEMA_INFO, endpointFrameSchema, hasSchemaMismatch, sanitizeLinkErrorReport, telemetrySchema, terminalFrameSchema } from "./bot-ws-protocol.js";
+import { BOT_WS_MAX_ERROR_REPORT_BYTES, BOT_WS_SCHEMA_INFO, endpointFrameSchema, hasSchemaMismatch, sanitizeLinkErrorReport, telemetrySchema, terminalFrameSchema } from "./bot-ws-protocol.js";
 import { recordHeartbeatDb } from "../services/endpoint-bot-db-store.js";
 import {
   authorizeEndpointWsUpgrade, authorizeTerminalWsUpgrade, matchEndpointWsPath, matchTerminalWsPath, type BotWsAuthSuccess,
@@ -221,6 +221,10 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
             })
             .catch((err) => logger.warn({ err: redactSecretText(String(err)) }, "bot ws terminal heartbeat failed"));
         }
+        return;
+      }
+      if (parsed && typeof parsed === "object" && (parsed as Record<string, unknown>).type === "link.error_report" && rawBytes > BOT_WS_MAX_ERROR_REPORT_BYTES) {
+        socket.send(JSON.stringify({ type: "error", code: "error_report_too_large" }));
         return;
       }
       const frame = endpointFrameSchema.safeParse(parsed);

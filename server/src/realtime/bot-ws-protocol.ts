@@ -4,6 +4,9 @@ import { redactSecretText } from "../services/bot-audit-sanitize.js";
 export const BOT_WS_SCHEMA_INFO = { version: "paperwork.bot.ws.v1", epoch: 1, fingerprint: "7c4f2a91e8b30d56" } as const;
 export const BOT_WS_MAX_ERROR_REPORT_BYTES = 512;
 
+const SAFE_TAG_RE = /^[a-zA-Z0-9_.-]+$/;
+const SECRET_SHAPED_TAG_RE = /^(?:sk-[a-zA-Z0-9_-]{8,}|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{10,}|pw_[a-zA-Z0-9_-]{8,}|AKIA[0-9A-Z]{16})$/i;
+
 export const telemetrySchema = z.object({
   os: z.string().trim().min(1).max(64).optional(), arch: z.string().trim().min(1).max(64).optional(),
   daemonVersion: z.string().trim().min(1).max(64).optional(), protocolVersion: z.number().int().min(1).max(100).optional(),
@@ -40,8 +43,8 @@ const heartbeatSchema = z.object({
 
 const linkErrorReportSchema = z.object({
   type: z.literal("link.error_report"),
-  code: z.string().trim().min(1).max(48),
-  category: z.string().trim().min(1).max(32),
+  code: z.string().trim().min(1).max(48).regex(SAFE_TAG_RE),
+  category: z.string().trim().min(1).max(32).regex(SAFE_TAG_RE),
   summary: z.string().trim().min(1).max(450),
 }).strict();
 
@@ -58,7 +61,15 @@ function redactSensitiveToken(token: string): string {
   const at = token.indexOf("@");
   const emailLike = at >= 0 && token.slice(at + 1).includes(".");
   const absolutePath = (token.startsWith("/") && token.length > 1) || /^[A-Za-z]:[\\/]/.test(token);
-  return emailLike || absolutePath ? "[redacted]" : token;
+  const bare = token.replace(/^["'([{<]+|["')\]}>.,;:]+$/g, "");
+  return emailLike || absolutePath || SECRET_SHAPED_TAG_RE.test(bare) ? "[redacted]" : token;
+}
+
+function sanitizeTag(value: string, fallback: string): string {
+  const trimmed = value.trim();
+  const redacted = redactSecretText(trimmed);
+  if (redacted !== trimmed || SECRET_SHAPED_TAG_RE.test(redacted) || !SAFE_TAG_RE.test(redacted)) return fallback;
+  return redacted;
 }
 
 function sanitizeSummary(summary: string): string {
@@ -76,6 +87,10 @@ export function sanitizeLinkErrorReport(
   }
   return {
     ok: true as const,
-    report: { code: frame.code, category: frame.category, summary: sanitizeSummary(frame.summary) },
+    report: {
+      code: sanitizeTag(frame.code, "link_error"),
+      category: sanitizeTag(frame.category, "transport"),
+      summary: sanitizeSummary(frame.summary),
+    },
   };
 }
