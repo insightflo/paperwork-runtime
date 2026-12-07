@@ -26,7 +26,6 @@ import {
 } from "../pages/workflows/graph-editor/connector-styles";
 import { Button } from "@/components/ui/button";
 import { GitBranch, User, Wrench } from "lucide-react";
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -46,11 +45,11 @@ const ROLE_ORDER: MissionAgentRole[] = [
 ];
 
 const ROLE_COLORS: Record<MissionAgentRole, string> = {
-  owner: "border-blue-500/40 bg-blue-500/10 text-blue-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-[#60a5fa]/35 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
-  executor: "border-lime-600/35 bg-lime-500/10 text-lime-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-[#a3e635]/35 dark:bg-[#a3e635]/12 dark:text-[#a3e635] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
+  owner: "border-sky-500/40 bg-sky-500/10 text-sky-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
+  executor: "border-emerald-600/35 bg-emerald-500/10 text-emerald-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
   reviewer: "border-violet-500/35 bg-violet-500/10 text-violet-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-violet-400/30 dark:bg-violet-400/10 dark:text-violet-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
-  specialist: "border-cyan-500/35 bg-cyan-500/10 text-cyan-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-cyan-400/30 dark:bg-cyan-400/10 dark:text-cyan-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
-  observer: "border-slate-300/80 bg-slate-100/70 text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#8f9db3] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
+  specialist: "border-amber-500/35 bg-amber-500/10 text-amber-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
+  observer: "border-border bg-muted/40 text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-slate-400/30 dark:bg-slate-400/10 dark:text-slate-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
 };
 
 // ---------------------------------------------------------------------------
@@ -85,7 +84,7 @@ export function WorkflowDagPanel({ missionId, defaultMode = "graph" }: WorkflowD
     return (
       <div className="space-y-2 py-2">
         {["mission-a", "mission-b", "mission-c"].map((key) => (
-          <div key={key} className="h-12 animate-pulse rounded-[10px] border border-slate-200/70 bg-slate-100 dark:border-white/[0.06] dark:bg-[#0e131d]" />
+          <div key={key} className="h-12 animate-pulse rounded-[10px] border border-border bg-muted dark:border-border dark:bg-card" />
         ))}
       </div>
     );
@@ -93,20 +92,20 @@ export function WorkflowDagPanel({ missionId, defaultMode = "graph" }: WorkflowD
 
   if (workflowRunsError) {
     return (
-      <p role="alert" className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-white px-3 py-2 text-sm text-destructive dark:border-white/10 dark:bg-[#0e131d] dark:bg-none dark:text-red-300">Failed to load workflow runs.</p>
+      <p role="alert" className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card px-3 py-2 text-sm text-destructive dark:border-border dark:bg-card dark:text-red-300">Failed to load workflow runs.</p>
     );
   }
 
   return (
-    <div className="space-y-6 tabular-nums text-slate-900 dark:text-slate-100">
-      <div className="tactile-card inline-flex items-center gap-0.5 rounded-[10px] border-[var(--pw-hairline)] bg-white p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/10 dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]" role="group" aria-label="Execution flow view">
+    <div className="space-y-6 tabular-nums text-foreground">
+      <div className="tactile-card inline-flex items-center gap-0.5 rounded-[10px] border-[var(--pw-hairline)] bg-card p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]" role="group" aria-label="Execution flow view">
         <button
           type="button"
           onClick={() => setMode("graph")}
           aria-pressed={mode === "graph"}
           className={cn(
             "rounded-l-[8px] px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors",
-            mode === "graph" ? "bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] dark:bg-[#60a5fa]/15 dark:text-[#60a5fa] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#8f9db3] dark:hover:bg-white/[0.05] dark:hover:text-slate-100",
+            mode === "graph" ? "bg-cyan-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" : "text-slate-500 hover:bg-muted hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-accent dark:hover:text-slate-100",
           )}
         >
           Graph
@@ -117,7 +116,7 @@ export function WorkflowDagPanel({ missionId, defaultMode = "graph" }: WorkflowD
           aria-pressed={mode === "text"}
           className={cn(
             "rounded-r-[8px] px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors",
-            mode === "text" ? "bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] dark:bg-[#60a5fa]/15 dark:text-[#60a5fa] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-[#8f9db3] dark:hover:bg-white/[0.05] dark:hover:text-slate-100",
+            mode === "text" ? "bg-cyan-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" : "text-slate-500 hover:bg-muted hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-accent dark:hover:text-slate-100",
           )}
         >
           Text
@@ -137,19 +136,19 @@ export function WorkflowDagPanel({ missionId, defaultMode = "graph" }: WorkflowD
 }
 
 const RUN_STATUS_TONE: Record<string, string> = {
-  pending: "border-slate-300/80 bg-slate-100/70 text-slate-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-[#8f9db3]",
-  running: "border-blue-500/35 bg-blue-500/10 text-blue-700 dark:border-[#60a5fa]/35 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]",
-  completed: "border-lime-600/35 bg-lime-500/10 text-lime-700 dark:border-[#a3e635]/35 dark:bg-[#a3e635]/12 dark:text-[#a3e635]",
+  pending: "border-amber-600/35 bg-amber-500/10 text-amber-700 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-300",
+  running: "border-cyan-600/35 bg-cyan-500/10 text-cyan-700 dark:border-cyan-400/35 dark:bg-cyan-400/10 dark:text-cyan-300",
+  completed: "border-emerald-600/35 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-300",
   failed: "border-red-500/40 bg-red-500/10 text-red-700 dark:border-red-400/35 dark:bg-red-500/10 dark:text-red-300",
-  cancelled: "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:border-[#f59e0b]/30 dark:bg-[#f59e0b]/10 dark:text-[#f59e0b]",
+  cancelled: "border-slate-400/40 bg-slate-500/10 text-slate-600 dark:border-slate-400/30 dark:bg-slate-400/10 dark:text-slate-300",
 };
 
 const STEP_STATUS_TONE: Record<string, string> = {
-  pending: "bg-slate-400 dark:bg-slate-500",
-  running: "bg-blue-500 shadow-[0_0_8px_rgba(37,99,235,0.35)] dark:bg-[#60a5fa] dark:shadow-[0_0_10px_rgba(96,165,250,0.55)]",
-  completed: "bg-emerald-500 dark:bg-[#a3e635] dark:shadow-[0_0_10px_rgba(163,230,53,0.45)]",
+  pending: "bg-amber-500 dark:bg-amber-400",
+  running: "bg-cyan-500 shadow-[0_0_8px_rgba(6,182,212,0.35)] dark:bg-cyan-400 dark:shadow-[0_0_10px_rgba(34,211,238,0.55)]",
+  completed: "bg-emerald-500 dark:bg-emerald-400 dark:shadow-[0_0_10px_rgba(52,211,153,0.45)]",
   failed: "bg-red-500 dark:bg-red-400 dark:shadow-[0_0_10px_rgba(248,113,113,0.42)]",
-  skipped: "bg-amber-500 dark:bg-[#f59e0b] dark:shadow-[0_0_10px_rgba(245,158,11,0.42)]",
+  skipped: "bg-slate-400 dark:bg-slate-500 dark:shadow-[0_0_10px_rgba(148,163,184,0.42)]",
 };
 
 function formatStatusLabel(status: string) {
@@ -167,7 +166,7 @@ function WorkflowRunList({
 }) {
   if (runs.length === 0) {
     return (
-      <div className="tactile-card rounded-[12px] border border-dashed border-slate-300/80 bg-white p-4 text-center text-slate-900 dark:border-white/[0.12] dark:bg-[#0e131d] dark:bg-none dark:text-slate-100">
+      <div className="tactile-card rounded-[12px] border border-dashed border-border bg-card p-4 text-center text-slate-900 dark:border-border dark:bg-card dark:text-foreground">
         <GitBranch className="h-6 w-6 mx-auto mb-2 text-muted-foreground" />
         <p className="text-sm font-medium">No workflow runs for this mission yet.</p>
         <p className="text-xs text-muted-foreground mt-1">
@@ -181,13 +180,13 @@ function WorkflowRunList({
     <div className="space-y-3">
       {runs.map((run) => {
         return (
-          <div key={run.id} className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-white p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-white/10 dark:bg-[#0e131d] dark:bg-none dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
+          <div key={run.id} className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-border dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-sm font-semibold tracking-[-0.01em] text-slate-950 dark:text-slate-50 truncate">
+                <p className="text-sm font-semibold tracking-[-0.01em] text-foreground truncate">
                   {run.workflowName ?? "Unnamed workflow"}
                 </p>
-                <p className="font-mono text-xs tabular-nums text-slate-500 dark:text-[#8f9db3] truncate">{run.id}</p>
+                <p className="font-mono text-xs tabular-nums text-muted-foreground truncate">{run.id}</p>
               </div>
               <span
                 className={cn(
@@ -198,7 +197,7 @@ function WorkflowRunList({
                 {formatStatusLabel(run.status)}
               </span>
             </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-500 dark:text-[#8f9db3]">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
               <span>Triggered by: {run.triggeredBy}</span>
               <span>Started: {run.startedAt ? formatDateTime(run.startedAt) : "—"}</span>
               <span>Ended: {run.completedAt ? formatDateTime(run.completedAt) : "—"}</span>
@@ -209,7 +208,7 @@ function WorkflowRunList({
               {run.progress.skippedSteps > 0 ? <span>Skipped: {run.progress.skippedSteps}</span> : null}
             </div>
             {run.steps.length > 0 ? (
-              <div className="space-y-2 border-t border-slate-200/80 pt-3 dark:border-white/[0.07]">
+              <div className="space-y-2 border-t border-border pt-3 dark:border-border">
                 {run.steps.map((step) => (
                   <WorkflowStepRow
                     key={`${run.id}-${step.stepId}`}
@@ -253,7 +252,7 @@ function WorkProductCard({
   }
 
   return (
-    <div className="rounded-[10px] border border-slate-200/80 bg-white px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-white/10 dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+    <div className="rounded-[10px] border border-border bg-card px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           {product.url ? (
@@ -269,14 +268,14 @@ function WorkProductCard({
             <p className="truncate text-xs font-medium">{product.title}</p>
           )}
           <div className="flex flex-wrap gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-            <span className="rounded-md border border-slate-200/80 bg-slate-50/70 px-1.5 py-0.5 dark:border-white/[0.08] dark:bg-white/[0.04]">{product.type}</span>
-            <span className="rounded-md border border-slate-200/80 bg-slate-50/70 px-1.5 py-0.5 dark:border-white/[0.08] dark:bg-white/[0.04]">{formatStatusLabel(product.status)}</span>
+            <span className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 dark:border-border dark:bg-muted/40">{product.type}</span>
+            <span className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 dark:border-border dark:bg-muted/40">{formatStatusLabel(product.status)}</span>
             {product.isPrimary ? (
-              <span className="rounded-md border border-lime-600/35 bg-lime-500/10 px-1.5 py-0.5 text-lime-700 dark:border-[#a3e635]/35 dark:bg-[#a3e635]/12 dark:text-[#a3e635]">Primary</span>
+              <span className="rounded-md border border-emerald-600/35 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-400">Primary</span>
             ) : null}
           </div>
           {product.summary ? <p className="text-[11px] text-muted-foreground">{product.summary}</p> : null}
-          {openedProductId === product.id ? <p aria-live="polite" className="text-[11px] text-emerald-600 dark:text-[#a3e635]">Opened</p> : null}
+          {openedProductId === product.id ? <p aria-live="polite" className="text-[11px] text-emerald-600 dark:text-emerald-400">Opened</p> : null}
           {openErrorProductId === product.id ? <p role="alert" className="text-[11px] text-destructive">Open failed</p> : null}
         </div>
         <Button
@@ -346,7 +345,7 @@ function WorkflowStepRow({
   }
 
   return (
-    <div className="rounded-[10px] border border-slate-200/80 bg-slate-50/50 px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+    <div className="rounded-[10px] border border-border bg-muted/40 px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 min-w-0">
@@ -357,14 +356,14 @@ function WorkflowStepRow({
               )}
             />
             <span className="truncate text-sm font-medium">{step.name}</span>
-            <span className="shrink-0 rounded-md border border-slate-200/80 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#8f9db3]">
+            <span className="shrink-0 rounded-md border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:border-border dark:bg-muted/40 dark:text-muted-foreground">
               {formatStatusLabel(step.status)}
             </span>
             {hasReworkCap ? (
               <span
                 className={cn(
                   "shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wide",
-                  capExhausted ? "border-red-500/60 bg-red-500/10 text-red-600 dark:border-red-400/40 dark:bg-red-500/10 dark:text-red-300" : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:border-[#f59e0b]/30 dark:bg-[#f59e0b]/10 dark:text-[#f59e0b]",
+                  capExhausted ? "border-red-500/60 bg-red-500/10 text-red-600 dark:border-red-400/40 dark:bg-red-500/10 dark:text-red-300" : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-400",
                 )}
                 title={capExhausted ? "QA rework cap exhausted — automatic rework stopped" : "QA rework budget"}
               >
@@ -380,8 +379,8 @@ function WorkflowStepRow({
                 assignee.kind === "tool"
                   ? "border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:border-cyan-400/30 dark:bg-cyan-400/10 dark:text-cyan-300"
                   : assignee.kind === "agent"
-                    ? "border-blue-500/40 bg-blue-500/10 text-blue-700 dark:border-[#60a5fa]/30 dark:bg-[#60a5fa]/10 dark:text-[#60a5fa]"
-                    : "border-slate-200/80 bg-slate-50/70 text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#8f9db3]",
+                    ? "border-cyan-600/40 bg-cyan-500/10 text-cyan-700 dark:border-[var(--pw-cobalt)]/30 dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
+                    : "border-border bg-muted/40 text-slate-500 dark:border-border dark:bg-muted/40 dark:text-muted-foreground",
               )}
               title={assignee.title}
             >
@@ -400,7 +399,7 @@ function WorkflowStepRow({
               <span>Entry step</span>
             )}
             {backEdgeNames.length > 0 ? (
-              <span className="text-amber-600 dark:text-[#f59e0b]">{backEdgeNames.join(", ")}</span>
+              <span className="text-amber-600 dark:text-amber-400">{backEdgeNames.join(", ")}</span>
             ) : null}
           </div>
           {hasReworkCap && capExhausted && stepRunId ? (
@@ -414,7 +413,7 @@ function WorkflowStepRow({
                 value={boostAmount}
                 onChange={(event) => setBoostAmount(Number(event.target.value) || 1)}
                 aria-label="Boost amount"
-                className="w-16 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-slate-800 outline-none transition-colors focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15 dark:border-white/10 dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-[#60a5fa] dark:focus:ring-[#60a5fa]/20"
+                className="w-16 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15 dark:border-border dark:bg-background dark:text-foreground dark:focus:border-[var(--pw-cobalt)] dark:focus:ring-[var(--pw-cobalt)]/20"
               />
               <input
                 type="text"
@@ -422,13 +421,13 @@ function WorkflowStepRow({
                 onChange={(event) => setBoostReason(event.target.value)}
                 placeholder="Reason (optional)"
                 aria-label="Boost reason"
-                className="min-w-32 flex-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-slate-800 outline-none transition-colors focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15 dark:border-white/10 dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-[#60a5fa] dark:focus:ring-[#60a5fa]/20"
+                className="min-w-32 flex-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15 dark:border-border dark:bg-background dark:text-foreground dark:focus:border-[var(--pw-cobalt)] dark:focus:ring-[var(--pw-cobalt)]/20"
               />
               <button
                 type="button"
                 disabled={boostState === "busy"}
                 onClick={() => void handleBoost()}
-                className="rounded-md border border-lime-600/35 bg-lime-500/10 px-2 py-0.5 text-xs font-semibold text-lime-700 transition-colors hover:bg-lime-500/15 disabled:opacity-60 dark:border-[#a3e635]/35 dark:bg-[#a3e635]/12 dark:text-[#a3e635] dark:hover:bg-[#a3e635]/15"
+                className="rounded-md border border-emerald-600/35 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/15 disabled:opacity-60 dark:border-emerald-400/35 dark:bg-emerald-400/10 dark:text-emerald-400 dark:hover:bg-emerald-400/15"
               >
                 {boostState === "busy" ? "Granting" : "Grant"}
               </button>
@@ -445,7 +444,7 @@ function WorkflowStepRow({
               {step.toolNames.map((toolName) => (
                 <span
                   key={`${step.stepId}-${toolName}`}
-                  className="rounded-md border border-slate-200/80 bg-slate-50/70 px-1.5 py-0.5 dark:border-white/[0.08] dark:bg-white/[0.04] text-[10px] uppercase tracking-wide text-muted-foreground"
+                  className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 dark:border-border dark:bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground"
                 >
                   {toolName}
                 </span>
@@ -457,7 +456,7 @@ function WorkflowStepRow({
               {step.knowledgeBaseIds.map((knowledgeBaseId) => (
                 <span
                   key={`${step.stepId}-${knowledgeBaseId}`}
-                  className="rounded-md border border-slate-200/80 bg-slate-50/70 px-1.5 py-0.5 dark:border-white/[0.08] dark:bg-white/[0.04] text-[10px] uppercase tracking-wide text-muted-foreground"
+                  className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 dark:border-border dark:bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground"
                 >
                   kb:{knowledgeBaseId}
                 </span>
@@ -467,7 +466,7 @@ function WorkflowStepRow({
           {step.description ? <p className="text-xs text-muted-foreground">{step.description}</p> : null}
         </div>
         {workProducts.length > 0 ? (
-          <div className="w-[20rem] shrink-0 space-y-1.5 rounded-[10px] border border-slate-200/80 bg-slate-50/60 p-2 dark:border-white/[0.07] dark:bg-[#0e131d]">
+          <div className="w-[20rem] shrink-0 space-y-1.5 rounded-[10px] border border-border bg-muted/40 p-2 dark:border-border dark:bg-card">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               Work products · {workProducts.length}
             </p>
@@ -483,7 +482,7 @@ function WorkflowStepRow({
             <Link
               to={`/issues/${step.issue.identifier ?? step.issue.id}`}
               state={createIssueDetailLocationState("Mission", `/missions/${missionId}`)}
-              className="block rounded-[10px] border border-slate-200/80 bg-white px-2 py-1 text-xs no-underline shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] transition-colors hover:border-blue-500/35 hover:bg-blue-50/60 dark:border-white/[0.08] dark:bg-[#07090d] dark:text-slate-200 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] dark:hover:border-[#60a5fa]/40 dark:hover:bg-[#101827]"
+              className="block rounded-[10px] border border-border bg-card px-2 py-1 text-xs no-underline shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] transition-colors hover:border-[var(--pw-cobalt)]/35 hover:bg-accent dark:border-border dark:bg-background dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] dark:hover:border-[var(--pw-cobalt)]/40 dark:hover:bg-accent"
             >
               <span className="block truncate font-mono text-muted-foreground">
                 {step.issue.identifier ?? step.issue.id}
@@ -494,7 +493,7 @@ function WorkflowStepRow({
               </span>
             </Link>
           ) : (
-            <div className="rounded-[10px] border border-dashed border-slate-300/80 bg-slate-50/50 px-2 py-1 text-xs text-slate-500 dark:border-white/[0.12] dark:bg-white/[0.03] dark:text-[#8f9db3]">
+            <div className="rounded-[10px] border border-dashed border-border bg-muted/40 px-2 py-1 text-xs text-slate-500 dark:border-border dark:bg-muted/40 dark:text-muted-foreground">
               Issue pending
             </div>
           )}
@@ -624,12 +623,13 @@ function stepConnectorState(step: MissionWorkflowStep): ConnectorState {
   return "default";
 }
 
+const connectorPaint = (state: ConnectorState, fallback: string) => state === "running" || state === "condition_true" ? "var(--pw-cobalt)" : state === "completed" ? "var(--pw-emerald)" : state === "blocked" ? "var(--pw-crimson)" : state === "condition_false" || state === "rework" ? "var(--pw-amber)" : state === "default" ? "var(--border)" : fallback;
 function ConnectorLabel({ x, y, label, stroke }: { x: number; y: number; label: string; stroke: string }) {
   const width = Math.max(20, label.length * 6 + 8);
   return (
     <>
       <rect data-edge-label-backdrop="true" x={x - width / 2} y={y - 10} width={width} height={13} rx={3}
-        fill="var(--background, #ffffff)" opacity={0.92} />
+        fill="var(--background)" opacity={0.92} />
       <text x={x} y={y} fill={stroke} fontSize="10" fontWeight="700" textAnchor="middle">{label}</text>
     </>
   );
@@ -708,7 +708,7 @@ function WorkflowRunGraph({
 
   if (runs.length === 0) {
     return (
-      <div className="tactile-card rounded-[12px] border border-dashed border-slate-300/80 bg-white p-4 text-center text-slate-900 dark:border-white/[0.12] dark:bg-[#0e131d] dark:bg-none dark:text-slate-100">
+      <div className="tactile-card rounded-[12px] border border-dashed border-border bg-card p-4 text-center text-slate-900 dark:border-border dark:bg-card dark:text-foreground">
         <GitBranch className="h-6 w-6 mx-auto mb-2 text-muted-foreground" />
         <p className="text-sm font-medium">No workflow runs for this mission yet.</p>
         <p className="text-xs text-muted-foreground mt-1">
@@ -854,11 +854,11 @@ function WorkflowRunGraph({
 
   return (
     <div className="space-y-3">
-      <div className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-white p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-white/10 dark:bg-[#0e131d] dark:bg-none dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
+      <div className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-border dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-semibold tracking-[-0.01em] text-slate-950 dark:text-slate-50 truncate">{run.workflowName ?? "Unnamed workflow"}</p>
-            <p className="font-mono text-xs tabular-nums text-slate-500 dark:text-[#8f9db3] truncate">{run.id}</p>
+            <p className="text-sm font-semibold tracking-[-0.01em] text-foreground truncate">{run.workflowName ?? "Unnamed workflow"}</p>
+            <p className="font-mono text-xs tabular-nums text-muted-foreground truncate">{run.id}</p>
           </div>
           <div className="flex items-center gap-2">
             <span
@@ -872,14 +872,14 @@ function WorkflowRunGraph({
             <a
               href={missionsApi.workflowRunFlowmapDownloadPath(missionId, run.id)}
               download
-              className="rounded-md border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-medium text-blue-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition-colors hover:border-blue-500/35 hover:bg-blue-50 dark:border-[#60a5fa]/25 dark:bg-[#07090d] dark:text-[#60a5fa] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:hover:bg-[#101827]"
+              className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-[var(--pw-cobalt)] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] transition-colors hover:border-[var(--pw-cobalt)]/35 hover:bg-accent dark:border-[var(--pw-cobalt)]/25 dark:bg-background dark:text-[var(--pw-cobalt)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] dark:hover:bg-accent"
               title="Download this run as a single-file interactive flowmap HTML (IF branches + rework loops included)"
             >
               Export flowmap
             </a>
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-500 dark:text-[#8f9db3]">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
           <span>Triggered by: {run.triggeredBy}</span>
           <span>Started: {run.startedAt ? formatDateTime(run.startedAt) : "—"}</span>
           <span>Ended: {run.completedAt ? formatDateTime(run.completedAt) : "—"}</span>
@@ -902,8 +902,8 @@ function WorkflowRunGraph({
                 className={cn(
                   "rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide transition-colors",
                   candidateRun.id === run.id
-                    ? "border-blue-500/35 bg-blue-500/10 text-blue-700 dark:border-[#60a5fa]/35 dark:bg-[#60a5fa]/12 dark:text-[#60a5fa]"
-                    : "border-slate-200/80 text-slate-500 hover:bg-slate-100 dark:border-white/[0.08] dark:text-[#8f9db3] dark:hover:bg-white/[0.05]",
+                    ? "border-cyan-600/35 bg-cyan-500/10 text-cyan-700 dark:border-[var(--pw-cobalt)]/35 dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
+                    : "border-border text-slate-500 hover:bg-muted dark:border-border dark:text-muted-foreground dark:hover:bg-accent",
                 )}
               >
                 {candidateRun.workflowName ?? candidateRun.id.slice(0, 8)}
@@ -914,11 +914,11 @@ function WorkflowRunGraph({
       </div>
 
       {run.steps.length === 0 ? (
-        <div className="tactile-card rounded-[12px] border border-dashed border-slate-300/80 bg-white p-4 text-center text-slate-900 dark:border-white/[0.12] dark:bg-[#0e131d] dark:bg-none dark:text-slate-100 text-sm text-muted-foreground">
+        <div className="tactile-card rounded-[12px] border border-dashed border-border bg-card p-4 text-center text-slate-900 dark:border-border dark:bg-card dark:text-foreground text-sm text-muted-foreground">
           No steps in this run.
         </div>
       ) : (
-        <div ref={graphFrameRef} className="tactile-card overflow-x-auto overscroll-contain rounded-[12px] border-[var(--pw-hairline)] bg-slate-100/70 p-3 dark:border-white/10 dark:bg-[#07090d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_12px_32px_rgba(0,0,0,0.22)]">
+        <div ref={graphFrameRef} className="tactile-card overflow-x-auto overscroll-contain rounded-[12px] border-[var(--pw-hairline)] bg-muted/40 p-3 dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_12px_32px_rgba(0,0,0,0.22)]">
           <div
             className="relative"
             style={{
@@ -942,16 +942,16 @@ function WorkflowRunGraph({
               {edges.map((edge) => (
                 <g key={edge.key} data-connector-state={edge.state}
                   data-source-step-id={edge.sourceStepId} data-target-step-id={edge.targetStepId}>
-                  <ConnectorPath path={edge.path} visual={edge.visual} />
+                  <ConnectorPath path={edge.path} visual={{ ...edge.visual, stroke: connectorPaint(edge.state, edge.visual.stroke) }} />
                   {edge.label ? (
-                    <ConnectorLabel x={edge.labelX} y={edge.labelY} label={edge.label} stroke={edge.visual.stroke} />
+                    <ConnectorLabel x={edge.labelX} y={edge.labelY} label={edge.label} stroke={connectorPaint(edge.state, edge.visual.stroke)} />
                   ) : null}
                 </g>
               ))}
               {backEdgeArcs.map((arc) => (
                 <g key={arc.key} data-connector-state="rework">
-                  <ConnectorPath path={arc.path} visual={arc.visual} />
-                  <ConnectorLabel x={arc.labelX} y={arc.labelY} label={arc.label} stroke={arc.visual.stroke} />
+                  <ConnectorPath path={arc.path} visual={{ ...arc.visual, stroke: connectorPaint("rework", arc.visual.stroke) }} />
+                  <ConnectorLabel x={arc.labelX} y={arc.labelY} label={arc.label} stroke={connectorPaint("rework", arc.visual.stroke)} />
                 </g>
               ))}
             </svg>
@@ -967,8 +967,8 @@ function WorkflowRunGraph({
                 step.status === "failed"
                   ? "border-red-500/70 dark:border-red-400/60"
                   : step.status === "running"
-                    ? "border-blue-500/70 dark:border-[#60a5fa]/60"
-                    : "border-slate-200/90 dark:border-white/[0.09]";
+                    ? "border-cyan-500/70 dark:border-[var(--pw-cobalt)]/60"
+                    : "border-border dark:border-border";
               return (
                 <button
                   key={`${run.id}-${step.stepId}`}
@@ -977,9 +977,9 @@ function WorkflowRunGraph({
                   aria-pressed={isSelected}
                   title={step.name}
                   className={cn(
-                    "absolute rounded-[10px] border bg-white px-2.5 py-2 text-left text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_4px_14px_rgba(15,23,42,0.08)] transition-[color,background-color,border-color,box-shadow,transform] hover:border-blue-500/35 hover:bg-blue-50/60 motion-safe:enabled:active:scale-[0.96] dark:bg-[#0e131d] dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_8px_22px_rgba(0,0,0,0.34)] dark:hover:border-[#60a5fa]/40 dark:hover:bg-[#111827]",
+                    "absolute rounded-[10px] border bg-card px-2.5 py-2 text-left text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_4px_14px_rgba(15,23,42,0.08)] transition-[color,background-color,border-color,box-shadow,transform] hover:border-[var(--pw-cobalt)]/35 hover:bg-accent motion-safe:enabled:active:scale-[0.96] dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_8px_22px_rgba(0,0,0,0.34)] dark:hover:border-[var(--pw-cobalt)]/40 dark:hover:bg-accent",
                     emphasis,
-                    isSelected ? "ring-2 ring-blue-500/35 dark:ring-[#a3e635]/45" : "",
+                    isSelected ? "ring-2 ring-cyan-500/35 dark:ring-emerald-400/45" : "",
                   )}
                   style={{
                     left: position.col * columnStride,
@@ -993,16 +993,16 @@ function WorkflowRunGraph({
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
                     <span className="uppercase tracking-wide">{formatStatusLabel(step.status)}</span>
-                    {isEntry ? <span className="rounded border border-lime-600/35 bg-lime-500/10 px-1 text-lime-700 dark:border-[#a3e635]/30 dark:bg-[#a3e635]/10 dark:text-[#a3e635]">Entry</span> : null}
+                    {isEntry ? <span className="rounded border border-emerald-600/35 bg-emerald-500/10 px-1 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-400">Entry</span> : null}
                     {isBranchPoint ? (
-                      <span className="rounded border border-blue-500/40 bg-blue-500/10 px-1 text-blue-700 dark:border-[#60a5fa]/35 dark:bg-[#60a5fa]/10 dark:text-[#60a5fa]">IF</span>
+                      <span className="rounded border border-cyan-600/40 bg-cyan-500/10 px-1 text-[var(--pw-cobalt)] dark:border-[var(--pw-cobalt)]/35 dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]">IF</span>
                     ) : null}
                     <span className="truncate">{assignee.label}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
                     {step.issue ? <span className="font-mono">{step.issue.identifier ?? step.issue.id}</span> : null}
                     {step.workProducts.length > 0 ? (
-                      <span className="rounded border border-slate-200/80 bg-slate-50/70 px-1 dark:border-white/[0.08] dark:bg-white/[0.04]">wp·{step.workProducts.length}</span>
+                      <span className="rounded border border-border bg-muted/40 px-1 dark:border-border dark:bg-muted/40">wp·{step.workProducts.length}</span>
                     ) : null}
                   </div>
                 </button>
@@ -1014,7 +1014,7 @@ function WorkflowRunGraph({
 
       {selectedStep ? (
         <div className="space-y-1.5">
-          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-[#8f9db3]">Selected step</p>
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Selected step</p>
           <WorkflowStepRow
             missionId={missionId}
             step={selectedStep}
@@ -1076,7 +1076,7 @@ function AgentRoster({ missionId, agentMap }: AgentRosterProps) {
     return (
       <div className="space-y-1">
         {["roster-a", "roster-b"].map((key) => (
-          <div key={key} className="h-10 animate-pulse rounded-[10px] border border-slate-200/70 bg-slate-100 dark:border-white/[0.06] dark:bg-[#0e131d]" />
+          <div key={key} className="h-10 animate-pulse rounded-[10px] border border-border bg-muted dark:border-border dark:bg-card" />
         ))}
       </div>
     );
@@ -1086,7 +1086,7 @@ function AgentRoster({ missionId, agentMap }: AgentRosterProps) {
 
   if (rosterData?.endpointAvailable === false) {
     return (
-      <div className="tactile-card flex flex-col items-center rounded-[12px] border-[var(--pw-hairline)] bg-white py-6 text-center text-slate-900 dark:border-white/10 dark:bg-[#0e131d] dark:bg-none dark:text-slate-100">
+      <div className="tactile-card flex flex-col items-center rounded-[12px] border-[var(--pw-hairline)] bg-card py-6 text-center text-slate-900 dark:border-border dark:bg-card dark:text-foreground">
         <User className="h-6 w-6 mb-2 text-muted-foreground" />
         <p className="text-sm text-muted-foreground">Mission roster is not available yet.</p>
         <p className="text-xs text-muted-foreground mt-1">
@@ -1098,7 +1098,7 @@ function AgentRoster({ missionId, agentMap }: AgentRosterProps) {
 
   if (entries.length === 0) {
     return (
-      <div className="tactile-card flex flex-col items-center rounded-[12px] border-[var(--pw-hairline)] bg-white py-6 text-center text-slate-900 dark:border-white/10 dark:bg-[#0e131d] dark:bg-none dark:text-slate-100">
+      <div className="tactile-card flex flex-col items-center rounded-[12px] border-[var(--pw-hairline)] bg-card py-6 text-center text-slate-900 dark:border-border dark:bg-card dark:text-foreground">
         <User className="h-6 w-6 mb-2 text-muted-foreground" />
         <p className="text-sm text-muted-foreground">No agents assigned to this mission.</p>
       </div>
@@ -1121,7 +1121,7 @@ function AgentRoster({ missionId, agentMap }: AgentRosterProps) {
     <div className="space-y-4">
       {Object.entries(grouped).map(([role, members]) => (
         <div key={role} className="space-y-1.5">
-          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-[#8f9db3]">
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
             {role}
           </p>
           <div className="flex flex-wrap gap-2">
