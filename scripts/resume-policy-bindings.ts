@@ -15,7 +15,7 @@
  * [사용법]
  *   바인딩 채취(도구 이름 지정):
  *     pnpm exec tsx scripts/resume-policy-bindings.ts collect \
- *       --company ff3e3efd-e30c-45c2-b893-497164405629 \
+ *       --company 00000000-0000-4000-8000-000000000001 \
  *       --names manual-onboarding-qa,manual-onboarding-publish
  *   바인딩 채취(run frozen 정의가 참조하는 도구 전부):
  *     pnpm exec tsx scripts/resume-policy-bindings.ts collect --run <runId>
@@ -23,7 +23,7 @@
  *     pnpm exec tsx scripts/resume-policy-bindings.ts verify
  *   run 재개 진단(definitionHash/stepsHash/매치 정책):
  *     pnpm exec tsx scripts/resume-policy-bindings.ts steps-hash --run <runId>
- *   psql 접근 방식 변경(기본은 ssh a1 경유, hwagin-check 와 동일. SQL 은 stdin 으로 전달):
+ *   psql 접근 방식 변경(기본은 로컬 PostgreSQL, PAPERWORK_PSQL_CMD 로 오버라이드 가능. SQL 은 stdin 으로 전달):
  *     --psql 'PGPASSWORD=paperclip psql -h 127.0.0.1 -p 54329 -U paperclip -d paperclip -tA'
  *
  * [보안] 이 스크립트는 SELECT 만 실행한다. SQL 은 스크립트가 스스로 조립하며 사용자
@@ -37,7 +37,7 @@ import { resumeStepsHash } from "../server/src/services/workflow/resume/preview-
 import { REVIEWED_RESUME_POLICIES } from "../server/src/services/workflow/resume/reviewed-policy.js";
 
 const DEFAULT_PSQL =
-  `ssh a1 "PGPASSWORD=paperclip /usr/pgsql-18/bin/psql -h 127.0.0.1 -p 54329 -U paperclip -d paperclip -tA"`;
+  process.env.PAPERWORK_PSQL_CMD ?? "psql -h 127.0.0.1 -p 54329 -U paperclip -d paperclip -tA";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,120}$/u;
 

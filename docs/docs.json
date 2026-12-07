@@ -97,8 +97,7 @@
                   "deploy/database",
                   "deploy/secrets",
                   "deploy/storage",
-                  "deploy/environment-variables",
-                  "deploy/a1-github-actions"
+                  "deploy/environment-variables"
                 ]
               }
             ]
@@ -248,8 +247,7 @@
                   "ko/deploy/database",
                   "ko/deploy/secrets",
                   "ko/deploy/storage",
-                  "ko/deploy/environment-variables",
-                  "ko/deploy/a1-github-actions"
+                  "ko/deploy/environment-variables"
                 ]
               }
             ]

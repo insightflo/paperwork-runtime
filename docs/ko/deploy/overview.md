@@ -54,4 +54,3 @@ pnpm paperclipai onboard
 pnpm paperclipai configure --section server
 ```
 
-A1 Papercompany GitHub Actions 배포 플로우는 [A1 GitHub Actions 배포](./a1-github-actions.md)를 참고하세요.
