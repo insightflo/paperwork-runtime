@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { accessApi } from "../api/access";
 import { ApiError } from "../api/client";
@@ -50,16 +50,26 @@ export function useDismissedInboxItems() {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
-  const dismiss = (id: string) => {
+  const dismiss = useCallback((id: string) => {
     setDismissed((prev) => {
       const next = new Set(prev);
       next.add(id);
       saveDismissedInboxItems(next);
       return next;
     });
-  };
+  }, []);
 
-  return { dismissed, dismiss };
+  const undismiss = useCallback((id: string) => {
+    setDismissed((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      saveDismissedInboxItems(next);
+      return next;
+    });
+  }, []);
+
+  return { dismissed, dismiss, undismiss };
 }
 
 export function useInboxBadge(companyId: string | null | undefined) {

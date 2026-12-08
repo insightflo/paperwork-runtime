@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "@/lib/router";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { approvalsApi } from "../api/approvals";
@@ -9,6 +9,7 @@ import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
 import { agentsApi } from "../api/agents";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
+import { useOptionalToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { EmptyState } from "../components/EmptyState";
@@ -31,9 +32,7 @@ import {
 } from "@/components/ui/select";
 import {
   Inbox as InboxIcon,
-  AlertTriangle,
   RotateCcw,
-  X,
 } from "lucide-react";
 import { PageTabBar } from "../components/PageTabBar";
 import type {
@@ -57,6 +56,19 @@ import {
 } from "../lib/inbox";
 import { useDismissedInboxItems } from "../hooks/useInboxBadge";
 import { HumanReviewPacket } from "../components/HumanReviewPacket";
+import {
+  InboxQuickSearch,
+  isInboxShortcutBlocked,
+  matchesInboxSearch,
+} from "../components/inbox/InboxQuickSearch";
+import {
+  clampText,
+  DetailFrom,
+  EvidenceSnippet,
+  InboxAlertRow,
+  MAX_DESCRIPTION_CHARS,
+  MetaGrid,
+} from "../components/inbox/InboxDetailPrimitives";
 import {
   attentionItemToRun,
   isFailedRunAttentionItem,
@@ -101,16 +113,6 @@ function isDecidableApproval(approval: Approval): boolean {
   return approval.type !== "budget_override_required" && ACTIONABLE_APPROVAL_STATUSES.has(approval.status);
 }
 
-function firstNonEmptyLine(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const line = value.split("\n").map((chunk) => chunk.trim()).find(Boolean);
-  return line ?? null;
-}
-
-function runFailureMessage(run: HeartbeatRun): string {
-  return firstNonEmptyLine(run.error) ?? firstNonEmptyLine(run.stderrExcerpt) ?? "Run exited with an error.";
-}
-
 /** Full failure text for the detail pane (error first, stderr as fallback). */
 function runFailureDetail(run: HeartbeatRun): string {
   return run.error?.trim() || run.stderrExcerpt?.trim() || "Run exited with an error.";
@@ -118,9 +120,6 @@ function runFailureDetail(run: HeartbeatRun): string {
 
 const DIFF_KEYS = ["diff", "patch", "unifiedDiff"];
 const EVIDENCE_KEYS = ["evidence", "rationale", "justification", "reason"];
-const MAX_SNIPPET_CHARS = 6000;
-const MAX_SNIPPET_LINES = 240;
-const MAX_DESCRIPTION_CHARS = 4000;
 
 /** Pull a diff/evidence text out of an approval payload, diffs first. */
 function approvalSnippet(payload: Record<string, unknown>): { text: string; isDiff: boolean } | null {
@@ -135,10 +134,6 @@ function approvalSnippet(payload: Record<string, unknown>): { text: string; isDi
   if (diff) return { text: diff, isDiff: true };
   const evidence = find(EVIDENCE_KEYS);
   return evidence ? { text: evidence, isDiff: false } : null;
-}
-
-function clampText(text: string, maxChars: number): string {
-  return text.length > maxChars ? `${text.slice(0, maxChars)}\n… (truncated)` : text;
 }
 
 const PILL = "shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-3.5 tracking-[0.1em]";
@@ -294,31 +289,6 @@ function TriageListRow({ item, summary, selected, live, onSelect, onRetry, retry
   );
 }
 
-/** Diff/evidence block: mono, wrapped, with semantic +/- colours. */
-function EvidenceSnippet({ text, label }: { text: string; label: string }) {
-  const lines = clampText(text, MAX_SNIPPET_CHARS).split("\n").slice(0, MAX_SNIPPET_LINES);
-  return (
-    <div className="min-w-0">
-      <h4 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</h4>
-      <pre className="min-w-0 whitespace-pre-wrap rounded-[10px] border border-slate-200/80 bg-slate-50/80 px-3 py-2 font-mono text-[11px] leading-relaxed [overflow-wrap:anywhere] dark:border-white/[0.07] dark:bg-[#090c12] dark:text-[#cbd5e1]">
-        {lines.map((line, index) => (
-          <span
-            key={index}
-            className={cn(
-              "block",
-              line.startsWith("+") && !line.startsWith("+++") && "text-emerald-600 dark:text-emerald-400",
-              line.startsWith("-") && !line.startsWith("---") && "text-red-600 dark:text-red-400",
-              (line.startsWith("@@") || line.startsWith("#")) && "text-muted-foreground",
-            )}
-          >
-            {line || " "}
-          </span>
-        ))}
-      </pre>
-    </div>
-  );
-}
-
 function DetailTop({ item }: { item: TriageItem }) {
   const category = CATEGORY[item.kind];
   const ref = item.kind === "issue"
@@ -331,28 +301,6 @@ function DetailTop({ item }: { item: TriageItem }) {
       <span className={cn(PILL, category.className)}>{category.label}</span>
       <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{ref}</span>
     </div>
-  );
-}
-
-function DetailFrom({ dotClass, children }: { dotClass: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
-      <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass)} aria-hidden="true" />
-      {children}
-    </div>
-  );
-}
-
-function MetaGrid({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
-      {rows.map(([label, value]) => (
-        <Fragment key={label}>
-          <dt className="truncate text-muted-foreground">{label}</dt>
-          <dd className="min-w-0 truncate">{value}</dd>
-        </Fragment>
-      ))}
-    </dl>
   );
 }
 
@@ -401,7 +349,10 @@ export function Inbox() {
   const [allCategoryFilter, setAllCategoryFilter] = useState<InboxCategoryFilter>("everything");
   const [telemetryFilter, setTelemetryFilter] = useState<TelemetryFilter>("none");
   const [allApprovalFilter, setAllApprovalFilter] = useState<InboxApprovalFilter>("all");
-  const { dismissed, dismiss } = useDismissedInboxItems();
+  const [searchQuery, setSearchQuery] = useState("");
+  const { dismissed, dismiss, undismiss } = useDismissedInboxItems();
+  const toast = useOptionalToast();
+  const archiveToastSeqRef = useRef(0);
 
   const pathSegment = location.pathname.split("/").pop() ?? "recent";
   const tab: InboxTab =
@@ -567,12 +518,27 @@ export function Inbox() {
 
   // Telemetry-strip filter: narrows the triage list on any tab. Strip counts
   // keep using the unfiltered tab totals so operators can jump between filters.
-  const filteredTriageItems = useMemo(() => {
+  const telemetryFilteredItems = useMemo(() => {
     if (telemetryFilter === "approvals") return workItemsToRender.filter((item) => item.kind === "approval");
     if (telemetryFilter === "failed") return workItemsToRender.filter((item) => item.kind === "failed_run");
     if (telemetryFilter === "live") return workItemsToRender.filter((item) => item.kind === "issue" && liveIssueIds.has(item.issue.id));
     return workItemsToRender;
   }, [workItemsToRender, telemetryFilter, liveIssueIds]);
+
+  const filteredTriageItems = useMemo(() => {
+    if (!searchQuery.trim()) return telemetryFilteredItems;
+    return telemetryFilteredItems.filter((item) => {
+      if (item.kind === "issue") {
+        return matchesInboxSearch([item.issue.title, item.issue.identifier, item.issue.id, agentById.get(item.issue.assigneeAgentId ?? "")], searchQuery);
+      }
+      if (item.kind === "approval") {
+        return matchesInboxSearch([approvalLabel(item.approval.type, item.approval.payload, lang), item.approval.type, item.approval.id, agentById.get(item.approval.requestedByAgentId ?? "")], searchQuery);
+      }
+      const runIssueId = readIssueIdFromRun(item.run);
+      const linkedIssue = runIssueId ? issueById.get(runIssueId) ?? null : null;
+      return matchesInboxSearch([linkedIssue?.title ?? "Failed run", linkedIssue?.identifier, linkedIssue?.id, item.run.id, agentById.get(item.run.agentId)], searchQuery);
+    });
+  }, [telemetryFilteredItems, searchQuery, agentById, issueById, lang]);
 
   const agentName = (id: string | null) => {
     if (!id) return null;
@@ -763,29 +729,55 @@ export function Inbox() {
     approveMutation.mutate(item.approval.id);
   };
 
+  const dismissWithUndo = (dismissKey: string, body?: string) => {
+    dismiss(dismissKey);
+    toast?.pushToast({
+      title: "Archived",
+      body,
+      dedupeKey: `inbox-archive:${dismissKey}:${++archiveToastSeqRef.current}`,
+      action: { label: "Undo", onClick: () => undismiss(dismissKey) },
+    });
+  };
+
   const archiveItem = (item: TriageItem, index: number) => {
     if (item.kind === "issue") {
       if (!item.issue.isUnreadForMe || fadingOutIssues.has(item.issue.id)) return;
       markReadMutation.mutate(item.issue.id);
     } else if (item.kind === "failed_run") {
-      dismiss(`run:${item.run.id}`);
+      dismissWithUndo(`run:${item.run.id}`, summarizeItem(item, lang, agentName, issueById).title);
     } else {
-      dismiss(archivedApprovalKey(item.approval));
+      dismissWithUndo(archivedApprovalKey(item.approval), approvalLabel(item.approval.type, item.approval.payload, lang));
     }
     advanceFrom(index);
   };
 
-  // j/k navigate · a approve · x dismiss. Reads the latest list through a ref
-  // so the listener is bound once; never fires while typing.
-  const shortcutsRef = useRef({ keys: triageKeys, items: triageItems, selectedKey, approveItem, archiveItem, selectedIndex });
-  shortcutsRef.current = { keys: triageKeys, items: triageItems, selectedKey, approveItem, archiveItem, selectedIndex };
+  const openItem = (item: TriageItem) => {
+    const { detailTo } = summarizeItem(item, lang, agentName, issueById);
+    if (item.kind === "issue") navigate(detailTo, { state: issueLinkState });
+    else navigate(detailTo);
+  };
+
+  const retryItem = (item: TriageItem): boolean => {
+    if (item.kind !== "failed_run" || !canWrite || retryingRunIds.has(item.run.id)) return false;
+    retryRunMutation.mutate(item.run);
+    return true;
+  };
+
+  // j/k navigate · Enter/o open · a approve · r retry · x dismiss. Reads the latest list through a ref
+  // so the listener is bound once; never fires while typing or when a modal dialog is open.
+  const shortcutsRef = useRef({ keys: triageKeys, items: triageItems, selectedKey, approveItem, archiveItem, openItem, retryItem, selectedIndex });
+  shortcutsRef.current = { keys: triageKeys, items: triageItems, selectedKey, approveItem, archiveItem, openItem, retryItem, selectedIndex };
 
   useEffect(() => {
+    const isInteractiveNonTriageTarget = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el || typeof el.closest !== "function" || el.closest("[data-triage-key]")) return false;
+      return Boolean(el.closest('a[href], button, [role="button"], [role="tab"], [role="combobox"], [role="menuitem"]'));
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      const { keys, items, selectedKey, approveItem, archiveItem, selectedIndex } = shortcutsRef.current;
+      if (isInboxShortcutBlocked(event.target)) return;
+      const { keys, items, selectedKey, approveItem, archiveItem, openItem, retryItem, selectedIndex } = shortcutsRef.current;
       if (keys.length === 0) return;
       const key = event.key.toLowerCase();
       if (key === "j" || key === "k") {
@@ -802,6 +794,12 @@ export function Inbox() {
       } else if (key === "x") {
         event.preventDefault();
         archiveItem(item, selectedIndex);
+      } else if (key === "o" || event.key === "Enter") {
+        if (event.key === "Enter" && isInteractiveNonTriageTarget(event.target)) return;
+        event.preventDefault();
+        openItem(item);
+      } else if (key === "r") {
+        if (retryItem(item)) event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1060,7 +1058,7 @@ export function Inbox() {
   }[] = [
     {
       label: "Items", value: workItemsToRender.length, dot: "bg-blue-500 dark:bg-[var(--pw-cobalt)]", title: "All work items (reset filters)",
-      active: telemetryFilter === "none", onToggle: () => { setTelemetryFilter("none"); setAllCategoryFilter("everything"); },
+      active: telemetryFilter === "none", onToggle: () => { setTelemetryFilter("none"); setAllCategoryFilter("everything"); setSearchQuery(""); },
     },
     {
       label: "Unread", value: unreadIssueIds.length, dot: "bg-blue-500 dark:bg-[var(--pw-cobalt)]", title: "Unread issues",
@@ -1131,6 +1129,12 @@ export function Inbox() {
           </Button>
         )}
         <span className="flex-1" />
+        <InboxQuickSearch
+          value={searchQuery}
+          onChange={setSearchQuery}
+          matchCount={filteredTriageItems.length}
+          totalCount={telemetryFilteredItems.length}
+        />
         {tab === "all" && (
           <div className="flex shrink-0 items-center gap-1.5">
             <Select value={allCategoryFilter} onValueChange={(value) => setAllCategoryFilter(value as InboxCategoryFilter)}>
@@ -1205,7 +1209,12 @@ export function Inbox() {
                   {selectedKey && <span className="hidden font-mono normal-case tracking-normal text-slate-700 dark:text-[#cbd5e1] lg:inline">{selectedIndex + 1} / {triageItems.length}</span>}
                 </div>
                 {triageItems.length === 0 ? (
-                  <p className="px-3 py-6 text-center text-sm text-muted-foreground">No items in this view.</p>
+                  <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-sm text-muted-foreground">
+                    <p>{searchQuery.trim() ? "No matching inbox items." : "No items in this view."}</p>
+                    {searchQuery.trim() && (
+                      <Button type="button" variant="outline" size="xs" onClick={() => setSearchQuery("")}>Clear filter</Button>
+                    )}
+                  </div>
                 ) : (
                   <ul>
                     {triageItems.map((item) => {
@@ -1242,16 +1251,18 @@ export function Inbox() {
                     </Button>
                   </div>
                 )}
-                <div className="hidden items-center gap-1.5 border-t border-slate-200/80 bg-slate-50/95 px-3.5 py-2 text-[11px] text-slate-500 dark:border-white/[0.06] dark:bg-[#090c12]/95 dark:text-[#8b97ad] lg:flex" data-testid="inbox-keyboard-hints">
-                  <Kbd>j</Kbd>
-                  <Kbd>k</Kbd>
-                  <span>navigate</span>
+                <div className="hidden flex-wrap items-center gap-1.5 border-t border-slate-200/80 bg-slate-50/95 px-3.5 py-2 text-[11px] text-slate-500 dark:border-white/[0.06] dark:bg-[#090c12]/95 dark:text-[#8b97ad] lg:flex" data-testid="inbox-keyboard-hints">
+                  <Kbd>j</Kbd><Kbd>k</Kbd><span>navigate</span>
                   <span aria-hidden="true">·</span>
-                  <Kbd>a</Kbd>
-                  <span>approve</span>
+                  <Kbd>o</Kbd><span>open</span>
                   <span aria-hidden="true">·</span>
-                  <Kbd>x</Kbd>
-                  <span>dismiss</span>
+                  <Kbd>a</Kbd><span>approve</span>
+                  <span aria-hidden="true">·</span>
+                  <Kbd>r</Kbd><span>retry</span>
+                  <span aria-hidden="true">·</span>
+                  <Kbd>x</Kbd><span>dismiss</span>
+                  <span aria-hidden="true">·</span>
+                  <Kbd>/</Kbd><span>filter</span>
                 </div>
               </div>
 
@@ -1339,49 +1350,17 @@ export function Inbox() {
             </h3>
             <div className={cn(TACTILE_SURFACE, "divide-y divide-slate-200/75 overflow-hidden dark:divide-white/[0.06]")} aria-live="polite">
               {showAggregateAgentError && (
-                <div className="group/alert relative flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-[#141b29]">
-                  <Link
-                    to="/agents"
-                    className="flex flex-1 cursor-pointer items-center gap-3 no-underline text-inherit"
-                  >
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-[#f87171]" />
-                    <span className="text-sm">
-                      <span className="font-semibold tabular-nums">{dashboard!.agents.error}</span>{" "}
-                      {dashboard!.agents.error === 1 ? "agent has" : "agents have"} errors
-                    </span>
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => dismiss("alert:agent-errors")}
-                    className="rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/alert:opacity-100"
-                    aria-label="Dismiss"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <InboxAlertRow to="/agents" tone="error" onDismiss={() => dismissWithUndo("alert:agent-errors", "Agent errors alert")}>
+                  <span className="font-semibold tabular-nums">{dashboard!.agents.error}</span>{" "}
+                  {dashboard!.agents.error === 1 ? "agent has" : "agents have"} errors
+                </InboxAlertRow>
               )}
               {showBudgetAlert && (
-                <div className="group/alert relative flex items-center gap-3 px-4 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-[#141b29]">
-                  <Link
-                    to="/costs"
-                    className="flex flex-1 cursor-pointer items-center gap-3 no-underline text-inherit"
-                  >
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 dark:text-[#f59e0b]" />
-                    <span className="text-sm">
-                      Budget at{" "}
-                      <span className="font-semibold tabular-nums">{dashboard!.costs.monthUtilizationPercent}%</span>{" "}
-                      utilization this month
-                    </span>
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => dismiss("alert:budget")}
-                    className="rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/alert:opacity-100"
-                    aria-label="Dismiss"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <InboxAlertRow to="/costs" tone="warn" onDismiss={() => dismissWithUndo("alert:budget", "Budget utilization alert")}>
+                  Budget at{" "}
+                  <span className="font-semibold tabular-nums">{dashboard!.costs.monthUtilizationPercent}%</span>{" "}
+                  utilization this month
+                </InboxAlertRow>
               )}
             </div>
           </div>
