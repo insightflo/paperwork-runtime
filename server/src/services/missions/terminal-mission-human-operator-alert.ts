@@ -1,14 +1,7 @@
 // server/src/services/missions/terminal-mission-human-operator-alert.ts
 // Terminal reports use structured authority; localization changes only the comment wrapper.
-// Contract: authoritative fail-closed classification plus one transaction for
-// scoped idempotency claim, system comment, and Human Operator activity.
-//   - snapshot idempotency: one report per (company,mission,workflowRun,sorted-failed-run-fingerprint-set).
-//     later distinct generation(새 failed run) → 새 key → 재보고. 동시 다수 failed step 은 한 snapshot 으로 aggregate.
-//     snapshot scope 는 caller 가 authoritative workflow run 단위로 전달(교정: cross-run 혼합 ❌).
-//   - system-authored: comment authorAgentId/authorUserId=null → payload actorType=system. owner 귀속 ❌.
-//   - scope enforcement: tx 안에서 issue 행을 잠그고 companyId/missionId/originKind 를 검증(mismatch → fail-closed throw→rollback).
-//   - sanitize: human comment + workflowTransitionEvents payload 모두 한 줄 bounded. control char/JSON-fragment/raw stderr·error body 제거.
-//   - terminal failure status: approved failed/timed_out 만(cancelled 제외).
+// Contract: fail-closed classification plus one transaction for scoped idempotency claim,
+// system comment, and Human Operator activity; snapshots stay scoped to authoritative failed runs.
 import { createHash } from "node:crypto";
 import { and, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
@@ -44,6 +37,7 @@ import {
 import { deriveResumeStartStep } from "./terminal-resume-from-decision.js";
 import { classifyNonRestartableFailure } from "./human-card-options-contract.js";
 import { collectTargetErrorSuffix, loadLatestCollectTargetNotFound } from "../workflow/collect-target-fallback.js";
+import { canEmitSystemBackstopCard } from "./dead-target-owner-liveness.js";
 export {
   hasEnoughActionableOptions,
   isPrerequisiteNoticeOption,
@@ -501,6 +495,12 @@ export async function emitTerminalMissionHumanOperatorReport(
   }
   const terminalFailedRuns = input.failedRuns.filter((run) => TERMINAL_FAILURE_RUN_STATUSES.has(run.status));
   if (terminalFailedRuns.length === 0) return { emitted: false, reason: "no terminal failed/timed_out run in snapshot" };
+  const gate = await canEmitSystemBackstopCard(db, {
+    companyId: input.expectedCompanyId,
+    missionId: input.expectedMissionId,
+    anchorIssueIds: [input.issue.id, input.issue.originId].filter((id): id is string => Boolean(id)),
+  });
+  if (!gate.allow) return { emitted: false, reason: gate.reason };
   const collectNotFound = input.workflowRunId
     ? await loadLatestCollectTargetNotFound(db, input.expectedCompanyId, input.workflowRunId) : null;
   if (collectNotFound && !collectNotFound.userCorrectable) {

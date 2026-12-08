@@ -56,9 +56,25 @@ export function isStrippedSymptomText(text: unknown): boolean {
     || INTERNAL_JARGON_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
+const STATIC_FALLBACK_OPTION_DESCRIPTIONS = new Set([
+  "실패 원인을 반영해 입력·조건을 수정한 뒤 해당 단계부터 다시 시도합니다.",
+  "현재 실행 경로 대신 미션 계획을 다시 수립해 우회·재구성합니다.",
+  "담당 에이전트나 실행 구성을 변경해 다시 진행합니다.",
+  "추가 복구를 중단하고 미션 또는 해당 복구 요청을 종료합니다.",
+  "이전 완료 단계를 유지하고 오류가 발생한 단계만 다시 실행합니다.",
+  "오류 원인을 반영해 입력값·지시 또는 대체 도구를 지정해 다시 실행합니다.",
+  "다른 담당 에이전트 또는 대체 실행 구성으로 작업을 넘깁니다.",
+  "추가 복구를 중단하고 현재 미션을 종결합니다.",
+  "실패한 단계부터 이 실행을 이어서 실행합니다. 이미 완료된 단계와 산출물은 그대로 보존됩니다.",
+]);
+const STEP_RESUME_FALLBACK_DESCRIPTION_RE =
+  /^실패한 .{1,80} 단계부터 이 실행을 이어서 실행합니다\. 이미 완료된 단계와 산출물은 그대로 보존됩니다\.$/;
+
 export function isBoilerplateOptionDescription(text: unknown): boolean {
   const trimmed = typeof text === "string" ? text.trim() : "";
-  return !trimmed || trimmed.includes("오너에게 지시합니다") || trimmed.includes("오너 언블록 앵커");
+  return !trimmed || STATIC_FALLBACK_OPTION_DESCRIPTIONS.has(trimmed)
+    || STEP_RESUME_FALLBACK_DESCRIPTION_RE.test(trimmed)
+    || trimmed.includes("오너에게 지시합니다") || trimmed.includes("오너 언블록 앵커");
 }
 
 export type RecoveryAnalysisTextOverlayInput = {
@@ -116,7 +132,11 @@ export function applyRecoveryAnalysisTextOverlay(
   }
 
   const enrichmentByOptionId = new Map<string, string>();
-  for (const recoveryOpt of input.validOptions) {
+  const pickedLowRisk = input.pickedLowRiskOption ?? null;
+  const orderedRecoveryOptions = pickedLowRisk
+    ? [pickedLowRisk, ...input.validOptions.filter((option) => option.optionId !== pickedLowRisk.optionId)]
+    : input.validOptions;
+  for (const recoveryOpt of orderedRecoveryOptions) {
     if (recoveryOpt.action.type === RESTART_ID) continue;
     const targetId = matchAdmittedOptionId(recoveryOpt, input.options);
     const enrichment = optionEnrichment(recoveryOpt);

@@ -128,6 +128,7 @@ describeDb("legacy owner human-wait writer race", () => {
 
   it("creates a first terminal-report system card from its heartbeat-free event", async () => {
     const world = await seedOwnerWaitWriterWorld(db);
+    await db.update(heartbeatRuns).set({ status: "failed" }).where(eq(heartbeatRuns.id, world.heartbeatRunId));
     const result = await emitTerminalMissionHumanOperatorReport(db, {
       expectedCompanyId: world.companyId,
       expectedMissionId: world.missionId,

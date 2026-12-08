@@ -148,15 +148,15 @@ export function buildContextualFallbackOptions(input: {
       action: "revise_input_retry",
       label: "입력·조건 보완 후 재시도",
       description: "오류 원인을 반영해 입력값·지시 또는 대체 도구를 지정해 다시 실행합니다.",
-      outcomeSummary: "보완된 입력·조건으로 실패 단계를 재시도하도록 오너에게 지시합니다.",
+      outcomeSummary: "보완된 입력·조건으로 실패 단계를 다시 시도합니다.",
       ...(preferredId === "retry-revised-input" ? { recommended: true, recommendationReason: ctx.recommendationReason } : {}),
     },
     {
       id: "replan-mission",
       action: "replan_mission",
       label: "재계획",
-      description: "현재 실행 경로 대신 미션 계획을 다시 수립해 우회·재구성하도록 오너에게 지시합니다.",
-      outcomeSummary: "기존 경로 대신 새 계획으로 미션을 재구성하도록 오너에게 지시합니다.",
+      description: "현재 실행 경로 대신 미션 계획을 다시 수립해 우회·재구성합니다.",
+      outcomeSummary: "기존 경로 대신 새 계획으로 미션을 재구성합니다.",
     },
     {
       id: "reassign-owner",
