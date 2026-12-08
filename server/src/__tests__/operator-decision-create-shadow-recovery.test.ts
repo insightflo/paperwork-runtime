@@ -239,7 +239,7 @@ describe("operator decision create shadow recovery trigger", () => {
       stepId: "publish", errorCode: "shadow-test-failure", resourceRef: seed.issue.id,
     });
     const options: RecoveryOption[] = [{
-      optionId: "opt-dedup01",
+      optionId: "opt-dedup001",
       cause: { summary: "persisted cause", fingerprint, evidenceRefs: ["stepRun:seed"] },
       previousAttempts: [],
       action: { type: "cms.intent.reapply", args: { commandKey: "doc:1", releaseId: "rel-1", versionId: 1 } },
@@ -260,5 +260,35 @@ describe("operator decision create shadow recovery trigger", () => {
     });
     expect(result).toMatchObject({ status: "completed", deduplicated: true, analysisId: analysis!.id, fingerprint, optionCount: 1 });
     expect(result.options).toEqual(options);
+  });
+
+  it("filters malformed or unregistered persisted options via revalidateRecoveryOptionRisk on dedup hit", async () => {
+    const seed = await seedFailure();
+    const fingerprint = buildRecoveryFailureFingerprint({
+      stepId: "publish", errorCode: "shadow-test-failure", resourceRef: seed.issue.id,
+    });
+    const validOpt: RecoveryOption = {
+      optionId: "opt-valid001",
+      cause: { summary: "persisted cause", fingerprint, evidenceRefs: ["stepRun:seed"] },
+      previousAttempts: [],
+      action: { type: "cms.intent.reapply", args: { commandKey: "doc:1" } },
+      preconditions: [],
+      expectedOutcome: "publish completes",
+      risk: "low",
+      executor: "system",
+      needsHuman: false,
+      whyThisResolvesCause: "idempotent reapply closes gap",
+      cost: { runs: 0, tokens: 0, externalCalls: 1 },
+    };
+    const bogus = [{ optionId: "bad", action: { type: "unregistered_action", args: {} } }, validOpt] as unknown as RecoveryOption[];
+    await db.insert(recoveryAnalyses).values({
+      companyId: seed.company.id, missionId: seed.mission.id, workflowRunId: seed.run.id,
+      fingerprint, options: bogus, model: "legacy-model", status: "completed", shadow: false,
+    });
+    const result = await runRecoveryAnalysis(db, {
+      companyId: seed.company.id, missionId: seed.mission.id, workflowRunId: seed.run.id, stepRunId: seed.stepRun.id,
+    });
+    expect(result).toMatchObject({ status: "completed", deduplicated: true, optionCount: 1 });
+    expect(result.options).toEqual([validOpt]);
   });
 });

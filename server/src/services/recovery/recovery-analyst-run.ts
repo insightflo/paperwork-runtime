@@ -154,10 +154,24 @@ async function resolveConfiguredModel(db: Db, deps: RecoveryAnalystDeps): Promis
   return instanceSettingsService(db).getLlmStructuredRuntimeConfig();
 }
 
+const DEDUP_STATUS: Record<string, "completed" | "failed"> = { completed: "completed", failed: "failed" };
+
+function buildDedupResult(
+  row: { id: string; status: string; options: unknown } | undefined, fingerprint: string,
+): RecoveryAnalysisRunResult {
+  const status = (row ? DEDUP_STATUS[row.status] : undefined) ?? "skipped";
+  if (row?.status !== "completed" || !Array.isArray(row.options)) {
+    return { status, deduplicated: true, analysisId: row?.id, fingerprint };
+  }
+  const options = row.options
+    .map((item) => revalidateRecoveryOptionRisk(item))
+    .filter((checked): checked is Extract<typeof checked, { status: "valid" }> => checked.status === "valid")
+    .map((checked) => checked.option);
+  return { status, deduplicated: true, analysisId: row.id, fingerprint, options, optionCount: options.length };
+}
+
 export async function runRecoveryAnalysis(
-  db: Db,
-  target: RecoveryAnalysisTarget,
-  deps: RecoveryAnalystDeps = {},
+  db: Db, target: RecoveryAnalysisTarget, deps: RecoveryAnalystDeps = {},
 ): Promise<RecoveryAnalysisRunResult> {
   const collect = deps.collectInput ?? collectRecoveryAnalystInput;
   const callModel = deps.callModel ?? callOpenAiCompatibleStructured;
@@ -169,39 +183,18 @@ export async function runRecoveryAnalysis(
     const fingerprint = input.failure.fingerprint;
     const existing = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status, options: recoveryAnalyses.options })
       .from(recoveryAnalyses)
-      .where(and(eq(recoveryAnalyses.missionId, target.missionId), eq(recoveryAnalyses.fingerprint, fingerprint)))
-      .limit(1);
-    if (existing.length > 0) {
-      const row = existing[0]!;
-      return {
-        status: row.status === "running" ? "skipped" : row.status as "completed" | "failed",
-        deduplicated: true, analysisId: row.id, fingerprint,
-        ...(row.status === "completed" && Array.isArray(row.options)
-          ? { options: row.options as RecoveryOption[], optionCount: row.options.length } : {}),
-      };
-    }
+      .where(and(eq(recoveryAnalyses.missionId, target.missionId), eq(recoveryAnalyses.fingerprint, fingerprint))).limit(1);
+    if (existing.length > 0) return buildDedupResult(existing[0], fingerprint);
     const modelConfig = await resolveConfiguredModel(db, deps);
     const modelName = modelConfig.model ?? "unconfigured";
     const [claim] = await db.insert(recoveryAnalyses).values({
-      companyId: target.companyId,
-      missionId: target.missionId,
-      workflowRunId: input.target.workflowRunId,
-      fingerprint,
-      options: [],
-      model: modelName,
-      durationMs: 0,
-      status: "running",
-      shadow: deps.shadow !== false,
+      companyId: target.companyId, missionId: target.missionId, workflowRunId: input.target.workflowRunId,
+      fingerprint, options: [], model: modelName, durationMs: 0, status: "running", shadow: deps.shadow !== false,
     }).onConflictDoNothing().returning({ id: recoveryAnalyses.id });
     if (!claim) {
       const [row] = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status, options: recoveryAnalyses.options }).from(recoveryAnalyses)
         .where(and(eq(recoveryAnalyses.missionId, target.missionId), eq(recoveryAnalyses.fingerprint, fingerprint))).limit(1);
-      return {
-        status: row?.status === "completed" ? "completed" : row?.status === "failed" ? "failed" : "skipped",
-        deduplicated: true, analysisId: row?.id, fingerprint,
-        ...(row?.status === "completed" && Array.isArray(row.options)
-          ? { options: row.options as RecoveryOption[], optionCount: row.options.length } : {}),
-      };
+      return buildDedupResult(row, fingerprint);
     }
 
     const finish = async (fields: Partial<typeof recoveryAnalyses.$inferInsert>) => {

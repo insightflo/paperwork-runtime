@@ -35,7 +35,11 @@ export async function runWithRecoveryPostCommitScope<T>(
   const ownsCommit = !is(db, PgTransaction);
   if (!ownsCommit) {
     const localTargets = new Map<string, RecoveryAnalysisTarget>();
-    return recoveryPostCommitStorage.run({ targets: localTargets }, fn);
+    const result = await recoveryPostCommitStorage.run({ targets: localTargets }, fn);
+    if (localTargets.size > 0) {
+      logger.warn({ droppedCount: localTargets.size }, "recovery post-commit targets dropped in transaction without outer root scope");
+    }
+    return result;
   }
 
   const queue = new Map<string, RecoveryAnalysisTarget>();
@@ -58,5 +62,8 @@ export function scheduleRecoveryAnalysisPostCommit(
   }
   if (!is(db, PgTransaction)) {
     triggerSafely(db, target, onTrigger);
+    return;
   }
+  logger.warn({ missionId: target.missionId, workflowRunId: target.workflowRunId ?? null },
+    "recovery analysis skipped inside unwrapped PgTransaction; wrap outer root db in runWithRecoveryPostCommitScope");
 }
