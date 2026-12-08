@@ -26,7 +26,7 @@ import {
 import { hasEnoughActionableOptions } from "./terminal-recovery-card-options.js";
 import { findDeadTargetClaimCard, findNewDeadTargetGenerationAfter } from "./dead-target-run-lookup.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
-import { hasActiveMissionOwnerExecution } from "./dead-target-owner-liveness.js";
+import { canEmitSystemBackstopCard } from "./dead-target-owner-liveness.js";
 
 export { hasNewerActiveMissionWorkflowRun };
 
@@ -131,6 +131,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
   readonly ownerActionIssueId: string;
   readonly sourceIssueId: string | null;
   readonly workflowRunId?: string | null;
+  readonly now?: Date;
   readonly reason: string;
   readonly evidence: string;
 }): Promise<{ ensured: boolean; reason: string }> {
@@ -207,13 +208,14 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
   })) {
     return { ensured: false, reason: "superseded-by-newer-active-run" };
   }
-  const ownerExecution = await hasActiveMissionOwnerExecution(db, {
+  const gate = await canEmitSystemBackstopCard(db, {
     companyId: input.companyId,
     missionId: input.missionId,
     ownerAgentId,
     anchorIssueIds: [input.ownerActionIssueId, input.sourceIssueId].filter((id): id is string => Boolean(id)),
+    now: input.now,
   });
-  if (ownerExecution.active) return { ensured: false, reason: "owner-run-active" };
+  if (!gate.allow) return { ensured: false, reason: gate.reason === "owner_card_pending" ? "owner-card-pending" : "owner-run-active" };
   let claimed = await db
     .insert(workflowTransitionEvents)
     .values(escalationEvent(baseClaimKey))
