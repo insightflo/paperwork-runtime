@@ -158,15 +158,15 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
 
   // 감사 이벤트를 마스킹 스토어에 기록한다. botName은 페어링 레코드에서 표시용으로만 조회한다.
   async function auditTask(companyId: string, deviceId: string, outcome: EndpointAuditOutcome,
-    task: { taskId?: string; kind?: string; targetPath?: string }, summary: string, actorId?: string) {
-    const bot = (await serviceCall(() => service.listEndpoints(companyId))).find((e) => e.deviceId === deviceId)?.botName;
+    task: { taskId?: string; kind?: string; targetPath?: string }, summary: string, actorId?: string): Promise<string | undefined> {
+    const bot = await serviceCall(() => service.listEndpoints(companyId)).then((r) => r.find((e) => e.deviceId === deviceId)?.botName).catch(() => undefined);
     await audit.record({
       id: randomUUID(), companyId, deviceId, botName: bot ?? "unknown",
       taskId: task.taskId ?? "", kind: task.kind ?? "unknown", targetPath: task.targetPath ?? "",
       outcome, actorId, summary, createdAtMs: Date.now(),
     });
+    return bot;
   }
-
   const router = Router();
   router.get("/companies/:companyId/endpoints", run(async (req, res) => {
     const companyId = param(req, "companyId");
@@ -274,14 +274,13 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const result = await serviceCall(() => service.ackTaskResult({
       companyId, deviceId, taskId, ok: body.ok, output: body.output, error: body.error,
     }));
-    await auditTask(companyId, deviceId, body.ok ? "completed" : "failed", result,
+    const botName = await auditTask(companyId, deviceId, body.ok ? "completed" : "failed", result,
       `${body.ok ? "completed" : "failed"} ${result.kind} ${result.targetPath}`
         + (body.output ? ` output: ${body.output}` : "") + (body.error ? ` error: ${body.error}` : ""));
-    if (db) {
-      const botName = (await serviceCall(() => service.listEndpoints(companyId))).find((e) => e.deviceId === deviceId)?.botName ?? "endpoint";
-      await postEndpointTaskThreadReply(db, { companyId, deviceId, taskId, botName, kind: result.kind, targetPath: result.targetPath,
-        ok: body.ok, output: body.output, error: body.error }).catch(() => undefined);
-    }
+    if (db) await postEndpointTaskThreadReply(db, {
+      companyId, deviceId, taskId, botName: botName ?? "endpoint", kind: result.kind, targetPath: result.targetPath,
+      ok: body.ok, output: body.output, error: body.error,
+    }).catch((err: unknown) => console.warn("endpoint task thread reply failed:", err instanceof Error ? err.message : err));
     emitEndpoint(companyId, deviceId, body.ok ? "task_completed" : "task_failed", taskId);
     res.json(result);
   }));
