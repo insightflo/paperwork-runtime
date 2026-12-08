@@ -1065,6 +1065,13 @@
       "when": 1796800000000,
       "tag": "0152_approval_grant_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1796900000000,
+      "tag": "0153_user_push_subscriptions",
+      "breakpoints": true
     }
   ]
 }
