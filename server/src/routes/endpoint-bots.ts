@@ -21,6 +21,7 @@ import {
 } from "../services/endpoint-bot-db-store.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 import { publishLiveEvent } from "../services/live-events.js";
+import { postEndpointTaskThreadReply } from "../services/endpoint-task-thread-reply.js";
 
 const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string, extra?: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: { deviceId, action, ...(taskId ? { taskId } : {}), ...(extra ?? {}) } });
@@ -276,6 +277,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     await auditTask(companyId, deviceId, body.ok ? "completed" : "failed", result,
       `${body.ok ? "completed" : "failed"} ${result.kind} ${result.targetPath}`
         + (body.output ? ` output: ${body.output}` : "") + (body.error ? ` error: ${body.error}` : ""));
+    if (db) {
+      const botName = (await serviceCall(() => service.listEndpoints(companyId))).find((e) => e.deviceId === deviceId)?.botName ?? "endpoint";
+      await postEndpointTaskThreadReply(db, { companyId, deviceId, taskId, botName, kind: result.kind, targetPath: result.targetPath,
+        ok: body.ok, output: body.output, error: body.error }).catch(() => undefined);
+    }
     emitEndpoint(companyId, deviceId, body.ok ? "task_completed" : "task_failed", taskId);
     res.json(result);
   }));

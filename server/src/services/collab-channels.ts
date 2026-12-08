@@ -219,7 +219,7 @@ export function collabChannelsService(
       ? dispatchChannelMessageToEndpoint({
         companyId, messageText: input.body, store: endpointStore ?? globalEndpointBotPairingStore,
       })
-      : await dispatchChannelMessageToEndpointDb(db, { companyId, messageText: input.body });
+      : await dispatchChannelMessageToEndpointDb(db, { companyId, messageText: input.body, collabChannelId: channelId, collabThreadId: thread.id });
     if (endpointDispatch.matched) {
       const [sysReply] = await db.insert(collabMessages).values({
         companyId, channelId, threadId: thread.id, authorType: "system",
