@@ -201,7 +201,7 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   const combinedError = [source?.stepError, input.reason, input.evidence].filter(Boolean).join("\n");
   const causeSentence = interpretFailureCause(combinedError);
   const failureClass = classifyNonRestartableFailure(combinedError);
-  const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: Boolean(source) });
+  const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: Boolean(source), failureContext: combinedError });
   const targetUrl = extractTargetUrl(source?.stepError) ?? extractTargetUrl(input.evidence) ?? extractTargetUrl(input.reason);
   const cardReason = buildKoreanCardReason({
     loopKey: input.loopKey,

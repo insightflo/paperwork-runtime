@@ -107,4 +107,19 @@ describe("CARD-1a deterministic escalation card contextualization & moi2 hash co
     expect(res.recommendedOptionId).not.toBe("restart-workflow-from-start");
     expect(res.structuredOptions.some((o) => o.id === "resume-this-run" && o.recommended === true)).toBe(true);
   });
+
+  it("avoids Korean numeric false positives and clips long tool names within 240-char symptom schema limit", () => {
+    expect(contextualizeEscalationFailure({ reason: "500건 처리 실패로 확인 요청" })).toBeNull();
+    expect(contextualizeEscalationFailure({ reason: "3번 단계 오류(429는 아님)" })).toBeNull();
+    const longTool = `fetch-${"a".repeat(260)}`;
+    const ctx = contextualizeEscalationFailure({ reason: `${longTool} HTTP 502 Bad Gateway` });
+    expect(ctx?.failureKind).toBe("upstream_5xx");
+    expect(ctx!.toolOrStepLabel!.length).toBeLessThanOrEqual(40);
+    expect(ctx!.symptomKo.length).toBeLessThanOrEqual(240);
+    expect(ctx!.titleSuffix.length).toBeLessThanOrEqual(64);
+    expect(ctx!.recommendationReason.length).toBeLessThanOrEqual(900);
+    // Validate full card creation succeeds against operator-decision schema even with long tool token.
+    const card = buildMissionOwnerHumanInputDecisionCard(baseSpec({ reason: `${longTool} HTTP 502 Bad Gateway` }));
+    expect(validateAndHashOperatorDecisionCreate(card).requestHash).toBeTruthy();
+  });
 });
