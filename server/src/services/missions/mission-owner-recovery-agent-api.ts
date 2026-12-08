@@ -4,6 +4,7 @@ import { workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { badRequest, conflict, HttpError, unprocessable } from "../../errors.js";
+import { logger } from "../../middleware/logger.js";
 import { ownerDecisionRequestsHuman } from "./owner-tool-recovery-eligibility.js";
 import { authorizeOwnerRecoveryApi as authorizeOwnerRecoveryApiWithDependencies } from "./owner-recovery-api-auth.js";
 import { recordMissionOwnerDecision, type RecordedMissionOwnerDecision } from "./mission-owner-recovery-ledger.js";
@@ -14,6 +15,7 @@ import { extractQaCapProducerIssueRef, isQaReworkCapOversightIssue } from "./qa-
 import { bumpPendingMissionHumanCard, createMissionOwnerHumanInputDecisionCard, findPendingMissionHumanCard, hasConcreteKoreanHumanReason, isGenericFallbackMissionHumanCard } from "./mission-owner-human-input-card.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
 import { hasConcreteHumanCardContent, assertOwnerHumanSubmissionAdmission } from "./owner-human-card-admission-guards.js";
+import { assessEscalationSubmissionQuality, type EscalationSubmissionQualityAssessment } from "./escalation-submission-quality.js";
 import { classifyNonRestartableFailure, MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED, SERVER_EXECUTABLE_CARD_ACTIONS, type CardActionRegistryEntry } from "./human-card-options-contract.js";
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { readMissionScheduleHorizon } from "./mission-schedule-horizon.js";
@@ -27,10 +29,13 @@ export type OwnerRecoveryApiActor = {
   readonly runId: string | null;
 };
 
+export type SubmittedEscalationQualitySummary = Pick<EscalationSubmissionQualityAssessment, "status" | "warnings" | "guidance">;
+
 export type SubmittedMissionOwnerDecision = RecordedMissionOwnerDecision & {
   readonly lifetimeId?: string;
   readonly humanRequest?: NonNullable<MissionOwnerDecisionSubmit["humanRequest"]>;
   readonly operatorDecisionId?: string;
+  readonly submissionQuality?: SubmittedEscalationQualitySummary;
 };
 
 function toSubmission(data: MissionOwnerDecisionSubmit, oversight = false): OwnerHumanSubmissionInput {
@@ -106,10 +111,18 @@ export async function submitMissionOwnerDecision(input: {
     const isHumanReplay = needsHumanAlert && humanAuthority
       ? await isExactOwnerHumanReplay(humanAuthority, effectiveSubmission)
       : false;
+    const submissionQuality = needsHumanAlert ? assessEscalationSubmissionQuality(effectiveSubmission) : null;
     if (needsHumanAlert && humanAuthority && !isHumanReplay) {
-      if (!hasConcreteHumanCardContent(effectiveSubmission)) {
-        throw unprocessable("사람 결정 카드(request_input/escalate)에는 구체적인 사유(reason) 또는 요청 행동(nextAction)이 필수입니다.", {
-          code: "human_card_reason_required", missionId: humanAuthority.scope.missionId, decision: effectiveSubmission.decision,
+      if (submissionQuality?.status === "rejected_generic_only" || !hasConcreteHumanCardContent(effectiveSubmission)) {
+        const isBlank = !effectiveSubmission.reason?.trim() && !effectiveSubmission.nextAction?.trim();
+        const message = isBlank
+          ? "사람 결정 카드(request_input/escalate)에는 구체적인 사유(reason) 또는 요청 행동(nextAction)이 필수입니다."
+          : (submissionQuality?.guidance ?? "단순 확인·입력 요청 문구만으로는 사람 결정 카드를 상정할 수 없습니다.");
+        throw unprocessable(message, {
+          code: isBlank ? "human_card_reason_required" : "human_card_generic_escalation_rejected",
+          missionId: humanAuthority.scope.missionId, decision: effectiveSubmission.decision,
+          guidance: submissionQuality?.guidance ?? null,
+          qualityWarnings: submissionQuality?.warnings ?? ["generic_only_escalation"],
         });
       }
       await assertOwnerHumanSubmissionAdmission(tx, {
@@ -245,9 +258,15 @@ export async function submitMissionOwnerDecision(input: {
       }
       operatorDecisionId = card.decision.id;
     }
-    return { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId };
+    return { recorded, human, humanAuthority, isHumanReplay, submissionQuality, issue, sourceIssueOriginKind, submission, operatorDecisionId };
   }));
-  const { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId } = committed;
+  const { recorded, human, humanAuthority, isHumanReplay, submissionQuality, issue, sourceIssueOriginKind, submission, operatorDecisionId } = committed;
+  if (human && humanAuthority && !isHumanReplay && submissionQuality && submissionQuality.warnings.length > 0) {
+    logger.warn(
+      { code: "owner_human_card_quality_warning", companyId: issue.companyId, missionId: humanAuthority.scope.missionId, decision: submission.decision, warnings: submissionQuality.warnings },
+      "owner human card accepted with quality warnings",
+    );
+  }
   if (human?.humanInserted && human.humanPayload) {
     publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);
   }
@@ -263,6 +282,9 @@ export async function submitMissionOwnerDecision(input: {
       workflowSyncSource: "mission_owner_recovery",
     });
   }
+  const qualitySummary = submissionQuality
+    ? { status: submissionQuality.status, warnings: submissionQuality.warnings, guidance: submissionQuality.guidance }
+    : undefined;
   return human ? { ...recorded, lifetimeId: human.lifetimeId,
-    humanRequest: human.humanRequest, operatorDecisionId } : recorded;
+    humanRequest: human.humanRequest, operatorDecisionId, ...(qualitySummary ? { submissionQuality: qualitySummary } : {}) } : recorded;
 }
