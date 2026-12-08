@@ -18,23 +18,18 @@ import type {
   OperatorDecisionView,
 } from "@paperwork/shared/types/operator-decision";
 import {
-  evaluateRecoveryAdvice,
-  loadRecoveryAdviceFacts,
-  overlayRecoveryAdvice,
+  evaluateRecoveryAdvice, loadRecoveryAdviceFacts, overlayRecoveryAdvice,
 } from "./operator-decision-recovery-advice.js";
 import { loadQaRecoveryAdviceFacts, overlayQaRecoveryAdvice } from "./operator-decision-qa-recovery-advice.js";
+import { loadRecoveryCardOverlayFacts, overlayRecoveryAnalysisView } from "./recovery/recovery-card-overlay.js";
 import { normalizeSystemLanguage } from "./missions/system-language.js";
 import {
-  buildContinuationRetryHint,
-  deriveOperatorDecisionContinuationStatus,
-  type ContinuationStatusInput,
-  type DerivedContinuationStatus,
+  buildContinuationRetryHint, deriveOperatorDecisionContinuationStatus,
+  type ContinuationStatusInput, type DerivedContinuationStatus,
 } from "./operator-decision-continuation-status.js";
 
 export {
-  deriveOperatorDecisionContinuationStatus,
-  type ContinuationStatusInput,
-  type DerivedContinuationStatus,
+  deriveOperatorDecisionContinuationStatus, type ContinuationStatusInput, type DerivedContinuationStatus,
 } from "./operator-decision-continuation-status.js";
 
 type OperatorDecisionRow = typeof operatorDecisions.$inferSelect;
@@ -81,6 +76,7 @@ export async function loadOperatorDecisionProjections(
   if (rows.length === 0) return [];
 
   const decisionIds = rows.map((row) => row.id);
+  const recoveryOverlayByDecisionId = await loadRecoveryCardOverlayFacts(db, rows);
   const adviceFactsByDecisionId = await loadRecoveryAdviceFacts(db, rows);
   const qaAdviceFactsByDecisionId = await loadQaRecoveryAdviceFacts(db, rows);
   const companyIds = uniqueIds(rows.map((row) => row.companyId));
@@ -201,9 +197,11 @@ export async function loadOperatorDecisionProjections(
     const qaProjection = qaAdviceFacts
       ? overlayQaRecoveryAdvice(row, qaAdviceFacts, languageByCompanyId.get(row.companyId) ?? "en")
       : null;
-    const projectedDefinition = withOwnerEvidenceSymptom(advice
-      ? overlayRecoveryAdvice(row.definition as OperatorDecisionDefinition, advice)
-      : qaProjection?.definition ?? row.definition, row.sourceContext);
+    const recoveryOverlay = recoveryOverlayByDecisionId.get(row.id);
+    const recoveryProjection = recoveryOverlay ? overlayRecoveryAnalysisView(row, recoveryOverlay) : null;
+    const baseDefinition = (recoveryProjection?.definition ?? qaProjection?.definition ?? row.definition) as OperatorDecisionDefinition;
+    const projectedDefinition = withOwnerEvidenceSymptom(
+      advice ? overlayRecoveryAdvice(baseDefinition, advice) : baseDefinition, row.sourceContext);
 
     let requesterOutcome: OperatorDecisionRequesterOutcomeView | null = null;
     let cancellationReason: string | null = null;
@@ -231,8 +229,8 @@ export async function loadOperatorDecisionProjections(
         status: row.status as OperatorDecisionView["status"],
         priority: row.priority as OperatorDecisionView["priority"],
         interactionType: row.interactionType as OperatorDecisionView["interactionType"],
-        title: qaProjection?.title ?? row.title,
-        description: qaProjection?.description ?? row.description,
+        title: recoveryProjection?.title ?? qaProjection?.title ?? row.title,
+        description: recoveryProjection?.description ?? qaProjection?.description ?? row.description,
         sourceType: row.sourceType,
         sourceId: row.sourceId,
         sourceContext: row.sourceContext,

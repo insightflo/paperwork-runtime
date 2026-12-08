@@ -27,6 +27,7 @@ import {
 import { extractMissionOwnerDecisionFromText } from "./mission-owner-recovery-events.js";
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";
 import { applyContextualRecommendation, contextualizeEscalationFailure } from "./escalation-card-context.js";
+import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
 export const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
 export {
@@ -384,21 +385,18 @@ export async function createMissionOwnerHumanInputDecisionCard(db: Db, spec: Mis
   const cardInput = buildMissionOwnerHumanInputDecisionCard(spec);
   const createCard = () =>
     operatorDecisionWriteService(db).create(spec.companyId, cardInput, { type: "agent", id: spec.requestedByAgentId });
-  const supersedeAndCreate = () =>
+  const supersedeAndCreate = () => runWithRecoveryPostCommitScope(db, () =>
     db.transaction(async (tx) => {
       const current = await findPendingMissionHumanCard(tx, spec.companyId, spec.missionId);
       if (current && shouldSupersedeFallbackCard(spec, current, cardInput.requestKey)) {
         await withdrawPendingMissionHumanCard(tx, spec.companyId, spec.missionId, {
-          actorId: spec.requestedByAgentId,
-          reason: SUPERSEDE_FALLBACK_REASON,
+          actorId: spec.requestedByAgentId, reason: SUPERSEDE_FALLBACK_REASON,
           details: { newRequestKey: cardInput.requestKey },
         });
       }
-      return operatorDecisionWriteService(tx as unknown as Db).create(spec.companyId, cardInput, {
-        type: "agent",
-        id: spec.requestedByAgentId,
-      });
-    });
+      return operatorDecisionWriteService(tx as unknown as Db).create(
+        spec.companyId, cardInput, { type: "agent", id: spec.requestedByAgentId });
+    }));
   try {
     const merged = await tryMergePendingHumanInputCard(db, spec, cardInput);
     if (merged) return merged;
