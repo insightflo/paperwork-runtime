@@ -152,6 +152,13 @@ export function buildContextualFallbackOptions(input: {
       ...(preferredId === "retry-revised-input" ? { recommended: true, recommendationReason: ctx.recommendationReason } : {}),
     },
     {
+      id: "replan-mission",
+      action: "replan_mission",
+      label: "재계획",
+      description: "현재 실행 경로 대신 미션 계획을 다시 수립해 우회·재구성하도록 오너에게 지시합니다.",
+      outcomeSummary: "기존 경로 대신 새 계획으로 미션을 재구성하도록 오너에게 지시합니다.",
+    },
+    {
       id: "reassign-owner",
       action: "reassign_owner",
       label: "담당·실행 경로 재배정",

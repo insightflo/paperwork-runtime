@@ -244,7 +244,7 @@ describeDb("operator decision P0-41 pending dedup and card guards", () => {
     expect(await rowsForCompany()).toHaveLength(1);
   });
 
-  it("omits restart and replan when a registered content artifact exists anywhere in the mission", async () => {
+  it("omits restart but preserves replan when a registered content artifact exists anywhere in the mission", async () => {
     const artifactIssue = await oversightIssue("producer issue");
     await db.insert(issueWorkProducts).values({
       companyId, issueId: artifactIssue, type: "artifact", provider: "local_file", title: "content.json", status: "active",
@@ -253,12 +253,12 @@ describeDb("operator decision P0-41 pending dedup and card guards", () => {
       definition: definition(["restart-workflow-from-start", "replan-mission", "retry-revised-input"], true),
     }));
     const ids = created.decision.definition.options.map((item) => item.id);
-    expect(ids).toEqual(["retry-revised-input"]);
+    expect(ids).toEqual(["replan-mission", "retry-revised-input"]);
     expect(created.decision.definition.options.some((item) => item.recommended)).toBe(false);
     expect(() => operatorDecisionDefinitionSchema.parse(created.decision.definition)).not.toThrow();
   });
 
-  it("keeps restart and replan without an artifact, but artifactRefs also count as produced evidence", async () => {
+  it("keeps restart and replan without an artifact, while artifactRefs strip only restart", async () => {
     const recoveryDefinition = definition(["restart-workflow-from-start", "replan-mission", "retry-revised-input"]);
     const noArtifact = await create(cardInput("p041-no-artifact", await oversightIssue(), { definition: recoveryDefinition }));
     expect(noArtifact.decision.definition.options.map((item) => item.id)).toEqual([
@@ -268,7 +268,7 @@ describeDb("operator decision P0-41 pending dedup and card guards", () => {
       definition: recoveryDefinition, artifactRefs: [{ label: "content.json", uri: "artifact:content.json" }],
       rootCause: "artifact_ref_case",
     }));
-    expect(withRef.decision.definition.options.map((item) => item.id)).toEqual(["retry-revised-input"]);
+    expect(withRef.decision.definition.options.map((item) => item.id)).toEqual(["replan-mission", "retry-revised-input"]);
   });
 
   it("preserves restart-only options as a fail-safe instead of emitting a zero-option select card", async () => {
