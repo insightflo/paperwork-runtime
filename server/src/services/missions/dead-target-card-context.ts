@@ -5,11 +5,9 @@
 //      단계 오류 원문(lastDispatchErrorSummary)을 연결하고,
 //   2) 영문 감시 로그 대신 한국어 완결 증상·권장 선택지(404 등 재시도 불가 시 취소 권장)를 구성하며,
 //   3) anchor 이슈와 source 이슈가 같을 때 중복 링크를 제거한다.
-import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   workflowRuns,
-  workflowStepRuns,
-  workflowTransitionEvents,
   type Db,
 } from "@paperwork/db";
 import { interpretFailureCause } from "../failure-interpretation.js";
@@ -22,22 +20,18 @@ import {
   classifyNonRestartableFailure,
 } from "./human-card-options-contract.js";
 import type { RecoveryCardStructuredOption } from "./terminal-recovery-card-options.js";
-
-type FailedStepContext = {
-  id: string;
-  workflowId: string;
-  stepId: string;
-  stepError: string | null;
-};
+import { resolveDeadTargetWorkflowRunContext } from "./dead-target-run-lookup.js";
 
 export type DeadTargetCardContext = {
   workflowRunId: string | null;
+  directRunBound: boolean;
   structuredOptions: RecoveryCardStructuredOption[];
   recommendedOptionId: string | null;
   recommendationReason: string | null;
   prerequisiteNotice: string | null;
   cardReason: string;
   cardEvidence: string;
+  cardNextAction: string;
   effectiveSourceIssueId: string | null;
 };
 
@@ -90,6 +84,9 @@ function buildKoreanCardReason(input: {
   }
   const nonEmptyLines = input.rawReason.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (nonEmptyLines.length === 0 || nonEmptyLines.every(isForeignDominantLine)) {
+    if (input.loopKey === "stale_native_run") {
+      return "멈춘 워크플로 실행의 마지막 활동이 오래전에 끊겨 자동 진행이 이어지지 않습니다.\n실행 정산은 엔진에 맡기고, 아래 선택지에서 복구 방향을 선택해 주세요.";
+    }
     return input.loopKey === "tool_recovery_target_missing"
       ? "도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다.\n자동 복구가 진행되지 않으므로 아래 선택지에서 재계획·새 실행·취소 중 방향을 선택해 주세요."
       : "종결되거나 재실행할 수 없는 원천을 향한 자동 재시도가 반복 거부되어 중단되었습니다.\n자동 재시도로는 진행되지 않으므로 아래 선택지에서 복구 방향을 선택해 주세요.";
@@ -97,94 +94,18 @@ function buildKoreanCardReason(input: {
   return compactDeadTargetCardText(input.rawReason);
 }
 
-async function findFailedRunContext(db: Db, input: {
-  companyId: string;
-  missionId: string;
-  loopKey: string;
-  ownerActionIssueId: string;
-  sourceIssueId: string | null;
-}): Promise<FailedStepContext | null> {
-  if (input.sourceIssueId) {
-    const [bySourceIssue] = await db
-      .select({
-        id: workflowRuns.id,
-        workflowId: workflowRuns.workflowId,
-        stepId: workflowStepRuns.stepId,
-        stepError: workflowStepRuns.lastDispatchErrorSummary,
-      })
-      .from(workflowStepRuns)
-      .innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId))
-      .where(and(
-        eq(workflowStepRuns.issueId, input.sourceIssueId),
-        eq(workflowRuns.companyId, input.companyId),
-        eq(workflowRuns.missionId, input.missionId),
-        eq(workflowRuns.status, "failed"),
-        isNull(workflowRuns.parentRunId),
-      ))
-      .orderBy(desc(workflowRuns.createdAt))
-      .limit(1);
-    if (bySourceIssue) return bySourceIssue;
+function buildKoreanCardNextAction(input: { loopKey: string; reasonLine2: string; failureClass: string | null }): string {
+  if (input.loopKey === "stale_native_run") {
+    return "멈춘 워크플로 실행의 원인을 확인한 뒤 미션 재계획, 담당자 재배정 또는 종료 중 하나를 선택해 주세요.";
   }
-  if (input.loopKey !== "tool_recovery_target_missing") return null;
-
-  // 도구 단계 실패는 workflowStepRuns.issueId=null 인 경우가 많아 owner_tool_recovery_target_v1
-  // 링크나 미션의 최근 실패 최상위 실행의 issue-less 실패 스텝으로 원인 오류와 런을 역추적한다.
-  const [toolTarget] = await db
-    .select({
-      workflowRunId: workflowTransitionEvents.workflowRunId,
-      stepRunId: workflowTransitionEvents.workflowStepRunId,
-    })
-    .from(workflowTransitionEvents)
-    .where(and(
-      eq(workflowTransitionEvents.companyId, input.companyId),
-      eq(workflowTransitionEvents.missionId, input.missionId),
-      eq(workflowTransitionEvents.issueId, input.ownerActionIssueId),
-      eq(workflowTransitionEvents.eventType, "owner_tool_recovery_target_v1"),
-    ))
-    .orderBy(desc(workflowTransitionEvents.createdAt))
-    .limit(1);
-
-  if (toolTarget?.stepRunId) {
-    const [byToolTarget] = await db
-      .select({
-        id: workflowRuns.id,
-        workflowId: workflowRuns.workflowId,
-        stepId: workflowStepRuns.stepId,
-        stepError: workflowStepRuns.lastDispatchErrorSummary,
-      })
-      .from(workflowStepRuns)
-      .innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId))
-      .where(and(
-        eq(workflowStepRuns.id, toolTarget.stepRunId),
-        eq(workflowRuns.companyId, input.companyId),
-        eq(workflowRuns.missionId, input.missionId),
-        eq(workflowRuns.status, "failed"),
-        isNull(workflowRuns.parentRunId),
-      ))
-      .limit(1);
-    if (byToolTarget) return byToolTarget;
+  if (input.loopKey === "tool_recovery_target_missing") {
+    return "누락된 도구 실행 대상을 확인한 뒤 미션 재계획, 수정 입력 재시도 또는 종료 중 하나를 선택해 주세요.";
   }
-
-  const [byFailedToolStep] = await db
-    .select({
-      id: workflowRuns.id,
-      workflowId: workflowRuns.workflowId,
-      stepId: workflowStepRuns.stepId,
-      stepError: workflowStepRuns.lastDispatchErrorSummary,
-    })
-    .from(workflowStepRuns)
-    .innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId))
-    .where(and(
-      isNull(workflowStepRuns.issueId),
-      eq(workflowStepRuns.status, "failed"),
-      eq(workflowRuns.companyId, input.companyId),
-      eq(workflowRuns.missionId, input.missionId),
-      eq(workflowRuns.status, "failed"),
-      isNull(workflowRuns.parentRunId),
-    ))
-    .orderBy(desc(workflowRuns.createdAt))
-    .limit(1);
-  return byFailedToolStep ?? null;
+  if (input.failureClass === "cms_publish_lock") {
+    return "발행 의도 잠금 상태를 확인한 뒤 같은 의도 재적용, 정리 또는 미션 종료 중 하나를 선택해 주세요.";
+  }
+  if (input.failureClass) return input.reasonLine2;
+  return "재시도할 수 없는 대상입니다. 미션 재계획, 다른 실행 경로 지정, 담당자 재배정 또는 종료 중 하나를 선택해 주세요.";
 }
 
 export async function resolveDeadTargetCardContext(db: Db, input: {
@@ -194,15 +115,25 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   ownerActionIssueId: string;
   anchorId: string;
   sourceIssueId: string | null;
+  workflowRunId?: string | null;
   reason: string;
   evidence: string;
 }): Promise<DeadTargetCardContext> {
-  const source = await findFailedRunContext(db, input);
-  const combinedError = [source?.stepError, input.reason, input.evidence].filter(Boolean).join("\n");
+  const resolved = await resolveDeadTargetWorkflowRunContext(db, {
+    companyId: input.companyId,
+    missionId: input.missionId,
+    loopKey: input.loopKey,
+    ownerActionIssueId: input.ownerActionIssueId,
+    sourceIssueId: input.sourceIssueId,
+    workflowRunId: input.workflowRunId ?? null,
+  });
+  const source = resolved?.run ?? null;
+  const stepError = resolved?.step?.lastDispatchErrorSummary ?? null;
+  const combinedError = [stepError, input.reason, input.evidence].filter(Boolean).join("\n");
   const causeSentence = interpretFailureCause(combinedError);
   const failureClass = classifyNonRestartableFailure(combinedError);
-  const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: Boolean(source), failureContext: combinedError });
-  const targetUrl = extractTargetUrl(source?.stepError) ?? extractTargetUrl(input.evidence) ?? extractTargetUrl(input.reason);
+  const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: resolved?.hasFailedRun === true, failureContext: combinedError });
+  const targetUrl = extractTargetUrl(stepError) ?? extractTargetUrl(input.evidence) ?? extractTargetUrl(input.reason);
   const cardReason = buildKoreanCardReason({
     loopKey: input.loopKey,
     rawReason: input.reason,
@@ -210,8 +141,13 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     reasonLine2: optionPack.reasonLine2,
     targetUrl,
   });
+  const cardNextAction = buildKoreanCardNextAction({
+    loopKey: input.loopKey,
+    reasonLine2: optionPack.reasonLine2,
+    failureClass,
+  });
   const cardEvidence = truncateToolOutput(
-    [targetUrl, source?.stepError, input.evidence]
+    [targetUrl, stepError, input.evidence]
       .filter((item): item is string => Boolean(item && item.trim()))
       .map((item) => compactDeadTargetCardText(item))
       .join("\n"),
@@ -220,8 +156,9 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
   const effectiveSourceIssueId = input.sourceIssueId && input.sourceIssueId !== input.anchorId
     ? input.sourceIssueId
     : null;
+  const directRunBound = Boolean(source && resolved?.directBound && failureClass !== "cms_publish_lock");
 
-  if (source) {
+  if (source && resolved?.hasFailedRun) {
     const [activeReplacement] = await db
       .select({ id: workflowRuns.id })
       .from(workflowRuns)
@@ -246,6 +183,8 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
         prerequisiteNotice: null,
         cardReason,
         cardEvidence,
+        cardNextAction,
+        directRunBound,
         effectiveSourceIssueId,
       };
     }
@@ -259,6 +198,8 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     prerequisiteNotice: optionPack.prerequisiteNotice,
     cardReason,
     cardEvidence,
+    cardNextAction,
+    directRunBound,
     effectiveSourceIssueId,
   };
 }
