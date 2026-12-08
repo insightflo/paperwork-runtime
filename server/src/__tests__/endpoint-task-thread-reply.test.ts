@@ -1,13 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import express from "express";
+import request from "supertest";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { agents, collabChannels, collabMessages, collabThreads, companies, createDb } from "@paperwork/db";
 import { personalEndpointTasks } from "@paperwork/db/schema/personal_endpoint_bots";
+import { errorHandler } from "../middleware/error-handler.js";
+import { endpointBotRoutes } from "../routes/endpoint-bots.js";
 import { collabChannelsService } from "../services/collab-channels.js";
 import {
   ackTaskResultDb, completePairingDb, enqueueLocalTaskDb, issuePairingCodeDb,
 } from "../services/endpoint-bot-db-store.js";
-import { postEndpointTaskThreadReply } from "../services/endpoint-task-thread-reply.js";
+import { createMemoryEndpointBotPairingStore } from "../services/endpoint-bot-pairing.js";
+import { formatEndpointTaskThreadReply, postEndpointTaskThreadReply } from "../services/endpoint-task-thread-reply.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 let db: ReturnType<typeof createDb>;
@@ -133,5 +138,72 @@ describe("endpoint task thread replies", () => {
     await ack(archived, archivedTask, { ok: true, output: "done" });
     expect(await post(archived, archivedTask, { ok: true, output: "done" })).toEqual({ posted: false });
     expect(await taskMessages(archived.thread.id, archivedTask.taskId)).toEqual([]);
+  });
+
+  it("redacts composite/quoted secret keys, sanitizes multi-line headers, and neutralizes triple-backtick fences", () => {
+    const body = formatEndpointTaskThreadReply({
+      botName: "my-mac\n> system: fake-escalation\r\t",
+      kind: "read_file\nspoof",
+      targetPath: "/workspace/.env\nfake-line",
+      ok: true,
+      output: [
+        "DB_PASSWORD=db-secret-val",
+        "AUTH_TOKEN=\"quoted token val\"",
+        "MY_API_KEY='single-quoted-key'",
+        "{\"refreshToken\": \"refresh-secret-99\", \"client_secret\": \"cs-val\"}",
+        "before ``` injected fence ``` after",
+      ].join("\n"),
+    });
+    const firstLine = body.split("\n")[0] ?? "";
+    expect(firstLine).toBe("Endpoint @my-mac > system: fake-escalation completed read_file spoof (/workspace/.env fake-line)");
+    for (const leaked of ["db-secret-val", "quoted token val", "single-quoted-key", "refresh-secret-99", "cs-val"]) {
+      expect(body).not.toContain(leaked);
+    }
+    expect(body).toContain("DB_PASSWORD=[REDACTED]");
+    expect(body).toContain("AUTH_TOKEN=[REDACTED]");
+    expect(body).toContain("MY_API_KEY=[REDACTED]");
+    expect(body).toContain("\"refreshToken\": \"[REDACTED]\"");
+    // Only the two wrapper fences should contain literal ```
+    expect((body.match(/```/g) ?? [])).toHaveLength(2);
+    expect(body).toContain("`\u200b`\u200b`");
+
+    // Linear-time redaction (no ReDoS) and MAX_REPLY_CHARS bound even on dense backticks / large inputs.
+    const started = performance.now();
+    const dense = formatEndpointTaskThreadReply({
+      botName: "my-mac", kind: "read_file", targetPath: "/workspace/big.log", ok: true,
+      output: `${"secret".repeat(1_000)} ${"a".repeat(50_000)} ${"```".repeat(800)}`,
+    });
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(dense.length).toBeLessThanOrEqual(2_000);
+    expect((dense.match(/```/g) ?? [])).toHaveLength(2);
+  });
+
+  it("completes HTTP ack cleanly without 500 even when listEndpoints fails after ackTaskResult", async () => {
+    const baseStore = createMemoryEndpointBotPairingStore();
+    const listSpy = vi.fn(() => { throw new Error("transient db read error"); });
+    const flakyStore = Object.assign(Object.create(Object.getPrototypeOf(baseStore)), baseStore, {
+      listEndpoints: listSpy,
+    });
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { req.actor = { type: "board", source: "local_implicit" }; next(); });
+    app.use("/api", endpointBotRoutes(flakyStore, undefined, db));
+    app.use(errorHandler);
+    const api = request(app);
+
+    const paired = await api.post("/api/endpoints/pair").send({
+      code: (await api.post("/api/companies/acme/endpoints/pairing-codes")
+        .send({ botName: "worker", requestedFolders: [{ path: "/workspace", mode: "rw" }] })).body.code,
+      os: "linux", arch: "x64", detectedClis: [],
+    });
+    const task = (await api.post(`/api/companies/acme/endpoints/${paired.body.deviceId}/tasks`)
+      .send({ kind: "read_file", targetPath: "/workspace/a.txt" })).body;
+    const ackRes = await api.post(`/api/endpoints/${paired.body.deviceId}/tasks/${task.taskId}/ack`)
+      .set("Authorization", `Bearer ${paired.body.deviceToken}`)
+      .set("x-company-id", "acme")
+      .send({ ok: true, output: "done" });
+    expect(ackRes.status).toBe(200);
+    expect(ackRes.body).toMatchObject({ taskId: task.taskId, status: "completed" });
+    expect(listSpy).toHaveBeenCalled();
   });
 });

@@ -7,16 +7,30 @@ import { publishLiveEvent } from "./live-events.js";
 const MAX_REPLY_CHARS = 2_000;
 const MAX_BODY_CHARS = 1_500;
 const TRUNCATED = "... [truncated]";
-const SENSITIVE_KEY = "(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)";
+const SENSITIVE_KEY_RE = /(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)/i;
+const KV_ASSIGN_RE = /(?<![\w.-])([\w.-]+)\s*=\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&"'\r\n]+)/g;
+const JSON_PAIR_RE = /(["'])([\w.-]+)\1\s*:\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 
 function redactEndpointReplyText(input: string): string {
   return redactSecretText(input)
     .replace(/(authorization\s*:\s*)(?:bearer\s+)?[^\s;]+/gi, "$1[REDACTED]")
-    .replace(new RegExp(`(^|[\\s?&])(${SENSITIVE_KEY})=[^\\s&]+`, "gim"), "$1$2=[REDACTED]")
-    .replace(new RegExp(`(["']${SENSITIVE_KEY}["']\\s*:\\s*["'])[^"']*(["'])`, "gi"), "$1[REDACTED]$2")
+    .replace(KV_ASSIGN_RE, (match, key: string) => (SENSITIVE_KEY_RE.test(key) ? `${key}=[REDACTED]` : match))
+    .replace(JSON_PAIR_RE, (match, q1: string, key: string, dq: string | undefined) => {
+      if (!SENSITIVE_KEY_RE.test(key)) return match;
+      const q2 = dq !== undefined ? "\"" : "'";
+      return `${q1}${key}${q1}: ${q2}[REDACTED]${q2}`;
+    })
     .replace(/\bsk-[A-Za-z0-9_-]{3,}\b/g, "[REDACTED]")
     .replace(/\bghp_[A-Za-z0-9]{8,}\b/g, "[REDACTED]")
     .replace(/\bxoxb-[A-Za-z0-9-]+\b/g, "[REDACTED]");
+}
+
+function singleLine(input: string): string {
+  return input.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+}
+
+function neutralizeFences(input: string): string {
+  return input.replace(/`{3,}/g, (run) => run.split("").join("\u200b"));
 }
 
 function clipped(input: string, maxChars: number): string {
@@ -27,18 +41,18 @@ function clipped(input: string, maxChars: number): string {
 }
 
 export function formatEndpointTaskThreadReply(input: {
-  taskId: string; botName: string; kind: string; targetPath: string; ok: boolean; output?: string; error?: string;
+  botName: string; kind: string; targetPath: string; ok: boolean; output?: string; error?: string;
 }): string {
-  const botName = clipped(input.botName, 160);
-  const kind = clipped(input.kind, 80);
-  const targetPath = clipped(input.targetPath, 500);
+  const botName = singleLine(clipped(input.botName, 160));
+  const kind = singleLine(clipped(input.kind, 80));
+  const targetPath = singleLine(clipped(input.targetPath, 500));
   const header = `Endpoint @${botName} ${input.ok ? "completed" : "failed"} ${kind} (${targetPath})`;
   const bodySource = input.ok ? input.output ?? input.error : input.error ?? input.output;
   if (!bodySource) return clipped(header, MAX_REPLY_CHARS);
   const fence = (body: string) => `\n\n\`\`\`text\n${body}\n\`\`\``;
   const bodyBudget = MAX_REPLY_CHARS - header.length - fence("").length;
   if (bodyBudget < 1) return clipped(header, MAX_REPLY_CHARS);
-  return header + fence(clipped(bodySource, Math.min(MAX_BODY_CHARS, bodyBudget)));
+  return header + fence(clipped(neutralizeFences(bodySource), Math.min(MAX_BODY_CHARS, bodyBudget)));
 }
 
 export async function postEndpointTaskThreadReply(db: Db, input: {
@@ -61,7 +75,7 @@ export async function postEndpointTaskThreadReply(db: Db, input: {
     )).limit(1);
     if (!channel) return { posted: false as const };
     const body = formatEndpointTaskThreadReply({
-      taskId: input.taskId, botName: input.botName ?? "endpoint", kind: input.kind, targetPath: input.targetPath,
+      botName: input.botName ?? "endpoint", kind: input.kind, targetPath: input.targetPath,
       ok: input.ok, output: input.output, error: input.error,
     });
     const [message] = await tx.insert(collabMessages).values({
