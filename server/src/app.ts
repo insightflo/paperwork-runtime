@@ -46,6 +46,7 @@ import { selfImprovementAdoptionsRoutes } from "./routes/self-improvement-adopti
 import { channelConfigRoutes } from "./routes/channel-config.js";
 import { collabChannelsRoutes } from "./routes/collab-channels.js";
 import { botProactiveRoutes } from "./routes/bot-proactive.js";
+import { webPushRoutes } from "./routes/web-push.js";
 import { mcpCollabRoutes } from "./routes/mcp-collab.js";
 import { strategyPlaybookRoutes } from "./routes/strategy-playbook.js";
 import { authAccountRoutes } from "./routes/auth-account.js";
@@ -86,11 +87,7 @@ import { setPluginEventBus } from "./services/activity-log.js";
 import { createPluginHostServiceCleanup } from "./services/plugin-host-service-cleanup.js";
 import { createHostClientHandlers } from "@paperwork/plugin-sdk";
 import { heartbeatService } from "./services/heartbeat.js";
-import {
-  createBotTerminalChannelService,
-  createDrizzleEnterpriseBotRuntimeOptions,
-  createDrizzleEnterpriseBotStore,
-} from "./services/bot-terminal-channel.js";
+import { createBotTerminalChannelService, createDrizzleEnterpriseBotRuntimeOptions, createDrizzleEnterpriseBotStore } from "./services/bot-terminal-channel.js";
 import { createScheduler } from "./services/scheduler/index.js";
 import { registerMaintenanceJobs } from "./services/maintenance-jobs.js";
 import { createMissionOwnerSupervisionMonitor } from "./services/mission-owner-supervision-monitor.js";
@@ -690,6 +687,7 @@ export async function createApp(
   api.use(channelConfigRoutes(db));
   api.use(collabChannelsRoutes(db));
   api.use(botProactiveRoutes(db));
+  api.use(webPushRoutes(db));
   api.use(mcpCollabRoutes(db));
   api.use(strategyPlaybookRoutes(db));
   api.use(activityRoutes(db));
