@@ -1,5 +1,4 @@
-import { and, eq, inArray, is, isNotNull, sql } from "drizzle-orm";
-import { PgTransaction } from "drizzle-orm/pg-core";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { activityLog, agents, issueWorkProducts, issues, missions, operatorDecisions, workflowRuns, workflowStepOutputBindings, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
@@ -16,7 +15,7 @@ import { fenceMissionHumanCardAdmission } from "./operator-decision-human-card-f
 import { findOperatorDecisionSuppressionReplay } from "./operator-decision-suppression.js";
 import { lockMissionTerminalFence, type MissionTerminalCleanupDb } from "./missions/terminal-cleanup-fence.js";
 import { assertMissionLatestCompletedRunRejectsOperatorDecision, assertOperatorDecisionMissionsOpen, isMissionTerminalOperatorDecisionRejection, resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
-import { triggerRecoveryAnalysisShadow } from "./recovery/recovery-analyst-run.js";
+import { scheduleRecoveryAnalysisPostCommit } from "./recovery/recovery-post-commit.js";
 import { classifyNonRestartableFailure, guardCreateDecisionOptions, type NonRestartableFailureClass } from "./missions/human-card-options-contract.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "./missions/workflow-restart-option.js";
 
@@ -277,11 +276,11 @@ export function operatorDecisionCreateService(db: Db, { read, conflictFor }: Ope
         priority: validated.input.priority,
       },
     });
-    const shadowMissionId = validated.input.sourceContext.missionId;
-    if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE && shadowMissionId && !is(db, PgTransaction)) {
-      triggerRecoveryAnalysisShadow(db, {
+    const recoveryMissionId = validated.input.sourceContext.missionId;
+    if (validated.input.sourceType === MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE && recoveryMissionId) {
+      scheduleRecoveryAnalysisPostCommit(db, {
         companyId,
-        missionId: shadowMissionId,
+        missionId: recoveryMissionId,
         ...(validated.input.sourceContext.workflowRunId ? { workflowRunId: validated.input.sourceContext.workflowRunId } : {}),
       });
     }
