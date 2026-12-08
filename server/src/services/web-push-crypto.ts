@@ -62,57 +62,88 @@ export function isSafeWebPushEndpoint(endpoint: string): boolean {
 export async function assertSafeWebPushDispatchHost(
   endpoint: string,
   lookupFn?: PushDnsLookup,
-): Promise<{ url: URL; pinnedIp: string; family: 4 | 6 }> {
+): Promise<{ url: URL; pinnedIp: string; pinnedIps: string[]; family: 4 | 6 }> {
   if (!isSafeWebPushEndpoint(endpoint)) throw new Error("unsafe_web_push_endpoint");
   const url = new URL(endpoint);
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   const literalFamily = isIP(host);
   if (literalFamily === 4 || literalFamily === 6) {
-    return { url, pinnedIp: host, family: literalFamily };
+    return { url, pinnedIp: host, pinnedIps: [host], family: literalFamily };
   }
   const resolve = lookupFn ?? ((h: string) => dnsLookup(h, { all: true, verbatim: true }));
   const records = await resolve(host);
   if (!records || records.length === 0 || records.some((r) => isPrivateOrReservedIp(r.address))) {
     throw new Error("unsafe_web_push_resolved_ip");
   }
-  const pinnedIp = records[0]!.address.trim().replace(/^\[|\]$/g, "");
-  const pinnedFamily = isIP(pinnedIp);
-  if (pinnedFamily !== 4 && pinnedFamily !== 6) throw new Error("unsafe_web_push_resolved_ip");
-  return { url, pinnedIp, family: pinnedFamily };
+  const pinnedIps = Array.from(new Set(records.map((r) => r.address.trim().toLowerCase().replace(/^\[|\]$/g, ""))));
+  if (pinnedIps.length === 0 || pinnedIps.some((ip) => isIP(ip) !== 4 && isIP(ip) !== 6)) {
+    throw new Error("unsafe_web_push_resolved_ip");
+  }
+  const pinnedIp = pinnedIps[0]!;
+  const pinnedFamily = isIP(pinnedIp) as 4 | 6;
+  return { url, pinnedIp, pinnedIps, family: pinnedFamily };
 }
 
-/** Sends HTTPS POST directly to the verified pinned IP with original TLS SNI and no redirects (closes DNS-rebinding TOCTOU). */
+/** Sends HTTPS POST directly to verified pinned IP(s) with normalized TLS SNI and no redirects (closes DNS-rebinding TOCTOU). */
 export async function postPinnedWebPush(input: {
   url: URL;
   pinnedIp: string;
+  pinnedIps?: string[];
   headers: Record<string, string>;
   body: Buffer;
   timeoutMs: number;
 }): Promise<{ status: number }> {
-  const host = input.url.hostname.replace(/^\[|\]$/g, "");
-  return new Promise<{ status: number }>((resolve, reject) => {
-    const req = httpsRequest({
-      hostname: input.pinnedIp,
-      port: input.url.port ? Number(input.url.port) : 443,
-      path: `${input.url.pathname}${input.url.search}`,
-      method: "POST",
-      agent: false,
-      servername: isIP(host) ? undefined : host,
-      headers: {
-        ...input.headers,
-        Host: input.url.host,
-        "Content-Length": String(input.body.length),
-      },
-      signal: AbortSignal.timeout(input.timeoutMs),
-    }, (res) => {
-      const status = res.statusCode ?? 0;
-      res.resume();
-      res.destroy();
-      resolve({ status });
+  const host = input.url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const targets = Array.from(new Set([...(input.pinnedIps ?? []), input.pinnedIp].filter(Boolean)));
+  const deadline = Date.now() + Math.max(1, input.timeoutMs);
+  const postOne = (ip: string, remainingMs: number) =>
+    new Promise<{ status: number }>((resolve, reject) => {
+      let settled = false;
+      const onResolve = (status: number) => {
+        if (settled) return;
+        settled = true;
+        resolve({ status });
+      };
+      const onReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      const req = httpsRequest({
+        hostname: ip,
+        port: input.url.port ? Number(input.url.port) : 443,
+        path: `${input.url.pathname}${input.url.search}`,
+        method: "POST",
+        agent: false,
+        servername: host && !isIP(host) ? host : undefined,
+        headers: {
+          ...input.headers,
+          Host: input.url.host,
+          "Content-Length": String(input.body.length),
+        },
+        signal: AbortSignal.timeout(remainingMs),
+      }, (res) => {
+        res.on("error", () => {});
+        const status = res.statusCode ?? 0;
+        res.resume();
+        res.destroy();
+        onResolve(status);
+      });
+      req.on("error", onReject);
+      req.end(input.body);
     });
-    req.on("error", reject);
-    req.end(input.body);
-  });
+
+  let lastErr: unknown;
+  for (const ip of targets) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) throw lastErr ?? new Error("web_push_dispatch_timeout");
+    try {
+      return await postOne(ip, remainingMs);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error("web_push_dispatch_failed");
 }
 
 function padPrivateKey32(raw: Buffer): Buffer {

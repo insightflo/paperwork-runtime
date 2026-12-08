@@ -1,7 +1,7 @@
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { companies, companySecrets, createDb } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { errorHandler } from "../middleware/error-handler.js";
@@ -201,10 +201,15 @@ describe("BOT-2d2 Web Push crypto, VAPID secrets, isolation & mute dispatch", ()
     expect(errRace).toHaveLength(1);
     expect((errRace[0]?.reason as { status?: number })?.status).toBe(409);
 
-    // Pinned IP resolution returns exact verified IP and bounded-concurrency batch handles mixed 201/410/500 cleanly.
+    // Pinned IP resolution returns all deduplicated verified IPs in order and bounded-concurrency batch handles mixed 201/410/500 cleanly.
     const pinned = await assertSafeWebPushDispatchHost("https://fcm.googleapis.com/fcm/send/pin-1", async () => [{ address: "142.250.72.10" }]);
     expect(pinned.pinnedIp).toBe("142.250.72.10");
+    expect(pinned.pinnedIps).toEqual(["142.250.72.10"]);
     expect(pinned.family).toBe(4);
+    const pinnedMulti = await assertSafeWebPushDispatchHost("https://fcm.googleapis.com./fcm/send/pin-2", async () => [
+      { address: "2606:4700:4700::1111" }, { address: "142.250.72.10" }, { address: "142.250.72.10" },
+    ]);
+    expect(pinnedMulti).toMatchObject({ pinnedIp: "2606:4700:4700::1111", pinnedIps: ["2606:4700:4700::1111", "142.250.72.10"], family: 6 });
     await expect(
       assertSafeWebPushDispatchHost("https://fcm.googleapis.com/fcm/send/pin-bad", async () => [{ address: "0:0:0:0:0:ffff:127.0.0.1" }]),
     ).rejects.toThrow("unsafe_web_push_resolved_ip");
@@ -223,6 +228,27 @@ describe("BOT-2d2 Web Push crypto, VAPID secrets, isolation & mute dispatch", ()
     });
     expect(batch).toMatchObject({ attempted: 3, delivered: 1, revoked: 1, failed: 1 });
     expect(await svc.listUserSubscriptions(companyA, "batch-u2")).toHaveLength(0);
+
+    // Transient failure in delivered batch DB update must not throw or prevent revoked batch update.
+    await svc.upsertSubscription(companyA, "resilient-u1", { endpoint: "https://fcm.googleapis.com/fcm/send/r1", ...makeBrowserKeys(), notificationLevel: "all" });
+    await svc.upsertSubscription(companyA, "resilient-u2", { endpoint: "https://fcm.googleapis.com/fcm/send/r2", ...makeBrowserKeys(), notificationLevel: "all" });
+    const origUpdate = db.update.bind(db);
+    let updateCall = 0;
+    const updateSpy = vi.spyOn(db, "update").mockImplementation(((...args: Parameters<typeof db.update>) => {
+      updateCall += 1;
+      if (updateCall === 1) throw new Error("transient_db_write_error");
+      return origUpdate(...args);
+    }) as typeof db.update);
+    try {
+      const resilient = await svc.dispatchPushToUsers(companyA, ["resilient-u1", "resilient-u2"], { title: "Resilient" }, {
+        lookupFn: async () => [{ address: "142.250.72.10" }],
+        fetchImpl: (async (targetUrl) => new Response(null, { status: String(targetUrl).endsWith("/r1") ? 201 : 410 })) as typeof fetch,
+      });
+      expect(resilient).toMatchObject({ attempted: 2, delivered: 1, revoked: 1, failed: 0 });
+    } finally {
+      updateSpy.mockRestore();
+    }
+    expect(await svc.listUserSubscriptions(companyA, "resilient-u2")).toHaveLength(0);
   });
 
   it("enforces authz (401 unauth, 403 agent, user isolation) across push HTTP routes", async () => {

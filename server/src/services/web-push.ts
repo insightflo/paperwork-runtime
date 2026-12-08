@@ -237,14 +237,12 @@ export function webPushService(db: Db, opts?: { subject?: string }) {
 
       const sendOne = async (sub: typeof eligible[number]) => {
         try {
-          const { url, pinnedIp } = await assertSafeWebPushDispatchHost(sub.endpoint, dispatchOpts?.lookupFn);
+          const { url, pinnedIp, pinnedIps } = await assertSafeWebPushDispatchHost(sub.endpoint, dispatchOpts?.lookupFn);
           const authorization = buildVapidAuthHeader({ endpoint: sub.endpoint, subject, publicKey, privateKey });
           const encrypted = encryptWebPushPayload({ payload: serialized, userPublicKey: sub.p256dh, userAuth: sub.auth });
           const headers = {
-            Authorization: authorization,
-            "Content-Encoding": encrypted.contentEncoding,
-            "Content-Type": "application/octet-stream",
-            TTL: String(ttl),
+            Authorization: authorization, "Content-Encoding": encrypted.contentEncoding,
+            "Content-Type": "application/octet-stream", TTL: String(ttl),
           };
           let status: number;
           if (customFetch) {
@@ -255,13 +253,11 @@ export function webPushService(db: Db, opts?: { subject?: string }) {
             status = res.status;
             await res.body?.cancel().catch(() => {});
           } else {
-            ({ status } = await postPinnedWebPush({ url, pinnedIp, headers, body: encrypted.body, timeoutMs: DISPATCH_TIMEOUT_MS }));
+            ({ status } = await postPinnedWebPush({ url, pinnedIp, pinnedIps, headers, body: encrypted.body, timeoutMs: DISPATCH_TIMEOUT_MS }));
           }
-          if (status >= 200 && status < 300) {
-            deliveredIds.push(sub.id);
-          } else if (status === 404 || status === 410) {
-            revokedIds.push(sub.id);
-          } else {
+          if (status >= 200 && status < 300) deliveredIds.push(sub.id);
+          else if (status === 404 || status === 410) revokedIds.push(sub.id);
+          else {
             failed += 1;
             logger.warn({ companyId, subscriptionId: sub.id, status }, "web push endpoint returned non-2xx status");
           }
@@ -275,19 +271,24 @@ export function webPushService(db: Db, opts?: { subject?: string }) {
       let cursor = 0;
       await Promise.all(Array.from({ length: workerCount }, async () => {
         while (cursor < eligible.length) {
-          const idx = cursor;
-          cursor += 1;
+          const idx = cursor++;
           await sendOne(eligible[idx]!);
         }
       }));
 
       if (deliveredIds.length > 0) {
-        await db.update(userPushSubscriptions).set({ lastDeliveredAt: now, updatedAt: now })
-          .where(inArray(userPushSubscriptions.id, deliveredIds));
+        try {
+          await db.update(userPushSubscriptions).set({ lastDeliveredAt: now, updatedAt: now }).where(inArray(userPushSubscriptions.id, deliveredIds));
+        } catch (err) {
+          logger.warn({ err, companyId, count: deliveredIds.length }, "web push delivered batch update failed");
+        }
       }
       if (revokedIds.length > 0) {
-        await db.update(userPushSubscriptions).set({ revokedAt: now, updatedAt: now })
-          .where(inArray(userPushSubscriptions.id, revokedIds));
+        try {
+          await db.update(userPushSubscriptions).set({ revokedAt: now, updatedAt: now }).where(inArray(userPushSubscriptions.id, revokedIds));
+        } catch (err) {
+          logger.warn({ err, companyId, count: revokedIds.length }, "web push revoked batch update failed");
+        }
       }
       return { attempted: eligible.length, delivered: deliveredIds.length, revoked: revokedIds.length, skipped, failed };
     },
