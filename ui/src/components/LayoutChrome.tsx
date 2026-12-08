@@ -13,6 +13,34 @@ import { readPaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
 
 export const INSTANCE_SETTINGS_MEMORY_KEY = "paperwork.lastInstanceSettingsPath";
+export const OPEN_SHORTCUTS_EVENT = "paperwork:open-shortcuts";
+export const TOGGLE_SIDEBAR_EVENT = "paperwork:toggle-sidebar";
+
+export const WORKSPACE_SHORTCUT_PATHS = [
+  "/dashboard",
+  "/missions",
+  "/issues",
+  "/inbox",
+  "/human-operator",
+] as const;
+
+export function useOpenShortcutsEvent(onOpen: () => void) {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpen = () => onOpen();
+    window.addEventListener(OPEN_SHORTCUTS_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_SHORTCUTS_EVENT, handleOpen);
+  }, [onOpen]);
+}
+
+export function useToggleSidebarEvent(handler: () => void) {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleToggle = () => handler();
+    window.addEventListener(TOGGLE_SIDEBAR_EVENT, handleToggle);
+    return () => window.removeEventListener(TOGGLE_SIDEBAR_EVENT, handleToggle);
+  }, [handler]);
+}
 
 const LazyNewIssueDialog = lazy(async () => ({ default: (await import("./NewIssueDialog")).NewIssueDialog }));
 const LazyNewProjectDialog = lazy(async () => ({ default: (await import("./NewProjectDialog")).NewProjectDialog }));
@@ -64,6 +92,7 @@ export function SidebarFooterBar(props: {
   theme: "light" | "dark";
   nextTheme: string;
   onToggleTheme: () => void;
+  onOpenShortcuts?: () => void;
   onCloseMobile?: () => void;
   withBackground?: boolean;
 }) {
@@ -83,6 +112,22 @@ export function SidebarFooterBar(props: {
           <AppVersionBadge version={props.healthVersion} />
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {props.onOpenShortcuts && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 shrink-0 rounded-md border border-transparent text-muted-foreground hover:border-border/80 hover:bg-accent/60 hover:text-foreground dark:hover:border-white/[0.08] dark:hover:bg-white/[0.05]"
+              onClick={() => {
+                props.onCloseMobile?.();
+                props.onOpenShortcuts?.();
+              }}
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+            >
+              <span aria-hidden="true" className="font-mono text-xs font-medium leading-none">?</span>
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-sm"

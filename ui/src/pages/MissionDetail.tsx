@@ -14,6 +14,7 @@ import { useToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { InlineEditor } from "../components/InlineEditor";
 import { PageSkeleton } from "../components/PageSkeleton";
+import { CopyText } from "../components/CopyText";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GitBranch, ListTree, RefreshCw, Rocket, Settings } from "lucide-react";
@@ -23,12 +24,16 @@ import { MissionExecutionOverview } from "../components/MissionExecutionOverview
 import { WorkflowDagPanel } from "../components/WorkflowDagPanel";
 import { formatMissionDate as formatDate } from "../lib/missionDate";
 
+export const MISSION_DETAIL_TABS = ["overview", "issues", "workflow", "worktree"] as const;
+export type MissionDetailTab = (typeof MISSION_DETAIL_TABS)[number];
+
+export function resolveMissionDetailTab(raw: string | null | undefined): MissionDetailTab {
+  return (MISSION_DETAIL_TABS as readonly string[]).includes(raw ?? "") ? (raw as MissionDetailTab) : "overview";
+}
+
 const STATUS_OPTIONS: { value: MissionStatus; label: string }[] = [
-  { value: "planning", label: "Planning" },
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-  { value: "completed", label: "Completed" },
-  { value: "cancelled", label: "Cancelled" },
+  { value: "planning", label: "Planning" }, { value: "active", label: "Active" }, { value: "paused", label: "Paused" },
+  { value: "completed", label: "Completed" }, { value: "cancelled", label: "Cancelled" },
 ];
 
 // Header primary: the single next-status transition promoted to the deep-cobalt slot (same updateMission mutation).
@@ -64,7 +69,6 @@ function formatDuration(start: string | Date | null, end: string | Date | null):
   const hours = Math.floor(minutes / 60);
   return hours < 48 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
-
 
 type JsonRecord = Record<string, unknown>;
 
@@ -140,13 +144,7 @@ function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: Mission
   const selectedExceptionCounts = plan?.selectedExecutionUnitExecutionStateCounts;
   const selectedUnitLabels = (plan?.selectedExecutionUnitLabels ?? []).filter((label) => label.trim().length > 0).slice(0, 3);
   const selectedExceptionSummary = selectedExceptionCounts
-    ? [
-        ["blocked", selectedExceptionCounts.blocked],
-        ["failed", selectedExceptionCounts.failed],
-        ["cancelled", selectedExceptionCounts.cancelled],
-      ]
-        .map(([label, count]) => `${label} ${count}`)
-        .join(", ")
+    ? `blocked ${selectedExceptionCounts.blocked}, failed ${selectedExceptionCounts.failed}, cancelled ${selectedExceptionCounts.cancelled}`
     : null;
 
   if (!plan?.available) {
@@ -371,12 +369,7 @@ export function MissionDetail() {
   const { pushToast } = useToast();
   const [selectedIssueId, setSelectedIssueIdState] = useState<string | null>(() => searchParams.get("issue"));
 
-  const {
-    data: mission,
-    isLoading,
-    isFetching: isMissionFetching,
-    error,
-  } = useQuery({
+  const { data: mission, isLoading, isFetching: isMissionFetching, error } = useQuery({
     queryKey: queryKeys.missions.detail(missionId!),
     queryFn: () => missionsApi.get(missionId!),
     enabled: !!missionId,
@@ -436,6 +429,18 @@ export function MissionDetail() {
     setSelectedIssueIdState(searchParams.get("issue"));
   }, [missionId, searchParams]);
 
+  const activeTab = resolveMissionDetailTab(searchParams.get("tab"));
+
+  function setActiveTab(nextTab: string) {
+    const normalized = resolveMissionDetailTab(nextTab);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (normalized === "overview") next.delete("tab");
+      else next.set("tab", normalized);
+      return next;
+    }, { replace: true });
+  }
+
   function setSelectedIssueId(issueId: string | null) {
     setSelectedIssueIdState(issueId);
     setSearchParams((current) => {
@@ -461,22 +466,10 @@ export function MissionDetail() {
 
   const isRefreshingMissionDetail = isMissionFetching || isMissionActivityFetching;
 
-  if (!missionId) {
-    return <div aria-live="polite" className="p-4 text-sm text-muted-foreground">No mission selected.</div>;
-  }
-
-  if (isLoading) {
-    return <PageSkeleton variant="detail" />;
-  }
-
+  if (!missionId) return <div aria-live="polite" className="p-4 text-sm text-muted-foreground">No mission selected.</div>;
+  if (isLoading) return <PageSkeleton variant="detail" />;
   if (error || !mission) {
-    return (
-      <div className="p-4">
-        <p role="alert" className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Failed to load mission"}
-        </p>
-      </div>
-    );
+    return <div className="p-4"><p role="alert" className="text-sm text-destructive">{error instanceof Error ? error.message : "Failed to load mission"}</p></div>;
   }
 
   const plan = mission.activeMissionPlan;
@@ -489,7 +482,8 @@ export function MissionDetail() {
       <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
         <nav aria-label="Mission breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-slate-500 dark:text-[#8f9db3]">
           <Link to="/missions" className="shrink-0 hover:text-slate-950 dark:hover:text-[#eef2f8]">Missions</Link>
-          <span aria-hidden className="shrink-0 text-[#4a5670]">/</span><span className="shrink-0 font-mono tabular-nums">{missionId.slice(0, 8)}</span>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground">/</span>
+          <CopyText text={missionId} copiedLabel="Copied ID" className="shrink-0 font-mono tabular-nums">{missionId.slice(0, 8)}</CopyText>
         </nav>
         <div className="min-w-0 flex-1 truncate">
           {canWrite
@@ -540,26 +534,14 @@ export function MissionDetail() {
         </div>
       </section>
 
-      <Tabs defaultValue="overview" className="w-full">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         {/* 32px cockpit toolbar: tabs left, secondary actions (revision + remaining status setters) right. */}
         <div className="cockpit-toolbar h-auto min-h-8 flex-wrap py-1">
           <TabsList variant="line" className="h-7 shrink-0">
-            <TabsTrigger value="overview" className="gap-1.5 text-xs">
-              <Rocket className="h-3.5 w-3.5" />
-              Overview
-            </TabsTrigger>
-            <TabsTrigger value="issues" className="gap-1.5 text-xs">
-              <ListTree className="h-3.5 w-3.5" />
-              Work
-            </TabsTrigger>
-            <TabsTrigger value="workflow" className="gap-1.5 text-xs">
-              <GitBranch className="h-3.5 w-3.5" />
-              Execution Flow
-            </TabsTrigger>
-            <TabsTrigger value="worktree" className="gap-1.5 text-xs">
-              <Settings className="h-3.5 w-3.5" />
-              Execution Rules
-            </TabsTrigger>
+            <TabsTrigger value="overview" className="gap-1.5 text-xs"><Rocket className="h-3.5 w-3.5" aria-hidden="true" />Overview</TabsTrigger>
+            <TabsTrigger value="issues" className="gap-1.5 text-xs"><ListTree className="h-3.5 w-3.5" aria-hidden="true" />Work</TabsTrigger>
+            <TabsTrigger value="workflow" className="gap-1.5 text-xs"><GitBranch className="h-3.5 w-3.5" aria-hidden="true" />Execution Flow</TabsTrigger>
+            <TabsTrigger value="worktree" className="gap-1.5 text-xs"><Settings className="h-3.5 w-3.5" aria-hidden="true" />Execution Rules</TabsTrigger>
           </TabsList>
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
             <MissionRevisionActions

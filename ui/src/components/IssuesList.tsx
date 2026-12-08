@@ -16,12 +16,12 @@ import { Identity } from "./Identity";
 import { IssueRow } from "./IssueRow";
 import { PageSkeleton } from "./PageSkeleton";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
-import { CircleDot, Plus, Filter, ArrowUpDown, Layers, Check, X, ChevronRight, List, Columns3, User, Search } from "lucide-react";
+import { CircleDot, Plus, Filter, ArrowUpDown, Layers, Check, X, ChevronRight, List, Columns3, User } from "lucide-react";
 import { KanbanBoard } from "./KanbanBoard";
+import { EMPTY_ISSUES_FILTER_RESET, IssuesActiveFiltersBar, IssuesSearchInput, hasActiveIssuesFilters } from "./IssuesActiveFiltersBar";
 import {
   applyFilters,
   arraysEqual,
@@ -138,11 +138,20 @@ export function IssuesList({
     });
   }, [scopedKey]);
 
-  const { data: searchedIssues = [] } = useQuery({
+  const { data: searchedIssues = [], isFetching: isSearchFetching } = useQuery({
     queryKey: queryKeys.issues.search(selectedCompanyId!, normalizedIssueSearch, projectId),
     queryFn: () => issuesApi.list(selectedCompanyId!, { q: normalizedIssueSearch, projectId }),
     enabled: !!selectedCompanyId && normalizedIssueSearch.length > 0,
   });
+
+  const handleSearchChange = useCallback((next: string) => {
+    setIssueSearch(next);
+    if (next === "") setDebouncedIssueSearch("");
+    onSearchChange?.(next);
+  }, [onSearchChange]);
+
+  const isSearching = issueSearch.trim().length > 0 && (issueSearch.trim() !== normalizedIssueSearch || Boolean(isSearchFetching));
+  const sourceIssues = normalizedIssueSearch.length > 0 ? searchedIssues : issues;
 
   const agentNameById = useMemo(
     () => new Map((agents ?? []).map((agent): [string, string] => [agent.id, agent.name])),
@@ -150,10 +159,9 @@ export function IssuesList({
   );
 
   const filtered = useMemo(() => {
-    const sourceIssues = normalizedIssueSearch.length > 0 ? searchedIssues : issues;
     const filteredByControls = applyFilters(sourceIssues, viewState, currentUserId);
     return sortIssues(filteredByControls, viewState);
-  }, [issues, searchedIssues, viewState, normalizedIssueSearch, currentUserId]);
+  }, [sourceIssues, viewState, currentUserId]);
 
   const { data: labels } = useQuery({
     queryKey: queryKeys.issues.labels(selectedCompanyId!),
@@ -228,19 +236,11 @@ export function IssuesList({
             <Plus className="h-4 w-4 sm:mr-1" />
             <span className="hidden sm:inline">New Work Item</span>
           </Button>
-          <div className="relative w-48 sm:w-64 md:w-80">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={issueSearch}
-              onChange={(e) => {
-                setIssueSearch(e.target.value);
-                onSearchChange?.(e.target.value);
-              }}
-              placeholder="Search work..."
-              className="h-8 rounded-md border-border bg-card pl-7 text-xs text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] placeholder:text-muted-foreground focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 dark:border-border dark:bg-muted/40 dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:placeholder:text-muted-foreground dark:focus-visible:border-cyan-400 dark:focus-visible:ring-cyan-400/25 sm:text-sm"
-              aria-label="Search work"
-            />
-          </div>
+          <IssuesSearchInput
+            value={issueSearch} onChange={handleSearchChange}
+            visibleCount={filtered.length} totalCount={sourceIssues.length}
+            isSearching={isSearching} hasFilters={hasActiveIssuesFilters(viewState)}
+          />
         </div>
 
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
@@ -276,7 +276,7 @@ export function IssuesList({
                     className="h-3 w-3 ml-1 hidden sm:block"
                     onClick={(e) => {
                       e.stopPropagation();
-                      updateView({ statuses: [], priorities: [], assignees: [], labels: [], projects: [] });
+                      updateView(EMPTY_ISSUES_FILTER_RESET);
                     }}
                   />
                 )}
@@ -289,7 +289,7 @@ export function IssuesList({
                   {activeFilterCount > 0 && (
                     <button
                       className="text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => updateView({ statuses: [], priorities: [], assignees: [], labels: [] })}
+                      onClick={() => updateView(EMPTY_ISSUES_FILTER_RESET)}
                     >
                       Clear
                     </button>
@@ -511,6 +511,11 @@ export function IssuesList({
         </div>
       </div>
 
+      <IssuesActiveFiltersBar
+        viewState={viewState} onUpdateView={updateView}
+        agentNameById={agentNameById} labels={labels} projects={projects}
+      />
+
       {isLoading && <div role="status" aria-live="polite" aria-label="Loading work items"><PageSkeleton variant="issues-list" /></div>}
       {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
 
@@ -568,35 +573,14 @@ export function IssuesList({
                   issueLinkState={issueLinkState}
                   desktopLeadingSpacer
                   className="border-border text-foreground tabular-nums hover:bg-muted/40 dark:border-border dark:text-foreground dark:hover:bg-muted/40"
-                  mobileLeading={(
-                    <span
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                      }}
-                    >
-                      <StatusIcon
-                        status={issue.status}
-                        onChange={(s) => onUpdateIssue(issue.id, { status: s })}
-                      />
-                    </span>
-                  )}
+                  mobileLeading={<StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />}
                   desktopMetaLeading={(
                     <>
                       <span className="hidden sm:inline-flex">
-                        <PriorityIcon priority={issue.priority} />
+                        <PriorityIcon priority={issue.priority} onChange={onUpdateIssue ? (priority) => onUpdateIssue(issue.id, { priority }) : undefined} />
                       </span>
-                      <span
-                        className="hidden shrink-0 sm:inline-flex"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                        }}
-                      >
-                        <StatusIcon
-                          status={issue.status}
-                          onChange={(s) => onUpdateIssue(issue.id, { status: s })}
-                        />
+                      <span className="hidden shrink-0 sm:inline-flex">
+                        <StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
                       </span>
                       <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground dark:text-muted-foreground">
                         {issue.identifier ?? issue.id.slice(0, 8)}

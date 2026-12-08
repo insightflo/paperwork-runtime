@@ -12,7 +12,9 @@ import { ActivityRow } from "../components/ActivityRow";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { CompactPagination, PAGE_SIZE, PAGE_WINDOW_KEY, pageOffset, splitFetchedPage, usePageNumber, useScrollToTopOnPageChange } from "../components/CompactPagination";
 import { OperatorDecisionActivity } from "../components/OperatorDecisionActivity";
-import { History, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useListSearchShortcut } from "../hooks/useListSearchShortcut";
+import { History, Search, X } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { Agent, ActivityEvent } from "@paperwork/shared";
 
@@ -99,7 +101,9 @@ export function Activity() {
   // Explicit server-backed paging: page resets to 1 whenever the company or a filter changes.
   const [page, setPage] = usePageNumber(`${selectedCompanyId ?? ""}|${category}|${searchQuery.trim()}`);
   const listRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   useScrollToTopOnPageChange(page, listRef);
+  useListSearchShortcut(searchInputRef, { value: searchQuery, onClear: () => setSearchQuery("") });
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Activity" }]);
@@ -191,6 +195,7 @@ export function Activity() {
     return events;
   }, [activityEvents, category, searchQuery]);
   const filterActive = category !== "all" || searchQuery.trim() !== "";
+  const resetFilters = () => { setCategory("all"); setSearchQuery(""); };
 
   if (!selectedCompanyId) {
     return <EmptyState icon={History} message="Select a company to view activity." />;
@@ -228,14 +233,22 @@ export function Activity() {
       {/* Tight 40px toolbar: full-width local search */}
       <div className={TOOLBAR_CLASS}>
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-muted-foreground" />
+          <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-muted-foreground" />
           <input
+            ref={searchInputRef}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="활동 검색…"
             aria-label="활동 검색"
-            className="h-7 w-full rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-100 dark:bg-background pl-7 pr-2 text-xs text-slate-900 dark:text-foreground outline-none placeholder:text-slate-400 dark:placeholder:text-muted-foreground focus:border-blue-500 dark:focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-[var(--pw-cobalt)]/25"
+            className="h-7 w-full rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-100 dark:bg-background pl-7 pr-8 text-xs text-slate-900 dark:text-foreground outline-none placeholder:text-slate-400 dark:placeholder:text-muted-foreground focus:border-blue-500 dark:focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-[var(--pw-cobalt)]/25"
           />
+          {searchQuery ? (
+            <Button type="button" variant="ghost" size="icon-xs" aria-label="Clear search" onClick={() => { setSearchQuery(""); searchInputRef.current?.focus(); }} className="absolute right-1 top-1/2 size-5 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-muted-foreground dark:hover:text-foreground">
+              <X className="size-3" aria-hidden="true" />
+            </Button>
+          ) : (
+            <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-slate-200/90 bg-white px-1 font-mono text-[10px] leading-4 text-slate-400 dark:border-white/[0.1] dark:bg-card dark:text-muted-foreground">/</kbd>
+          )}
         </div>
       </div>
 
@@ -244,28 +257,24 @@ export function Activity() {
       <CompactPagination page={page} count={filtered.length} hasMore={hasMore} loading={isFetching} onPageChange={setPage} className="rounded-[12px] border-slate-200/90 bg-slate-50/95 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.08] dark:bg-background dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] [&_button]:text-slate-600 dark:[&_button]:text-secondary-foreground [&_button:hover]:bg-white dark:[&_button:hover]:bg-accent [&_span]:text-slate-600 dark:[&_span]:text-muted-foreground [&_b]:text-slate-950 dark:[&_b]:text-foreground [&_svg]:text-blue-600 dark:[&_svg]:text-[var(--pw-cobalt)]" />
 
       {filtered.length === 0 && !isFetching && (
-        <EmptyState icon={History} message={filterActive ? "이 페이지에 조건에 맞는 활동이 없습니다." : "No activity yet."} />
+        filterActive ? (
+          <div className="tactile-card flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border/80 bg-card/40 px-6 py-10 text-center">
+            <History className="size-5 text-muted-foreground/70" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground/90 text-pretty">이 페이지에 조건에 맞는 활동이 없습니다.</p>
+            <Button type="button" variant="outline" size="sm" onClick={resetFilters}>Reset filters</Button>
+          </div>
+        ) : (
+          <EmptyState icon={History} message="No activity yet." />
+        )
       )}
 
       {filtered.length > 0 && (
-        <div
-          ref={listRef}
-          aria-busy={isFetching}
-          className={cn(FEED_CLASS, isFetching && "opacity-70")}
-        >
+        <div ref={listRef} aria-busy={isFetching} className={cn(FEED_CLASS, isFetching && "opacity-70")}>
           {filtered.map((event) => {
             const diff = extractActivityDiff(event.details);
-            const row = event.action.startsWith("operator_decision.") ? (
-              <OperatorDecisionActivity key={event.id} event={event} />
-            ) : (
-              <ActivityRow
-                key={event.id}
-                event={event}
-                agentMap={agentMap}
-                entityNameMap={entityNameMap}
-                entityTitleMap={entityTitleMap}
-              />
-            );
+            const row = event.action.startsWith("operator_decision.")
+              ? <OperatorDecisionActivity key={event.id} event={event} />
+              : <ActivityRow key={event.id} event={event} agentMap={agentMap} entityNameMap={entityNameMap} entityTitleMap={entityTitleMap} />;
             return (
               <div key={event.id} className={ROW_CARD_CLASS}>
                 {row}

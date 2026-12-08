@@ -107,7 +107,18 @@ export function useSidebarSlideController(opts: {
   const [navWidth, setNavWidth] = useState<number>(readRememberedNavWidth);
   const [hovering, setHovering] = useState(false);
   const [windowWidth, setWindowWidth] = useState(() => (typeof window === "undefined" ? 1280 : window.innerWidth));
-  const lastExpanded = useRef(NAV_EXPANDED_WIDTH_PX);
+  const lastExpanded = useRef(navWidth > 0 ? navWidth : NAV_EXPANDED_WIDTH_PX);
+  const prevSidebarOpen = useRef(opts.sidebarOpen);
+
+  useEffect(() => {
+    const reopened = !prevSidebarOpen.current && opts.sidebarOpen;
+    prevSidebarOpen.current = opts.sidebarOpen;
+    if (!opts.isMobile && reopened && navWidth === 0) {
+      const restored = lastExpanded.current > 0 ? lastExpanded.current : NAV_EXPANDED_WIDTH_PX;
+      setNavWidth(restored);
+      writeNavWidthPreference(restored);
+    }
+  }, [opts.isMobile, opts.sidebarOpen, navWidth]);
 
   useEffect(() => {
     if (typeof window === "undefined" || opts.isMobile) return;

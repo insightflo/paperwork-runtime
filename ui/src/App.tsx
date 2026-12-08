@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Layout } from "./components/Layout";
 import { ErrorBoundaryWithNavigation } from "./components/ErrorBoundary";
+import { PageSkeleton } from "./components/PageSkeleton";
 import { authApi } from "./api/auth";
 import { healthApi } from "./api/health";
 import { AuthPage } from "./pages/Auth";
@@ -135,12 +136,9 @@ function scheduleWhenIdle(task: () => void): () => void {
   const handle = window.setTimeout(task, IDLE_PREFETCH_FALLBACK_DELAY_MS);
   return () => window.clearTimeout(handle);
 }
+const PAGE_LOADER = <div aria-busy="true" className="mx-auto max-w-5xl p-6"><PageSkeleton variant="list" /></div>;
 function lazyRoute(element: ReactNode) {
-  return (
-    <Suspense fallback={<div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading...</div>}>
-      {element}
-    </Suspense>
-  );
+  return <Suspense fallback={<div aria-busy="true"><PageSkeleton variant="list" /></div>}>{element}</Suspense>;
 }
 
 function OnboardingWizardMount() {
@@ -200,7 +198,7 @@ function CloudAccessGate() {
   });
 
   if (healthQuery.isLoading || (isAuthenticatedMode && sessionQuery.isLoading)) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading...</div>;
+    return PAGE_LOADER;
   }
 
   if (healthQuery.error) {
@@ -346,7 +344,7 @@ function CompanyRootRedirect() {
   const location = useLocation();
 
   if (loading) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading...</div>;
+    return PAGE_LOADER;
   }
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
@@ -381,7 +379,7 @@ function UnprefixedBoardRedirect() {
   const { companies, selectedCompany, loading } = useCompany();
 
   if (loading) {
-    return <div className="mx-auto max-w-xl py-10 text-sm text-muted-foreground">Loading...</div>;
+    return PAGE_LOADER;
   }
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;

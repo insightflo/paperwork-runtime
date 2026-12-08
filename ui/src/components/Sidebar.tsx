@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useLocation } from "@/lib/router";
 import {
   CircleDot, LayoutDashboard, DollarSign, History, Network, BookOpen,
   Brain, Boxes, Settings, Rocket, CalendarClock, MessageSquare, ShieldCheck, GitPullRequest,
@@ -134,7 +135,15 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
     persistToolsOpen(open);
     setToolsOpen(open);
   };
-  const toolsActive = isSecondaryRouteActive(window.location.pathname);
+  const { pathname } = useLocation();
+  const browserPathname = typeof window !== "undefined" ? window.location.pathname : pathname;
+  const pathSyncRef = useRef({ router: pathname, browser: browserPathname, active: pathname });
+  if (pathname !== pathSyncRef.current.router) {
+    pathSyncRef.current = { router: pathname, browser: browserPathname, active: pathname };
+  } else if (browserPathname !== pathSyncRef.current.browser) {
+    pathSyncRef.current = { router: pathname, browser: browserPathname, active: browserPathname };
+  }
+  const toolsActive = isSecondaryRouteActive(pathSyncRef.current.active);
   // Dashboard and Human Operator rows render beside ADMIN_NAV_ITEMS inside the accordion.
   const adminCount = ADMIN_NAV_ITEMS.length + 2;
 

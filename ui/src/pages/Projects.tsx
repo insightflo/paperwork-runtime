@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PROJECT_STATUSES, type ProjectStatus } from "@paperwork/shared";
 import { projectsApi } from "../api/projects";
@@ -13,7 +13,8 @@ import { PageSkeleton } from "../components/PageSkeleton";
 import { Link } from "@/lib/router";
 import { formatDate, projectUrl, cn } from "../lib/utils";
 import { Button } from "@/components/ui/button";
-import { Hexagon, Plus, Search } from "lucide-react";
+import { useListSearchShortcut } from "../hooks/useListSearchShortcut";
+import { Hexagon, Plus, Search, X } from "lucide-react";
 
 type StatusTab = "all" | ProjectStatus;
 
@@ -71,6 +72,8 @@ export function Projects() {
   const [tab, setTab] = useState<StatusTab>("all");
   const [pausedOnly, setPausedOnly] = useState(false);
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useListSearchShortcut(searchInputRef, { value: query, onClear: () => setQuery("") });
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Work Contexts" }]);
@@ -118,6 +121,7 @@ export function Projects() {
     setTab((current) => (current === next ? "all" : next));
     if (next !== "all") setPausedOnly(false);
   };
+  const resetFilters = () => { setTab("all"); setPausedOnly(false); setQuery(""); };
 
   return (
     <div className="space-y-2 tabular-nums">
@@ -182,17 +186,33 @@ export function Projects() {
               ))}
             </div>
           )}
-          <label className="flex shrink-0 items-center gap-1.5">
-            <Search className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-[#8f9db3]" aria-hidden />
+          <div className="relative flex shrink-0 items-center">
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-[#8f9db3]" aria-hidden="true" />
             <input
+              ref={searchInputRef}
               type="search"
               aria-label="Search work contexts"
               placeholder="Search name, description"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className={cn(CONTROL, "w-56")}
+              className={cn(CONTROL, "w-56 pl-7 pr-7 [&::-webkit-search-cancel-button]:appearance-none")}
             />
-          </label>
+            {query ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Clear search"
+                onClick={() => { setQuery(""); searchInputRef.current?.focus(); }}
+                className="absolute right-1 top-1/2 size-5 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-[#8f9db3] dark:hover:text-[#eef2f8]"
+              >
+                <X className="size-3" aria-hidden="true" />
+                <span className="sr-only">Clear search</span>
+              </Button>
+            ) : (
+              <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-slate-200/90 bg-slate-50 px-1 font-mono text-[10px] leading-4 text-slate-400 dark:border-white/[0.1] dark:bg-[#0e131d] dark:text-[#627089]">/</kbd>
+            )}
+          </div>
           <span aria-live="polite" className="hidden shrink-0 text-[11px] text-slate-500 dark:text-[#8f9db3] sm:block">
             <span className="font-mono text-slate-950 dark:text-[#eef2f8]">{visible.length}</span> of {projects.length}
           </span>
@@ -223,8 +243,11 @@ export function Projects() {
             <span className="text-right">Status</span>
           </div>
           {visible.length === 0 && (
-            <div aria-live="polite" className="px-3 py-6 text-center text-xs text-slate-500 dark:text-[#8f9db3]">
-              No work contexts match this filter.
+            <div aria-live="polite" className="flex flex-col items-center gap-2.5 px-3 py-6 text-center text-xs text-slate-500 dark:text-[#8f9db3]">
+              <p className="text-pretty">No work contexts match this filter.</p>
+              <Button type="button" size="sm" onClick={resetFilters} className="h-7 bg-[#2563eb] px-3 text-xs text-[#f8fafc] hover:bg-[#1d4fd8]">
+                Reset filters
+              </Button>
             </div>
           )}
           {visible.map((project) => (
