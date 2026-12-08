@@ -7,6 +7,7 @@ import { Link, useParams } from "@/lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { executionWorkspacesApi } from "../api/execution-workspaces";
+import { PageSkeleton } from "../components/PageSkeleton";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "@/lib/utils";
 
@@ -77,9 +78,9 @@ export function ExecutionWorkspaceDetail() {
 
   if (isLoading) {
     return (
-      <div aria-live="polite" className={cn(TACTILE_CARD, "inline-flex items-center gap-2 px-4 py-3 font-mono text-xs text-slate-500 dark:text-[#8b97ad]")}>
-        <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-blue-500 dark:bg-[#60a5fa]" />
-        Loading...
+      <div aria-live="polite" aria-busy="true">
+        <span className="sr-only">Loading...</span>
+        <PageSkeleton variant="detail" />
       </div>
     );
   }
