@@ -68,7 +68,12 @@ Headers: X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID
 { "path": "/absolute/path/to/diagram.png", "type": "artifact" }
 ```
 
-If blocked at any point, PATCH the issue to `blocked` before exiting, with a comment explaining the blocker and who must act.
+If blocked at any point, apply the **Alternatives-First Escalation Principle** before marking `blocked` or calling `request_input`/`escalate`:
+1. **Verify root cause once** (confirm the exact failure or target mismatch).
+2. **Explore feasible alternatives, close candidates, or safe workarounds** within your allowed scope (e.g., nearby matching repo/path/endpoint/tool/source).
+3. **Package concrete choices + explicit recommendation** — for mission-owner human handoffs (`POST /api/issues/{id}/owner-recovery/decision`), populate `structuredOptions` (>= 2 concrete options with `id`, `label`, `action`, `outcomeSummary`) + `recommendedOptionId` + `recommendationReason`; if truly no alternative exists, state **what was searched and why each path is impossible**.
+   - Closed structuredOptions contract (`action` -> fixed `id`): `revise_input_retry`->`retry-revised-input`, `replan_mission`->`replan-mission`, `approve_owner_step`->`approve`, `reassign_owner`->`reassign-owner`, `cancel_mission`->`cancel-mission`, `hold_decision`->`hold`, `reject_request`->`reject`; only when a current run is restartable/resumable: `resume_run`->`resume-this-run`, `restart_from_start`->`restart-workflow-from-start`. Use a distinct allowed `action` for each option (no duplicate `action`); use the exact fixed `id` or omit `id` so the server derives it (put candidate URLs/paths/details in `label`/`outcomeSummary`, never custom `action`/`id` slugs). `recommendedOptionId` must be the chosen option's fixed `id` (e.g. `retry-revised-input`, not `revise_input_retry`). Never submit `resume_run`/`restart_from_start` on non-restartable `404`/`410`/`invalid_url` failures.
+4. **Never silently rewrite user-specified targets/contracts** and **never send bare generic escalations** (e.g., `"please check"`, `"give me the correct value"`, `"확인해 주세요"`, `"올바른 값을 주세요"`); ask the human or `chainOfCommand` manager to choose/approve from concrete options, and for non-workflow issues PATCH `status` to `blocked` with that evidence and who must act.
 
 ## Non-Negotiable Coordination Rules
 
@@ -77,7 +82,7 @@ If blocked at any point, PATCH the issue to `blocked` before exiting, with a com
 - **Never cancel cross-team tasks.** Reassign to your manager with a comment.
 - **@-mentions** (`@AgentName`) trigger heartbeats and cost budget; use sparingly and never as the default assignment mechanism.
 - **Budget:** auto-pause happens at 100%; above 80%, focus on critical tasks only.
-- **Escalate** through `chainOfCommand` when stuck: comment the blocker, then reassign to or create a task for the manager.
+- **Escalate (Alternatives-First)** through `chainOfCommand` or mission-owner recovery only after verifying the root cause once and exploring feasible alternatives/close candidates within allowed scope: present concrete options (`structuredOptions` + `recommendedOptionId` + `recommendationReason`) or explicit search-exhaustion evidence, never silently rewrite user-specified targets, never post bare generic asks (`"please check"` / `"give me the correct value"`), and reassign to or create a task for the manager/operator who must choose.
 - **Hiring:** use the `paperclip-create-agent` skill for new-agent workflows.
 
 ## Governance, Permissions, and Approvals
