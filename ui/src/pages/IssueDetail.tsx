@@ -30,7 +30,8 @@ import { StatusIcon } from "../components/StatusIcon";
 import { PriorityIcon } from "../components/PriorityIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { Identity } from "../components/Identity";
-import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { PageSkeleton } from "../components/PageSkeleton";
+import { IssueHeaderActions, IssueIdBadge } from "../components/IssueHeaderActions";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -38,18 +39,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Activity as ActivityIcon,
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   EyeOff,
   Hexagon,
   ListTree,
   MessageSquare,
-  MoreHorizontal,
   Paperclip,
-  Plus,
-  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import type { ActivityEvent } from "@paperwork/shared";
@@ -221,8 +217,6 @@ export function IssueDetail() {
   const { pushToast } = useToast();
   // [RBAC] 상태·우선순위·속성·첨부 등 변이는 쓰기 권한(canWrite) 필요 — 목록(Issues)과 동일 기준.
   const writeRequiredTitle = "Member, admin, or owner role required to edit work items";
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [mobilePropsOpen, setMobilePropsOpen] = useState(false);
   const [detailTab, setDetailTab] = useState("comments");
   const [secondaryOpen, setSecondaryOpen] = useState({
@@ -618,23 +612,14 @@ export function IssueDetail() {
     updateIssue.mutate(data);
   };
 
-  const copyIssueToClipboard = async () => {
-    if (!issue) return;
-    const decodeEntities = (text: string) => {
-      const el = document.createElement("textarea");
-      el.innerHTML = text;
-      return el.value;
-    };
-    const title = decodeEntities(issue.title);
-    const body = decodeEntities(issue.description ?? "");
-    const md = `# ${issue.identifier}: ${title}\n\n${body}`.trimEnd();
-    await navigator.clipboard.writeText(md);
-    setCopied(true);
-    pushToast({ title: "Copied to clipboard", tone: "success" });
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  if (isLoading) return <p aria-live="polite" className="text-sm text-muted-foreground">Loading...</p>;
+  if (isLoading) {
+    return (
+      <div aria-busy="true">
+        <span className="sr-only" aria-live="polite">Loading...</span>
+        <PageSkeleton variant="detail" />
+      </div>
+    );
+  }
   if (error) return <p role="alert" className="text-sm text-destructive">{error.message}</p>;
   if (!issue) return null;
 
@@ -690,6 +675,7 @@ export function IssueDetail() {
 
   const metricLabel = "text-[10px] uppercase tracking-[0.08em]";
   const projectName = (projects ?? []).find((p) => p.id === issue.projectId)?.name ?? issue.projectId?.slice(0, 8) ?? "none";
+  const issueDisplayId = issue.identifier ?? issue.id.slice(0, 8);
 
   return (
     <div className="space-y-3 tabular-nums">
@@ -697,8 +683,8 @@ export function IssueDetail() {
       <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-border dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
         <nav aria-label="Work item breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
           <Link to={sourceBreadcrumb.href} state={location.state} className="shrink-0 hover:text-foreground">{sourceBreadcrumb.label}</Link>
-          <span aria-hidden className="shrink-0 text-muted-foreground">/</span>
-          <span className="shrink-0 font-mono tabular-nums">{issue.identifier ?? issue.id.slice(0, 8)}</span>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground">/</span>
+          <IssueIdBadge displayId={issueDisplayId} onCopied={() => pushToast({ title: `Copied ${issueDisplayId}`, tone: "success" })} />
         </nav>
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {/* [RBAC] 상태·우선순위 변경은 쓰기 권한 필요 — 읽기 전용은 표시만. */}
@@ -720,41 +706,20 @@ export function IssueDetail() {
             실행 중
           </span>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {/* Single deep-cobalt primary for this screen; reuses the existing new-issue dialog with this item as parent. */}
-          <Button type="button" aria-label="Sub-item" size="sm" className="h-7 shrink-0 bg-cyan-600 px-2.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
-            onClick={() => openNewIssue({ parentId: issue.id, projectId: issue.projectId ?? undefined })}
-            disabled={!canWrite}
-            title={!canWrite ? "Member, admin, or owner role required to create work items" : undefined}>
-            <Plus className="h-3.5 w-3.5 sm:mr-1" />
-            <span className="hidden sm:inline">Sub-item</span>
-          </Button>
-          <Button type="button" aria-label="Copy work item as markdown" variant="ghost" size="icon-xs" onClick={copyIssueToClipboard} title="Copy work item as markdown">
-            {copied ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
-          </Button>
-          <Button type="button" aria-label="Properties" variant="ghost" size="icon-xs" className="md:hidden" onClick={() => setMobilePropsOpen(true)} title="Properties">
-            <SlidersHorizontal className="h-4 w-4" />
-          </Button>
-          <Button type="button" aria-label="Show properties" tabIndex={panelVisible ? -1 : undefined} variant="ghost" size="icon-xs"
-            className={cn("hidden shrink-0 transition-opacity duration-200 md:inline-flex", panelVisible ? "pointer-events-none w-0 overflow-hidden opacity-0" : "opacity-100")}
-            onClick={() => setPanelVisible(true)} title="Show properties">
-            <SlidersHorizontal className="h-4 w-4" />
-          </Button>
-          <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-            <PopoverTrigger asChild>
-              <Button type="button" aria-label="More work item actions" variant="ghost" size="icon-xs" className="hidden shrink-0 md:inline-flex"><MoreHorizontal className="h-4 w-4" /></Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-44 p-1" align="end">
-              <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs text-destructive hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={() => { updateIssue.mutate({ hiddenAt: new Date().toISOString() }, { onSuccess: () => navigate("/issues/all") }); setMoreOpen(false); }}
-                disabled={!canWrite}
-                title={!canWrite ? writeRequiredTitle : undefined}>
-                <EyeOff className="h-3 w-3" />
-                Hide this Work Item
-              </button>
-            </PopoverContent>
-          </Popover>
-        </div>
+        <IssueHeaderActions
+          displayId={issueDisplayId}
+          title={issue.title}
+          description={issue.description}
+          canWrite={canWrite}
+          writeRequiredTitle={writeRequiredTitle}
+          panelVisible={panelVisible}
+          showIdBadge={false}
+          onCreateSubItem={() => openNewIssue({ parentId: issue.id, projectId: issue.projectId ?? undefined })}
+          onOpenMobileProps={() => setMobilePropsOpen(true)}
+          onShowPanel={() => setPanelVisible(true)}
+          onHideIssue={() => updateIssue.mutate({ hiddenAt: new Date().toISOString() }, { onSuccess: () => navigate("/issues/all") })}
+          onNotify={(title) => pushToast({ title, tone: "success" })}
+        />
       </header>
 
       {issue.hiddenAt && (
@@ -795,7 +760,7 @@ export function IssueDetail() {
         <span className="cockpit-cell"><span className={metricLabel}>비용</span><b>{issueCostSummary.hasCost ? `$${issueCostSummary.cost.toFixed(4)}` : "—"}</b></span>
         <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>토큰</span><b>{issueCostSummary.hasTokens ? formatTokens(issueCostSummary.totalTokens) : "—"}</b></span>
         <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Comments</span><b>{(comments ?? []).length}</b></span>
-        <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Sub-items</span><b>{childIssues.length}</b></span>
+        <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Sub-items</span><b>{allIssues === undefined ? "—" : childIssues.length}</b></span>
         <span className="cockpit-cell"><span className={metricLabel}>Updated</span><b>{relativeTime(issue.updatedAt)}</b></span>
         <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Created</span><b>{formatDate(issue.createdAt)}</b></span>
       </div>
