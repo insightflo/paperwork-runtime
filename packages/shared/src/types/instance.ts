@@ -29,6 +29,14 @@ export interface InstanceGeneralSettings {
   readonly llmStructuredApiKeyConfigured?: boolean;
   llmStructuredProviders?: LlmStructuredProvider[];
   llmStructuredDefaultProviderId?: string;
+  /** recovery analyst 전용 structured provider ID. 미설정이면 일반 structured provider 해석과 동일. */
+  recoveryAnalystProviderId?: string;
+  /** recovery analyst 전용 모델 오버라이드. provider baseUrl/apiKey는 유지하고 model만 바꾼다. */
+  recoveryAnalystModel?: string;
+  /** recovery heartbeat turn용 모델/제공자/사고 강도 오버라이드(ESC-1d 소비 계약). */
+  recoveryTurnModel?: string;
+  recoveryTurnProvider?: string;
+  recoveryTurnThinking?: string;
   /** 모델 가시성 숨김 목록(trim·중복 제거된 모델 ID). 미설정이면 전체 모델 표시. */
   hiddenModels?: string[];
   /** 프롬프트 캐시 TTL 정책. 미설정(undefined)이면 기본 TTL 정책 사용. */

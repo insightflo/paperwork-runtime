@@ -5,7 +5,7 @@ import {
   judgmentModelIdSchema, type PatchInstanceGeneralSettings, type PatchInstanceExperimentalSettings, type InstanceSettings,
 } from "@paperwork/shared";
 import type { LlmStructuredConnectionTestResult } from "@paperwork/shared/types/instance";
-import { hiddenModelsSchema, llmStructuredProviderFieldsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema, type LlmStructuredTestConnectionInput } from "@paperwork/shared/validators/instance";
+import { hiddenModelsSchema, llmStructuredProviderFieldsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema, recoveryAnalystProviderIdSchema, recoveryOverrideStringSchema, type LlmStructuredTestConnectionInput } from "@paperwork/shared/validators/instance";
 import { eq } from "drizzle-orm";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import type { StoredSecretVersionMaterial } from "../secrets/types.js";
@@ -50,6 +50,11 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
   const promptCacheTtl = promptCacheTtlSchema.safeParse(source.promptCacheTtl);
   const poolStrategy = providerAccountPoolStrategySchema.safeParse(source.providerAccountPoolStrategy);
   const diskRetention = normalizeDiskRetentionSettings(source.diskRetention);
+  const analystProviderId = recoveryAnalystProviderIdSchema.safeParse(source.recoveryAnalystProviderId);
+  const analystModel = recoveryOverrideStringSchema.safeParse(source.recoveryAnalystModel);
+  const turnModel = recoveryOverrideStringSchema.safeParse(source.recoveryTurnModel);
+  const turnProvider = recoveryOverrideStringSchema.safeParse(source.recoveryTurnProvider);
+  const turnThinking = recoveryOverrideStringSchema.safeParse(source.recoveryTurnThinking);
   // 필드 단위 검증: 한 필드가 손상되어도 다른 필드(예: censorUsernameInLogs)까지
   // 기본값으로 되돌리지 않는다. null/불량값은 해당 오버라이드만 뺀다.
   return {
@@ -60,15 +65,28 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
     ...(llmBaseUrl.success && llmBaseUrl.data !== null ? { llmStructuredBaseUrl: llmBaseUrl.data } : {}),
     ...(llmModel.success && llmModel.data !== null ? { llmStructuredModel: llmModel.data } : {}),
     llmStructuredApiKeyConfigured: hasEncryptedMaterial(source.llmStructuredApiKeyEncrypted),
-    ...(providers ? { llmStructuredProviders: providers.map(({ apiKeyEncrypted, ...fields }) => ({
-      ...fields, apiKeyConfigured: hasEncryptedMaterial(apiKeyEncrypted),
-    })) } : {}),
+    ...(providers ? { llmStructuredProviders: providers.map(({ apiKeyEncrypted, ...fields }) =>
+      ({ ...fields, apiKeyConfigured: hasEncryptedMaterial(apiKeyEncrypted) })) } : {}),
     ...(defaultProvider ? { llmStructuredDefaultProviderId: defaultProvider.id } : {}),
+    ...(analystProviderId.success && analystProviderId.data !== null ? { recoveryAnalystProviderId: analystProviderId.data } : {}),
+    ...(analystModel.success && analystModel.data !== null ? { recoveryAnalystModel: analystModel.data } : {}),
+    ...(turnModel.success && turnModel.data !== null ? { recoveryTurnModel: turnModel.data } : {}),
+    ...(turnProvider.success && turnProvider.data !== null ? { recoveryTurnProvider: turnProvider.data } : {}),
+    ...(turnThinking.success && turnThinking.data !== null ? { recoveryTurnThinking: turnThinking.data } : {}),
     ...(hiddenModels.success && hiddenModels.data.length > 0 ? { hiddenModels: hiddenModels.data } : {}),
     ...(promptCacheTtl.success && promptCacheTtl.data ? { promptCacheTtl: promptCacheTtl.data } : {}),
     ...(poolStrategy.success && poolStrategy.data ? { providerAccountPoolStrategy: poolStrategy.data } : {}),
     ...(diskRetention ? { diskRetention } : {}),
   };
+}
+
+async function resolveLlmRuntimeConfig(general: Record<string, unknown>, providerId?: string) {
+  const providers = readProviders(general.llmStructuredProviders);
+  const selectedId = providerId ?? general.llmStructuredDefaultProviderId ?? providers?.[0]?.id;
+  const provider = providers?.find(({ id }) => id === selectedId);
+  if (provider) return { baseUrl: provider.baseUrl, model: provider.model, apiKey: await resolveKey(provider.apiKeyEncrypted) };
+  const { llmStructuredBaseUrl: baseUrl, llmStructuredModel: model } = normalizeGeneralSettings(general);
+  return { baseUrl, model, apiKey: await resolveKey(general.llmStructuredApiKeyEncrypted) };
 }
 
 function normalizeExperimentalSettings(raw: unknown): InstanceExperimentalSettings {
@@ -172,16 +190,23 @@ export function instanceSettingsService(db: Db) {
     getJudgmentApiKey: async (): Promise<string | undefined> =>
       resolveKey((await getOrCreateRow()).general.judgmentApiKeyEncrypted),
 
-    getLlmStructuredRuntimeConfig: async (providerId?: string): Promise<{ baseUrl?: string; model?: string; apiKey?: string }> => {
+    getLlmStructuredRuntimeConfig: async (providerId?: string): Promise<{ baseUrl?: string; model?: string; apiKey?: string }> =>
+      resolveLlmRuntimeConfig((await getOrCreateRow()).general, providerId),
+
+    getRecoveryAnalystRuntimeConfig: async (): Promise<{ baseUrl?: string; model?: string; apiKey?: string }> => {
       const { general } = await getOrCreateRow();
-      const providers = readProviders(general.llmStructuredProviders);
-      const selectedId = providerId ?? general.llmStructuredDefaultProviderId ?? providers?.[0]?.id;
-      const provider = providers?.find(({ id }) => id === selectedId);
-      if (provider) {
-        return { baseUrl: provider.baseUrl, model: provider.model, apiKey: await resolveKey(provider.apiKeyEncrypted) };
-      }
-      const { llmStructuredBaseUrl: baseUrl, llmStructuredModel: model } = normalizeGeneralSettings(general);
-      return { baseUrl, model, apiKey: await resolveKey(general.llmStructuredApiKeyEncrypted) };
+      const normalized = normalizeGeneralSettings(general);
+      const requested = normalized.recoveryAnalystProviderId;
+      const valid = requested !== undefined && readProviders(general.llmStructuredProviders)?.some(({ id }) => id === requested) === true;
+      const base = await resolveLlmRuntimeConfig(general, valid ? requested : undefined);
+      return { ...base, ...(normalized.recoveryAnalystModel ? { model: normalized.recoveryAnalystModel } : {}) };
+    },
+
+    getRecoveryTurnModelOverride: async (): Promise<{ model?: string; provider?: string; thinking?: string }> => {
+      const g = normalizeGeneralSettings((await getOrCreateRow()).general);
+      return { ...(g.recoveryTurnModel ? { model: g.recoveryTurnModel } : {}),
+        ...(g.recoveryTurnProvider ? { provider: g.recoveryTurnProvider } : {}),
+        ...(g.recoveryTurnThinking ? { thinking: g.recoveryTurnThinking } : {}) };
     },
 
     testLlmStructuredConnection: async (

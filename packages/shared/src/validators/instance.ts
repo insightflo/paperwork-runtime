@@ -35,6 +35,10 @@ export const judgmentModelIdSchema = z
   .nullable();
 
 export const llmStructuredProviderIdSchema = z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/);
+export const recoveryAnalystProviderIdSchema = llmStructuredProviderIdSchema.nullable();
+/** recovery 오버라이드 문자열 — trim 후 1~200자, URL/모델 토큰 문자만 허용. null 은 해제. */
+export const recoveryOverrideStringSchema = z.string().trim().min(1).max(200)
+  .regex(/^[A-Za-z0-9._:/-]+$/, "recovery override string contains invalid characters").nullable();
 export const llmStructuredProviderNameSchema = z.string().trim().min(1).max(80)
   .refine((value) => !/[\r\n\0]/.test(value), "Control characters not allowed");
 const llmStructuredApiKeySchema = z.string().trim().min(1).max(512)
@@ -85,6 +89,11 @@ export const instanceGeneralSettingsSchema = z.object({
     apiKeyConfigured: z.boolean(),
   }).strict()).max(20).optional(),
   llmStructuredDefaultProviderId: llmStructuredProviderIdSchema.optional(),
+  recoveryAnalystProviderId: recoveryAnalystProviderIdSchema.optional(),
+  recoveryAnalystModel: recoveryOverrideStringSchema.optional(),
+  recoveryTurnModel: recoveryOverrideStringSchema.optional(),
+  recoveryTurnProvider: recoveryOverrideStringSchema.optional(),
+  recoveryTurnThinking: recoveryOverrideStringSchema.optional(),
   hiddenModels: hiddenModelsSchema.optional(),
   promptCacheTtl: promptCacheTtlSchema.optional(),
   providerAccountPoolStrategy: providerAccountPoolStrategySchema.optional(),
