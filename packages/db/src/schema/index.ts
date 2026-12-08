@@ -182,3 +182,4 @@ export {
   type SharedTableRowPayload,
 } from "./workspace_primitives.js";
 export { sessionTurnLeases } from "./session_turn_leases.js";
+export { userPushSubscriptions, type PushNotificationLevel } from "./user_push_subscriptions.js";
