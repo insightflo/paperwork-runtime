@@ -1,24 +1,13 @@
 // server/src/services/missions/mission-owner-human-input-card-precompact.ts
-// [레거시 호환 2026-11-12] 구형 mission_owner_human_input 카드의 C08 재구성 대조용, 얼린 빌더 모음.
-// - buildPreCompactMissionOwnerHumanInputDecisionCard: PR #703(e0116f92, 사람 카드 축소 Stage 1)
-//   배포 이전에 발행된 구조화 카드(be79dd99 등)용. 바이트-동일 원본은 buildPreCompactCardBody 에
-//   보존하고, export 빌더는 그 출력의 '쉬운 해석' 앞에 원인 해석 문장을 얹는다.
-// - buildStage1CompactMissionOwnerHumanInputDecisionCard: #703 배포 이후~C4 빌더 변경 이전에
-//   발행된 Stage-1 축소 카드(f44d6f91 등)용. 바이트-동일 원본은 buildStage1CompactCardBody 에
-//   보존하고, export 빌더는 원인 해석 문장을 얹는다.
-// 새 카드는 절대 이 형식들로 발행되지 않는다 — 현행 빌더(mission-owner-human-input-card.ts)가
-// 유일한 발행 경로이며, 이 모듈은 cardMatchesInput/현재성 대조의 후보 재구성에만 쓰인다.
-// [원인 해석 2026-11-17] 얼린 본체(*CardBody)는 원본이 바이트 단위로 동일해야 requestHash 비교가
-// 성립하므로 내부 로직을 일절 손대지 않는다. export 빌더에 붙는 원인 해석은 본체 출력의
-// interpretation 필드만 바꾸는 후처리이며, 대조 후보에는 원인 적용본과 바이트-동일 원본을 함께
-// 둔다 — 패턴에 맞는 사유를 가진 구형 pending 카드가 해시 불일치로 409 되지 않게 한다.
-// 입력 스펙에 이후 추가되는 필드(예: prerequisiteNotice)는 당시 없던 값이므로 본체는 읽지 않는다.
+// Legacy C08 hash-matching builders for pre-CARD-1a, pre-failure-cause, Stage-1, and pre-#703 cards.
+// New cards are issued exclusively by mission-owner-human-input-card.ts.
 import type { CreateOperatorDecisionInput, OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
 import { z } from "zod";
 import { unprocessable } from "../../errors.js";
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";
 import {
   buildHumanInputDecisionCardRequestKey,
+  buildPreContextualMissionOwnerHumanInputDecisionCard,
   buildPreFailureCauseMissionOwnerHumanInputDecisionCard,
   MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED,
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
@@ -407,15 +396,19 @@ function buildStage1CompactCardBody(input: MissionOwnerHumanInputCardSpec): Crea
   };
 }
 
-/** C08 대조 후보 재구성 — 저장된 cardInput 으로 구형(현행 직전 → Stage-1 → pre-#703) 형식을 되살린다. */
+/** C08 대조 후보 재구성 — 저장된 cardInput 으로 구형(pre-CARD-1a → pre-failureCause → Stage-1 → pre-#703) 형식을 되살린다. */
 export function buildLegacyMissionOwnerHumanInputDecisionCardVariants(
   input: MissionOwnerHumanInputCardSpec,
 ): CreateOperatorDecisionInput[] {
+  const preContextual = input.decision === "escalate"
+    ? [buildPreContextualMissionOwnerHumanInputDecisionCard(input)]
+    : [];
   if (input.structuredOptions !== undefined
     && !z.array(structuredOptionSchema).min(1).max(50).safeParse(input.structuredOptions).success) {
-    return [];
+    return preContextual;
   }
   const variants = [
+    ...preContextual,
     buildPreFailureCauseMissionOwnerHumanInputDecisionCard(input),
     buildStage1CompactMissionOwnerHumanInputDecisionCard(input),
     buildStage1CompactCardBody(input),
