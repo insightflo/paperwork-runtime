@@ -28,6 +28,7 @@ import { extractMissionOwnerDecisionFromText } from "./mission-owner-recovery-ev
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";
 import { applyContextualRecommendation, contextualizeEscalationFailure } from "./escalation-card-context.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
+import { evaluatePendingMissionHumanCardsForOwnerSubmission, hasConcreteOwnerDecisionContent, shouldSupersedePendingSystemBackstopCard, withdrawPendingSystemBackstopCards } from "./system-backstop-card-supersede.js";
 
 export const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
 export {
@@ -365,17 +366,9 @@ export function isGenericFallbackMissionHumanCard(card: { requestKey: string; de
   return !symptom || symptom.startsWith(SYMPTOM_STATUS_FALLBACK);
 }
 
-function shouldSupersedeFallbackCard(
-  spec: MissionOwnerHumanInputCardSpec,
-  existing: { requestKey: string; definition?: unknown },
-  incomingRequestKey: string,
-): boolean {
-  if (existing.requestKey === incomingRequestKey) return false;
-  if (!isGenericFallbackMissionHumanCard(existing)) return false;
-  if (spec.allowSupersedeFallback) return true;
-  return !incomingRequestKey.startsWith("moi2:")
-    && spec.actorType !== "system"
-    && hasConcreteKoreanHumanReason(spec.reason);
+function canSupersedePendingBackstop(spec: MissionOwnerHumanInputCardSpec, incomingRequestKey: string): boolean {
+  const concrete = hasConcreteOwnerDecisionContent({ reason: spec.reason, structuredOptions: Array.isArray(spec.structuredOptions) ? spec.structuredOptions : null });
+  return Boolean(spec.allowSupersedeFallback) || (!incomingRequestKey.startsWith("moi2:") && spec.actorType !== "system" && concrete);
 }
 
 export const SUPERSEDE_FALLBACK_REASON = "superseded_by_concrete_owner_diagnosis";
@@ -383,39 +376,35 @@ export const SUPERSEDE_FALLBACK_REASON = "superseded_by_concrete_owner_diagnosis
 /** Merge an equivalent pending request, supersede a blank fallback card with concrete diagnosis, or create normally. */
 export async function createMissionOwnerHumanInputDecisionCard(db: Db, spec: MissionOwnerHumanInputCardSpec) {
   const cardInput = buildMissionOwnerHumanInputDecisionCard(spec);
-  const createCard = () =>
-    operatorDecisionWriteService(db).create(spec.companyId, cardInput, { type: "agent", id: spec.requestedByAgentId });
+  const actor = { type: "agent" as const, id: spec.requestedByAgentId };
+  const canSupersede = canSupersedePendingBackstop(spec, cardInput.requestKey);
+  const createCard = () => operatorDecisionWriteService(db).create(spec.companyId, cardInput, actor);
   const supersedeAndCreate = () => runWithRecoveryPostCommitScope(db, () =>
     db.transaction(async (tx) => {
-      const current = await findPendingMissionHumanCard(tx, spec.companyId, spec.missionId);
-      if (current && shouldSupersedeFallbackCard(spec, current, cardInput.requestKey)) {
-        await withdrawPendingMissionHumanCard(tx, spec.companyId, spec.missionId, {
-          actorId: spec.requestedByAgentId, reason: SUPERSEDE_FALLBACK_REASON,
-          details: { newRequestKey: cardInput.requestKey },
+      if (canSupersede) {
+        const evaluation = await evaluatePendingMissionHumanCardsForOwnerSubmission(tx as unknown as Db, {
+          companyId: spec.companyId, missionId: spec.missionId,
+          submission: { reason: spec.reason, structuredOptions: Array.isArray(spec.structuredOptions) ? spec.structuredOptions : null },
         });
+        if (evaluation.action === "supersede") {
+          await withdrawPendingSystemBackstopCards(tx, {
+            companyId: spec.companyId, cards: evaluation.cardsToSupersede,
+            actorId: spec.requestedByAgentId, actorType: spec.actorType ?? "agent",
+          });
+        }
       }
-      return operatorDecisionWriteService(tx as unknown as Db).create(
-        spec.companyId, cardInput, { type: "agent", id: spec.requestedByAgentId });
+      return operatorDecisionWriteService(tx as unknown as Db).create(spec.companyId, cardInput, actor);
     }));
   try {
     const merged = await tryMergePendingHumanInputCard(db, spec, cardInput);
     if (merged) return merged;
     const historicalReplay = await replayHistoricalDefaultHumanInputCard(db, spec, cardInput);
     if (historicalReplay) return historicalReplay;
-    const canCheckSupersede = Boolean(spec.allowSupersedeFallback)
-      || (!cardInput.requestKey.startsWith("moi2:") && spec.actorType !== "system" && hasConcreteKoreanHumanReason(spec.reason));
-    if (canCheckSupersede) {
-      const pending = await findPendingMissionHumanCard(db, spec.companyId, spec.missionId);
-      if (pending && shouldSupersedeFallbackCard(spec, pending, cardInput.requestKey)) {
-        return await supersedeAndCreate();
-      }
-    }
-    return await createCard();
+    return await (canSupersede ? supersedeAndCreate() : createCard());
   } catch (error) {
     if (!isPendingMissionHumanCardUniqueViolation(error)) throw error;
     if (cardInput.requestKey.startsWith("moi2:") && !spec.allowSupersedeFallback) throw error;
-    const racePending = await findPendingMissionHumanCard(db, spec.companyId, spec.missionId);
-    if (racePending && shouldSupersedeFallbackCard(spec, racePending, cardInput.requestKey)) {
+    if (canSupersede) {
       try {
         return await supersedeAndCreate();
       } catch (retryError) {
@@ -539,6 +528,8 @@ async function tryMergePendingHumanInputCard(
     const [existing] = await db.select({
       id: operatorDecisions.id,
       requestKey: operatorDecisions.requestKey,
+      sourceType: operatorDecisions.sourceType,
+      sourceId: operatorDecisions.sourceId,
       sourceContext: operatorDecisions.sourceContext,
       definition: operatorDecisions.definition,
     }).from(operatorDecisions).where(and(
@@ -553,7 +544,9 @@ async function tryMergePendingHumanInputCard(
     if (existing.requestKey === cardInput.requestKey) {
       return { decision: await operatorDecisionReadService(db).getRequired(existing.id), replayed: true };
     }
-    if (shouldSupersedeFallbackCard(spec, existing, cardInput.requestKey)) {
+    if (await shouldSupersedePendingSystemBackstopCard(db, spec.companyId, {
+      spec, existing, incomingRequestKey: cardInput.requestKey,
+    })) {
       return null;
     }
     const previous = existing.sourceContext?.missionOwnerHumanInput?.repeatCount;

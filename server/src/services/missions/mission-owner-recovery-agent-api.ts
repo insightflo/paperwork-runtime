@@ -12,7 +12,8 @@ import { MISSION_OWNER_DECISION_OPTIONS } from "./mission-owner-recovery-events.
 import { publishHumanOperatorRequestEvent } from "./human-operator-alert-events.js";
 import { completeUnblockActionWithSourceHandback } from "./owner-action-completion.js";
 import { extractQaCapProducerIssueRef, isQaReworkCapOversightIssue } from "./qa-rework-cap-oversight.js";
-import { bumpPendingMissionHumanCard, createMissionOwnerHumanInputDecisionCard, findPendingMissionHumanCard, hasConcreteKoreanHumanReason, isGenericFallbackMissionHumanCard } from "./mission-owner-human-input-card.js";
+import { bumpPendingMissionHumanCard, createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
+import { evaluatePendingMissionHumanCardsForOwnerSubmission } from "./system-backstop-card-supersede.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
 import { hasConcreteHumanCardContent, assertOwnerHumanSubmissionAdmission } from "./owner-human-card-admission-guards.js";
 import { assessEscalationSubmissionQuality, type EscalationSubmissionQualityAssessment } from "./escalation-submission-quality.js";
@@ -147,21 +148,19 @@ export async function submitMissionOwnerDecision(input: {
         );
       }
     }
-    // [R2 2026-11-08] 미션당 열린 사람 카드 1장: 대기 카드가 있으면 새 lifetime 을 거부(replay·fallback 교체 예외).
+    // [R2] 오너-authored 대기 카드는 거부하고, 기계적 backstop/fallback 만 concrete 오너 카드가 원자 교체한다.
     let supersedeFallbackPending = false;
-    if (needsHumanAlert && humanAuthority && effectiveSubmission.humanRequest) {
-      const pendingCard = await findPendingMissionHumanCard(tx, issue.companyId, humanAuthority.scope.missionId);
-      const canSupersedeFallback = Boolean(
-        pendingCard
-          && hasConcreteKoreanHumanReason(effectiveSubmission.reason)
-          && isGenericFallbackMissionHumanCard(pendingCard),
-      );
-      if (canSupersedeFallback) {
-        // [폴백 카드 교체 안전화] 커밋 전 트랜잭션에서 기존 카드를 미리 취소하지 않는다 —
-        //   커밋 후 createMissionOwnerHumanInputDecisionCard 가 단일 트랜잭션에서 회수+생성을
-        //   원자 수행하여 생성 실패 시에도 기존 pending 카드가 유실되지 않게 한다(재전송 replay 포함).
+    if (needsHumanAlert && humanAuthority) {
+      const pendingEvaluation = await evaluatePendingMissionHumanCardsForOwnerSubmission(tx as unknown as Db, {
+        companyId: issue.companyId, missionId: humanAuthority.scope.missionId,
+        submission: { reason: effectiveSubmission.reason, structuredOptions: effectiveSubmission.structuredOptions ?? null, humanRequest: effectiveSubmission.humanRequest ?? null },
+      });
+      if (pendingEvaluation.action === "supersede") {
+        // 커밋 전에 미리 취소하지 않는다 — 카드 생성기가 같은 트랜잭션에서 회수+생성을 원자 수행한다.
         supersedeFallbackPending = true;
-      } else if (pendingCard && !isHumanReplay) {
+      } else if (pendingEvaluation.action === "block" && !isHumanReplay
+        && effectiveSubmission.humanRequest !== undefined) {
+        const pendingCard = pendingEvaluation.blockingCard;
         await bumpPendingMissionHumanCard(input.db, issue.companyId, humanAuthority.scope.missionId)
           .catch(() => undefined); // 진단 메타데이터 — 거부 처리에는 영향 없음
         throw unprocessable(
