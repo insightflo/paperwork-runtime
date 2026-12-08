@@ -32,8 +32,10 @@ const PROTECTED_BASENAMES = new Set([
   "cargo.lock", "poetry.lock", "uv.lock", "gemfile.lock", "composer.lock",
 ]);
 const SHELL_CHAIN_RE = /(?:[;&|><`]|\$\(|\$\{|[\r\n\0])/;
-const BARE_INTERPRETER_FLAG_RE = /^(?:-c|-lc|\/c)$/i;
-const BARE_SHELL_RE = /^(?:sh|bash|zsh|dash|ksh|fish|env|sudo|doas|nohup|xargs|timeout|cmd|cmd\.exe|powershell|pwsh|python|python3|node|ruby|perl)$/i;
+const BARE_INTERPRETER_FLAG_RE = /^(?:-c|-lc|\/c|-e|--eval)$/i;
+const WRAPPER_CMD_RE = /^(?:env|sudo|doas|nohup|xargs|timeout|stdbuf|nice|ionice|chrt|setsid)$/i;
+const BARE_SHELL_RE = /^(?:sh|bash|zsh|dash|ksh|fish|cmd|cmd\.exe|powershell|pwsh|python|python3|node|ruby|perl)$/i;
+const tokenBase = (t: string): string => path.posix.basename(t.replace(/\\/g, "/"));
 
 const norm = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -65,13 +67,10 @@ export function isProtectedWritePath(_toolName: string, targetPath?: string | nu
 }
 
 function isEffectiveProtectedWrite(input: {
-  toolName: string;
-  explicit?: boolean;
-  targetPath?: string | null;
-  tokenLists: ReadonlyArray<readonly string[]>;
+  toolName: string; explicit?: boolean; targetPath?: string | null; tokenLists: ReadonlyArray<readonly string[]>;
 }): boolean {
-  if (input.explicit || isProtectedWritePath(input.toolName, input.targetPath)) return true;
-  return input.tokenLists.some((list) => list.some((t) => isProtectedWritePath(input.toolName, t)));
+  return Boolean(input.explicit) || isProtectedWritePath(input.toolName, input.targetPath)
+    || input.tokenLists.some((list) => list.some((t) => isProtectedWritePath(input.toolName, t)));
 }
 
 export function normalizePrefixTokens(raw?: readonly string[] | null, fieldName = "prefixTokens"): string[] {
@@ -91,23 +90,24 @@ export function normalizePrefixTokens(raw?: readonly string[] | null, fieldName 
 export function hasUnsafeShellPrefix(tokens: readonly string[]): boolean {
   if (tokens.some((t) => SHELL_CHAIN_RE.test(t))) return true;
   if (tokens.length === 0) return false;
+  // Block command/privilege wrappers anywhere in reusable prefixes (e.g. ["env","FOO=1"], ["sudo","-u","root"], ["timeout","30"]).
+  if (tokens.some((t) => WRAPPER_CMD_RE.test(tokenBase(t)))) return true;
   const last = tokens[tokens.length - 1] ?? "";
-  // Block any bare shell/interpreter/privilege-wrapper at the prefix tail (e.g. ["bash"], ["sudo","bash"], ["env","FOO=1","bash"]).
-  const lastBase = path.posix.basename(last.replace(/\\/g, "/"));
-  if (BARE_SHELL_RE.test(lastBase)) return true;
+  if (BARE_SHELL_RE.test(tokenBase(last))) return true;
   return tokens.length >= 2 && BARE_INTERPRETER_FLAG_RE.test(last);
 }
 
-export function matchesPrefixTokens(
-  grantPrefix: readonly string[],
-  requestedTokens: readonly string[],
-  _scope: ApprovalGrantScope = "session",
-): boolean {
-  // Fail closed for ALL reusable scopes (session & localPersistent): empty prefix is never a wildcard.
-  if (grantPrefix.length === 0) return false;
+export function matchesPrefixTokens(grantPrefix: readonly string[], requestedTokens: readonly string[]): boolean {
+  // Fail closed for ALL reusable scopes: empty prefix, unsafe prefix, or post-prefix shell/wrapper/eval suffix never matches.
+  if (grantPrefix.length === 0 || grantPrefix.length > requestedTokens.length) return false;
   if (requestedTokens.some((t) => SHELL_CHAIN_RE.test(t)) || hasUnsafeShellPrefix(grantPrefix)) return false;
-  if (grantPrefix.length > requestedTokens.length) return false;
-  return grantPrefix.every((token, i) => requestedTokens[i] === token);
+  if (!grantPrefix.every((token, i) => requestedTokens[i] === token)) return false;
+  for (let i = grantPrefix.length; i < requestedTokens.length; i += 1) {
+    const tok = requestedTokens[i] ?? "";
+    const base = tokenBase(tok);
+    if (WRAPPER_CMD_RE.test(base) || BARE_SHELL_RE.test(base) || BARE_INTERPRETER_FLAG_RE.test(tok)) return false;
+  }
+  return true;
 }
 
 export function buildServerApprovalChoices(input: {
@@ -128,7 +128,7 @@ export function buildServerApprovalChoices(input: {
     { decision: "approved", scope: "once", label: "Approve once", requirementId },
   ];
   const prefixSafe = !hasUnsafeShellPrefix(prefixTokens) && !commandTokens.some((t) => SHELL_CHAIN_RE.test(t));
-  const reusablePrefixOk = prefixTokens.length > 0 && (commandTokens.length === 0 || matchesPrefixTokens(prefixTokens, commandTokens, "session"));
+  const reusablePrefixOk = prefixTokens.length > 0 && (commandTokens.length === 0 || matchesPrefixTokens(prefixTokens, commandTokens));
   if (!effectiveProtectedWrite && sessionKey && prefixSafe && reusablePrefixOk) {
     choices.push({ decision: "approvedForSession", scope: "session", label: "Approve for session", sessionKey, prefixTokens, requirementId });
   }
@@ -169,7 +169,7 @@ export function approvalGrantScopeService(db: Db) {
         scopePredicate,
       ));
       const matched = rows.filter((row) =>
-        !row.protectedWrite && matchesPrefixTokens(row.prefixTokens ?? [], commandTokens, row.scope),
+        !row.protectedWrite && matchesPrefixTokens(row.prefixTokens ?? [], commandTokens),
       );
       matched.sort((a, b) => {
         const lenDiff = (b.prefixTokens?.length ?? 0) - (a.prefixTokens?.length ?? 0);
@@ -230,16 +230,17 @@ export function approvalGrantScopeService(db: Db) {
         if (input.scope === "session" && payloadSessionKey && payloadSessionKey !== inputSessionKey) {
           throw conflict("Approval sessionKey does not match server payload");
         }
-        const payloadTokens = readStringArray(payload.commandTokens ?? payload.prefixTokens);
+        const rawCommandTokens = readStringArray(payload.commandTokens);
+        const payloadTokens = rawCommandTokens.length > 0 ? rawCommandTokens : readStringArray(payload.prefixTokens);
         if (input.scope !== "once") {
           if (payloadTokens.some((t) => SHELL_CHAIN_RE.test(t))) throw unprocessable("Shell-chained commands only allow once approval");
           if (payloadTokens.length === 0) {
             throw unprocessable("Reusable approval scopes require command tokens in the approval payload");
           }
-          if (prefixTokens.length === 0 || !matchesPrefixTokens(prefixTokens, payloadTokens, input.scope)) {
+          if (prefixTokens.length === 0 || !matchesPrefixTokens(prefixTokens, payloadTokens)) {
             throw unprocessable("prefixTokens must be a non-empty valid prefix of the requested command");
           }
-        } else if (payloadTokens.length > 0 && prefixTokens.length > 0 && !matchesPrefixTokens(prefixTokens, payloadTokens, "session")) {
+        } else if (payloadTokens.length > 0 && prefixTokens.length > 0 && !matchesPrefixTokens(prefixTokens, payloadTokens)) {
           throw unprocessable("prefixTokens must be a valid prefix of the requested command");
         }
         const payloadTargetPath = norm(payload.targetPath ?? payload.path);
