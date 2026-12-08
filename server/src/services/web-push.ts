@@ -2,17 +2,19 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Db, PushNotificationLevel } from "@paperwork/db";
 import { userPushSubscriptions } from "@paperwork/db";
 import { conflict, notFound, unprocessable } from "../errors.js";
+import { logger } from "../middleware/logger.js";
 import { secretService } from "./secrets.js";
 import {
   assertSafeWebPushDispatchHost, buildVapidAuthHeader, deriveVapidPublicKey,
   encryptWebPushPayload, generateVapidKeyPair, isSafeWebPushEndpoint,
-  validateWebPushKeys, type PushDnsLookup,
+  postPinnedWebPush, validateWebPushKeys, type PushDnsLookup,
 } from "./web-push-crypto.js";
 
 const VAPID_PRIVATE_SECRET_NAME = "web_push_vapid_private_key";
 const VAPID_PUBLIC_SECRET_NAME = "web_push_vapid_public_key";
 const DEFAULT_VAPID_SUBJECT = "mailto:push@paperwork.local";
 const DISPATCH_TIMEOUT_MS = 5_000;
+const DISPATCH_CONCURRENCY = 8;
 const ACTIVE_ENDPOINT_UQ = "user_push_subscriptions_company_active_endpoint_uq";
 
 export type PublicPushSubscription = {
@@ -227,40 +229,67 @@ export function webPushService(db: Db, opts?: { subject?: string }) {
 
       const { publicKey, privateKey } = await getOrCreateCompanyVapidKeys(companyId);
       const serialized = JSON.stringify(payload);
-      const fetchFn = dispatchOpts?.fetchImpl ?? fetch;
+      const customFetch = dispatchOpts?.fetchImpl;
       const ttl = Math.min(Math.max(dispatchOpts?.ttlSec ?? 3600, 60), 86400);
-      let delivered = 0, revoked = 0, failed = 0;
+      const deliveredIds: string[] = [];
+      const revokedIds: string[] = [];
+      let failed = 0;
 
-      for (const sub of eligible) {
+      const sendOne = async (sub: typeof eligible[number]) => {
         try {
-          await assertSafeWebPushDispatchHost(sub.endpoint, dispatchOpts?.lookupFn);
+          const { url, pinnedIp } = await assertSafeWebPushDispatchHost(sub.endpoint, dispatchOpts?.lookupFn);
           const authorization = buildVapidAuthHeader({ endpoint: sub.endpoint, subject, publicKey, privateKey });
           const encrypted = encryptWebPushPayload({ payload: serialized, userPublicKey: sub.p256dh, userAuth: sub.auth });
-          const res = await fetchFn(sub.endpoint, {
-            method: "POST",
-            headers: {
-              Authorization: authorization, "Content-Encoding": encrypted.contentEncoding,
-              "Content-Type": "application/octet-stream", TTL: String(ttl),
-            },
-            body: new Uint8Array(encrypted.body),
-            redirect: "error",
-            signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
-          });
-          if (res.status >= 200 && res.status < 300) {
-            delivered += 1;
-            await db.update(userPushSubscriptions).set({ lastDeliveredAt: now, updatedAt: now }).where(eq(userPushSubscriptions.id, sub.id));
-          } else if (res.status === 404 || res.status === 410) {
-            revoked += 1;
-            await db.update(userPushSubscriptions).set({ revokedAt: now, updatedAt: now }).where(eq(userPushSubscriptions.id, sub.id));
+          const headers = {
+            Authorization: authorization,
+            "Content-Encoding": encrypted.contentEncoding,
+            "Content-Type": "application/octet-stream",
+            TTL: String(ttl),
+          };
+          let status: number;
+          if (customFetch) {
+            const res = await customFetch(sub.endpoint, {
+              method: "POST", headers, body: new Uint8Array(encrypted.body),
+              redirect: "error", signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+            });
+            status = res.status;
+            await res.body?.cancel().catch(() => {});
+          } else {
+            ({ status } = await postPinnedWebPush({ url, pinnedIp, headers, body: encrypted.body, timeoutMs: DISPATCH_TIMEOUT_MS }));
+          }
+          if (status >= 200 && status < 300) {
+            deliveredIds.push(sub.id);
+          } else if (status === 404 || status === 410) {
+            revokedIds.push(sub.id);
           } else {
             failed += 1;
+            logger.warn({ companyId, subscriptionId: sub.id, status }, "web push endpoint returned non-2xx status");
           }
-          await res.body?.cancel().catch(() => {});
-        } catch {
+        } catch (err) {
           failed += 1;
+          logger.warn({ err, companyId, subscriptionId: sub.id }, "web push dispatch failed");
         }
+      };
+
+      const workerCount = Math.min(DISPATCH_CONCURRENCY, eligible.length);
+      let cursor = 0;
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (cursor < eligible.length) {
+          const idx = cursor;
+          cursor += 1;
+          await sendOne(eligible[idx]!);
+        }
+      }));
+
+      if (deliveredIds.length > 0) {
+        await db.update(userPushSubscriptions).set({ lastDeliveredAt: now, updatedAt: now })
+          .where(inArray(userPushSubscriptions.id, deliveredIds));
       }
-      return { attempted: eligible.length, delivered, revoked, skipped, failed };
+      if (revokedIds.length > 0) {
+        await db.update(userPushSubscriptions).set({ revokedAt: now, updatedAt: now })
+          .where(inArray(userPushSubscriptions.id, revokedIds));
+      }
+      return { attempted: eligible.length, delivered: deliveredIds.length, revoked: revokedIds.length, skipped, failed };
     },
   };
 }

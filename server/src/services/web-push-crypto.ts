@@ -1,12 +1,28 @@
 import { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes, sign as cryptoSign } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { request as httpsRequest } from "node:https";
+import { BlockList, isIP } from "node:net";
 
 export type PushDnsLookup = (hostname: string) => Promise<Array<{ address: string }>>;
 
 const MAX_ENDPOINT_LEN = 2048;
 const MAX_PLAINTEXT_BYTES = 3993;
 const AES128GCM_RS = 4096;
+
+const BLOCKED_V4 = new BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3],
+] as const) BLOCKED_V4.addSubnet(address, prefix, "ipv4");
+
+const GLOBAL_V6 = new BlockList();
+GLOBAL_V6.addSubnet("2000::", 3, "ipv6");
+
+const BLOCKED_V6 = new BlockList();
+for (const [address, prefix] of [
+  ["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["3fff::", 20],
+] as const) BLOCKED_V6.addSubnet(address, prefix, "ipv6");
 
 function decodeBase64Flexible(raw: string): Buffer | null {
   const trimmed = raw.trim();
@@ -17,35 +33,15 @@ function decodeBase64Flexible(raw: string): Buffer | null {
   return buf.length > 0 ? buf : null;
 }
 
-function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split(".").map((p) => Number(p));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts as [number, number, number, number];
-  return (
-    a === 0 || a === 10 || a === 127 || a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19))
-  );
-}
-
 export function isPrivateOrReservedIp(rawIp: string): boolean {
-  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
-  const family = isIP(ip);
-  if (family === 4) return isPrivateIpv4(ip);
+  const trimmed = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  // Reject IPv6 zone identifiers (link-local scoped addresses) and malformed literals.
+  if (!trimmed || trimmed.includes("%")) return true;
+  const family = isIP(trimmed);
+  if (family === 4) return BLOCKED_V4.check(trimmed, "ipv4");
   if (family !== 6) return true;
-  if (ip === "::" || ip === "::1" || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("ff")) return true;
-  if (/^fe[89ab]/.test(ip)) return true;
-  const mappedV4 = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
-  if (mappedV4) return isPrivateIpv4(mappedV4[1]!);
-  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1]!, 16), lo = parseInt(mappedHex[2]!, 16);
-    return isPrivateIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
-  }
-  return false;
+  // BlockList parses IPv6 to 128-bit binary, blocking non-canonical forms (0:0:...:1, ::0:ffff:7f00:1, NAT64, ULA, doc).
+  return !GLOBAL_V6.check(trimmed, "ipv6") || BLOCKED_V6.check(trimmed, "ipv6");
 }
 
 export function isSafeWebPushEndpoint(endpoint: string): boolean {
@@ -63,18 +59,60 @@ export function isSafeWebPushEndpoint(endpoint: string): boolean {
   return host.includes(".");
 }
 
-export async function assertSafeWebPushDispatchHost(endpoint: string, lookupFn?: PushDnsLookup): Promise<URL> {
+export async function assertSafeWebPushDispatchHost(
+  endpoint: string,
+  lookupFn?: PushDnsLookup,
+): Promise<{ url: URL; pinnedIp: string; family: 4 | 6 }> {
   if (!isSafeWebPushEndpoint(endpoint)) throw new Error("unsafe_web_push_endpoint");
   const url = new URL(endpoint);
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-  if (isIP(host) === 0) {
-    const resolve = lookupFn ?? ((h: string) => dnsLookup(h, { all: true, verbatim: true }));
-    const records = await resolve(host);
-    if (!records || records.length === 0 || records.some((r) => isPrivateOrReservedIp(r.address))) {
-      throw new Error("unsafe_web_push_resolved_ip");
-    }
+  const literalFamily = isIP(host);
+  if (literalFamily === 4 || literalFamily === 6) {
+    return { url, pinnedIp: host, family: literalFamily };
   }
-  return url;
+  const resolve = lookupFn ?? ((h: string) => dnsLookup(h, { all: true, verbatim: true }));
+  const records = await resolve(host);
+  if (!records || records.length === 0 || records.some((r) => isPrivateOrReservedIp(r.address))) {
+    throw new Error("unsafe_web_push_resolved_ip");
+  }
+  const pinnedIp = records[0]!.address.trim().replace(/^\[|\]$/g, "");
+  const pinnedFamily = isIP(pinnedIp);
+  if (pinnedFamily !== 4 && pinnedFamily !== 6) throw new Error("unsafe_web_push_resolved_ip");
+  return { url, pinnedIp, family: pinnedFamily };
+}
+
+/** Sends HTTPS POST directly to the verified pinned IP with original TLS SNI and no redirects (closes DNS-rebinding TOCTOU). */
+export async function postPinnedWebPush(input: {
+  url: URL;
+  pinnedIp: string;
+  headers: Record<string, string>;
+  body: Buffer;
+  timeoutMs: number;
+}): Promise<{ status: number }> {
+  const host = input.url.hostname.replace(/^\[|\]$/g, "");
+  return new Promise<{ status: number }>((resolve, reject) => {
+    const req = httpsRequest({
+      hostname: input.pinnedIp,
+      port: input.url.port ? Number(input.url.port) : 443,
+      path: `${input.url.pathname}${input.url.search}`,
+      method: "POST",
+      agent: false,
+      servername: isIP(host) ? undefined : host,
+      headers: {
+        ...input.headers,
+        Host: input.url.host,
+        "Content-Length": String(input.body.length),
+      },
+      signal: AbortSignal.timeout(input.timeoutMs),
+    }, (res) => {
+      const status = res.statusCode ?? 0;
+      res.resume();
+      res.destroy();
+      resolve({ status });
+    });
+    req.on("error", reject);
+    req.end(input.body);
+  });
 }
 
 function padPrivateKey32(raw: Buffer): Buffer {
