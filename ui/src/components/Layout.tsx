@@ -7,6 +7,7 @@ import { InstanceSidebar } from "./InstanceSidebar";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 import { PropertiesPanel, useInspectorController } from "./PropertiesPanel";
 import { CommandPalette } from "./CommandPalette";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { ToastViewport } from "./ToastViewport";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { BoundaryDragHandle, useMobileEdgeSwipe } from "./BoundaryDragHandle";
@@ -31,16 +32,10 @@ import {
   INSTANCE_SETTINGS_MEMORY_KEY,
   SidebarFooterBar,
   StickyLiveRunDock,
+  WORKSPACE_SHORTCUT_PATHS,
   readRememberedInstanceSettingsPath,
+  useOpenShortcutsEvent,
 } from "./LayoutChrome";
-
-const WORKSPACE_SHORTCUT_PATHS = [
-  "/dashboard",
-  "/missions",
-  "/issues",
-  "/inbox",
-  "/human-operator",
-] as const;
 
 export function Layout() {
   const { sidebarOpen, setSidebarOpen, toggleSidebar, isMobile } = useSidebar();
@@ -62,7 +57,11 @@ export function Layout() {
   const onboardingTriggered = useRef(false);
   const lastMainScrollTop = useRef(0);
   const [mobileNavVisible, setMobileNavVisible] = useState(true);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [instanceSettingsTarget, setInstanceSettingsTarget] = useState<string>(() => readRememberedInstanceSettingsPath());
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const toggleShortcuts = useCallback(() => setShortcutsOpen((open) => !open), []);
+  useOpenShortcutsEvent(openShortcuts);
   const nextTheme = theme === "dark" ? "light" : "dark";
   const rightPanelWidth = !isMobile ? (inspector.isExpanded ? 360 : 44) : 0;
   const slide = useSidebarSlideController({ isMobile, sidebarOpen, setSidebarOpen, rightPanelWidth });
@@ -132,6 +131,9 @@ export function Layout() {
       const path = WORKSPACE_SHORTCUT_PATHS[index - 1];
       if (path) navigate(path);
     },
+    onNavigatePath: navigate,
+    onOpenShortcuts: toggleShortcuts,
+    shortcutsOpen,
   });
 
   useMobileEdgeSwipe(isMobile, sidebarOpen, setSidebarOpen);
@@ -181,6 +183,14 @@ export function Layout() {
   );
 
   const isFullBleedRoute = /\/(workflows|org)(\/|$)/.test(location.pathname);
+  const footerProps = {
+    healthVersion: health?.version,
+    instanceSettingsTarget,
+    theme,
+    nextTheme,
+    onToggleTheme: toggleTheme,
+    onOpenShortcuts: openShortcuts,
+  };
 
   return (
     <div
@@ -204,15 +214,7 @@ export function Layout() {
               <CompanyRail onToggleSidebar={toggleSidebar} />
               {sidePanel}
             </div>
-            <SidebarFooterBar
-              healthVersion={health?.version}
-              instanceSettingsTarget={instanceSettingsTarget}
-              theme={theme}
-              nextTheme={nextTheme}
-              onToggleTheme={toggleTheme}
-              onCloseMobile={() => setSidebarOpen(false)}
-              withBackground
-            />
+            <SidebarFooterBar {...footerProps} onCloseMobile={() => setSidebarOpen(false)} withBackground />
           </div>
         ) : (
           <div className="flex h-full shrink-0">
@@ -235,13 +237,7 @@ export function Layout() {
               >
                 {sidePanel}
               </div>
-              <SidebarFooterBar
-                healthVersion={health?.version}
-                instanceSettingsTarget={instanceSettingsTarget}
-                theme={theme}
-                nextTheme={nextTheme}
-                onToggleTheme={toggleTheme}
-              />
+              <SidebarFooterBar {...footerProps} />
             </div>
           </div>
         )}
@@ -284,6 +280,7 @@ export function Layout() {
       {!isMobile && <StickyLiveRunDock companyId={selectedCompanyId} companyPrefix={selectedCompany?.issuePrefix ?? companyPrefix} />}
       {isMobile && <MobileBottomNav visible={mobileNavVisible} />}
       <CommandPalette />
+      <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <DialogMounts />
       <ToastViewport />
     </div>
