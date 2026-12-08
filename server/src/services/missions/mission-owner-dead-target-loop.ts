@@ -11,12 +11,8 @@
 //   tool recovery no_op 처리). 카드 생성: mission-owner-human-input-card.ts(moi1:{eventId} 멱등).
 // [수정시 주의] 마커/claim 키는 (company, owner-action, 결정종류, 대상) 조합으로만 구성 — 특정
 //   이슈 하드코딩 금지. 살아있는 대상 재시도·owner 수동 결정 자유·감시 주기는 이 모듈이 바꾸지 않는다.
-import { createHash } from "node:crypto";
-import { and, desc, eq, gt, inArray, like, or, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
-  issues,
-  operatorDecisions,
-  workflowRuns,
   workflowTransitionEvents,
   type Db,
 } from "@paperwork/db";
@@ -27,6 +23,8 @@ import {
   isDeadTargetSupersededByActiveRun,
 } from "./dead-target-superseded-run-guard.js";
 import { hasEnoughActionableOptions } from "./terminal-recovery-card-options.js";
+import { findDeadTargetClaimCard, findNewDeadTargetGenerationAfter } from "./dead-target-run-lookup.js";
+import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
 export { hasNewerActiveMissionWorkflowRun };
 
@@ -114,107 +112,6 @@ export async function countOwnerDecisionNotApplied(db: Db, input: {
   return row?.count ?? 0;
 }
 
-// 표시용 다음 행동. 실행 선택지는 아래의 구조화 binding 조회 결과에서만 만든다.
-const DEAD_TARGET_NEXT_ACTION_EN = "Select a recovery path for the unusable retry target (replan the mission, retry a different live source, record an explicit recovery target, or cancel this recovery)";
-
-/** baseClaimKey 로 기존 에스컬레이션 이벤트(본키 + `:after:` 세대키 중 최신)와 그 requestKey 카드를
- *  찾는다(멱등 재확인 공용). 카드 상태·종결 시각까지 함께 반환해 resolved/cancelled 카드를
- *  "존재"로 오보하지 않게 한다. */
-async function findDeadTargetClaimCard(db: Db, companyId: string, baseClaimKey: string) {
-  const [existing] = await db
-    .select({ id: workflowTransitionEvents.id, createdAt: workflowTransitionEvents.createdAt })
-    .from(workflowTransitionEvents)
-    .where(and(
-      eq(workflowTransitionEvents.companyId, companyId),
-      or(
-        eq(workflowTransitionEvents.idempotencyKey, baseClaimKey),
-        like(workflowTransitionEvents.idempotencyKey, `${baseClaimKey}:after:%`),
-      ),
-    ))
-    .orderBy(desc(workflowTransitionEvents.createdAt))
-    .limit(1);
-  if (!existing) return null;
-  const [existingCard] = await db
-    .select({
-      id: operatorDecisions.id,
-      status: operatorDecisions.status,
-      resolvedAt: operatorDecisions.resolvedAt,
-      cancelledAt: operatorDecisions.cancelledAt,
-    })
-    .from(operatorDecisions)
-    .where(and(
-      eq(operatorDecisions.companyId, companyId),
-      eq(operatorDecisions.requestKey, `moi1:${existing.id}`),
-    ))
-    .limit(1);
-  return {
-    eventId: existing.id,
-    eventCreatedAt: existing.createdAt,
-    cardId: existingCard?.id ?? null,
-    cardStatus: existingCard?.status ?? null,
-    cardResolvedAt: existingCard?.resolvedAt ?? existingCard?.cancelledAt ?? null,
-  };
-}
-
-/** cutoffAt 이후에 발생한 새 실패 신호(종결 실패 run 또는 not_applied 마커)를 찾아, 있으면 그
- *  증거만으로 만든 결정적 16-hex 세대 해시를 반환한다. 같은 증거 조합은 같은 세대다. */
-async function findNewDeadTargetGenerationAfter(db: Db, input: {
-  companyId: string; missionId: string; ownerActionIssueId: string; cutoffAt: Date;
-}): Promise<string | null> {
-  // 종결된 owner-action 은 새 세대의 실패 run 증거로 쓰지 않는다 — 카드 종결 뒤의 새 run 이
-  //   와도 resolved 카드를 다시 열지 않는다. 열린 owner-action 은 tool-recovery 링크가 있으면
-  //   그 바인딩된 run 만이 세대 증거다(임의의 최신 실패 run 으로 다시 열지 않는다).
-  const [ownerAction] = await db
-    .select({ status: issues.status })
-    .from(issues)
-    .where(and(eq(issues.companyId, input.companyId), eq(issues.id, input.ownerActionIssueId)))
-    .limit(1);
-  const [toolTarget] = await db
-    .select({ workflowRunId: workflowTransitionEvents.workflowRunId })
-    .from(workflowTransitionEvents)
-    .where(and(
-      eq(workflowTransitionEvents.companyId, input.companyId),
-      eq(workflowTransitionEvents.missionId, input.missionId),
-      eq(workflowTransitionEvents.issueId, input.ownerActionIssueId),
-      eq(workflowTransitionEvents.eventType, "owner_tool_recovery_target_v1"),
-    ))
-    .limit(1);
-  const [latestRun] = !ownerAction || (ownerAction.status !== "done" && ownerAction.status !== "cancelled")
-    ? await db
-      .select({ id: workflowRuns.id, completedAt: workflowRuns.completedAt, createdAt: workflowRuns.createdAt })
-      .from(workflowRuns)
-      .where(and(
-        eq(workflowRuns.companyId, input.companyId),
-        eq(workflowRuns.missionId, input.missionId),
-        inArray(workflowRuns.status, ["failed", "timed_out"]),
-        sql`coalesce(${workflowRuns.completedAt}, ${workflowRuns.createdAt}) > ${input.cutoffAt.toISOString()}::timestamptz`,
-        ...(toolTarget?.workflowRunId ? [eq(workflowRuns.id, toolTarget.workflowRunId)] : []),
-      ))
-      .orderBy(desc(sql`coalesce(${workflowRuns.completedAt}, ${workflowRuns.createdAt})`))
-      .limit(1)
-    : [];
-  const [latestNotApplied] = await db
-    .select({ id: workflowTransitionEvents.id, createdAt: workflowTransitionEvents.createdAt })
-    .from(workflowTransitionEvents)
-    .where(and(
-      eq(workflowTransitionEvents.companyId, input.companyId),
-      eq(workflowTransitionEvents.missionId, input.missionId),
-      eq(workflowTransitionEvents.issueId, input.ownerActionIssueId),
-      eq(workflowTransitionEvents.eventType, OWNER_DECISION_NOT_APPLIED_EVENT),
-      gt(workflowTransitionEvents.createdAt, input.cutoffAt),
-    ))
-    .orderBy(desc(workflowTransitionEvents.createdAt))
-    .limit(1);
-  if (!latestRun && !latestNotApplied) return null;
-  return createHash("sha256")
-    .update([
-      latestRun ? `${latestRun.id}:${(latestRun.completedAt ?? latestRun.createdAt).toISOString()}` : "",
-      latestNotApplied ? `${latestNotApplied.id}:${latestNotApplied.createdAt.toISOString()}` : "",
-    ].join("|"))
-    .digest("hex")
-    .slice(0, 16);
-}
-
 /**
  * [죽은 대상 에스컬레이션 카드 1회 보증] 조합별 claim-once 이벤트(mission_owner_dead_target_escalation)를
  *   쌓고 그 eventId 로 system 발신 사람 결정 카드(moi1:{eventId})를 만든다. 이미 claim 됐으면 기존
@@ -231,12 +128,14 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
   readonly anchors: ReadonlyArray<{ id: string; status: string; title: string | null; identifier: string | null }>;
   readonly ownerActionIssueId: string;
   readonly sourceIssueId: string | null;
+  readonly workflowRunId?: string | null;
   readonly reason: string;
   readonly evidence: string;
 }): Promise<{ ensured: boolean; reason: string }> {
   const anchor = input.anchors.find((candidate) => candidate.status !== "done" && candidate.status !== "cancelled") ?? null;
   if (!anchor) return { ensured: false, reason: "no-open-anchor-issue" };
   if (!input.ownerAgentId) return { ensured: false, reason: "owner-agent-missing" };
+  const ownerAgentId = input.ownerAgentId;
   const baseClaimKey = [
     OWNER_DEAD_TARGET_ESCALATION_EVENT,
     input.ownerActionIssueId,
@@ -272,6 +171,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     ownerActionIssueId: input.ownerActionIssueId,
     anchorId: anchor.id,
     sourceIssueId: input.sourceIssueId,
+    workflowRunId: input.workflowRunId ?? null,
     reason: input.reason,
     evidence: input.evidence,
   });
@@ -287,7 +187,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     missionId: input.missionId,
     ownerActionIssueId: input.ownerActionIssueId,
     sourceIssueId: input.sourceIssueId,
-    cardContextWorkflowRunId: cardContext.workflowRunId,
+    cardContextWorkflowRunId: cardContext.directRunBound ? cardContext.workflowRunId : null,
   })) {
     return { ensured: false, reason: "superseded-by-newer-active-run" };
   }
@@ -333,17 +233,17 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     }
   }
   try {
-    await createMissionOwnerHumanInputDecisionCard(db, {
+    await runWithRecoveryPostCommitScope(db, () => createMissionOwnerHumanInputDecisionCard(db, {
       companyId: input.companyId,
       missionId: input.missionId,
       decisionEventId: claimed[0]!.id,
       decision: "escalate",
       ownerActionIssueId: anchor.id,
       ownerActionIssueStatus: anchor.status,
-      requestedByAgentId: input.ownerAgentId,
+      requestedByAgentId: ownerAgentId,
       actorType: "system",
       reason: cardContext.cardReason,
-      nextAction: DEAD_TARGET_NEXT_ACTION_EN,
+      nextAction: cardContext.cardNextAction,
       evidence: cardContext.cardEvidence,
       issueTitle: anchor.title,
       issueIdentifier: anchor.identifier,
@@ -353,7 +253,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
       recommendedOptionId: cardContext.recommendedOptionId,
       recommendationReason: cardContext.recommendationReason,
       prerequisiteNotice: cardContext.prerequisiteNotice,
-    });
+    }));
     return { ensured: true, reason: "card-created" };
   } catch (error) {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
