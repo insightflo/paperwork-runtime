@@ -8,16 +8,18 @@ const MAX_REPLY_CHARS = 2_000;
 const MAX_BODY_CHARS = 1_500;
 const TRUNCATED = "... [truncated]";
 const SENSITIVE_KEY_RE = /(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)/i;
-const KV_ASSIGN_RE = /(?<![\w.-])([\w.-]+)\s*=\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&"'\r\n]+)/g;
-const JSON_PAIR_RE = /(["'])([\w.-]+)\1\s*:\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
+const KV_ASSIGN_RE = /(?<![\w.-])([\w.-]+)\s*=\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&\r\n]+)/g;
+const JSON_PAIR_RE = /(["'])([\w.-]+)\1\s*:\s*(?:"([^"\r\n]*)"?|'([^'\r\n]*)'?|(-?\d+(?:\.\d+)?))/g;
 
 function redactEndpointReplyText(input: string): string {
   return redactSecretText(input)
     .replace(/(authorization\s*:\s*)(?:bearer\s+)?[^\s;]+/gi, "$1[REDACTED]")
     .replace(KV_ASSIGN_RE, (match, key: string) => (SENSITIVE_KEY_RE.test(key) ? `${key}=[REDACTED]` : match))
-    .replace(JSON_PAIR_RE, (match, q1: string, key: string, dq: string | undefined) => {
+    .replace(JSON_PAIR_RE, (match, q1: string, key: string, dq: string | undefined, sq: string | undefined) => {
       if (!SENSITIVE_KEY_RE.test(key)) return match;
-      const q2 = dq !== undefined ? "\"" : "'";
+      let q2 = "";
+      if (dq !== undefined) q2 = "\"";
+      else if (sq !== undefined) q2 = "'";
       return `${q1}${key}${q1}: ${q2}[REDACTED]${q2}`;
     })
     .replace(/\bsk-[A-Za-z0-9_-]{3,}\b/g, "[REDACTED]")
@@ -26,7 +28,7 @@ function redactEndpointReplyText(input: string): string {
 }
 
 function singleLine(input: string): string {
-  return input.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+  return input.replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/g, " ").trim();
 }
 
 function neutralizeFences(input: string): string {
