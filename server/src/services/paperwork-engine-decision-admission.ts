@@ -6,6 +6,7 @@ import { lockMissionTerminalFence } from "./missions/terminal-cleanup-fence.js";
 import { resolveOperatorDecisionFenceMissionIds } from "./missions/operator-decision-mission-scope.js";
 import { canonicalUuidText } from "./missions/mission-identity.js";
 import type { DecisionCreateParams, DecisionCreateResult, DecisionRow } from "./paperwork-engine-decision.js";
+import { runWithRecoveryPostCommitScope, scheduleRecoveryAnalysisPostCommit } from "./recovery/recovery-post-commit.js";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -78,7 +79,7 @@ export async function createMissionScopedDecisionInTs(
   db: Db,
   params: DecisionCreateParams,
 ): Promise<DecisionCreateResult> {
-  return db.transaction(async (tx) => {
+  return runWithRecoveryPostCommitScope(db, () => db.transaction(async (tx) => {
     const missionIds = await resolveOperatorDecisionFenceMissionIds(tx, params.company_id, {
       issueId: params.issue_id ?? null,
       sourceContext: params.source_context,
@@ -117,12 +118,24 @@ export async function createMissionScopedDecisionInTs(
       definition: params.definition as unknown as typeof operatorDecisions.$inferInsert.definition,
       continuationMode: params.continuation_mode,
     }).onConflictDoNothing().returning();
-    if (inserted[0]) return { created: true, decision: wireDecisionRow(inserted[0]) };
+    if (inserted[0]) {
+      const source = record(params.source_context);
+      const missionId = uuidLikePresent(source.missionId) ? source.missionId as string : null;
+      const workflowRunId = uuidLikePresent(source.workflowRunId) ? source.workflowRunId as string : null;
+      if (params.source_type === "mission_owner_human_input" && missionId) {
+        scheduleRecoveryAnalysisPostCommit(tx as unknown as Db, {
+          companyId: params.company_id,
+          missionId,
+          ...(workflowRunId ? { workflowRunId } : {}),
+        });
+      }
+      return { created: true, decision: wireDecisionRow(inserted[0]) };
+    }
 
     const raced = await tx.select().from(operatorDecisions)
       .where(and(eq(operatorDecisions.companyId, params.company_id), eq(operatorDecisions.requestKey, params.request_key)))
       .limit(1).then((rows) => rows[0] ?? null);
     if (!raced) throw new Error("operator decision insert conflict without an existing row");
     return classifyExistingDecision(raced, params.request_hash);
-  });
+  }));
 }
