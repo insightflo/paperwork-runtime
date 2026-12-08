@@ -25,7 +25,7 @@ const ALL_NON_RESTARTABLE: readonly NonRestartableFailureClass[] = ["cms_publish
 export const SERVER_EXECUTABLE_CARD_ACTIONS = {
   cancel_mission: { optionId: "cancel-mission", requiresWorkflowRunId: false, allowWhenArtifactExists: true, disallowedFailures: [] },
   revise_input_retry: { optionId: "retry-revised-input", requiresWorkflowRunId: false, allowWhenArtifactExists: true, disallowedFailures: [] },
-  replan_mission: { optionId: "replan-mission", requiresWorkflowRunId: false, allowWhenArtifactExists: false, disallowedFailures: [] },
+  replan_mission: { optionId: "replan-mission", requiresWorkflowRunId: false, allowWhenArtifactExists: true, disallowedFailures: [] },
   reassign_owner: { optionId: "reassign-owner", requiresWorkflowRunId: false, allowWhenArtifactExists: true, disallowedFailures: [] },
   resume_run: { optionId: "resume-this-run", requiresWorkflowRunId: true, allowWhenArtifactExists: true, disallowedFailures: ["dead_target_404", "invalid_url"] },
   restart_from_start: { optionId: WORKFLOW_RESTART_FROM_START_OPTION_ID, requiresWorkflowRunId: true, allowWhenArtifactExists: false, disallowedFailures: ALL_NON_RESTARTABLE },
@@ -267,7 +267,7 @@ export function buildStructuredCardDefinition(
   };
 }
 
-const RESTART_REPLAN_OPTION_RE = /(?:^|[-_:.])(?:restart|replan)(?:[-_:.]|$)/i;
+const RESTART_OPTION_RE = /(?:^|[-_:.])restart(?:[-_:.]|$)/i;
 
 /** Chokepoint guard enforcing P0-41 produced-artifact filter and P0-61 non-restartable failure filter. */
 export function guardCreateDecisionOptions(
@@ -277,7 +277,7 @@ export function guardCreateDecisionOptions(
   if (!guard.artifactExists && guard.nonRestartableFailure === null) return definition;
   let options = definition.options;
   if (guard.artifactExists) {
-    const filtered = options.filter((o) => !RESTART_REPLAN_OPTION_RE.test(o.id));
+    const filtered = options.filter((o) => !RESTART_OPTION_RE.test(o.id));
     if (filtered.length > 0) options = filtered;
   }
   if (guard.nonRestartableFailure !== null) {

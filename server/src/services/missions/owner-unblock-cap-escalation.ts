@@ -111,10 +111,10 @@ export async function createOwnerUnblockCapEscalationCard(db: Db, input: {
       requestedByAgentId: mission.ownerAgentId,
       actorType: "system",
       reason: [
-        `Source ${source.identifier ?? source.id} remains blocked after ${escalation.visibleAnchors} terminal owner-unblock anchors.`,
-        "Automatic owner-anchor renewal is capped; human operator direction is required before any further retry, replan, reassignment, or cancellation.",
+        `원천 ${source.identifier ?? source.id}이(가) 종결된 오너 언블록 앵커 ${escalation.visibleAnchors}개 이후에도 막혀 있습니다.`,
+        "자동 언블록 앵커 갱신 상한이 소진되어 추가 재시도·재계획·재배정·취소 전에 사람 운영자의 방향 결정이 필요합니다.",
       ].join("\n"),
-      nextAction: "Human operator must choose a recovery path (retry with revised input, replan, reassign, or cancel). Automatic owner-anchor continuation is exhausted.",
+      nextAction: "사람 운영자가 입력 보완 후 재시도, 미션 재계획, 담당 재배정, 미션 취소 중 복구 경로를 선택해 주세요. 자동 언블록 앵커 연장은 종료되었습니다.",
       evidence: [
         `source=${source.identifier ?? source.id}`,
         `latest-anchor=${escalation.latestAnchor.identifier ?? escalation.latestAnchor.id}`,
