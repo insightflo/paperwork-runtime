@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const ROUTE_TIMEOUT_MS = 15_000;
-const FANOUT_TIMEOUT_MS = 500_000;
+export const FANOUT_TIMEOUT_MS = 500_000;
 const HARNESS_TOOL_NAMES = new Set(["harness_route", "harness_fanout"]);
 
 export interface PiToolContentTextBlock {

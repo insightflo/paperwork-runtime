@@ -8,6 +8,7 @@ export const DEFAULT_ADAPTER_MAX_TURNS = 60;
 export const DEFAULT_ADAPTER_NO_PROGRESS_REPEAT_LIMIT = 4;
 export const ADAPTER_TURN_BUDGET_WRAP_UP_FRACTION = 0.8;
 export const DEFAULT_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;
+export const DEFAULT_HARNESS_FANOUT_PER_CALL_TIME_FUSE_BUDGET_MS = 540_000;
 export const DEFAULT_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS = 5_000;
 export const DEFAULT_OWNERSHIP_POLL_MS = 1_000;
 
@@ -77,7 +78,9 @@ export function resolveAdapterPerCallTimeFusePolicy(
   const profileName = readString(fuse.profile).trim();
   const profileBudgetMs = profileName ? profiles[profileName] ?? null : null;
 
-  const toolBudgetsMs: Record<string, number> = {};
+  const toolBudgetsMs: Record<string, number> = {
+    harness_fanout: DEFAULT_HARNESS_FANOUT_PER_CALL_TIME_FUSE_BUDGET_MS,
+  };
   for (const [rawToolName, rawProfile] of Object.entries(parseObject(fuse.toolProfiles))) {
     const toolName = rawToolName.trim().toLowerCase();
     const budgetMs = profiles[readString(rawProfile).trim()];
