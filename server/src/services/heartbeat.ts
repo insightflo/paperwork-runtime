@@ -58,6 +58,7 @@ import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbea
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
 import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
+import { applyRecoveryTurnModelOverride, isExplicitAdapterPinActive, isRecoveryTurnEligible } from "./heartbeat-recovery-model-override.js";
 import {
   HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE,
   applyHeartbeatAdapterRoutingToConfig,
@@ -2877,6 +2878,19 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       ...(missionIssueEnvelopePolicy.fullContextInjection ? { paperclipRuntimeSkills: runtimeSkillEntries } : {}),
     };
     runtimeConfig = applyAdapterFallbackRuntimeConfig({ run, context, config: runtimeConfig });
+    const recoveryWakeReason = readNonEmptyString(context.wakeReason);
+    const adapterFallbackApplied = recoveryWakeReason === "adapter_fallback";
+    const recoveryPinned = isExplicitAdapterPinActive(runtimeConfig, context);
+    if (isRecoveryTurnEligible({ wakeReason: recoveryWakeReason, issueOriginKind: issueContext?.originKind }) && !adapterRouting.routed && !adapterFallbackApplied && !recoveryPinned) {
+      const recoveryTurn = applyRecoveryTurnModelOverride({
+        wakeReason: recoveryWakeReason, issueOriginKind: issueContext?.originKind, runtimeConfig,
+        instanceOverride: await instanceSettings.getRecoveryTurnModelOverride(), adapterRoutingApplied: adapterRouting.routed,
+        adapterFallbackApplied,
+        pinnedAdapter: recoveryPinned, adapterType: effectiveExecutionAdapterType,
+      });
+      runtimeConfig = recoveryTurn.config;
+      if (recoveryTurn.applied) logger.info({ runId: run.id, source: recoveryTurn.source, fields: recoveryTurn.appliedFields }, "recovery turn model override applied");
+    }
 
     // Agent self-learning wiki (Phase 2): 해당 agent의 가장 빈번한 과거 실패 교훈을
     // adapter prompt에 주입해 같은 실수가 반복되지 않도록 한다. non-blocking (실패 시 skip).
