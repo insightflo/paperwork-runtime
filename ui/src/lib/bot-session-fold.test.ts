@@ -138,4 +138,37 @@ describe("BOT-2c MSP SessionFold / ItemStore / PendingCommandSet", () => {
     ctrl.dispatchFrame({ type: "item/upsert", item: { id: "i1", kind: "message", revision: 2, fields: { text: "a stream" } } });
     expect(ctrl.getSnapshot().deltas.i1).toBeUndefined();
   });
+
+  it("resets rejected command on re-enqueue, bounds PendingCommandSet, and gates echo on applied message upserts", () => {
+    const fold = new SessionFold();
+    const cmd = fold.pending.enqueue("v1 draft");
+    expect(fold.pending.recordError(cmd.commandId, COMMAND_REJECTED_RPC_CODE)).toEqual({ restoreDraft: "v1 draft" });
+    expect(fold.pending.get(cmd.commandId)?.status).toBe("rejected");
+
+    // Re-enqueue resets status to pending and updates draft for subsequent rollback
+    const retried = fold.pending.enqueue("v2 draft", cmd.commandId);
+    expect(retried).toMatchObject({ status: "pending", draft: "v2 draft", attempts: 2 });
+    expect(fold.pending.recordError(cmd.commandId, COMMAND_REJECTED_RPC_CODE)).toEqual({ restoreDraft: "v2 draft" });
+    fold.pending.enqueue("v3 draft", cmd.commandId);
+
+    // Non-message item/upsert (e.g. tool_call) and stale revisions must NOT clear pending command
+    fold.applyFrame({ type: "item/upsert", item: { id: "t1", kind: "tool_call", revision: 1, fields: {}, commandId: cmd.commandId } });
+    expect(fold.pending.get(cmd.commandId)?.status).toBe("pending");
+    fold.applyFrame({ type: "item/upsert", item: { id: "m1", kind: "message", revision: 2, fields: {} } });
+    fold.applyFrame({ type: "item/upsert", item: { id: "m1", kind: "message", revision: 1, fields: {}, commandId: cmd.commandId } });
+    expect(fold.pending.get(cmd.commandId)?.status).toBe("pending");
+
+    // Applied message upsert clears pending command
+    fold.applyFrame({ type: "item/upsert", item: { id: "m1", kind: "message", revision: 3, fields: {}, commandId: cmd.commandId } });
+    expect(fold.pending.get(cmd.commandId)).toBeUndefined();
+
+    // Bounded PendingCommandSet & MAX_ATTEMPTS transition to terminalUnknown
+    const bounded = new PendingCommandSet();
+    const retryCmd = bounded.enqueue("retry");
+    for (let i = 1; i < PendingCommandSet.MAX_ATTEMPTS; i += 1) bounded.enqueue("retry", retryCmd.commandId);
+    bounded.recordError(retryCmd.commandId, -32000);
+    expect(bounded.get(retryCmd.commandId)?.status).toBe("terminalUnknown");
+    for (let i = 0; i < PendingCommandSet.MAX_ENTRIES + 5; i += 1) bounded.enqueue(`m-${i}`);
+    expect(bounded.list().length).toBeLessThanOrEqual(PendingCommandSet.MAX_ENTRIES);
+  });
 });

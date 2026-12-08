@@ -1,36 +1,22 @@
 import { useRef, useSyncExternalStore } from "react";
-import {
-  createBotSessionFoldController,
-  type BotSessionSnapshot,
-  type SchemaDriftKind,
-  type SchemaInfo,
-  type SessionFrame,
-  type SessionItem,
-} from "../lib/bot-session-fold";
+import { createBotSessionFoldController, type BotSessionSnapshot } from "../lib/bot-session-fold";
 
-export interface UseBotSessionFoldResult {
+export type BotSessionFoldController = ReturnType<typeof createBotSessionFoldController>;
+
+export type UseBotSessionFoldResult = Omit<BotSessionFoldController, "getSnapshot" | "subscribe"> & {
   snapshot: BotSessionSnapshot;
-  dispatchFrame: (frame: SessionFrame) => void;
-  dispatchRawFrame: (raw: unknown) => boolean;
-  seedItems: (items: SessionItem[]) => void;
-  applySchemaInfo: (served: SchemaInfo, pinned: SchemaInfo) => SchemaDriftKind;
-  enqueueCommand: (draft: string, commandId?: string) => ReturnType<ReturnType<typeof createBotSessionFoldController>["enqueueCommand"]>;
-  recordCommandError: (commandId: string, rpcCode: number) => { restoreDraft: string | null };
-  observeUserMessage: (commandId: string) => boolean;
-  markProcessExited: () => void;
-  markStreamEof: () => void;
-  reset: () => void;
-}
+};
 
 /** React subscription wrapper over the referentially cached MSP SessionFold controller. */
 export function useBotSessionFold(): UseBotSessionFoldResult {
-  const controllerRef = useRef<ReturnType<typeof createBotSessionFoldController> | null>(null);
+  const controllerRef = useRef<BotSessionFoldController | null>(null);
   if (!controllerRef.current) controllerRef.current = createBotSessionFoldController();
   const controller = controllerRef.current;
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
 
   return {
     snapshot,
+    getDelta: controller.getDelta,
     dispatchFrame: controller.dispatchFrame,
     dispatchRawFrame: controller.dispatchRawFrame,
     seedItems: controller.seedItems,

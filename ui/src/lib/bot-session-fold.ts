@@ -3,9 +3,6 @@
 export type ItemKind = "message" | "tool_call" | "approval" | "notice" | (string & {});
 export type TurnTerminal = "settled" | "retracted" | "unqueued" | (string & {});
 export type ApprovalDecision = "approved" | "approvedForSession" | "approvedPolicyAmendment" | "denied" | (string & {});
-export type ErrorKind = "commandRejected" | "network" | "schemaMismatch" | "internal" | (string & {});
-export type ApprovalMode = "allowAll" | "promptUnmatched" | "onRequest" | "denyUnmatched";
-export type IfBusy = "queue" | "steer" | "replace";
 
 export interface SchemaInfo { version: number; fingerprint: string; compatibilityEpoch?: number | null; }
 export type SchemaDriftKind = "match" | "additive" | "declaredBreaking";
@@ -77,7 +74,8 @@ export function generateCommandIdV7(nowMs = Date.now()): string {
 
 export function classifySchemaDrift(served: SchemaInfo, pinned: SchemaInfo): SchemaDriftKind {
   if (served.fingerprint === pinned.fingerprint) return "match";
-  if (served.compatibilityEpoch == null || pinned.compatibilityEpoch == null) return "additive";
+  if (served.compatibilityEpoch === null || served.compatibilityEpoch === undefined
+    || pinned.compatibilityEpoch === null || pinned.compatibilityEpoch === undefined) return "additive";
   return served.compatibilityEpoch === pinned.compatibilityEpoch ? "additive" : "declaredBreaking";
 }
 
@@ -144,10 +142,17 @@ export class ItemStore {
 }
 
 export class PendingCommandSet {
+  static readonly MAX_ENTRIES = 256;
+  static readonly MAX_ATTEMPTS = 5;
   private entries = new Map<string, PendingCommandEntry>();
   enqueue(draft: string, commandId = generateCommandIdV7()): PendingCommandEntry {
     const existing = this.entries.get(commandId);
-    if (existing) { existing.attempts += 1; return existing; }
+    if (existing) { existing.draft = draft; existing.status = "pending"; existing.attempts += 1; return existing; }
+    if (this.entries.size >= PendingCommandSet.MAX_ENTRIES) {
+      let evictKey: string | undefined;
+      for (const [k, v] of this.entries) { if (v.status !== "pending") { evictKey = k; break; } }
+      this.entries.delete(evictKey ?? this.entries.keys().next().value!);
+    }
     const entry: PendingCommandEntry = { commandId, draft, status: "pending", attempts: 1 };
     this.entries.set(commandId, entry);
     return entry;
@@ -156,6 +161,7 @@ export class PendingCommandSet {
     const entry = this.entries.get(commandId);
     if (!entry || entry.status !== "pending") return { restoreDraft: null };
     if (rpcCode === COMMAND_REJECTED_RPC_CODE) { entry.status = "rejected"; return { restoreDraft: entry.draft }; }
+    if (entry.attempts >= PendingCommandSet.MAX_ATTEMPTS) entry.status = "terminalUnknown";
     return { restoreDraft: null };
   }
   observeUserMessage(commandId: string): boolean { return this.entries.delete(commandId); }
@@ -195,8 +201,8 @@ export class SessionFold {
   applyFrame(frame: SessionFrame): void {
     switch (frame.type) {
       case "item/upsert":
-        if (!this.items.upsert(frame.item).applied) this.ignoredStaleFrame += 1;
-        if (frame.item.commandId) this.pending.observeUserMessage(frame.item.commandId);
+        if (!this.items.upsert(frame.item).applied) { this.ignoredStaleFrame += 1; return; }
+        if (frame.item.kind === "message" && frame.item.commandId) this.pending.observeUserMessage(frame.item.commandId);
         return;
       case "item/delta": this.items.applyDelta(frame.itemId, frame.field, frame.chunk); return;
       case "turn/started": this.ensureMutableTurn(frame.turnId); return;
