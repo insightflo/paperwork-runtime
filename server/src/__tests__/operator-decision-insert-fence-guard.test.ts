@@ -28,7 +28,6 @@ const FENCED_INSERT_FILES: Record<string, RegExp> = {
   "paperwork-engine-decision-admission.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
   "missions/owner-choice-card-emit.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
   "workflow/human-wait-card.ts": /lockMissionTerminalFence|lockOperatorDecisionMissionFences/,
-  "workflow/qa-rebind-card.ts": /lockMissionTerminalFence/,
   "missions/missing-evidence-card.ts": /lockMissionTerminalFence/,
   "missions/owner-human-request-renew.ts": /caller-tx/,
 };

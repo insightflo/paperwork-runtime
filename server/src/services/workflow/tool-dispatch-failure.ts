@@ -1,10 +1,8 @@
-import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { missions, workflowRuns, workflowStepRuns } from "@paperwork/db";
+import { workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import { setWorkflowStepRunStatus } from "./step-status-fencing.js";
 import { recordWorkflowStepStatusTransition, type WorkflowSyncSource } from "./workflow-sync-source.js";
-import { isQaRebindConsumer, persistQaRebindCandidate } from "./qa-rebind-candidate.js";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 import { readToolStepProducerFailureFromError } from "../missions/tool-step-producer-failure.js";
 import { readWorkProductSelectorDiagnostic } from "./workproduct-same-run.js";
@@ -15,7 +13,7 @@ type FailedToolDispatch = {
   provenance?: { run: Pick<typeof workflowRuns.$inferSelect, "id" | "companyId" | "missionId">; source: WorkflowSyncSource };
 };
 
-/** Preserve the existing failure CAS/provenance, atomically append an observation after CAS wins. */
+/** Preserve the existing failure CAS and provenance transition semantics. */
 export async function persistFailedToolDispatch(input: FailedToolDispatch, baseMetadata: Record<string, unknown>): Promise<void> {
   const errorSummary = input.error instanceof Error ? input.error.message : String(input.error);
   const dispatchFailure = readToolStepProducerFailureFromError(input.error);
@@ -31,43 +29,18 @@ export async function persistFailedToolDispatch(input: FailedToolDispatch, baseM
   //   종료 행에 claimed 가 남으면 복구 뷰·resume 검사기가 잔여를 계속 읽는다.
   const settledMetadata = settleToolQueueMetadata(metadata, input.now.toISOString());
   if (input.stepRun.lastDispatchRequestId !== input.requestId) delete settledMetadata.artifactExecution;
-  const observe = !!input.provenance && isQaRebindConsumer(input.stepRun.issueId, input.step, input.stepRun.metadata);
-  const writeFailure = async (writer: Db) => {
-    const updated = await setWorkflowStepRunStatus(writer, {
-      stepRunId: input.stepRun.id, status: "failed", patch: {
-        startedAt: input.stepRun.startedAt ?? input.now, completedAt: input.now,
-        lastDispatchAttemptAt: input.now, lastDispatchErrorAt: input.now,
-        lastDispatchErrorSummary: errorSummary, lastDispatchRequestId: input.requestId, metadata: settledMetadata,
-      }, expectedStatuses: [input.stepRun.status],
-    });
-    if (!updated || !input.provenance) return;
-    await recordWorkflowStepStatusTransition(writer, {
-      companyId: input.provenance.run.companyId, missionId: input.provenance.run.missionId,
-      workflowRunId: input.provenance.run.id, workflowStepRunId: input.stepRun.id, issueId: input.stepRun.issueId,
-      fromStatus: input.stepRun.status, toStatus: "failed", source: input.provenance.source,
-      transitionVersion: updated.statusTransitionVersion > input.stepRun.statusTransitionVersion ? updated.statusTransitionVersion : null,
-    });
-    if (observe) await persistQaRebindCandidate(writer, { companyId: input.provenance.run.companyId,
-      workflowRunId: input.provenance.run.id, consumerStepRunId: updated.id });
-  };
-  if (observe && input.provenance) {
-    const run = input.provenance.run;
-    await input.db.transaction(async tx => {
-      await lockFailureObservationScope(tx as unknown as Db, run);
-      await writeFailure(tx as unknown as Db);
-    });
-  }
-  else await writeFailure(input.db);
-}
-
-/**
- * Consumer-failure observation tx lock prelude. Global order mission → run → step: take the KEY SHARE
- * locks the FK checks (transition event → mission, candidate → run) need BEFORE the step UPDATE, so
- * the held step lock can't invert order against mission/run FOR UPDATE writers (finalize, strict retry).
- */
-export async function lockFailureObservationScope(tx: Db, run: { id: string; companyId: string; missionId: string | null }) {
-  if (run.missionId) await tx.select({ id: missions.id }).from(missions)
-    .where(and(eq(missions.id, run.missionId), eq(missions.companyId, run.companyId))).for("key share");
-  await tx.select({ id: workflowRuns.id }).from(workflowRuns)
-    .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.companyId, run.companyId))).for("key share");
+  const updated = await setWorkflowStepRunStatus(input.db, {
+    stepRunId: input.stepRun.id, status: "failed", patch: {
+      startedAt: input.stepRun.startedAt ?? input.now, completedAt: input.now,
+      lastDispatchAttemptAt: input.now, lastDispatchErrorAt: input.now,
+      lastDispatchErrorSummary: errorSummary, lastDispatchRequestId: input.requestId, metadata: settledMetadata,
+    }, expectedStatuses: [input.stepRun.status],
+  });
+  if (!updated || !input.provenance) return;
+  await recordWorkflowStepStatusTransition(input.db, {
+    companyId: input.provenance.run.companyId, missionId: input.provenance.run.missionId,
+    workflowRunId: input.provenance.run.id, workflowStepRunId: input.stepRun.id, issueId: input.stepRun.issueId,
+    fromStatus: input.stepRun.status, toStatus: "failed", source: input.provenance.source,
+    transitionVersion: updated.statusTransitionVersion > input.stepRun.statusTransitionVersion ? updated.statusTransitionVersion : null,
+  });
 }

@@ -6,7 +6,6 @@ import { readQaRebindContext, publicationFence, producerFence, type QaRebindCand
 import type { DbOrTx } from "./execution-definition.js";
 import { readObject } from "./core-tool-context.js";
 import { logger } from "../../middleware/logger.js";
-import { isQaRebindRecoveryEnabled } from "./qa-rebind-recovery-flag.js";
 import { isTerminalRunStatus } from "./run-terminal-boundary-cause.js";
 export type { QaRebindCandidateScope } from "./qa-rebind-evidence.js";
 
@@ -155,12 +154,6 @@ export async function sweepQaRebindCandidates(db: Db, now = new Date()): Promise
         return 1;
       });
     }
-    if (await isQaRebindRecoveryEnabled(db, companyId)) {
-      const { recoverAutoEligibleQaRebindCandidates } = await import("./qa-rebind-recovery.js");
-      await recoverAutoEligibleQaRebindCandidates(db, companyId);
-    }
-    const { sweepQaRebindCards } = await import("./qa-rebind-card.js");
-    await sweepQaRebindCards(db, companyId);
   }
   return classified;
 }

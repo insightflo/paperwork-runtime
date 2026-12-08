@@ -10,8 +10,6 @@ import { loadExecutionDefinition } from "./execution-definition.js";
 import { isWorkflowChildStep } from "./workflow-child-execution.js";
 import { isStructuralGateStep, readStructuralGateProducerToken } from "./control-flow/structural-gate.js";
 import { shouldRejectStructuralCallback, atomicStructuralCompletion } from "./control-flow/structural-completion.js";
-import { lockFailureObservationScope } from "./tool-dispatch-failure.js";
-import { isQaRebindConsumer } from "./qa-rebind-candidate.js";
 import { prepareToolCompletion, withMachineToolTruth, writePreparedToolCompletion } from "./tool-completion-preparation.js";
 import { assertQaReceiptScope, compareQaCorrectionReceiptFiles, persistQaCorrectionToolConsumption } from "./qa-artifact-receipt.js";
 import { findWorkflowVerdictCorrection } from "./workflow-verdict-current.js";
@@ -137,7 +135,6 @@ export async function acceptWorkflowToolResult(
       ? [eq(workflowStepRuns.statusTransitionVersion, row.stepRun.statusTransitionVersion)]
       : []),
   );
-  const observeFailure = nextStatus === "failed" && isQaRebindConsumer(row.stepRun.issueId, stepForGuard, existingMetadata);
   const writeCompletion = (writer: Db) =>
     writePreparedToolCompletion(writer, row, stepForGuard, input, prepared, completionCasCondition);
   // Files and frozen-receipt verification above run without locks. Only issued QA uses this writer.
@@ -189,11 +186,7 @@ export async function acceptWorkflowToolResult(
       return updated;
     }).catch(error => { if (error instanceof ToolCompletionCasLost) return null; throw error; });
   } else {
-    // Existing failure observation order: mission → run → step.
-    updatedStepRun = observeFailure ? await db.transaction(async tx => {
-      await lockFailureObservationScope(tx as unknown as Db, row.run);
-      return writeCompletion(tx as unknown as Db);
-    }) : await writeCompletion(db);
+    updatedStepRun = await writeCompletion(db);
   }
   if (!updatedStepRun) {
     return getWorkflowExecutionResultSnapshot(db, row.run.id);
