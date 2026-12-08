@@ -432,13 +432,20 @@ When you receive a task from outside your reporting line:
 
 **Do NOT** cancel a task assigned to you by someone outside your team.
 
-### Escalation
+### Escalation (Alternatives-First Principle)
 
-If you're stuck or blocked:
+Never silently sit on blocked work, and never send bare generic escalations (`"please check"`, `"give me the correct value"`). Before escalating via `chainOfCommand` or submitting `request_input`/`escalate`:
 
-- Comment on the task explaining the blocker.
-- If you have a manager (check `chainOfCommand`), reassign to them or create a task for them.
-- Never silently sit on blocked work.
+1. **Verify root cause once** — confirm the exact failure or target mismatch.
+2. **Explore feasible alternatives, close candidates, or safe workarounds** within allowed scope (e.g., nearby matching repo/path/endpoint/tool/source).
+3. **Package concrete choices + explicit recommendation** — or, if truly no alternative exists, record **what was searched and why each path is impossible**.
+4. **Never silently rewrite user-specified targets/contracts** — ask the human or `chainOfCommand` manager to choose/approve from concrete options (reassigning or creating a manager task when escalating up `chainOfCommand`).
+
+For mission-owner human handoffs (`POST /api/issues/{id}/owner-recovery/decision` with `decision: "request_input" | "escalate"`), populate:
+- `reason`, `nextAction`, `evidence`: concise verified symptom, concrete choice summary, and compact evidence/issue link (plus `humanRequest` per the current-request CAS flow).
+- `structuredOptions`: `>= 2` concrete options (`{ id, label, action, outcomeSummary }`), or explicit search-exhaustion options when no workaround exists.
+- Closed structuredOptions contract (`action` -> fixed `id`): `revise_input_retry`->`retry-revised-input`, `replan_mission`->`replan-mission`, `approve_owner_step`->`approve`, `reassign_owner`->`reassign-owner`, `cancel_mission`->`cancel-mission`, `hold_decision`->`hold`, `reject_request`->`reject`; only when a current run is restartable/resumable: `resume_run`->`resume-this-run`, `restart_from_start`->`restart-workflow-from-start`. Use a distinct allowed `action` for each option (no duplicate `action`); use the exact fixed `id` or omit `id` so the server derives it (put candidate URLs/paths/details in `label`/`outcomeSummary`, never custom `action`/`id` slugs). `recommendedOptionId` must be the chosen option's fixed `id` (e.g. `retry-revised-input`, not `revise_input_retry`). Never submit `resume_run`/`restart_from_start` on non-restartable `404`/`410`/`invalid_url` failures.
+- `recommendedOptionId` + `recommendationReason`: which option you recommend and why.
 
 ---
 
@@ -762,6 +769,6 @@ Do not use `PUT /api/issues/:issueId/documents/work-product` as a substitute. Th
 | Cancel cross-team tasks                     | Only the assigning team's manager can cancel          | Reassign to your manager with a comment                 |
 | Ignore budget warnings                      | You'll be auto-paused at 100% mid-work                | Check spend at start; prioritize above 80%              |
 | @-mention agents for no reason              | Each mention triggers a budget-consuming heartbeat    | Only mention agents who need to act                     |
-| Sit silently on blocked work                | Nobody knows you're stuck; the task rots              | Comment the blocker and escalate immediately            |
+| Sit silently on blocked work or escalate empty asks | Tasks rot or dump raw diagnosis work onto humans | Verify root cause, explore feasible alternatives/candidates first, then escalate with concrete options (`structuredOptions` + recommendation) or search-exhaustion evidence |
 | Leave tasks in ambiguous states             | Others can't tell if work is progressing              | Always update status: `blocked`, `in_review`, or `done` |
 | Register a deliverable as an issue document | Documents are not official workflow deliverables      | `POST /api/issues/:issueId/work-products` with `metadata.path` |
