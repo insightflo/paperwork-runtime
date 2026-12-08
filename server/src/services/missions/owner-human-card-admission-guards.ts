@@ -9,9 +9,13 @@ import { workflowRunInputContractMetadataProvenance } from "../workflow/workflow
 import { latestWorkflowRunOrder } from "../workflow/workflow-run-order.js";
 import { hasPendingWorkflowRetryAuthority } from "../workflow/workflow-retry-in-flight.js";
 import { decideToolStepRetryEligibility, getWorkflowStepToolNames } from "./tool-step-failure.js";
+import {
+  assessEscalationSubmissionQuality,
+  isGenericEmptyEscalationText,
+  type EscalationStructuredOptionLike,
+} from "./escalation-submission-quality.js";
 
 type SelectDb = Pick<Db, "select">;
-const MIN_HUMAN_CARD_TEXT_LENGTH = 1;
 const uuid = z.string().uuid();
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -244,10 +248,13 @@ export async function assertOwnerHumanSubmissionAdmission(db: SelectDb, input: {
     admissionCauseCode: admission.causeCode, missionId: input.missionId, decision: input.decision, guidance: admission.guidance,
   });
 }
-export function hasConcreteHumanCardContent(input: { reason?: string | null; nextAction?: string | null }): boolean {
-  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
-  const nextAction = typeof input.nextAction === "string" ? input.nextAction.trim() : "";
-  return reason.length >= MIN_HUMAN_CARD_TEXT_LENGTH || nextAction.length >= MIN_HUMAN_CARD_TEXT_LENGTH;
+export function hasConcreteHumanCardContent(input: {
+  reason?: string | null;
+  nextAction?: string | null;
+  structuredOptions?: ReadonlyArray<EscalationStructuredOptionLike> | null;
+}): boolean {
+  if (assessEscalationSubmissionQuality(input).hasConcreteStructuredOptions) return true;
+  return !isGenericEmptyEscalationText(input.reason) || !isGenericEmptyEscalationText(input.nextAction);
 }
 export async function findActiveMissionReworkStep(db: SelectDb, companyId: string, missionId: string): Promise<{ workflowRunId: string; stepRunId: string; stepId: string; reworkState?: "failed_rework_capable" } | null> {
   const baseSelect = () => db.select({ workflowRunId: workflowStepRuns.workflowRunId, stepRunId: workflowStepRuns.id, stepId: workflowStepRuns.stepId })
