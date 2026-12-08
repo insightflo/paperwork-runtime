@@ -166,7 +166,9 @@ export function approvalGrantScopeRoutes(db: Db) {
             companyId: approval.companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId,
             action: "approval.requester_wakeup_failed", entityType: "approval", entityId: approval.id,
             details: { requesterAgentId: approval.requestedByAgentId, error: err instanceof Error ? err.message : String(err), linkedIssueIds },
-          }).catch(() => {});
+          }).catch((logErr) => {
+            logger.warn({ logErr, approvalId: approval.id }, "failed to record approval.requester_wakeup_failed activity");
+          });
         }
       }
 

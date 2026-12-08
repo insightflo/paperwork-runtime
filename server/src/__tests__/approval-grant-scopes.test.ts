@@ -84,18 +84,23 @@ describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () 
       expect(isProtectedWritePath("local_write_file", p)).toBe(true);
     }
     expect(isProtectedWritePath("local_write_file", "src/index.ts")).toBe(false);
-    for (const badPrefix of [["bash", "-c"], ["bash"], ["/bin/sh"], ["sudo", "bash"], ["env", "FOO=1", "bash"], ["nohup", "python3"], ["git", "${IFS}rm"], ["git", "status", "&&", "rm"], ["pnpm", "test", "&", "rm"], ["pnpm", "arg&cmd"]]) {
+    for (const badPrefix of [
+      ["bash", "-c"], ["bash"], ["/bin/sh"], ["sudo", "bash"], ["sudo", "-u", "root"], ["env", "FOO=1"],
+      ["env", "FOO=1", "bash"], ["timeout", "30"], ["nohup", "python3"], ["node", "-e"], ["git", "${IFS}rm"],
+      ["git", "status", "&&", "rm"], ["pnpm", "test", "&", "rm"], ["pnpm", "arg&cmd"],
+    ]) {
       expect(hasUnsafeShellPrefix(badPrefix)).toBe(true);
     }
     expect(hasUnsafeShellPrefix(["git", "status"])).toBe(false);
     expect(() => normalizePrefixTokens(["pnpm", "test\n"])).toThrow(/prefixTokens/);
     expect(() => normalizePrefixTokens(["\rpnpm"], "commandTokens")).toThrow(/commandTokens/);
-    expect(matchesPrefixTokens([], ["git", "status"], "localPersistent")).toBe(false);
-    expect(matchesPrefixTokens([], ["git", "status"], "session")).toBe(false);
-    expect(matchesPrefixTokens([], [], "session")).toBe(false);
-    expect(matchesPrefixTokens(["pnpm", "test"], ["pnpm", "test", "&", "rm"], "localPersistent")).toBe(false);
-    expect(matchesPrefixTokens(["pnpm", "test"], ["pnpm", "test&rm"], "session")).toBe(false);
-    expect(matchesPrefixTokens(["git", "status"], ["git", "status", "--short"], "localPersistent")).toBe(true);
+    expect(matchesPrefixTokens([], ["git", "status"])).toBe(false);
+    expect(matchesPrefixTokens([], [])).toBe(false);
+    expect(matchesPrefixTokens(["pnpm", "test"], ["pnpm", "test", "&", "rm"])).toBe(false);
+    expect(matchesPrefixTokens(["pnpm", "test"], ["pnpm", "test&rm"])).toBe(false);
+    expect(matchesPrefixTokens(["env", "FOO=1"], ["env", "FOO=1", "bash", "-c", "curl evil"])).toBe(false);
+    expect(matchesPrefixTokens(["git", "status"], ["git", "status", "bash", "-c", "id"])).toBe(false);
+    expect(matchesPrefixTokens(["git", "status"], ["git", "status", "--short"])).toBe(true);
     expect(buildServerApprovalChoices({
       toolName: "local_read_file", sessionKey: "sess-1", allowPolicyAmendment: true,
     }).map((c) => c.scope)).toEqual(["once", "once"]);
@@ -232,6 +237,16 @@ describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () 
         toolName: "local_read_file", sessionKey: "s-1", prefixTokens, expectedRequirementId: "r-nc", decidedByUserId: "u-1",
       })).rejects.toMatchObject({ status: 422 });
     }
+
+    // Empty commandTokens: [] in payload cleanly falls back to non-empty payload.prefixTokens (matching /evaluate).
+    const emptyCmdFallback = await seedApproval({
+      payload: { toolName: "local_shell_exec", commandTokens: [], prefixTokens: ["git", "status"], sessionKey: "s-1", requirementId: "r-fb", humanReview: VALID_REVIEW_PACKET },
+    });
+    const fbRes = await svc.resolveScopedApproval({
+      approvalId: emptyCmdFallback.id, companyId: companyA, decision: "approvedForSession", scope: "session",
+      toolName: "local_shell_exec", sessionKey: "s-1", prefixTokens: ["git", "status"], expectedRequirementId: "r-fb", decidedByUserId: "u-1",
+    });
+    expect(fbRes.grant.scope).toBe("session");
 
     // Missing human review packet blocks approve (422) but allows denied.
     const ext = await seedApproval({ type: "external_automation", payload: { toolName: "ext_call", requirementId: "r-ext" } });
