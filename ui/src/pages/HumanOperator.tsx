@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "../lib/router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ExternalLink, RefreshCw, UserRoundCheck } from "lucide-react";
+import { AlertTriangle, ExternalLink, RefreshCw, Search, UserRoundCheck, X } from "lucide-react";
 import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 import type { HumanOperatorRequestStateV1 } from "@paperwork/shared/types/human-operator-request-state";
 import { missionsApi, type MissionHumanOperatorRequest } from "../api/missions";
@@ -16,74 +16,25 @@ import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
+import { useOptionalToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { L, useCompanyLanguage } from "../lib/companyLanguage";
-import {
-  selectHumanOperatorSurface,
-  type HumanOperatorLifecycle,
-  type HumanOperatorRequestStateProblem,
-  type HumanOperatorScope,
-  type HumanOperatorSurfaceSection,
-} from "../lib/human-operator-surface";
+import { ATTENTION_LABELS, ATTENTION_TONE, buildOperatorSections, continuationStatusLabel, displayedCountLabel, formatRequestTime, matchesOperatorSearch, missionLink, missionStatusNoticeLabel, requestStateLabel } from "../lib/human-operator-labels";
+import { selectHumanOperatorSurface, type HumanOperatorRequestStateProblem, type HumanOperatorScope, type HumanOperatorSurfaceSection } from "../lib/human-operator-surface";
 
 /* ── Cockpit vocabulary (shared with Work/Issues/Approvals): 1-row strip, 40px toolbar, hairline rows, semantic pills.
  * Every data-* hook and label string below is a test/audit contract. */
 const HAIRLINE_ROW = "rounded-xl border border-border bg-card text-card-foreground shadow-sm transition-colors hover:bg-muted";
 const PILL_CLASS = "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-semibold uppercase tracking-wide";
 const BADGE_PILL = cn(PILL_CLASS, "border border-border bg-muted text-muted-foreground");
-const ATTENTION_TONE = { needed: "bg-rose-500/10 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", none: "bg-muted text-muted-foreground", unknown: "bg-muted text-muted-foreground" } as const;
 const EVIDENCE_TEXT = "whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-muted-foreground";
 const TAB_CLASS =
   "h-6 cursor-pointer rounded px-2 text-xs whitespace-nowrap transition-colors text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-[inset_0_0_0_1px_rgba(15,23,42,0.1)]";
 
-function formatRequestTime(value: string): string {
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
-}
-
-function missionLink(request: MissionHumanOperatorRequest): string {
-  const query = request.issueId ? `?issue=${encodeURIComponent(request.issueId)}` : "";
-  return `/missions/${request.missionId}${query}`;
-}
-
-const REQUEST_STATE_LABELS = {
-  legacy: { en: "Decision state not provided by this server", ko: "이 서버 응답에 결정 상태가 없습니다" }, malformed: { en: "Decision state format is unknown", ko: "결정 상태 형식을 확인할 수 없습니다" },
-  "scope-conflict": { en: "Request scope needs review", ko: "요청 범위를 확인해야 합니다" }, "card-conflict": { en: "Decision/card details conflict", ko: "결정과 카드 정보가 일치하지 않습니다" },
-  "duplicate-decision": { en: "Decision identity is ambiguous", ko: "결정 연결이 모호합니다" }, unknown: { en: "Decision state is unknown", ko: "결정 상태를 알 수 없습니다" },
-  missing: { en: "No exact decision found", ko: "정확히 연결된 결정을 찾지 못했습니다" }, ambiguous: { en: "Decision link is ambiguous", ko: "결정 연결이 모호합니다" },
-  unsupported: { en: "Unsupported decision record", ko: "지원하지 않는 결정 기록입니다" }, pending: { en: "Direction pending", ko: "방향 선택 대기" },
-  "pending-nocard": { en: "Direction pending · card not loaded", ko: "방향 결정 대기 · 카드 미조회" }, resolved: { en: "Direction decided", ko: "방향 결정됨" },
-  cancelled: { en: "Direction cancelled", ko: "방향 결정 취소됨" },
-} as const;
-
-function requestStateLabel(lang: ReturnType<typeof useCompanyLanguage>, state: HumanOperatorRequestStateV1 | null,
-  problem: HumanOperatorRequestStateProblem | null, hasCard: boolean): string {
-  if (problem) return L(lang, REQUEST_STATE_LABELS[problem]);
-  if (!state) return L(lang, REQUEST_STATE_LABELS.unknown);
-  if (state.identity !== "exact") return L(lang, REQUEST_STATE_LABELS[state.identity]);
-  if (state.decision?.status === "pending") return L(lang, hasCard ? REQUEST_STATE_LABELS.pending : REQUEST_STATE_LABELS["pending-nocard"]);
-  if (state.decision?.status === "resolved") return L(lang, REQUEST_STATE_LABELS.resolved);
-  return L(lang, REQUEST_STATE_LABELS.cancelled);
-}
-
-const CONTINUATION_LABELS: Record<string, { en: string; ko: string }> = {
-  pending: { en: "Follow-up pending", ko: "후속 실행 대기" }, dispatching: { en: "Follow-up dispatching", ko: "후속 실행 전달 중" }, blocked: { en: "Follow-up blocked", ko: "후속 실행 차단" },
-  exhausted: { en: "Follow-up attempts exhausted", ko: "후속 실행 시도 한도 도달" }, queued: { en: "Follow-up queued", ko: "후속 실행 대기열" }, deferred: { en: "Follow-up deferred", ko: "후속 실행 대기" },
-  running: { en: "Follow-up running", ko: "후속 실행 중" }, coalesced: { en: "Follow-up joined an existing run", ko: "기존 실행에 연결됨" }, completed: { en: "Follow-up completed", ko: "후속 실행 완료" },
-  skipped: { en: "Follow-up skipped", ko: "후속 실행 건너뜀" }, failed: { en: "Follow-up failed", ko: "후속 실행 실패" }, cancelled: { en: "Follow-up cancelled", ko: "후속 실행 취소" },
-  timed_out: { en: "Follow-up timed out", ko: "후속 실행 시간 초과" }, agent_unrunnable: { en: "Target agent cannot run", ko: "대상 에이전트를 실행할 수 없음" },
-  assignee_changed: { en: "Issue assignee changed", ko: "이슈 담당자가 변경됨" }, issue_terminal: { en: "Issue is terminal", ko: "이슈가 종료 상태임" },
-};
-
-function continuationStatusLabel(lang: ReturnType<typeof useCompanyLanguage>, status: string): string {
-  const label = CONTINUATION_LABELS[status];
-  return label ? L(lang, label) : L(lang, { en: "Follow-up state unknown", ko: "후속 실행 상태를 알 수 없음" });
-}
-
 function AttentionPill({ value }: { value: "needed" | "none" | "unknown" }) {
   const lang = useCompanyLanguage();
-  const text = { needed: { en: "Follow-up attention needed", ko: "후속 실행 확인 필요" }, none: { en: "No follow-up attention reported", ko: "후속 실행 주의 신호 없음" }, unknown: { en: "Attention unknown", ko: "주의 여부 미확인" } }[value];
-  return <span data-human-operator-attention={value} className={cn(PILL_CLASS, ATTENTION_TONE[value])}>{L(lang, text)}</span>;
+  return <span data-human-operator-attention={value} className={cn(PILL_CLASS, ATTENTION_TONE[value])}>{L(lang, ATTENTION_LABELS[value])}</span>;
 }
 
 function RequestDecisionState({ state }: { state: HumanOperatorRequestStateV1 }) {
@@ -261,10 +212,24 @@ export function HumanOperator() {
   const lang = useCompanyLanguage();
   const { selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
+  const toast = useOptionalToast();
   const queryClient = useQueryClient();
   const [focusAfterSuccess, setFocusAfterSuccess] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => setBreadcrumbs([{ label: "Human Operator" }]), [setBreadcrumbs]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable || target.closest?.('[role="dialog"], dialog'))) return;
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const requestsQuery = useQuery({
     queryKey: selectedCompanyId ? queryKeys.missions.humanOperatorRequests(selectedCompanyId) : ["missions", "human-operator-requests"],
@@ -325,6 +290,7 @@ export function HumanOperator() {
 
   async function resolveDecision(id: string, input: ResolveOperatorDecisionInput) {
     await operatorDecisionsApi.resolve(id, input);
+    toast?.pushToast({ title: L(lang, { en: "Decision resolved", ko: "결정이 처리되었습니다" }), body: `${input.actionId} · ${id.slice(0, 8)}`, tone: "success" });
     await refreshDecisionSurfaces();
   }
 
@@ -332,29 +298,20 @@ export function HumanOperator() {
     await Promise.all([requestsQuery.refetch(), pendingQuery.refetch(), missionsQuery.refetch()]);
   }
 
-  const sections: { lifecycle: HumanOperatorLifecycle; title: string; note?: string; data: HumanOperatorSurfaceSection }[] = [
-    { lifecycle: "active", title: L(lang, { en: "Active and planning", ko: "활성 및 계획 중" }), data: surface.active },
-    { lifecycle: "paused", title: L(lang, { en: "Paused missions", ko: "일시 중지된 미션" }),
-      note: L(lang, { en: "A pending decision remains available while paused. Choosing a direction does not resume the mission.", ko: "미션이 멈춰 있어도 대기 중인 결정은 유지됩니다. 방향을 선택해도 미션이 자동으로 재개되지는 않습니다." }), data: surface.paused },
-    { lifecycle: "terminal", title: L(lang, { en: "Completed or cancelled missions", ko: "완료 또는 취소된 미션" }), data: surface.terminal },
-    { lifecycle: "unknown", title: L(lang, { en: "Mission status unknown", ko: "미션 상태를 알 수 없음" }), data: surface.unknown },
-    { lifecycle: "unscoped", title: L(lang, { en: "Unscoped work", ko: "미션 범위가 없는 작업" }), data: surface.unscoped },
-  ];
+  const sections = buildOperatorSections(lang, surface);
   const sectionCount = (s: HumanOperatorSurfaceSection) => s.cards.length + s.requests.length;
+  const trimmedQuery = searchQuery.trim();
+  const hasFilter = trimmedQuery.length > 0;
+  const filteredSections = hasFilter
+    ? sections.map((s) => ({ ...s, data: { cards: s.data.cards.filter((i) => matchesOperatorSearch(i, trimmedQuery)), requests: s.data.requests.filter((i) => matchesOperatorSearch(i, trimmedQuery)) } }))
+    : sections;
+  const filteredDisplayedCount = filteredSections.reduce((n, s) => n + sectionCount(s.data), 0);
   // Active is always shown (it owns the empty-state heading); other groups only when they hold rows.
-  const visibleSections = sections.filter((s) => s.lifecycle === "active" || sectionCount(s.data) > 0);
+  const visibleSections = filteredSections.filter((s) => s.lifecycle === "active" || sectionCount(s.data) > 0);
   const pendingCardCount = sections.reduce((n, s) => n + s.data.cards.length, 0);
   const attentionCount = sections.reduce((n, s) => n + s.data.requests.filter((r) => r.requestState?.attention === true).length, 0);
-  const missionStatusNotice = missionsQuery.isLoading
-    ? L(lang, { en: "Loading the complete company mission list; scoped items remain visible as unknown until it loads.", ko: "회사 전체 미션 목록을 불러오는 중입니다. 완료될 때까지 범위가 있는 항목은 상태 미확인으로 표시됩니다." })
-    : missionsQuery.isError
-      ? L(lang, { en: "The mission list could not be loaded; scoped items remain visible as unknown.", ko: "미션 목록을 불러오지 못했습니다. 범위가 있는 항목은 상태 미확인으로 표시됩니다." })
-      : missionsQuery.isFetching || missionsQuery.isStale
-        ? L(lang, { en: "Mission status may be stale; displayed groups use the last successful complete list.", ko: "미션 상태가 오래되었을 수 있습니다. 마지막으로 성공한 전체 목록으로 분류했습니다." })
-        : null;
-  const displayedLabel = surface.pendingPageIncomplete
-    ? L(lang, { en: `At least ${surface.displayedCount} ${surface.displayedCount === 1 ? "item" : "items"} displayed; more pending cards exist.`, ko: `항목 ${surface.displayedCount}개 이상 표시 중이며, 대기 카드가 더 있습니다.` })
-    : L(lang, { en: `${surface.displayedCount} ${surface.displayedCount === 1 ? "item" : "items"} displayed`, ko: `항목 ${surface.displayedCount}개 표시 중` });
+  const missionStatusNotice = missionStatusNoticeLabel(lang, missionsQuery);
+  const displayedLabel = displayedCountLabel(lang, surface.displayedCount, surface.pendingPageIncomplete);
   const recentWindowNotice = L(lang, { en: "Showing a bounded recent request window; this is not a total or a count of all pending work.", ko: "최근 요청 일부 표시이며 전체 요청 또는 전체 대기 수가 아닙니다." });
   const stripCells = [
     { label: L(lang, { en: "Pending cards", ko: "대기 카드" }), value: pendingCardCount, dot: cn("bg-amber-500 dark:bg-amber-400", pendingCardCount > 0 && "animate-pulse") },
@@ -400,6 +357,35 @@ export function HumanOperator() {
         </Button>
       </div>
 
+      <div data-human-operator-filter-bar className="flex items-center gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs shadow-sm">
+        <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <label htmlFor="human-operator-quick-filter" className="sr-only">
+          {L(lang, { en: "Filter pending cards and requests", ko: "대기 카드 및 요청 필터" })}
+        </label>
+        <input
+          ref={searchInputRef} id="human-operator-quick-filter" data-human-operator-filter-input type="text"
+          value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape" && searchQuery) { e.preventDefault(); setSearchQuery(""); } }}
+          placeholder={L(lang, { en: "Filter by title, symptom, mission, agent, or ID… (/)", ko: "제목, 증상, 미션, 에이전트 또는 ID로 필터… (/)" })}
+          aria-label={L(lang, { en: "Filter pending cards and requests", ko: "대기 카드 및 요청 필터" })}
+          className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        {hasFilter && (
+          <span data-human-operator-filter-count aria-live="polite" className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+            {filteredDisplayedCount} / {surface.displayedCount}
+          </span>
+        )}
+        {searchQuery.length > 0 && (
+          <button
+            type="button" data-human-operator-filter-clear aria-label="Clear filter"
+            onClick={() => { setSearchQuery(""); searchInputRef.current?.focus(); }}
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
       {error && <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">
         <AlertTriangle className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 truncate">{error instanceof Error ? error.message : "Failed to load Human Operator work."}</span>
       </div>}
@@ -423,17 +409,13 @@ export function HumanOperator() {
               </div>
             )}
             {lifecycle === "active" && <ExternalAutomationApprovals />}
-            {data.requests.length > 0 && <ul className="space-y-1.5">{data.requests.map(({ request, card, requestState, requestStateProblem, scope }) => (
-              <HumanOperatorRow
-                key={request.id}
-                request={request}
-                card={card}
-                requestState={requestState}
-                requestStateProblem={requestStateProblem}
-                scope={scope}
-                onResolve={resolveDecision}
-              />
-            ))}</ul>}
+            {data.requests.length > 0 && <ul className="space-y-1.5">{data.requests.map((row) => <HumanOperatorRow key={row.request.id} {...row} onResolve={resolveDecision} />)}</ul>}
+            {hasFilter && surface.displayedCount > 0 && filteredDisplayedCount === 0 && lifecycle === "active" && (
+              <div data-human-operator-filter-empty className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-3 text-sm">
+                <p className="text-pretty text-muted-foreground">{L(lang, { en: `No matches for "${trimmedQuery}".`, ko: `"${trimmedQuery}"에 일치하는 항목이 없습니다.` })}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => { setSearchQuery(""); searchInputRef.current?.focus(); }}>{L(lang, { en: "Reset filter", ko: "필터 초기화" })}</Button>
+              </div>
+            )}
             {surface.displayedCount === 0 && lifecycle === "active" && (
               <h3 data-human-operator-empty-heading tabIndex={-1} className="text-sm font-medium text-foreground">
                 {L(lang, { en: "No requests in this recent window.", ko: "최근 요청 범위에 표시할 요청이 없습니다." })}
