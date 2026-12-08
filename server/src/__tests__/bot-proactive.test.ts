@@ -36,17 +36,27 @@ function makeFakeDb(cfg: {
 }) {
   const selects = [...(cfg.selectQueue ?? [])];
   const updates = [...(cfg.updateQueue ?? [])];
+  const stats = { leftJoinCalls: 0, txCalls: 0, forUpdateCalls: 0 };
   const nextSelect = () => selects.shift() ?? [];
   const nextUpdate = () => updates.shift() ?? [];
+  const makeLimitResult = () => {
+    const rows = nextSelect();
+    const p = Promise.resolve(rows) as Promise<unknown[]> & { for?: () => Promise<unknown[]> };
+    p.for = () => { stats.forUpdateCalls += 1; return Promise.resolve(rows); };
+    return p;
+  };
+  const whereResult = () => ({
+    orderBy: () => ({ limit: () => makeLimitResult() }),
+    limit: () => makeLimitResult(),
+  });
   const selectChain = () => ({
     from: () => ({
-      where: () => ({
-        orderBy: () => ({ limit: async () => nextSelect() }),
-        limit: async () => nextSelect(),
-      }),
+      leftJoin: () => { stats.leftJoinCalls += 1; return { where: whereResult }; },
+      where: whereResult,
     }),
   });
-  return {
+  const fake = {
+    stats,
     select: () => selectChain(),
     update: () => ({
       set: () => ({
@@ -55,7 +65,12 @@ function makeFakeDb(cfg: {
         }),
       }),
     }),
+    transaction: async <T>(fn: (tx: unknown) => Promise<T>) => {
+      stats.txCalls += 1;
+      return fn(fake);
+    },
   };
+  return fake;
 }
 
 function makeApp(db: unknown, actor: Record<string, unknown> = {
@@ -83,7 +98,7 @@ describe("BOT-2e proactive Feed/Goals/Ideas projections & channel/bot restore AP
     const now = new Date("2026-12-08T00:00:00.000Z");
     const db = makeFakeDb({
       selectQueue: [
-        [{ id: randomUUID(), companyId: CO, action: "bot.ping", entityType: "bot", entityId: BOT_ID, actorType: "user", actorId: "u1", agentId: null, details: { token: "pcp_bot_secret123", note: "ok" }, createdAt: now }],
+        [{ activityLog: { id: randomUUID(), companyId: CO, action: "bot.ping", entityType: "bot", entityId: BOT_ID, actorType: "user", actorId: "u1", agentId: null, details: { token: "pcp_bot_secret123", note: "ok" }, createdAt: now } }],
         [{ id: randomUUID(), companyId: CO, title: "Q4 Goal", description: "Ship native bots", level: "company", status: "active", parentId: null, ownerAgentId: AGENT_ID, createdAt: now, updatedAt: now }],
         [{ id: IDEA_ID, companyId: CO, kind: "success_recipe", title: "Automate triage", summary: "Auto-route alerts", status: "draft", whatWorked: "Use endpoint bridge", scopeTags: ["ops"], supersededById: null, createdAt: now }],
       ],
@@ -92,8 +107,10 @@ describe("BOT-2e proactive Feed/Goals/Ideas projections & channel/bot restore AP
 
     const feed = await request(app).get(`/api/companies/${CO}/bot-workspace/feed?limit=10`);
     expect(feed.status).toBe(200);
+    expect(db.stats.leftJoinCalls).toBe(1);
     expect(feed.body).toHaveLength(1);
     expect(JSON.stringify(feed.body[0].details)).not.toContain("pcp_bot_secret123");
+    expect((await request(app).get(`/api/companies/${CO}/bot-workspace/feed?limit=0`)).status).toBe(400);
 
     const goals = await request(app).get(`/api/companies/${CO}/bot-workspace/goals`);
     expect(goals.status).toBe(200);
@@ -110,11 +127,14 @@ describe("BOT-2e proactive Feed/Goals/Ideas projections & channel/bot restore AP
     mocks.createIssue.mockResolvedValue({ id: "iss-1", title: "Triage idea" });
     mocks.createThread.mockResolvedValue({ id: "thr-1", channelId: CH_ID, title: "Triage idea" });
 
-    const issueApp = makeApp(makeFakeDb({ selectQueue: [[draftIdea]] }));
+    const issueDb = makeFakeDb({ selectQueue: [[draftIdea]] });
+    const issueApp = makeApp(issueDb);
     const issueRes = await request(issueApp)
       .post(`/api/companies/${CO}/bot-workspace/ideas/${IDEA_ID}/execute`)
       .send({ priority: "high" });
     expect(issueRes.status).toBe(201);
+    expect(issueDb.stats.txCalls).toBe(1);
+    expect(issueDb.stats.forUpdateCalls).toBe(1);
     expect(issueRes.body).toMatchObject({ targetType: "issue", sourceIdeaId: IDEA_ID, issue: { id: "iss-1" } });
     expect(mocks.logActivity).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: "bot_workspace.idea_executed" }));
 
@@ -162,12 +182,14 @@ describe("BOT-2e proactive Feed/Goals/Ideas projections & channel/bot restore AP
     const now = new Date("2026-12-08T00:00:00.000Z");
     const restoredBot = { id: BOT_ID, companyId: CO, kind: "company", name: "OpsBot", ownerUserId: null, teamId: null, agentId: null, callableBy: "company", status: "active", webhookUrl: null, lastPingAt: null, lastPingStatus: null, createdAt: now, updatedAt: now };
 
-    const okApp = makeApp(makeFakeDb({ updateQueue: [[restoredBot]] }));
+    const okApp = makeApp(makeFakeDb({ updateQueue: [[restoredBot], [restoredBot]] }));
     const okRes = await request(okApp).post(`/api/companies/${CO}/enterprise-bots/bots/${BOT_ID}/restore`);
     expect(okRes.status).toBe(200);
     expect(okRes.body.status).toBe("active");
     expect("inboundTokenHash" in okRes.body).toBe(false);
     expect("tokenSecretId" in okRes.body).toBe(false);
+    const aliasRes = await request(okApp).post(`/api/companies/${CO}/bots/${BOT_ID}/restore`);
+    expect(aliasRes.status).toBe(200);
 
     // Revoked bot MUST NEVER be restored -> 409 revoked_bot_cannot_be_restored
     const revokedApp = makeApp(makeFakeDb({ updateQueue: [[]], selectQueue: [[{ status: "revoked" }]] }));

@@ -18,6 +18,14 @@ describe("canonicalJson", () => {
     expect(canonicalJson({ b: 2, a: 1, skip: undefined })).toBe('{"a":1,"b":2}');
     expect(canonicalJson({ outer: { z: [2, 1], a: true } })).toBe('{"outer":{"a":true,"z":[2,1]}}');
   });
+  it("fails fast on non-JSON values and circular references", () => {
+    expect(() => canonicalJson(new Map([["a", 1]]))).toThrow(TypeError);
+    expect(() => canonicalJson(new Set(["a"]))).toThrow(TypeError);
+    expect(() => canonicalJson(1n)).toThrow(TypeError);
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => canonicalJson(cyclic)).toThrow(TypeError);
+  });
 });
 describe("computeToolSchemaFingerprint", () => {
   it("is invariant to object key insertion order", () => {
@@ -210,6 +218,11 @@ describe("createToolSchemaCompactionCache", () => {
     expect(cache.has(one.schemaFingerprint)).toBe(false);
     expect(cache.has(two.schemaFingerprint)).toBe(true);
     expect(cache.has(three.schemaFingerprint)).toBe(true);
+  });
+  it("falls back to bounded capacity when maxEntries is NaN or non-finite", () => {
+    const cache = createToolSchemaCompactionCache(Number.NaN);
+    for (let i = 0; i < 70; i += 1) cache.getOrCompact([makeTool({ name: `t-${i}` })]);
+    expect(cache.size()).toBe(64);
   });
   it("clears all entries", () => {
     const cache = createToolSchemaCompactionCache();

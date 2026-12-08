@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canonicalizeJsonValue } from "./cache-key-canonicalizer.js";
 
 export const DEFAULT_MAX_DESCRIPTION_CHARS = 160;
 
@@ -47,18 +48,14 @@ function normalizeAllowedNames(
   return Array.from(new Set(values)).sort();
 }
 
+/**
+ * Deterministic JSON canonicalizer for cache-key fingerprinting: sorts object keys recursively,
+ * preserves array order, omits undefined object properties, and fails fast (TypeError) on
+ * non-JSON values (functions, symbols, BigInt, Map/Set, class instances, circular references).
+ */
 export function canonicalJson(value: unknown): string {
   if (value === undefined) return "null";
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const entries = Object.keys(record)
-    .filter((key) => record[key] !== undefined)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
-  return `{${entries.join(",")}}`;
+  return canonicalizeJsonValue(value);
 }
 
 export function computeToolSchemaFingerprint(
@@ -120,7 +117,7 @@ export interface ToolSchemaCompactionCache {
 
 export function createToolSchemaCompactionCache(maxEntries = 64): ToolSchemaCompactionCache {
   const entries = new Map<string, CompactedToolSchemaResult>();
-  const boundedMaxEntries = Math.max(1, Math.floor(maxEntries));
+  const boundedMaxEntries = Number.isFinite(maxEntries) ? Math.max(1, Math.floor(maxEntries)) : 64;
 
   return {
     getOrCompact(tools, opts = {}) {
