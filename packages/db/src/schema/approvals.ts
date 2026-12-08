@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, jsonb, index, unique } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { agents } from "./agents.js";
 
@@ -25,5 +25,6 @@ export const approvals = pgTable(
       table.status,
       table.type,
     ),
+    companyIdUnique: unique("approvals_company_id_uq").on(table.companyId, table.id),
   }),
 );

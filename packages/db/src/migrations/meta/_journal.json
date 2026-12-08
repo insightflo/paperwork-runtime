@@ -1058,6 +1058,13 @@
       "when": 1796700000000,
       "tag": "0151_endpoint_task_thread_link",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1796800000000,
+      "tag": "0152_approval_grant_scopes",
+      "breakpoints": true
     }
   ]
 }
