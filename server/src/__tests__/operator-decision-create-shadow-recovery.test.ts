@@ -17,6 +17,10 @@ import {
 } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { operatorDecisionWriteService } from "../services/operator-decisions-write.js";
+import { buildRecoveryFailureFingerprint, type RecoveryAnalysisTarget } from "../services/recovery/recovery-analyst-collect.js";
+import { runRecoveryAnalysis } from "../services/recovery/recovery-analyst-run.js";
+import { runWithRecoveryPostCommitScope, scheduleRecoveryAnalysisPostCommit } from "../services/recovery/recovery-post-commit.js";
+import type { RecoveryOption } from "../services/recovery/recovery-option-schema.js";
 
 let db: Db;
 let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
@@ -159,7 +163,7 @@ describe("operator decision create shadow recovery trigger", () => {
       companyId: seed.company.id,
       missionId: seed.mission.id,
       workflowRunId: seed.run.id,
-      shadow: true,
+      shadow: false,
     });
     expect(await decisionRow(created.decision.id)).toEqual(before);
   });
@@ -190,12 +194,71 @@ describe("operator decision create shadow recovery trigger", () => {
 
     expect(created.replayed).toBe(false);
     const analysis = await waitForShadowAnalysis(seed.mission.id);
-    expect(analysis).toMatchObject({ status: "failed", shadow: true });
+    expect(analysis).toMatchObject({ status: "failed", shadow: false });
     expect(analysis.error).toContain("structured_llm_not_configured");
     expect(await decisionRow(created.decision.id)).toMatchObject({
       id: created.decision.id,
       status: "pending",
       result: null,
     });
+  });
+
+  it("defers post-commit triggers across nested tx/root scopes, drops on rollback, and isolates errors", async () => {
+    const calls: Array<{ rootDb: Db; target: RecoveryAnalysisTarget }> = [];
+    const target: RecoveryAnalysisTarget = { companyId: "co-1", missionId: "m-1", workflowRunId: "r-1" };
+    await runWithRecoveryPostCommitScope(db, async () => {
+      await db.transaction(async (tx) => {
+        await runWithRecoveryPostCommitScope(tx as unknown as Db, async () => {
+          scheduleRecoveryAnalysisPostCommit(tx as unknown as Db, target);
+          scheduleRecoveryAnalysisPostCommit(tx as unknown as Db, target);
+        });
+      });
+      await runWithRecoveryPostCommitScope(db, async () => {
+        scheduleRecoveryAnalysisPostCommit(db, target);
+      }, (rootDb, t) => calls.push({ rootDb, target: t }));
+      expect(calls).toHaveLength(0);
+    }, (rootDb, t) => calls.push({ rootDb, target: t }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.rootDb).toBe(db);
+    expect(calls[0]?.target).toEqual(target);
+
+    const aborted: RecoveryAnalysisTarget[] = [];
+    await expect(runWithRecoveryPostCommitScope(db, async () => {
+      await runWithRecoveryPostCommitScope(db, async () => {
+        scheduleRecoveryAnalysisPostCommit(db, target);
+      });
+      throw new Error("rollback");
+    }, (_rootDb, t) => aborted.push(t))).rejects.toThrow("rollback");
+    expect(aborted).toHaveLength(0);
+    expect(() => scheduleRecoveryAnalysisPostCommit(db, target, () => { throw new Error("boom"); })).not.toThrow();
+  });
+
+  it("returns persisted options and optionCount for a completed dedup hit", async () => {
+    const seed = await seedFailure();
+    const fingerprint = buildRecoveryFailureFingerprint({
+      stepId: "publish", errorCode: "shadow-test-failure", resourceRef: seed.issue.id,
+    });
+    const options: RecoveryOption[] = [{
+      optionId: "opt-dedup01",
+      cause: { summary: "persisted cause", fingerprint, evidenceRefs: ["stepRun:seed"] },
+      previousAttempts: [],
+      action: { type: "cms.intent.reapply", args: { commandKey: "doc:1", releaseId: "rel-1", versionId: 1 } },
+      preconditions: ["recorded intent exists"],
+      expectedOutcome: "publish completes",
+      risk: "low",
+      executor: "system",
+      needsHuman: false,
+      whyThisResolvesCause: "idempotent reapply closes gap",
+      cost: { runs: 0, tokens: 0, externalCalls: 1 },
+    }];
+    const [analysis] = await db.insert(recoveryAnalyses).values({
+      companyId: seed.company.id, missionId: seed.mission.id, workflowRunId: seed.run.id,
+      fingerprint, options, model: "persisted-model", status: "completed", shadow: false,
+    }).returning();
+    const result = await runRecoveryAnalysis(db, {
+      companyId: seed.company.id, missionId: seed.mission.id, workflowRunId: seed.run.id, stepRunId: seed.stepRun.id,
+    });
+    expect(result).toMatchObject({ status: "completed", deduplicated: true, analysisId: analysis!.id, fingerprint, optionCount: 1 });
+    expect(result.options).toEqual(options);
   });
 });

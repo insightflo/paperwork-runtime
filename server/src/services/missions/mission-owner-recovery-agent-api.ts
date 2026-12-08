@@ -18,6 +18,7 @@ import { classifyNonRestartableFailure, MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_F
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
 import { readMissionScheduleHorizon } from "./mission-schedule-horizon.js";
 import { isExactOwnerHumanReplay, lockOwnerHumanSubmission, recordOwnerHumanSubmission, type OwnerHumanSubmissionInput } from "./owner-human-request-submit.js";
+import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
 export type OwnerRecoveryApiActor = {
   readonly actorType: "agent" | "user";
@@ -76,7 +77,7 @@ export async function submitMissionOwnerDecision(input: {
   readonly actor: OwnerRecoveryApiActor;
   readonly data: MissionOwnerDecisionSubmit;
 }): Promise<SubmittedMissionOwnerDecision> {
-  const committed = await input.db.transaction(async (tx) => {
+  const committed = await runWithRecoveryPostCommitScope(input.db, () => input.db.transaction(async (tx) => {
     // Acquire the human scope's full native lock prefix before the existing authorizer can
     // lock an issue/step. Pointer locks are deliberately deferred until checkout is authorized.
     const humanAuthority = await lockOwnerHumanSubmission(tx, input.issueId, input.actor, input.data);
@@ -245,7 +246,7 @@ export async function submitMissionOwnerDecision(input: {
       operatorDecisionId = card.decision.id;
     }
     return { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId };
-  });
+  }));
   const { recorded, human, issue, sourceIssueOriginKind, submission, operatorDecisionId } = committed;
   if (human?.humanInserted && human.humanPayload) {
     publishHumanOperatorRequestEvent(issue.companyId, human.humanPayload);

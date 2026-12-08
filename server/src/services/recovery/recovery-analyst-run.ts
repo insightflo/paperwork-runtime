@@ -127,6 +127,7 @@ export type RecoveryAnalysisRunResult = {
   analysisId?: string;
   fingerprint?: string;
   optionCount?: number;
+  options?: RecoveryOption[];
   error?: string;
 };
 
@@ -166,13 +167,18 @@ export async function runRecoveryAnalysis(
     const input = await collect(db, target);
     if (!input) return { status: "skipped", deduplicated: false, error: "failure_context_not_found" };
     const fingerprint = input.failure.fingerprint;
-    const existing = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status })
+    const existing = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status, options: recoveryAnalyses.options })
       .from(recoveryAnalyses)
       .where(and(eq(recoveryAnalyses.missionId, target.missionId), eq(recoveryAnalyses.fingerprint, fingerprint)))
       .limit(1);
     if (existing.length > 0) {
-      return { status: existing[0]!.status === "running" ? "skipped" : existing[0]!.status as "completed" | "failed",
-        deduplicated: true, analysisId: existing[0]!.id, fingerprint };
+      const row = existing[0]!;
+      return {
+        status: row.status === "running" ? "skipped" : row.status as "completed" | "failed",
+        deduplicated: true, analysisId: row.id, fingerprint,
+        ...(row.status === "completed" && Array.isArray(row.options)
+          ? { options: row.options as RecoveryOption[], optionCount: row.options.length } : {}),
+      };
     }
     const modelConfig = await resolveConfiguredModel(db, deps);
     const modelName = modelConfig.model ?? "unconfigured";
@@ -188,10 +194,14 @@ export async function runRecoveryAnalysis(
       shadow: deps.shadow !== false,
     }).onConflictDoNothing().returning({ id: recoveryAnalyses.id });
     if (!claim) {
-      const [row] = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status }).from(recoveryAnalyses)
+      const [row] = await db.select({ id: recoveryAnalyses.id, status: recoveryAnalyses.status, options: recoveryAnalyses.options }).from(recoveryAnalyses)
         .where(and(eq(recoveryAnalyses.missionId, target.missionId), eq(recoveryAnalyses.fingerprint, fingerprint))).limit(1);
-      return { status: row?.status === "completed" ? "completed" : row?.status === "failed" ? "failed" : "skipped",
-        deduplicated: true, analysisId: row?.id, fingerprint };
+      return {
+        status: row?.status === "completed" ? "completed" : row?.status === "failed" ? "failed" : "skipped",
+        deduplicated: true, analysisId: row?.id, fingerprint,
+        ...(row?.status === "completed" && Array.isArray(row.options)
+          ? { options: row.options as RecoveryOption[], optionCount: row.options.length } : {}),
+      };
     }
 
     const finish = async (fields: Partial<typeof recoveryAnalyses.$inferInsert>) => {
@@ -257,7 +267,7 @@ export async function runRecoveryAnalysis(
       }
       await finish({ options: validation.options, model: completion.model || modelConfig.model, durationMs, status: "completed", error: null });
       emitRecoverySpan({ responseModel: completion.model || modelConfig.model, usage: completion.usage, options: validation.options, droppedCount: validation.dropped.length });
-      return { status: "completed", deduplicated: false, analysisId: claim.id, fingerprint, optionCount: validation.options.length };
+      return { status: "completed", deduplicated: false, analysisId: claim.id, fingerprint, optionCount: validation.options.length, options: validation.options };
     } catch (error) {
       const durationMs = Math.max(0, Math.round(now() - started));
       const msg = errorText(error);
@@ -274,6 +284,12 @@ export async function runRecoveryAnalysis(
     logger.warn({ err: error, missionId: target.missionId }, "shadow recovery analysis aborted before claim");
     return { status: "failed", deduplicated: false, error: errorText(error) };
   }
+}
+
+export function triggerRecoveryAnalysisLive(db: Db, target: RecoveryAnalysisTarget): void {
+  void runRecoveryAnalysis(db, target, { shadow: false }).catch((error) => {
+    logger.warn({ err: error, missionId: target.missionId }, "live recovery analysis trigger failed");
+  });
 }
 
 export function triggerRecoveryAnalysisShadow(db: Db, target: RecoveryAnalysisTarget): void {
