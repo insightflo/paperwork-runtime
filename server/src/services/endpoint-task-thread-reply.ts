@@ -9,7 +9,8 @@ const MAX_BODY_CHARS = 1_500;
 const TRUNCATED = "... [truncated]";
 const SENSITIVE_KEY_RE = /(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)/i;
 const KV_ASSIGN_RE = /(?<![\w.-])([\w.-]+)\s*=\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&\r\n]+)/g;
-const JSON_PAIR_RE = /(["'])([\w.-]+)\1\s*:\s*(?:"([^"\r\n]*)"?|'([^'\r\n]*)'?|(-?\d+(?:\.\d+)?))/g;
+// Optional closing quotes redact truncated values; unquoted bare values omit quotes in [REDACTED].
+const JSON_PAIR_RE = /(["'])([\w.-]+)\1\s*:\s*(?:"([^"\r\n]*)"?|'([^'\r\n]*)'?|([^\s,{}\[\]"'\r\n]+))/g;
 
 function redactEndpointReplyText(input: string): string {
   return redactSecretText(input)

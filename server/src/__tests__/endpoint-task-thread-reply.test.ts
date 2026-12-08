@@ -154,6 +154,11 @@ describe("endpoint task thread replies", () => {
         "UNQUOTED_TOKEN=abc'def'ghi",
         "{\"refreshToken\": \"refresh-secret-99\", \"client_secret\": \"cs-val\", \"api_key\": 987654}",
         "\"cut_secret\": \"truncated-json-val",
+        "\"access_token\": 5f3e2d1a",
+        "{\"data\":{\"access_token\":\"my-secret-token\"}}",
+        "{\"items\":[{\"password\":\"hunter2-nested\"}]}",
+        "{\"tokens\":{\"access_token\":\"nested-xyz-val\"}}",
+        "{\"data\": {\"access_token\": \"spaced-secret-token\"}, \"items\": [{\"password\": \"hunter2-secret\"}], \"tokens\": {\"api_key\": \"spaced-key-999\"}}",
         "before ``` injected fence ``` after",
       ].join("\n"),
     });
@@ -162,6 +167,8 @@ describe("endpoint task thread replies", () => {
     for (const leaked of [
       "db-secret-val", "quoted token val", "single-quoted-key", "unclosed-pass-val",
       "abc'def'ghi", "def'ghi", "refresh-secret-99", "cs-val", "987654", "truncated-json-val",
+      "5f3e2d1a", "f3e2d1a", "my-secret-token", "hunter2-nested", "nested-xyz-val",
+      "spaced-secret-token", "hunter2-secret", "spaced-key-999",
     ]) {
       expect(body).not.toContain(leaked);
     }
@@ -173,6 +180,11 @@ describe("endpoint task thread replies", () => {
     expect(body).toContain("\"refreshToken\": \"[REDACTED]\"");
     expect(body).toContain("\"api_key\": [REDACTED]");
     expect(body).toContain("\"cut_secret\": \"[REDACTED]\"");
+    expect(body).toContain("\"access_token\": [REDACTED]");
+    expect(body).toContain("{\"data\":{\"access_token\": \"[REDACTED]\"}}");
+    expect(body).toContain("{\"items\":[{\"password\": \"[REDACTED]\"}]}");
+    expect(body).toContain("{\"tokens\":{\"access_token\": \"[REDACTED]\"}}");
+    expect(body).toContain("{\"data\": {\"access_token\": \"[REDACTED]\"}, \"items\": [{\"password\": \"[REDACTED]\"}], \"tokens\": {\"api_key\": \"[REDACTED]\"}}");
     // Only the two wrapper fences should contain literal ```
     expect((body.match(/```/g) ?? [])).toHaveLength(2);
     expect(body).toContain("`\u200b`\u200b`");
