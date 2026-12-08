@@ -59,10 +59,13 @@ export const personalEndpointTasks = pgTable("personal_endpoint_tasks", {
   deviceFk: foreignKey({ name: "personal_endpoint_tasks_device_fk", columns: [t.companyId, t.deviceId],
     foreignColumns: [personalEndpointBots.companyId, personalEndpointBots.deviceId] }).onDelete("cascade"),
   pendingIdx: index("personal_endpoint_tasks_pending_idx").on(t.companyId, t.deviceId, t.status, t.createdAt, t.taskId),
+  // Drizzle 0.38.4 omits partial-column ON DELETE SET NULL ("collab_channel_id", "collab_thread_id"); enforced by 0151 DDL (PG15+).
   collabThreadFk: foreignKey({ name: "personal_endpoint_tasks_collab_thread_fk", columns: [t.companyId, t.collabChannelId, t.collabThreadId],
     foreignColumns: [collabThreads.companyId, collabThreads.channelId, collabThreads.id] }),
   threadLinkCheck: check("personal_endpoint_tasks_thread_link_check",
     sql`(${t.collabChannelId} IS NULL AND ${t.collabThreadId} IS NULL) OR (${t.collabChannelId} IS NOT NULL AND ${t.collabThreadId} IS NOT NULL)`),
+  collabThreadFkIdx: index("personal_endpoint_tasks_collab_thread_fk_idx").on(t.companyId, t.collabChannelId, t.collabThreadId)
+    .where(sql`${t.collabThreadId} IS NOT NULL`),
   threadReplyIdx: index("personal_endpoint_tasks_thread_reply_idx").on(t.companyId, t.collabThreadId, t.taskId)
     .where(sql`${t.collabThreadId} IS NOT NULL AND ${t.replyPostedAt} IS NULL`),
   kindCheck: check("personal_endpoint_tasks_kind_check", sql`${t.kind} IN ('read_file', 'write_file', 'list_dir', 'shell_exec')`),
