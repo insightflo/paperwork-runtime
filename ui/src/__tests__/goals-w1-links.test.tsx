@@ -29,6 +29,7 @@ vi.mock("@/lib/router", () => ({
       {children}
     </a>
   ),
+  useLocation: () => ({ pathname: "/missions" }),
   useNavigate: () => vi.fn(),
 }));
 

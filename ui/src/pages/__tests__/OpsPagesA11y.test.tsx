@@ -53,7 +53,7 @@ describe.each(pages)("%s accessibility contracts", (page) => {
 
   it("links every input and select trigger to a nonempty accessible label", () => {
     const controls = openings.filter((node) => /^(input|Input|select|SelectTrigger|textarea|Textarea)$/.test(node.tagName.getText()));
-    expect(controls).toHaveLength(page === "SchedulerConfig" ? 4 : 0);
+    expect(controls).toHaveLength(page === "SchedulerConfig" ? 4 : page === "HumanOperator" ? 1 : 0);
     for (const control of controls) {
       const id = attr(control, "id");
       const label = elements.find((node) => id && node.openingElement.tagName.getText() === "label"
@@ -66,7 +66,7 @@ describe.each(pages)("%s accessibility contracts", (page) => {
     const buttons = elements.filter((node) => /^(button|Button)$/.test(node.openingElement.tagName.getText())
       && !node.openingElement.attributes.properties.some((item) => ts.isJsxAttribute(item) && item.name.getText() === "asChild"));
     const icons = buttons.filter((node) => !node.children.some(hasText));
-    expect(icons).toHaveLength(page === "SchedulerConfig" ? 2 : 0);
+    expect(icons).toHaveLength(page === "SchedulerConfig" ? 2 : page === "HumanOperator" ? 1 : 0);
     for (const button of buttons) {
       expect(attr(button.openingElement, "type"), button.getText()).toBe(
         button.children.some((node) => node.getText().includes("Create schedule")) ? "submit" : "button",

@@ -52,7 +52,11 @@ export function PriorityIcon({ priority, onChange, className, showLabel }: Prior
     <button
       type="button"
       aria-label={`Change priority: ${config.label}`}
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen((prev) => !prev);
+      }}
       className={cn(
         "inline-flex items-center cursor-pointer rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         showLabel ? "gap-1.5 hover:bg-accent/50 px-1 -mx-1 py-0.5" : "justify-center"

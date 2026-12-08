@@ -95,6 +95,51 @@ describe("StatusIcon and PriorityIcon keyboard accessibility", () => {
       expect(btn.getAttribute("aria-label")?.trim()).toBeTruthy();
     }
   });
+
+  it.each([
+    {
+      name: "StatusIcon",
+      node: (onChange: (value: string) => void) => <StatusIcon status="todo" onChange={onChange} />,
+      ariaLabel: "Change status: 대기",
+      optionText: "진행 중",
+      expectedValue: "in_progress",
+    },
+    {
+      name: "PriorityIcon",
+      node: (onChange: (value: string) => void) => <PriorityIcon priority="medium" onChange={onChange} />,
+      ariaLabel: "Change priority: Medium",
+      optionText: "High",
+      expectedValue: "high",
+    },
+  ])("prevents anchor default navigation and toggles Radix Popover cleanly for $name inside <a href>", async ({ node, ariaLabel, optionText, expectedValue }) => {
+    const onLinkClick = vi.fn();
+    const onChange = vi.fn();
+    await renderNode(<a href="/issues/1" onClick={onLinkClick}>{node(onChange)}</a>);
+
+    const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${ariaLabel}"]`)!;
+    const openEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => { trigger.dispatchEvent(openEvent); });
+    expect(openEvent.defaultPrevented).toBe(true);
+    expect(onLinkClick).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-slot="popover-content"]')?.textContent).toContain(optionText);
+
+    const closeEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => { trigger.dispatchEvent(closeEvent); });
+    expect(closeEvent.defaultPrevented).toBe(true);
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const reopenEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => { trigger.dispatchEvent(reopenEvent); });
+    expect(reopenEvent.defaultPrevented).toBe(true);
+    const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-slot="popover-content"] button'))
+      .find((btn) => btn.textContent?.trim() === optionText);
+    expect(option).toBeDefined();
+    await act(async () => { option!.click(); });
+    expect(onChange).toHaveBeenCalledWith(expectedValue);
+    expect(onLinkClick).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+  });
 });
 
 describe("IssuesActiveFiltersBar", () => {
