@@ -9,6 +9,7 @@ import { asRecord, trimmedString } from "./supervision-helpers.js";
 import { prepareSupervisionMissions } from "./supervision-lifecycle.js";
 import { loadActiveSupervisionData } from "./supervision-active-data.js";
 import { isPlanSubmissionRecoveryIssueStatus } from "./supervision-support.js";
+import { hasActiveMissionOwnerExecution } from "./dead-target-owner-liveness.js";
 import type { ActiveMissionOwnerSupervisionResult, MissionOwnerSupervisionResult } from "./supervision-types.js";
 
 export function createRunActiveMissionOwnerSupervision({ db, deps, ownerActions, runMainExecutorSupervision }: {
@@ -70,6 +71,14 @@ export function createRunActiveMissionOwnerSupervision({ db, deps, ownerActions,
         planQaVerdictKeys,
         boardWaiting,
       } = await loadActiveSupervisionData(db, companyId, rowMissionIds, staleCutoff);
+      const ownerExecutionActiveByMissionId = new Map<string, boolean>();
+      const ownerExecutionActive = async (missionId: string, ownerAgentId: string) => {
+        const cached = ownerExecutionActiveByMissionId.get(missionId);
+        if (cached !== undefined) return cached;
+        const active = (await hasActiveMissionOwnerExecution(db, { companyId, missionId, ownerAgentId, now })).active;
+        ownerExecutionActiveByMissionId.set(missionId, active);
+        return active;
+      };
       const planMaterializationGapMissionIds = new Set(
         rows.map((row) => row.id)
           .filter((missionId) => {
@@ -188,7 +197,9 @@ export function createRunActiveMissionOwnerSupervision({ db, deps, ownerActions,
 
       for (const row of rows) {
         const snapshot = snapshots[row.id];
-        const hasSupervisionUnit = snapshot?.units.some((unit) => ACTIVE_SUPERVISION_EXECUTION_STATUSES.has(unit.status) && isActiveSupervisionExecutionStatus(unit.status));
+        const supervisionUnits = (snapshot?.units ?? []).filter((unit) => ACTIVE_SUPERVISION_EXECUTION_STATUSES.has(unit.status) && isActiveSupervisionExecutionStatus(unit.status));
+        const hasLiveSupervisionUnit = supervisionUnits.some((unit) => unit.status === "pending" || unit.status === "running");
+        const hasSupervisionUnit = hasLiveSupervisionUnit || (supervisionUnits.length > 0 && !(await ownerExecutionActive(row.id, row.ownerAgentId)));
         const units = snapshot?.units ?? [];
         const settlementPending = !hasSupervisionUnit
           && units.length > 0

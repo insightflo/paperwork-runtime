@@ -11,8 +11,9 @@
 //   tool recovery no_op 처리). 카드 생성: mission-owner-human-input-card.ts(moi1:{eventId} 멱등).
 // [수정시 주의] 마커/claim 키는 (company, owner-action, 결정종류, 대상) 조합으로만 구성 — 특정
 //   이슈 하드코딩 금지. 살아있는 대상 재시도·owner 수동 결정 자유·감시 주기는 이 모듈이 바꾸지 않는다.
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
+  issues,
   workflowTransitionEvents,
   type Db,
 } from "@paperwork/db";
@@ -25,6 +26,7 @@ import {
 import { hasEnoughActionableOptions } from "./terminal-recovery-card-options.js";
 import { findDeadTargetClaimCard, findNewDeadTargetGenerationAfter } from "./dead-target-run-lookup.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
+import { hasActiveMissionOwnerExecution } from "./dead-target-owner-liveness.js";
 
 export { hasNewerActiveMissionWorkflowRun };
 
@@ -136,6 +138,20 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
   if (!anchor) return { ensured: false, reason: "no-open-anchor-issue" };
   if (!input.ownerAgentId) return { ensured: false, reason: "owner-agent-missing" };
   const ownerAgentId = input.ownerAgentId;
+  const [ownerAction] = await db
+    .select({ originId: issues.originId })
+    .from(issues)
+    .where(and(eq(issues.id, input.ownerActionIssueId), eq(issues.companyId, input.companyId), eq(issues.missionId, input.missionId)))
+    .limit(1);
+  const sourceCandidates = input.sourceIssueId
+    ? [...new Set([input.sourceIssueId, ownerAction?.originId].filter((id): id is string => Boolean(id)))]
+    : [];
+  const missionScopedSourceIds = new Set(sourceCandidates.length > 0
+    ? (await db.select({ id: issues.id }).from(issues).where(and(
+      eq(issues.companyId, input.companyId), eq(issues.missionId, input.missionId), inArray(issues.id, sourceCandidates),
+    ))).map((row) => row.id)
+    : []);
+  const cardSourceIssueId = sourceCandidates.find((id) => missionScopedSourceIds.has(id)) ?? null;
   const baseClaimKey = [
     OWNER_DEAD_TARGET_ESCALATION_EVENT,
     input.ownerActionIssueId,
@@ -158,7 +174,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
       kind: OWNER_DEAD_TARGET_ESCALATION_EVENT,
       ownerActionIssueId: input.ownerActionIssueId,
       anchorIssueId: anchor.id,
-      sourceIssueId: input.sourceIssueId,
+      sourceIssueId: cardSourceIssueId,
       loopKey: input.loopKey,
     },
   });
@@ -170,7 +186,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     loopKey: input.loopKey,
     ownerActionIssueId: input.ownerActionIssueId,
     anchorId: anchor.id,
-    sourceIssueId: input.sourceIssueId,
+    sourceIssueId: cardSourceIssueId,
     workflowRunId: input.workflowRunId ?? null,
     reason: input.reason,
     evidence: input.evidence,
@@ -186,11 +202,18 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     companyId: input.companyId,
     missionId: input.missionId,
     ownerActionIssueId: input.ownerActionIssueId,
-    sourceIssueId: input.sourceIssueId,
+    sourceIssueId: cardSourceIssueId,
     cardContextWorkflowRunId: cardContext.directRunBound ? cardContext.workflowRunId : null,
   })) {
     return { ensured: false, reason: "superseded-by-newer-active-run" };
   }
+  const ownerExecution = await hasActiveMissionOwnerExecution(db, {
+    companyId: input.companyId,
+    missionId: input.missionId,
+    ownerAgentId,
+    anchorIssueIds: [input.ownerActionIssueId, input.sourceIssueId].filter((id): id is string => Boolean(id)),
+  });
+  if (ownerExecution.active) return { ensured: false, reason: "owner-run-active" };
   let claimed = await db
     .insert(workflowTransitionEvents)
     .values(escalationEvent(baseClaimKey))
