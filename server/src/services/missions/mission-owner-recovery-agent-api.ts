@@ -12,13 +12,14 @@ import { MISSION_OWNER_DECISION_OPTIONS } from "./mission-owner-recovery-events.
 import { publishHumanOperatorRequestEvent } from "./human-operator-alert-events.js";
 import { completeUnblockActionWithSourceHandback } from "./owner-action-completion.js";
 import { extractQaCapProducerIssueRef, isQaReworkCapOversightIssue } from "./qa-rework-cap-oversight.js";
-import { bumpPendingMissionHumanCard, createMissionOwnerHumanInputDecisionCard, findPendingMissionHumanCard, hasConcreteKoreanHumanReason, isGenericFallbackMissionHumanCard } from "./mission-owner-human-input-card.js";
+import { bumpPendingMissionHumanCard, createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
+import { evaluatePendingMissionHumanCardsForOwnerSubmission } from "./system-backstop-card-supersede.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
 import { hasConcreteHumanCardContent, assertOwnerHumanSubmissionAdmission } from "./owner-human-card-admission-guards.js";
 import { assessEscalationSubmissionQuality, type EscalationSubmissionQualityAssessment } from "./escalation-submission-quality.js";
 import { classifyNonRestartableFailure, MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED, SERVER_EXECUTABLE_CARD_ACTIONS, type CardActionRegistryEntry } from "./human-card-options-contract.js";
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
-import { readMissionScheduleHorizon } from "./mission-schedule-horizon.js";
+import { readMissionScheduleHorizon, shouldBlockPrematureScheduledHumanSubmission } from "./mission-schedule-horizon.js";
 import { isExactOwnerHumanReplay, lockOwnerHumanSubmission, recordOwnerHumanSubmission, type OwnerHumanSubmissionInput } from "./owner-human-request-submit.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
@@ -48,6 +49,9 @@ function toSubmission(data: MissionOwnerDecisionSubmit, oversight = false): Owne
   }
   if (data.structuredOptions !== undefined && !ownerDecisionRequestsHuman(data.decision)) {
     throw badRequest("structuredOptions requires decision=request_input or escalate");
+  }
+  if (data.humanRequest !== undefined && !ownerDecisionRequestsHuman(data.decision)) {
+    throw badRequest("humanRequest requires decision=request_input or escalate");
   }
   const targetAgentId = trimmed(data.targetAgentId);
   const evidence = typeof data.evidence === "string"
@@ -144,21 +148,19 @@ export async function submitMissionOwnerDecision(input: {
         );
       }
     }
-    // [R2 2026-11-08] 미션당 열린 사람 카드 1장: 대기 카드가 있으면 새 lifetime 을 거부(replay·fallback 교체 예외).
+    // [R2] 오너-authored 대기 카드는 거부하고, 기계적 backstop/fallback 만 concrete 오너 카드가 원자 교체한다.
     let supersedeFallbackPending = false;
-    if (needsHumanAlert && humanAuthority && effectiveSubmission.humanRequest) {
-      const pendingCard = await findPendingMissionHumanCard(tx, issue.companyId, humanAuthority.scope.missionId);
-      const canSupersedeFallback = Boolean(
-        pendingCard
-          && hasConcreteKoreanHumanReason(effectiveSubmission.reason)
-          && isGenericFallbackMissionHumanCard(pendingCard),
-      );
-      if (canSupersedeFallback) {
-        // [폴백 카드 교체 안전화] 커밋 전 트랜잭션에서 기존 카드를 미리 취소하지 않는다 —
-        //   커밋 후 createMissionOwnerHumanInputDecisionCard 가 단일 트랜잭션에서 회수+생성을
-        //   원자 수행하여 생성 실패 시에도 기존 pending 카드가 유실되지 않게 한다(재전송 replay 포함).
+    if (needsHumanAlert && humanAuthority) {
+      const pendingEvaluation = await evaluatePendingMissionHumanCardsForOwnerSubmission(tx as unknown as Db, {
+        companyId: issue.companyId, missionId: humanAuthority.scope.missionId,
+        submission: { reason: effectiveSubmission.reason, structuredOptions: effectiveSubmission.structuredOptions ?? null, humanRequest: effectiveSubmission.humanRequest ?? null },
+      });
+      if (pendingEvaluation.action === "supersede") {
+        // 커밋 전에 미리 취소하지 않는다 — 카드 생성기가 같은 트랜잭션에서 회수+생성을 원자 수행한다.
         supersedeFallbackPending = true;
-      } else if (pendingCard && !isHumanReplay) {
+      } else if (pendingEvaluation.action === "block" && !isHumanReplay
+        && effectiveSubmission.humanRequest !== undefined) {
+        const pendingCard = pendingEvaluation.blockingCard;
         await bumpPendingMissionHumanCard(input.db, issue.companyId, humanAuthority.scope.missionId)
           .catch(() => undefined); // 진단 메타데이터 — 거부 처리에는 영향 없음
         throw unprocessable(
@@ -187,18 +189,18 @@ export async function submitMissionOwnerDecision(input: {
       // [R4 2026-11-21] 스케줄 지평 게이트: 다음 예정 실행이 있고 연속 실패 < 2이면 첫 실패 상정 차단.
       if (!namesCurrentLifetime && !legacyInPlaceRepeat) {
         const horizon = await readMissionScheduleHorizon(
-          tx as unknown as Db, issue.companyId, humanAuthority.scope.missionId,
+          tx as unknown as Db, issue.companyId, humanAuthority.scope.missionId, new Date(), effectiveSubmission.evidence,
         );
-        if (horizon && horizon.consecutiveFailures < 2 && horizon.nextScheduledRunAt) {
+        if (horizon && shouldBlockPrematureScheduledHumanSubmission(horizon)) {
           throw unprocessable(
-            "이 미션은 스케줄이 다음 실행을 자동 생성합니다 — 첫 실패 사이클의 사람 상정은 성급합니다. no_action_waiting 또는 재시도 계열(retry_source_issue/replan_mission/recover_artifact)을 우선하고, 연속 실패가 누적되면 그 근거와 함께 다시 상정하세요.",
+            "이 미션은 스케줄이 다음 실행을 자동 생성합니다 — 첫 실패 사이클의 사람 상정은 성급합니다. 이 oversight 이슈에는 no_action_waiting을 기록하고, 연속 실패가 누적되면 그 근거와 함께 다시 상정하세요.",
             {
               code: "mission_owner_premature_human_submission",
               issueId: issue.id,
               missionId: humanAuthority.scope.missionId,
               workflowId: horizon.workflowId,
               consecutiveFailures: horizon.consecutiveFailures,
-              nextScheduledRun: horizon.nextScheduledRunAt.toISOString(),
+              nextScheduledRun: horizon.nextScheduledRunAt!.toISOString(),
               latestScheduledRunId: horizon.latestScheduledRunId,
               latestScheduledRunStatus: horizon.latestScheduledRunStatus,
               schedule: horizon.schedule,

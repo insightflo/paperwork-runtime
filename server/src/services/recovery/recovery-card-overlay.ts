@@ -7,12 +7,13 @@ import type { OperatorDecisionDefinition, OperatorDecisionOption } from "@paperw
 import type { RecoveryOption } from "@paperwork/shared/validators/recovery-option";
 import { contextualizeEscalationFailure } from "../missions/escalation-card-context.js";
 import { MISSION_OWNER_DECISION_SOURCE } from "../missions/mission-owner-decision-contract.js";
-import {
-  MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE, SYMPTOM_EVIDENCE_POINTER, SYMPTOM_STATUS_FALLBACK,
-} from "../missions/mission-owner-human-input-card.js";
+import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../missions/mission-owner-human-input-card.js";
 import { OWNER_HUMAN_SOURCE } from "../missions/owner-human-request-contract.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "../missions/workflow-restart-option.js";
 import { revalidateRecoveryOptionRisk } from "./recovery-risk-table.js";
+import {
+  applyRecoveryAnalysisTextOverlay, isStrippedSymptomText, matchAdmittedOptionId,
+} from "./recovery-card-overlay-text.js";
 
 type OperatorDecisionRow = typeof operatorDecisions.$inferSelect;
 type RecoveryAnalysisSlice = Pick<typeof recoveryAnalyses.$inferSelect, "companyId" | "missionId" | "workflowRunId" | "options">;
@@ -26,26 +27,7 @@ export type RecoveryCardOverlayResult = { title: string; description: string | n
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESTART_ID = WORKFLOW_RESTART_FROM_START_OPTION_ID;
 const NON_DESCRIPTIVE_EVENT_REASONS = new Set([MISSION_OWNER_DECISION_SOURCE, OWNER_HUMAN_SOURCE, "owner_human_request"]);
-const ESCALATION_OPTION_IDS = new Set([
-  "resume-this-run", "retry-revised-input", "reassign-owner", "replan-mission",
-  "cancel-mission", "replay-publish-intent", RESTART_ID,
-]);
-// Maps all 12 non-restart registered RECOVERY_RISK_TABLE action types to admitted card option IDs.
-const ACTION_TO_OPTION_IDS: Record<string, readonly string[]> = {
-  retry_source_issue: ["resume-this-run", "retry-revised-input"],
-  register_artifact_provenance: ["resume-this-run", "retry-revised-input"],
-  "cms.intent.reapply": ["replay-publish-intent", "resume-this-run", "retry-revised-input"],
-  resume_skipped_dependents: ["resume-this-run", "retry-revised-input"],
-  adopt_producer_edits: ["resume-this-run", "retry-revised-input"],
-  resume_mission: ["resume-this-run", "retry-revised-input"],
-  recover_artifact: ["resume-this-run", "retry-revised-input"],
-  reassign_owner: ["reassign-owner"],
-  modify_execution_input: ["retry-revised-input", "replan-mission"],
-  expand_cms_destination: ["retry-revised-input", "replan-mission"],
-  access_privileged_resource: ["retry-revised-input", "replan-mission"],
-  cancel_mission: ["cancel-mission"],
-};
-
+const ESCALATION_OPTION_IDS = new Set(["resume-this-run", "retry-revised-input", "reassign-owner", "replan-mission", "cancel-mission", "replay-publish-intent", RESTART_ID]);
 const asUuid = (v: unknown): string | null =>
   typeof v === "string" && UUID_RE.test(v.trim()) ? v.trim() : null;
 const nonEmpty = (v: unknown): string | null =>
@@ -69,11 +51,6 @@ function readSourceMeta(row: OperatorDecisionRow) {
     hasWorkflowRunId: rawRunId !== null,
     decisionKind: normalizeDecisionKind(ctx?.decisionKind),
   };
-}
-
-function isStrippedSymptomText(text: string | null | undefined): boolean {
-  const trimmed = typeof text === "string" ? text.trim() : "";
-  return !trimmed || trimmed.includes(SYMPTOM_EVIDENCE_POINTER) || trimmed.includes(SYMPTOM_STATUS_FALLBACK);
 }
 
 function isEscalationTargetCard(
@@ -181,15 +158,6 @@ export async function loadRecoveryCardOverlayFacts(
   return out;
 }
 
-function matchAdmittedOptionId(recoveryOpt: RecoveryOption, options: readonly OperatorDecisionOption[]): string | null {
-  const actionType = recoveryOpt.action.type.trim();
-  if (actionType === RESTART_ID) return null;
-  for (const id of ACTION_TO_OPTION_IDS[actionType] ?? []) {
-    if (id !== RESTART_ID && options.some((o) => o.id === id)) return id;
-  }
-  return null;
-}
-
 function promoteExclusiveRecommended(
   options: readonly OperatorDecisionOption[], targetId: string, reason: string, expectedOutcome?: string,
 ): OperatorDecisionOption[] {
@@ -207,15 +175,13 @@ function promoteExclusiveRecommended(
 }
 
 function pickValidatedOverlayOption(
-  rawOptions: unknown, admittedOptions: readonly OperatorDecisionOption[],
+  validOptions: readonly RecoveryOption[], admittedOptions: readonly OperatorDecisionOption[],
 ): { opt: RecoveryOption; targetId: string } | null {
-  if (!Array.isArray(rawOptions) || rawOptions.length === 0) return null;
   // Auto-recommend low-risk validated options only; high-risk actions (e.g. cancel_mission) stay operator-initiated.
-  for (const item of rawOptions) {
-    const checked = revalidateRecoveryOptionRisk(item);
-    if (checked.status !== "valid" || checked.option.risk !== "low" || checked.option.action.type === RESTART_ID) continue;
-    const targetId = matchAdmittedOptionId(checked.option, admittedOptions);
-    if (targetId) return { opt: checked.option, targetId };
+  for (const option of validOptions) {
+    if (option.risk !== "low" || option.action.type === RESTART_ID) continue;
+    const targetId = matchAdmittedOptionId(option, admittedOptions);
+    if (targetId) return { opt: option, targetId };
   }
   return null;
 }
@@ -230,26 +196,31 @@ export function overlayRecoveryAnalysisView(
   if (!isEscalationTargetCard(row, facts, baseOptions, baseDef.humanReview?.symptom)) return null;
 
   let title = row.title;
-  let description = row.description;
+  let description: string | null = row.description;
   let options = baseOptions;
-  const humanReview = baseDef.humanReview && typeof baseDef.humanReview === "object" ? { ...baseDef.humanReview } : undefined;
+  let humanReview = baseDef.humanReview && typeof baseDef.humanReview === "object" ? { ...baseDef.humanReview } : undefined;
   let changed = false;
 
-  const picked = pickValidatedOverlayOption(facts.analysis?.options, options);
+  const validOptions = (Array.isArray(facts.analysis?.options) ? facts.analysis.options : [])
+    .map((item) => revalidateRecoveryOptionRisk(item))
+    .filter((checked): checked is Extract<typeof checked, { status: "valid" }> => checked.status === "valid")
+    .map((checked) => checked.option);
+  const picked = pickValidatedOverlayOption(validOptions, options);
+  if (validOptions.length > 0) {
+    const overlaid = applyRecoveryAnalysisTextOverlay({
+      validOptions, pickedLowRiskOption: picked?.opt ?? null, description, humanReview, options,
+    });
+    if (overlaid.changed) {
+      description = overlaid.description;
+      humanReview = overlaid.humanReview;
+      options = overlaid.options;
+      changed = true;
+    }
+  }
   if (picked) {
     options = promoteExclusiveRecommended(
       options, picked.targetId, picked.opt.whyThisResolvesCause, picked.opt.expectedOutcome,
     );
-    const causeSummary = nonEmpty(picked.opt.cause.summary);
-    if (humanReview && causeSummary) {
-      if (isStrippedSymptomText(humanReview.symptom)) humanReview.symptom = clip(causeSummary, 240);
-      const existingInterp = nonEmpty(humanReview.interpretation);
-      if (!existingInterp) humanReview.interpretation = clip(causeSummary, 600);
-      else if (!existingInterp.includes(causeSummary.slice(0, 24))) {
-        humanReview.interpretation = clip(`${causeSummary} — ${existingInterp}`, 600);
-      }
-    }
-    if (isStrippedSymptomText(description) && causeSummary) description = clip(causeSummary, 2000);
     changed = true;
   }
 

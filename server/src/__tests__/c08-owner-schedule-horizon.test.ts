@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MissionOwnerDecisionSubmit } from "@paperwork/shared";
 import { agents, companies, createDb, heartbeatRuns, issues, missions,
-  operatorDecisions, workflowDefinitions, workflowRuns, workflowTerminalDecisions, type Db } from "@paperwork/db";
+  operatorDecisions, workflowDefinitions, workflowRuns, workflowStepRuns, workflowTerminalDecisions, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { workflowAgentApiRoutes } from "../routes/workflow-agent-api.js";
 import { errorHandler } from "../middleware/index.js";
@@ -105,6 +105,19 @@ describeDb("C08 schedule-horizon gate on owner human submissions", () => {
     await operatorDecisionWriteService(db).resolve(pending.id,
       { actionId: "approve", selectedOptionIds: ["approve"], comment: "테스트 응답" }, "board");
   }
+  async function addStep(runId: string, status = "failed", metadata: Record<string, unknown> = {}) {
+    await db.insert(workflowStepRuns).values({ workflowRunId: runId, stepId: "collect", status, metadata });
+  }
+  async function seriesRun(w: World, status: string, createdAt: Date, failedStep = false) {
+    const missionId = randomUUID(), runId = randomUUID();
+    await db.insert(missions).values({ id: missionId, companyId: w.companyId,
+      ownerAgentId: w.agentId, title: "Series", status: "active" });
+    await db.insert(workflowRuns).values({ id: runId, workflowId: w.workflowId,
+      companyId: w.companyId, missionId, triggeredBy: "scheduler", triggerSource: "schedule",
+      runDate: "2026-11-20", status, startedAt: createdAt, createdAt });
+    if (failedStep) await addStep(runId);
+    return runId;
+  }
 
   it("rejects a first-failure escalation while the schedule still recreates runs (422)", async () => {
     const w = await world();
@@ -161,5 +174,65 @@ describeDb("C08 schedule-horizon gate on owner human submissions", () => {
     const replaced = await post(w, keyed("sched-2", first.body.lifetimeId));
     expect(replaced.status, JSON.stringify(replaced.body)).toBe(201);
     expect(replaced.body.lifetimeId).not.toBe(first.body.lifetimeId);
+  });
+
+  it("escapes the 422/409 deadlock with idempotent no_action_waiting and no human card", async () => {
+    const w = await world();
+    expect((await post(w, keyed("deadlock-1"))).status).toBe(422);
+    const waiting: MissionOwnerDecisionSubmit = { decision: "no_action_waiting", reason: "다음 스케줄 실행을 기다림" };
+    const first = await post(w, waiting);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const replay = await post(w, waiting);
+    expect(replay.status, JSON.stringify(replay.body)).toBe(201);
+    expect(replay.body.eventId).toBe(first.body.eventId);
+    expect(await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, w.companyId))).toHaveLength(0);
+    for (const decision of ["retry_source_issue", "replan_mission"] as const) {
+      expect((await post(w, { decision })).status).toBe(409);
+    }
+    const targeted = await post(w, { decision: "no_action_waiting",
+      recoveryTarget: { kind: "issue", issueId: w.issueId } });
+    expect(targeted.status).toBe(409);
+  });
+
+  it("counts a checkpoint-paused running run plus a prior failed cycle as two failures", async () => {
+    const w = await world({ currentRunStatus: "running", priorFailedRuns: 1 });
+    await addStep(w.workflowRunId);
+    const res = await post(w, keyed("paused-2"));
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+  });
+
+  it("counts two overlapping checkpoint-paused running schedule cycles as consecutive failures", async () => {
+    const w = await world({ currentRunStatus: "running" });
+    await addStep(w.workflowRunId);
+    await seriesRun(w, "running", new Date(Date.now() - 24 * 60 * 60 * 1000), true);
+    const res = await post(w, keyed("paused-twice"));
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+  });
+
+  it("reports one transient checkpoint-paused failure and then accepts no_action_waiting", async () => {
+    const w = await world({ currentRunStatus: "running" });
+    await addStep(w.workflowRunId);
+    const blocked = await post(w, keyed("paused-1"));
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.details.consecutiveFailures).toBe(1);
+    const waiting = await post(w, { decision: "no_action_waiting", reason: "다음 스케줄 실행을 기다림" });
+    expect(waiting.status, JSON.stringify(waiting.body)).toBe(201);
+  });
+
+  it("accepts cycle-one escalation when the paused failure is a durable bytes mismatch", async () => {
+    const w = await world({ currentRunStatus: "running" });
+    await addStep(w.workflowRunId, "failed", {
+      toolInvocation: { dispatchError: "workproduct_selector_checkpoint_adoption_bytes_mismatch" },
+    });
+    const res = await post(w, keyed("bytes-mismatch"));
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+  });
+
+  it("keeps a superseded older failure at zero when a newer healthy schedule run is running", async () => {
+    const w = await world();
+    await seriesRun(w, "running", new Date(Date.now() + 60_000));
+    const res = await post(w, keyed("superseded"));
+    expect(res.status).toBe(422);
+    expect(res.body.details.consecutiveFailures).toBe(0);
   });
 });

@@ -1,16 +1,14 @@
-import { issues, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { issues, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import type { MissionRow } from "../missions.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
-import {
-  createMissionOwnerHumanInputDecisionCard,
-  MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
-} from "./mission-owner-human-input-card.js";
+import { createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
 import { isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
 import { TERMINAL_RECOVERY_ACTION_OPTIONS } from "./terminal-recovery-card-options.js";
 import type { IssueRow } from "./shared-types.js";
 import { MAX_SOURCE_ANCHORS } from "./unblock-source-eligibility.js";
+import { canEmitSystemBackstopCard } from "./dead-target-owner-liveness.js";
 
 const OWNER_UNBLOCK_CAP_ESCALATION_EVENT = "mission_owner_unblock_cap_escalation";
 
@@ -31,13 +29,6 @@ export async function ensureOwnerUnblockCapEscalation(db: Db, input: {
   workflowRunId: string | null;
 }): Promise<OwnerUnblockCapEscalation | null> {
   const { mission, source, latestAnchor } = input;
-  const [pendingMissionCard] = await db.select({ id: operatorDecisions.id }).from(operatorDecisions).where(and(
-    eq(operatorDecisions.companyId, mission.companyId),
-    eq(operatorDecisions.status, "pending"),
-    eq(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
-    sql`${operatorDecisions.sourceContext}->>'missionId' = ${mission.id}`)).limit(1);
-  if (pendingMissionCard) return null;
-
   const admission = await admitHumanCardForSource(db, mission.companyId, source.id);
   if (!admission.admit) return null;
   const [oversight] = await db.select().from(issues).where(and(
@@ -47,6 +38,13 @@ export async function ensureOwnerUnblockCapEscalation(db: Db, input: {
   if (!oversight || oversight.assigneeAgentId !== mission.ownerAgentId || isTerminalIssueStatus(oversight.status)) {
     return null;
   }
+  const gate = await canEmitSystemBackstopCard(db, {
+    companyId: mission.companyId,
+    missionId: mission.id,
+    ownerAgentId: mission.ownerAgentId,
+    anchorIssueIds: [source.id, latestAnchor.id],
+  });
+  if (!gate.allow) return null;
 
   const idempotencyKey = `owner-unblock-cap-escalation:v1:${mission.id}:${source.id}`;
   const claimed = await db.insert(workflowTransitionEvents).values({

@@ -149,6 +149,7 @@ export async function ensureStaleNativeRunBackstop(db: Db, input: {
     ownerActionIssueId: input.ownerActionIssue.id,
     sourceIssueId: null,
     workflowRunId: input.runId,
+    now,
     reason: `Native workflow run ${input.runId} is still ${input.runStatus} after ${input.staleAfterMinutes} minutes with no live step execution; terminal settlement stays with the reconciler — this card is the claim-once audit backstop.`,
     evidence: `run=${input.runId} status=${input.runStatus} steps=[${perStep}] staleSince=${staleSince}`,
   });
