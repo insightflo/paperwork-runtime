@@ -7,7 +7,8 @@ type EndpointStore = Pick<EndpointBotPairingService, "listEndpoints" | "enqueueL
 type AsyncTaskStore = Omit<EndpointStore, "enqueueLocalTask"> & {
   enqueueLocalTask(input: Parameters<EndpointStore["enqueueLocalTask"]>[0]): Promise<LocalTask>;
 };
-type DispatchInput<Store> = { companyId: string; messageText: string; store: Store; nowMs?: number };
+type DispatchInput<Store> = { companyId: string; messageText: string; store: Store; nowMs?: number;
+  collabChannelId?: string; collabThreadId?: string };
 const endpointTablesReady = new WeakMap<Db, Promise<void>>();
 
 type ReadKind = Extract<LocalTaskKind, "list_dir" | "read_file">;
@@ -91,7 +92,9 @@ export async function dispatchChannelMessageToEndpointDb(
   const endpoints = await listEndpointsDb(db, input.companyId, nowMs);
   const result = await dispatchChannelMessageToEndpoint({
     ...input, nowMs,
-    store: { listEndpoints: () => endpoints, enqueueLocalTask: (task) => enqueueLocalTaskDb(db, task) },
+    store: { listEndpoints: () => endpoints, enqueueLocalTask: (task) => enqueueLocalTaskDb(db, { ...task,
+      ...(input.collabChannelId && input.collabThreadId
+        ? { collabChannelId: input.collabChannelId, collabThreadId: input.collabThreadId } : {}) }) },
   });
   if (result.matched && result.ok) {
     globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(input.companyId, result.deviceId, result.taskId);
