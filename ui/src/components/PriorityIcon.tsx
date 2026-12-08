@@ -28,45 +28,62 @@ export function PriorityIcon({ priority, onChange, className, showLabel }: Prior
 
   const icon = (
     <span
+      aria-hidden={onChange || showLabel ? "true" : undefined}
       className={cn(
         "inline-flex items-center justify-center shrink-0",
         config.color,
-        onChange && !showLabel && "cursor-pointer",
         className
       )}
     >
-      <Icon className="h-3.5 w-3.5" />
+      <Icon className="size-3.5" aria-hidden="true" />
     </span>
   );
 
-  if (!onChange) return showLabel ? <span className="inline-flex items-center gap-1.5">{icon}<span className="text-sm">{config.label}</span></span> : icon;
+  if (!onChange) {
+    return showLabel ? (
+      <span className="inline-flex items-center gap-1.5">
+        {icon}
+        <span className="text-sm">{config.label}</span>
+      </span>
+    ) : icon;
+  }
 
-  const trigger = showLabel ? (
-    <button className="inline-flex items-center gap-1.5 cursor-pointer hover:bg-accent/50 rounded px-1 -mx-1 py-0.5 transition-colors">
+  const trigger = (
+    <button
+      type="button"
+      aria-label={`Change priority: ${config.label}`}
+      onClick={(e) => e.stopPropagation()}
+      className={cn(
+        "inline-flex items-center cursor-pointer rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        showLabel ? "gap-1.5 hover:bg-accent/50 px-1 -mx-1 py-0.5" : "justify-center"
+      )}
+    >
       {icon}
-      <span className="text-sm">{config.label}</span>
+      {showLabel && <span className="text-sm">{config.label}</span>}
     </button>
-  ) : icon;
+  );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent className="w-36 p-1" align="start">
+      <PopoverContent className="w-36 p-1" align="start" onClick={(e) => e.stopPropagation()}>
         {allPriorities.map((p) => {
           const c = priorityConfig[p]!;
           const PIcon = c.icon;
           return (
             <Button
               key={p}
+              type="button"
               variant="ghost"
               size="sm"
               className={cn("w-full justify-start gap-2 text-xs", p === priority && "bg-accent")}
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 onChange(p);
                 setOpen(false);
               }}
             >
-              <PIcon className={cn("h-3.5 w-3.5", c.color)} />
+              <PIcon className={cn("size-3.5", c.color)} aria-hidden="true" />
               {c.label}
             </Button>
           );

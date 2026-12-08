@@ -31,42 +31,60 @@ export function StatusIcon({ status, onChange, className, showLabel }: StatusIco
   const [open, setOpen] = useState(false);
   const colorClass = issueStatusIcon[status] ?? issueStatusIconDefault;
   const isDone = status === "done";
+  const label = statusLabel(status);
 
   const circle = (
     <span
+      aria-hidden={onChange || showLabel ? "true" : undefined}
       className={cn(
-        "relative inline-flex h-4 w-4 rounded-full border-2 shrink-0",
+        "relative inline-flex size-4 rounded-full border-2 shrink-0",
         colorClass,
-        onChange && !showLabel && "cursor-pointer",
         className
       )}
     >
       {isDone && (
-        <span className="absolute inset-0 m-auto h-2 w-2 rounded-full bg-current" />
+        <span className="absolute inset-0 m-auto size-2 rounded-full bg-current" />
       )}
     </span>
   );
 
-  if (!onChange) return showLabel ? <span className="inline-flex items-center gap-1.5">{circle}<span className="text-sm">{statusLabel(status)}</span></span> : circle;
+  if (!onChange) {
+    return showLabel ? (
+      <span className="inline-flex items-center gap-1.5">
+        {circle}
+        <span className="text-sm">{label}</span>
+      </span>
+    ) : circle;
+  }
 
-  const trigger = showLabel ? (
-    <button className="inline-flex items-center gap-1.5 cursor-pointer hover:bg-accent/50 rounded px-1 -mx-1 py-0.5 transition-colors">
+  const trigger = (
+    <button
+      type="button"
+      aria-label={`Change status: ${label}`}
+      onClick={(e) => e.stopPropagation()}
+      className={cn(
+        "inline-flex items-center cursor-pointer rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        showLabel ? "gap-1.5 hover:bg-accent/50 px-1 -mx-1 py-0.5" : "justify-center"
+      )}
+    >
       {circle}
-      <span className="text-sm">{statusLabel(status)}</span>
+      {showLabel && <span className="text-sm">{label}</span>}
     </button>
-  ) : circle;
+  );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent className="w-40 p-1" align="start">
+      <PopoverContent className="w-40 p-1" align="start" onClick={(e) => e.stopPropagation()}>
         {PAPERWORK_SELECTABLE_WORK_STATUSES.map((s) => (
           <Button
             key={s}
+            type="button"
             variant="ghost"
             size="sm"
             className={cn("w-full justify-start gap-2 text-xs", s === status && "bg-accent")}
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               onChange(s);
               setOpen(false);
             }}
