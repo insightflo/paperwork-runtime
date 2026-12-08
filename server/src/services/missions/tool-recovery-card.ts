@@ -25,6 +25,7 @@ import {
   loadOwnerRecoveryActionClasses, OWNER_ACTION_CLASS_CAP, OWNER_ACTION_CLASS_EVENT_TYPE,
   ownerRecoveryActionClassForStepRun,
 } from "./owner-action-class-cap.js";
+import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 export { MAX_TOOL_RECOVERY_ANCHORS_PER_STEP_RUN } from "./owner-action-class-cap.js";
 
 function nonhumanDecisionMatchesFailure(
@@ -53,7 +54,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
   stepRun: typeof workflowStepRuns.$inferSelect; step: WorkflowStep | null; workflowName: string;
 }, createIssue: (tx: Db, companyId: string, data: IssueCreateInput) => Promise<IssueRow>) {
   const fail = (): never => { throw conflict("Tool recovery card authority mismatch"); };
-  const result = await db.transaction(async (tx) => {
+  const result = await runWithRecoveryPostCommitScope(db, () => db.transaction(async (tx) => {
     // Shared closeout fence first: closeout order is fence -> mission row, and this
     // transaction may renew operator-visible human cards deeper in the same tx.
     await lockMissionTerminalFence(tx, input.mission.companyId, input.mission.id);
@@ -265,7 +266,7 @@ export async function ensureToolRecoveryCard(db: Db, deps: MissionServiceDeps, i
         requestKey: `owner-tool-renewal:v2:${stepRun.id}:${issue.id}` });
     }
     return { issue, created: true, classification, toolNames, actionClass };
-  });
+  }));
   if (result.created && result.issue && deps.onOwnerActionCreated) {
     void Promise.resolve(deps.onOwnerActionCreated({ mission: input.mission, issue: result.issue,
       sourceIssue: input.oversightIssue, reason: "tool_step_failure_recovery_created" }))

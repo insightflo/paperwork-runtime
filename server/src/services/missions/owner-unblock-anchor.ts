@@ -23,6 +23,7 @@ import {
   type OwnerUnblockCapEscalation,
 } from "./owner-unblock-cap-escalation.js";
 import { isIneligibleUnblockSourceIssue, loadIneligibleUnblockRunIds, MAX_SOURCE_ANCHORS } from "./unblock-source-eligibility.js";
+import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
 type OwnerUnblockAnchorDependencies = {
   db: Db;
@@ -48,7 +49,7 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
     options: { renewAfterNoActionWaiting?: boolean; governanceEvidence?: string[]; notifyOwner?: boolean } = {},
   ): Promise<IssueRow> {
     let suppressOwnerWake = false;
-    const result = await db.transaction(async (tx): Promise<EnsureOwnerUnblockResult> => {
+    const result = await runWithRecoveryPostCommitScope(db, () => db.transaction(async (tx): Promise<EnsureOwnerUnblockResult> => {
       // Shared closeout fence first: closeout order is fence -> mission row, and this
       // transaction may renew operator-visible human cards deeper in the same tx.
       await lockMissionTerminalFence(tx, observedMission.companyId, observedMission.id);
@@ -236,7 +237,7 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
           requestKey: `owner-anchor-renewal:v2:${current.lifetime.lifetimeId}` });
       }
       return { mission, source, issue, created: true };
-    });
+    }));
     if (result.capEscalation) {
       await createOwnerUnblockCapEscalationCard(db, {
         mission: result.mission, source: result.source, escalation: result.capEscalation,

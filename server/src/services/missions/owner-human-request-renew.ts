@@ -2,7 +2,7 @@
 // The producer owns the transaction (and any quality-prefix locks) and publishes only after
 // commit. This writer neither creates an anchor, submits an agent decision nor starts a run.
 import { and, eq } from "drizzle-orm";
-import { activityLog, agents, operatorDecisions, workflowTransitionEvents } from "@paperwork/db";
+import { activityLog, agents, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { conflict } from "../../errors.js";
 import { validateAndHashOperatorDecisionCreate } from "../operator-decision-result.js";
 import { buildMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
@@ -12,6 +12,7 @@ import { findPendingMissionHumanCard, withdrawPendingMissionHumanCard } from "./
 import { ownerHumanLifetimeSchema, type OwnerHumanTx } from "./owner-human-request-contract.js";
 import { renewOwnerHumanRequest } from "./owner-human-request-state.js";
 import { activePlanDecisionHash } from "../operator-decision-server-context.js";
+import { scheduleRecoveryAnalysisPostCommit } from "../recovery/recovery-post-commit.js";
 
 const fail = (): never => { throw conflict("Owner human request renewal conflict", {
   reason: "owner_human_request_renewal_mismatch",
@@ -76,6 +77,13 @@ export async function renewOwnerHumanRequestWithCard(tx: OwnerHumanTx, input: {
     requestedByAgentId: current.lifetime.authorAgentId, requestedByUserId: null,
   }).returning();
   if (!card) return fail();
+  if (previous.scope.missionId) {
+    scheduleRecoveryAnalysisPostCommit(tx as unknown as Db, {
+      companyId: input.companyId,
+      missionId: previous.scope.missionId,
+      ...(card.sourceContext?.workflowRunId ? { workflowRunId: card.sourceContext.workflowRunId } : {}),
+    });
+  }
   await connectOwnerHumanRequestCard(tx, guard, card.id);
   await tx.insert(activityLog).values({
     companyId: input.companyId, actorType: "system", actorId: "system:owner-human-request-renewal",
