@@ -76,9 +76,11 @@ export async function loadOperatorDecisionProjections(
   if (rows.length === 0) return [];
 
   const decisionIds = rows.map((row) => row.id);
-  const recoveryOverlayByDecisionId = await loadRecoveryCardOverlayFacts(db, rows);
-  const adviceFactsByDecisionId = await loadRecoveryAdviceFacts(db, rows);
-  const qaAdviceFactsByDecisionId = await loadQaRecoveryAdviceFacts(db, rows);
+  const [recoveryOverlayByDecisionId, adviceFactsByDecisionId, qaAdviceFactsByDecisionId] = await Promise.all([
+    loadRecoveryCardOverlayFacts(db, rows),
+    loadRecoveryAdviceFacts(db, rows),
+    loadQaRecoveryAdviceFacts(db, rows),
+  ]);
   const companyIds = uniqueIds(rows.map((row) => row.companyId));
   const companyLanguages = await db.select({ id: companies.id, defaultLanguage: companies.defaultLanguage })
     .from(companies).where(inArray(companies.id, companyIds));

@@ -154,23 +154,32 @@ describe("CARD-1c read-time recovery_analyses & legacy escalation overlay", () =
       {
         companyId: w3.company.id, missionId: w3.mission.id, workflowRunId: w3.runB.id,
         fingerprint: "fp-w3-live", status: "completed", shadow: false, model: "test", durationMs: 12,
-        options: [
-          makeRegisteredOption("cancel_mission", "high", "Destructive fallback", "Cancel"),
-          makeRegisteredOption("retry_source_issue", "low", "Low-risk unmapped on cancel-only card", "Do not promote cancel"),
-        ],
+        options: [makeRegisteredOption("cancel_mission", "high", "High-risk only fallback", "Cancel")],
       },
     ]);
-    const [afterCard, afterNonUuid, afterCancelOnly] = await loadOperatorDecisionProjections(
-      db, [card!, nonUuidRunCard!, cancelOnlyCard!],
+    const [w4, w5] = [await seedMissionWorld(), await seedMissionWorld()];
+    await db.insert(recoveryAnalyses).values([
+      { companyId: w4.company.id, missionId: w4.mission.id, workflowRunId: w4.runB.id, fingerprint: "fp-w4", status: "completed", shadow: false, model: "test", durationMs: 10, options: [makeRegisteredOption("retry_source_issue", "low", "HTTP 502 malformed guard", "Resume")] },
+      { companyId: w5.company.id, missionId: w5.mission.id, workflowRunId: w5.runB.id, fingerprint: "fp-w5", status: "completed", shadow: false, model: "test", durationMs: 10, options: [makeRegisteredOption("retry_source_issue", "low", "Run-scoped only", "Should not leak to run-less card")] },
+    ]);
+    const malformedDef = makeDefinition({ recommendedRestart: true });
+    delete (malformedDef.humanReview as unknown as Record<string, unknown>).interpretation;
+    const [malformedCard, runlessCard] = await db.insert(operatorDecisions).values([
+      { companyId: w4.company.id, requestKey: `moi1:${randomUUID()}`, requestHash: "hash-malformed", status: "pending", priority: "high", interactionType: "single_select", title: "레거시 카드", description: SYMPTOM_EVIDENCE_POINTER, sourceType: MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE, sourceId: randomUUID(), sourceContext: { missionId: w4.mission.id, workflowRunId: w4.runB.id, decisionKind: "escalate" }, definition: malformedDef, issueId: w4.issue.id, requestedByAgentId: w4.agent.id },
+      { companyId: w5.company.id, requestKey: `moi1:${randomUUID()}`, requestHash: "hash-runless", status: "pending", priority: "high", interactionType: "single_select", title: "런ID 없는 카드", description: "Concrete", sourceType: MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE, sourceId: randomUUID(), sourceContext: { missionId: w5.mission.id, decisionKind: "escalate" }, definition: makeDefinition({ symptom: "Concrete" }), issueId: w5.issue.id, requestedByAgentId: w5.agent.id },
+    ]).returning();
+    const [afterCard, afterNonUuid, afterCancelOnly, afterMalformed, afterRunless] = await loadOperatorDecisionProjections(
+      db, [card!, nonUuidRunCard!, cancelOnlyCard!, malformedCard!, runlessCard!],
     );
     const recOpts = afterCard!.view.definition.options.filter((o) => o.recommended === true);
     expect(recOpts).toHaveLength(1);
     expect(recOpts[0]?.id).toBe("resume-this-run");
     expect(recOpts[0]?.recommendationReason).toContain("실패 단계만 재개");
     expect(afterCard!.view.definition.humanReview?.symptom).toContain("HTTP 502");
-    // Non-UUID workflowRunId stays closed; high-risk cancel_mission is NOT mis-promoted when low-risk option exists.
     expect(afterNonUuid!.view.definition.options.some((o) => o.recommended)).toBe(false);
     expect(afterCancelOnly!.view.definition.options.some((o) => o.recommended)).toBe(false);
+    expect(afterMalformed!.view.definition.humanReview?.interpretation).toContain("HTTP 502");
+    expect(afterRunless!.view.definition.options.some((o) => o.recommended)).toBe(false);
 
     const [stored] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, card!.id));
     expect(stored?.requestHash).toBe("immutable-hash-runB");
@@ -236,6 +245,7 @@ describe("CARD-1c read-time recovery_analyses & legacy escalation overlay", () =
     );
     expect(pEsc!.view.title).toContain("HTTP 502");
     expect(pEsc!.view.description).toContain("generate-image");
+    expect(pEsc!.view.definition.humanReview?.recommendedNextStep).toBe("상세 근거를 확인해 주세요.");
     const recOpts = pEsc!.view.definition.options.filter((o) => o.recommended === true);
     expect(recOpts).toHaveLength(1);
     expect(recOpts[0]?.id).toBe("resume-this-run");

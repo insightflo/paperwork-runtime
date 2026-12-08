@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import {
   operatorDecisions, recoveryAnalyses, workflowRuns, workflowStepRuns, workflowTransitionEvents,
@@ -6,30 +6,26 @@ import {
 import type { OperatorDecisionDefinition, OperatorDecisionOption } from "@paperwork/shared/types/operator-decision";
 import type { RecoveryOption } from "@paperwork/shared/validators/recovery-option";
 import { contextualizeEscalationFailure } from "../missions/escalation-card-context.js";
+import { MISSION_OWNER_DECISION_SOURCE } from "../missions/mission-owner-decision-contract.js";
 import {
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE, SYMPTOM_EVIDENCE_POINTER, SYMPTOM_STATUS_FALLBACK,
 } from "../missions/mission-owner-human-input-card.js";
+import { OWNER_HUMAN_SOURCE } from "../missions/owner-human-request-contract.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "../missions/workflow-restart-option.js";
 import { revalidateRecoveryOptionRisk } from "./recovery-risk-table.js";
 
 type OperatorDecisionRow = typeof operatorDecisions.$inferSelect;
-type RecoveryAnalysisRow = typeof recoveryAnalyses.$inferSelect;
+type RecoveryAnalysisSlice = Pick<typeof recoveryAnalyses.$inferSelect, "companyId" | "missionId" | "workflowRunId" | "options">;
 
 export type RecoveryCardOverlayFacts = {
-  analysis: RecoveryAnalysisRow | null;
-  transitionDecision: string | null;
-  transitionReason: string | null;
-  transitionNextAction: string | null;
-  transitionEvidence: string | null;
-  failedStepSummaries: string[];
+  analysis: RecoveryAnalysisSlice | null; transitionDecision: string | null; transitionReason: string | null;
+  transitionNextAction: string | null; transitionEvidence: string | null; failedStepSummaries: string[];
 };
-export type RecoveryCardOverlayResult = {
-  title: string; description: string | null; definition: OperatorDecisionDefinition;
-};
+export type RecoveryCardOverlayResult = { title: string; description: string | null; definition: OperatorDecisionDefinition };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESTART_ID = WORKFLOW_RESTART_FROM_START_OPTION_ID;
-const NON_DESCRIPTIVE_EVENT_REASONS = new Set(["owner_recovery_api", "owner_human_request"]);
+const NON_DESCRIPTIVE_EVENT_REASONS = new Set([MISSION_OWNER_DECISION_SOURCE, OWNER_HUMAN_SOURCE, "owner_human_request"]);
 const ESCALATION_OPTION_IDS = new Set([
   "resume-this-run", "retry-revised-input", "reassign-owner", "replan-mission",
   "cancel-mission", "replay-publish-intent", RESTART_ID,
@@ -81,7 +77,8 @@ function isStrippedSymptomText(text: string | null | undefined): boolean {
 }
 
 function isEscalationTargetCard(
-  row: OperatorDecisionRow, facts: RecoveryCardOverlayFacts, options: readonly OperatorDecisionOption[],
+  row: OperatorDecisionRow, facts: RecoveryCardOverlayFacts,
+  options: readonly OperatorDecisionOption[], symptomText: string | null | undefined,
 ): boolean {
   const kind = readSourceMeta(row).decisionKind;
   if (kind === "request_input" || kind === "choice") return false;
@@ -89,7 +86,9 @@ function isEscalationTargetCard(
   const transitionKind = normalizeDecisionKind(facts.transitionDecision);
   if (transitionKind === "request_input" || transitionKind === "choice") return false;
   if (transitionKind === "escalate") return true;
-  return options.some((o) => ESCALATION_OPTION_IDS.has(o.id));
+  // Unknown kind fails closed unless the card both carries escalation options and stripped fallback copy.
+  return options.some((o) => ESCALATION_OPTION_IDS.has(o.id))
+    && (isStrippedSymptomText(row.description) || isStrippedSymptomText(symptomText));
 }
 
 function extractStepSummary(row: {
@@ -118,37 +117,36 @@ export async function loadRecoveryCardOverlayFacts(
   const eventIds = [...new Set(candidates.map((r) => asUuid(r.sourceId)).filter((v): v is string => Boolean(v)))];
   if (companyIds.length === 0) return out;
 
-  const analysisRows = missionIds.length > 0
-    ? await db.select().from(recoveryAnalyses).where(and(
-        inArray(recoveryAnalyses.companyId, companyIds), inArray(recoveryAnalyses.missionId, missionIds),
-        eq(recoveryAnalyses.status, "completed"), eq(recoveryAnalyses.shadow, false),
-      )).orderBy(desc(recoveryAnalyses.createdAt), desc(recoveryAnalyses.id))
-    : [];
+  const [analysisRows, eventRows, failedSteps] = await Promise.all([
+    missionIds.length > 0 ? db.select({
+      companyId: recoveryAnalyses.companyId, missionId: recoveryAnalyses.missionId,
+      workflowRunId: recoveryAnalyses.workflowRunId, options: recoveryAnalyses.options,
+    }).from(recoveryAnalyses).where(and(
+      inArray(recoveryAnalyses.companyId, companyIds), inArray(recoveryAnalyses.missionId, missionIds),
+      eq(recoveryAnalyses.status, "completed"), eq(recoveryAnalyses.shadow, false),
+    )).orderBy(desc(recoveryAnalyses.createdAt), desc(recoveryAnalyses.id)) : Promise.resolve([]),
+    eventIds.length > 0 ? db.select({
+      id: workflowTransitionEvents.id, companyId: workflowTransitionEvents.companyId,
+      decision: workflowTransitionEvents.decision, reason: workflowTransitionEvents.reason, payload: workflowTransitionEvents.payload,
+    }).from(workflowTransitionEvents).where(and(
+      inArray(workflowTransitionEvents.companyId, companyIds), inArray(workflowTransitionEvents.id, eventIds),
+    )) : Promise.resolve([]),
+    runIds.length > 0 ? db.select({
+      companyId: workflowRuns.companyId, workflowRunId: workflowStepRuns.workflowRunId,
+      stepId: workflowStepRuns.stepId, lastDispatchErrorSummary: workflowStepRuns.lastDispatchErrorSummary, metadata: workflowStepRuns.metadata,
+    }).from(workflowStepRuns).innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
+      .where(and(inArray(workflowRuns.companyId, companyIds), inArray(workflowStepRuns.workflowRunId, runIds), eq(workflowStepRuns.status, "failed")))
+      .orderBy(sql`${workflowStepRuns.lastDispatchErrorAt} DESC NULLS LAST`, asc(workflowStepRuns.stepId)) : Promise.resolve([]),
+  ]);
 
-  const eventRows = eventIds.length > 0
-    ? await db.select({
-        id: workflowTransitionEvents.id, companyId: workflowTransitionEvents.companyId,
-        decision: workflowTransitionEvents.decision, reason: workflowTransitionEvents.reason,
-        payload: workflowTransitionEvents.payload,
-      }).from(workflowTransitionEvents).where(and(
-        inArray(workflowTransitionEvents.companyId, companyIds), inArray(workflowTransitionEvents.id, eventIds),
-      ))
-    : [];
+  // Single O(1) index: run-scoped rows keyed by runId, mission-only rows keyed by "" (zero cross-run bleed).
+  const analysisByKey = new Map<string, RecoveryAnalysisSlice>();
+  for (const a of analysisRows) {
+    if (!Array.isArray(a.options) || a.options.length === 0) continue;
+    const key = `${a.companyId}|${a.missionId}|${a.workflowRunId ?? ""}`;
+    if (!analysisByKey.has(key)) analysisByKey.set(key, a);
+  }
   const eventByKey = new Map(eventRows.map((e) => [`${e.companyId}|${e.id}`, e]));
-
-  const failedSteps = runIds.length > 0
-    ? await db.select({
-        companyId: workflowRuns.companyId, workflowRunId: workflowStepRuns.workflowRunId,
-        stepId: workflowStepRuns.stepId, lastDispatchErrorSummary: workflowStepRuns.lastDispatchErrorSummary,
-        metadata: workflowStepRuns.metadata,
-      }).from(workflowStepRuns)
-        .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
-        .where(and(
-          inArray(workflowRuns.companyId, companyIds),
-          inArray(workflowStepRuns.workflowRunId, runIds),
-          eq(workflowStepRuns.status, "failed"),
-        ))
-    : [];
   const stepSummariesByKey = new Map<string, string[]>();
   for (const step of failedSteps) {
     const summary = extractStepSummary(step);
@@ -161,14 +159,10 @@ export async function loadRecoveryCardOverlayFacts(
 
   for (const row of candidates) {
     const meta = metaById.get(row.id) ?? { missionId: null, workflowRunId: null, hasWorkflowRunId: false, decisionKind: null };
-    // Strict Blocker 4a: non-null non-UUID workflowRunId fails closed and never falls back to mission-wide rows.
     const matchedAnalysis = meta.missionId && !(meta.hasWorkflowRunId && meta.workflowRunId === null)
-      ? analysisRows.find((a) =>
-          a.companyId === row.companyId && a.missionId === meta.missionId
-          && Array.isArray(a.options) && a.options.length > 0
-          && (meta.hasWorkflowRunId ? a.workflowRunId === meta.workflowRunId : true)) ?? null
-      : null;
-    const event = asUuid(row.sourceId) ? eventByKey.get(`${row.companyId}|${asUuid(row.sourceId)}`) ?? null : null;
+      ? analysisByKey.get(`${row.companyId}|${meta.missionId}|${meta.workflowRunId ?? ""}`) ?? null : null;
+    const sourceEventId = asUuid(row.sourceId);
+    const event = sourceEventId ? eventByKey.get(`${row.companyId}|${sourceEventId}`) ?? null : null;
     const payload = event?.payload && typeof event.payload === "object" ? event.payload : null;
     const rawEventReason = nonEmpty(event?.reason);
     const descriptiveEventReason = rawEventReason && !NON_DESCRIPTIVE_EVENT_REASONS.has(rawEventReason) ? rawEventReason : null;
@@ -216,16 +210,12 @@ function pickValidatedOverlayOption(
   rawOptions: unknown, admittedOptions: readonly OperatorDecisionOption[],
 ): { opt: RecoveryOption; targetId: string } | null {
   if (!Array.isArray(rawOptions) || rawOptions.length === 0) return null;
-  const validOpts: RecoveryOption[] = [];
+  // Auto-recommend low-risk validated options only; high-risk actions (e.g. cancel_mission) stay operator-initiated.
   for (const item of rawOptions) {
     const checked = revalidateRecoveryOptionRisk(item);
-    if (checked.status === "valid" && checked.option.action.type !== RESTART_ID) validOpts.push(checked.option);
-  }
-  const hasLowRisk = validOpts.some((o) => o.risk === "low");
-  // Never fall through to promoting high-risk cancel_mission when any low-risk option exists in the analysis.
-  for (const opt of hasLowRisk ? validOpts.filter((o) => o.risk === "low") : validOpts) {
-    const targetId = matchAdmittedOptionId(opt, admittedOptions);
-    if (targetId) return { opt, targetId };
+    if (checked.status !== "valid" || checked.option.risk !== "low" || checked.option.action.type === RESTART_ID) continue;
+    const targetId = matchAdmittedOptionId(checked.option, admittedOptions);
+    if (targetId) return { opt: checked.option, targetId };
   }
   return null;
 }
@@ -235,14 +225,14 @@ export function overlayRecoveryAnalysisView(
   row: OperatorDecisionRow, facts: RecoveryCardOverlayFacts,
 ): RecoveryCardOverlayResult | null {
   if (row.status !== "pending" || row.sourceType !== MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE) return null;
-  const baseDef = row.definition as OperatorDecisionDefinition;
+  const baseDef = (row.definition && typeof row.definition === "object" ? row.definition : {}) as OperatorDecisionDefinition;
   const baseOptions = Array.isArray(baseDef.options) ? baseDef.options : [];
-  if (!isEscalationTargetCard(row, facts, baseOptions)) return null;
+  if (!isEscalationTargetCard(row, facts, baseOptions, baseDef.humanReview?.symptom)) return null;
 
   let title = row.title;
   let description = row.description;
   let options = baseOptions;
-  const humanReview = baseDef.humanReview ? { ...baseDef.humanReview } : undefined;
+  const humanReview = baseDef.humanReview && typeof baseDef.humanReview === "object" ? { ...baseDef.humanReview } : undefined;
   let changed = false;
 
   const picked = pickValidatedOverlayOption(facts.analysis?.options, options);
@@ -253,8 +243,10 @@ export function overlayRecoveryAnalysisView(
     const causeSummary = nonEmpty(picked.opt.cause.summary);
     if (humanReview && causeSummary) {
       if (isStrippedSymptomText(humanReview.symptom)) humanReview.symptom = clip(causeSummary, 240);
-      if (!humanReview.interpretation.includes(causeSummary.slice(0, 24))) {
-        humanReview.interpretation = clip(`${causeSummary} — ${humanReview.interpretation}`, 600);
+      const existingInterp = nonEmpty(humanReview.interpretation);
+      if (!existingInterp) humanReview.interpretation = clip(causeSummary, 600);
+      else if (!existingInterp.includes(causeSummary.slice(0, 24))) {
+        humanReview.interpretation = clip(`${causeSummary} — ${existingInterp}`, 600);
       }
     }
     if (isStrippedSymptomText(description) && causeSummary) description = clip(causeSummary, 2000);
@@ -274,7 +266,9 @@ export function overlayRecoveryAnalysisView(
         if (!title.includes(ctx.titleSuffix)) title = clip(`${title} — ${ctx.titleSuffix}`, 160);
         if (isStrippedSymptomText(description)) description = clip(ctx.symptomKo, 2000);
         if (humanReview && isStrippedSymptomText(humanReview.symptom)) humanReview.symptom = clip(ctx.symptomKo, 240);
-        if (humanReview) humanReview.recommendedNextStep = clip(ctx.nextActionKo, 300);
+        if (humanReview && isStrippedSymptomText(humanReview.recommendedNextStep)) {
+          humanReview.recommendedNextStep = clip(ctx.nextActionKo, 300);
+        }
         changed = true;
       }
       if (needsRecommendation) {
