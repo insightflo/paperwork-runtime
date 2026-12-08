@@ -82,7 +82,7 @@ export function approvalGrantScopeRoutes(db: Db) {
       const matchedGrant = await grantSvc.findMatchingGrant({
         companyId,
         toolName: body.toolName,
-        commandTokens: body.commandTokens ?? body.prefixTokens,
+        commandTokens: body.commandTokens && body.commandTokens.length > 0 ? body.commandTokens : body.prefixTokens,
         targetPath: body.targetPath,
         sessionKey: body.sessionKey,
         protectedWrite: body.protectedWrite,
@@ -162,6 +162,11 @@ export function approvalGrantScopeRoutes(db: Db) {
           });
         } catch (err) {
           logger.warn({ err, approvalId: approval.id, requestedByAgentId: approval.requestedByAgentId }, "failed to queue requester wakeup after scoped approval");
+          await logActivity(db, {
+            companyId: approval.companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId,
+            action: "approval.requester_wakeup_failed", entityType: "approval", entityId: approval.id,
+            details: { requesterAgentId: approval.requestedByAgentId, error: err instanceof Error ? err.message : String(err), linkedIssueIds },
+          }).catch(() => {});
         }
       }
 
