@@ -18,7 +18,7 @@ import { hasConcreteHumanCardContent, assertOwnerHumanSubmissionAdmission } from
 import { assessEscalationSubmissionQuality, type EscalationSubmissionQualityAssessment } from "./escalation-submission-quality.js";
 import { classifyNonRestartableFailure, MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED, SERVER_EXECUTABLE_CARD_ACTIONS, type CardActionRegistryEntry } from "./human-card-options-contract.js";
 import { readOwnerHumanCurrent } from "./owner-human-request-state.js";
-import { readMissionScheduleHorizon } from "./mission-schedule-horizon.js";
+import { readMissionScheduleHorizon, shouldBlockPrematureScheduledHumanSubmission } from "./mission-schedule-horizon.js";
 import { isExactOwnerHumanReplay, lockOwnerHumanSubmission, recordOwnerHumanSubmission, type OwnerHumanSubmissionInput } from "./owner-human-request-submit.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
 
@@ -48,6 +48,9 @@ function toSubmission(data: MissionOwnerDecisionSubmit, oversight = false): Owne
   }
   if (data.structuredOptions !== undefined && !ownerDecisionRequestsHuman(data.decision)) {
     throw badRequest("structuredOptions requires decision=request_input or escalate");
+  }
+  if (data.humanRequest !== undefined && !ownerDecisionRequestsHuman(data.decision)) {
+    throw badRequest("humanRequest requires decision=request_input or escalate");
   }
   const targetAgentId = trimmed(data.targetAgentId);
   const evidence = typeof data.evidence === "string"
@@ -187,18 +190,18 @@ export async function submitMissionOwnerDecision(input: {
       // [R4 2026-11-21] 스케줄 지평 게이트: 다음 예정 실행이 있고 연속 실패 < 2이면 첫 실패 상정 차단.
       if (!namesCurrentLifetime && !legacyInPlaceRepeat) {
         const horizon = await readMissionScheduleHorizon(
-          tx as unknown as Db, issue.companyId, humanAuthority.scope.missionId,
+          tx as unknown as Db, issue.companyId, humanAuthority.scope.missionId, new Date(), effectiveSubmission.evidence,
         );
-        if (horizon && horizon.consecutiveFailures < 2 && horizon.nextScheduledRunAt) {
+        if (horizon && shouldBlockPrematureScheduledHumanSubmission(horizon)) {
           throw unprocessable(
-            "이 미션은 스케줄이 다음 실행을 자동 생성합니다 — 첫 실패 사이클의 사람 상정은 성급합니다. no_action_waiting 또는 재시도 계열(retry_source_issue/replan_mission/recover_artifact)을 우선하고, 연속 실패가 누적되면 그 근거와 함께 다시 상정하세요.",
+            "이 미션은 스케줄이 다음 실행을 자동 생성합니다 — 첫 실패 사이클의 사람 상정은 성급합니다. 이 oversight 이슈에는 no_action_waiting을 기록하고, 연속 실패가 누적되면 그 근거와 함께 다시 상정하세요.",
             {
               code: "mission_owner_premature_human_submission",
               issueId: issue.id,
               missionId: humanAuthority.scope.missionId,
               workflowId: horizon.workflowId,
               consecutiveFailures: horizon.consecutiveFailures,
-              nextScheduledRun: horizon.nextScheduledRunAt.toISOString(),
+              nextScheduledRun: horizon.nextScheduledRunAt!.toISOString(),
               latestScheduledRunId: horizon.latestScheduledRunId,
               latestScheduledRunStatus: horizon.latestScheduledRunStatus,
               schedule: horizon.schedule,

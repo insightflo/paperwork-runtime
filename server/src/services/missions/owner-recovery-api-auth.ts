@@ -58,7 +58,7 @@ export async function authorizeOwnerRecoveryApi(db: Db, issueId: string, actor: 
   toSubmission(data, isOversight);
   const decisionFailure = ownerRecoveryOversightDecisionFailure(issue, data.decision, data.recoveryTarget);
   if (decisionFailure === "decision_not_allowed") {
-    throw conflict("Oversight submissions may only request human input or escalate");
+    throw conflict("Oversight submissions may only request human input, escalate, or record no_action_waiting");
   }
   if (decisionFailure === "recovery_target_not_allowed") {
     throw conflict("Oversight submissions cannot include a recovery target");
