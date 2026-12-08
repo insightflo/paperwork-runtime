@@ -4,6 +4,7 @@ import { unprocessable } from "../../errors.js";
 import { interpretFailureCause, interpretTargetFailureStatusSentence } from "../failure-interpretation.js";
 import { isCmsPublishIntentFailure, REPLAY_PUBLISH_INTENT_OPTION_ID, RESET_PUBLISH_INTENT_OPTION_ID } from "./cms-publish-owner-actions.js";
 import { DEAD_TARGET_RECOVERY_ACTION_OPTIONS, isPrerequisiteNoticeOption, type RecoveryCardStructuredOption } from "./terminal-recovery-card-options.js";
+import { buildContextualFallbackOptions } from "./escalation-card-context.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION, WORKFLOW_RESTART_FROM_START_OPTION_ID, WORKFLOW_RESTART_FROM_START_OPTION_LABEL, WORKFLOW_RESTART_FROM_START_SCOPE } from "./workflow-restart-option.js";
 
 export const MISSION_OWNER_HUMAN_INPUT_CARD_MAPPING_FAILED = "mission_owner_human_input_card_mapping_failed";
@@ -146,8 +147,7 @@ const NON_RESTARTABLE_PRESETS: Record<NonRestartableFailureClass, FailurePreset>
   },
 };
 
-/** Build evidence-backed recovery choices with per-choice outcome summaries for a failure class. */
-export function buildFailureContextCardOptions(input: { failureClass: NonRestartableFailureClass | null; hasFailedRun: boolean }): FailureContextCardOptionsResult {
+export function buildFailureContextCardOptions(input: { failureClass: NonRestartableFailureClass | null; hasFailedRun: boolean; failureContext?: string | null }): FailureContextCardOptionsResult {
   if (input.failureClass) {
     const preset = NON_RESTARTABLE_PRESETS[input.failureClass];
     return {
@@ -161,25 +161,18 @@ export function buildFailureContextCardOptions(input: { failureClass: NonRestart
       reasonLine2: preset.reasonLine2,
     };
   }
+  const contextual = input.failureContext ? buildContextualFallbackOptions(input) : null;
+  if (contextual) return contextual;
   const deadTargetCopy = DEAD_TARGET_RECOVERY_ACTION_OPTIONS.map((option) => ({ ...option }));
   if (!input.hasFailedRun) {
-    return {
-      structuredOptions: deadTargetCopy,
-      recommendedOptionId: null,
-      recommendationReason: null,
+    return { structuredOptions: deadTargetCopy, recommendedOptionId: null, recommendationReason: null,
       prerequisiteNotice: "종결된 원천은 재실행할 수 없어 아래 복구 방법 중 하나를 선택해야 합니다.",
-      reasonLine2: "자동 복구가 중단되었으므로 아래 선택지에서 복구 방향을 선택해 주세요.",
-    };
+      reasonLine2: "자동 복구가 중단되었으므로 아래 선택지에서 복구 방향을 선택해 주세요." };
   }
   const recommendationReason = "종결된 원천을 다시 열지 않고 같은 미션의 새 최상위 실행을 시작합니다.";
   return {
-    structuredOptions: [
-      { id: WORKFLOW_RESTART_FROM_START_OPTION_ID, action: "restart_from_start", label: WORKFLOW_RESTART_FROM_START_OPTION_LABEL, description: WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION, outcomeSummary: "실패한 실행을 대체해 같은 미션의 새 최상위 실행을 처음부터 시작합니다.", recommended: true, recommendationReason },
-      ...deadTargetCopy,
-    ],
-    recommendedOptionId: WORKFLOW_RESTART_FROM_START_OPTION_ID,
-    recommendationReason,
-    prerequisiteNotice: null,
+    structuredOptions: [{ id: WORKFLOW_RESTART_FROM_START_OPTION_ID, action: "restart_from_start", label: WORKFLOW_RESTART_FROM_START_OPTION_LABEL, description: WORKFLOW_RESTART_FROM_START_OPTION_DESCRIPTION, outcomeSummary: "실패한 실행을 대체해 같은 미션의 새 최상위 실행을 처음부터 시작합니다.", recommended: true, recommendationReason }, ...deadTargetCopy],
+    recommendedOptionId: WORKFLOW_RESTART_FROM_START_OPTION_ID, recommendationReason, prerequisiteNotice: null,
     reasonLine2: "자동 복구가 중단되었으므로 아래 선택지에서 복구 방향을 선택해 주세요.",
   };
 }

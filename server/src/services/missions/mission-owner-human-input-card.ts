@@ -26,6 +26,7 @@ import {
 } from "./human-card-options-contract.js";
 import { extractMissionOwnerDecisionFromText } from "./mission-owner-recovery-events.js";
 import { withFailureCauseInterpretation } from "../failure-interpretation.js";
+import { applyContextualRecommendation, contextualizeEscalationFailure } from "./escalation-card-context.js";
 
 export const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
 export {
@@ -89,26 +90,18 @@ const present = (value: string | null | undefined) => {
   return trimmed ? trimmed : undefined;
 };
 
-// [카드 UX 핫픽스 2026-11-13 ②] 증상은 항상 한국어 완결 문장 — 외국어 위주 줄이나 단어 중간에서
-//   잘린 줄은 원문 잘림으로 보고 제외하고, 원문 위치 안내줄로 대체한다. 제외된 원문(영어 포함)은
-//   잘리지 않은 채 카드 '상세 근거'의 오너 결정 요청 이슈 링크 본문에서 확인하게 한다.
+// Symptoms stay complete Korean sentences; foreign/mid-token clipped lines fall back to pointer.
 export const SYMPTOM_EVIDENCE_POINTER = "요청 원문(영어 포함)은 아래 '상세 근거'의 이슈 링크 본문에서 확인해 주세요.";
 export const SYMPTOM_STATUS_FALLBACK = "미션 진행이 멈춰 오너가 사람의 방향 결정을 요청했습니다.";
-// [카드 UX 핫픽스 ①] 쉬운 해석이 비면 안 된다 — 파생 결과가 비어 나올 때 쓰는 최소 폴백 문장
-//   ('무엇이 막혔고 무엇을 고르면 어떻게 되는지' 고정 안내).
 export const HUMAN_INPUT_INTERPRETATION_FALLBACK =
   "자동 진행이 멈춰 사람의 방향 선택이 필요합니다 — 아래 선택지에서 방향을 고르면 미션 오너가 그 지시대로 진행합니다.";
 
-/** 라틴 문자가 있고 한글이 25% 미만인 줄은 외국어 위주로 본다(영어 문장에 한국어 조사 하나 얹힌 경우도 걸러진다). */
 export function isForeignDominantLine(line: string): boolean {
   const hangul = (line.match(/[가-힯]/g) ?? []).length;
   const latin = (line.match(/[A-Za-z]/g) ?? []).length;
   return latin > 0 && hangul * 3 < latin;
 }
 
-/** 증상 최대 2줄 — 빈 줄 제거·줄별 trim, 개행 최대 1개, 전체 ≤220자 경계 클립. 미제출이면 undefined.
- *  reason 이 구조화 결정 블록("### Mission owner decision" 등)이면 실제 사유 문장만 꺼내 표시한다.
- *  [핫픽스 ②] 외국어 위주 줄·단어 중간 잘림 줄은 제외하고 근거 링크 안내로 대체한다(한국어 완결 보장). */
 function formatSymptom(reason: string | undefined): string | undefined {
   const unpacked = reason ? extractMissionOwnerDecisionFromText(reason) : null;
   const raw = unpacked?.decision ? (unpacked.reason ?? reason) : reason;
@@ -151,10 +144,6 @@ function mappingFailure(detail: string): never {
   );
 }
 
-/** [C4a] 쉬운 해석 — 구조화 선택지 id 집합과 decision 만으로 '무엇이 막혔는지 +
- *  고르면 어떻게 되는지' 1문장을 만든다. 요청 산문(nextAction)은 절대 넣지 않고,
- *  '승인 여부 판단' 템플릿도 쓰지 않으며, 선택지 라벨을 나열하지 않는다(나열은
- *  카드의 '선택지' 영역이 1회만 담당). */
 function buildOptionDerivedInterpretation(
   decision: "request_input" | "escalate",
   options: ReadonlyArray<{ readonly id: string }>,
@@ -176,21 +165,25 @@ function buildOptionDerivedInterpretation(
     : "운영자 확인 없이는 다음 단계로 넘어갈 수 없어 대기 중이며, 아래 선택지에서 방향을 고르면 미션 오너가 그에 맞춰 진행합니다.";
 }
 
-/** Build a validated card request; natural-language fields never select an operation. */
 export function buildMissionOwnerHumanInputDecisionCard(input: MissionOwnerHumanInputCardSpec): CreateOperatorDecisionInput {
-  return buildCard(input, { failureCause: true });
+  return buildCard(input, { failureCause: true, contextual: true });
 }
 
-/** [레거시 호환 2026-11-17] 원인 해석 레지스트리 도입 이전에 현행 빌더로 발행된 카드의
- *  requestHash 재구성 대조 후보 — '쉬운 해석'에 원인 문장을 붙이지 않던 당시 형식을 그대로
- *  재현한다. 신규 발행은 절대 이 경로를 쓰지 않는다(위 빌더가 유일한 발행 경로). */
+/** Pre-CARD-1a moi2 hash compatibility candidate (failureCause on, contextual off). */
+export function buildPreContextualMissionOwnerHumanInputDecisionCard(
+  input: MissionOwnerHumanInputCardSpec,
+): CreateOperatorDecisionInput {
+  return buildCard(input, { failureCause: true, contextual: false });
+}
+
+/** Pre-failure-cause legacy hash compatibility candidate. */
 export function buildPreFailureCauseMissionOwnerHumanInputDecisionCard(
   input: MissionOwnerHumanInputCardSpec,
 ): CreateOperatorDecisionInput {
-  return buildCard(input, { failureCause: false });
+  return buildCard(input, { failureCause: false, contextual: false });
 }
 
-function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause: boolean }): CreateOperatorDecisionInput {
+function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause: boolean; contextual: boolean }): CreateOperatorDecisionInput {
   if (!present(input.decisionEventId)) mappingFailure("결정 이벤트 식별자 없음");
   if (!present(input.missionId)) mappingFailure("미션 식별자 없음");
   if (!present(input.ownerActionIssueId)) mappingFailure("owner-action 이슈 식별자 없음");
@@ -254,13 +247,18 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
     ...(present(input.prerequisiteNotice) ? [toOneLine(input.prerequisiteNotice!, 300)] : []),
     ...(structuredBuild?.prerequisiteNotices ?? []),
   ])];
-  // Only an explicitly requested option can receive the nonbinding recommendation marker.
+  const escalationCtx = format.contextual && input.decision === "escalate"
+    ? contextualizeEscalationFailure({
+      decision: input.decision, reason: input.reason, evidence: input.evidence,
+      issueTitle: input.issueTitle, nextAction: input.nextAction,
+    })
+    : null;
   const recommendedId = present(input.recommendedOptionId);
   const recommendationReason = present(input.recommendationReason);
   const requestedRecommendationExists = recommendedId
     ? definition.options.some((option) => option.id === recommendedId)
     : false;
-  const options = recommendedId && requestedRecommendationExists
+  const baseOptions = recommendedId && requestedRecommendationExists
     ? definition.options.map((option) => option.id === recommendedId
       ? {
         ...option,
@@ -271,20 +269,24 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
       }
       : { ...option, recommended: undefined, recommendationReason: undefined })
     : definition.options;
+  const options = escalationCtx ? applyContextualRecommendation(baseOptions, escalationCtx) : baseOptions;
   const recommendedDefinition = { ...definition, options };
-  // [사람 카드 축소 Stage 1] 고정 축소 형식 — 증상 2줄(symptom), 해석 1문장. 상세 원문은 링크로만 참조.
-  const symptom = formatSymptom(present(input.reason)) ?? formatSymptom(present(input.nextAction));
-  // [사람 카드 해석 C4a + 원인 해석 2026-11-17 — 운영자 방침: "패턴이 한두가지가 아니다"]
-  //   쉬운 해석은 원인 해석 우선·진행 안내 후속이다 — reason/evidence 의 기계 문장을
-  //   failure-interpretation 레지스트리로 해석해 원인 문장을 첫 문장에 두고, 선택지 파생
-  //   진행 안내 문장을 뒤에 붙인다(요약 클립이 첫 문장만 남기므로 원인이 먼저 와야 한다).
-  //   원인이 해석되지 않으면 기존 옵션 파생 문장만 나간다 — 요청 산문(nextAction)은
-  //   패러프레이즈·인용하지 않고 '승인 여부 판단' 템플릿도 쓰지 않는다.
+  const rawSymptom = formatSymptom(present(input.reason)) ?? formatSymptom(present(input.nextAction));
+  const symptom = escalationCtx && (!rawSymptom || rawSymptom.includes(SYMPTOM_EVIDENCE_POINTER))
+    ? escalationCtx.symptomKo
+    : rawSymptom;
   const interpretation = toOneLine(
     format.failureCause
       ? withFailureCauseInterpretation(input, buildOptionDerivedInterpretation(input.decision, recommendedDefinition.options))
       : buildOptionDerivedInterpretation(input.decision, recommendedDefinition.options),
     200) || HUMAN_INPUT_INTERPRETATION_FALLBACK;
+  const rawNextAction = present(input.nextAction);
+  const recommendedNextStep = escalationCtx && (!rawNextAction || isForeignDominantLine(rawNextAction))
+    ? escalationCtx.nextActionKo
+    : clip(rawNextAction ?? "이슈 본문의 요청 근거를 확인한 뒤 승인·보류·반려 중 하나를 선택해 주세요.", 2_000);
+  const titleText = escalationCtx
+    ? `사람 결정 승인 요청 — ${decisionLabel} · ${escalationCtx.titleSuffix}`
+    : `사람 결정 승인 요청 — ${decisionLabel}`;
   return {
     schemaVersion: 1,
     requestKey: input.lifetimeId !== undefined
@@ -292,9 +294,7 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
       : buildHumanInputDecisionCardRequestKey(decisionEventId),
     priority: "high",
     interactionType: "single_select",
-    title: clip(`사람 결정 승인 요청 — ${decisionLabel}`, 200),
-    // [사람 카드 축소 Stage 1] 장문 원문 본붙을 제거한 최소 고정 문구 — 필수 보드 제출 계약과
-    // 상세 근거 링크 안내만 남긴다(원문은 이슈·근거 링크에서 확인).
+    title: clip(titleText, 200),
     description: clip([
       `## 미션 오너의 사람 결정 요청(${decisionLabel})`,
       "",
@@ -336,7 +336,7 @@ function buildCard(input: MissionOwnerHumanInputCardSpec, format: { failureCause
             : ["오너가 제출 근거 텍스트를 남기지 않았습니다 — 이슈 본문에서 직접 확인이 필요합니다."]),
         ],
         questions: ["이 사람 결정 요청을 승인할까요?"],
-        recommendedNextStep: clip(present(input.nextAction) ?? "이슈 본문의 요청 근거를 확인한 뒤 승인·보류·반려 중 하나를 선택해 주세요.", 2_000),
+        recommendedNextStep,
         requiredReviewer: "human-operator",
       },
     },
@@ -414,9 +414,6 @@ export async function createMissionOwnerHumanInputDecisionCard(db: Db, spec: Mis
     }
     return await createCard();
   } catch (error) {
-    // [C1 2026-11-08] 미션당 pending 카드 1장 부분 고유 인덱스 위반 — 시스템 기본 폴백 카드를
-    //   에이전트의 구체적 한국어 진단으로 교체하는 경우에만 단일 트랜잭션으로 회수+재시도하고,
-    //   그 외는 기존 pending 카드에 사유를 누적한다(repeatCount).
     if (!isPendingMissionHumanCardUniqueViolation(error)) throw error;
     if (cardInput.requestKey.startsWith("moi2:") && !spec.allowSupersedeFallback) throw error;
     const racePending = await findPendingMissionHumanCard(db, spec.companyId, spec.missionId);
@@ -434,17 +431,10 @@ export async function createMissionOwnerHumanInputDecisionCard(db: Db, spec: Mis
   }
 }
 
-// [R2 2026-11-08] 미션 단위 열린 사람 카드 1장 계약의 조회·사유 누적 헬퍼.
-// 게이트(새 발행 차단)는 submitMissionOwnerDecision 가, 사유 누적(repeatCount)은
-// 기존 카드 행·요청키를 바꾸지 않고 이 메타데이터만 갱신한다 — resolve 권한 불변.
 export async function findPendingMissionHumanCard(
-  db: Pick<Db, "select">,
-  companyId: string,
-  missionId: string,
+  db: Pick<Db, "select">, companyId: string, missionId: string,
 ): Promise<{
-  id: string;
-  requestKey: string;
-  sourceContext: OperatorDecisionSourceContextJson;
+  id: string; requestKey: string; sourceContext: OperatorDecisionSourceContextJson;
   definition: typeof operatorDecisions.$inferSelect["definition"];
 } | null> {
   const [existing] = await db.select({
@@ -475,7 +465,7 @@ export async function bumpPendingMissionHumanCard(
     updatedAt: new Date(),
     sourceContext: {
       ...existing.sourceContext,
-      missionOwnerHumanInput: { repeatCount },
+      missionOwnerHumanInput: { ...existing.sourceContext?.missionOwnerHumanInput, repeatCount },
     },
   }).where(and(
     eq(operatorDecisions.id, existing.id),
@@ -558,7 +548,7 @@ async function tryMergePendingHumanInputCard(
       eq(operatorDecisions.status, "pending"),
       eq(operatorDecisions.sourceType, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE),
       eq(operatorDecisions.issueId, spec.ownerActionIssueId),
-      eq(operatorDecisions.title, cardInput.title),
+      sql`${operatorDecisions.definition}->'humanReview'->>'decisionSubject' = ${cardInput.definition.humanReview!.decisionSubject}`,
       sql`${operatorDecisions.sourceContext}->>'missionId' = ${spec.missionId}`,
     )).orderBy(desc(operatorDecisions.createdAt)).limit(1);
     if (!existing) return null;
@@ -576,6 +566,7 @@ async function tryMergePendingHumanInputCard(
       sourceContext: {
         ...existing.sourceContext,
         missionOwnerHumanInput: {
+          ...existing.sourceContext?.missionOwnerHumanInput,
           repeatCount,
           lastSeenDecisionEventId: spec.decisionEventId,
         },
