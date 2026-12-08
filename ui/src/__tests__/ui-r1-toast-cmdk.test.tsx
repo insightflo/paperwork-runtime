@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider, useToast, type ToastInput } from "../context/ToastContext";
 import { ToastViewport } from "../components/ToastViewport";
 import { CommandPalette } from "../components/CommandPalette";
+import { OPEN_SHORTCUTS_EVENT, TOGGLE_SIDEBAR_EVENT, useToggleSidebarEvent } from "../components/LayoutChrome";
 import { PAPERWORK_INSPECTOR_TOGGLE_EVENT } from "../components/command-palette-items";
 
 const mocks = vi.hoisted(() => ({
@@ -63,6 +64,11 @@ function setNativeInputValue(input: HTMLInputElement, value: string) {
 function ToastTrigger({ input }: { input: ToastInput }) {
   const { pushToast } = useToast();
   useEffect(() => { pushToast(input); }, [input, pushToast]);
+  return null;
+}
+
+function SidebarEventProbe({ onToggle }: { onToggle: () => void }) {
+  useToggleSidebarEvent(onToggle);
   return null;
 }
 
@@ -153,9 +159,13 @@ describe("UI/UX Round 1 Unit A: Toast Ergonomics & CommandPalette", () => {
     expect(kbdTexts).toEqual(expect.arrayContaining(["C", "[", "]", "?"]));
 
     const inspectorListener = vi.fn();
-    const questionKeys: string[] = [];
-    const onKey = (e: KeyboardEvent) => questionKeys.push(e.key);
+    const shortcutsListener = vi.fn();
+    const sidebarListener = vi.fn();
+    const syntheticKeys: string[] = [];
+    const onKey = (e: KeyboardEvent) => { if (!e.metaKey && !e.ctrlKey) syntheticKeys.push(e.key); };
     window.addEventListener(PAPERWORK_INSPECTOR_TOGGLE_EVENT, inspectorListener);
+    window.addEventListener(OPEN_SHORTCUTS_EVENT, shortcutsListener);
+    window.addEventListener(TOGGLE_SIDEBAR_EVENT, sidebarListener);
     document.addEventListener("keydown", onKey);
 
     const clickItem = async (text: string) => {
@@ -174,7 +184,14 @@ describe("UI/UX Round 1 Unit A: Toast Ergonomics & CommandPalette", () => {
 
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true })); });
     await clickItem("Keyboard Shortcuts");
-    expect(questionKeys).toContain("?");
+    expect(shortcutsListener).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true })); });
+    await clickItem("Toggle Sidebar");
+    expect(sidebarListener).toHaveBeenCalledTimes(1);
+    expect(syntheticKeys).not.toContain("?");
+    expect(syntheticKeys).not.toContain("[");
 
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true })); });
     await clickItem("Toggle Theme");
@@ -185,7 +202,20 @@ describe("UI/UX Round 1 Unit A: Toast Ergonomics & CommandPalette", () => {
     expect(mocks.setSelectedCompanyId).toHaveBeenCalledWith("c-2");
 
     window.removeEventListener(PAPERWORK_INSPECTOR_TOGGLE_EVENT, inspectorListener);
+    window.removeEventListener(OPEN_SHORTCUTS_EVENT, shortcutsListener);
+    window.removeEventListener(TOGGLE_SIDEBAR_EVENT, sidebarListener);
     document.removeEventListener("keydown", onKey);
+  });
+
+  it("useToggleSidebarEvent subscribes to TOGGLE_SIDEBAR_EVENT and cleans up on unmount", async () => {
+    const onToggle = vi.fn();
+    await renderNode(<SidebarEventProbe onToggle={onToggle} />);
+    await act(async () => { window.dispatchEvent(new CustomEvent(TOGGLE_SIDEBAR_EVENT)); });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    window.dispatchEvent(new CustomEvent(TOGGLE_SIDEBAR_EVENT));
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
   it("CommandPalette debounces remote issue search by 200ms and shows loading state without premature empty flash", async () => {

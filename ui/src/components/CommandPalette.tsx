@@ -23,6 +23,7 @@ import {
   type CreateActionId,
   type WorkstationActionId,
 } from "./command-palette-items";
+import { OPEN_SHORTCUTS_EVENT, TOGGLE_SIDEBAR_EVENT } from "./LayoutChrome";
 
 const SHORTCUT_KBD_CLASS =
   "ml-auto rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground tabular-nums dark:border-white/10 dark:text-primary";
@@ -106,9 +107,9 @@ export function CommandPalette() {
     if (id === "toggle-theme") themeCtx?.toggleTheme();
     else if (id === "toggle-sidebar") {
       if (isMobile && toggleSidebar) toggleSidebar();
-      else document.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true }));
+      else window.dispatchEvent(new CustomEvent(TOGGLE_SIDEBAR_EVENT));
     } else if (id === "toggle-inspector") window.dispatchEvent(new CustomEvent(PAPERWORK_INSPECTOR_TOGGLE_EVENT));
-    else if (id === "keyboard-shortcuts") document.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }));
+    else if (id === "keyboard-shortcuts") window.dispatchEvent(new CustomEvent(OPEN_SHORTCUTS_EVENT));
   };
 
   return (

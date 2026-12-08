@@ -14,6 +14,7 @@ import { cn } from "../lib/utils";
 
 export const INSTANCE_SETTINGS_MEMORY_KEY = "paperwork.lastInstanceSettingsPath";
 export const OPEN_SHORTCUTS_EVENT = "paperwork:open-shortcuts";
+export const TOGGLE_SIDEBAR_EVENT = "paperwork:toggle-sidebar";
 
 export const WORKSPACE_SHORTCUT_PATHS = [
   "/dashboard",
@@ -30,6 +31,15 @@ export function useOpenShortcutsEvent(onOpen: () => void) {
     window.addEventListener(OPEN_SHORTCUTS_EVENT, handleOpen);
     return () => window.removeEventListener(OPEN_SHORTCUTS_EVENT, handleOpen);
   }, [onOpen]);
+}
+
+export function useToggleSidebarEvent(handler: () => void) {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleToggle = () => handler();
+    window.addEventListener(TOGGLE_SIDEBAR_EVENT, handleToggle);
+    return () => window.removeEventListener(TOGGLE_SIDEBAR_EVENT, handleToggle);
+  }, [handler]);
 }
 
 const LazyNewIssueDialog = lazy(async () => ({ default: (await import("./NewIssueDialog")).NewIssueDialog }));

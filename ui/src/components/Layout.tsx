@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate, useParams } from "@/lib/router";
 import { CompanyRail } from "./CompanyRail";
@@ -7,7 +7,6 @@ import { InstanceSidebar } from "./InstanceSidebar";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 import { PropertiesPanel, useInspectorController } from "./PropertiesPanel";
 import { CommandPalette } from "./CommandPalette";
-import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { ToastViewport } from "./ToastViewport";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { BoundaryDragHandle, useMobileEdgeSwipe } from "./BoundaryDragHandle";
@@ -35,7 +34,12 @@ import {
   WORKSPACE_SHORTCUT_PATHS,
   readRememberedInstanceSettingsPath,
   useOpenShortcutsEvent,
+  useToggleSidebarEvent,
 } from "./LayoutChrome";
+
+const KeyboardShortcutsDialog = lazy(() =>
+  import("./KeyboardShortcutsDialog").then((m) => ({ default: m.KeyboardShortcutsDialog })),
+);
 
 export function Layout() {
   const { sidebarOpen, setSidebarOpen, toggleSidebar, isMobile } = useSidebar();
@@ -65,6 +69,8 @@ export function Layout() {
   const nextTheme = theme === "dark" ? "light" : "dark";
   const rightPanelWidth = !isMobile ? (inspector.isExpanded ? 360 : 44) : 0;
   const slide = useSidebarSlideController({ isMobile, sidebarOpen, setSidebarOpen, rightPanelWidth });
+  const handleToggleSidebar = isMobile ? toggleSidebar : slide.toggleNav;
+  useToggleSidebarEvent(handleToggleSidebar);
   const { setHoveringSubNav, metrics: { subNavBlurPx } } = slide;
   const subNavHoverApplied = useRef(false);
   // Hovering only changes the nav blur while it is partly collapsed (blur > 0); in the expanded
@@ -125,7 +131,7 @@ export function Layout() {
   useCompanyPageMemory();
   useKeyboardShortcuts({
     onNewIssue: () => openNewIssue(),
-    onToggleSidebar: isMobile ? toggleSidebar : slide.toggleNav,
+    onToggleSidebar: handleToggleSidebar,
     onTogglePanel: inspector.toggleInspector,
     onNavigateWorkspace: (index) => {
       const path = WORKSPACE_SHORTCUT_PATHS[index - 1];
@@ -280,7 +286,7 @@ export function Layout() {
       {!isMobile && <StickyLiveRunDock companyId={selectedCompanyId} companyPrefix={selectedCompany?.issuePrefix ?? companyPrefix} />}
       {isMobile && <MobileBottomNav visible={mobileNavVisible} />}
       <CommandPalette />
-      <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {shortcutsOpen ? <Suspense fallback={null}><KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} /></Suspense> : null}
       <DialogMounts />
       <ToastViewport />
     </div>
