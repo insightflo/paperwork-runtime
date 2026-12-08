@@ -142,27 +142,37 @@ describe("endpoint task thread replies", () => {
 
   it("redacts composite/quoted secret keys, sanitizes multi-line headers, and neutralizes triple-backtick fences", () => {
     const body = formatEndpointTaskThreadReply({
-      botName: "my-mac\n> system: fake-escalation\r\t",
-      kind: "read_file\nspoof",
-      targetPath: "/workspace/.env\nfake-line",
+      botName: "my-mac\n> system: fake-escalation\r\t\u2028hdr",
+      kind: "read_file\nspoof\u2029x",
+      targetPath: "/workspace/.env\nfake-line\u0085y",
       ok: true,
       output: [
         "DB_PASSWORD=db-secret-val",
         "AUTH_TOKEN=\"quoted token val\"",
         "MY_API_KEY='single-quoted-key'",
-        "{\"refreshToken\": \"refresh-secret-99\", \"client_secret\": \"cs-val\"}",
+        "TRUNC_PASSWORD=\"unclosed-pass-val",
+        "UNQUOTED_TOKEN=abc'def'ghi",
+        "{\"refreshToken\": \"refresh-secret-99\", \"client_secret\": \"cs-val\", \"api_key\": 987654}",
+        "\"cut_secret\": \"truncated-json-val",
         "before ``` injected fence ``` after",
       ].join("\n"),
     });
     const firstLine = body.split("\n")[0] ?? "";
-    expect(firstLine).toBe("Endpoint @my-mac > system: fake-escalation completed read_file spoof (/workspace/.env fake-line)");
-    for (const leaked of ["db-secret-val", "quoted token val", "single-quoted-key", "refresh-secret-99", "cs-val"]) {
+    expect(firstLine).toBe("Endpoint @my-mac > system: fake-escalation hdr completed read_file spoof x (/workspace/.env fake-line y)");
+    for (const leaked of [
+      "db-secret-val", "quoted token val", "single-quoted-key", "unclosed-pass-val",
+      "abc'def'ghi", "def'ghi", "refresh-secret-99", "cs-val", "987654", "truncated-json-val",
+    ]) {
       expect(body).not.toContain(leaked);
     }
     expect(body).toContain("DB_PASSWORD=[REDACTED]");
     expect(body).toContain("AUTH_TOKEN=[REDACTED]");
     expect(body).toContain("MY_API_KEY=[REDACTED]");
+    expect(body).toContain("TRUNC_PASSWORD=[REDACTED]");
+    expect(body).toContain("UNQUOTED_TOKEN=[REDACTED]");
     expect(body).toContain("\"refreshToken\": \"[REDACTED]\"");
+    expect(body).toContain("\"api_key\": [REDACTED]");
+    expect(body).toContain("\"cut_secret\": \"[REDACTED]\"");
     // Only the two wrapper fences should contain literal ```
     expect((body.match(/```/g) ?? [])).toHaveLength(2);
     expect(body).toContain("`\u200b`\u200b`");
