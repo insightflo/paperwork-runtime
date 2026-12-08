@@ -151,7 +151,7 @@ function isMissingParentRace(error: unknown): boolean {
 async function resolveConfiguredModel(db: Db, deps: RecoveryAnalystDeps): Promise<ModelConfig> {
   if (deps.modelConfig) return deps.modelConfig;
   if (deps.resolveModelConfig) return deps.resolveModelConfig();
-  return instanceSettingsService(db).getLlmStructuredRuntimeConfig();
+  return instanceSettingsService(db).getRecoveryAnalystRuntimeConfig();
 }
 
 const DEDUP_STATUS: Record<string, "completed" | "failed"> = { completed: "completed", failed: "failed" };
