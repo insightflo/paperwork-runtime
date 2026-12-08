@@ -39,7 +39,9 @@ function parseLimit(value: unknown) {
   if (Array.isArray(value) || typeof value !== "string" || !/^\d+$/.test(value)) {
     throw badRequest("Invalid limit");
   }
-  return Number(value);
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw badRequest("Invalid limit");
+  return parsed;
 }
 
 export function botProactiveRoutes(db: Db) {
@@ -127,7 +129,7 @@ export function botProactiveRoutes(db: Db) {
     res.json(channel);
   });
 
-  router.post("/companies/:companyId/enterprise-bots/bots/:botId/restore", async (req, res) => {
+  const handleRestoreBot = async (req: Request, res: import("express").Response) => {
     const companyId = await companyIdAfterAdminAuth(req);
     const botId = uuidParam(req, "botId");
     const bot = await restorePausedEnterpriseBot(db, companyId, botId);
@@ -135,7 +137,9 @@ export function botProactiveRoutes(db: Db) {
       botId,
     });
     res.json(bot);
-  });
+  };
+  router.post("/companies/:companyId/enterprise-bots/bots/:botId/restore", handleRestoreBot);
+  router.post("/companies/:companyId/bots/:botId/restore", handleRestoreBot);
 
   return router;
 }

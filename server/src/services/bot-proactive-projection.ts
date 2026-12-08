@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   activityLog,
   agents,
@@ -6,6 +6,7 @@ import {
   collabChannels,
   companyKnowledgePatterns,
   goals,
+  issues,
   type Db,
 } from "@paperwork/db";
 import { conflict, notFound } from "../errors.js";
@@ -89,14 +90,24 @@ async function setChannelArchiveState(
   throw conflict(archived ? "channel_already_archived" : "channel_not_archived");
 }
 
+const issueIdAsUuid = sql`CASE
+  WHEN ${activityLog.entityType} = 'issue'
+    AND ${activityLog.entityId} ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  THEN ${activityLog.entityId}::uuid
+END`;
+
 export async function listProactiveFeed(db: Db, companyId: string, limit = 30) {
   const rows = await db
-    .select()
+    .select({ activityLog })
     .from(activityLog)
-    .where(eq(activityLog.companyId, companyId))
+    .leftJoin(issues, sql`${issues.id} = ${issueIdAsUuid}`)
+    .where(and(
+      eq(activityLog.companyId, companyId),
+      or(sql`${activityLog.entityType} != 'issue'`, isNull(issues.hiddenAt)),
+    ))
     .orderBy(desc(activityLog.createdAt))
     .limit(clampLimit(limit));
-  return rows.map((row) => ({ ...row, details: sanitizeAuditDetails(row.details ?? null) }));
+  return rows.map(({ activityLog: row }) => ({ ...row, details: sanitizeAuditDetails(row.details ?? null) }));
 }
 
 export async function listProactiveGoals(db: Db, companyId: string, limit = 50) {
@@ -128,76 +139,80 @@ export async function executeProactiveIdea(
   actor: ProactiveActor,
   opts: ExecuteProactiveIdeaOptions,
 ) {
-  const [idea] = await db
-    .select()
-    .from(companyKnowledgePatterns)
-    .where(and(
-      eq(companyKnowledgePatterns.id, ideaId),
-      eq(companyKnowledgePatterns.companyId, companyId),
-    ))
-    .limit(1);
-  if (!idea) throw notFound("Idea not found");
-  if (idea.status === "retired" || idea.supersededById !== null) {
-    throw conflict("Idea is retired or superseded");
-  }
+  return db.transaction(async (rawTx) => {
+    const tx = rawTx as unknown as Db;
+    const [idea] = await tx
+      .select()
+      .from(companyKnowledgePatterns)
+      .where(and(
+        eq(companyKnowledgePatterns.id, ideaId),
+        eq(companyKnowledgePatterns.companyId, companyId),
+      ))
+      .limit(1)
+      .for("update");
+    if (!idea) throw notFound("Idea not found");
+    if (idea.status === "retired" || idea.supersededById !== null) {
+      throw conflict("Idea is retired or superseded");
+    }
 
-  if (opts.targetAgentId) {
-    const [agent] = await db
-      .select({ id: agents.id })
-      .from(agents)
-      .where(and(eq(agents.id, opts.targetAgentId), eq(agents.companyId, companyId)))
-      .limit(1);
-    if (!agent) throw notFound("Target agent not found");
-  }
+    if (opts.targetAgentId) {
+      const [agent] = await tx
+        .select({ id: agents.id })
+        .from(agents)
+        .where(and(eq(agents.id, opts.targetAgentId), eq(agents.companyId, companyId)))
+        .limit(1);
+      if (!agent) throw notFound("Target agent not found");
+    }
 
-  const body = ideaBody(idea);
-  let targetType: "collab_thread" | "issue";
-  let targetId: string;
-  let thread: Awaited<ReturnType<ReturnType<typeof collabChannelsService>["createThread"]>> | null = null;
-  let issue: Awaited<ReturnType<ReturnType<typeof issueService>["create"]>> | null = null;
+    const body = ideaBody(idea);
+    let targetType: "collab_thread" | "issue";
+    let targetId: string;
+    let thread: Awaited<ReturnType<ReturnType<typeof collabChannelsService>["createThread"]>> | null = null;
+    let issue: Awaited<ReturnType<ReturnType<typeof issueService>["create"]>> | null = null;
 
-  if (opts.channelId) {
-    targetType = "collab_thread";
-    thread = await collabChannelsService(db).createThread(companyId, opts.channelId, {
-      title: idea.title,
-      body,
-      targetAgentId: opts.targetAgentId ?? null,
-      authorType: actor.actorType,
-      authorId: actor.actorId,
+    if (opts.channelId) {
+      targetType = "collab_thread";
+      thread = await collabChannelsService(tx).createThread(companyId, opts.channelId, {
+        title: idea.title,
+        body,
+        targetAgentId: opts.targetAgentId ?? null,
+        authorType: actor.actorType,
+        authorId: actor.actorId,
+      });
+      targetId = thread.id;
+    } else {
+      targetType = "issue";
+      issue = await issueService(tx).create(companyId, {
+        title: idea.title,
+        description: body,
+        status: "todo",
+        priority: opts.priority ?? "medium",
+        assigneeAgentId: opts.targetAgentId ?? null,
+      });
+      targetId = issue.id;
+    }
+
+    await logActivity(tx, {
+      companyId,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      agentId: actor.agentId ?? null,
+      runId: actor.runId ?? null,
+      action: "bot_workspace.idea_executed",
+      entityType: targetType,
+      entityId: targetId,
+      details: {
+        sourceIdeaId: idea.id,
+        targetType,
+        targetId,
+        channelId: opts.channelId ?? null,
+      },
     });
-    targetId = thread.id;
-  } else {
-    targetType = "issue";
-    issue = await issueService(db).create(companyId, {
-      title: idea.title,
-      description: body,
-      status: "todo",
-      priority: opts.priority ?? "medium",
-      assigneeAgentId: opts.targetAgentId ?? null,
-    });
-    targetId = issue.id;
-  }
 
-  await logActivity(db, {
-    companyId,
-    actorType: actor.actorType,
-    actorId: actor.actorId,
-    agentId: actor.agentId ?? null,
-    runId: actor.runId ?? null,
-    action: "bot_workspace.idea_executed",
-    entityType: targetType,
-    entityId: targetId,
-    details: {
-      sourceIdeaId: idea.id,
-      targetType,
-      targetId,
-      channelId: opts.channelId ?? null,
-    },
+    return targetType === "collab_thread"
+      ? { targetType, sourceIdeaId: idea.id, thread }
+      : { targetType, sourceIdeaId: idea.id, issue };
   });
-
-  return targetType === "collab_thread"
-    ? { targetType, sourceIdeaId: idea.id, thread }
-    : { targetType, sourceIdeaId: idea.id, issue };
 }
 
 export async function archiveCollabChannel(db: Db, companyId: string, channelId: string) {
