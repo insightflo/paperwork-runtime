@@ -1,11 +1,27 @@
 import { Router, type Request } from "express";
 import type { Db } from "@paperwork/db";
 import { z } from "zod";
-import { forbidden, notFound } from "../errors.js";
+import { badRequest, forbidden, notFound } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { logActivity } from "../services/activity-log.js";
 import { webPushService } from "../services/web-push.js";
 import { assertBoard, assertCompanyAccess } from "./authz.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function assertUuidParam(value: string, label: string): string {
+  if (!UUID_RE.test(value)) throw badRequest(`Invalid ${label} UUID`);
+  return value;
+}
+
+function parseMutedUntil(value: string | null | undefined): Date | null | undefined {
+  if (value === undefined) return undefined;
+  return value ? new Date(value) : null;
+}
+
+function safeEndpointHost(endpoint: string): string {
+  try { return new URL(endpoint).host; } catch { return "invalid"; }
+}
 
 const pushLevelSchema = z.enum(["all", "mentions", "muted"]);
 
@@ -45,6 +61,7 @@ export function webPushRoutes(db: Db) {
   router.get("/companies/:companyId/push/vapid-public-key", async (req, res) => {
     const companyId = req.params.companyId as string;
     const userId = assertHumanBoardCompanyActor(req, companyId);
+    assertUuidParam(companyId, "companyId");
     const key = await svc.getCompanyVapidPublicKey(companyId, { userId });
     res.json({ publicKey: key.publicKey });
   });
@@ -52,6 +69,7 @@ export function webPushRoutes(db: Db) {
   router.get("/companies/:companyId/push/subscriptions", async (req, res) => {
     const companyId = req.params.companyId as string;
     const userId = assertHumanBoardCompanyActor(req, companyId);
+    assertUuidParam(companyId, "companyId");
     const items = await svc.listUserSubscriptions(companyId, userId);
     res.json({ subscriptions: items });
   });
@@ -62,13 +80,14 @@ export function webPushRoutes(db: Db) {
     async (req, res) => {
       const companyId = req.params.companyId as string;
       const userId = assertHumanBoardCompanyActor(req, companyId);
+      assertUuidParam(companyId, "companyId");
       const body = req.body as z.infer<typeof upsertSubscriptionSchema>;
       const sub = await svc.upsertSubscription(companyId, userId, {
         endpoint: body.endpoint,
         p256dh: body.p256dh,
         auth: body.auth,
         notificationLevel: body.notificationLevel,
-        mutedUntil: body.mutedUntil === undefined ? undefined : body.mutedUntil ? new Date(body.mutedUntil) : null,
+        mutedUntil: parseMutedUntil(body.mutedUntil),
         userAgent: body.userAgent ?? (typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null),
       });
       await logActivity(db, {
@@ -91,10 +110,12 @@ export function webPushRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       const subscriptionId = req.params.subscriptionId as string;
       const userId = assertHumanBoardCompanyActor(req, companyId);
+      assertUuidParam(companyId, "companyId");
+      assertUuidParam(subscriptionId, "subscriptionId");
       const body = req.body as z.infer<typeof updatePreferencesSchema>;
       const updated = await svc.updatePreferences(companyId, userId, subscriptionId, {
         notificationLevel: body.notificationLevel,
-        mutedUntil: body.mutedUntil === undefined ? undefined : body.mutedUntil ? new Date(body.mutedUntil) : null,
+        mutedUntil: parseMutedUntil(body.mutedUntil),
       });
       await logActivity(db, {
         companyId,
@@ -113,6 +134,8 @@ export function webPushRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     const subscriptionId = req.params.subscriptionId as string;
     const userId = assertHumanBoardCompanyActor(req, companyId);
+    assertUuidParam(companyId, "companyId");
+    assertUuidParam(subscriptionId, "subscriptionId");
     const revoked = await svc.revokeSubscription(companyId, userId, { id: subscriptionId });
     if (!revoked) throw notFound("Push subscription not found");
     await logActivity(db, {
@@ -133,13 +156,14 @@ export function webPushRoutes(db: Db) {
     async (req, res) => {
       const companyId = req.params.companyId as string;
       const userId = assertHumanBoardCompanyActor(req, companyId);
+      assertUuidParam(companyId, "companyId");
       const body = req.body as z.infer<typeof unsubscribeSchema>;
       const revoked = await svc.revokeSubscription(companyId, userId, { endpoint: body.endpoint });
       if (revoked) {
         await logActivity(db, {
           companyId, actorType: "user", actorId: userId,
           action: "push.subscription_revoked", entityType: "user_push_subscription",
-          entityId: userId, details: { byEndpoint: true },
+          entityId: userId, details: { byEndpoint: true, endpointHost: safeEndpointHost(body.endpoint) },
         });
       }
       res.json({ ok: true, revoked });

@@ -7,8 +7,8 @@ import { eq } from "drizzle-orm";
 import { errorHandler } from "../middleware/error-handler.js";
 import { webPushRoutes } from "../routes/web-push.js";
 import {
-  buildVapidAuthHeader, deriveVapidPublicKey, encryptWebPushPayload,
-  generateVapidKeyPair, isSafeWebPushEndpoint,
+  assertSafeWebPushDispatchHost, buildVapidAuthHeader, deriveVapidPublicKey, encryptWebPushPayload,
+  generateVapidKeyPair, isPrivateOrReservedIp, isSafeWebPushEndpoint,
 } from "../services/web-push-crypto.js";
 import { shouldDeliverPush, webPushService } from "../services/web-push.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
@@ -65,12 +65,27 @@ describe("BOT-2d2 Web Push crypto, VAPID secrets, isolation & mute dispatch", ()
       "https://127.0.0.1/push",
       "https://169.254.169.254/latest/meta-data",
       "https://[::1]/push",
+      "https://[0:0:0:0:0:0:0:1]/push",
       "https://[::ffff:10.0.0.1]/push",
+      "https://[0:0:0:0:0:ffff:127.0.0.1]/push",
+      "https://[::0:ffff:7f00:1]/push",
+      "https://[64:ff9b::127.0.0.1]/push",
+      "https://[2001:db8::1]/push",
+      "https://192.0.0.1/push",
+      "https://192.0.2.1/push",
+      "https://198.51.100.1/push",
+      "https://203.0.113.1/push",
       "https://redis/push",
       "https://svc.internal/push",
     ]) {
       expect(isSafeWebPushEndpoint(bad)).toBe(false);
     }
+    expect(isPrivateOrReservedIp("0:0:0:0:0:0:0:1")).toBe(true);
+    expect(isPrivateOrReservedIp("0:0:0:0:0:ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("::0:ffff:7f00:1")).toBe(true);
+    expect(isPrivateOrReservedIp("fe80::1%eth0")).toBe(true);
+    expect(isPrivateOrReservedIp("2606:4700:4700::1111")).toBe(false);
+    expect(isSafeWebPushEndpoint("https://[2606:4700:4700::1111]/push")).toBe(true);
     const vapid = generateVapidKeyPair();
     expect(deriveVapidPublicKey(vapid.privateKey)).toBe(vapid.publicKey);
     // Guard against OpenSSL BN_bn2bin stripping leading 0x00 bytes from 32-byte P-256 private scalars.
@@ -185,6 +200,29 @@ describe("BOT-2d2 Web Push crypto, VAPID secrets, isolation & mute dispatch", ()
     expect(okRace).toHaveLength(1);
     expect(errRace).toHaveLength(1);
     expect((errRace[0]?.reason as { status?: number })?.status).toBe(409);
+
+    // Pinned IP resolution returns exact verified IP and bounded-concurrency batch handles mixed 201/410/500 cleanly.
+    const pinned = await assertSafeWebPushDispatchHost("https://fcm.googleapis.com/fcm/send/pin-1", async () => [{ address: "142.250.72.10" }]);
+    expect(pinned.pinnedIp).toBe("142.250.72.10");
+    expect(pinned.family).toBe(4);
+    await expect(
+      assertSafeWebPushDispatchHost("https://fcm.googleapis.com/fcm/send/pin-bad", async () => [{ address: "0:0:0:0:0:ffff:127.0.0.1" }]),
+    ).rejects.toThrow("unsafe_web_push_resolved_ip");
+
+    await svc.upsertSubscription(companyA, "batch-u1", { endpoint: "https://fcm.googleapis.com/fcm/send/b1", ...makeBrowserKeys(), notificationLevel: "all" });
+    await svc.upsertSubscription(companyA, "batch-u2", { endpoint: "https://fcm.googleapis.com/fcm/send/b2", ...makeBrowserKeys(), notificationLevel: "all" });
+    await svc.upsertSubscription(companyA, "batch-u3", { endpoint: "https://fcm.googleapis.com/fcm/send/b3", ...makeBrowserKeys(), notificationLevel: "all" });
+    const batch = await svc.dispatchPushToUsers(companyA, ["batch-u1", "batch-u2", "batch-u3"], { title: "Batch" }, {
+      lookupFn: async () => [{ address: "142.250.72.10" }],
+      fetchImpl: (async (targetUrl) => {
+        const u = String(targetUrl);
+        if (u.endsWith("/b1")) return new Response(null, { status: 201 });
+        if (u.endsWith("/b2")) return new Response(null, { status: 410 });
+        return new Response(null, { status: 503 });
+      }) as typeof fetch,
+    });
+    expect(batch).toMatchObject({ attempted: 3, delivered: 1, revoked: 1, failed: 1 });
+    expect(await svc.listUserSubscriptions(companyA, "batch-u2")).toHaveLength(0);
   });
 
   it("enforces authz (401 unauth, 403 agent, user isolation) across push HTTP routes", async () => {
