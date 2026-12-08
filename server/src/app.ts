@@ -36,6 +36,7 @@ import { webhookRawBodyErrorHandler, workflowWebhookRoutes } from "./routes/work
 import { requireMaintenanceCompany } from "./middleware/company-kind-gate.js";
 import { executionWorkspaceRoutes } from "./routes/execution-workspaces.js";
 import { approvalRoutes } from "./routes/approvals.js";
+import { approvalGrantScopeRoutes } from "./routes/approval-grant-scopes.js";
 import { secretRoutes } from "./routes/secrets.js";
 import { companyDataStorageRoutes } from "./routes/company-data-storage.js";
 import { costRoutes } from "./routes/costs.js";
@@ -676,6 +677,7 @@ export async function createApp(
   // CRITICAL: single mount for maintenance gate — per-route is forbidden
   api.use("/maintenance", requireMaintenanceCompany(db), worktreeRoutes(db));
   api.use(approvalRoutes(db));
+  api.use(approvalGrantScopeRoutes(db));
   api.use(secretRoutes(db));
   api.use(companyDataStorageRoutes(db));
   api.use(costRoutes(db));
