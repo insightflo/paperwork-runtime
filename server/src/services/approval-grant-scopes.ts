@@ -32,10 +32,15 @@ const PROTECTED_BASENAMES = new Set([
   "cargo.lock", "poetry.lock", "uv.lock", "gemfile.lock", "composer.lock",
 ]);
 const SHELL_CHAIN_RE = /(?:[;&|><`]|\$\(|\$\{|[\r\n\0])/;
-const BARE_INTERPRETER_FLAG_RE = /^(?:-c|-lc|\/c|-e|--eval)$/i;
-const WRAPPER_CMD_RE = /^(?:env|sudo|doas|nohup|xargs|timeout|stdbuf|nice|ionice|chrt|setsid)$/i;
+const PRIV_WRAPPER_RE = /^(?:sudo|su|runuser|pkexec|doas|nohup|xargs|timeout|stdbuf|nice|ionice|chrt|setsid)$/i;
+const ENV_CMD_RE = /^env$/i;
+const SHELL_CMD_RE = /^(?:sh|bash|zsh|dash|ksh|fish|cmd|cmd\.exe|powershell|pwsh)$/i;
+const RUNTIME_CMD_RE = /^(?:python|python3|node|ruby|perl)$/i;
 const BARE_SHELL_RE = /^(?:sh|bash|zsh|dash|ksh|fish|cmd|cmd\.exe|powershell|pwsh|python|python3|node|ruby|perl)$/i;
+const INTERPRETER_EVAL_FLAG_RE = /^(?:\/[ck]|--(?:eval|print|command|encodedcommand|enc)(?:=|$)|-[a-z]*[cep])/i;
 const tokenBase = (t: string): string => path.posix.basename(t.replace(/\\/g, "/"));
+const isLiteralPrefix = (prefix: readonly string[], full: readonly string[]): boolean =>
+  prefix.length <= full.length && prefix.every((t, i) => full[i] === t);
 
 const norm = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -87,25 +92,30 @@ export function normalizePrefixTokens(raw?: readonly string[] | null, fieldName 
   return out;
 }
 
+function hasInterpreterEvalInvocation(tokens: readonly string[]): boolean {
+  for (let i = 0; i < tokens.length; i += 1) {
+    const base = tokenBase(tokens[i] ?? "");
+    if (!BARE_SHELL_RE.test(base) || (/^python3?$/i.test(base) && tokens[i + 1] === "-m")) continue;
+    for (let j = i + 1; j < tokens.length; j += 1) if (INTERPRETER_EVAL_FLAG_RE.test(tokens[j] ?? "")) return true;
+  }
+  return false;
+}
+
 export function hasUnsafeShellPrefix(tokens: readonly string[]): boolean {
-  if (tokens.some((t) => SHELL_CHAIN_RE.test(t))) return true;
   if (tokens.length === 0) return false;
-  // Block command/privilege wrappers anywhere in reusable prefixes (e.g. ["env","FOO=1"], ["sudo","-u","root"], ["timeout","30"]).
-  if (tokens.some((t) => WRAPPER_CMD_RE.test(tokenBase(t)))) return true;
-  const last = tokens[tokens.length - 1] ?? "";
-  if (BARE_SHELL_RE.test(tokenBase(last))) return true;
-  return tokens.length >= 2 && BARE_INTERPRETER_FLAG_RE.test(last);
+  if (tokens.some((t) => SHELL_CHAIN_RE.test(t) || PRIV_WRAPPER_RE.test(tokenBase(t)) || ENV_CMD_RE.test(tokenBase(t)) || SHELL_CMD_RE.test(tokenBase(t)))) return true;
+  if (RUNTIME_CMD_RE.test(tokenBase(tokens[tokens.length - 1] ?? ""))) return true;
+  const firstBase = tokenBase(tokens[0] ?? "");
+  if (RUNTIME_CMD_RE.test(firstBase) && tokens.length >= 2 && tokens[1]!.startsWith("-") && !(/^python3?$/i.test(firstBase) && tokens[1] === "-m")) return true;
+  return hasInterpreterEvalInvocation(tokens);
 }
 
 export function matchesPrefixTokens(grantPrefix: readonly string[], requestedTokens: readonly string[]): boolean {
-  // Fail closed for ALL reusable scopes: empty prefix, unsafe prefix, or post-prefix shell/wrapper/eval suffix never matches.
-  if (grantPrefix.length === 0 || grantPrefix.length > requestedTokens.length) return false;
-  if (requestedTokens.some((t) => SHELL_CHAIN_RE.test(t)) || hasUnsafeShellPrefix(grantPrefix)) return false;
-  if (!grantPrefix.every((token, i) => requestedTokens[i] === token)) return false;
+  if (grantPrefix.length === 0 || !isLiteralPrefix(grantPrefix, requestedTokens)) return false;
+  if (requestedTokens.some((t) => SHELL_CHAIN_RE.test(t)) || hasUnsafeShellPrefix(grantPrefix) || hasInterpreterEvalInvocation(requestedTokens)) return false;
   for (let i = grantPrefix.length; i < requestedTokens.length; i += 1) {
-    const tok = requestedTokens[i] ?? "";
-    const base = tokenBase(tok);
-    if (WRAPPER_CMD_RE.test(base) || BARE_SHELL_RE.test(base) || BARE_INTERPRETER_FLAG_RE.test(tok)) return false;
+    const base = tokenBase(requestedTokens[i]!);
+    if (PRIV_WRAPPER_RE.test(base) || BARE_SHELL_RE.test(base) || (ENV_CMD_RE.test(base) && i < requestedTokens.length - 1)) return false;
   }
   return true;
 }
@@ -203,9 +213,7 @@ export function approvalGrantScopeService(db: Db) {
       return db.transaction(async (tx) => {
         const [existing] = await tx.select().from(approvals)
           .where(eq(approvals.id, input.approvalId)).for("update");
-        if (!existing || (input.companyId && existing.companyId !== input.companyId)) {
-          throw notFound("Approval not found");
-        }
+        if (!existing || (input.companyId && existing.companyId !== input.companyId)) throw notFound("Approval not found");
         if (FORBIDDEN_SCOPED_TYPES.has(existing.type) || (input.scope !== "once" && FORBIDDEN_REUSABLE_TYPES.has(existing.type))) {
           throw unprocessable(`Approval type ${existing.type} does not allow ${input.scope} grant resolution`);
         }
@@ -216,15 +224,9 @@ export function approvalGrantScopeService(db: Db) {
           throw conflict("Approval requirementId mismatch");
         }
         const payloadToolName = norm(payload.toolName);
-        if (payloadToolName && payloadToolName !== inputToolName) {
-          throw conflict("Approval toolName does not match server payload");
-        }
-        if (!payloadToolName && input.scope !== "once") {
-          throw unprocessable("Non-tool approvals only allow once scope");
-        }
-        if (input.decision !== "denied") {
-          assertApprovalCanBeApproved(existing.type, payload);
-        }
+        if (payloadToolName && payloadToolName !== inputToolName) throw conflict("Approval toolName does not match server payload");
+        if (!payloadToolName && input.scope !== "once") throw unprocessable("Non-tool approvals only allow once scope");
+        if (input.decision !== "denied") assertApprovalCanBeApproved(existing.type, payload);
         const effectiveToolName = payloadToolName ?? inputToolName;
         const payloadSessionKey = norm(payload.sessionKey);
         if (input.scope === "session" && payloadSessionKey && payloadSessionKey !== inputSessionKey) {
@@ -234,13 +236,11 @@ export function approvalGrantScopeService(db: Db) {
         const payloadTokens = rawCommandTokens.length > 0 ? rawCommandTokens : readStringArray(payload.prefixTokens);
         if (input.scope !== "once") {
           if (payloadTokens.some((t) => SHELL_CHAIN_RE.test(t))) throw unprocessable("Shell-chained commands only allow once approval");
-          if (payloadTokens.length === 0) {
-            throw unprocessable("Reusable approval scopes require command tokens in the approval payload");
-          }
+          if (payloadTokens.length === 0) throw unprocessable("Reusable approval scopes require command tokens in the approval payload");
           if (prefixTokens.length === 0 || !matchesPrefixTokens(prefixTokens, payloadTokens)) {
             throw unprocessable("prefixTokens must be a non-empty valid prefix of the requested command");
           }
-        } else if (payloadTokens.length > 0 && prefixTokens.length > 0 && !matchesPrefixTokens(prefixTokens, payloadTokens)) {
+        } else if (payloadTokens.length > 0 && prefixTokens.length > 0 && !isLiteralPrefix(prefixTokens, payloadTokens)) {
           throw unprocessable("prefixTokens must be a valid prefix of the requested command");
         }
         const payloadTargetPath = norm(payload.targetPath ?? payload.path);

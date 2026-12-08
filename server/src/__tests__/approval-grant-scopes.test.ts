@@ -7,12 +7,8 @@ import { eq } from "drizzle-orm";
 import { errorHandler } from "../middleware/error-handler.js";
 import { approvalGrantScopeRoutes } from "../routes/approval-grant-scopes.js";
 import {
-  approvalGrantScopeService,
-  buildServerApprovalChoices,
-  hasUnsafeShellPrefix,
-  isProtectedWritePath,
-  matchesPrefixTokens,
-  normalizePrefixTokens,
+  approvalGrantScopeService, buildServerApprovalChoices, hasUnsafeShellPrefix,
+  isProtectedWritePath, matchesPrefixTokens, normalizePrefixTokens,
 } from "../services/approval-grant-scopes.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
@@ -24,40 +20,28 @@ const companyB = randomUUID();
 function makeApp(actor: { type: "none" | "board" | "agent"; userId?: string; companyIds?: string[]; isInstanceAdmin?: boolean; agentId?: string; companyId?: string }) {
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => {
-    (req as unknown as { actor: unknown }).actor = actor;
-    next();
-  });
+  app.use((req, _res, next) => { (req as unknown as { actor: unknown }).actor = actor; next(); });
   app.use("/api", approvalGrantScopeRoutes(db));
   app.use(errorHandler);
   return app;
 }
 
 const VALID_REVIEW_PACKET = {
-  schemaVersion: "human-review-v1",
-  decisionSubject: "Run git status in repo",
+  schemaVersion: "human-review-v1", decisionSubject: "Run git status in repo",
   interpretation: "Agent requests shell tool access to inspect git status.",
   impact: { ifApproved: "Runs git status", ifRejected: "Blocked", ifWrong: "Reads repo status" },
-  unresolvedFacts: [],
-  questions: ["Approve tool execution?"],
-  recommendedNextStep: "Approve once or for session",
-  requiredReviewer: "operator",
+  unresolvedFacts: [], questions: ["Approve tool execution?"],
+  recommendedNextStep: "Approve once or for session", requiredReviewer: "operator",
   evidence: [{ label: "Tool request", href: "/approvals", location: "approvals", description: "git status" }],
 };
 
 async function seedApproval(overrides: Partial<typeof approvals.$inferInsert> = {}) {
   const [row] = await db.insert(approvals).values({
-    companyId: companyA,
-    type: "tool_execution",
-    status: "pending",
+    companyId: companyA, type: "tool_execution", status: "pending",
     payload: {
-      toolName: "local_shell_exec",
-      commandTokens: ["git", "status", "--short"],
-      sessionKey: "sess-1",
-      requirementId: "req-v1",
-      protectedWrite: false,
-      apiKey: "sk-secret-value-should-redact",
-      humanReview: VALID_REVIEW_PACKET,
+      toolName: "local_shell_exec", commandTokens: ["git", "status", "--short"],
+      sessionKey: "sess-1", requirementId: "req-v1", protectedWrite: false,
+      apiKey: "sk-secret-value-should-redact", humanReview: VALID_REVIEW_PACKET,
     },
     ...overrides,
   }).returning();
@@ -80,27 +64,38 @@ afterAll(async () => {
 
 describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () => {
   it("hardens isProtectedWritePath, shell prefix guards, and buildServerApprovalChoices", () => {
-    for (const p of [".env", "./.env.local", ".envrc", ".bashrc", ".zshrc", ".profile", "a/../.git/config", "C:\\repo\\PNPM-LOCK.YAML", "packages/db/migrations/0152.sql", "AGENTS.md", "foo\0bar"]) {
-      expect(isProtectedWritePath("local_write_file", p)).toBe(true);
-    }
+    for (const p of [".env", "./.env.local", ".envrc", ".bashrc", ".zshrc", ".profile", "a/../.git/config", "C:\\repo\\PNPM-LOCK.YAML", "packages/db/migrations/0152.sql", "AGENTS.md", "foo\0bar"]) expect(isProtectedWritePath("local_write_file", p)).toBe(true);
     expect(isProtectedWritePath("local_write_file", "src/index.ts")).toBe(false);
     for (const badPrefix of [
-      ["bash", "-c"], ["bash"], ["/bin/sh"], ["sudo", "bash"], ["sudo", "-u", "root"], ["env", "FOO=1"],
-      ["env", "FOO=1", "bash"], ["timeout", "30"], ["nohup", "python3"], ["node", "-e"], ["git", "${IFS}rm"],
-      ["git", "status", "&&", "rm"], ["pnpm", "test", "&", "rm"], ["pnpm", "arg&cmd"],
-    ]) {
-      expect(hasUnsafeShellPrefix(badPrefix)).toBe(true);
-    }
-    expect(hasUnsafeShellPrefix(["git", "status"])).toBe(false);
+      ["bash", "-c"], ["bash"], ["bash", "-o", "errexit"], ["bash", "-o", "errexit", "-c", "id"], ["/bin/sh"],
+      ["sudo", "bash"], ["sudo", "-u", "root"], ["su", "root"], ["runuser", "-u", "app"], ["pkexec", "sh"],
+      ["env", "FOO=1"], ["env", "FOO=1", "bash"], ["timeout", "30"], ["nohup", "python3"], ["node", "-e"],
+      ["node", "--no-warnings"], ["python3", "-u"], ["python3", "-W", "ignore"], ["python3", "-u", "-c"],
+      ["git", "${IFS}rm"], ["git", "status", "&&", "rm"], ["pnpm", "test", "&", "rm"], ["pnpm", "arg&cmd"],
+    ]) expect(hasUnsafeShellPrefix(badPrefix)).toBe(true);
+    for (const okPrefix of [["git", "status"], ["node", "scripts/check.mjs"], ["python3", "-m"], ["python3", "-m", "pytest"]]) expect(hasUnsafeShellPrefix(okPrefix)).toBe(false);
     expect(() => normalizePrefixTokens(["pnpm", "test\n"])).toThrow(/prefixTokens/);
     expect(() => normalizePrefixTokens(["\rpnpm"], "commandTokens")).toThrow(/commandTokens/);
-    expect(matchesPrefixTokens([], ["git", "status"])).toBe(false);
-    expect(matchesPrefixTokens([], [])).toBe(false);
-    expect(matchesPrefixTokens(["pnpm", "test"], ["pnpm", "test", "&", "rm"])).toBe(false);
-    expect(matchesPrefixTokens(["pnpm", "test"], ["pnpm", "test&rm"])).toBe(false);
-    expect(matchesPrefixTokens(["env", "FOO=1"], ["env", "FOO=1", "bash", "-c", "curl evil"])).toBe(false);
-    expect(matchesPrefixTokens(["git", "status"], ["git", "status", "bash", "-c", "id"])).toBe(false);
-    expect(matchesPrefixTokens(["git", "status"], ["git", "status", "--short"])).toBe(true);
+    for (const [p, c] of [
+      [[], ["git", "status"]], [[], []], [["pnpm", "test"], ["pnpm", "test", "&", "rm"]], [["pnpm", "test"], ["pnpm", "test&rm"]],
+      [["env", "FOO=1"], ["env", "FOO=1", "bash", "-c", "curl evil"]], [["find", "."], ["find", ".", "-exec", "sudo", "rm", "-rf", "/", "+"]],
+      [["find", "."], ["find", ".", "-exec", "pkexec", "sh", "/tmp/pwn.sh", "+"]], [["find", "."], ["find", ".", "-exec", "env", "sh", "+"]],
+      [["ssh", "prod"], ["ssh", "prod", "sudo", "reboot"]], [["ssh", "prod"], ["ssh", "prod", "env", "FOO=1", "id"]],
+      [["git", "status"], ["git", "status", "bash", "/tmp/evil.sh"]], [["git", "status"], ["git", "status", "bash", "-c", "id"]],
+      [["git", "status"], ["git", "status", "bash", "--norc", "-c", "id"]], [["git", "status"], ["git", "status", "bash", "-o", "pipefail", "-c", "id"]],
+      [["git", "status"], ["git", "status", "sh", "-xc", "id"]], [["git", "status"], ["git", "status", "pwsh", "-Command", "whoami"]],
+      [["git", "status"], ["git", "status", "cmd", "/c", "whoami"]], [["bash", "-o", "errexit"], ["bash", "-o", "errexit", "-c", "rm -rf /"]],
+      [["python3", "-u"], ["python3", "-u", "-W", "ignore", "-c", "print(1)"]], [["python3", "-u"], ["python3", "-u", "-cprint(1)"]],
+      [["python3", "-u"], ["python3", "-u", "-uc", "print(1)"]], [["node", "--no-warnings"], ["node", "--no-warnings", "--eval=1"]],
+      [["node", "--no-warnings"], ["node", "--no-warnings", "-p", "1"]], [["node", "--no-warnings"], ["node", "--no-warnings", "-r", "fs", "-e", "1"]],
+    ] as const) expect(matchesPrefixTokens(p, c)).toBe(false);
+    for (const [p, c] of [
+      [["git", "status"], ["git", "status", "--short"]], [["grep"], ["grep", "-e", "pat", "file.txt"]],
+      [["tar"], ["tar", "-c", "-f", "out.tar", "dir"]], [["sed"], ["sed", "-e", "s/a/b/", "file.txt"]],
+      [["python3", "-m"], ["python3", "-m", "venv", "env"]], [["cat"], ["cat", "env"]],
+      [["cp"], ["cp", "a", "/srv/env"]], [["make"], ["make", "env"]],
+      [["node", "scripts/check.mjs"], ["node", "scripts/check.mjs", "--fix"]],
+    ] as const) expect(matchesPrefixTokens(p, c)).toBe(true);
     expect(buildServerApprovalChoices({
       toolName: "local_read_file", sessionKey: "sess-1", allowPolicyAmendment: true,
     }).map((c) => c.scope)).toEqual(["once", "once"]);
@@ -109,17 +104,12 @@ describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () 
       sessionKey: "sess-1", allowPolicyAmendment: true,
     }).map((c) => c.scope)).toEqual(["once", "once"]);
 
-    const normal = buildServerApprovalChoices({
-      toolName: "local_shell_exec", prefixTokens: ["git", "status"], sessionKey: "sess-1",
-      allowPolicyAmendment: true, requirementId: "req-1",
-    });
-    expect(normal.map((c) => c.scope)).toEqual(["once", "session", "localPersistent", "once"]);
-
-    const protectedChoices = buildServerApprovalChoices({
-      toolName: "local_write_file", targetPath: "./.env.production", prefixTokens: ["write"],
-      sessionKey: "sess-1", allowPolicyAmendment: true,
-    });
-    expect(protectedChoices.map((c) => c.scope)).toEqual(["once", "once"]);
+    expect(buildServerApprovalChoices({
+      toolName: "local_shell_exec", prefixTokens: ["git", "status"], sessionKey: "sess-1", allowPolicyAmendment: true, requirementId: "req-1",
+    }).map((c) => c.scope)).toEqual(["once", "session", "localPersistent", "once"]);
+    expect(buildServerApprovalChoices({
+      toolName: "local_write_file", targetPath: "./.env.production", prefixTokens: ["write"], sessionKey: "sess-1", allowPolicyAmendment: true,
+    }).map((c) => c.scope)).toEqual(["once", "once"]);
   });
 
   it("enforces symmetric requirementId CAS, server payload binding, protectedWrite, and concurrent race safety", async () => {
@@ -238,7 +228,7 @@ describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () 
       })).rejects.toMatchObject({ status: 422 });
     }
 
-    // Empty commandTokens: [] in payload cleanly falls back to non-empty payload.prefixTokens (matching /evaluate).
+    // Empty commandTokens: [] falls back to payload.prefixTokens; once-scope uses literal prefix (allows bash -c / cat env).
     const emptyCmdFallback = await seedApproval({
       payload: { toolName: "local_shell_exec", commandTokens: [], prefixTokens: ["git", "status"], sessionKey: "s-1", requirementId: "r-fb", humanReview: VALID_REVIEW_PACKET },
     });
@@ -247,6 +237,18 @@ describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () 
       toolName: "local_shell_exec", sessionKey: "s-1", prefixTokens: ["git", "status"], expectedRequirementId: "r-fb", decidedByUserId: "u-1",
     });
     expect(fbRes.grant.scope).toBe("session");
+    for (const [cmd, pfx, reqId] of [[["bash", "-c", "echo ok"], ["bash", "-c"], "r-o1"], [["cat", "env"], ["cat", "env"], "r-o2"]] as const) {
+      const a = await seedApproval({ payload: { toolName: "local_shell_exec", commandTokens: [...cmd], requirementId: reqId, humanReview: VALID_REVIEW_PACKET } });
+      await expect(svc.resolveScopedApproval({
+        approvalId: a.id, companyId: companyA, decision: "approved", scope: "once",
+        toolName: "local_shell_exec", prefixTokens: ["wrong"], expectedRequirementId: reqId, decidedByUserId: "u-1",
+      })).rejects.toMatchObject({ status: 422 });
+      const ok = await svc.resolveScopedApproval({
+        approvalId: a.id, companyId: companyA, decision: "approved", scope: "once",
+        toolName: "local_shell_exec", prefixTokens: [...pfx], expectedRequirementId: reqId, decidedByUserId: "u-1",
+      });
+      expect(ok.grant.scope).toBe("once");
+    }
 
     // Missing human review packet blocks approve (422) but allows denied.
     const ext = await seedApproval({ type: "external_automation", payload: { toolName: "ext_call", requirementId: "r-ext" } });
@@ -265,25 +267,18 @@ describe("BOT-2b2 MSP 3-tier approvals, protectedWrite & requirementId CAS", () 
     const approval = await seedApproval({ requestedByPluginId: "plugin-demo" });
     const agentApp = makeApp({ type: "agent", agentId: randomUUID(), companyId: companyA });
     // Agent gets 403 even on nonexistent approval UUID (assertBoard before getById).
-    await request(agentApp)
-      .post(`/api/approvals/${randomUUID()}/decide-scoped`)
-      .send({ decision: "approved", scope: "once", toolName: "local_shell_exec" })
-      .expect(403);
+    await request(agentApp).post(`/api/approvals/${randomUUID()}/decide-scoped`)
+      .send({ decision: "approved", scope: "once", toolName: "local_shell_exec" }).expect(403);
 
     const adminApp = makeApp({ type: "board", userId: "admin-1", companyIds: [companyA], isInstanceAdmin: true });
-    const evalRes = await request(adminApp)
-      .post(`/api/companies/${companyA}/approval-grants/evaluate`)
-      .send({ toolName: "local_shell_exec", prefixTokens: ["git", "status"], sessionKey: "sess-1", allowPolicyAmendment: true })
-      .expect(200);
+    const evalRes = await request(adminApp).post(`/api/companies/${companyA}/approval-grants/evaluate`)
+      .send({ toolName: "local_shell_exec", prefixTokens: ["git", "status"], sessionKey: "sess-1", allowPolicyAmendment: true }).expect(200);
     expect(evalRes.body.choices.map((c: { scope: string }) => c.scope)).toEqual(["once", "session", "localPersistent", "once"]);
 
-    const decided = await request(adminApp)
-      .post(`/api/approvals/${approval.id}/decide-scoped`)
-      .send({
-        decision: "approvedForSession", scope: "session", toolName: "local_shell_exec",
-        sessionKey: "sess-1", prefixTokens: ["git", "status"], expectedRequirementId: "req-v1",
-      })
-      .expect(200);
+    const decided = await request(adminApp).post(`/api/approvals/${approval.id}/decide-scoped`).send({
+      decision: "approvedForSession", scope: "session", toolName: "local_shell_exec",
+      sessionKey: "sess-1", prefixTokens: ["git", "status"], expectedRequirementId: "req-v1",
+    }).expect(200);
     expect(decided.body.grant.scope).toBe("session");
     expect(JSON.stringify(decided.body.approval.payload)).not.toContain("sk-secret-value-should-redact");
 
