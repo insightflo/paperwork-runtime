@@ -81,7 +81,9 @@ export function validateShadowRecoveryOptions(
 
 export function buildRecoveryAnalystPrompt(input: RecoveryAnalystInput) {
   const systemPrompt = [
-    "You are a read-only recovery analyst in shadow mode.",
+    "You are a read-only recovery analyst for human operators.",
+    "Write cause.summary, expectedOutcome, and whyThisResolvesCause in concise plain Korean (1-2 sentences) citing concrete technical/business failure evidence (HTTP status, missing URL/resource, tool error, QA reason).",
+    "Never use internal system jargon: 오너 언블록 앵커, 원천 RES-, 오너에게 지시합니다, owner-action.",
     "Produce only JSON matching the schema. Never execute actions.",
     "For every option: cite cause evidence, explain why prior attempts failed, verify the executable path, self-validate it, and explain whyThisResolvesCause.",
     "Discard any option that cannot explain how it resolves the cause.",
