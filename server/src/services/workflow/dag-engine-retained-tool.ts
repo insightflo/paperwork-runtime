@@ -14,7 +14,6 @@ import {
 } from "./retained-tool-completion.js";
 import { releaseRetainedWorkflowToolUnsent as releaseRetainedWorkflowToolUnsentPrimitive } from "./retained-tool-unsent-release.js";
 import { retryIssueLessToolWorkflowStepInternal, type ExpectedToolFailure } from "./retry-issue-less-manual.js";
-import type { QaRebindRecoveryIntent } from "./qa-rebind-recovery-intent.js";
 import { loadWorkflowExecutionContext } from "./workflow-execution-context.js";
 import {
   workflowChildStepIds,
@@ -51,7 +50,7 @@ export function releaseRetainedWorkflowToolUnsent(db: Db, owner: Parameters<type
 
 export async function retryIssueLessToolWorkflowStep(
   db: Db,
-  input: { companyId: string; runId: string; stepId: string; recoveryRequestReference?: string | null; expectedFailure?: ExpectedToolFailure; validateIntent?: (tx: Db) => Promise<boolean>; qaRebind?: QaRebindRecoveryIntent },
+  input: { companyId: string; runId: string; stepId: string; recoveryRequestReference?: string | null; expectedFailure?: ExpectedToolFailure; validateIntent?: (tx: Db) => Promise<boolean> },
 ): Promise<{ stepRunId: string; result: WorkflowExecutionResult } | null> {
   // [descope D2] workflow-type S 는 수동 issue-less retry 를 명시적으로 거부한다 — schedule/
   //   reset/retry-count 증가 같은 어떤 변이도 일어나기 "전"이다(스케줄러 리셋 제외 포함).
