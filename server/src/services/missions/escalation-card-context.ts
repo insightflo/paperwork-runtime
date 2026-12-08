@@ -1,6 +1,7 @@
 import type { OperatorDecisionOption } from "@paperwork/shared/types/operator-decision";
 import type { FailureContextCardOptionsResult } from "./human-card-options-contract.js";
 import type { RecoveryCardStructuredOption } from "./terminal-recovery-card-options.js";
+import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "./workflow-restart-option.js";
 
 export type EscalationFailureKind =
   | "upstream_5xx"
@@ -18,17 +19,21 @@ export type EscalationCardContext = {
   readonly toolOrStepLabel: string | null;
 };
 
-const UPSTREAM_5XX_RE = /(?:\bHTTP\s*50[0234]\b|\bstatus\s*[:=]?\s*50[0234]\b|\b50[0234]\b.*(?:bad gateway|service unavailable|gateway timeout|error|실패|오류)|(?:bad gateway|service unavailable|gateway timeout|internal server error|upstream[^\n]{0,30}5\d\d))/i;
-const TIMEOUT_RATE_RE = /(?:\bHTTP\s*429\b|\b429\b.*(?:too many|rate|limit|quota|오류|실패)|rate[_ -]?limit|too many requests|timed?[_ -]?out|ETIMEDOUT|ECONNRESET|quota exceeded|요청 한도|시간 초과)/i;
+// Require explicit HTTP/status prefix or English status text so Korean counts ("500건 처리 실패") never false-match.
+const UPSTREAM_5XX_RE = /(?:\b(?:HTTP|status)\s*[:=/]?\s*50[0234]\b|\b50[0234]\s+(?:bad gateway|service unavailable|gateway timeout|internal server error)\b|(?:bad gateway|service unavailable|gateway timeout|internal server error|upstream[^\n]{0,30}5\d\d))/i;
+const TIMEOUT_RATE_RE = /(?:\b(?:HTTP|status)\s*[:=/]?\s*429\b|\b429\s+(?:too many requests|rate[_ -]?limit|quota)\b|rate[_ -]?limit|too many requests|timed?[_ -]?out|ETIMEDOUT|ECONNRESET|quota exceeded|요청 한도|시간 초과)/i;
 const QA_MISMATCH_RE = /(?:\bqa[_ -]?(?:mismatch|failed|reject|verification)\b|verdict[^\n]{0,20}reject|request_changes|structural_gate|work[-_ ]?product[^\n]{0,20}valid|검증\s*(?:불일치|실패|반려)|품질\s*(?:반려|실패)|QA\s*(?:불일치|실패|반려))/i;
 const TOOL_RUNTIME_RE = /(?:\btool[_ -]?(?:failed|error|crash)\b|exit[_ ]?code\s*[1-9]\d*|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED)\b|command failed|runtime error|도구\s*(?:실행\s*)?(?:오류|실패)|단계\s*실행\s*실패)/i;
 const TOOL_NAME_RE = /\b(generate[-_]image|fetch[-_][a-z0-9-]+|publish[-_][a-z0-9-]+|scrape[-_][a-z0-9-]+|render[-_][a-z0-9-]+|upload[-_][a-z0-9-]+|cms[-_][a-z0-9-]+|[a-z][a-z0-9]+[-_](?:tool|step|api|worker))\b/i;
-const HTTP_CODE_RE = /\b(?:HTTP\s*|status\s*[:=]?\s*)?(50[0234]|429)\b/i;
-const RETRY_COUNT_RE = /\b(\d{1,2})\s*(?:x|times?|retries?|attempts?|회|번)\b/i;
+const HTTP_CODE_RE = /\b(?:HTTP|status)\s*[:=/]?\s*(50[0234]|429)\b|\b(50[0234]|429)\s+(?:bad gateway|service unavailable|gateway timeout|internal server error|too many requests|rate)/i;
+const RETRY_COUNT_RE = /\b(\d{1,2})\s*(?:x|times?|retries?|attempts?|회)\b/i;
+const clipText = (s: string, max: number): string => (s.length > max ? `${s.slice(0, Math.max(0, max - 1)).trimEnd()}…` : s);
 
 function extractSubjectLabel(text: string): { tool: string | null; code: string | null; retries: string | null } {
-  const tool = TOOL_NAME_RE.exec(text)?.[1] ?? null;
-  const code = HTTP_CODE_RE.exec(text)?.[1] ?? null;
+  const rawTool = TOOL_NAME_RE.exec(text)?.[1] ?? null;
+  const tool = rawTool ? clipText(rawTool, 40) : null;
+  const codeMatch = HTTP_CODE_RE.exec(text);
+  const code = codeMatch?.[1] ?? codeMatch?.[2] ?? null;
   const retries = RETRY_COUNT_RE.exec(text)?.[1] ?? null;
   return { tool, code, retries };
 }
@@ -47,11 +52,18 @@ export function contextualizeEscalationFailure(input: {
   if (!combined) return null;
   const { tool, code, retries } = extractSubjectLabel(combined);
   const subject = tool ? `${tool} 도구` : "외부 도구";
-  const retryText = retries ? `(${retries}회 재시도 후 중단)` : "(자동 재시도 한도 도달)";
+  const retryText = retries ? `(${retries}회 재시도 후 중단)` : "(자동 진행 중단)";
+  const pack = (ctx: EscalationCardContext): EscalationCardContext => ({
+    ...ctx,
+    titleSuffix: clipText(ctx.titleSuffix, 64),
+    symptomKo: clipText(ctx.symptomKo, 220),
+    nextActionKo: clipText(ctx.nextActionKo, 280),
+    recommendationReason: clipText(ctx.recommendationReason, 900),
+  });
 
   if (UPSTREAM_5XX_RE.test(combined)) {
     const codeLabel = code ?? "5xx";
-    return {
+    return pack({
       failureKind: "upstream_5xx",
       titleSuffix: tool ? `${tool} HTTP ${codeLabel} 오류` : `외부 도구 HTTP ${codeLabel} 오류`,
       symptomKo: `${subject} 호출에서 HTTP ${codeLabel} 서버 오류가 반복되어 진행이 중단되었습니다 ${retryText}.\n외부 서비스 상태를 확인한 뒤 실패 단계 재개 또는 입력/대체 경로 수정이 필요합니다.`,
@@ -59,11 +71,11 @@ export function contextualizeEscalationFailure(input: {
       preferredOptionIds: ["resume-this-run", "retry-revised-input", "reassign-owner", "replan-mission", "approve"],
       recommendationReason: `외부 ${subject}의 일시적 HTTP ${codeLabel} 서버 오류는 처음부터 재시작하기보다 실패 단계만 재개하거나 대체 입력으로 재시도하는 편이 안전합니다.`,
       toolOrStepLabel: tool,
-    };
+    });
   }
   if (TIMEOUT_RATE_RE.test(combined)) {
     const kindLabel = code === "429" ? "호출 한도(429)" : "응답 시간 초과·호출 제한";
-    return {
+    return pack({
       failureKind: "upstream_timeout_rate_limit",
       titleSuffix: tool ? `${tool} ${kindLabel}` : `외부 요청 ${kindLabel}`,
       symptomKo: `${subject} 요청이 ${kindLabel}으로 반복 실패해 자동 진행이 멈췄습니다 ${retryText}.\n잠시 대기 후 실패 단계를 재개하거나 호출 범위·입력을 줄여 재시도해야 합니다.`,
@@ -71,10 +83,10 @@ export function contextualizeEscalationFailure(input: {
       preferredOptionIds: ["resume-this-run", "retry-revised-input", "reassign-owner", "replan-mission", "approve"],
       recommendationReason: `${kindLabel} 오류는 완료된 앞 단계를 유지한 채 실패 단계만 재개하거나 호출량을 줄여 재시도하는 것이 가장 효율적입니다.`,
       toolOrStepLabel: tool,
-    };
+    });
   }
   if (QA_MISMATCH_RE.test(combined)) {
-    return {
+    return pack({
       failureKind: "qa_verification_mismatch",
       titleSuffix: tool ? `${tool} 산출물 검증 불일치` : "산출물 QA 검증 불일치",
       symptomKo: `${tool ? `${tool} 단계의 ` : ""}산출물이 품질·구조 검증 기준과 일치하지 않아 반려되었습니다 ${retryText}.\n실패 사유에 맞춰 입력·지시를 보완해 재시도하거나 계획을 조정해야 합니다.`,
@@ -82,10 +94,10 @@ export function contextualizeEscalationFailure(input: {
       preferredOptionIds: ["retry-revised-input", "resume-this-run", "replan-mission", "reassign-owner", "approve"],
       recommendationReason: "검증 불일치는 동일 조건 재시작으로 해결되지 않으므로 입력·지시를 보완해 재시도하는 것을 권장합니다.",
       toolOrStepLabel: tool,
-    };
+    });
   }
   if (TOOL_RUNTIME_RE.test(combined)) {
-    return {
+    return pack({
       failureKind: "tool_runtime_error",
       titleSuffix: tool ? `${tool} 실행 오류` : "도구 실행 오류",
       symptomKo: `${subject} 실행 중 런타임 오류가 발생해 자동 복구 한도에 도달했습니다 ${retryText}.\n입력값·실행 환경을 보완해 재시도하거나 담당을 재배정해야 합니다.`,
@@ -93,7 +105,7 @@ export function contextualizeEscalationFailure(input: {
       preferredOptionIds: ["retry-revised-input", "resume-this-run", "reassign-owner", "replan-mission", "approve"],
       recommendationReason: "도구 실행 오류는 실패 지점의 입력이나 실행 설정을 보완해 재시도하는 편이 불필요한 재작업을 줄입니다.",
       toolOrStepLabel: tool,
-    };
+    });
   }
   return null;
 }
@@ -104,10 +116,11 @@ export function applyContextualRecommendation(
   ctx: EscalationCardContext,
 ): OperatorDecisionOption[] {
   if (options.some((o) => o.recommended === true)) return [...options];
-  const pickId = ctx.preferredOptionIds.find((id) => id !== "restart-workflow-from-start" && options.some((o) => o.id === id));
+  const pickId = ctx.preferredOptionIds.find((id) => id !== WORKFLOW_RESTART_FROM_START_OPTION_ID && options.some((o) => o.id === id));
   if (!pickId) return [...options];
+  const reason = clipText(ctx.recommendationReason, 900);
   return options.map((option) => option.id === pickId
-    ? { ...option, recommended: true, recommendationReason: ctx.recommendationReason }
+    ? { ...option, recommended: true, recommendationReason: reason }
     : option);
 }
 

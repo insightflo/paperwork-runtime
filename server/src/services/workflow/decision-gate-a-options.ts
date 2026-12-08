@@ -106,7 +106,7 @@ function buildEscalationDefinition(
     if (fromTier2) return fromTier2;
   }
   const hasFailedRun = args.evidence.state.runStatus === "failed" || args.evidence.state.stepStatus === "failed";
-  const primary = buildFailureContextCardOptions({ failureClass: classifyNonRestartableFailure(failureContext), hasFailedRun });
+  const primary = buildFailureContextCardOptions({ failureClass: classifyNonRestartableFailure(failureContext), hasFailedRun, failureContext });
   const fromPrimary = tryBuild(primary.structuredOptions);
   if (fromPrimary) return fromPrimary;
   const safe = buildFailureContextCardOptions({ failureClass: null, hasFailedRun: false }).structuredOptions
