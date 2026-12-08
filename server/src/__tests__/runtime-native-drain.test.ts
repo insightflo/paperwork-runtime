@@ -13,7 +13,6 @@ const reconciliationMocks = vi.hoisted(() => ({
   reconcileProvider403LadderWakeups: vi.fn(async () => ({ scheduled: 0 })),
   reconcileQualityIntents: vi.fn(async () => ({ visited: 0 })),
   sweepTerminalMissionOrphanRuns: vi.fn(async () => ({ sweptMissions: 0 })),
-  sweepQaRebindCandidates: vi.fn(async () => 0),
   processPendingTerminalEffectIntents: vi.fn(async () => ({ executed: 0, failed: 0 })),
 }));
 
@@ -31,9 +30,6 @@ vi.mock("../services/quality/native-reconcile.js", () => ({
 }));
 vi.mock("../services/missions/terminal-mission-orphan-sweep.js", () => ({
   sweepTerminalMissionOrphanRuns: reconciliationMocks.sweepTerminalMissionOrphanRuns,
-}));
-vi.mock("../services/workflow/qa-rebind-candidate.js", () => ({
-  sweepQaRebindCandidates: reconciliationMocks.sweepQaRebindCandidates,
 }));
 vi.mock("../services/workflow/run-terminal-boundary.js", () => ({
   processPendingTerminalEffectIntents: reconciliationMocks.processPendingTerminalEffectIntents,

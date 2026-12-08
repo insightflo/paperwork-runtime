@@ -1,7 +1,6 @@
 import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { and, eq, type SQL } from "drizzle-orm";
-import { missions, workflowQaRebindClaims, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { missions, workflowRuns, workflowStepRuns, workflowTransitionEvents, type Db } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
 import type { PersistedWorkflowStep } from "./execution-steps.js";
 import type { WorkflowToolResultInput, WorkflowToolResultAcceptanceHooks } from "./workflow-tool-result-acceptance.js";
@@ -12,8 +11,6 @@ import { verifyArtifactStepCompletion } from "./artifact-step-result.js";
 import { readWorkflowToolArtifactPath } from "./tool-artifact-path.js";
 import { readArtifactDigest } from "./artifact-files.js";
 import { stripRetryTrackingOnSuccess } from "./retry-launch-dispatch.js";
-import { isQaRebindConsumer, persistQaRebindCandidate } from "./qa-rebind-candidate.js";
-import { readQaRebindContext } from "./qa-rebind-evidence.js";
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 import { readCollectTargetNotFound } from "./collect-target-fallback.js";
 import { readToolStepProducerFailure, type ToolStepProducerFailure } from "../missions/tool-step-producer-failure.js";
@@ -102,13 +99,12 @@ export async function prepareToolCompletion(
   return { now, existingMetadata, toolRequestId, artifactCompletion, toolArtifactReceipt, resultMetadata, completionPlan };
 }
 
-/** Both callers use the same mutation and failure-observation behavior with their own CAS. */
+/** Both callers use the same completion mutation with their own CAS. */
 export async function writePreparedToolCompletion(
   writer: Db, row: CompletionRow, step: WorkflowStep | undefined, input: WorkflowToolResultInput,
   prepared: Awaited<ReturnType<typeof prepareToolCompletion>>, condition: SQL | undefined,
-  options: { requireFailureObservation?: boolean } = {},
 ) {
-  const { now, existingMetadata, resultMetadata, completionPlan } = prepared;
+  const { now, resultMetadata, completionPlan } = prepared;
   const { effectiveSuccess, structuralGateRejected, structuralContractFailure } = completionPlan;
   const nextStatus = effectiveSuccess ? "completed" : "failed";
   const [updated] = await writer.update(workflowStepRuns).set({
@@ -145,25 +141,6 @@ export async function writePreparedToolCompletion(
     if (!collectNotFound.userCorrectable) {
       await writer.update(missions).set({ status: "cancelled", completedAt: now, updatedAt: now })
         .where(and(eq(missions.id, row.run.missionId), eq(missions.companyId, row.run.companyId)));
-    }
-  }
-  if (updated && nextStatus === "failed" && isQaRebindConsumer(row.stepRun.issueId, step, existingMetadata)) {
-    const scope = { companyId: row.run.companyId, workflowRunId: row.run.id, consumerStepRunId: updated.id };
-    await persistQaRebindCandidate(writer, scope);
-    if (options.requireFailureObservation) {
-      const context = await readQaRebindContext(writer, scope);
-      if (!context) throw new Error("retained_failure_observation_scope_missing");
-      // The existing observer intentionally emits nothing without an eligible historical role.
-      if (context.step.issueId === null && context.step.status === "failed" &&
-          (context.role === "publication" || context.role === "publication-verify")) {
-        const [observed] = await writer.select().from(workflowQaRebindClaims).where(and(
-          eq(workflowQaRebindClaims.companyId, scope.companyId), eq(workflowQaRebindClaims.workflowRunId, scope.workflowRunId),
-          eq(workflowQaRebindClaims.consumerStepRunId, updated.id), eq(workflowQaRebindClaims.consumerStepId, context.step.stepId),
-          eq(workflowQaRebindClaims.bundleDigest, context.bundleDigest)));
-        if (!observed || !isDeepStrictEqual(observed.expectedDigests, context.expectedDigests)) {
-          throw new Error("retained_failure_observation_missing");
-        }
-      }
     }
   }
   return updated;
