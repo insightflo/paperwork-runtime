@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { createDb, heartbeatRuns, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { deferred, legacyOwnerWaitCardInput, observeMissionLockAttempt,
   seedOwnerWaitWriterWorld } from "./helpers/owner-retry-human-wait-writer-fixture.js";
@@ -163,6 +163,7 @@ describeDb("legacy owner human-wait writer race", () => {
 
   it("creates a first dead-target system card from its heartbeat-free event", async () => {
     const world = await seedOwnerWaitWriterWorld(db);
+    await db.update(heartbeatRuns).set({ status: "failed" }).where(eq(heartbeatRuns.id, world.heartbeatRunId));
     const result = await ensureDeadTargetHumanEscalation(db, {
       companyId: world.companyId, missionId: world.missionId, ownerAgentId: world.ownerAgentId,
       loopKey: "retry_source_issue",
