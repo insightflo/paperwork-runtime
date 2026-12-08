@@ -1,19 +1,13 @@
 import { Link } from "@/lib/router";
 import {
-  Bot,
-  FolderKanban,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Rocket,
-  Search,
-  SquarePen,
+  Bot, FolderKanban, Menu, PanelLeftClose, PanelLeftOpen, Plus, Rocket, Search, SquarePen,
 } from "lucide-react";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useCompany } from "../context/CompanyContext";
 import { useOptionalDialog } from "../context/DialogContext";
+import { useLiveConnectionState, type LiveConnectionState } from "../context/LiveConnectionContext";
 import { useSidebar } from "../context/SidebarContext";
+import { cn } from "../lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -39,6 +33,24 @@ const headerClassName =
 
 const crumbSeparatorClassName = "text-slate-400 dark:text-[#4a5670] [&>svg]:size-3 [&>svg]:stroke-[1.75]";
 
+const LIVE_STATUS_META: Record<LiveConnectionState, { label: string; title: string; chipClass: string; dotClass: string }> = {
+  connected: {
+    label: "LIVE", title: "Live updates connected",
+    chipClass: "border-emerald-700/25 bg-emerald-700/10 text-emerald-700 dark:border-emerald-300/25 dark:bg-emerald-300/10 dark:text-emerald-300",
+    dotClass: "pw-live-dot bg-emerald-700 shadow-none dark:bg-emerald-300",
+  },
+  reconnecting: {
+    label: "RECONNECTING", title: "Reconnecting to live updates",
+    chipClass: "border-amber-600/30 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300",
+    dotClass: "size-1.5 shrink-0 rounded-full bg-amber-600 animate-pulse motion-reduce:animate-none dark:bg-amber-400",
+  },
+  offline: {
+    label: "OFFLINE", title: "Live updates offline",
+    chipClass: "border-destructive/30 bg-destructive/10 text-destructive",
+    dotClass: "size-1.5 shrink-0 rounded-full bg-destructive",
+  },
+};
+
 /** Opens the real CommandPalette by replaying its existing keyboard shortcut on document. */
 function openCommandPalette() {
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
@@ -49,6 +61,8 @@ export function BreadcrumbBar() {
   const { selectedCompany, canWrite } = useCompany();
   const dialog = useOptionalDialog();
   const { sidebarOpen, toggleSidebar, isMobile } = useSidebar();
+  const connectionState = useLiveConnectionState();
+  const liveStatus = LIVE_STATUS_META[connectionState];
   const companyPrefix = selectedCompany?.issuePrefix?.trim() || null;
   const showQuickCreate = Boolean(dialog) && canWrite !== false;
 
@@ -60,7 +74,7 @@ export function BreadcrumbBar() {
       className="-ml-1 shrink-0 text-slate-500 hover:bg-slate-100 hover:text-[var(--pw-cobalt)] dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-[var(--pw-cobalt)]"
       onClick={toggleSidebar}
       aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-      title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+      title="Toggle sidebar ([)"
       aria-expanded={sidebarOpen}
     >
       {isMobile ? (
@@ -150,20 +164,20 @@ export function BreadcrumbBar() {
           <span
             role="status"
             aria-label="Live telemetry status"
-            className="hidden shrink-0 items-center gap-1.5 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 lg:inline-flex dark:border-emerald-300/25 dark:bg-emerald-300/10 dark:text-emerald-300"
+            title={liveStatus.title}
+            data-connection-state={connectionState}
+            className={cn(
+              "hidden shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium lg:inline-flex",
+              liveStatus.chipClass,
+            )}
           >
-            <span className="pw-live-dot bg-emerald-700 shadow-none dark:bg-emerald-300" />
-            LIVE
+            <span aria-hidden="true" className={liveStatus.dotClass} />
+            {liveStatus.label}
           </span>
         )}
       </div>
       {searchButton}
       <div className="flex min-w-0 items-center justify-end gap-1.5">
-        {companyPrefix && (
-          <span className="hidden rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-500 sm:inline-flex dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-[#9aa7bd]">
-            {companyPrefix}
-          </span>
-        )}
         {showQuickCreate && dialog && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

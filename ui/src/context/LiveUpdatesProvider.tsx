@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Agent, Issue, LiveEvent } from "@paperwork/shared";
 import { authApi } from "../api/auth";
 import { useCompany } from "./CompanyContext";
+import { LiveConnectionContext, type LiveConnectionState } from "./LiveConnectionContext";
 import type { ToastInput } from "./ToastContext";
 import { useToast } from "./ToastContext";
 import { queryKeys } from "../lib/queryKeys";
@@ -18,18 +19,13 @@ const TOAST_COOLDOWN_WINDOW_MS = 10_000;
 const TOAST_COOLDOWN_MAX = 3;
 const RECONNECT_SUPPRESS_MS = 2000;
 
-function readString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readRecord(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-}
-
-function shortId(value: string) {
-  return value.slice(0, 8);
-}
+const readString = (value: unknown): string | null =>
+  typeof value === "string" && value.length > 0 ? value : null;
+const readRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+const shortId = (value: string) => value.slice(0, 8);
 
 function resolveAgentName(
   queryClient: LiveQueryClient,
@@ -42,10 +38,8 @@ function resolveAgentName(
   return agent?.name ?? null;
 }
 
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return text.slice(0, max - 1) + "\u2026";
-}
+const truncate = (text: string, max: number): string =>
+  text.length <= max ? text : text.slice(0, max - 1) + "\u2026";
 
 function resolveActorLabel(
   queryClient: LiveQueryClient,
@@ -287,12 +281,7 @@ function buildRunStatusToast(
           : "cancelled";
   const title = `${name} run ${statusLabel}`;
 
-  let body: string | undefined;
-  if (error) {
-    body = truncate(error, 100);
-  } else if (triggerDetail) {
-    body = `Trigger: ${triggerDetail}`;
-  }
+  const body = error ? truncate(error, 100) : triggerDetail ? `Trigger: ${triggerDetail}` : undefined;
 
   return {
     title,
@@ -370,9 +359,7 @@ function handleLiveEvent(
     queryClient.invalidateQueries({ queryKey: ["endpoint-bot-audit", expectedCompanyId] });
     return;
   }
-  if (event.type === "heartbeat.run.log") {
-    return;
-  }
+  if (event.type === "heartbeat.run.log" || event.type === "heartbeat.run.event") return;
 
   if (event.type === "heartbeat.run.queued" || event.type === "heartbeat.run.status") {
     invalidateHeartbeatQueries(queryClient, expectedCompanyId, payload);
@@ -380,10 +367,6 @@ function handleLiveEvent(
       const toast = buildRunStatusToast(payload, nameOf);
       if (toast) gatedPushToast(gate, pushToast, "run-status", toast);
     }
-    return;
-  }
-
-  if (event.type === "heartbeat.run.event") {
     return;
   }
 
@@ -415,6 +398,9 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const gateRef = useRef<ToastGate>({ cooldownHits: new Map(), suppressUntil: 0 });
+  const [connectionState, setConnectionState] = useState<LiveConnectionState>(() =>
+    typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "reconnecting",
+  );
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
@@ -423,31 +409,31 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
   const currentUserId = session?.user?.id ?? session?.session?.userId ?? null;
 
   useEffect(() => {
-    if (!selectedCompanyId) return;
+    if (!selectedCompanyId) {
+      setConnectionState("offline");
+      return;
+    }
 
     let closed = false;
     let reconnectAttempt = 0;
     let reconnectTimer: number | null = null;
     let socket: WebSocket | null = null;
+    const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+    setConnectionState(isOffline() ? "offline" : "reconnecting");
 
     const invalidationBatcher = createLiveQueryInvalidationBatcher(queryClient);
     const liveQueryClient = invalidationBatcher.queryClient;
 
     const clearReconnect = () => {
-      if (reconnectTimer !== null) {
-        window.clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
+      if (reconnectTimer !== null) { window.clearTimeout(reconnectTimer); reconnectTimer = null; }
     };
 
     const scheduleReconnect = () => {
       if (closed) return;
       reconnectAttempt += 1;
+      setConnectionState(isOffline() || reconnectAttempt >= 4 ? "offline" : "reconnecting");
       const delayMs = Math.min(15000, 1000 * 2 ** Math.min(reconnectAttempt - 1, 4));
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = null;
-        connect();
-      }, delayMs);
+      reconnectTimer = window.setTimeout(() => { reconnectTimer = null; connect(); }, delayMs);
     };
 
     const connect = () => {
@@ -457,16 +443,14 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
       socket = new WebSocket(url);
 
       socket.onopen = () => {
-        if (reconnectAttempt > 0) {
-          gateRef.current.suppressUntil = Date.now() + RECONNECT_SUPPRESS_MS;
-        }
+        if (reconnectAttempt > 0) gateRef.current.suppressUntil = Date.now() + RECONNECT_SUPPRESS_MS;
         reconnectAttempt = 0;
+        setConnectionState("connected");
       };
 
       socket.onmessage = (message) => {
         const raw = typeof message.data === "string" ? message.data : "";
         if (!raw) return;
-
         try {
           const parsed = JSON.parse(raw) as LiveEvent;
           handleLiveEvent(liveQueryClient, selectedCompanyId, parsed, pushToast, gateRef.current, {
@@ -478,31 +462,38 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
         }
       };
 
-      socket.onerror = () => {
-        socket?.close();
-      };
-
-      socket.onclose = () => {
-        if (closed) return;
-        scheduleReconnect();
-      };
+      socket.onerror = () => { socket?.close(); };
+      socket.onclose = () => { if (!closed) scheduleReconnect(); };
     };
 
+    const onOffline = () => setConnectionState("offline");
+    const onOnline = () => {
+      if (closed) return;
+      if (socket?.readyState === WebSocket.OPEN) { setConnectionState("connected"); return; }
+      setConnectionState("reconnecting");
+      clearReconnect();
+      if (!socket || socket.readyState === WebSocket.CLOSED) connect();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
     connect();
 
     return () => {
       closed = true;
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
       invalidationBatcher.dispose();
       clearReconnect();
       if (socket) {
-        socket.onopen = null;
-        socket.onmessage = null;
-        socket.onerror = null;
-        socket.onclose = null;
+        socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
         socket.close(1000, "provider_unmount");
       }
     };
   }, [queryClient, selectedCompanyId, pushToast, currentUserId]);
 
-  return <>{children}</>;
+  return (
+    <LiveConnectionContext.Provider value={connectionState}>
+      {children}
+    </LiveConnectionContext.Provider>
+  );
 }
