@@ -36,6 +36,7 @@ import { webhookRawBodyErrorHandler, workflowWebhookRoutes } from "./routes/work
 import { requireMaintenanceCompany } from "./middleware/company-kind-gate.js";
 import { executionWorkspaceRoutes } from "./routes/execution-workspaces.js";
 import { approvalRoutes } from "./routes/approvals.js";
+import { approvalGrantScopeRoutes } from "./routes/approval-grant-scopes.js";
 import { secretRoutes } from "./routes/secrets.js";
 import { companyDataStorageRoutes } from "./routes/company-data-storage.js";
 import { costRoutes } from "./routes/costs.js";
@@ -86,11 +87,7 @@ import { setPluginEventBus } from "./services/activity-log.js";
 import { createPluginHostServiceCleanup } from "./services/plugin-host-service-cleanup.js";
 import { createHostClientHandlers } from "@paperwork/plugin-sdk";
 import { heartbeatService } from "./services/heartbeat.js";
-import {
-  createBotTerminalChannelService,
-  createDrizzleEnterpriseBotRuntimeOptions,
-  createDrizzleEnterpriseBotStore,
-} from "./services/bot-terminal-channel.js";
+import { createBotTerminalChannelService, createDrizzleEnterpriseBotRuntimeOptions, createDrizzleEnterpriseBotStore } from "./services/bot-terminal-channel.js";
 import { createScheduler } from "./services/scheduler/index.js";
 import { registerMaintenanceJobs } from "./services/maintenance-jobs.js";
 import { createMissionOwnerSupervisionMonitor } from "./services/mission-owner-supervision-monitor.js";
@@ -679,6 +676,7 @@ export async function createApp(
   // CRITICAL: single mount for maintenance gate — per-route is forbidden
   api.use("/maintenance", requireMaintenanceCompany(db), worktreeRoutes(db));
   api.use(approvalRoutes(db));
+  api.use(approvalGrantScopeRoutes(db));
   api.use(secretRoutes(db));
   api.use(companyDataStorageRoutes(db));
   api.use(costRoutes(db));
