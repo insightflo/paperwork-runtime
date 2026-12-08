@@ -400,19 +400,21 @@ function buildStage1CompactCardBody(input: MissionOwnerHumanInputCardSpec): Crea
 export function buildLegacyMissionOwnerHumanInputDecisionCardVariants(
   input: MissionOwnerHumanInputCardSpec,
 ): CreateOperatorDecisionInput[] {
-  const variants: CreateOperatorDecisionInput[] = [
-    buildPreContextualMissionOwnerHumanInputDecisionCard(input),
-    buildPreFailureCauseMissionOwnerHumanInputDecisionCard(input),
-  ];
-  if (input.structuredOptions === undefined
-    || z.array(structuredOptionSchema).min(1).max(50).safeParse(input.structuredOptions).success) {
-    variants.push(
-      buildStage1CompactMissionOwnerHumanInputDecisionCard(input),
-      buildStage1CompactCardBody(input),
-      buildPreCompactMissionOwnerHumanInputDecisionCard(input),
-      buildPreCompactCardBody(input),
-    );
+  const preContextual = input.decision === "escalate"
+    ? [buildPreContextualMissionOwnerHumanInputDecisionCard(input)]
+    : [];
+  if (input.structuredOptions !== undefined
+    && !z.array(structuredOptionSchema).min(1).max(50).safeParse(input.structuredOptions).success) {
+    return preContextual;
   }
+  const variants = [
+    ...preContextual,
+    buildPreFailureCauseMissionOwnerHumanInputDecisionCard(input),
+    buildStage1CompactMissionOwnerHumanInputDecisionCard(input),
+    buildStage1CompactCardBody(input),
+    buildPreCompactMissionOwnerHumanInputDecisionCard(input),
+    buildPreCompactCardBody(input),
+  ];
   return variants.flatMap((variant) => {
     const historical = buildHistoricalDefaultOwnerHumanInputVariant(variant);
     return historical ? [variant, historical] : [variant];
