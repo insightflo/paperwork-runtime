@@ -135,10 +135,12 @@ export function IssueRow({
         </span>
       </span>
       {(desktopTrailing || trailingMeta) ? (
-        <span className="ml-auto hidden shrink-0 items-center gap-2 sm:order-3 sm:flex sm:gap-3">
-          {desktopTrailing}
+        <span className="ml-auto hidden min-w-0 shrink-0 items-center gap-2 sm:order-3 sm:flex sm:gap-3">
+          {desktopTrailing ? (
+            <span className="flex min-w-0 items-center gap-2 overflow-hidden sm:gap-3">{desktopTrailing}</span>
+          ) : null}
           {trailingMeta ? (
-            <span className="text-xs tabular-nums text-muted-foreground">{trailingMeta}</span>
+            <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">{trailingMeta}</span>
           ) : null}
         </span>
       ) : null}

@@ -100,6 +100,8 @@ export function IssueAssigneePicker({
   const resolvedAgentName = assigneeAgentId
     ? (agentNameById?.get(assigneeAgentId) ?? agents?.find((a) => a.id === assigneeAgentId)?.name)
     : undefined;
+  const assigneeLabel = resolvedAgentName
+    ?? (assigneeUserId ? (formatAssigneeUserLabel(assigneeUserId, currentUserId) ?? "User") : "Assignee");
   const filteredAgents = (agents ?? []).filter((a) => (search.trim() ? a.name.toLowerCase().includes(search.toLowerCase()) : true));
   const itemClass = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   const toggleTrigger = (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); handleOpenChange(!open); };
@@ -114,17 +116,21 @@ export function IssueAssigneePicker({
           </Button>
         ) : (
           <button
-            type="button" data-pw-assignee-trigger="true" disabled={disabled} onClick={toggleTrigger}
-            className="flex w-[180px] shrink-0 items-center rounded-md px-2 py-1 text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"
+            type="button" data-pw-assignee-trigger="true" disabled={disabled} title={assigneeLabel} onClick={toggleTrigger}
+            className="flex w-[160px] max-w-[160px] min-w-0 shrink-0 items-center overflow-hidden rounded-md px-2 py-1 text-left text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 sm:w-[180px] sm:max-w-[180px]"
           >
             {resolvedAgentName ? (
-              <Identity name={resolvedAgentName} size="sm" />
+              <Identity
+                name={resolvedAgentName}
+                size="sm"
+                className="w-full min-w-0 flex-1 overflow-hidden [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:truncate"
+              />
             ) : (
-              <span className={cn("inline-flex items-center gap-1.5 text-xs", !assigneeUserId && "text-muted-foreground")}>
-                <span className="inline-flex size-5 items-center justify-center rounded-full border border-dashed border-muted-foreground/35 bg-muted/30">
+              <span className={cn("inline-flex w-full min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs", !assigneeUserId && "text-muted-foreground")}>
+                <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/35 bg-muted/30">
                   <User className="size-3" aria-hidden="true" />
                 </span>
-                {assigneeUserId ? (formatAssigneeUserLabel(assigneeUserId, currentUserId) ?? "User") : "Assignee"}
+                <span className="min-w-0 flex-1 truncate">{assigneeLabel}</span>
               </span>
             )}
           </button>
@@ -150,7 +156,7 @@ export function IssueAssigneePicker({
           {filteredAgents.map((agent) => (
             <button key={agent.id} type="button" className={cn(itemClass, variant === "row" && assigneeAgentId === agent.id && "bg-accent text-accent-foreground")}
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); selectAssignee(agent.id, null); }}>
-              <Identity name={agent.name} size="sm" className="min-w-0" />
+              <Identity name={agent.name} size="sm" className="min-w-0 flex-1 overflow-hidden" />
             </button>
           ))}
         </div>

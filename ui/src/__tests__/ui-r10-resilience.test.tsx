@@ -6,12 +6,15 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Issue } from "@paperwork/shared";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "@/lib/router";
 import { CompanyContext } from "../context/CompanyContext";
 import { LiveConnectionContext, type LiveConnectionState } from "../context/LiveConnectionContext";
 import { LiveUpdatesProvider } from "../context/LiveUpdatesProvider";
 import { ToastProvider } from "../context/ToastContext";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { IssueRow } from "../components/IssueRow";
+import { IssueAssigneePicker } from "../components/IssuesBulkActionBar";
 import { LIVE_RECONNECT_EVENT, OfflineReconnectBanner } from "../components/OfflineReconnectBanner";
 import { koCompanyContext } from "../test-utils/koCompanyContext";
 
@@ -170,5 +173,99 @@ describe("UI Round 10 Track 1: ErrorBoundary, OfflineReconnectBanner & LiveUpdat
     const layoutSrc = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "components/Layout.tsx"), "utf8");
     expect(layoutSrc).toContain("<OfflineReconnectBanner />");
     expect(layoutSrc).toContain('<ErrorBoundary resetKey={location.pathname} variant="route"');
+  });
+
+  it("keeps banner hidden during initial cold reconnecting bootstrap and first connected transition", async () => {
+    vi.useFakeTimers();
+    const renderBanner = (state: LiveConnectionState) =>
+      render(<LiveConnectionContext.Provider value={state}><OfflineReconnectBanner reconnectedDurationMs={1200} /></LiveConnectionContext.Provider>);
+
+    await renderBanner("reconnecting");
+    expect(banner().getAttribute("data-state")).toBe("hidden");
+    expect(banner().textContent).not.toContain("Live updates restored.");
+
+    await renderBanner("connected");
+    expect(banner().getAttribute("data-state")).toBe("hidden");
+    expect(banner().textContent).not.toContain("Live updates restored.");
+  });
+
+  it("flashes reconnected after post-connect offline or reconnecting drops", async () => {
+    vi.useFakeTimers();
+    const renderBanner = (state: LiveConnectionState) =>
+      render(<LiveConnectionContext.Provider value={state}><OfflineReconnectBanner reconnectedDurationMs={1200} /></LiveConnectionContext.Provider>);
+
+    await renderBanner("connected");
+    expect(banner().getAttribute("data-state")).toBe("hidden");
+
+    await renderBanner("offline");
+    expect(banner().getAttribute("data-state")).toBe("offline");
+    await renderBanner("connected");
+    expect(banner().getAttribute("data-state")).toBe("reconnected");
+    expect(banner().textContent).toContain("Live updates restored.");
+    await act(async () => { vi.advanceTimersByTime(1250); });
+    expect(banner().getAttribute("data-state")).toBe("hidden");
+
+    await renderBanner("reconnecting");
+    expect(banner().getAttribute("data-state")).toBe("reconnecting");
+    await renderBanner("connected");
+    expect(banner().getAttribute("data-state")).toBe("reconnected");
+    expect(banner().textContent).toContain("Live updates restored.");
+    await act(async () => { vi.advanceTimersByTime(1250); });
+    expect(banner().getAttribute("data-state")).toBe("hidden");
+  });
+
+  it("truncates long IssueAssigneePicker names without overflowing onto IssueRow trailingMeta", async () => {
+    const longAgentName = "TECHNOLOGY RESEARCH AGENT";
+    const sampleIssue: Issue = {
+      id: "issue-res-1", companyId: "company-1", identifier: "RES-1", issueNumber: 1,
+      title: "Evaluate long assignee truncation", status: "todo", priority: "medium", description: null,
+      projectId: null, projectWorkspaceId: null, goalId: null, parentId: null,
+      assigneeAgentId: "agent-long", assigneeUserId: null, checkoutRunId: null, executionRunId: null,
+      executionAgentNameKey: null, executionLockedAt: null, createdByAgentId: null, createdByUserId: null,
+      requestDepth: 0, billingCode: null, assigneeAdapterOverrides: null, executionWorkspaceId: null,
+      executionWorkspacePreference: null, executionWorkspaceSettings: null,
+      startedAt: null, completedAt: null, cancelledAt: null, hiddenAt: null,
+      createdAt: new Date("2026-12-09"), updatedAt: new Date("2026-12-09"),
+    };
+
+    await render(
+      <CompanyContext.Provider value={koCompanyContext}>
+        <MemoryRouter>
+          <IssueRow
+            issue={sampleIssue}
+            desktopTrailing={(
+              <IssueAssigneePicker
+                assigneeAgentId="agent-long"
+                agents={[{ id: "agent-long", name: longAgentName }]}
+                onSelect={vi.fn()}
+              />
+            )}
+            trailingMeta="Dec 9, 2026"
+          />
+        </MemoryRouter>
+      </CompanyContext.Provider>,
+    );
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-pw-assignee-trigger="true"]')!;
+    expect(trigger).not.toBeNull();
+    expect(trigger.getAttribute("title")).toBe(longAgentName);
+    expect(trigger.className).toContain("min-w-0");
+    expect(trigger.className).toContain("overflow-hidden");
+    expect(trigger.className).toContain("max-w-[160px]");
+    expect(trigger.className).toContain("sm:max-w-[180px]");
+
+    const identityRoot = trigger.firstElementChild as HTMLElement;
+    expect(identityRoot.className).toContain("min-w-0");
+    expect(identityRoot.className).toContain("overflow-hidden");
+    expect(identityRoot.className).toContain("flex-1");
+    const nameEl = Array.from(trigger.querySelectorAll("span")).find((el) => el.textContent === longAgentName)!;
+    expect(nameEl).toBeDefined();
+    expect(nameEl.className).toContain("truncate");
+
+    const trailingDate = Array.from(host.querySelectorAll("span")).find((el) => el.textContent === "Dec 9, 2026")!;
+    expect(trailingDate).toBeDefined();
+    expect(trailingDate.className).toContain("shrink-0");
+    expect(trailingDate.className).toContain("whitespace-nowrap");
+    expect(trigger.parentElement?.className).toContain("overflow-hidden");
   });
 });

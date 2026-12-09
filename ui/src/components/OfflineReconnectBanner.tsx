@@ -38,7 +38,8 @@ export function OfflineReconnectBanner({ reconnectedDurationMs = RECONNECTED_DIS
   const connectionState = useLiveConnectionState();
   const [browserOnline, setBrowserOnline] = useState<boolean>(readNavigatorOnline);
   const [showReconnected, setShowReconnected] = useState(false);
-  const wasDisconnectedRef = useRef(false);
+  const hasConnectedRef = useRef(connectionState === "connected");
+  const hadDropRef = useRef(false);
 
   useEffect(() => {
     const handleOnline = () => setBrowserOnline(true);
@@ -52,20 +53,24 @@ export function OfflineReconnectBanner({ reconnectedDurationMs = RECONNECTED_DIS
   }, []);
 
   const isOffline = !browserOnline || connectionState === "offline";
-  const isReconnecting = !isOffline && connectionState === "reconnecting";
+  const isReconnecting =
+    !isOffline && connectionState === "reconnecting" && (hasConnectedRef.current || hadDropRef.current);
 
   useEffect(() => {
     if (isOffline || isReconnecting) {
-      wasDisconnectedRef.current = true;
+      hadDropRef.current = true;
       setShowReconnected(false);
       return;
     }
-    if (!wasDisconnectedRef.current) return;
-    wasDisconnectedRef.current = false;
+    if (connectionState === "connected") {
+      hasConnectedRef.current = true;
+    }
+    if (!hadDropRef.current || connectionState !== "connected") return;
+    hadDropRef.current = false;
     setShowReconnected(true);
     const timer = window.setTimeout(() => setShowReconnected(false), reconnectedDurationMs);
     return () => window.clearTimeout(timer);
-  }, [isOffline, isReconnecting, reconnectedDurationMs]);
+  }, [connectionState, isOffline, isReconnecting, reconnectedDurationMs]);
 
   const phase: BannerPhase = isOffline ? "offline" : isReconnecting ? "reconnecting" : showReconnected ? "reconnected" : "hidden";
   const meta = phase === "hidden" ? null : PHASE_COPY[phase];
