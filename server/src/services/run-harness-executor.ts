@@ -11,6 +11,7 @@ import { logger } from "../middleware/logger.js";
 import { costService } from "./costs.js";
 import { ensureManagedRunScratchDir } from "./disk-retention/run-scratch.js";
 import { globalProviderPacingTracker } from "./heartbeat-provider-pacing-tracker.js";
+import { touchHeartbeatRunUpdatedAt } from "./heartbeat-queue-lifecycle.js";
 import {
   evaluateHarnessSpawnHeadroom, ISOLATED_ERROR_CODES, type PacingTrackerView,
   resolveMaxGroupsPerRun, validateDisjointWriteTargets,
@@ -20,6 +21,10 @@ import { buildSlicePrompt, emitSliceTelemetry } from "./run-harness-telemetry.js
 
 const MAX_INLINE_SUMMARY_BYTES = 2048;
 const CHILD_KILL_ESCALATION_MS = 2000;
+export const FANOUT_GROUP_WALL_CLOCK_BUDGET_MS = 480_000;
+const MIN_SLICE_TIMEOUT_SEC = 15;
+const MAX_SLICE_TIMEOUT_SEC = 480;
+const DEFAULT_KEEPALIVE_INTERVAL_MS = 60_000;
 
 export const harnessSliceSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/), title: z.string().trim().min(1).max(120),
@@ -120,6 +125,10 @@ export interface ExecuteRunHarnessFanoutDeps {
   costs?: ReturnType<typeof costService>;
   maxGroupsPerRun?: number;
   signal?: AbortSignal;
+  groupWallClockBudgetMs?: number;
+  now?: () => number;
+  touchParentRun?: (runId: string) => Promise<void>;
+  keepaliveIntervalMs?: number;
 }
 
 export async function executeRunHarnessFanout(
@@ -177,6 +186,18 @@ export async function executeRunHarnessFanout(
   const concurrency = Math.max(1, Math.min(request.slices.length, headroom.allowedToSpawn));
   const results: HarnessSliceResult[] = new Array(request.slices.length);
   let nextIdx = 0;
+  const nowMs = deps.now ?? Date.now;
+  const groupBudgetMs = Math.max(MIN_SLICE_TIMEOUT_SEC * 1000, Math.floor(deps.groupWallClockBudgetMs ?? FANOUT_GROUP_WALL_CLOCK_BUDGET_MS));
+  const groupDeadlineMs = nowMs() + groupBudgetMs;
+  const touchParent = () => {
+    const fn = deps.touchParentRun ?? (typeof (db as { update?: unknown })?.update === "function"
+      ? (id: string) => touchHeartbeatRunUpdatedAt(db, id)
+      : null);
+    return fn ? Promise.resolve(fn(run.id)).catch(() => {}) : Promise.resolve();
+  };
+  const keepaliveMs = Math.max(10, Math.floor(deps.keepaliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS));
+  const keepaliveTimer = setInterval(() => { void touchParent(); }, keepaliveMs);
+  keepaliveTimer.unref();
 
   const runOneSlice = async (slice: HarnessSliceInput): Promise<HarnessSliceResult> => {
     const sliceScratchDir = path.join(parentRunScratchDir, "slices", safeGroupId, slice.id);
@@ -185,6 +206,11 @@ export async function executeRunHarnessFanout(
     if (controller.signal.aborted) {
       await fs.writeFile(outputPath, "Aborted before slice execution.\n", "utf8").catch(() => {});
       return { id: slice.id, status: "aborted", summary: "Aborted before slice execution.", outputPath, errorCode: "aborted", durationMs: 0, usage: null };
+    }
+    const remainingMs = groupDeadlineMs - nowMs(); const remainingSec = Math.floor(remainingMs / 1000); const remainingTimeoutSec = Math.ceil(remainingMs / 1000);
+    if (remainingSec < MIN_SLICE_TIMEOUT_SEC) {
+      await fs.writeFile(outputPath, "Skipped slice: fanout group wall-clock budget exhausted.\n", "utf8").catch(() => {});
+      return { id: slice.id, status: "failed", summary: "Skipped slice: fanout group wall-clock budget exhausted.", outputPath, errorCode: "timeout", durationMs: 0, usage: null };
     }
     const sliceRunId = randomUUID();
     const startedMs = Date.now();
@@ -199,7 +225,7 @@ export async function executeRunHarnessFanout(
       ...(headroom.pacingTarget.key.provider && !rawConfig.provider ? { provider: headroom.pacingTarget.key.provider } : {}),
       ...(fallbackModel ? { model: fallbackModel } : headroom.pacingTarget.key.model && !rawConfig.model ? { model: headroom.pacingTarget.key.model } : {}),
       env: childEnv, ephemeralSession: true, graceSec: 10, cwd: parentCwd, bootstrapPromptTemplate: "",
-      maxTurns: clampInt(slice.maxTurns ?? 24, 1, 40), timeoutSec: clampInt(slice.timeoutSec ?? 240, 15, 480),
+      maxTurns: clampInt(slice.maxTurns ?? 24, 1, 40), timeoutSec: Math.min(clampInt(slice.timeoutSec ?? 240, MIN_SLICE_TIMEOUT_SEC, MAX_SLICE_TIMEOUT_SEC), remainingTimeoutSec),
       promptTemplate: buildSlicePrompt(slice, sliceScratchDir),
     };
     const sliceContext: Record<string, unknown> = {
@@ -240,14 +266,17 @@ export async function executeRunHarnessFanout(
       run, ctx, agentId: agent.id, groupId, sliceId: slice.id, sliceRunId, status, errorCode,
       adapterType: effectiveAdapterType, pacingKey: headroom.pacingTarget.key, startedAtMs: startedMs, finishedAtMs: finishedMs, result, usage,
     });
+    void touchParent();
     return { id: slice.id, status, summary: truncateUtf8Safe(fullText, MAX_INLINE_SUMMARY_BYTES), outputPath, errorCode, durationMs, usage };
   };
 
   try {
+    void touchParent();
     await Promise.all(Array.from({ length: concurrency }, async () => {
       while (nextIdx < request.slices.length) { const idx = nextIdx++; results[idx] = await runOneSlice(request.slices[idx]!); }
     }));
   } finally {
+    clearInterval(keepaliveTimer);
     if (deps.signal) deps.signal.removeEventListener("abort", onParentSignalAbort);
     activeFanoutsByParentRunId.delete(run.id);
   }

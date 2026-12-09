@@ -57,10 +57,27 @@ describe("heartbeat-execution-guards", () => {
     expect(policy.perCallTimeFuse).toEqual({
       defaultBudgetMs: 120_000,
       profileBudgetMs: 180_000,
-      toolBudgetsMs: { bash: 15_000 },
+      toolBudgetsMs: { harness_fanout: 540_000, bash: 15_000 },
       shutdownHardBoundMs: 3_500,
       ownershipPollMs: 500,
     });
+  });
+
+  it("defaults harness_fanout above its HTTP timeout and honors explicit overrides", () => {
+    const fallback = resolvePreparedAdapterGuardPolicy({ adapterType: "pi_local", config: {} });
+    expect(fallback.perCallTimeFuse.toolBudgetsMs.harness_fanout).toBe(540_000);
+    expect(fallback.perCallTimeFuse.toolBudgetsMs.harness_fanout).toBeGreaterThan(500_000);
+
+    const override = resolvePreparedAdapterGuardPolicy({
+      adapterType: "pi_local",
+      config: {
+        perCallTimeFuse: {
+          profiles: { custom: 420_000 },
+          toolProfiles: { harness_fanout: "custom" },
+        },
+      },
+    });
+    expect(override.perCallTimeFuse.toolBudgetsMs.harness_fanout).toBe(420_000);
   });
 
   it("defaults non-pi adapter maxTurns to 0 unless explicitly configured", () => {

@@ -232,6 +232,18 @@ export async function writeHeartbeatRunContextSnapshot(
   await db.update(heartbeatRuns).set({ contextSnapshot, updatedAt }).where(eq(heartbeatRuns.id, runId));
 }
 
+/** Activity keepalive for an in-flight running heartbeat run (no status transition). */
+export async function touchHeartbeatRunUpdatedAt(
+  db: Db,
+  runId: string,
+  updatedAt = new Date(),
+): Promise<void> {
+  await db
+    .update(heartbeatRuns)
+    .set({ updatedAt })
+    .where(and(eq(heartbeatRuns.id, runId), eq(heartbeatRuns.status, "running")));
+}
+
 export function publishQueuedRun(run: typeof heartbeatRuns.$inferSelect) {
     publishLiveEvent({
       companyId: run.companyId, type: "heartbeat.run.queued",

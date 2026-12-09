@@ -4,6 +4,7 @@ import { parseObject } from "@paperwork/adapter-utils/server-utils";
 
 export const PI_PER_CALL_TIME_FUSE_ERROR_CODE = "per_call_time_fuse_exceeded" as const;
 export const DEFAULT_PI_PER_CALL_TIME_FUSE_BUDGET_MS = 300_000;
+export const DEFAULT_PI_HARNESS_FANOUT_PER_CALL_TIME_FUSE_BUDGET_MS = 540_000;
 export const DEFAULT_PI_PROCESS_TREE_SHUTDOWN_HARD_BOUND_MS = 5_000;
 
 export interface PiPerCallClock {
@@ -35,7 +36,9 @@ export function resolvePiPerCallTimeFuseConfig(
     if (rawName.trim() && budgetMs !== null) profiles[rawName.trim()] = budgetMs;
   }
   const profileName = typeof fuse.profile === "string" ? fuse.profile.trim() : "";
-  const toolBudgetsMs: Record<string, number> = {};
+  const toolBudgetsMs: Record<string, number> = {
+    harness_fanout: DEFAULT_PI_HARNESS_FANOUT_PER_CALL_TIME_FUSE_BUDGET_MS,
+  };
   for (const [rawTool, rawProfile] of Object.entries(parseObject(fuse.toolProfiles))) {
     const budgetMs = profiles[typeof rawProfile === "string" ? rawProfile.trim() : ""];
     if (rawTool.trim() && budgetMs !== undefined) toolBudgetsMs[rawTool.trim().toLowerCase()] = budgetMs;
