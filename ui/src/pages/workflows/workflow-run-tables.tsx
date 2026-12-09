@@ -54,7 +54,7 @@ export function ActiveRunsTable({
   }, [activeRuns.length]);
 
   return (
-    <div>
+    <div style={{ overflowX: "auto", maxWidth: "100%" }}>
       <table key="active-runs-table" style={tableStyle}>
         <thead key="active-runs-head">
           <tr key="active-runs-head-row">
@@ -201,7 +201,7 @@ export function RecentRunsTable({
   }, [recentRuns.length]);
 
   return (
-    <div>
+    <div style={{ overflowX: "auto", maxWidth: "100%" }}>
       <table key="recent-runs-table" style={tableStyle}>
         <thead key="recent-runs-head">
           <tr key="recent-runs-head-row">

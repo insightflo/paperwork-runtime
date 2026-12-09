@@ -64,7 +64,7 @@ interface ActivityFilterBarProps {
   onExportCsv: () => void;
 }
 
-const TOOLBAR_CLASS = "cockpit-toolbar tactile-card flex min-h-10 w-full flex-wrap items-center gap-2 rounded-[12px] border-border bg-card px-2 py-1.5";
+const TOOLBAR_CLASS = "cockpit-toolbar tactile-card flex min-h-10 h-auto py-1.5 flex-wrap gap-y-1.5 w-full items-center gap-x-2 rounded-[12px] border-border bg-card px-2";
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function ActivityFilterBar({
@@ -72,7 +72,7 @@ export function ActivityFilterBar({
 }: ActivityFilterBarProps) {
   return (
     <div className={TOOLBAR_CLASS}>
-      <div className="relative min-w-[10rem] flex-1">
+      <div className="relative flex-1 basis-full min-w-0 sm:basis-auto sm:min-w-[10rem]">
         <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
           ref={searchInputRef}
@@ -143,7 +143,7 @@ export function ActivityFilterBar({
         onClick={onExportCsv}
         disabled={filteredCount === 0}
         aria-label="Export filtered activity as CSV"
-        className={cn("inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-xs font-medium tabular-nums text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45", FOCUS_RING)}
+        className={cn("inline-flex h-7 ml-auto shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 text-xs font-medium tabular-nums text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45", FOCUS_RING)}
       >
         <Download className="size-3 text-muted-foreground" aria-hidden="true" />
         <span>CSV</span>

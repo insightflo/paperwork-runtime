@@ -469,10 +469,10 @@ export function Agents() {
       </section>
 
       {/* Widescreen primary toolbar: search + adapter/role filters + view toggle + new agent */}
-      <div className="tactile-card flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-2.5 py-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <div className="tactile-card flex min-h-10 h-auto flex-wrap gap-y-2 py-1.5 items-center justify-between gap-2 rounded-[12px] px-2.5">
+        <div className="flex min-w-24 flex-1 flex-wrap items-center gap-2 sm:min-w-0">
           {/* Search input */}
-          <label className="relative flex min-w-[180px] flex-1 max-w-xs items-center">
+          <label className="relative flex basis-full min-w-0 max-w-xs items-center sm:basis-auto sm:min-w-[180px] sm:flex-1">
             <Search
               className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
               aria-hidden
@@ -539,7 +539,7 @@ export function Agents() {
         </div>
 
         {/* Right controls: extra filters + view toggle + New Agent */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 basis-full items-center justify-end gap-1.5 sm:basis-auto sm:justify-start">
           <div className="relative">
             <button
               type="button"

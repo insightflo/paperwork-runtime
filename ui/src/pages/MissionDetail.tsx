@@ -185,7 +185,7 @@ export function MissionDetail() {
 
   return (
     <div className="space-y-3 tabular-nums">
-      <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
+      <header className="-mx-4 -mt-4 flex min-h-12 h-auto flex-wrap gap-y-1.5 py-1.5 sm:h-12 sm:flex-nowrap sm:py-0 items-center gap-x-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
         <nav aria-label="Mission breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
           <Link to="/missions" className="shrink-0 hover:text-foreground">Missions</Link>
           <span aria-hidden="true" className="shrink-0 text-muted-foreground">/</span>
@@ -216,14 +216,14 @@ export function MissionDetail() {
         </Button>
       </header>
 
-      <div className="cockpit-strip w-full gap-0 overflow-hidden border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Mission summary">
+      <div className="cockpit-strip w-full min-h-8 h-auto flex-wrap gap-y-1 py-1 gap-x-0 border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Mission summary">
         <span className="cockpit-cell min-w-0">
           <span className={metricLabel}>Main executor</span>
           <b className="truncate" title={agentMap[mission.ownerAgentId] ?? mission.ownerAgentId ?? undefined}>{agentMap[mission.ownerAgentId] ?? mission.ownerAgentId ?? "—"}</b>
         </span>
-        <span className="cockpit-cell"><span className={metricLabel}>Duration</span><b>{formatDuration(mission.startedAt, mission.completedAt) ?? "—"}</b></span>
-        <span className="cockpit-cell"><span className={metricLabel}>Plan</span><b>{plan?.available ? `rev ${plan.revision ?? "—"}` : "none"}</b></span>
-        <span className="cockpit-cell"><span className={metricLabel}>Exec units</span><b>{plan?.executionUnitCount ?? 0}</b>{plan?.blockedOrFailedUnitCount ? <span className="text-red-600 dark:text-red-300">{plan.blockedOrFailedUnitCount} blocked/failed</span> : null}</span>
+        <span className="cockpit-cell min-w-0"><span className={metricLabel}>Duration</span><b>{formatDuration(mission.startedAt, mission.completedAt) ?? "—"}</b></span>
+        <span className="cockpit-cell min-w-0"><span className={metricLabel}>Plan</span><b>{plan?.available ? `rev ${plan.revision ?? "—"}` : "none"}</b></span>
+        <span className="cockpit-cell min-w-0"><span className={metricLabel}>Exec units</span><b>{plan?.executionUnitCount ?? 0}</b>{plan?.blockedOrFailedUnitCount ? <span className="text-red-600 dark:text-red-300">{plan.blockedOrFailedUnitCount} blocked/failed</span> : null}</span>
         {mission.project && (
           <span className="cockpit-cell min-w-0">
             <span aria-hidden="true" className="size-3 shrink-0 rounded-sm bg-indigo-500" style={mission.project.color ? { backgroundColor: mission.project.color } : undefined} />
@@ -231,9 +231,9 @@ export function MissionDetail() {
             <b className="truncate" title={mission.project.name}>{mission.project.name}</b>
           </span>
         )}
-        <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Started</span><b>{mission.startedAt ? formatDate(mission.startedAt) : "—"}</b></span>
-        <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Created</span><b>{formatDate(mission.createdAt)}</b></span>
-        {mission.completedAt && <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Completed</span><b>{formatDate(mission.completedAt)}</b></span>}
+        <span className="cockpit-cell hidden min-w-0 sm:inline-flex"><span className={metricLabel}>Started</span><b>{mission.startedAt ? formatDate(mission.startedAt) : "—"}</b></span>
+        <span className="cockpit-cell hidden min-w-0 sm:inline-flex"><span className={metricLabel}>Created</span><b>{formatDate(mission.createdAt)}</b></span>
+        {mission.completedAt && <span className="cockpit-cell hidden min-w-0 sm:inline-flex"><span className={metricLabel}>Completed</span><b>{formatDate(mission.completedAt)}</b></span>}
       </div>
 
       <section className="tactile-card border-border bg-muted/40 dark:bg-card px-3 py-2">
@@ -246,13 +246,15 @@ export function MissionDetail() {
       </section>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <div className="cockpit-toolbar h-auto min-h-8 flex-wrap py-1">
-          <TabsList variant="line" className="h-7 shrink-0">
-            <TabsTrigger value="overview" className="gap-1.5 text-xs"><Rocket className="size-3.5" aria-hidden="true" />Overview</TabsTrigger>
-            <TabsTrigger value="issues" className="gap-1.5 text-xs"><ListTree className="size-3.5" aria-hidden="true" />Work</TabsTrigger>
-            <TabsTrigger value="workflow" className="gap-1.5 text-xs"><GitBranch className="size-3.5" aria-hidden="true" />Execution Flow</TabsTrigger>
-            <TabsTrigger value="worktree" className="gap-1.5 text-xs"><Settings className="size-3.5" aria-hidden="true" />Execution Rules</TabsTrigger>
-          </TabsList>
+        <div className="cockpit-toolbar h-auto min-h-8 min-w-0 flex-wrap py-1">
+          <div className="w-full min-w-0 max-w-full overflow-x-auto pb-1.5 sm:w-auto sm:overflow-visible sm:pb-0">
+            <TabsList variant="line" className="h-7 shrink-0">
+              <TabsTrigger value="overview" className="gap-1.5 text-xs"><Rocket className="size-3.5" aria-hidden="true" />Overview</TabsTrigger>
+              <TabsTrigger value="issues" className="gap-1.5 text-xs"><ListTree className="size-3.5" aria-hidden="true" />Work</TabsTrigger>
+              <TabsTrigger value="workflow" className="gap-1.5 text-xs"><GitBranch className="size-3.5" aria-hidden="true" />Execution Flow</TabsTrigger>
+              <TabsTrigger value="worktree" className="gap-1.5 text-xs"><Settings className="size-3.5" aria-hidden="true" />Execution Rules</TabsTrigger>
+            </TabsList>
+          </div>
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
             <MissionRevisionActions companyId={selectedCompanyId} mission={mission} workflowRuns={revisionRunData ?? []} issuePrefix={selectedCompany?.issuePrefix} onNewMission={openNewMission} />
             {STATUS_OPTIONS.filter((s) => s.value !== mission.status && s.value !== primaryTransition?.to).map((s) => (

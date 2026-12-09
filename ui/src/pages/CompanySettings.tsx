@@ -218,11 +218,11 @@ export function CompanySettings() {
   ];
 
   return (
-    <div className="grid max-w-none gap-3 tabular-nums xl:grid-cols-2">
+    <div className="grid min-w-0 max-w-none grid-cols-1 gap-3 tabular-nums xl:grid-cols-2 [&>*]:min-w-0">
       {/* 1-row 5-column cockpit strip: live company summary (reflects saved state) */}
       <div className="grid w-full grid-cols-2 divide-x divide-slate-200/80 overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)] sm:grid-cols-3 xl:col-span-2 xl:grid-cols-5" role="group" aria-label="Company summary">
         {strip.map((cell) => (
-          <div key={cell.label} className="flex h-10 min-w-0 items-center justify-center gap-2 px-3 text-[11px] text-slate-600 dark:text-[#8b97ad]">
+          <div key={cell.label} className="flex min-h-10 min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 px-2 py-1 text-[11px] text-slate-600 dark:text-[#8b97ad] sm:h-10 sm:flex-nowrap sm:gap-2 sm:px-3 sm:py-0">
             <span aria-hidden style={{ backgroundColor: cell.dot }} className={`h-1.5 w-1.5 shrink-0 rounded-full ${cell.label === "Status" && !archived ? "animate-pulse" : ""}`} />
             <span className="truncate uppercase tracking-wide">{cell.label}</span>
             <b className="ml-1 min-w-0 truncate font-semibold text-slate-950 dark:text-[#edf2fb]">{cell.value}</b>
@@ -364,7 +364,7 @@ export function CompanySettings() {
       <div className="space-y-2">
         <div className={LABEL}>Appearance</div>
         <div className={`space-y-3 px-4 py-4 ${CARD}`}>
-          <div className="flex min-w-0 items-start gap-4">
+          <div className="flex min-w-0 flex-wrap items-start gap-4 sm:flex-nowrap">
             <div className="shrink-0">
               <CompanyPatternIcon
                 companyName={companyName || selectedCompany.name}

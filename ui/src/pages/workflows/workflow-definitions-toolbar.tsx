@@ -58,7 +58,7 @@ export function WorkflowDefinitionsToolbar({
   onToggleCollapsed: () => void;
 }): JSX.Element {
   return (
-    <div key="definitions-toolbar" className="cockpit-toolbar h-10 w-full min-w-0 flex-1 gap-2 overflow-hidden border-b-0 tabular-nums">
+    <div key="definitions-toolbar" className="cockpit-toolbar min-h-10 h-auto w-full min-w-0 flex-1 flex-wrap gap-2 gap-y-1.5 border-b-0 py-1.5 tabular-nums sm:h-10 sm:flex-nowrap sm:py-0">
       <div key="definition-controls" className="flex min-w-0 shrink-0 items-center gap-1.5">
         <label key="navigator-search-field" className="flex min-w-0 items-center gap-1.5">
           <input

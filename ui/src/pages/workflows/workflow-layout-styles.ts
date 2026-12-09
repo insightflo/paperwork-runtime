@@ -2,6 +2,7 @@ import { type CSSProperties } from "react";
 
 export const workflowFocusSectionStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0, maxWidth: "100%",
   gap: "8px",
   padding: "10px",
   border: "1px solid var(--border, #334155)",
@@ -11,6 +12,7 @@ export const workflowFocusSectionStyle: CSSProperties = {
 
 export const workflowFocusToolbarStyle: CSSProperties = {
   display: "flex",
+  minWidth: 0,
   alignItems: "center",
   justifyContent: "space-between",
   gap: "8px",
@@ -27,6 +29,7 @@ export const workflowFocusToolbarGroupStyle: CSSProperties = {
 
 export const formPanelStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0, maxWidth: "100%",
   gap: "10px",
   padding: "12px",
   border: "1px solid var(--border, #334155)",
@@ -36,6 +39,7 @@ export const formPanelStyle: CSSProperties = {
 
 export const workflowCreateShellStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0, maxWidth: "100%",
   gridTemplateRows: "auto auto minmax(560px, 1fr) auto auto",
   gap: 0,
   minHeight: "760px",
@@ -47,6 +51,7 @@ export const workflowCreateShellStyle: CSSProperties = {
 
 export const workflowCreateHeaderStyle: CSSProperties = {
   display: "flex",
+  minWidth: 0,
   alignItems: "flex-start",
   justifyContent: "space-between",
   gap: "12px",
@@ -66,6 +71,7 @@ export const workflowCreateIdentityStyle: CSSProperties = {
 
 export const workflowCreateActionsStyle: CSSProperties = {
   display: "flex",
+  minWidth: 0,
   alignItems: "center",
   justifyContent: "flex-end",
   gap: "8px",
@@ -74,6 +80,7 @@ export const workflowCreateActionsStyle: CSSProperties = {
 
 export const workflowCreateSetupStripStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0,
   gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
   gap: "8px",
   padding: "10px 12px",
@@ -89,23 +96,26 @@ export const workflowCreateFieldStyle: CSSProperties = {
 
 export const workflowCreateWorkspaceStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0, maxWidth: "100%",
   minHeight: 0,
   padding: "12px",
 };
 
 export const workflowManagementShellStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0, maxWidth: "100%",
   gridTemplateColumns: "280px minmax(640px, 1fr)",
   gap: "0",
   minHeight: "620px",
   border: "1px solid var(--border, #334155)",
   borderRadius: "8px",
-  overflow: "hidden",
+  overflowX: "auto", overflowY: "hidden",
   background: "var(--background, #020617)",
 };
 
 export const workflowSelectedHeaderStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0,
   gridTemplateColumns: "minmax(0, 1fr) auto",
   gap: "8px 12px",
   alignItems: "center",
@@ -123,6 +133,7 @@ export const workflowSelectedIdentityStyle: CSSProperties = {
 
 export const workflowSelectedSetupStripStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0,
   gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
   gap: "8px",
   gridColumn: "1 / -1",
@@ -131,6 +142,7 @@ export const workflowSelectedSetupStripStyle: CSSProperties = {
 };
 
 export const workflowSelectedWorkspaceStyle: CSSProperties = {
+  minWidth: 0, maxWidth: "100%",
   minHeight: 0,
   overflow: "auto",
 };
