@@ -6,23 +6,10 @@ import { badRequest, forbidden } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { validate } from "../middleware/validate.js";
 import { instanceSettingsService, logActivity } from "../services/index.js";
-import {
-  getPiCliStatus,
-  isValidCliRuntimeId,
-  logoutPiCliProvider,
-  runCliRuntimeUpdate,
-  syncInstanceProvidersWithPiCli,
-} from "../services/pi-cli-manager.js";
-import {
-  isValidProviderAuthId,
-  planProviderLogin,
-  probeAllProviders,
-  ProviderAuthClientError,
-} from "../services/provider-auth-core-client.js";
-import {
-  checkProviderRuntimeBlocklist,
-  ProviderRuntimeEngineError,
-} from "../services/provider-runtime-engine-client.js";
+import { redactSocialAuthPatchForAudit } from "../services/instance-social-auth.js";
+import { getPiCliStatus, isValidCliRuntimeId, logoutPiCliProvider, runCliRuntimeUpdate, syncInstanceProvidersWithPiCli } from "../services/pi-cli-manager.js";
+import { isValidProviderAuthId, planProviderLogin, probeAllProviders, ProviderAuthClientError } from "../services/provider-auth-core-client.js";
+import { checkProviderRuntimeBlocklist, ProviderRuntimeEngineError } from "../services/provider-runtime-engine-client.js";
 import { routeQuotaWithEngine } from "../services/quota-router-engine-client.js";
 import { globalUsageLimitGate } from "../services/usage-limit-gate.js";
 import { getActorInfo } from "./authz.js";
@@ -72,7 +59,10 @@ async function logInstanceCliActivity(
   );
 }
 
-export function instanceSettingsRoutes(db: Db) {
+export function instanceSettingsRoutes(
+  db: Db,
+  opts?: { onSocialAuthChanged?: () => Promise<void> | void },
+) {
   const router = Router();
   const svc = instanceSettingsService(db);
 
@@ -86,11 +76,12 @@ export function instanceSettingsRoutes(db: Db) {
     validate(patchInstanceGeneralSettingsSchema),
     async (req, res) => {
       assertCanManageInstanceSettings(req);
-      const updated = await svc.updateGeneral(req.body);
+      const parsed = req.body;
+      const updated = await svc.updateGeneral(parsed);
       if (
-        req.body.llmStructuredProviders !== undefined ||
-        req.body.llmStructuredBaseUrl !== undefined ||
-        req.body.llmStructuredApiKey !== undefined
+        parsed.llmStructuredProviders !== undefined ||
+        parsed.llmStructuredBaseUrl !== undefined ||
+        parsed.llmStructuredApiKey !== undefined
       ) {
         await syncInstanceProvidersWithPiCli(db, { direction: "to_pi" }).catch((err: unknown) => {
           // [s25-error-obs] 설정 저장·활동 로그(성공 판정)와 부수 동기화 실패를 분리해 관측한다.
@@ -100,6 +91,7 @@ export function instanceSettingsRoutes(db: Db) {
           return undefined;
         });
       }
+      const auditPatch = redactSocialAuthPatchForAudit(parsed);
       const actor = getActorInfo(req);
       const companyIds = await svc.listCompanyIds();
       await Promise.all(
@@ -115,11 +107,15 @@ export function instanceSettingsRoutes(db: Db) {
             entityId: updated.id,
             details: {
               general: updated.general,
-              changedKeys: Object.keys(req.body).sort(),
+              changedKeys: Object.keys(auditPatch).sort(),
+              ...(auditPatch.socialAuth !== undefined ? { socialAuthPatch: auditPatch.socialAuth } : {}),
             },
           }),
         ),
       );
+      if (parsed.socialAuth !== undefined) {
+        await opts?.onSocialAuthChanged?.();
+      }
       res.json(updated.general);
     },
   );

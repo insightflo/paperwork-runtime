@@ -310,6 +310,8 @@ export async function createApp(
     betterAuthHandler?: express.RequestHandler;
     resolveSession?: (req: ExpressRequest) => Promise<BetterAuthSessionResult | null>;
     socialAuthProviders?: readonly PublicSocialAuthProvider[];
+    getSocialAuthProviders?: () => readonly PublicSocialAuthProvider[];
+    onSocialAuthChanged?: () => Promise<void> | void;
     onRuntimeShutdown?: (controller: AppRuntimeShutdown) => void;
     drainAdditionalProducers?: () => Promise<void>;
   },
@@ -502,7 +504,7 @@ export async function createApp(
     });
   });
   app.get("/api/auth/providers", (_req, res) => {
-    res.json({ providers: opts.socialAuthProviders ?? [] });
+    res.json({ providers: opts.getSocialAuthProviders?.() ?? opts.socialAuthProviders ?? [] });
   });
   app.use("/api/auth", authAccountRoutes(db));
 
@@ -539,9 +541,7 @@ export async function createApp(
   app.post("/api/invites/:token/accept", authInviteAcceptLimiter);
   app.post("/api/board-claim/:token/claim", authBoardClaimLimiter);
 
-  if (opts.betterAuthHandler) {
-    app.all("/api/auth/*authPath", opts.betterAuthHandler);
-  }
+  if (opts.betterAuthHandler) app.all("/api/auth/*authPath", opts.betterAuthHandler);
   app.use(llmRoutes(db));
 
   // Mount API routes
@@ -715,7 +715,7 @@ export async function createApp(
       resolveEnterpriseBotActor(db),
     ),
   );
-  api.use(instanceSettingsRoutes(db));
+  api.use(instanceSettingsRoutes(db, { onSocialAuthChanged: opts.onSocialAuthChanged }));
   const hostServicesDisposers = new Map<string, () => void>();
   const workerManager = createPluginWorkerManager();
   const eventBus = createPluginEventBus();
