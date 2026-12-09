@@ -171,7 +171,8 @@ export async function readMissionScheduleHorizon(
   const anchorSteps = stepsByRun.get(anchor.id) ?? [];
   const anchorFailedSteps = anchorSteps.filter((step) => step.status === "failed");
   const anchorIndex = recent.findIndex((run) => run.id === anchor.id);
-  const supersededByHealthyRunning = anchorIndex > 0 && recent.slice(0, anchorIndex).some((run) =>
+  const newerRuns = anchorIndex === -1 ? recent : recent.slice(0, anchorIndex);
+  const supersededByHealthyRunning = newerRuns.some((run) =>
     run.status === "running" && !isEffectivelyFailedScheduledRun(run, stepsByRun.get(run.id) ?? []));
   const anchorEffectivelyFailed = isEffectivelyFailedScheduledRun(anchor, anchorSteps);
   const nonSelfHealingReason = !supersededByHealthyRunning && (consecutiveFailures >= 1 || anchorEffectivelyFailed)

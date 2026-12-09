@@ -174,10 +174,10 @@ describeDb("workflow failed retry cleanup and structured checkpoint TTL exclusio
       evidence: JSON.stringify({ schemaVersion: 1, exhausted: true, cause: "mission_recovery_record", attemptCount: 0, lastFailureCause: "terminal", evidenceRef: { kind: "terminal_decision", id: w.terminalDecisionId } }),
     });
   }
-  async function addSeriesRun(w: Awaited<ReturnType<typeof scheduleWorld>>, status: string) {
+  async function addSeriesRun(w: Awaited<ReturnType<typeof scheduleWorld>>, status: string, createdAt = new Date(Date.now() + 60_000)) {
     const missionId = randomUUID();
     await db.insert(missions).values({ id: missionId, companyId: w.companyId, ownerAgentId: w.agentId, title: "Series", status: "active" });
-    await db.insert(workflowRuns).values({ id: randomUUID(), workflowId: w.workflowId, companyId: w.companyId, missionId, triggeredBy: "scheduler", triggerSource: "schedule", runDate: "2026-11-22", status, createdAt: new Date(Date.now() + 60_000) });
+    await db.insert(workflowRuns).values({ id: randomUUID(), workflowId: w.workflowId, companyId: w.companyId, missionId, triggeredBy: "scheduler", triggerSource: "schedule", runDate: "2026-11-22", status, createdAt });
   }
 
   it("allows a failed bytes_mismatch anchor when consecutiveFailures is zero without a healthy running superseder", async () => {
@@ -191,6 +191,17 @@ describeDb("workflow failed retry cleanup and structured checkpoint TTL exclusio
     const w = await scheduleWorld();
     await addSeriesRun(w, "running");
     const res = await postOwner(w, "superseded-bytes");
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    expect(res.body.details.code).toBe("mission_owner_premature_human_submission");
+  }, 30000);
+
+  it("keeps fail-closed supersession when the anchor is outside the schedule lookback", async () => {
+    const w = await scheduleWorld();
+    const base = Date.now() + 60_000;
+    for (let i = 0; i < 10; i += 1) {
+      await addSeriesRun(w, i === 9 ? "running" : "completed", new Date(base + i * 1_000));
+    }
+    const res = await postOwner(w, "outside-lookback-superseded");
     expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(res.body.details.code).toBe("mission_owner_premature_human_submission");
   }, 30000);
