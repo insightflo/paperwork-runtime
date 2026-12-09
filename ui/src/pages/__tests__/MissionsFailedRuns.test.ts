@@ -55,8 +55,8 @@ describe("mission radar bucket contract", () => {
     expect(byKey.get("run")?.dotClass).toContain("bg-cyan-500");
     expect(byKey.get("wait")?.dotClass).toContain("bg-amber-500");
     expect(byKey.get("done")?.dotClass).toContain("bg-emerald-500");
-    expect(byKey.get("cancelled")?.dotClass).toContain("bg-slate-400");
-    expect(byKey.get("cancelled")?.activeChipClass).toContain("border-slate-400/50");
+    expect(byKey.get("cancelled")?.dotClass).toContain("bg-muted-foreground");
+    expect(byKey.get("cancelled")?.activeChipClass).toContain("border-border");
 
     for (const chip of RADAR_CHIPS.filter((item) => item.key !== "all")) {
       expect(chip.dotClass).not.toContain("bg-primary");

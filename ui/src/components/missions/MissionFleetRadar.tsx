@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import { useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
 import type { MissionListItem } from "../../api/missions";
 import { Search, X } from "lucide-react";
 
@@ -6,11 +6,7 @@ export type RadarStatusBucket = "all" | "need" | "run" | "wait" | "done" | "canc
 export type MissionRadarBucket = Exclude<RadarStatusBucket, "all">;
 
 export const RADAR_PRIORITY: Record<MissionRadarBucket, number> = {
-  need: 0,
-  run: 1,
-  wait: 2,
-  done: 3,
-  cancelled: 4,
+  need: 0, run: 1, wait: 2, done: 3, cancelled: 4,
 };
 
 export interface RadarBucketMeta {
@@ -24,9 +20,8 @@ export const RADAR_CHIPS: readonly RadarBucketMeta[] = [
   {
     key: "all",
     label: "전체",
-    dotClass: "bg-slate-400 dark:bg-slate-300",
-    activeChipClass:
-      "border-slate-400/70 bg-slate-900 text-white dark:border-white/30 dark:bg-white/12 dark:text-white",
+    dotClass: "bg-muted-foreground/70",
+    activeChipClass: "border-border bg-secondary text-foreground",
   },
   {
     key: "need",
@@ -56,17 +51,21 @@ export const RADAR_CHIPS: readonly RadarBucketMeta[] = [
   {
     key: "cancelled",
     label: "취소됨",
-    dotClass: "bg-slate-400 dark:bg-slate-500",
-    activeChipClass: "border-slate-400/50 bg-slate-500/10 text-slate-600 dark:text-slate-300",
+    dotClass: "bg-muted-foreground/70",
+    activeChipClass: "border-border bg-muted text-muted-foreground",
   },
 ];
 
+const RADAR_LEGEND = [
+  { label: "개입 경고", dotClass: "bg-red-500 dark:bg-red-400" },
+  { label: "실행 맥동", dotClass: "bg-cyan-500 dark:bg-cyan-400 animate-pulse" },
+  { label: "대기", dotClass: "bg-amber-500 dark:bg-amber-400" },
+  { label: "완료", dotClass: "bg-emerald-500 dark:bg-emerald-400" },
+  { label: "취소", dotClass: "bg-muted-foreground/70" },
+] as const;
+
 export const BUCKET_LABELS: Record<MissionRadarBucket, string> = {
-  need: "개입 필요",
-  run: "실행 중",
-  wait: "대기",
-  done: "완료",
-  cancelled: "취소됨",
+  need: "개입 필요", run: "실행 중", wait: "대기", done: "완료", cancelled: "취소됨",
 };
 
 export function getMissionRadarBucket(
@@ -147,7 +146,6 @@ export interface MissionFleetRadarProps {
   workflowFilter: string;
   onWorkflowFilterChange: (next: string) => void;
   searchInputRef?: RefObject<HTMLInputElement | null>;
-  hideStatusPills?: boolean;
 }
 
 export function MissionFleetRadar({
@@ -160,30 +158,32 @@ export function MissionFleetRadar({
   workflowFilter,
   onWorkflowFilterChange,
   searchInputRef,
-  hideStatusPills = false,
 }: MissionFleetRadarProps) {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const counts = useMemo(() => {
-    const next: Record<RadarStatusBucket, number> = {
-      all: missions.length,
-      need: 0,
-      run: 0,
-      wait: 0,
-      done: 0,
-      cancelled: 0,
-    };
-    for (const mission of missions) {
-      next[getMissionRadarBucket(mission, attentionMissionIds)] += 1;
-    }
+    const next: Record<RadarStatusBucket, number> = { all: missions.length, need: 0, run: 0, wait: 0, done: 0, cancelled: 0 };
+    for (const mission of missions) next[getMissionRadarBucket(mission, attentionMissionIds)] += 1;
     return next;
   }, [missions, attentionMissionIds]);
 
   const workflows = useMemo(() => {
     const unique = new Set<string>();
-    for (const mission of missions) {
-      unique.add(getMissionWorkflowTag(mission));
-    }
+    for (const mission of missions) unique.add(getMissionWorkflowTag(mission));
     return Array.from(unique).sort((a, b) => a.localeCompare(b));
   }, [missions]);
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = RADAR_CHIPS.length - 1;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = index === last ? 0 : index + 1;
+    else if (event.key === "ArrowLeft") nextIndex = index === 0 ? last : index - 1;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = last;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    onRadarStatusChange(RADAR_CHIPS[nextIndex].key);
+    tabRefs.current[nextIndex]?.focus();
+  };
 
   return (
     <section
@@ -191,39 +191,33 @@ export function MissionFleetRadar({
       data-mission-radar
       className="tactile-card flex flex-wrap items-center gap-2 rounded-[12px] border border-border bg-card p-2.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] tabular-nums dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_-18px_rgba(0,0,0,0.85)]"
     >
-      {!hideStatusPills && (
-        <div
-          role="group"
-          aria-label="Radar status filters"
-          className="flex flex-wrap items-center gap-1"
-        >
-          {RADAR_CHIPS.map((chip) => {
-            const active = radarStatus === chip.key;
-            return (
-              <button
-                key={chip.key}
-                type="button"
-                data-radar-status={chip.key}
-                aria-pressed={active}
-                onClick={() => onRadarStatusChange(chip.key)}
-                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all whitespace-nowrap ${
-                  active
-                    ? chip.activeChipClass
-                    : "border-transparent bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
-                }`}
-              >
-                {chip.key !== "all" && (
-                  <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${chip.dotClass}`} />
-                )}
-                <span>{chip.label}</span>
-                <span className="font-mono text-[11px] font-extrabold tabular-nums">
-                  {counts[chip.key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <div role="tablist" aria-label="Radar status filters" className="flex flex-wrap items-center gap-1">
+        {RADAR_CHIPS.map((chip, index) => {
+          const active = radarStatus === chip.key;
+          return (
+            <button
+              key={chip.key}
+              ref={(el) => { tabRefs.current[index] = el; }}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              data-radar-status={chip.key}
+              onClick={() => onRadarStatusChange(chip.key)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background ${
+                active
+                  ? chip.activeChipClass
+                  : "border-transparent bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
+              }`}
+            >
+              {chip.key !== "all" && <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${chip.dotClass}`} />}
+              <span>{chip.label}</span>
+              <span className="font-mono text-[11px] font-extrabold tabular-nums">{counts[chip.key]}</span>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="relative min-w-[180px] flex-1 max-w-xs">
         <Search
@@ -270,26 +264,12 @@ export function MissionFleetRadar({
       </select>
 
       <div className="ml-auto hidden items-center gap-2.5 text-[10px] font-semibold text-muted-foreground xl:flex">
-        <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-red-500 dark:bg-red-400" />
-          개입 경고
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-cyan-500 dark:bg-cyan-400 animate-pulse" />
-          실행 맥동
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
-          대기
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-          완료
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-slate-500" />
-          취소
-        </span>
+        {RADAR_LEGEND.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-1">
+            <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${item.dotClass}`} />
+            {item.label}
+          </span>
+        ))}
       </div>
     </section>
   );

@@ -6,9 +6,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Missions } from "../pages/Missions";
-import { MissionFleetRadar } from "../components/missions/MissionFleetRadar";
-import { buildMissionUrlSearch, readMissionUrlState } from "../lib/missions-url-sync";
-import type { MissionListItem } from "../api/missions";
+import { buildMissionUrlSearch, parseMissionStatusTab, readMissionUrlState } from "../lib/missions-url-sync";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -130,21 +128,27 @@ describe("UI Round 4 Track A: Missions URL sync & status filter tabs", () => {
   const rowIds = (container: HTMLElement) =>
     Array.from(container.querySelectorAll("[data-mission-row]")).map((el) => el.getAttribute("data-mission-row"));
 
-  it("omits defaults and preserves unrelated query parameters in URL helper", () => {
+  it("omits defaults, maps legacy aliases, and preserves unrelated query parameters in URL helper", () => {
     expect(readMissionUrlState("?status=unknown&sort=invalid")).toEqual({
       status: "all",
       q: "",
       sort: "updatedAt:desc",
     });
+    expect(parseMissionStatusTab("blocked")).toBe("need");
+    expect(parseMissionStatusTab("active")).toBe("run");
+    expect(parseMissionStatusTab("planning")).toBe("wait");
+    expect(parseMissionStatusTab("paused")).toBe("wait");
+    expect(parseMissionStatusTab("completed")).toBe("done");
+    expect(parseMissionStatusTab("failed")).toBe("cancelled");
     expect(
       buildMissionUrlSearch("?view=compact&ownerAgentId=agent-1", {
-        status: "blocked",
+        status: "need",
         q: "gate",
         sort: "title:asc",
       }),
-    ).toBe("?view=compact&ownerAgentId=agent-1&status=blocked&q=gate&sort=title%3Aasc");
+    ).toBe("?view=compact&ownerAgentId=agent-1&status=need&q=gate&sort=title%3Aasc");
     expect(
-      buildMissionUrlSearch("?view=compact&status=blocked&q=gate&sort=title%3Aasc", {
+      buildMissionUrlSearch("?view=compact&status=need&q=gate&sort=title%3Aasc", {
         status: "all",
         q: "   ",
         sort: "updatedAt:desc",
@@ -152,52 +156,68 @@ describe("UI Round 4 Track A: Missions URL sync & status filter tabs", () => {
     ).toBe("?view=compact");
   });
 
-  it("renders accessible status tabs with tabular-nums live counts and filters missions", async () => {
+  it("renders a single unified Korean MissionFleetRadar tablist with tabular-nums counts and filters all 6 buckets", async () => {
     const container = await mount();
-    const tablist = container.querySelector('[role="tablist"][aria-label="Mission status tabs"]');
+    expect(container.querySelector("[data-mission-status-tabs]")).toBeNull();
+
+    const tablist = container.querySelector('[role="tablist"][aria-label="Radar status filters"]');
     expect(tablist).not.toBeNull();
 
     const tabs = Array.from(tablist!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map((tab) => tab.getAttribute("data-status-tab"))).toEqual([
-      "all", "active", "blocked", "failed", "completed",
+    expect(tabs.map((tab) => tab.getAttribute("data-radar-status"))).toEqual([
+      "all", "need", "run", "wait", "done", "cancelled",
     ]);
     for (const tab of tabs) {
       expect(tab.getAttribute("type")).toBe("button");
-      expect(tab.querySelector("[data-status-count]")?.className).toContain("tabular-nums");
+      expect(tab.querySelector(".tabular-nums")).not.toBeNull();
     }
 
-    expect(container.querySelector('[data-status-count="all"]')?.textContent).toBe("6");
-    expect(container.querySelector('[data-status-count="active"]')?.textContent).toBe("2");
-    expect(container.querySelector('[data-status-count="blocked"]')?.textContent).toBe("2");
-    expect(container.querySelector('[data-status-count="failed"]')?.textContent).toBe("1");
-    expect(container.querySelector('[data-status-count="completed"]')?.textContent).toBe("1");
+    expect(container.querySelector('[data-radar-status="all"]')?.textContent).toBe("전체6");
+    expect(container.querySelector('[data-radar-status="need"]')?.textContent).toBe("개입 필요1");
+    expect(container.querySelector('[data-radar-status="run"]')?.textContent).toBe("실행 중1");
+    expect(container.querySelector('[data-radar-status="wait"]')?.textContent).toBe("대기2");
+    expect(container.querySelector('[data-radar-status="done"]')?.textContent).toBe("완료1");
+    expect(container.querySelector('[data-radar-status="cancelled"]')?.textContent).toBe("취소됨1");
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-status-tab="blocked"]')?.click();
-    });
-    expect(container.querySelector('[data-status-tab="blocked"]')?.getAttribute("aria-selected")).toBe("true");
-    expect(rowIds(container)).toEqual(["m-blocked", "m-paused"]);
+    const cases: Array<[string, string[]]> = [
+      ["need", ["m-blocked"]],
+      ["run", ["m-zeta"]],
+      ["wait", ["m-alpha", "m-paused"]],
+      ["done", ["m-done"]],
+      ["cancelled", ["m-failed"]],
+    ];
+    for (const [bucket, expected] of cases) {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-radar-status="${bucket}"]`)?.click();
+      });
+      expect(container.querySelector(`[data-radar-status="${bucket}"]`)?.getAttribute("aria-selected")).toBe("true");
+      expect(new URLSearchParams(window.location.search).get("status")).toBe(bucket);
+      expect(rowIds(container)).toEqual(expected);
+    }
 
+    // Keyboard ArrowRight wraps from cancelled -> all, then moves to need with focus
+    const doneTab = container.querySelector<HTMLButtonElement>('[data-radar-status="done"]')!;
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-status-tab="failed"]')?.click();
+      doneTab.click();
+      doneTab.focus();
     });
+    await act(async () => {
+      doneTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    const cancelledTab = container.querySelector<HTMLButtonElement>('[data-radar-status="cancelled"]')!;
+    expect(cancelledTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(cancelledTab);
     expect(rowIds(container)).toEqual(["m-failed"]);
-
-    // Keyboard ArrowRight moves from Failed -> Completed
-    const failedTab = container.querySelector<HTMLButtonElement>('[data-status-tab="failed"]')!;
-    await act(async () => {
-      failedTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    });
-    expect(container.querySelector('[data-status-tab="completed"]')?.getAttribute("aria-selected")).toBe("true");
-    expect(rowIds(container)).toEqual(["m-done"]);
   });
 
-  it("syncs status, q, and sort bidirectionally via replaceState, survives reload, and reacts to popstate", async () => {
-    window.history.replaceState(null, "", "/missions?view=compact#top");
+  it("syncs status, q, and sort bidirectionally via replaceState, parses legacy URL status, survives reload, and reacts to popstate", async () => {
+    window.history.replaceState(null, "", "/missions?view=compact&status=blocked#top");
     const container = await mount();
+    expect(container.querySelector('[data-radar-status="need"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(rowIds(container)).toEqual(["m-blocked"]);
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-status-tab="active"]')?.click();
+      container.querySelector<HTMLButtonElement>('[data-radar-status="wait"]')?.click();
     });
     const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="Search missions"]')!;
     await act(async () => { setInputValue(searchInput, "alpha"); });
@@ -209,7 +229,7 @@ describe("UI Round 4 Track A: Missions URL sync & status filter tabs", () => {
 
     const params = new URLSearchParams(window.location.search);
     expect(params.get("view")).toBe("compact");
-    expect(params.get("status")).toBe("active");
+    expect(params.get("status")).toBe("wait");
     expect(params.get("q")).toBe("alpha");
     expect(params.get("sort")).toBe("title:asc");
     expect(window.location.hash).toBe("#top");
@@ -219,20 +239,27 @@ describe("UI Round 4 Track A: Missions URL sync & status filter tabs", () => {
     await act(async () => root?.unmount());
     root = createRoot(container);
     await act(async () => { root?.render(<Missions />); });
-    expect(container.querySelector('[data-status-tab="active"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector('[data-radar-status="wait"]')?.getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Search missions"]')?.value).toBe("alpha");
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="Sort missions"]')?.value).toBe("title:asc");
     expect(rowIds(container)).toEqual(["m-alpha"]);
 
-    // Simulate browser back/forward via popstate without triggering another replaceState
+    // Simulate browser back/forward with legacy alias via popstate without triggering another replaceState
     const replaceSpy = vi.spyOn(window.history, "replaceState");
-    window.history.replaceState(null, "", "/missions?view=compact&status=all&sort=title:asc#top");
+    window.history.replaceState(null, "", "/missions?view=compact&status=completed&sort=title:asc#top");
     replaceSpy.mockClear();
     await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
 
     expect(replaceSpy).not.toHaveBeenCalled();
-    expect(container.querySelector('[data-status-tab="all"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelector('[data-radar-status="done"]')?.getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Search missions"]')?.value).toBe("");
+    expect(rowIds(container)).toEqual(["m-done"]);
+
+    window.history.replaceState(null, "", "/missions?view=compact&status=all&sort=title:asc#top");
+    replaceSpy.mockClear();
+    await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-radar-status="all"]')?.getAttribute("aria-selected")).toBe("true");
     expect(rowIds(container)[0]).toBe("m-alpha");
     replaceSpy.mockRestore();
 
@@ -245,41 +272,13 @@ describe("UI Round 4 Track A: Missions URL sync & status filter tabs", () => {
     expect(window.location.search).toBe("?view=compact");
   });
 
-  it("hides redundant status pills in MissionFleetRadar when hideStatusPills is set while keeping search and workflow controls", async () => {
-    host = document.createElement("div");
-    document.body.appendChild(host);
-    root = createRoot(host);
-    const baseProps = {
-      missions: MISSIONS as unknown as MissionListItem[],
-      attentionMissionIds: new Set(["m-blocked"]),
-      radarStatus: "all" as const,
-      onRadarStatusChange: vi.fn(),
-      searchQuery: "",
-      onSearchQueryChange: vi.fn(),
-      workflowFilter: "all",
-      onWorkflowFilterChange: vi.fn(),
-    };
-    await act(async () => { root?.render(<MissionFleetRadar {...baseProps} hideStatusPills />); });
-    expect(host.querySelector('[aria-label="Radar status filters"]')).toBeNull();
-    expect(host.querySelectorAll("[data-radar-status]").length).toBe(0);
-    expect(host.querySelector('input[aria-label="Search missions"]')).not.toBeNull();
-    expect(host.querySelector('select[aria-label="Filter by workflow"]')).not.toBeNull();
-
-    await act(async () => { root?.render(<MissionFleetRadar {...baseProps} />); });
-    expect(host.querySelector('[aria-label="Radar status filters"]')).not.toBeNull();
-    expect(host.querySelectorAll("[data-radar-status]").length).toBe(6);
-  });
-
-  it("wires Missions to hide duplicate radar status pills and keeps Layout bottom clearance above StickyLiveRunDock", async () => {
-    const container = await mount();
-    expect(container.querySelector('[role="tablist"][aria-label="Mission status tabs"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="Radar status filters"]')).toBeNull();
-
+  it("keeps Warm Paper tokens (0 slate-*, 0 raw hex) on MissionFleetRadar & LayoutChrome and Layout bottom clearance", () => {
     const testDir = path.dirname(fileURLToPath(import.meta.url));
-    const missionsSrc = readFileSync(path.resolve(testDir, "../pages/Missions.tsx"), "utf8");
+    const radarSrc = readFileSync(path.resolve(testDir, "../components/missions/MissionFleetRadar.tsx"), "utf8");
     const layoutSrc = readFileSync(path.resolve(testDir, "../components/Layout.tsx"), "utf8");
     const chromeSrc = readFileSync(path.resolve(testDir, "../components/LayoutChrome.tsx"), "utf8");
-    expect(missionsSrc).toMatch(/<MissionFleetRadar\b[^>]*\bhideStatusPills\b/s);
+    expect(radarSrc).not.toMatch(/\bslate-\d+/);
+    expect(radarSrc).not.toMatch(/(?<![\w-])#[0-9a-fA-F]{3,8}\b/);
     expect(layoutSrc).toMatch(/<main\b[\s\S]*?\b(?:md:)?pb-(?:16|20)\b/);
     expect(chromeSrc).toContain("bottom-[max(0.75rem,env(safe-area-inset-bottom))]");
     expect(chromeSrc).not.toMatch(/\bslate-\d+/);

@@ -27,12 +27,8 @@ import {
   getMissionRadarBucket,
   getMissionWorkflowTag,
   type MissionRadarBucket,
-  type RadarStatusBucket,
 } from "../components/missions/MissionFleetRadar";
-import {
-  MissionsStatusFilterTabs,
-  filterAndSortMissions,
-} from "../components/missions/MissionsStatusFilterTabs";
+import { filterAndSortMissions } from "../components/missions/MissionsStatusFilterTabs";
 import {
   MISSION_SORT_OPTIONS,
   getDefaultCreatedFrom,
@@ -68,14 +64,14 @@ const BUCKET_DOT_CLASS: Record<MissionRadarBucket, string> = {
   run: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
   wait: "bg-amber-500 dark:bg-amber-400",
   done: "bg-emerald-500 dark:bg-emerald-400",
-  cancelled: "bg-slate-400 dark:bg-slate-500",
+  cancelled: "bg-muted-foreground/70",
 };
 
 const STEP_DOT: Record<MissionWorkflowStep["status"], string> = {
   completed: "bg-emerald-500 dark:bg-emerald-400",
   running: "bg-cyan-500 dark:bg-cyan-400 animate-pulse",
   failed: "bg-red-500 dark:bg-red-400 animate-pulse",
-  skipped: "bg-slate-400 dark:bg-slate-500",
+  skipped: "bg-muted-foreground/70",
   pending: "bg-muted-foreground/30",
 };
 
@@ -193,7 +189,7 @@ function RowStepDots({
     need: "bg-red-500 dark:bg-red-400 animate-pulse",
     wait: "bg-amber-500 dark:bg-amber-400",
     idle: "bg-muted-foreground/25 dark:bg-white/[0.12]",
-    cancelled: "bg-slate-400 dark:bg-slate-500",
+    cancelled: "bg-muted-foreground/70",
   };
 
   return (
@@ -223,7 +219,6 @@ export function Missions() {
   // Permanent Live Inspector by default (Combo 4 58/42 Split View); toggleable via toolbar.
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [radarStatus, setRadarStatus] = useState<RadarStatusBucket>("all");
   const [workflowFilter, setWorkflowFilter] = useState("all");
   const [localPage, setLocalPage] = useState(1);
   const [mutatingMissionId, setMutatingMissionId] = useState<string | null>(null);
@@ -343,7 +338,7 @@ export function Missions() {
   }, [fleetMissions, missions]);
 
   const hasClientRadarFilter =
-    statusTab !== "all" || radarStatus !== "all" || searchQuery.trim().length > 0 || workflowFilter !== "all";
+    statusTab !== "all" || searchQuery.trim().length > 0 || workflowFilter !== "all";
   const hasUrlFilter =
     statusFilter !== "all" ||
     ownerAgentId !== "all" ||
@@ -358,8 +353,7 @@ export function Missions() {
         fleetMissions,
         pageMissions: missions ?? [],
         shortKeyById,
-        statusTab,
-        radarFilters: { radarStatus, searchQuery, workflowFilter },
+        radarFilters: { radarStatus: statusTab, searchQuery, workflowFilter },
         attentionMissionIds,
         agentMap,
         sortBy,
@@ -371,7 +365,6 @@ export function Missions() {
       missions,
       shortKeyById,
       statusTab,
-      radarStatus,
       searchQuery,
       workflowFilter,
       attentionMissionIds,
@@ -444,7 +437,6 @@ export function Missions() {
   );
 
   const resetClientFilters = useCallback(() => {
-    setRadarStatus("all");
     setWorkflowFilter("all");
     resetUrlFilters();
     setLocalPage(1);
@@ -619,27 +611,16 @@ export function Missions() {
         </div>
       )}
 
-      <MissionsStatusFilterTabs
+      <MissionFleetRadar
         missions={fleetMissions}
         attentionMissionIds={attentionMissionIds}
-        value={statusTab}
-        onChange={(next) => {
+        radarStatus={statusTab}
+        onRadarStatusChange={(next) => {
           setStatusTab(next);
           setLocalPage(1);
           if (statusFilter !== "all" || rawStatusParam !== null) {
             updateSearchParams({ status: next === "all" ? null : next }, { resetPage: true });
           }
-        }}
-      />
-
-      <MissionFleetRadar
-        hideStatusPills
-        missions={fleetMissions}
-        attentionMissionIds={attentionMissionIds}
-        radarStatus={radarStatus}
-        onRadarStatusChange={(next) => {
-          setRadarStatus(next);
-          setLocalPage(1);
         }}
         searchQuery={searchQuery}
         onSearchQueryChange={(next) => {
