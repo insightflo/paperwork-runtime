@@ -26,11 +26,21 @@ import {
   formatMissionShortKey,
   getMissionRadarBucket,
   getMissionWorkflowTag,
-  matchesMissionRadarFilters,
   type MissionRadarBucket,
   type RadarStatusBucket,
 } from "../components/missions/MissionFleetRadar";
-import { sortMissions } from "../lib/mission-sort";
+import {
+  MissionsStatusFilterTabs,
+  filterAndSortMissions,
+} from "../components/missions/MissionsStatusFilterTabs";
+import {
+  MISSION_SORT_OPTIONS,
+  getDefaultCreatedFrom,
+  isServerMissionStatus,
+  parsePositiveInt,
+  splitMissionSort,
+  useMissionsUrlSync,
+} from "../lib/missions-url-sync";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { normalizeQueueItems, queueItemLabel } from "../components/QueuePanel";
@@ -47,15 +57,6 @@ import {
 } from "lucide-react";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50] as const;
-const SORT_OPTIONS = [
-  { value: "updatedAt:desc", label: "Recently updated" },
-  { value: "updatedAt:asc", label: "Oldest updated" },
-  { value: "createdAt:desc", label: "Recently created" },
-  { value: "createdAt:asc", label: "Oldest created" },
-  { value: "title:asc", label: "Title A-Z" },
-  { value: "title:desc", label: "Title Z-A" },
-  { value: "status:asc", label: "Status" },
-] as const;
 
 const PROGRESS_BAR_CLASS = {
   complete: "bg-emerald-500 dark:bg-emerald-400",
@@ -105,24 +106,6 @@ function formatCompactTime(date: Date | string | null | undefined): string {
     minute: "2-digit",
     hour12: false,
   }).format(new Date(date));
-}
-
-function parsePositiveInt(value: string | null, fallback: number): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function formatDateInputValue(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function getDefaultCreatedFrom(): string {
-  const date = new Date();
-  date.setDate(date.getDate() - 1);
-  return formatDateInputValue(date);
 }
 
 /** Latest workflow run for the preview pane, preferring a run that is still pending/running. */
@@ -241,16 +224,24 @@ export function Missions() {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [radarStatus, setRadarStatus] = useState<RadarStatusBucket>("all");
-  const [searchQuery, setSearchQuery] = useState("");
   const [workflowFilter, setWorkflowFilter] = useState("all");
   const [localPage, setLocalPage] = useState(1);
   const [mutatingMissionId, setMutatingMissionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const {
+    statusTab,
+    searchQuery,
+    sortValue,
+    setStatusTab,
+    setSearchQuery,
+    setSortValue,
+    resetUrlFilters,
+  } = useMissionsUrlSync(searchParams.toString());
 
-  const statusFilter = (searchParams.get("status") as MissionStatus | null) ?? "all";
+  const rawStatusParam = searchParams.get("status");
+  const statusFilter: MissionStatus | "all" = isServerMissionStatus(rawStatusParam) ? rawStatusParam : "all";
   const ownerAgentId = searchParams.get("ownerAgentId") ?? "all";
-  const sortBy = (searchParams.get("sortBy") as MissionListFilters["sortBy"]) ?? "updatedAt";
-  const sortOrder = (searchParams.get("sortOrder") as MissionListFilters["sortOrder"]) ?? "desc";
+  const { sortBy, sortOrder } = splitMissionSort(sortValue);
   const from = searchParams.get("from") ?? getDefaultCreatedFrom();
   const to = searchParams.get("to") ?? "";
   const pageSize = parsePositiveInt(searchParams.get("pageSize"), 25);
@@ -352,7 +343,7 @@ export function Missions() {
   }, [fleetMissions, missions]);
 
   const hasClientRadarFilter =
-    radarStatus !== "all" || searchQuery.trim().length > 0 || workflowFilter !== "all";
+    statusTab !== "all" || radarStatus !== "all" || searchQuery.trim().length > 0 || workflowFilter !== "all";
   const hasUrlFilter =
     statusFilter !== "all" ||
     ownerAgentId !== "all" ||
@@ -360,35 +351,35 @@ export function Missions() {
     (Boolean(searchParams.get("from")) && from !== getDefaultCreatedFrom());
   const hasAnyFilter = hasClientRadarFilter || hasUrlFilter;
 
-  // [수정 주의] 레이더 필터 여부와 무관하게 URL sortBy/sortOrder로 항상 재정렬한다.
-  // 필터 활성 시 소스가 서버 미정렬 fleetMissions로 바뀌어도 기본값(updatedAt:desc)이 유지된다.
-  const filteredClientMissions = useMemo(() => {
-    const source = hasClientRadarFilter ? fleetMissions : (missions ?? []);
-    const matched = hasClientRadarFilter
-      ? source.filter((mission) =>
-          matchesMissionRadarFilters(
-            mission,
-            shortKeyById.get(mission.id) ?? "",
-            { radarStatus, searchQuery, workflowFilter },
-            attentionMissionIds,
-            agentMap,
-          ),
-        )
-      : source;
-    return sortMissions(matched, sortBy, sortOrder);
-  }, [
-    hasClientRadarFilter,
-    fleetMissions,
-    missions,
-    shortKeyById,
-    radarStatus,
-    searchQuery,
-    workflowFilter,
-    attentionMissionIds,
-    agentMap,
-    sortBy,
-    sortOrder,
-  ]);
+  const filteredClientMissions = useMemo(
+    () =>
+      filterAndSortMissions({
+        hasClientFilter: hasClientRadarFilter,
+        fleetMissions,
+        pageMissions: missions ?? [],
+        shortKeyById,
+        statusTab,
+        radarFilters: { radarStatus, searchQuery, workflowFilter },
+        attentionMissionIds,
+        agentMap,
+        sortBy,
+        sortOrder,
+      }),
+    [
+      hasClientRadarFilter,
+      fleetMissions,
+      missions,
+      shortKeyById,
+      statusTab,
+      radarStatus,
+      searchQuery,
+      workflowFilter,
+      attentionMissionIds,
+      agentMap,
+      sortBy,
+      sortOrder,
+    ],
+  );
 
   const activePage = hasClientRadarFilter ? localPage : page;
   const visibleMissions = useMemo(() => {
@@ -437,7 +428,13 @@ export function Missions() {
   const progressPct = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
   const linkedIssues = Array.isArray(previewIssues) ? previewIssues : [];
 
-  const currentSortValue = `${sortBy}:${sortOrder}`;
+  const currentSortValue = sortValue;
+  const resetClientFilters = useCallback(() => {
+    setRadarStatus("all");
+    setWorkflowFilter("all");
+    resetUrlFilters();
+    setLocalPage(1);
+  }, [resetUrlFilters]);
   const refreshCurrentTab = () => {
     if (!selectedCompanyId) return;
     queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId) });
@@ -448,17 +445,13 @@ export function Missions() {
     updates: Record<string, string | null>,
     options?: { resetPage?: boolean },
   ) => {
-    const params = new URLSearchParams(searchParams);
+    const base = typeof window !== "undefined" && window.location.search ? window.location.search : searchParams;
+    const params = new URLSearchParams(base);
     for (const [key, value] of Object.entries(updates)) {
-      if (!value || value === "all") {
-        params.delete(key);
-      } else {
-        params.set(key, value);
-      }
+      if (!value || value === "all") params.delete(key);
+      else params.set(key, value);
     }
-    if (options?.resetPage) {
-      params.delete("page");
-    }
+    if (options?.resetPage) params.delete("page");
     setSearchParams(params);
   };
 
@@ -544,7 +537,7 @@ export function Missions() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inspectorOpen, visibleMissions.length, moveSelection]);
+  }, [inspectorOpen, visibleMissions.length, moveSelection, setSearchQuery]);
 
   const waitCount = pendingCards.length + queueItems.length;
   const waitChips = [
@@ -623,6 +616,16 @@ export function Missions() {
         </div>
       )}
 
+      <MissionsStatusFilterTabs
+        missions={fleetMissions}
+        attentionMissionIds={attentionMissionIds}
+        value={statusTab}
+        onChange={(next) => {
+          setStatusTab(next);
+          setLocalPage(1);
+        }}
+      />
+
       {/* Combo 1 Fleet Mission Radar: Status chips with live counts, search & workflow filter */}
       <MissionFleetRadar
         missions={fleetMissions}
@@ -691,14 +694,12 @@ export function Missions() {
             aria-label="Sort missions"
             value={currentSortValue}
             onChange={(e) => {
-              const [nextSortBy, nextSortOrder] = e.target.value.split(":");
-              // [수정 주의] 레이더 필터 활성 시 페이지는 localPage 상태를 쓰므로 URL resetPage만으로는 리셋되지 않는다.
               setLocalPage(1);
-              updateSearchParams({ sortBy: nextSortBy, sortOrder: nextSortOrder }, { resetPage: true });
+              setSortValue(e.target.value);
             }}
             className={`${CONTROL_CLASS} w-36 shrink-0`}
           >
-            {SORT_OPTIONS.map((option) => (
+            {MISSION_SORT_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -709,10 +710,7 @@ export function Missions() {
             <button
               type="button"
               onClick={() => {
-                setRadarStatus("all");
-                setSearchQuery("");
-                setWorkflowFilter("all");
-                setLocalPage(1);
+                resetClientFilters();
                 if (hasUrlFilter) {
                   updateSearchParams(
                     { status: null, ownerAgentId: null, from: null, to: null },
@@ -761,6 +759,7 @@ export function Missions() {
           <span className="sr-only">{isMissionsFetching ? "새로고침 중" : "새로고침"}</span>
         </Button>
         <Button
+          type="button"
           size="sm"
           disabled={!canWrite}
           title={!canWrite ? "Member, admin, or owner role required to create missions" : undefined}
@@ -785,18 +784,7 @@ export function Missions() {
                 : "No missions match the current filters."
             }
             action={hasClientRadarFilter ? "Reset Radar Filters" : canWrite ? "Create Mission" : undefined}
-            onAction={
-              hasClientRadarFilter
-                ? () => {
-                    setRadarStatus("all");
-                    setSearchQuery("");
-                    setWorkflowFilter("all");
-                    setLocalPage(1);
-                  }
-                : canWrite
-                  ? openNewMission
-                  : undefined
-            }
+            onAction={hasClientRadarFilter ? resetClientFilters : canWrite ? openNewMission : undefined}
           />
         </div>
       )}
@@ -828,12 +816,7 @@ export function Missions() {
                   {hasClientRadarFilter && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setRadarStatus("all");
-                        setSearchQuery("");
-                        setWorkflowFilter("all");
-                        setLocalPage(1);
-                      }}
+                      onClick={resetClientFilters}
                       className="shrink-0 cursor-pointer text-[10px] font-semibold normal-case tracking-normal text-primary hover:underline"
                     >
                       필터 초기화
@@ -1089,6 +1072,7 @@ export function Missions() {
                     </Link>
                     {canToggleStatus && (
                       <Button
+                        type="button"
                         size="sm"
                         variant="outline"
                         disabled={!canWrite || mutatingMissionId === selectedMission.id}
