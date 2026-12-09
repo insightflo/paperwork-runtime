@@ -155,7 +155,7 @@ export function CompanyInstructions() {
   return (
     <div className="space-y-2">
       {/* Tight 40px toolbar: section tabs · file status · delete/save actions (files tab only) */}
-      <div className="cockpit-toolbar tactile-card h-10 rounded-xl px-2">
+      <div className="cockpit-toolbar tactile-card min-h-10 h-auto flex-wrap gap-y-1.5 py-1.5 rounded-xl px-2 sm:h-10 sm:flex-nowrap sm:py-0">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList variant="line" className="h-8 text-slate-500 dark:text-muted-foreground [&_[data-state=active]]:text-slate-950 dark:[&_[data-state=active]]:text-foreground [&_[data-state=active]]:after:bg-cyan-600 dark:[&_[data-state=active]]:after:bg-cyan-400">
             <TabsTrigger value="files">Instruction files</TabsTrigger>
@@ -192,16 +192,16 @@ export function CompanyInstructions() {
       ) : (
         <div className="space-y-2">
           {/* 1-row cockpit strip: file roster · total size · save state · bundle root */}
-          <div className="cockpit-strip h-10 w-full gap-0 overflow-hidden rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)]" role="group" aria-label="Instruction files summary">
+          <div className="cockpit-strip grid h-auto w-full grid-cols-2 gap-0 rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)] sm:flex sm:h-10" role="group" aria-label="Instruction files summary">
             <div className="cockpit-cell min-w-0 flex-1 justify-center"><span className="truncate uppercase tracking-wide">Files</span><b className="ml-1">{bundleQuery.data ? files.length : "—"}</b></div>
-            <div className="cockpit-cell min-w-0 flex-1 justify-center"><span className="truncate uppercase tracking-wide">Total size</span><b className="ml-1 font-mono">{bundleQuery.data ? `${totalBytes.toLocaleString()} B` : "—"}</b></div>
+            <div className="cockpit-cell min-w-0 flex-1 justify-center"><span className="truncate uppercase tracking-wide">Total size</span><b className="ml-1 min-w-0 truncate font-mono">{bundleQuery.data ? `${totalBytes.toLocaleString()} B` : "—"}</b></div>
             <div className="cockpit-cell min-w-0 flex-1 justify-center">
               <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", saveFile.isPending ? "bg-cyan-600 dark:bg-cyan-400" : dirty ? "bg-amber-500 dark:bg-amber-400" : "bg-emerald-500 dark:bg-emerald-400")} />
               <span className="truncate uppercase tracking-wide">Draft</span>
-              <b className={cn("ml-1", dirty && "text-amber-700 dark:text-amber-300")}>{saveFile.isPending ? "Saving" : dirty ? "Unsaved" : "Saved"}</b>
+              <b className={cn("ml-1 min-w-0 truncate", dirty && "text-amber-700 dark:text-amber-300")}>{saveFile.isPending ? "Saving" : dirty ? "Unsaved" : "Saved"}</b>
             </div>
-            <div className="cockpit-cell min-w-0 shrink-0"><span className="truncate uppercase tracking-wide">Company</span><b className="ml-1 truncate">{selectedCompany?.name ?? "—"}</b></div>
-            <div className="cockpit-cell min-w-0 flex-[2] justify-center" title={rootPath}><span className="truncate uppercase tracking-wide">Root</span><b className="ml-1 truncate font-mono">{rootPath || "—"}</b></div>
+            <div className="cockpit-cell min-w-0 flex-1 justify-center"><span className="truncate uppercase tracking-wide">Company</span><b className="ml-1 truncate">{selectedCompany?.name ?? "—"}</b></div>
+            <div className="cockpit-cell col-span-2 min-w-0 flex-[2] justify-center sm:col-span-1" title={rootPath}><span className="truncate uppercase tracking-wide">Root</span><b className="ml-1 truncate font-mono">{rootPath || "—"}</b></div>
           </div>
 
           <div className="grid min-h-[calc(100vh-15rem)] gap-3 xl:grid-cols-[20rem_minmax(0,1fr)]">
