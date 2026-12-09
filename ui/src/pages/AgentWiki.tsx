@@ -130,23 +130,23 @@ export function AgentWiki() {
       </div>
 
       {/* Tight single-row 40px toolbar: title · description · tabs · search (wraps on narrow viewports). */}
-      <div className={cn(TACTILE_PANEL, "flex min-h-10 w-full flex-wrap items-center gap-2 px-2.5 py-1.5")}>
+      <div className={cn(TACTILE_PANEL, "flex min-h-10 h-auto flex-wrap gap-y-1.5 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 w-full items-center gap-2 px-2.5")}>
         <Brain className="h-4 w-4 shrink-0 text-blue-600 dark:text-[#60a5fa]" aria-hidden />
         <h1 className="shrink-0 text-sm font-semibold text-slate-950 dark:text-[#edf2fb]">Mistology Wiki</h1>
         <p className="min-w-0 truncate text-xs text-slate-500 dark:text-[#8b97ad]" title={description}>{description}</p>
-        <div className="ml-auto flex min-w-0 items-center gap-2">
+        <div className="ml-auto flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
           {tab !== "kb" && (
-            <div className="relative">
+            <div className="relative w-full sm:w-auto">
               <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-[#8b97ad]" />
               <Input
                 aria-label={L(lang, { en: "Search title, symptoms, tags", ko: "제목·증상·태그 검색" })} value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder={L(lang, { en: "Search title, symptoms, tags", ko: "제목·증상·태그 검색" })}
-                className={cn(TOOLBAR_INPUT, "w-56 pl-8")}
+                className={cn(TOOLBAR_INPUT, "w-full sm:w-56 pl-8")}
               />
             </div>
           )}
-          <div role="tablist" aria-label="Mistology tabs" className={cn("flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5", TACTILE_INSET)}>
+          <div role="tablist" aria-label="Mistology tabs" className={cn("flex w-full max-w-full overflow-x-auto sm:w-auto shrink-0 items-center gap-0.5 rounded-lg border p-0.5", TACTILE_INSET)}>
             {tabs.map((t) => (
               <button
                 key={t.id}

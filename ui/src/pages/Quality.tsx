@@ -31,8 +31,8 @@ const TAB_CLASS =
   "h-7 cursor-pointer rounded-md px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_0_var(--pw-token-success)] text-muted-foreground hover:text-foreground";
 const ROW_CLASS = "flex items-start gap-3 px-3 py-2 transition-colors hover:bg-accent/50";
 const LIST_CLASS = "tactile-card divide-y divide-border/75 overflow-hidden rounded-xl border-border bg-card";
-const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-xl border-border bg-card";
-const TOOLBAR_CLASS = "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-xl border-border bg-card px-2";
+const STRIP_CLASS = "cockpit-strip tactile-card h-auto grid grid-cols-2 sm:flex sm:h-8 w-full gap-0 rounded-xl border-border bg-card";
+const TOOLBAR_CLASS = "cockpit-toolbar tactile-card min-h-10 h-auto flex-wrap gap-y-1.5 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 w-full rounded-xl border-border bg-card px-2";
 /** Child panels keep their own layout; only surfaces are re-skinned to warm-paper hairlines. */
 const RSI_PANEL_CLASS = "tactile-card rounded-xl border-border bg-card p-3";
 
@@ -153,7 +153,7 @@ export function Quality() {
 
       {/* Tight 40px toolbar: section tabs + the single mutating action */}
       <div className={TOOLBAR_CLASS}>
-        <div role="group" aria-label={L(lang, { en: "Quality sections", ko: "품질 섹션" })} className="flex min-w-0 shrink items-center gap-0.5 overflow-x-auto rounded-md border border-border bg-background p-0.5">
+        <div role="group" aria-label={L(lang, { en: "Quality sections", ko: "품질 섹션" })} className="flex w-full max-w-full overflow-x-auto sm:w-auto min-w-0 shrink items-center gap-0.5 rounded-md border border-border bg-background p-0.5">
           {tabs.map((t) => (
             <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)} className={TAB_CLASS}>
               {t.label}
