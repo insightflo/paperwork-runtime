@@ -19,69 +19,15 @@ import { formatTriggerSource } from "./workflow-run-tables.js";
 
 export type WorkflowRunDrawerMode = "closed" | "active" | "recent";
 
-const workflowRunDrawerStyle = (mode: WorkflowRunDrawerMode): CSSProperties => ({
-  display: "grid",
-  gridTemplateRows: mode === "closed" ? "auto" : "auto minmax(0, 1fr)",
-  minHeight: mode === "closed" ? "46px" : "430px",
-  maxHeight: mode === "closed" ? "46px" : "560px",
-  borderTop: "1px solid var(--border, #334155)",
-  background: "color-mix(in srgb, var(--background, #020617) 86%, var(--card, #0f172a))",
-});
-
-const workflowRunDrawerHeaderStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "10px",
-  minWidth: 0,
-  padding: "8px 10px",
-  borderBottom: "1px solid var(--border, #334155)",
-};
-
-const workflowRunDrawerSummaryStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "10px",
-  minWidth: 0,
-  padding: "8px 10px",
-};
-
-const workflowRunDrawerBodyStyle: CSSProperties = {
-  minHeight: 0,
-  overflow: "auto",
-};
-
-const workflowRunTimelineStyle: CSSProperties = {
-  display: "grid",
-  gap: "7px",
-  minHeight: 0,
-  padding: "8px 10px",
-};
-
-const workflowRunTimelineRowStyle = (selected: boolean): CSSProperties => ({
-  display: "grid",
-  gridTemplateColumns: "14px minmax(170px, 1.2fr) minmax(110px, 0.7fr) minmax(150px, 1fr) auto",
-  gap: "9px",
-  alignItems: "center",
-  minHeight: "48px",
-  padding: "8px",
-  border: `1px solid ${selected ? "color-mix(in srgb, #38bdf8 48%, var(--border, #334155))" : "var(--border, #334155)"}`,
-  borderRadius: "8px",
-  background: selected
-    ? "color-mix(in srgb, #38bdf8 7%, var(--background, #020617))"
-    : "var(--background, #020617)",
-});
-
 const workflowRunTimelineDotStyle = (status: string): CSSProperties => {
   const normalized = status.trim().toLowerCase();
   const color = normalized === "failed" || normalized === "aborted" || normalized === "error"
-    ? "var(--destructive, #ef4444)"
+    ? "var(--pw-token-danger)"
     : normalized === "running" || normalized === "in_progress"
-      ? "#38bdf8"
+      ? "var(--pw-token-accent)"
       : normalized === "completed" || normalized === "succeeded" || normalized === "success" || normalized === "done"
-        ? "#22c55e"
-        : "#94a3b8";
+        ? "var(--pw-token-success)"
+        : "var(--pw-token-text-muted)";
   return {
     width: "9px",
     height: "9px",
@@ -89,21 +35,6 @@ const workflowRunTimelineDotStyle = (status: string): CSSProperties => {
     background: color,
     boxShadow: `0 0 0 3px color-mix(in srgb, ${color} 16%, transparent)`,
   };
-};
-
-const workflowRunTimelineActionsStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "flex-end",
-  gap: "6px",
-  flexWrap: "wrap",
-};
-
-const workflowRunTimelineDetailStyle: CSSProperties = {
-  padding: "8px",
-  border: "1px dashed color-mix(in srgb, #38bdf8 36%, var(--border, #334155))",
-  borderRadius: "8px",
-  background: "color-mix(in srgb, #38bdf8 5%, var(--background, #020617))",
 };
 
 export const workflowRunDrawerActionsStyle: CSSProperties = {
@@ -117,13 +48,14 @@ export const workflowRunDrawerActionsStyle: CSSProperties = {
 export const workflowRunOverlayBannerStyle: CSSProperties = {
   gridColumn: "1 / -1",
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   justifyContent: "space-between",
   gap: "10px",
   minWidth: 0,
   padding: "8px 9px",
-  borderTop: "1px solid color-mix(in srgb, #38bdf8 24%, var(--border, #334155))",
-  background: "color-mix(in srgb, #38bdf8 7%, var(--background, #020617))",
+  borderTop: "1px solid color-mix(in srgb, var(--pw-token-accent) 24%, var(--pw-token-border))",
+  background: "color-mix(in srgb, var(--pw-token-accent) 7%, var(--pw-token-bg-surface))",
 };
 
 function WorkflowRunTimeline({
@@ -162,7 +94,7 @@ function WorkflowRunTimeline({
   }
 
   return (
-    <div style={workflowRunTimelineStyle}>
+    <div className="grid min-h-0 gap-2 p-2.5">
       {visibleRuns.map((run, runIndex) => {
         const isExpanded = expandedRunIds.has(run.id);
         const isHighlighted = highlightedRunId === run.id;
@@ -171,30 +103,36 @@ function WorkflowRunTimeline({
         const runLabel = run.runLabel?.trim() || run.id.slice(0, 8);
         return (
           <Fragment key={runKey}>
-            <div key={`${runKey}:summary`} style={workflowRunTimelineRowStyle(isInspected)}>
-              <span key="dot" style={workflowRunTimelineDotStyle(run.status)} />
-              <div key="main" style={{ display: "grid", gap: "3px", minWidth: 0 }}>
-                <strong style={{ fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {runLabel}
-                </strong>
-                <span style={{ color: "var(--muted-foreground, #94a3b8)", fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <div
+              key={`${runKey}:summary`}
+              data-workflow-run-row={run.id}
+              className={`grid min-h-12 grid-cols-1 gap-2 rounded-lg border p-2.5 md:grid-cols-[14px_minmax(170px,1.2fr)_minmax(110px,0.7fr)_minmax(150px,1fr)_auto] md:items-center md:gap-2.5 md:p-2 ${
+                isInspected
+                  ? "border-[var(--pw-token-accent)]/50 bg-[var(--pw-token-accent-soft)]"
+                  : "border-border bg-background"
+              }`}
+            >
+              <span key="dot" style={workflowRunTimelineDotStyle(run.status)} aria-hidden="true" />
+              <div key="main" className="grid min-w-0 gap-0.5">
+                <strong className="truncate text-xs text-foreground">{runLabel}</strong>
+                <span className="truncate text-[11px] text-muted-foreground">
                   {formatTriggerSource(run.triggerSource)} · {run.workflowName}
                 </span>
               </div>
-              <div key="status" style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
+              <div key="status" className="flex flex-wrap items-center gap-1.5">
                 <span style={{ ...statusBadgeStyle(run.status), fontSize: "10px" }}>{run.status}</span>
                 {isHighlighted ? <span style={{ ...statusBadgeStyle("running"), fontSize: "10px" }}>new</span> : null}
-                {isInspected ? <span style={{ ...graphPolicyBadgeStyle, color: "#38bdf8" }}>overlay</span> : null}
+                {isInspected ? <span style={{ ...graphPolicyBadgeStyle, color: "var(--pw-token-accent-text)" }}>overlay</span> : null}
               </div>
-              <div key="time" style={{ display: "grid", gap: "2px", minWidth: 0 }}>
-                <span style={{ color: "var(--muted-foreground, #94a3b8)", fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div key="time" className="grid min-w-0 gap-0.5 tabular-nums">
+                <span className="truncate text-[11px] text-muted-foreground">
                   Started {formatDateTime(run.startedAt)}
                 </span>
-                <span style={{ color: "var(--muted-foreground, #94a3b8)", fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <span className="truncate text-[11px] text-muted-foreground">
                   {run.completedAt ? `Completed ${formatDateTime(run.completedAt)}` : run.parentIssueIdentifier || run.parentIssueId || "in progress"}
                 </span>
               </div>
-              <div key="actions" style={workflowRunTimelineActionsStyle}>
+              <div key="actions" className="flex flex-wrap items-center justify-start gap-1.5 md:justify-end">
                 <MissionRunLink missionId={run.missionId} />
                 {run.parentIssueId ? (
                   <a
@@ -203,7 +141,7 @@ function WorkflowRunTimeline({
                       issueIdentifier: run.parentIssueIdentifier,
                       currentPathname: currentBrowserPathname(),
                     })}
-                    style={{ color: "var(--link, #60a5fa)", fontSize: "12px", textDecoration: "none" }}
+                    className="text-xs text-[var(--pw-token-accent-text)] no-underline hover:underline"
                     title={run.parentIssueId}
                   >
                     {run.parentIssueIdentifier || run.parentIssueId.slice(0, 8)}
@@ -232,7 +170,10 @@ function WorkflowRunTimeline({
               </div>
             </div>
             {isExpanded ? (
-              <div key={`${runKey}:detail`} style={workflowRunTimelineDetailStyle}>
+              <div
+                key={`${runKey}:detail`}
+                className="rounded-lg border border-dashed border-[var(--pw-token-accent)]/40 bg-[var(--pw-token-accent-soft)] p-2"
+              >
                 <WorkflowRunDetailPanel
                   companyId={companyId}
                   runId={run.id}
@@ -245,10 +186,10 @@ function WorkflowRunTimeline({
       })}
       {totalPages > 1 ? (
         <div key="run-timeline-pagination" style={paginationBarStyle}>
-          <span key="page-info" style={paginationInfoStyle}>
+          <span key="page-info" style={paginationInfoStyle} className="tabular-nums">
             {pageStart + 1}-{Math.min(pageStart + pageSize, runs.length)} / {runs.length}
           </span>
-          <div key="page-actions" style={{ display: "flex", gap: "8px" }}>
+          <div key="page-actions" className="flex gap-2">
             <button type="button" style={currentPage <= 1 ? { ...buttonStyle, ...buttonDisabledStyle } : buttonStyle} disabled={currentPage <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Prev</button>
             <button type="button" style={currentPage >= totalPages ? { ...buttonStyle, ...buttonDisabledStyle } : buttonStyle} disabled={currentPage >= totalPages} onClick={() => setPage((value) => Math.min(totalPages, value + 1))}>Next</button>
           </div>
@@ -293,16 +234,30 @@ export function WorkflowRunDrawer({
   const recentButtonStyle = mode === "recent" ? primaryButtonStyle : buttonStyle;
 
   return (
-    <div key="workflow-run-drawer" style={workflowRunDrawerStyle(mode)}>
-      <div key="run-drawer-summary" style={mode === "closed" ? workflowRunDrawerSummaryStyle : workflowRunDrawerHeaderStyle}>
-        <div key="summary-main" style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: "13px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "320px" }}>
+    <section
+      key="workflow-run-drawer"
+      aria-label={drawerTitle}
+      data-testid="workflow-run-drawer"
+      className={
+        mode === "closed"
+          ? "grid min-h-[46px] grid-rows-[auto] border-t border-border bg-card/90 pb-[env(safe-area-inset-bottom)]"
+          : "grid min-h-[260px] max-h-[75dvh] grid-rows-[auto_minmax(0,1fr)] border-t border-border bg-card/90 pb-[env(safe-area-inset-bottom)] md:min-h-[430px] md:max-h-[min(560px,75dvh)]"
+      }
+    >
+      <div
+        key="run-drawer-summary"
+        className={`flex min-w-0 flex-wrap items-center justify-between gap-2.5 px-2.5 py-2 ${
+          mode === "closed" ? "" : "border-b border-border"
+        }`}
+      >
+        <div key="summary-main" className="flex min-w-0 flex-wrap items-center gap-2">
+          <strong className="max-w-full truncate text-balance text-[13px] text-foreground md:max-w-[320px]">
             {drawerTitle}
           </strong>
           <span style={graphPolicyBadgeStyle}>scoped</span>
-          <span style={graphPolicyBadgeStyle}>{activeRuns.length} active</span>
-          <span style={graphPolicyBadgeStyle}>{recentRuns.length} recent</span>
-          {failedRecentRuns > 0 ? <span style={{ ...graphPolicyBadgeStyle, color: "var(--destructive, #ef4444)" }}>{failedRecentRuns} failed</span> : null}
+          <span style={graphPolicyBadgeStyle} className="tabular-nums">{activeRuns.length} active</span>
+          <span style={graphPolicyBadgeStyle} className="tabular-nums">{recentRuns.length} recent</span>
+          {failedRecentRuns > 0 ? <span style={{ ...graphPolicyBadgeStyle, color: "var(--pw-token-danger-text)" }} className="tabular-nums">{failedRecentRuns} failed</span> : null}
         </div>
         <div key="summary-actions" style={workflowRunDrawerActionsStyle}>
           <button type="button" style={activeButtonStyle} onClick={() => onModeChange(mode === "active" ? "closed" : "active")}>
@@ -312,7 +267,7 @@ export function WorkflowRunDrawer({
             History
           </button>
           {mode !== "closed" ? (
-            <button type="button" style={buttonStyle} onClick={() => onModeChange("closed")}>
+            <button type="button" style={buttonStyle} className="min-h-11 min-w-11 md:min-h-9" onClick={() => onModeChange("closed")}>
               Collapse
             </button>
           ) : (
@@ -323,7 +278,7 @@ export function WorkflowRunDrawer({
       {mode === "closed" ? (
         <Fragment key="run-drawer-body-placeholder" />
       ) : (
-        <div key="run-drawer-body" style={workflowRunDrawerBodyStyle}>
+        <div key="run-drawer-body" className="min-h-0 overflow-auto overscroll-contain">
           <WorkflowRunTimeline
             runs={mode === "active" ? activeRuns : recentRuns}
             mode={mode}
@@ -336,6 +291,6 @@ export function WorkflowRunDrawer({
           />
         </div>
       )}
-    </div>
+    </section>
   );
 }
