@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, type KeyboardEvent } from "react";
 import { Link } from "@/lib/router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Activity, BarChart3, Bot, ClipboardList, LayoutDashboard, Radio, Rocket } from "lucide-react";
 import { dashboardApi, type DashboardTelemetryWindow } from "../api/dashboard";
 import { costsApi } from "../api/costs";
 import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
@@ -10,16 +11,19 @@ import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
+import { formatTokens } from "../lib/utils";
+import { timeAgo } from "../lib/timeAgo";
+import { usePersistedCollapsible, usePersistedCompanyValue } from "../hooks/usePersistedCollapsible";
 import { EmptyState } from "../components/EmptyState";
 import { StatusIcon } from "../components/StatusIcon";
 import { PriorityIcon } from "../components/PriorityIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { Identity } from "../components/Identity";
-import { timeAgo } from "../lib/timeAgo";
-import { Bot, LayoutDashboard, Rocket } from "lucide-react";
 import { HarnessDiagnosisCard } from "../components/HarnessDiagnosisCard";
 import { HarnessProposalsCard } from "../components/HarnessProposalsCard";
 import { ActionRequiredStrip } from "../components/ActionRequiredStrip";
+import { DashboardCommandHeader, type CommandKpis } from "../components/DashboardCommandHeader";
+import { DashboardCollapsibleSection } from "../components/dashboard/DashboardCollapsibleSection";
 import { RadialVelocityGauge } from "../components/dashboard/RadialVelocityGauge";
 import { HealthAndQuotaPanel } from "../components/dashboard/HealthAndQuotaPanel";
 import { TokenFlowChart } from "../components/dashboard/TokenFlowChart";
@@ -29,117 +33,114 @@ import { DgateMonitorPanel } from "../components/dashboard/DgateMonitorPanel";
 import { PageSkeleton } from "../components/PageSkeleton";
 import type { Issue } from "@paperwork/shared";
 
+const DASHBOARD_SECTIONS = ["telemetry", "flow", "live", "recent"] as const;
+const TELEMETRY_WINDOWS: readonly DashboardTelemetryWindow[] = ["10m", "1h", "6h", "24h"];
+const BOTTOM_TABS = ["sessions", "dgate"] as const;
+type BottomTab = (typeof BOTTOM_TABS)[number];
+
+const CARD_LIST_CLASS = "tactile-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground divide-y divide-border shadow-xs";
+const CARD_ROW_CLASS = "block cursor-pointer px-4 py-3 text-sm text-inherit no-underline transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+const TAB_BASE_CLASS = "inline-flex cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
 function getRecentIssues(issues: Issue[]): Issue[] {
-  return [...issues]
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  return [...issues].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 }
 
 export function Dashboard() {
   const { selectedCompanyId, companies } = useCompany();
   const { openOnboarding } = useDialog();
   const { setBreadcrumbs } = useBreadcrumbs();
-  const [telemetryWindow, setTelemetryWindow] = useState<DashboardTelemetryWindow>("6h");
-  const [bottomTab, setBottomTab] = useState<"sessions" | "dgate">("sessions");
 
-  const { data: agents } = useQuery({
-    queryKey: queryKeys.agents.list(selectedCompanyId!),
-    queryFn: () => agentsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
-  });
+  const [telemetryWindow, setTelemetryWindow] = usePersistedCompanyValue<DashboardTelemetryWindow>(
+    selectedCompanyId, "dashboard.telemetryWindow", "6h", TELEMETRY_WINDOWS,
+  );
+  const [bottomTab, setBottomTab] = usePersistedCompanyValue<BottomTab>(
+    selectedCompanyId, "dashboard.bottomTab", "sessions", BOTTOM_TABS,
+  );
+  const sections = usePersistedCollapsible(selectedCompanyId, "dashboard", DASHBOARD_SECTIONS);
 
   useEffect(() => {
     setBreadcrumbs([{ label: "Dashboard" }]);
   }, [setBreadcrumbs]);
 
+  const enabled = !!selectedCompanyId;
+  const { data: agents } = useQuery({
+    queryKey: queryKeys.agents.list(selectedCompanyId!),
+    queryFn: () => agentsApi.list(selectedCompanyId!),
+    enabled, placeholderData: keepPreviousData,
+  });
   const { data, isLoading, error } = useQuery({
     queryKey: queryKeys.dashboard(selectedCompanyId!),
     queryFn: () => dashboardApi.summary(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
+    enabled, placeholderData: keepPreviousData,
   });
-
   const { data: issues } = useQuery({
     queryKey: queryKeys.issues.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
     queryFn: () => issuesApi.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
+    enabled, placeholderData: keepPreviousData,
   });
-
   const { data: missions } = useQuery({
     queryKey: queryKeys.missions.list(selectedCompanyId!),
     queryFn: () => missionsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
+    enabled, placeholderData: keepPreviousData,
   });
-
   const { data: telemetry, isLoading: telemetryLoading } = useQuery({
     queryKey: ["dashboard", selectedCompanyId, "telemetry", telemetryWindow],
     queryFn: () => dashboardApi.telemetry(selectedCompanyId!, telemetryWindow),
-    enabled: !!selectedCompanyId,
-    refetchInterval: 15_000,
-    placeholderData: keepPreviousData,
+    enabled, refetchInterval: 15_000, placeholderData: keepPreviousData,
   });
-
   const { data: dgate, isLoading: dgateLoading } = useQuery({
     queryKey: ["dashboard", selectedCompanyId, "dgate"],
     queryFn: () => dashboardApi.dgate(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    refetchInterval: 10_000,
-    placeholderData: keepPreviousData,
+    enabled, refetchInterval: 10_000, placeholderData: keepPreviousData,
   });
-
   const { data: quotaWindows, isLoading: quotasLoading } = useQuery({
     queryKey: queryKeys.usageQuotaWindows(selectedCompanyId!),
     queryFn: () => costsApi.quotaWindows(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    staleTime: 60_000,
+    enabled, staleTime: 60_000,
   });
 
   const recentIssues = useMemo(() => (issues ? getRecentIssues(issues) : []), [issues]);
-  const recentMissions = useMemo(() => [...(missions ?? [])]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 5), [missions]);
-
-  const issueById = useMemo(() => {
-    const map = new Map<string, Issue>();
-    for (const issue of issues ?? []) map.set(issue.id, issue);
-    return map;
-  }, [issues]);
-
-  const liveSessionRows = useMemo<LiveSessionRow[]>(() => {
-    const raw = telemetry?.liveSessions ?? [];
-    return raw.map((session) => ({
-      ...session,
-      issueTitle: session.issueId ? issueById.get(session.issueId)?.title ?? null : null,
-    }));
-  }, [telemetry?.liveSessions, issueById]);
-
+  const recentMissions = useMemo(
+    () => [...(missions ?? [])].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 5),
+    [missions],
+  );
+  const issueById = useMemo(() => new Map((issues ?? []).map((issue): [string, Issue] => [issue.id, issue])), [issues]);
+  const liveSessionRows = useMemo<LiveSessionRow[]>(
+    () => (telemetry?.liveSessions ?? []).map((session) => ({ ...session, issueTitle: session.issueId ? issueById.get(session.issueId)?.title ?? null : null })),
+    [telemetry?.liveSessions, issueById],
+  );
   const activeSessionCount = useMemo(
-    () =>
-      liveSessionRows.filter((s) => {
-        const st = s.status.toLowerCase();
-        return st === "running" || st === "queued" || st === "in_progress" || st === "active";
-      }).length,
+    () => liveSessionRows.filter((s) => ["running", "queued", "in_progress", "active"].includes(s.status.toLowerCase())).length,
     [liveSessionRows],
   );
-  const controlPlaneSummary = dgate?.summary ?? dgate?.snapshot?.summary;
-  const controlPlaneActiveWorkers =
-    controlPlaneSummary?.activeRuns ??
-    controlPlaneSummary?.runningWorkers ??
-    dgate?.snapshot?.mapped_count ??
-    0;
+  const cp = dgate?.summary ?? dgate?.snapshot?.summary;
+  const controlPlaneActiveWorkers = cp?.activeRuns ?? cp?.runningWorkers ?? dgate?.snapshot?.mapped_count ?? 0;
   const controlPlanePendingGates =
-    controlPlaneSummary?.pendingGates ??
-    ((controlPlaneSummary?.pendingApprovals ?? 0) +
-      (controlPlaneSummary?.pendingDecisions ?? 0) +
-      (controlPlaneSummary?.pendingWorktreeProposals ?? 0) +
-      (controlPlaneSummary?.openBudgetIncidents ?? 0));
+    cp?.pendingGates ?? ((cp?.pendingApprovals ?? 0) + (cp?.pendingDecisions ?? 0) + (cp?.pendingWorktreeProposals ?? 0) + (cp?.openBudgetIncidents ?? 0));
+  const agentNameById = useMemo(() => new Map((agents ?? []).map((a): [string, string] => [a.id, a.name])), [agents]);
 
-  const agentNameById = useMemo(
-    () => new Map((agents ?? []).map((agent): [string, string] => [agent.id, agent.name])),
-    [agents],
-  );
+  const commandKpis = useMemo<CommandKpis | undefined>(() => {
+    if (!data) return undefined;
+    return {
+      runningAgents: data.agents.running,
+      enabledAgents: data.agents.active + data.agents.running + data.agents.paused + data.agents.error,
+      inProgressTasks: data.tasks.inProgress,
+      blockedTasks: data.tasks.blocked,
+      activeMissions: (missions ?? []).filter((m) => m.status === "active").length,
+      monthSpendCents: data.costs.monthSpendCents,
+      monthBudgetCents: data.costs.monthBudgetCents,
+      waitCount: data.pendingApprovals + data.budgets.pendingApprovals,
+    };
+  }, [data, missions]);
+
+  const handleBottomTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      setBottomTab(bottomTab === "sessions" ? "dgate" : "sessions");
+    }
+  };
 
   if (!selectedCompanyId) {
     if (companies.length === 0) {
@@ -152,33 +153,28 @@ export function Dashboard() {
         />
       );
     }
-    return (
-      <EmptyState icon={LayoutDashboard} message="Create or select a company to view the dashboard." />
-    );
+    return <EmptyState icon={LayoutDashboard} message="Create or select a company to view the dashboard." />;
   }
 
-  if (isLoading) {
-    return <PageSkeleton variant="dashboard" />;
-  }
+  if (isLoading) return <PageSkeleton variant="dashboard" />;
 
   const hasNoAgents = agents !== undefined && agents.length === 0;
+  const activeWorkers = telemetry?.host.activeRuns ?? data?.agents.running ?? 0;
 
   return (
     <div className="space-y-4 tabular-nums">
       {error && <p className="text-sm text-destructive" role="alert">{error.message}</p>}
 
       {hasNoAgents && (
-        <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-500/25 dark:bg-amber-950/60">
+        <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 rounded-md border border-[var(--pw-amber)]/35 bg-[var(--pw-amber-soft)] px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <Bot className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <p className="text-sm text-amber-900 dark:text-amber-100">
-              You have no agents.
-            </p>
+            <Bot className="size-4 shrink-0 text-[var(--pw-amber)]" aria-hidden="true" />
+            <p className="text-sm text-foreground">You have no agents.</p>
           </div>
           <button
             type="button"
-            onClick={() => openOnboarding({ initialStep: 2, companyId: selectedCompanyId! })}
-            className="text-sm font-medium text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100 underline underline-offset-2 shrink-0"
+            onClick={() => openOnboarding({ initialStep: 2, companyId: selectedCompanyId })}
+            className="shrink-0 cursor-pointer rounded-sm text-sm font-medium text-primary underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Create one here
           </button>
@@ -187,138 +183,143 @@ export function Dashboard() {
 
       {data && (
         <>
-          {/* Control tower: urgent actions → 1top × dgate live telemetry → operations details. */}
+          <DashboardCommandHeader
+            companyId={selectedCompanyId}
+            kpis={commandKpis}
+            allCollapsed={sections.allCollapsed}
+            collapsedCount={sections.collapsedCount}
+            totalSections={DASHBOARD_SECTIONS.length}
+            onExpandAll={sections.expandAll}
+            onCollapseAll={sections.collapseAll}
+          />
+
           <ActionRequiredStrip data={data} agents={agents} issues={issues} />
 
-          {/* Row 1: Radial Velocity Gauge (4 cols) + System Health & Provider Quotas (8 cols) */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row1">
-            <RadialVelocityGauge
-              className="lg:col-span-4"
-              tokensPerHour={telemetry?.velocity.tokensPerHour ?? 0}
-              peakTokensPerHour={telemetry?.velocity.peakTokensPerHour ?? 0}
-              totalTokens={telemetry?.velocity.totalTokens ?? 0}
-              avgTokensPerBucket={telemetry?.velocity.avgTokensPerBucket ?? 0}
-              activeWorkers={telemetry?.host.activeRuns ?? data.agents.running}
-              hostLabel={telemetry?.host.hostname ?? null}
-              loading={telemetryLoading && !telemetry}
-            />
-            <HealthAndQuotaPanel
-              className="lg:col-span-8"
-              window={telemetryWindow}
-              onWindowChange={setTelemetryWindow}
-              host={telemetry?.host ?? null}
-              dgate={dgate ?? null}
-              quotas={quotaWindows}
-              loading={telemetryLoading && !telemetry}
-              quotasLoading={quotasLoading && !quotaWindows}
-            />
-          </div>
-
-          {/* Row 2: Token Flow Stacked Bar Chart (8 cols) + Usage Treemap (4 cols) */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row2">
-            <TokenFlowChart
-              className="lg:col-span-8"
-              buckets={telemetry?.buckets ?? []}
-              models={telemetry?.models ?? []}
-              avgTokensPerBucket={telemetry?.velocity.avgTokensPerBucket ?? 0}
-              window={telemetryWindow}
-              loading={telemetryLoading && !telemetry}
-            />
-            <UsageTreemap
-              className="lg:col-span-4"
-              projectShares={telemetry?.projectShares ?? []}
-              agentShares={telemetry?.agentShares ?? []}
-              loading={telemetryLoading && !telemetry}
-            />
-          </div>
-
-          {/* Row 3: Tabbed Live Sessions Table / Internal Control & Execution Monitor */}
-          <section className="space-y-2" data-testid="dashboard-1top-row3" aria-label="실시간 세션 및 내부 통제 관제">
-            <div
-              role="tablist"
-              aria-label="실시간 모니터링 탭"
-              className="tactile-card inline-flex items-center gap-1 rounded-[10px] border border-slate-200/90 bg-slate-100/80 p-1 dark:border-white/[0.08] dark:bg-background dark:bg-none"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={bottomTab === "sessions"}
-                onClick={() => setBottomTab("sessions")}
-                className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  bottomTab === "sessions"
-                    ? "bg-white text-slate-950 shadow-sm ring-1 ring-[#84cc16]/40 dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                    : "text-slate-600 hover:text-slate-950 dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]"
-                }`}
-              >
-                <span>실행 중인 세션</span>
-                <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
-                  {activeSessionCount}/{liveSessionRows.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={bottomTab === "dgate"}
-                onClick={() => setBottomTab("dgate")}
-                className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  bottomTab === "dgate"
-                    ? "bg-white text-slate-950 shadow-sm ring-1 ring-[var(--pw-cobalt)]/45 dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                    : "text-slate-600 hover:text-slate-950 dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    controlPlanePendingGates > 0
-                      ? "bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.8)]"
-                      : "bg-emerald-500 shadow-[0_0_6px_rgba(34,197,94,0.8)]"
-                  }`}
-                />
-                <span>내부 통제 · 실행 관제</span>
-                <span className="rounded-full border border-slate-200/90 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 tabular-nums dark:border-white/[0.08] dark:bg-card dark:text-[#9aa7bd]">
-                  {controlPlanePendingGates > 0
-                    ? `${controlPlaneActiveWorkers} active · ${controlPlanePendingGates} gate`
-                    : `${controlPlaneActiveWorkers} active`}
-                </span>
-              </button>
-            </div>
-
-            {bottomTab === "sessions" ? (
-              <LiveSessionsTable
-                sessions={liveSessionRows}
+          <DashboardCollapsibleSection
+            id="telemetry"
+            title="실시간 텔레메트리 · 시스템 상태"
+            subtitle="처리 속도 · 호스트 · 공급자 쿼터"
+            icon={<Activity className="size-3.5" />}
+            collapsed={sections.isCollapsed("telemetry")}
+            onToggle={() => sections.toggle("telemetry")}
+            collapsedSummary={`${formatTokens(telemetry?.velocity.tokensPerHour ?? 0)}/h · 가동 ${activeWorkers} · ${telemetryWindow}`}
+          >
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row1">
+              <RadialVelocityGauge
+                className="lg:col-span-4"
+                tokensPerHour={telemetry?.velocity.tokensPerHour ?? 0}
+                peakTokensPerHour={telemetry?.velocity.peakTokensPerHour ?? 0}
+                totalTokens={telemetry?.velocity.totalTokens ?? 0}
+                avgTokensPerBucket={telemetry?.velocity.avgTokensPerBucket ?? 0}
+                activeWorkers={activeWorkers}
+                hostLabel={telemetry?.host.hostname ?? null}
                 loading={telemetryLoading && !telemetry}
               />
-            ) : (
-              <DgateMonitorPanel
+              <HealthAndQuotaPanel
+                className="lg:col-span-8"
+                window={telemetryWindow}
+                onWindowChange={setTelemetryWindow}
+                host={telemetry?.host ?? null}
                 dgate={dgate ?? null}
-                loading={dgateLoading && !dgate}
+                quotas={quotaWindows}
+                loading={telemetryLoading && !telemetry}
+                quotasLoading={quotasLoading && !quotaWindows}
               />
-            )}
-          </section>
+            </div>
+          </DashboardCollapsibleSection>
+
+          <DashboardCollapsibleSection
+            id="flow"
+            title="토큰 흐름 · 사용량 분포"
+            subtitle="모델별 추이 · 프로젝트/에이전트 비중"
+            icon={<BarChart3 className="size-3.5" />}
+            collapsed={sections.isCollapsed("flow")}
+            onToggle={() => sections.toggle("flow")}
+            collapsedSummary={`총 ${formatTokens(telemetry?.velocity.totalTokens ?? 0)} · 모델 ${(telemetry?.models ?? []).length}개 · ${telemetryWindow}`}
+          >
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row2">
+              <TokenFlowChart
+                className="lg:col-span-8"
+                buckets={telemetry?.buckets ?? []}
+                models={telemetry?.models ?? []}
+                avgTokensPerBucket={telemetry?.velocity.avgTokensPerBucket ?? 0}
+                window={telemetryWindow}
+                loading={telemetryLoading && !telemetry}
+              />
+              <UsageTreemap
+                className="lg:col-span-4"
+                projectShares={telemetry?.projectShares ?? []}
+                agentShares={telemetry?.agentShares ?? []}
+                loading={telemetryLoading && !telemetry}
+              />
+            </div>
+          </DashboardCollapsibleSection>
+
+          <DashboardCollapsibleSection
+            id="live"
+            title="실시간 세션 · 내부 통제 관제"
+            subtitle="활성 실행 · Dgate 실행 규칙"
+            icon={<Radio className="size-3.5" />}
+            collapsed={sections.isCollapsed("live")}
+            onToggle={() => sections.toggle("live")}
+            collapsedSummary={`세션 ${activeSessionCount}/${liveSessionRows.length} · 워커 ${controlPlaneActiveWorkers}${controlPlanePendingGates > 0 ? ` · 게이트 ${controlPlanePendingGates}` : ""}`}
+          >
+            <div className="space-y-2" data-testid="dashboard-1top-row3" aria-label="실시간 세션 및 내부 통제 관제">
+              <div role="tablist" aria-label="실시간 모니터링 탭" className="tactile-card inline-flex items-center gap-1 rounded-[10px] border border-border bg-muted p-1">
+                <button
+                  type="button" role="tab" aria-selected={bottomTab === "sessions"}
+                  onClick={() => setBottomTab("sessions")} onKeyDown={handleBottomTabKeyDown}
+                  className={`${TAB_BASE_CLASS} ${bottomTab === "sessions" ? "bg-card text-foreground shadow-xs ring-1 ring-[var(--pw-emerald)]/40" : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  <span>실행 중인 세션</span>
+                  <span className="rounded-full border border-[var(--pw-emerald)]/35 bg-[var(--pw-lime-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--pw-emerald)] tabular-nums">
+                    {activeSessionCount}/{liveSessionRows.length}
+                  </span>
+                </button>
+                <button
+                  type="button" role="tab" aria-selected={bottomTab === "dgate"}
+                  onClick={() => setBottomTab("dgate")} onKeyDown={handleBottomTabKeyDown}
+                  className={`${TAB_BASE_CLASS} ${bottomTab === "dgate" ? "bg-card text-foreground shadow-xs ring-1 ring-[var(--pw-cobalt)]/45" : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  <span aria-hidden="true" className={`size-2 rounded-full ${controlPlanePendingGates > 0 ? "bg-[var(--pw-amber)]" : "bg-[var(--pw-emerald)]"}`} />
+                  <span>내부 통제 · 실행 관제</span>
+                  <span className="rounded-full border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {controlPlanePendingGates > 0 ? `${controlPlaneActiveWorkers} active · ${controlPlanePendingGates} gate` : `${controlPlaneActiveWorkers} active`}
+                  </span>
+                </button>
+              </div>
+              {bottomTab === "sessions" ? (
+                <LiveSessionsTable sessions={liveSessionRows} loading={telemetryLoading && !telemetry} />
+              ) : (
+                <DgateMonitorPanel dgate={dgate ?? null} loading={dgateLoading && !dgate} />
+              )}
+            </div>
+          </DashboardCollapsibleSection>
         </>
       )}
 
       <HarnessDiagnosisCard companyId={selectedCompanyId} />
-
       <HarnessProposalsCard companyId={selectedCompanyId} />
 
       {data && (
-        <div className="grid md:grid-cols-2 gap-4">
-            {/* Recent Missions */}
+        <DashboardCollapsibleSection
+          id="recent"
+          title="최근 미션 · 최근 작업"
+          subtitle="활성 미션 및 최근 갱신 이슈"
+          icon={<ClipboardList className="size-3.5" />}
+          collapsed={sections.isCollapsed("recent")}
+          onToggle={() => sections.toggle("recent")}
+          collapsedSummary={`미션 ${recentMissions.length} · 작업 ${recentIssues.length}`}
+        >
+          <div className="grid gap-4 md:grid-cols-2">
             {missions && missions.length > 0 && (
               <div className="min-w-0">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#9aa7bd] mb-3">
-                  최근 미션
-                </h3>
-                <div className="tactile-card overflow-hidden rounded-[12px] border border-slate-200/90 bg-white text-slate-950 divide-y divide-slate-200/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:text-[#eef2f8] dark:divide-white/[0.06] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]">
+                <h3 className="mb-3 text-[11px] font-semibold uppercase text-muted-foreground">최근 미션</h3>
+                <div className={CARD_LIST_CLASS}>
                   {recentMissions.map((mission) => (
-                    <Link
-                      key={mission.id}
-                      to={`/missions/${mission.id}`}
-                      className="px-4 py-3 text-sm cursor-pointer hover:bg-slate-50/90 dark:hover:bg-[#141b2a] transition-colors no-underline text-inherit block"
-                    >
+                    <Link key={mission.id} to={`/missions/${mission.id}`} className={CARD_ROW_CLASS}>
                       <div className="flex items-center gap-3">
-                        <Rocket className="h-4 w-4 shrink-0 text-slate-400 dark:text-[#627089]" />
+                        <Rocket className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                         <span className="flex-1 truncate">{mission.title}</span>
                         <StatusBadge status={mission.status} />
                       </div>
@@ -329,48 +330,28 @@ export function Dashboard() {
             )}
 
             <div className="min-w-0">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#9aa7bd] mb-3">
-                  최근 작업
-              </h3>
+              <h3 className="mb-3 text-[11px] font-semibold uppercase text-muted-foreground">최근 작업</h3>
               {recentIssues.length === 0 ? (
-                <div className="tactile-card rounded-[12px] border border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]">
-                  <p className="text-sm text-slate-500 dark:text-[#9aa7bd]">아직 작업이 없습니다.</p>
+                <div className="tactile-card rounded-xl border border-border bg-card p-4 shadow-xs">
+                  <p className="text-sm text-muted-foreground">아직 작업이 없습니다.</p>
                 </div>
               ) : (
-                <div className="tactile-card overflow-hidden rounded-[12px] border border-slate-200/90 bg-white text-slate-950 divide-y divide-slate-200/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:text-[#eef2f8] dark:divide-white/[0.06] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]">
+                <div className={CARD_LIST_CLASS}>
                   {recentIssues.slice(0, 10).map((issue) => (
-                    <Link
-                      key={issue.id}
-                      to={`/issues/${issue.identifier ?? issue.id}`}
-                      className="px-4 py-3 text-sm cursor-pointer hover:bg-slate-50/90 dark:hover:bg-[#141b2a] transition-colors no-underline text-inherit block"
-                    >
+                    <Link key={issue.id} to={`/issues/${issue.identifier ?? issue.id}`} className={CARD_ROW_CLASS}>
                       <div className="flex items-start gap-2 sm:items-center sm:gap-3">
-                        {/* Status icon - left column on mobile */}
-                        <span className="shrink-0 sm:hidden">
-                          <StatusIcon status={issue.status} />
-                        </span>
-
-                        {/* Right column on mobile: title + metadata stacked */}
+                        <span className="shrink-0 sm:hidden"><StatusIcon status={issue.status} /></span>
                         <span className="flex min-w-0 flex-1 flex-col gap-1 sm:contents">
-                          <span className="line-clamp-2 text-sm sm:order-2 sm:flex-1 sm:min-w-0 sm:line-clamp-none sm:truncate">
-                            {issue.title}
-                          </span>
+                          <span className="line-clamp-2 text-sm sm:order-2 sm:min-w-0 sm:flex-1 sm:line-clamp-none sm:truncate">{issue.title}</span>
                           <span className="flex items-center gap-2 sm:order-1 sm:shrink-0">
                             <span className="hidden sm:inline-flex"><PriorityIcon priority={issue.priority} /></span>
                             <span className="hidden sm:inline-flex"><StatusIcon status={issue.status} /></span>
-                            <span className="text-xs font-mono text-muted-foreground">
-                              {issue.identifier ?? issue.id.slice(0, 8)}
-                            </span>
-                            {issue.assigneeAgentId && (() => {
-                              const name = agentNameById.get(issue.assigneeAgentId!) ?? null;
-                              return name
-                                ? <span className="hidden sm:inline-flex"><Identity name={name} size="sm" /></span>
-                                : null;
-                            })()}
+                            <span className="font-mono text-xs text-muted-foreground">{issue.identifier ?? issue.id.slice(0, 8)}</span>
+                            {issue.assigneeAgentId && agentNameById.get(issue.assigneeAgentId) && (
+                              <span className="hidden sm:inline-flex"><Identity name={agentNameById.get(issue.assigneeAgentId)!} size="sm" /></span>
+                            )}
                             <span className="text-xs text-muted-foreground sm:hidden">&middot;</span>
-                            <span className="text-xs text-muted-foreground shrink-0 sm:order-last">
-                              {timeAgo(issue.updatedAt)}
-                            </span>
+                            <span className="shrink-0 text-xs text-muted-foreground sm:order-last">{timeAgo(issue.updatedAt)}</span>
                           </span>
                         </span>
                       </div>
@@ -380,6 +361,7 @@ export function Dashboard() {
               )}
             </div>
           </div>
+        </DashboardCollapsibleSection>
       )}
     </div>
   );
