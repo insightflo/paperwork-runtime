@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, type ReactNode } from "react";
-import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "@/lib/router";
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "@/lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Layout } from "./components/Layout";
@@ -19,6 +19,7 @@ const BoardClaimPage = lazy(async () => ({ default: (await import("./pages/Board
 const CliAuthPage = lazy(async () => ({ default: (await import("./pages/CliAuth")).CliAuthPage }));
 const InviteLandingPage = lazy(async () => ({ default: (await import("./pages/InviteLanding")).InviteLandingPage }));
 const OnboardingWizard = lazy(async () => ({ default: (await import("./components/OnboardingWizard")).OnboardingWizard }));
+const GetStarted = lazy(() => import("./pages/GetStarted").then((m) => ({ default: m.GetStarted })));
 const Dashboard = lazy(async () => ({ default: (await import("./pages/Dashboard")).Dashboard }));
 const Quality = lazy(async () => ({ default: (await import("./pages/Quality")).Quality }));
 const Companies = lazy(async () => ({ default: (await import("./pages/Companies")).Companies }));
@@ -228,6 +229,7 @@ function boardRoutes() {
       <Route path="dashboard" element={lazyRoute(<Dashboard />)} />
       <Route path="quality" element={lazyRoute(<Quality />)} />
       <Route path="onboarding" element={<OnboardingRoutePage />} />
+      <Route path="get-started" element={lazyRoute(<GetStarted />)} />
       <Route path="companies" element={lazyRoute(<Companies />)} />
       <Route path="company/settings" element={lazyRoute(<CompanySettings />)} />
       <Route path="skills/*" element={lazyRoute(<CompanySkills />)} />
@@ -323,16 +325,17 @@ function OnboardingRoutePage() {
       <div className="rounded-lg border border-border bg-card p-6">
         <h1 className="text-xl font-semibold">{title}</h1>
         <p className="mt-2 text-sm text-muted-foreground">{description}</p>
-        <div className="mt-4">
+        <div className="mt-4 flex flex-wrap items-center gap-4">
           <Button
             onClick={() =>
-              matchedCompany
-                ? openOnboarding({ initialStep: 2, companyId: matchedCompany.id })
-                : openOnboarding()
+              matchedCompany ? openOnboarding({ initialStep: 2, companyId: matchedCompany.id }) : openOnboarding()
             }
           >
             {matchedCompany ? "Add Agent" : "Start Onboarding"}
           </Button>
+          <Link to="/get-started" className="text-sm font-medium text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground">
+            단계별 전체 설정 가이드 보기
+          </Link>
         </div>
       </div>
     </div>
@@ -349,12 +352,7 @@ function CompanyRootRedirect() {
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
   if (!targetCompany) {
-    if (
-      shouldRedirectCompanylessRouteToOnboarding({
-        pathname: location.pathname,
-        hasCompanies: false,
-      })
-    ) {
+    if (shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })) {
       return <Navigate to="/onboarding" replace />;
     }
     return <NoCompaniesStartPage />;
@@ -384,12 +382,7 @@ function UnprefixedBoardRedirect() {
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
   if (!targetCompany) {
-    if (
-      shouldRedirectCompanylessRouteToOnboarding({
-        pathname: location.pathname,
-        hasCompanies: false,
-      })
-    ) {
+    if (shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })) {
       return <Navigate to="/onboarding" replace />;
     }
     return <NoCompaniesStartPage />;
@@ -440,6 +433,7 @@ export function App() {
         <Route element={<CloudAccessGate />}>
           <Route index element={<CompanyRootRedirect />} />
           <Route path="onboarding" element={<OnboardingRoutePage />} />
+          <Route path="get-started" element={lazyRoute(<GetStarted />)} />
           <Route path="instance" element={<Navigate to="/instance/settings/general" replace />} />
           <Route path="instance/settings" element={<Layout />}>
             <Route index element={<Navigate to="general" replace />} />

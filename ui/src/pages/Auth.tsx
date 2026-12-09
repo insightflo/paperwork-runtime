@@ -42,6 +42,8 @@ function ProviderBadge({ id }: { id: string }) {
   const icons: Record<string, ReactNode> = {
     google: <svg viewBox="0 0 24 24" className={iconClass} aria-hidden="true"><path fill="currentColor" d="M12.545 10.239v3.821h5.445c-.712 2.315-2.647 3.972-5.445 3.972-3.332 0-6.033-2.701-6.033-6.032s2.701-6.032 6.033-6.032c1.498 0 2.866.549 3.921 1.453l2.814-2.814C17.503 2.988 15.139 2 12.545 2 7.021 2 2.543 6.477 2.543 12s4.478 10 10.002 10c8.396 0 10.249-7.85 9.426-11.761L12.545 10.239z"/></svg>,
     github: <Github className={iconClass} aria-hidden="true" />,
+    kakao: <svg viewBox="0 0 24 24" className={iconClass} aria-hidden="true"><path fill="currentColor" d="M12 3C6.477 3 2 6.463 2 10.736c0 2.759 1.832 5.182 4.591 6.551l-1.169 4.303a.4.4 0 0 0 .604.44l5.052-3.368c.304.027.611.041.922.041 5.523 0 10-3.463 10-7.967S17.523 3 12 3z"/></svg>,
+    naver: <svg viewBox="0 0 24 24" className={iconClass} aria-hidden="true"><path fill="currentColor" d="M4 4h5.6l4.8 7.1V4H20v16h-5.6l-4.8-7.1V20H4z"/></svg>,
     microsoft: <svg viewBox="0 0 24 24" className={iconClass} aria-hidden="true"><path fill="currentColor" d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg>,
     oidc: <Fingerprint className={iconClass} aria-hidden="true" />,
   };
