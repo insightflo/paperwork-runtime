@@ -7,10 +7,6 @@ import { ErrorBoundaryWithNavigation } from "./components/ErrorBoundary";
 import { PageSkeleton } from "./components/PageSkeleton";
 import { authApi } from "./api/auth";
 import { healthApi } from "./api/health";
-import { AuthPage } from "./pages/Auth";
-import { BoardClaimPage } from "./pages/BoardClaim";
-import { CliAuthPage } from "./pages/CliAuth";
-import { InviteLandingPage } from "./pages/InviteLanding";
 import { NotFoundPage } from "./pages/NotFound";
 import { queryKeys } from "./lib/queryKeys";
 import { useCompany } from "./context/CompanyContext";
@@ -18,6 +14,10 @@ import { useDialog } from "./context/DialogContext";
 import { loadLastInboxTab } from "./lib/inbox";
 import { shouldRedirectCompanylessRouteToOnboarding } from "./lib/onboarding-route";
 
+const AuthPage = lazy(async () => ({ default: (await import("./pages/Auth")).AuthPage }));
+const BoardClaimPage = lazy(async () => ({ default: (await import("./pages/BoardClaim")).BoardClaimPage }));
+const CliAuthPage = lazy(async () => ({ default: (await import("./pages/CliAuth")).CliAuthPage }));
+const InviteLandingPage = lazy(async () => ({ default: (await import("./pages/InviteLanding")).InviteLandingPage }));
 const OnboardingWizard = lazy(async () => ({ default: (await import("./components/OnboardingWizard")).OnboardingWizard }));
 const Dashboard = lazy(async () => ({ default: (await import("./pages/Dashboard")).Dashboard }));
 const Quality = lazy(async () => ({ default: (await import("./pages/Quality")).Quality }));
@@ -432,10 +432,10 @@ export function App() {
   return (
     <ErrorBoundaryWithNavigation>
       <Routes>
-        <Route path="auth" element={<AuthPage />} />
-        <Route path="board-claim/:token" element={<BoardClaimPage />} />
-        <Route path="cli-auth/:id" element={<CliAuthPage />} />
-        <Route path="invite/:token" element={<InviteLandingPage />} />
+        <Route path="auth" element={lazyRoute(<AuthPage />)} />
+        <Route path="board-claim/:token" element={lazyRoute(<BoardClaimPage />)} />
+        <Route path="cli-auth/:id" element={lazyRoute(<CliAuthPage />)} />
+        <Route path="invite/:token" element={lazyRoute(<InviteLandingPage />)} />
 
         <Route element={<CloudAccessGate />}>
           <Route index element={<CompanyRootRedirect />} />

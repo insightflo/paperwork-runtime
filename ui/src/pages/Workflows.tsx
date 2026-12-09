@@ -1,11 +1,11 @@
-import { Fragment, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type MouseEvent } from "react";
+import { Fragment, lazy, Suspense, useContext, useEffect, useMemo, useState, type CSSProperties, type JSX, type MouseEvent } from "react";
 import { CompanyContext } from "../context/CompanyContext.js";
 import { jsonToSteps, stepsToJson, type StepDraft } from "./workflows/step-draft.js";
 import type { LabelOption, PluginPageProps, StatusFilter, WorkflowScopeFilter } from "./workflows/workflow-page-types.js";
 import { fetchCompanyLabels, useAvailableWorkflowTools, useHostContext, usePluginAction, useWorkflowOverview } from "./workflows/workflow-page-api.js";
 import { filterRunsForWorkflows, isManualMissionPlanWorkflow } from "./workflows/workflow-filters.js";
 import { WorkflowHelpOverlay } from "./workflows/workflow-help-overlay.js";
-import { WorkflowDefinitionsResizeHandle } from "./workflows/workflow-definitions-resize-handle.js";
+import { WORKFLOW_DEFINITIONS_DEFAULT_HEIGHT, WORKFLOW_DEFINITIONS_MAX_HEIGHT, WORKFLOW_DEFINITIONS_MIN_HEIGHT, WorkflowDefinitionsResizeHandle, readWorkflowDefinitionsHeight, writeWorkflowDefinitionsHeight } from "./workflows/workflow-definitions-resize-handle.js";
 import { WorkflowDefinitionsToolbar } from "./workflows/workflow-definitions-toolbar.js";
 import { shouldShowWorkflowLoadingState, WorkflowErrorState, WorkflowLoadingState } from "./workflows/workflow-page-states.js";
 import { DefinitionsTable } from "./workflows/workflow-definitions-table.js";
@@ -164,9 +164,8 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const [showHelp, setShowHelp] = useState(false);
   const [showNewWorkflowForm, setShowNewWorkflowForm] = useState(false);
   const [definitionsCollapsed, setDefinitionsCollapsed] = useState(false);
-  const [definitionsHeight, setDefinitionsHeight] = useState<number | null>(null);
-  const definitionsResizeRef = useRef<number>(0);
-  const definitionsStartY = useRef<number>(0);
+  const [definitionsHeight, setDefinitionsHeight] = useState<number | null>(() => readWorkflowDefinitionsHeight());
+  const handleDefinitionsHeightChange = (next: number) => setDefinitionsHeight(writeWorkflowDefinitionsHeight(next));
   const [labels, setLabels] = useState<LabelOption[]>([]);
   const [highlightedRunId, setHighlightedRunId] = useState<string | null>(null);
 
@@ -284,7 +283,7 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
   // Full-bleed: the host <main> adds p-4/md:p-6, cancelled by PAGE_CLASS negative margins. The canvas band
   // keeps only a 12px gutter so the DAG shell keeps the viewport-based height it derives from 100dvh.
   const definitionsSectionStyle: CSSProperties = {
-    display: "grid", gap: 0, padding: "0 12px", height: definitionsCollapsed || definitionsHeight === null ? "auto" : `${definitionsHeight}px`, overflow: definitionsHeight === null ? "visible" : "auto", minHeight: definitionsCollapsed ? "auto" : "200px",
+    display: "grid", gap: 0, padding: "0 12px", height: definitionsCollapsed || definitionsHeight === null ? "auto" : `${definitionsHeight}px`, overflow: definitionsHeight === null ? "visible" : "auto", minHeight: definitionsCollapsed ? "auto" : `${WORKFLOW_DEFINITIONS_MIN_HEIGHT}px`,
   };
 
   return (
@@ -358,9 +357,10 @@ export function WorkflowPage(props: PluginPageProps): JSX.Element {
       <WorkflowDefinitionsResizeHandle
         collapsed={definitionsCollapsed}
         height={definitionsHeight}
-        resizeRef={definitionsResizeRef}
-        startYRef={definitionsStartY}
-        onHeightChange={setDefinitionsHeight}
+        minHeight={WORKFLOW_DEFINITIONS_MIN_HEIGHT}
+        maxHeight={WORKFLOW_DEFINITIONS_MAX_HEIGHT}
+        defaultHeight={WORKFLOW_DEFINITIONS_DEFAULT_HEIGHT}
+        onHeightChange={handleDefinitionsHeightChange}
       />
 
       <div key="run-panels" className="grid min-w-0 gap-3.5 px-3.5 py-3.5 xl:grid-cols-2" onClickCapture={guardWorkflowMutationClick}>

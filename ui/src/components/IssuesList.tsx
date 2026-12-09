@@ -1,26 +1,23 @@
-import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDialog } from "../context/DialogContext";
 import { useCompany } from "../context/CompanyContext";
 import { issuesApi } from "../api/issues";
 import { authApi } from "../api/auth";
 import { queryKeys } from "../lib/queryKeys";
-import { formatAssigneeUserLabel } from "../lib/assignees";
-import { groupBy } from "../lib/groupBy";
 import { formatDate, cn } from "../lib/utils";
 import { timeAgo } from "../lib/timeAgo";
 import { StatusIcon } from "./StatusIcon";
 import { PriorityIcon } from "./PriorityIcon";
 import { EmptyState } from "./EmptyState";
-import { Identity } from "./Identity";
 import { IssueRow } from "./IssueRow";
+import { IssueAssigneePicker, IssuesBulkActionBar, useIssueBulkSelection } from "./IssuesBulkActionBar";
 import { PageSkeleton } from "./PageSkeleton";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
-import { CircleDot, Plus, Filter, ArrowUpDown, Layers, Check, X, ChevronRight, List, Columns3, User } from "lucide-react";
-import { KanbanBoard } from "./KanbanBoard";
+import { CircleDot, Plus, Filter, ArrowUpDown, Layers, Check, X, ChevronRight, List, Columns3, User, ChevronsDownUp, ChevronsUpDown, Minus, Rows3 } from "lucide-react";
 import { EMPTY_ISSUES_FILTER_RESET, IssuesActiveFiltersBar, IssuesSearchInput, hasActiveIssuesFilters } from "./IssuesActiveFiltersBar";
 import {
   applyFilters,
@@ -28,16 +25,20 @@ import {
   countActiveFilters,
   defaultViewState,
   getViewState,
+  groupIssues,
   paperworkIssueStatusLabel, priorityOrder,
   quickFilterPresets,
   saveViewState,
   sortIssues,
   statusLabel,
   statusOrder,
+  toggleAllCollapsedGroups,
   toggleInArray,
   type IssueViewState,
 } from "./issuesListView";
 import type { Issue } from "@paperwork/shared";
+
+const KanbanBoard = lazy(() => import("./KanbanBoard").then((m) => ({ default: m.KanbanBoard })));
 
 /* ── Component ── */
 
@@ -85,7 +86,7 @@ export function IssuesList({
   onFiltersChange,
   onUpdateIssue,
 }: IssuesListProps) {
-  const { selectedCompanyId } = useCompany();
+  const { selectedCompanyId, canWrite = true } = useCompany();
   const { openNewIssue } = useDialog();
   const { data: session } = useQuery({
     queryKey: queryKeys.auth.session,
@@ -102,8 +103,6 @@ export function IssuesList({
     }
     return getViewState(scopedKey);
   });
-  const [assigneePickerIssueId, setAssigneePickerIssueId] = useState<string | null>(null);
-  const [assigneeSearch, setAssigneeSearch] = useState("");
   const [issueSearch, setIssueSearch] = useState(initialSearch ?? "");
   const [debouncedIssueSearch, setDebouncedIssueSearch] = useState(issueSearch);
   const normalizedIssueSearch = debouncedIssueSearch.trim();
@@ -174,38 +173,10 @@ export function IssuesList({
     onFiltersChange?.(activeFilterCount);
   }, [activeFilterCount, onFiltersChange]);
 
-  const groupedContent = useMemo(() => {
-    if (viewState.groupBy === "none") {
-      return [{ key: "__all", label: null as string | null, items: filtered }];
-    }
-    if (viewState.groupBy === "status") {
-      const groups = groupBy(filtered, (i) => i.status);
-      return statusOrder
-        .filter((s) => groups[s]?.length)
-        .map((s) => ({ key: s, label: statusLabel(s), items: groups[s]! }));
-    }
-    if (viewState.groupBy === "priority") {
-      const groups = groupBy(filtered, (i) => i.priority);
-      return priorityOrder
-        .filter((p) => groups[p]?.length)
-        .map((p) => ({ key: p, label: statusLabel(p), items: groups[p]! }));
-    }
-    // assignee
-    const groups = groupBy(
-      filtered,
-      (issue) => issue.assigneeAgentId ?? (issue.assigneeUserId ? `__user:${issue.assigneeUserId}` : "__unassigned"),
-    );
-    return Object.keys(groups).map((key) => ({
-      key,
-      label:
-        key === "__unassigned"
-          ? "Unassigned"
-          : key.startsWith("__user:")
-            ? (formatAssigneeUserLabel(key.slice("__user:".length), currentUserId) ?? "User")
-            : (agentNameById.get(key) ?? key.slice(0, 8)),
-      items: groups[key]!,
-    }));
-  }, [filtered, viewState.groupBy, agentNameById, currentUserId]);
+  const groupedContent = useMemo(
+    () => groupIssues(filtered, viewState.groupBy, agentNameById, currentUserId),
+    [filtered, viewState.groupBy, agentNameById, currentUserId],
+  );
 
   const newIssueDefaults = (groupKey?: string) => {
     const defaults: Record<string, string> = {};
@@ -221,14 +192,22 @@ export function IssuesList({
     return defaults;
   };
 
-  const assignIssue = (issueId: string, assigneeAgentId: string | null, assigneeUserId: string | null = null) => {
-    onUpdateIssue(issueId, { assigneeAgentId, assigneeUserId });
-    setAssigneePickerIssueId(null);
-    setAssigneeSearch("");
-  };
+  const density = viewState.density ?? "comfortable";
+  const filteredIds = useMemo(() => filtered.map((issue) => issue.id), [filtered]);
+  const visibleIssueIds = useMemo(
+    () => groupedContent.flatMap((g) => (viewState.collapsedGroups.includes(g.key) ? [] : g.items.map((i) => i.id))),
+    [groupedContent, viewState.collapsedGroups],
+  );
+  const { activeSelectedIds, clearSelection, toggleSelect, toggleGroupSelect } = useIssueBulkSelection(filteredIds, visibleIssueIds);
+  const groupKeys = useMemo(() => groupedContent.map((g) => g.key), [groupedContent]);
+  const allGroupsCollapsed = groupKeys.length > 0 && groupKeys.every((k) => viewState.collapsedGroups.includes(k));
+  const handleToggleCollapseAll = useCallback(
+    () => updateView({ collapsedGroups: toggleAllCollapsedGroups(viewState.collapsedGroups, groupKeys) }),
+    [groupKeys, updateView, viewState.collapsedGroups],
+  );
 
   return (
-    <div className="space-y-4 tabular-nums">
+    <div className="space-y-4 tabular-nums" data-density={density}>
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border bg-card px-2 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:h-10 sm:gap-3 sm:py-0">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
@@ -288,6 +267,7 @@ export function IssuesList({
                   <span className="text-sm font-medium">Filters</span>
                   {activeFilterCount > 0 && (
                     <button
+                      type="button"
                       className="text-xs text-muted-foreground hover:text-foreground"
                       onClick={() => updateView(EMPTY_ISSUES_FILTER_RESET)}
                     >
@@ -305,6 +285,7 @@ export function IssuesList({
                       return (
                         <button
                           key={preset.label}
+                          type="button"
                           className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
                             isActive
                               ? "border-blue-600/30 bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] dark:border-cyan-400/45 dark:bg-cyan-600 dark:text-cyan-50"
@@ -452,6 +433,7 @@ export function IssuesList({
                   ] as const).map(([field, label]) => (
                     <button
                       key={field}
+                      type="button"
                       className={`flex items-center justify-between w-full px-2 py-1.5 text-sm rounded-sm ${
                         viewState.sortField === field ? "bg-blue-50 text-foreground shadow-[inset_2px_0_0_var(--color-blue-600)] dark:bg-muted/40 dark:text-foreground dark:shadow-[inset_2px_0_0_var(--color-cyan-400)]" : "text-muted-foreground hover:bg-muted/40 dark:text-muted-foreground dark:hover:bg-muted/40 dark:hover:text-foreground"
                       }`}
@@ -495,6 +477,7 @@ export function IssuesList({
                   ] as const).map(([value, label]) => (
                     <button
                       key={value}
+                      type="button"
                       className={`flex items-center justify-between w-full px-2 py-1.5 text-sm rounded-sm ${
                         viewState.groupBy === value ? "bg-blue-50 text-foreground shadow-[inset_2px_0_0_var(--color-blue-600)] dark:bg-muted/40 dark:text-foreground dark:shadow-[inset_2px_0_0_var(--color-cyan-400)]" : "text-muted-foreground hover:bg-muted/40 dark:text-muted-foreground dark:hover:bg-muted/40 dark:hover:text-foreground"
                       }`}
@@ -507,6 +490,28 @@ export function IssuesList({
                 </div>
               </PopoverContent>
             </Popover>
+          )}
+
+          {viewState.viewMode === "list" && viewState.groupBy !== "none" && groupedContent.length > 0 && (
+            <Button type="button" variant="ghost" size="sm" onClick={handleToggleCollapseAll}
+              aria-label={allGroupsCollapsed ? "Expand all groups" : "Collapse all groups"}
+              title={allGroupsCollapsed ? "Expand all groups" : "Collapse all groups"}
+              className="h-8 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground">
+              {allGroupsCollapsed
+                ? <ChevronsUpDown className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" aria-hidden="true" />
+                : <ChevronsDownUp className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" aria-hidden="true" />}
+              <span className="hidden md:inline">{allGroupsCollapsed ? "Expand all" : "Collapse all"}</span>
+            </Button>
+          )}
+          {viewState.viewMode === "list" && (
+            <Button type="button" variant="ghost" size="sm" aria-pressed={density === "compact"}
+              aria-label={density === "compact" ? "Switch to comfortable density" : "Switch to compact density"}
+              title={density === "compact" ? "Comfortable density" : "Compact density"}
+              className={cn("h-8 rounded-md px-2 text-xs hover:bg-muted/40 hover:text-foreground", density === "compact" ? "bg-muted/50 text-foreground" : "text-muted-foreground")}
+              onClick={() => updateView({ density: density === "compact" ? "comfortable" : "compact" })}>
+              <Rows3 className="h-3.5 w-3.5 sm:h-3 sm:w-3 sm:mr-1" aria-hidden="true" />
+              <span className="hidden md:inline">{density === "compact" ? "Compact" : "Comfortable"}</span>
+            </Button>
           )}
         </div>
       </div>
@@ -529,16 +534,24 @@ export function IssuesList({
       )}
 
       {viewState.viewMode === "board" ? (
-        <KanbanBoard
-          issues={filtered}
-          agents={agents}
-          liveIssueIds={liveIssueIds}
-          onUpdateIssue={onUpdateIssue}
-        />
+        <Suspense fallback={<PageSkeleton variant="issues-list" />}>
+          <KanbanBoard
+            issues={filtered}
+            agents={agents}
+            liveIssueIds={liveIssueIds}
+            projectId={projectId}
+            onUpdateIssue={onUpdateIssue}
+          />
+        </Suspense>
       ) : (
-        groupedContent.map((group) => (
+        groupedContent.map((group) => {
+          const groupIds = group.items.map((i) => i.id);
+          const selectedInGroup = groupIds.filter((id) => activeSelectedIds.has(id)).length;
+          const allSelected = groupIds.length > 0 && selectedInGroup === groupIds.length;
+          const someSelected = selectedInGroup > 0 && !allSelected;
+          return (
           <Collapsible key={group.key}
-            className={cn("tabular-nums", group.items.length > 0 && "overflow-hidden rounded-[12px] border border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]")}
+            className={cn("tabular-nums", group.items.length > 0 && "overflow-clip rounded-[12px] border border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]")}
             open={!viewState.collapsedGroups.includes(group.key)}
             onOpenChange={(open) => {
               updateView({
@@ -549,29 +562,38 @@ export function IssuesList({
             }}
           >
             {group.label && (
-              <div className="flex items-center border-b border-border py-1.5 pl-1 pr-3 text-muted-foreground tabular-nums dark:border-border dark:text-muted-foreground">
+              <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b border-border bg-card/95 py-1.5 pl-2 pr-3 text-muted-foreground tabular-nums backdrop-blur-sm dark:border-border dark:text-muted-foreground">
+                {canWrite && (
+                  <button type="button" role="checkbox"
+                    aria-checked={allSelected ? "true" : someSelected ? "mixed" : "false"}
+                    aria-label={`Select all in ${group.label}`}
+                    onClick={(e) => { e.stopPropagation(); toggleGroupSelect(groupIds); }}
+                    className={cn("inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      allSelected || someSelected ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background text-transparent hover:border-ring")}>
+                    {allSelected ? <Check className="size-3" aria-hidden="true" /> : someSelected ? <Minus className="size-3" aria-hidden="true" /> : null}
+                  </button>
+                )}
                 <CollapsibleTrigger className="flex items-center gap-1.5">
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform [[data-state=open]>&]:rotate-90" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform [[data-state=open]>&]:rotate-90" aria-hidden="true" />
                   <span className="text-sm font-semibold uppercase tracking-wide">
                     {viewState.groupBy === "status" ? paperworkIssueStatusLabel(group.key) : group.label}
                   </span>
+                  <span data-testid="group-item-count" className="inline-flex min-w-5 items-center justify-center rounded-md border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                    {group.items.length}
+                  </span>
                 </CollapsibleTrigger>
-                <Button type="button" aria-label={`New Work Item in ${group.label}`}
-                  variant="ghost"
-                  size="icon-xs"
-                  className="ml-auto text-muted-foreground"
-                  onClick={() => openNewIssue(newIssueDefaults(group.key))}
-                >
-                  <Plus className="h-3 w-3" />
+                <Button type="button" aria-label={`New Work Item in ${group.label}`} variant="ghost" size="icon-xs"
+                  className="ml-auto text-muted-foreground" onClick={() => openNewIssue(newIssueDefaults(group.key))}>
+                  <Plus className="h-3 w-3" aria-hidden="true" />
                 </Button>
               </div>
             )}
             <CollapsibleContent>
               {group.items.map((issue) => (
                 <IssueRow
-                  key={issue.id} issue={issue}
-                  issueLinkState={issueLinkState}
-                  desktopLeadingSpacer
+                  key={issue.id} issue={issue} issueLinkState={issueLinkState}
+                  desktopLeadingSpacer={!canWrite} selected={activeSelectedIds.has(issue.id)}
+                  onToggleSelect={canWrite ? toggleSelect : undefined} canWrite={canWrite} density={density}
                   className="border-border text-foreground tabular-nums hover:bg-muted/40 dark:border-border dark:text-foreground dark:hover:bg-muted/40"
                   mobileLeading={<StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />}
                   desktopMetaLeading={(
@@ -623,108 +645,15 @@ export function IssuesList({
                           )}
                         </span>
                       )}
-                      <Popover
-                        open={assigneePickerIssueId === issue.id}
-                        onOpenChange={(open) => {
-                          setAssigneePickerIssueId(open ? issue.id : null);
-                          if (!open) setAssigneeSearch("");
-                        }}
-                      >
-                        <PopoverTrigger asChild>
-                          <button type="button"
-                            className="flex w-[180px] shrink-0 items-center rounded-md px-2 py-1 text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 dark:text-foreground dark:hover:bg-muted/40 dark:focus-visible:ring-cyan-400/35"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                            }}
-                          >
-                            {issue.assigneeAgentId && agentNameById.get(issue.assigneeAgentId) ? (
-                              <Identity name={agentNameById.get(issue.assigneeAgentId)!} size="sm" />
-                            ) : issue.assigneeUserId ? (
-                              <span className="inline-flex items-center gap-1.5 text-xs">
-                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-muted-foreground/35 bg-muted/30">
-                                  <User className="h-3 w-3" />
-                                </span>
-                                {formatAssigneeUserLabel(issue.assigneeUserId, currentUserId) ?? "User"}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-muted-foreground/35 bg-muted/30">
-                                  <User className="h-3 w-3" />
-                                </span>
-                                Assignee
-                              </span>
-                            )}
-                          </button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                          className="tactile-card w-56 rounded-[12px] border-border bg-card p-1 dark:border-border dark:bg-none dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_-18px_rgba(0,0,0,0.85)]"
-                          align="end"
-                          onClick={(e) => e.stopPropagation()}
-                          onPointerDownOutside={() => setAssigneeSearch("")}
-                        >
-                          <input
-                            className="mb-1 w-full border-b border-border bg-transparent px-2 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground dark:border-border dark:text-foreground dark:placeholder:text-muted-foreground"
-                            placeholder="Search assignees..." aria-label="Search assignees"
-                            value={assigneeSearch}
-                            onChange={(e) => setAssigneeSearch(e.target.value)}
-                            autoFocus
-                          />
-                          <div className="max-h-48 overflow-y-auto overscroll-contain">
-                            <button
-                              className={cn(
-                                "flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted/40 dark:hover:bg-muted/40",
-                                !issue.assigneeAgentId && !issue.assigneeUserId && "bg-blue-50 text-foreground dark:bg-muted/40 dark:text-foreground",
-                              )}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                assignIssue(issue.id, null, null);
-                              }}
-                            >
-                              No assignee
-                            </button>
-                            {currentUserId && (
-                              <button
-                                className={cn(
-                                  "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 dark:hover:bg-muted/40",
-                                  issue.assigneeUserId === currentUserId && "bg-blue-50 text-foreground dark:bg-muted/40 dark:text-foreground",
-                                )}
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  assignIssue(issue.id, null, currentUserId);
-                                }}
-                              >
-                                <User className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                <span>Me</span>
-                              </button>
-                            )}
-                            {(agents ?? [])
-                              .filter((agent) => {
-                                if (!assigneeSearch.trim()) return true;
-                                return agent.name
-                                  .toLowerCase()
-                                  .includes(assigneeSearch.toLowerCase());
-                              })
-                              .map((agent) => (
-                                <button
-                                  key={agent.id}
-                                  className={cn(
-                                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted/40 dark:hover:bg-muted/40",
-                                    issue.assigneeAgentId === agent.id && "bg-blue-50 text-foreground dark:bg-muted/40 dark:text-foreground",
-                                  )}
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    assignIssue(issue.id, agent.id, null);
-                                  }}
-                                >
-                                  <Identity name={agent.name} size="sm" className="min-w-0" />
-                                </button>
-                              ))}
-                          </div>
-                        </PopoverContent>
-                      </Popover>
+                      <IssueAssigneePicker
+                        assigneeAgentId={issue.assigneeAgentId}
+                        assigneeUserId={issue.assigneeUserId}
+                        agents={agents}
+                        agentNameById={agentNameById}
+                        currentUserId={currentUserId}
+                        disabled={!canWrite}
+                        onSelect={(assigneeAgentId, assigneeUserId) => onUpdateIssue(issue.id, { assigneeAgentId, assigneeUserId })}
+                      />
                     </>
                   )}
                   trailingMeta={formatDate(issue.createdAt)}
@@ -732,8 +661,18 @@ export function IssuesList({
               ))}
             </CollapsibleContent>
           </Collapsible>
-        ))
+          );
+        })
       )}
+
+      <IssuesBulkActionBar
+        selectedIds={activeSelectedIds}
+        companyId={selectedCompanyId}
+        agents={agents}
+        currentUserId={currentUserId}
+        canWrite={canWrite}
+        onClear={clearSelection}
+      />
     </div>
   );
 }

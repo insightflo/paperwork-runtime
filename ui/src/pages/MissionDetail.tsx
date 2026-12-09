@@ -1,16 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { missionsApi, type MissionPlanRuntimeSummary, type MissionStatus } from "../api/missions";
+import { missionsApi, type MissionStatus } from "../api/missions";
 import { activityApi } from "../api/activity";
-import type { ActivityEvent } from "@paperwork/shared";
 import { agentsApi } from "../api/agents";
 import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";
 import { MissionRevisionActions } from "../components/MissionRevisionActions";
 import { MissionRevisionStart } from "../components/MissionRevisionStart";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
-import { useToast } from "../context/ToastContext";
+import { useOptionalToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { InlineEditor } from "../components/InlineEditor";
 import { PageSkeleton } from "../components/PageSkeleton";
@@ -22,7 +21,9 @@ import { MissionIssueTree } from "../components/MissionIssueTree";
 import { MissionIssueInspector } from "../components/MissionIssueInspector";
 import { MissionExecutionOverview } from "../components/MissionExecutionOverview";
 import { WorkflowDagPanel } from "../components/WorkflowDagPanel";
+import { MISSION_PILL_TONE, MissionExecutionRulesPanel } from "../components/missions/MissionExecutionRulesPanel";
 import { formatMissionDate as formatDate } from "../lib/missionDate";
+import { copyTextToClipboard, formatMissionSpecYaml, pickActiveWorkflowRun } from "../lib/mission-spec-export";
 
 export const MISSION_DETAIL_TABS = ["overview", "issues", "workflow", "worktree"] as const;
 export type MissionDetailTab = (typeof MISSION_DETAIL_TABS)[number];
@@ -35,29 +36,31 @@ const STATUS_OPTIONS: { value: MissionStatus; label: string }[] = [
   { value: "planning", label: "Planning" }, { value: "active", label: "Active" }, { value: "paused", label: "Paused" },
   { value: "completed", label: "Completed" }, { value: "cancelled", label: "Cancelled" },
 ];
-
-// Header primary: the single next-status transition promoted to the deep-cobalt slot (same updateMission mutation).
 const PRIMARY_TRANSITION: Partial<Record<MissionStatus, { to: MissionStatus; label: string }>> = {
   planning: { to: "active", label: "Activate" },
   paused: { to: "active", label: "Resume" },
   active: { to: "completed", label: "Complete" },
 };
 
-// Cockpit status pill tones follow the shared mission palette: emerald done/active, cyan running, blue planning, amber waiting, red failures, slate cancellations.
-const PILL_TONE: Record<string, string> = {
-  active: "text-emerald-700 dark:text-emerald-300", completed: "text-emerald-700 dark:text-emerald-300", done: "text-emerald-700 dark:text-emerald-300",
-  running: "text-cyan-700 dark:text-cyan-300", in_progress: "text-cyan-700 dark:text-cyan-300",
-  planning: "text-blue-700 dark:text-blue-300", paused: "text-amber-700 dark:text-amber-300", pending_approval: "text-amber-700 dark:text-amber-300",
-  failed: "text-red-700 dark:text-red-300", blocked: "text-red-700 dark:text-red-300", terminated: "text-red-700 dark:text-red-300",
-  cancelled: "text-slate-600 dark:text-slate-300", canceled: "text-slate-600 dark:text-slate-300",
-};
-
 function StatusPill({ status }: { status: string }) {
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2 text-[10.5px] font-semibold capitalize shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${PILL_TONE[status.toLowerCase()] ?? "text-slate-500 dark:text-slate-400"}`}>
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+    <span className={`inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2 text-[10.5px] font-semibold capitalize shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${MISSION_PILL_TONE[status.toLowerCase()] ?? "text-muted-foreground"}`}>
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
       {status.replace(/_/g, " ")}
     </span>
+  );
+}
+
+function CopySpecIcon({ copied }: { copied: boolean }) {
+  return copied ? (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-3.5" aria-hidden="true">
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
   );
 }
 
@@ -70,295 +73,6 @@ function formatDuration(start: string | Date | null, end: string | Date | null):
   return hours < 48 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-type JsonRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function recordArray(value: unknown): JsonRecord[] {
-  return Array.isArray(value) ? value.filter(isRecord) : [];
-}
-
-function textValue(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
-function labelForRecord(record: JsonRecord, fallback: string): string {
-  return textValue(record.name) ?? textValue(record.title) ?? textValue(record.key) ?? textValue(record.id) ?? fallback;
-}
-
-function sourceRefLabel(record: JsonRecord): string | null {
-  const sourceRef = isRecord(record.sourceRef) ? record.sourceRef : null;
-  const sourceType = textValue(sourceRef?.type);
-  const sourceId = textValue(sourceRef?.id);
-  if (sourceType && sourceId) return `${sourceType}:${sourceId}`;
-  return sourceType ?? sourceId;
-}
-
-function proposedEditLabel(record: JsonRecord): string | null {
-  const proposedEdit = isRecord(record.proposedEdit) ? record.proposedEdit : null;
-  const operation = textValue(proposedEdit?.operation);
-  const section = textValue(proposedEdit?.section);
-  if (operation && section) return `${operation} · ${section}`;
-  return operation ?? section;
-}
-
-function statusTone(status: string | null): string {
-  const key = status?.toLowerCase() ?? "";
-  if (key === "aborted" || key === "timed_out" || key === "timed-out") return "text-red-600 dark:text-red-400";
-  return PILL_TONE[key] ?? "text-slate-500 dark:text-slate-400";
-}
-
-function getPlanRefArray(plan: MissionPlanRuntimeSummary | undefined, key: string): JsonRecord[] {
-  return recordArray(isRecord(plan?.refs) ? plan.refs[key] : undefined);
-}
-
-function numberValue(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function formatAuditEventSummary(event: ActivityEvent): string | null {
-  const details = isRecord(event.details) ? event.details : {};
-  const findingCount = numberValue(details.findingCount);
-  const recommendationCount = numberValue(details.recommendationCount);
-  const appliedActionCount = numberValue(details.appliedActionCount);
-  if (findingCount || recommendationCount || appliedActionCount) {
-    return `${findingCount} findings · ${recommendationCount} recommendations · ${appliedActionCount} applied`;
-  }
-  return null;
-}
-
-function MissionExecutionRulesPanel({ plan, auditEvents = [] }: { plan?: MissionPlanRuntimeSummary; auditEvents?: ActivityEvent[] }) {
-  const ruleRefs = getPlanRefArray(plan, "ruleRefs");
-  const kbRefs = getPlanRefArray(plan, "kbRefs");
-  const executionUnits = getPlanRefArray(plan, "executionUnits");
-  const selfImprovementCandidates = getPlanRefArray(plan, "selfImprovementCandidates");
-  const openRequiredInputs = plan?.openRequiredInputs ?? [];
-  const ruleNames = plan?.ruleNames ?? [];
-  const ruleModes = plan?.ruleModes ?? [];
-  const stepSummary = plan?.stepSummary ?? [];
-  const blockedOrFailed = plan?.blockedOrFailedUnitCount ?? 0;
-  const selectedUnitCount = plan?.selectedExecutionUnitCount ?? 0;
-  const selectedStateCounts = plan?.selectedExecutionUnitSelectionStateCounts;
-  const selectedExceptionCounts = plan?.selectedExecutionUnitExecutionStateCounts;
-  const selectedUnitLabels = (plan?.selectedExecutionUnitLabels ?? []).filter((label) => label.trim().length > 0).slice(0, 3);
-  const selectedExceptionSummary = selectedExceptionCounts
-    ? `blocked ${selectedExceptionCounts.blocked}, failed ${selectedExceptionCounts.failed}, cancelled ${selectedExceptionCounts.cancelled}`
-    : null;
-
-  if (!plan?.available) {
-    return (
-      <div className="tactile-card border-border bg-muted/40 dark:bg-card p-8 text-center">
-        <Settings className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
-        <p className="text-sm text-muted-foreground mb-1">No active mission execution plan yet</p>
-        <p className="text-xs text-muted-foreground">
-          Worktree Rules, KB excerpts, required inputs, and maintenance decisions appear here once the mission owner substrate creates an active plan.
-        </p>
-        <div className="mt-4">
-          <Button asChild size="sm" variant="outline"><Link to="/worktree/rules">Open global execution rules</Link></Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Latest Maintenance Decision</p>
-            <p className="mt-1 text-sm font-medium">Mission plan revision {plan.revision ?? "—"} · {plan.status ?? "active"}</p>
-          </div>
-          <div className="text-xs text-muted-foreground">
-            {plan.executionUnitCount ?? executionUnits.length} execution units · {blockedOrFailed} blocked/failed
-          </div>
-        </div>
-        {plan.missionGoal && <p className="mt-3 whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-[#c9d3e4]">{plan.missionGoal}</p>}
-        <div className="mt-3 grid gap-2 sm:grid-cols-3">
-          {[
-            ["Required inputs", `${plan.requiredInputsCount ?? openRequiredInputs.length} total · ${openRequiredInputs.length} open`],
-            ["Suggested status/action", "Owner decision required for retry/replan/escalation"],
-            ["Handoff target", "Main executor / operator as required"],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-lg border border-border bg-muted/40 dark:bg-card p-3">
-              <p className="text-xs font-medium text-muted-foreground">{label}</p>
-              <p className="mt-1 text-sm">{value}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Plan steps</p>
-          {stepSummary.length > 0 ? (
-            <ol className="mt-3 space-y-2 text-sm">
-              {stepSummary.map((step, index) => (
-                <li key={`${step}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
-                  <span className="mr-2 text-xs text-muted-foreground">{index + 1}.</span>
-                  <span>{step}</span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="mt-3 text-sm text-muted-foreground">No plan steps summarized yet.</p>
-          )}
-        </section>
-
-        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Execution units</p>
-          {executionUnits.length > 0 ? (
-            <ul className="mt-3 space-y-2 text-sm">
-              {executionUnits.slice(0, 8).map((unit, index) => {
-                const status = textValue(unit.status);
-                const source = sourceRefLabel(unit);
-                return (
-                  <li key={`${source ?? labelForRecord(unit, "Execution unit")}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="min-w-0 truncate font-medium">{labelForRecord(unit, `Execution unit ${index + 1}`)}</span>
-                      {status && <span className={`shrink-0 text-xs ${statusTone(status)}`}>{status}</span>}
-                    </div>
-                    {source && <p className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-[#8f9db3]">{source}</p>}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-muted-foreground">No execution units attached to this active plan.</p>
-          )}
-        </section>
-      </div>
-
-      {selectedUnitCount > 0 && (
-        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Selected execution units</p>
-            <span className="text-xs text-muted-foreground">{selectedUnitCount} total</span>
-          </div>
-          {selectedStateCounts && (
-            <p className="mt-3 text-sm text-muted-foreground">
-              selected {selectedStateCounts.selected} · candidate {selectedStateCounts.candidate} · excluded {selectedStateCounts.excluded} · satisfied {selectedStateCounts.satisfied}
-            </p>
-          )}
-          {selectedExceptionSummary && <p className="mt-2 text-sm text-muted-foreground">exceptions: {selectedExceptionSummary}</p>}
-          {selectedUnitLabels.length > 0 && (
-            <ul className="mt-3 flex flex-wrap gap-2 text-sm">
-              {selectedUnitLabels.map((label) => (
-                <li key={label} className="rounded-full border border-border bg-muted/40 dark:bg-card px-2 py-1">{label}</li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Applied Worktree Rules</p>
-          {ruleRefs.length > 0 || ruleNames.length > 0 ? (
-            <ul className="mt-3 space-y-2 text-sm">
-              {(ruleRefs.length > 0 ? ruleRefs : ruleNames.map<JsonRecord>((name) => ({ name }))).slice(0, 10).map((rule, index) => {
-                const mode = textValue(rule.mode) ?? ruleModes[index] ?? null;
-                return (
-                  <li key={`${labelForRecord(rule, "Rule")}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
-                    <span className="min-w-0 truncate font-medium">{labelForRecord(rule, `Rule ${index + 1}`)}</span>
-                    {mode && <span className="ml-2 text-xs text-muted-foreground">{mode}</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-muted-foreground">No rule refs attached to the active mission plan.</p>
-          )}
-        </section>
-
-        <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Injected KB references/excerpts</p>
-          {kbRefs.length > 0 ? (
-            <ul className="mt-3 space-y-2 text-sm">
-              {kbRefs.slice(0, 5).map((kb, index) => (
-                <li key={`${labelForRecord(kb, "KB")}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
-                  <span className="min-w-0 truncate font-medium">{labelForRecord(kb, `KB ${index + 1}`)}</span>
-                  {textValue(kb.excerpt) && <p className="mt-1 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-600 dark:text-[#b6c2d6]">{textValue(kb.excerpt)}</p>}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-muted-foreground">No KB excerpts are attached to this active plan.</p>
-          )}
-        </section>
-      </div>
-
-      <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Self-improvement candidates</p>
-          <span className="text-xs text-muted-foreground">{selfImprovementCandidates.length} candidates</span>
-        </div>
-        {selfImprovementCandidates.length > 0 ? (
-          <ul className="mt-3 space-y-2 text-sm">
-            {selfImprovementCandidates.slice(0, 8).map((candidate, index) => {
-              const assetType = textValue(candidate.assetType);
-              const assetRef = textValue(candidate.assetRef) ?? labelForRecord(candidate, `Candidate ${index + 1}`);
-              const result = textValue(candidate.autoAdoptionResult);
-              const edit = proposedEditLabel(candidate);
-              const gateOwner = textValue(candidate.gateOwner);
-              const pattern = textValue(candidate.pattern);
-              return (
-                <li key={`${assetRef}-${index}`} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="min-w-0 truncate font-mono text-[13px]">{assetRef}</span>
-                    {result && <span className={`shrink-0 text-xs ${statusTone(result)}`}>{result}</span>}
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                    {assetType && <span>{assetType}</span>}
-                    {edit && <span>{edit}</span>}
-                    {gateOwner && <span>gate: {gateOwner}</span>}
-                  </div>
-                  {pattern && <p className="mt-2 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-600 dark:text-[#b6c2d6]">{pattern}</p>}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-muted-foreground">No self-improvement candidates attached to this active plan.</p>
-        )}
-      </section>
-
-      <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Required inputs</p>
-        {openRequiredInputs.length > 0 ? (
-          <ul className="mt-3 flex flex-wrap gap-2 text-sm">
-            {openRequiredInputs.map((input) => <li key={input} className="rounded-full border border-border bg-muted/40 dark:bg-card px-2 py-1">{input}</li>)}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-muted-foreground">No open required inputs reported.</p>
-        )}
-      </section>
-
-      <section className="tactile-card border-border bg-muted/40 dark:bg-card p-4">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Audit timeline</p>
-        {auditEvents.length > 0 ? (
-          <ul className="mt-3 space-y-2 text-sm">
-            {auditEvents.slice(0, 8).map((event) => (
-              <li key={event.id} className="rounded-md border border-border bg-muted/40 dark:bg-card p-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="min-w-0 truncate font-mono text-[12px]">{event.action}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{formatDate(event.createdAt)}</span>
-                </div>
-                {formatAuditEventSummary(event) && <p className="mt-1 text-xs text-muted-foreground">{formatAuditEventSummary(event)}</p>}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-3 text-sm text-muted-foreground">
-            No route-level audit events recorded for this mission yet.
-          </p>
-        )}
-      </section>
-    </div>
-  );
-}
-
 export function MissionDetail() {
   const { missionId } = useParams<{ missionId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -366,63 +80,44 @@ export function MissionDetail() {
   const { openNewMission } = useDialog();
   const { setBreadcrumbs } = useBreadcrumbs();
   const queryClient = useQueryClient();
-  const { pushToast } = useToast();
+  const toast = useOptionalToast();
   const [selectedIssueId, setSelectedIssueIdState] = useState<string | null>(() => searchParams.get("issue"));
+  const [specCopyState, setSpecCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [specCopyNotice, setSpecCopyNotice] = useState("");
+  const specCopyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => () => clearTimeout(specCopyTimerRef.current), []);
 
   const { data: mission, isLoading, isFetching: isMissionFetching, error } = useQuery({
-    queryKey: queryKeys.missions.detail(missionId!),
-    queryFn: () => missionsApi.get(missionId!),
-    enabled: !!missionId,
+    queryKey: queryKeys.missions.detail(missionId!), queryFn: () => missionsApi.get(missionId!), enabled: !!missionId,
   });
-
   const { data: agents } = useQuery({
-    queryKey: queryKeys.agents.list(selectedCompanyId!),
-    queryFn: () => agentsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
+    queryKey: queryKeys.agents.list(selectedCompanyId!), queryFn: () => agentsApi.list(selectedCompanyId!), enabled: !!selectedCompanyId,
   });
-
-  // [수정 요청 미션] 원본 최종 산출물 URL 수집용 — MissionExecutionOverview와 동일 소스.
   const { data: revisionRunData } = useQuery({
-    queryKey: queryKeys.missions.workflowRuns(missionId!),
-    queryFn: () => missionsApi.listWorkflowRuns(missionId!),
-    enabled: !!missionId,
+    queryKey: queryKeys.missions.workflowRuns(missionId!), queryFn: () => missionsApi.listWorkflowRuns(missionId!), enabled: !!missionId,
   });
-
   const { data: missionActivity, isFetching: isMissionActivityFetching } = useQuery({
     queryKey: queryKeys.missions.activity(missionId!),
     queryFn: () => activityApi.list(selectedCompanyId!, { entityType: "mission", entityId: missionId! }),
     enabled: !!selectedCompanyId && !!missionId,
   });
 
-  const agentMap = agents
-    ? Object.fromEntries(agents.map((a) => [a.id, a.name]))
-    : {};
+  const agentMap = agents ? Object.fromEntries(agents.map((a) => [a.id, a.name])) : {};
 
   const updateMission = useMutation({
-    mutationFn: (data: { title?: string; description?: string; status?: MissionStatus }) =>
-      missionsApi.update(missionId!, data),
+    mutationFn: (data: { title?: string; description?: string; status?: MissionStatus }) => missionsApi.update(missionId!, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.missions.detail(missionId!) });
-      if (selectedCompanyId) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(selectedCompanyId) });
-      }
+      if (selectedCompanyId) queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(selectedCompanyId) });
     },
-    // [계약] 서버(409 등)가 돌려준 사유를 그대로 노출한다 — 종단 상태가 정합/재오픈으로
-    //   무효화된 경우 운영자가 200 인 줄 알고 넘어가지 않도록 한다.
-    onError: (error) => {
-      pushToast({
-        title: "Mission update failed",
-        body: error instanceof Error ? error.message : "Unknown error",
-        tone: "error",
-      });
+    onError: (err) => {
+      toast?.pushToast({ title: "Mission update failed", body: err instanceof Error ? err.message : "Unknown error", tone: "error" });
     },
   });
 
   useEffect(() => {
-    setBreadcrumbs([
-      { label: "Missions", href: "/missions" },
-      { label: mission?.title ?? missionId ?? "Mission" },
-    ]);
+    setBreadcrumbs([{ label: "Missions", href: "/missions" }, { label: mission?.title ?? missionId ?? "Mission" }]);
   }, [setBreadcrumbs, mission, missionId]);
 
   useEffect(() => {
@@ -431,37 +126,35 @@ export function MissionDetail() {
 
   const activeTab = resolveMissionDetailTab(searchParams.get("tab"));
 
-  function setActiveTab(nextTab: string) {
-    const normalized = resolveMissionDetailTab(nextTab);
+  function updateSearchParam(key: string, value: string | null) {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      if (normalized === "overview") next.delete("tab");
-      else next.set("tab", normalized);
+      if (value) next.set(key, value);
+      else next.delete(key);
       return next;
     }, { replace: true });
+  }
+
+  function setActiveTab(nextTab: string) {
+    const normalized = resolveMissionDetailTab(nextTab);
+    updateSearchParam("tab", normalized === "overview" ? null : normalized);
   }
 
   function setSelectedIssueId(issueId: string | null) {
     setSelectedIssueIdState(issueId);
-    setSearchParams((current) => {
-      const next = new URLSearchParams(current);
-      if (issueId) next.set("issue", issueId);
-      else next.delete("issue");
-      return next;
-    }, { replace: true });
+    updateSearchParam("issue", issueId);
   }
 
   function refreshMissionDetail() {
     if (!missionId) return;
-    queryClient.invalidateQueries({ queryKey: queryKeys.missions.detail(missionId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.missions.issues(missionId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.missions.workflowRuns(missionId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.missions.governanceThread(missionId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.missions.delegations(missionId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.missions.activity(missionId) });
-    if (selectedCompanyId) {
-      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(selectedCompanyId) });
+    for (const key of [
+      queryKeys.missions.detail(missionId), queryKeys.missions.issues(missionId),
+      queryKeys.missions.workflowRuns(missionId), queryKeys.missions.governanceThread(missionId),
+      queryKeys.missions.delegations(missionId), queryKeys.missions.activity(missionId),
+    ]) {
+      queryClient.invalidateQueries({ queryKey: key });
     }
+    if (selectedCompanyId) queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(selectedCompanyId) });
   }
 
   const isRefreshingMissionDetail = isMissionFetching || isMissionActivityFetching;
@@ -474,37 +167,53 @@ export function MissionDetail() {
 
   const plan = mission.activeMissionPlan;
   const primaryTransition = PRIMARY_TRANSITION[mission.status] ?? null;
-  const metricLabel = "text-[10px] uppercase tracking-[0.08em]";
+  const activeRun = pickActiveWorkflowRun(revisionRunData);
+  const metricLabel = "text-[10px] uppercase text-muted-foreground";
+
+  async function handleCopySpecYaml() {
+    if (!mission) return;
+    const yaml = formatMissionSpecYaml({ ...mission, ownerAgentName: agentMap[mission.ownerAgentId] ?? mission.ownerAgentName }, activeRun);
+    const copied = await copyTextToClipboard(yaml);
+    clearTimeout(specCopyTimerRef.current);
+    setSpecCopyState(copied ? "copied" : "failed");
+    setSpecCopyNotice(copied ? "Copied mission spec YAML" : "Failed to copy mission spec YAML");
+    toast?.pushToast(copied ? { title: "Copied mission spec (YAML)", tone: "success" } : { title: "Failed to copy mission spec", tone: "error" });
+    specCopyTimerRef.current = setTimeout(() => setSpecCopyState("idle"), 1800);
+  }
 
   return (
     <div className="space-y-3 tabular-nums">
-      {/* 48px detail header — full-bleed inside <main> padding, sticky within the desktop scroll container. */}
       <header className="-mx-4 -mt-4 flex h-12 items-center gap-2 border-b border-border bg-card/95 px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:bg-card/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] md:sticky md:top-0 md:z-10 md:-mx-6 md:-mt-6 md:px-6">
-        <nav aria-label="Mission breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-slate-500 dark:text-[#8f9db3]">
-          <Link to="/missions" className="shrink-0 hover:text-slate-950 dark:hover:text-[#eef2f8]">Missions</Link>
+        <nav aria-label="Mission breadcrumb" className="flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <Link to="/missions" className="shrink-0 hover:text-foreground">Missions</Link>
           <span aria-hidden="true" className="shrink-0 text-muted-foreground">/</span>
           <CopyText text={missionId} copiedLabel="Copied ID" className="shrink-0 font-mono tabular-nums">{missionId.slice(0, 8)}</CopyText>
         </nav>
         <div className="min-w-0 flex-1 truncate">
           {canWrite
-            ? <InlineEditor value={mission.title} onSave={(title) => updateMission.mutate({ title })} className="text-sm font-semibold leading-tight text-slate-950 dark:text-[#eef2f8]" placeholder="Mission title" />
-            : <span className="text-sm font-semibold leading-tight text-slate-950 dark:text-[#eef2f8]" title="Member, admin, or owner role required to edit missions">{mission.title}</span>}
+            ? <InlineEditor value={mission.title} onSave={(title) => updateMission.mutate({ title })} className="text-sm font-semibold leading-tight text-foreground" placeholder="Mission title" />
+            : <span className="text-sm font-semibold leading-tight text-foreground" title="Member, admin, or owner role required to edit missions">{mission.title}</span>}
         </div>
         <StatusPill status={mission.status} />
+        <Button type="button" variant="outline" size="sm" aria-label="Copy mission spec YAML" title="Copy mission spec (YAML)"
+          className="h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => void handleCopySpecYaml()}>
+          <CopySpecIcon copied={specCopyState === "copied"} />
+          <span className="hidden sm:inline">{specCopyState === "copied" ? "Copied YAML" : specCopyState === "failed" ? "Copy failed" : "Copy Spec"}</span>
+        </Button>
+        <span role="status" aria-live="polite" className="sr-only">{specCopyNotice}</span>
         {primaryTransition && (
-          <Button size="sm" className="h-7 shrink-0 bg-[#2563eb] px-2.5 text-xs font-semibold text-[#f8fafc] hover:bg-[#1d4ed8]"
+          <Button type="button" size="sm" className="h-7 shrink-0 bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-700"
             onClick={() => updateMission.mutate({ status: primaryTransition.to })} disabled={!canWrite || updateMission.isPending} title={!canWrite ? "Member, admin, or owner role required to change mission status" : undefined}>
             {primaryTransition.label}
           </Button>
         )}
-        <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 text-slate-500 dark:text-[#8f9db3] hover:text-slate-950 dark:hover:text-[#eef2f8]"
+        <Button type="button" variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground hover:text-foreground"
           onClick={refreshMissionDetail} disabled={isRefreshingMissionDetail} title="Refresh mission detail" aria-label="Refresh mission detail">
-          <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingMissionDetail ? "animate-spin" : ""}`} />
+          <RefreshCw aria-hidden="true" className={`size-3.5 ${isRefreshingMissionDetail ? "animate-spin" : ""}`} />
           <span className="sr-only">Refresh mission detail</span>
         </Button>
       </header>
 
-      {/* 1-row key-metric summary strip (secondary cells fold below sm; the row never wraps or widens the page). */}
       <div className="cockpit-strip w-full gap-0 overflow-hidden border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Mission summary">
         <span className="cockpit-cell min-w-0">
           <span className={metricLabel}>Main executor</span>
@@ -515,7 +224,7 @@ export function MissionDetail() {
         <span className="cockpit-cell"><span className={metricLabel}>Exec units</span><b>{plan?.executionUnitCount ?? 0}</b>{plan?.blockedOrFailedUnitCount ? <span className="text-red-600 dark:text-red-300">{plan.blockedOrFailedUnitCount} blocked/failed</span> : null}</span>
         {mission.project && (
           <span className="cockpit-cell min-w-0">
-            <span className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: mission.project.color ?? "#6366f1" }} />
+            <span aria-hidden="true" className="size-3 shrink-0 rounded-sm bg-indigo-500" style={mission.project.color ? { backgroundColor: mission.project.color } : undefined} />
             <span className={metricLabel}>Project</span>
             <b className="truncate" title={mission.project.name}>{mission.project.name}</b>
           </span>
@@ -526,34 +235,26 @@ export function MissionDetail() {
       </div>
 
       <section className="tactile-card border-border bg-muted/40 dark:bg-card px-3 py-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Description</p>
+        <p className="text-[11px] font-semibold uppercase text-muted-foreground">Description</p>
         <div className="mt-1.5 max-h-[32dvh] min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
           {canWrite
-            ? <InlineEditor value={mission.description ?? ""} onSave={(description) => updateMission.mutate({ description })} className="text-sm leading-relaxed max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere]" placeholder="Add a description..." multiline />
-            : <p className="text-sm leading-relaxed max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-slate-950 dark:text-[#eef2f8]" title="Member, admin, or owner role required to edit missions">{mission.description || "—"}</p>}
+            ? <InlineEditor value={mission.description ?? ""} onSave={(description) => updateMission.mutate({ description })} className="max-w-full whitespace-pre-wrap break-words text-pretty text-sm leading-relaxed [overflow-wrap:anywhere]" placeholder="Add a description..." multiline />
+            : <p className="max-w-full whitespace-pre-wrap break-words text-pretty text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]" title="Member, admin, or owner role required to edit missions">{mission.description || "—"}</p>}
         </div>
       </section>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        {/* 32px cockpit toolbar: tabs left, secondary actions (revision + remaining status setters) right. */}
         <div className="cockpit-toolbar h-auto min-h-8 flex-wrap py-1">
           <TabsList variant="line" className="h-7 shrink-0">
-            <TabsTrigger value="overview" className="gap-1.5 text-xs"><Rocket className="h-3.5 w-3.5" aria-hidden="true" />Overview</TabsTrigger>
-            <TabsTrigger value="issues" className="gap-1.5 text-xs"><ListTree className="h-3.5 w-3.5" aria-hidden="true" />Work</TabsTrigger>
-            <TabsTrigger value="workflow" className="gap-1.5 text-xs"><GitBranch className="h-3.5 w-3.5" aria-hidden="true" />Execution Flow</TabsTrigger>
-            <TabsTrigger value="worktree" className="gap-1.5 text-xs"><Settings className="h-3.5 w-3.5" aria-hidden="true" />Execution Rules</TabsTrigger>
+            <TabsTrigger value="overview" className="gap-1.5 text-xs"><Rocket className="size-3.5" aria-hidden="true" />Overview</TabsTrigger>
+            <TabsTrigger value="issues" className="gap-1.5 text-xs"><ListTree className="size-3.5" aria-hidden="true" />Work</TabsTrigger>
+            <TabsTrigger value="workflow" className="gap-1.5 text-xs"><GitBranch className="size-3.5" aria-hidden="true" />Execution Flow</TabsTrigger>
+            <TabsTrigger value="worktree" className="gap-1.5 text-xs"><Settings className="size-3.5" aria-hidden="true" />Execution Rules</TabsTrigger>
           </TabsList>
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
-            <MissionRevisionActions
-              companyId={selectedCompanyId}
-              mission={mission}
-              workflowRuns={revisionRunData ?? []}
-              // origin은 클릭 시점에 window.location.origin으로 계약(컴포넌트 기본값) — node SSR 렌더 안전.
-              issuePrefix={selectedCompany?.issuePrefix}
-              onNewMission={openNewMission}
-            />
+            <MissionRevisionActions companyId={selectedCompanyId} mission={mission} workflowRuns={revisionRunData ?? []} issuePrefix={selectedCompany?.issuePrefix} onNewMission={openNewMission} />
             {STATUS_OPTIONS.filter((s) => s.value !== mission.status && s.value !== primaryTransition?.to).map((s) => (
-              <Button key={s.value} variant="ghost" size="xs" className="h-6 shrink-0 text-[11px] text-slate-500 dark:text-[#8f9db3] hover:text-slate-950 dark:hover:text-[#eef2f8]"
+              <Button type="button" key={s.value} variant="ghost" size="xs" className="h-6 shrink-0 text-[11px] text-muted-foreground hover:text-foreground"
                 onClick={() => updateMission.mutate({ status: s.value })} disabled={!canWrite || updateMission.isPending}
                 title={!canWrite ? "Member, admin, or owner role required to change mission status" : undefined}>
                 Set {s.label}
@@ -569,19 +270,11 @@ export function MissionDetail() {
         <TabsContent value="issues" className="mt-4">
           <div className="grid gap-4 xl:grid-cols-[minmax(320px,1fr)_minmax(420px,1.3fr)]">
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Mission work items
-              </p>
-              <MissionIssueTree
-                missionId={missionId}
-                selectedIssueId={selectedIssueId}
-                onSelectIssue={setSelectedIssueId}
-              />
+              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Mission work items</p>
+              <MissionIssueTree missionId={missionId} selectedIssueId={selectedIssueId} onSelectIssue={setSelectedIssueId} />
             </div>
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Selected work item
-              </p>
+              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Selected work item</p>
               <MissionIssueInspector issueId={selectedIssueId} />
             </div>
           </div>

@@ -11,6 +11,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { createIssueDetailLocationState } from "../lib/issueDetailBreadcrumb";
 import { isFailedRunAttentionItem } from "../hooks/useInboxHeartbeatData";
+import { useWorkListKeyboardNav } from "../hooks/useWorkListKeyboardNav";
 import { EmptyState } from "../components/EmptyState";
 import { IssuesList } from "../components/IssuesList";
 import {
@@ -75,19 +76,6 @@ const STATUS_GROUPS: {
 const statusFilterFor = (group: StatusGroup | null) =>
   group ? STATUS_GROUPS.find((g) => g.key === group)!.statuses.join(",") : ACTIVE_ISSUE_STATUS_FILTER;
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  const element = target as HTMLElement | null;
-  return Boolean(element && (element.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName)));
-}
-
-/** `j`/`k` step over the visible rows; clamps at both ends and enters from the first/last row. */
-function stepSelection(paths: string[], current: string | null, delta: 1 | -1): string | null {
-  if (paths.length === 0) return null;
-  const index = current ? paths.indexOf(current) : -1;
-  if (index === -1) return delta === 1 ? paths[0] : paths[paths.length - 1];
-  return paths[Math.min(paths.length - 1, Math.max(0, index + delta))] ?? null;
-}
-
 export const WORK_FAILED_RUN_PREVIEW_LIMIT = 3;
 
 export interface WorkFailedRunLink {
@@ -137,9 +125,13 @@ export function Issues() {
   const queryClient = useQueryClient();
 
   const initialSearch = searchParams.get("q") ?? "";
+  const rawAssignee = searchParams.get("assignee");
+  const initialAssignees = useMemo(() => {
+    const parsed = rawAssignee?.split(",").map((v) => v.trim()).filter(Boolean);
+    return parsed && parsed.length > 0 ? parsed : undefined;
+  }, [rawAssignee]);
   const [activeGroup, setActiveGroup] = useState<StatusGroup | null>(null);
   const [searchActive, setSearchActive] = useState(initialSearch.trim().length > 0);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   // Client-side filters (Filter popover) narrow rows inside IssuesList; while any is active the
   // list leaves paging mode and shows the whole filtered payload, exactly as before.
   const [clientFilterCount, setClientFilterCount] = useState(0);
@@ -286,72 +278,15 @@ export function Issues() {
   useEffect(() => {
     if (!isLoading && !isFetching) prefetchNext();
   }, [isLoading, isFetching, prefetchNext]);
-  useEffect(() => {
-    setSelectedPath(null);
-  }, [paging.page]);
 
-  const visibleRowPaths = useCallback(() => {
-    const root = listRef.current;
-    if (!root) return [] as string[];
-    return Array.from(root.querySelectorAll<HTMLAnchorElement>("a[href^='/issues/']"))
-      .map((row) => row.getAttribute("href") ?? "")
-      .filter(Boolean);
-  }, []);
-
-  // Paint the j/k selection onto the rows owned by IssuesList (it does not know about this highlight).
-  useEffect(() => {
-    const root = listRef.current;
-    if (!root) return;
-    root.querySelectorAll<HTMLAnchorElement>("a[href^='/issues/']").forEach((row) => {
-      if (selectedPath && row.getAttribute("href") === selectedPath) {
-        row.setAttribute("data-pw-selected", "true");
-        row.scrollIntoView({ block: "nearest" });
-      } else {
-        row.removeAttribute("data-pw-selected");
-      }
-    });
-  }, [selectedPath, visibleIssues]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isTypingTarget(event.target)) {
-        if (event.key === "Escape") {
-          const searchInput = listRef.current?.querySelector<HTMLInputElement>('input[aria-label="Search work"]');
-          if (searchInput && event.target === searchInput) {
-            searchInput.blur();
-          }
-        }
-        return;
-      }
-      if (event.key === "/") {
-        const searchInput = listRef.current?.querySelector<HTMLInputElement>('input[aria-label="Search work"]');
-        if (searchInput) {
-          event.preventDefault();
-          searchInput.focus();
-          searchInput.select();
-        }
-        return;
-      }
-      if (event.key === "Enter" && selectedPath) {
-        event.preventDefault();
-        const selectedLink = listRef.current?.querySelector<HTMLAnchorElement>('a[data-pw-selected="true"]');
-        if (selectedLink) {
-          selectedLink.click();
-        } else {
-          navigate(selectedPath, { state: issueLinkState });
-        }
-        return;
-      }
-      if (event.key !== "j" && event.key !== "k") return;
-      const paths = visibleRowPaths();
-      if (paths.length === 0) return;
-      event.preventDefault();
-      setSelectedPath((current) => stepSelection(paths, current, event.key === "j" ? 1 : -1));
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visibleRowPaths, selectedPath, navigate, issueLinkState]);
+  useWorkListKeyboardNav({
+    listRef,
+    canWrite,
+    issueLinkState,
+    onNavigate: navigate,
+    resetKey: `${selectedCompanyId ?? ""}|${activeGroup ?? "all"}|${paging.page}`,
+    syncKey: visibleIssues,
+  });
 
   if (!selectedCompanyId) {
     return <EmptyState icon={CircleDot} message="Select a company to view work." />;
@@ -427,7 +362,7 @@ export function Issues() {
             event.stopPropagation();
           }
         }}
-        className={`${ISSUES_TOOLBAR_CLASS} overflow-hidden rounded-xl border border-slate-200/90 bg-white/95 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] transition-opacity dark:border-white/[0.08] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_24px_-10px_rgba(0,0,0,0.65)] ${listBusy ? "opacity-60" : ""} ${!canWrite ? "[&>div>div:first-child>div:first-child>button:first-child]:cursor-not-allowed [&>div>div:first-child>div:first-child>button:first-child]:opacity-50" : ""}`}
+        className={`${ISSUES_TOOLBAR_CLASS} overflow-clip rounded-xl border border-slate-200/90 bg-white/95 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] transition-opacity dark:border-white/[0.08] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_24px_-10px_rgba(0,0,0,0.65)] ${listBusy ? "opacity-60" : ""} ${!canWrite ? "[&>div>div:first-child>div:first-child>button:first-child]:cursor-not-allowed [&>div>div:first-child>div:first-child>button:first-child]:opacity-50" : ""}`}
         aria-busy={listBusy} aria-live="polite" role={error ? "alert" : undefined}
       >
         <IssuesList
@@ -439,7 +374,7 @@ export function Issues() {
           liveIssueIds={liveIssueIds}
           viewStateKey="paperwork:issues-view"
           issueLinkState={issueLinkState}
-          initialAssignees={searchParams.get("assignee") ? [searchParams.get("assignee")!] : undefined}
+          initialAssignees={initialAssignees}
           initialSearch={initialSearch}
           onSearchChange={handleSearchChange}
           onFiltersChange={setClientFilterCount}

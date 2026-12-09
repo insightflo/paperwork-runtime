@@ -1,5 +1,7 @@
 import type { Issue, IssueStatus } from "@paperwork/shared";
 import { readPaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
+import { groupBy } from "../lib/groupBy";
+import { formatAssigneeUserLabel } from "../lib/assignees";
 
 /* ── IssuesList view state ──
  * Pure helpers for the list's client-side filters, sort and persisted view state.
@@ -26,6 +28,8 @@ export function paperworkIssueStatusLabel(status: string): string {
   return PAPERWORK_ISSUE_STATUS_LABELS[status as IssueStatus] ?? statusLabel(status);
 }
 
+export type IssueListDensity = "comfortable" | "compact";
+
 export type IssueViewState = {
   statuses: string[];
   priorities: string[];
@@ -37,6 +41,7 @@ export type IssueViewState = {
   groupBy: "status" | "priority" | "assignee" | "none";
   viewMode: "list" | "board";
   collapsedGroups: string[];
+  density?: IssueListDensity;
 };
 
 export const defaultViewState: IssueViewState = {
@@ -50,6 +55,7 @@ export const defaultViewState: IssueViewState = {
   groupBy: "none",
   viewMode: "list",
   collapsedGroups: [],
+  density: "comfortable",
 };
 
 export const quickFilterPresets = [
@@ -62,9 +68,110 @@ export const quickFilterPresets = [
 export function getViewState(key: string): IssueViewState {
   try {
     const raw = readPaperworkStorageItem(key);
-    if (raw) return { ...defaultViewState, ...JSON.parse(raw) };
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<IssueViewState>;
+      const density: IssueListDensity = parsed.density === "compact" ? "compact" : "comfortable";
+      return { ...defaultViewState, ...parsed, density };
+    }
   } catch { /* ignore */ }
   return { ...defaultViewState };
+}
+
+export function selectRangeIds(
+  orderedIds: readonly string[],
+  anchorId: string | null,
+  targetId: string,
+  selectedIds: ReadonlySet<string>,
+): Set<string> {
+  const next = new Set(selectedIds);
+  if (anchorId) {
+    const startIdx = orderedIds.indexOf(anchorId);
+    const endIdx = orderedIds.indexOf(targetId);
+    if (startIdx !== -1 && endIdx !== -1) {
+      const lo = Math.min(startIdx, endIdx);
+      const hi = Math.max(startIdx, endIdx);
+      for (let i = lo; i <= hi; i += 1) next.add(orderedIds[i]!);
+      return next;
+    }
+  }
+  if (next.has(targetId)) next.delete(targetId);
+  else next.add(targetId);
+  return next;
+}
+
+export function toggleGroupIds(selectedIds: ReadonlySet<string>, groupItemIds: readonly string[]): Set<string> {
+  const next = new Set(selectedIds);
+  const allSelected = groupItemIds.length > 0 && groupItemIds.every((id) => selectedIds.has(id));
+  for (const id of groupItemIds) {
+    if (allSelected) next.delete(id);
+    else next.add(id);
+  }
+  return next;
+}
+
+export function toggleAllCollapsedGroups(currentCollapsed: readonly string[], groupKeys: readonly string[]): string[] {
+  const allCollapsed = groupKeys.length > 0 && groupKeys.every((k) => currentCollapsed.includes(k));
+  if (allCollapsed) {
+    const keySet = new Set(groupKeys);
+    return currentCollapsed.filter((k) => !keySet.has(k));
+  }
+  return Array.from(new Set([...currentCollapsed, ...groupKeys]));
+}
+
+export interface IssueGroup {
+  key: string;
+  label: string | null;
+  items: Issue[];
+}
+
+export function groupIssues(
+  filtered: Issue[],
+  groupMode: IssueViewState["groupBy"],
+  agentNameById: Map<string, string>,
+  currentUserId: string | null,
+): IssueGroup[] {
+  if (groupMode === "none") return [{ key: "__all", label: null, items: filtered }];
+  if (groupMode === "status") {
+    const groups = groupBy(filtered, (i) => i.status);
+    return statusOrder.filter((s) => groups[s]?.length).map((s) => ({ key: s, label: statusLabel(s), items: groups[s]! }));
+  }
+  if (groupMode === "priority") {
+    const groups = groupBy(filtered, (i) => i.priority);
+    return priorityOrder.filter((p) => groups[p]?.length).map((p) => ({ key: p, label: statusLabel(p), items: groups[p]! }));
+  }
+  const groups = groupBy(
+    filtered,
+    (issue) => issue.assigneeAgentId ?? (issue.assigneeUserId ? `__user:${issue.assigneeUserId}` : "__unassigned"),
+  );
+  return Object.keys(groups).map((key) => ({
+    key,
+    label:
+      key === "__unassigned"
+        ? "Unassigned"
+        : key.startsWith("__user:")
+          ? (formatAssigneeUserLabel(key.slice("__user:".length), currentUserId) ?? "User")
+          : (agentNameById.get(key) ?? key.slice(0, 8)),
+    items: groups[key]!,
+  }));
+}
+
+export const BULK_UPDATE_CONCURRENCY = 5;
+
+export async function runBatchedIssueUpdates(
+  ids: readonly string[],
+  updateFn: (id: string) => Promise<unknown>,
+  concurrency = BULK_UPDATE_CONCURRENCY,
+): Promise<{ succeeded: number; failed: number }> {
+  let succeeded = 0;
+  let failed = 0;
+  for (let i = 0; i < ids.length; i += concurrency) {
+    const results = await Promise.allSettled(ids.slice(i, i + concurrency).map((id) => updateFn(id)));
+    for (const res of results) {
+      if (res.status === "fulfilled") succeeded += 1;
+      else failed += 1;
+    }
+  }
+  return { succeeded, failed };
 }
 
 export function saveViewState(key: string, state: IssueViewState) {

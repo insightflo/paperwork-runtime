@@ -1,26 +1,20 @@
-import { useMemo, useState } from "react";
-import { Link } from "@/lib/router";
+import { useCallback, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
-  type DragStartEvent, type DragEndEvent, type DragOverEvent,
-  useDroppable,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
-import {
-  SortableContext,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { StatusIcon } from "./StatusIcon";
-import { PriorityIcon } from "./PriorityIcon";
-import { Identity } from "./Identity";
-import { paperworkIssueStatusLabel } from "./issuesListView";
-import { cn } from "@/lib/utils";
+import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import type { Issue } from "@paperwork/shared";
+import { useCompany } from "../context/CompanyContext";
+import * as DialogContextModule from "../context/DialogContext";
+import { KanbanCard, KanbanColumn } from "./KanbanColumnCard";
 
 const boardStatuses = [
   "backlog",
@@ -36,169 +30,59 @@ function isLegacyHeartbeatStatus(status: string): boolean {
   return status === "backlog" || status === "in_review";
 }
 
+function useKanbanCanWrite(): boolean {
+  try {
+    const company = useCompany();
+    return company?.canWrite !== false;
+  } catch {
+    return true;
+  }
+}
+
+function useKanbanDialog() {
+  const optionalHook = Object.prototype.hasOwnProperty.call(
+    DialogContextModule,
+    "useOptionalDialog",
+  )
+    ? DialogContextModule.useOptionalDialog
+    : null;
+  if (optionalHook) {
+    return optionalHook();
+  }
+  try {
+    return DialogContextModule.useDialog();
+  } catch {
+    return null;
+  }
+}
+
 interface Agent {
   id: string;
   name: string;
 }
 
-interface KanbanBoardProps {
+export interface KanbanBoardProps {
   issues: Issue[];
   agents?: Agent[];
   liveIssueIds?: Set<string>;
+  projectId?: string;
   onUpdateIssue: (id: string, data: Record<string, unknown>) => void;
 }
-
-/* ── Droppable Column ── */
-
-function KanbanColumn({
-  status,
-  issues,
-  agentNameById,
-  liveIssueIds,
-}: {
-  status: string;
-  issues: Issue[];
-  agentNameById: Map<string, string>;
-  liveIssueIds?: Set<string>;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: status });
-
-  return (
-    <div className="flex w-[260px] min-w-[260px] shrink-0 flex-col">
-      <div className="mb-1 flex items-center gap-2 px-1.5 py-2 tabular-nums">
-        <StatusIcon status={status} />
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground dark:text-muted-foreground">
-          {paperworkIssueStatusLabel(status)}
-        </span>
-        <span className="ml-auto inline-flex min-w-6 items-center justify-center rounded-md border border-border bg-card px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-border dark:bg-card dark:text-muted-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-          {issues.length}
-        </span>
-      </div>
-      <div
-        ref={setNodeRef}
-        className={cn(
-          "min-h-[120px] flex-1 space-y-1.5 rounded-xl border p-1.5 transition-[background-color,border-color,box-shadow] duration-150",
-          isOver
-            ? "border-blue-400/60 bg-blue-500/10 shadow-[inset_0_0_0_1px_rgba(59,130,246,0.18),0_0_18px_rgba(59,130,246,0.12)] dark:border-cyan-400/55 dark:bg-cyan-400/10 dark:shadow-[inset_0_0_0_1px_rgba(34,211,238,0.18),0_0_22px_rgba(34,211,238,0.14)]"
-            : "border-border bg-muted/40 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]",
-        )}
-      >
-        <SortableContext
-          items={issues.map((i) => i.id)}
-          strategy={verticalListSortingStrategy}
-        >
-          {issues.map((issue) => (
-            <KanbanCard
-              key={issue.id}
-              issue={issue}
-              agentNameById={agentNameById}
-              isLive={liveIssueIds?.has(issue.id)}
-            />
-          ))}
-        </SortableContext>
-      </div>
-    </div>
-  );
-}
-
-/* ── Draggable Card ── */
-
-function KanbanCard({
-  issue,
-  agentNameById,
-  isLive,
-  isOverlay,
-}: {
-  issue: Issue;
-  agentNameById: Map<string, string>;
-  isLive?: boolean;
-  isOverlay?: boolean;
-}) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: issue.id, data: { issue } });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  const agentName = (id: string | null) => {
-    if (!id) return null;
-    return agentNameById.get(id) ?? null;
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      className={cn(
-        "cursor-grab rounded-md border border-border bg-card p-2.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.05)] transition-[border-color,background-color,box-shadow,opacity] duration-150 active:cursor-grabbing dark:border-border dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_20px_-10px_rgba(0,0,0,0.68)]",
-        isDragging && !isOverlay ? "opacity-30" : "",
-        isOverlay
-          ? "border-blue-400/60 shadow-[0_14px_36px_-14px_rgba(37,99,235,0.45)] ring-1 ring-blue-500/25 dark:border-cyan-400/55 dark:bg-card dark:shadow-[0_18px_42px_-14px_rgba(0,0,0,0.85)] dark:ring-cyan-400/30"
-          : "hover:border-blue-400/45 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_4px_12px_-4px_rgba(15,23,42,0.12)] dark:hover:border-cyan-400/35 dark:hover:bg-muted/40 dark:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_26px_-12px_rgba(0,0,0,0.78)]",
-      )}
-    >
-      <Link
-        to={`/issues/${issue.identifier ?? issue.id}`}
-        className="block text-inherit no-underline"
-        onClick={(e) => {
-          // Prevent navigation during drag
-          if (isDragging) e.preventDefault();
-        }}
-      >
-        <div className="mb-1.5 flex items-start gap-1.5">
-          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground dark:text-muted-foreground">
-            {issue.identifier ?? issue.id.slice(0, 8)}
-          </span>
-          {isLive && (
-            <span className="relative mt-0.5 flex h-2 w-2 shrink-0" title="Live run active">
-              <span className="absolute inline-flex h-full w-full rounded-full bg-cyan-500 opacity-70 motion-safe:animate-pulse dark:bg-cyan-400" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-500 shadow-[0_0_7px_rgba(6,182,212,0.45)] dark:bg-cyan-400 dark:shadow-[0_0_8px_rgba(34,211,238,0.55)]" />
-            </span>
-          )}
-        </div>
-        <p className="mb-2 line-clamp-2 text-sm leading-snug text-foreground dark:text-foreground">
-          {issue.title}
-        </p>
-        <div className="flex items-center gap-2 border-t border-border pt-2 dark:border-border">
-          <PriorityIcon priority={issue.priority} />
-          {issue.assigneeAgentId && (() => {
-            const name = agentName(issue.assigneeAgentId);
-            return name ? (
-              <Identity name={name} size="xs" />
-            ) : (
-              <span className="font-mono text-xs tabular-nums text-muted-foreground dark:text-muted-foreground">
-                {issue.assigneeAgentId.slice(0, 8)}
-              </span>
-            );
-          })()}
-        </div>
-      </Link>
-    </div>
-  );
-}
-
-/* ── Main Board ── */
 
 export function KanbanBoard({
   issues,
   agents,
   liveIssueIds,
+  projectId,
   onUpdateIssue,
 }: KanbanBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const canWrite = useKanbanCanWrite();
+  const dialog = useKanbanDialog();
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
   const agentNameById = useMemo(() => {
@@ -228,15 +112,25 @@ export function KanbanBoard({
 
   const activeIssue = useMemo(
     () => (activeId ? issues.find((i) => i.id === activeId) : null),
-    [activeId, issues]
+    [activeId, issues],
+  );
+
+  const handleQuickAdd = useCallback(
+    (status: string) => {
+      if (!canWrite) return;
+      dialog?.openNewIssue(projectId ? { status, projectId } : { status });
+    },
+    [canWrite, dialog, projectId],
   );
 
   function handleDragStart(event: DragStartEvent) {
+    if (!canWrite) return;
     setActiveId(event.active.id as string);
   }
 
   function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
+    if (!canWrite) return;
     const { active, over } = event;
     if (!over) return;
 
@@ -244,14 +138,10 @@ export function KanbanBoard({
     const issue = issues.find((i) => i.id === issueId);
     if (!issue) return;
 
-    // Determine target status: the "over" could be a column id (status string)
-    // or another card's id. Find which column the "over" belongs to.
     let targetStatus: string | null = null;
-
     if (boardStatuses.includes(over.id as string)) {
       targetStatus = over.id as string;
     } else {
-      // It's a card - find which column it's in
       const targetIssue = issues.find((i) => i.id === over.id);
       if (targetIssue) {
         targetStatus = targetIssue.status;
@@ -264,7 +154,7 @@ export function KanbanBoard({
   }
 
   function handleDragOver(_event: DragOverEvent) {
-    // Could be used for visual feedback; keeping simple for now
+    // Visual feedback is driven by column droppable isOver state.
   }
 
   return (
@@ -274,7 +164,11 @@ export function KanbanBoard({
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
     >
-      <div className="-mx-2 flex gap-3 overflow-x-auto px-2 pb-4 tabular-nums">
+      <div
+        role="region"
+        aria-label="Kanban board"
+        className="-mx-2 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-px-2 px-2 pb-4 tabular-nums md:snap-none"
+      >
         {visibleBoardStatuses.map((status) => (
           <KanbanColumn
             key={status}
@@ -282,12 +176,20 @@ export function KanbanBoard({
             issues={columnIssues[status] ?? []}
             agentNameById={agentNameById}
             liveIssueIds={liveIssueIds}
+            canWrite={canWrite}
+            onUpdateIssue={onUpdateIssue}
+            onQuickAdd={canWrite ? handleQuickAdd : undefined}
           />
         ))}
       </div>
       <DragOverlay>
         {activeIssue ? (
-          <KanbanCard issue={activeIssue} agentNameById={agentNameById} isOverlay />
+          <KanbanCard
+            issue={activeIssue}
+            agentNameById={agentNameById}
+            isOverlay
+            canWrite={false}
+          />
         ) : null}
       </DragOverlay>
     </DndContext>

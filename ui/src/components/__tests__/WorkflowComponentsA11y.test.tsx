@@ -152,11 +152,13 @@ async function click(element: Element) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/");
 });
 afterEach(() => {
   act(() => { root?.unmount(); });
   root = null;
   container.remove();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("WorkflowDagPanel a11y", () => {

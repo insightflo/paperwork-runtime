@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { Loader2, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { paperworkIssueStatusLabel, statusLabel, type IssueViewState } from "./issuesListView";
+import { useIssuesUrlSync, type IssuesSyncableViewState } from "../lib/issues-url-sync";
+import { IssuesSavedViewsBar } from "./IssuesSavedViewsBar";
 
 export const EMPTY_ISSUES_FILTER_RESET: Pick<IssueViewState, "statuses" | "priorities" | "assignees" | "labels" | "projects"> = {
   statuses: [], priorities: [], assignees: [], labels: [], projects: [],
@@ -96,17 +98,20 @@ export function IssuesSearchInput({
 }
 
 interface IssuesActiveFiltersBarProps {
-  viewState: IssueViewState;
-  onUpdateView: (patch: Partial<IssueViewState>) => void;
+  viewState: IssuesSyncableViewState;
+  onUpdateView: (patch: Partial<IssuesSyncableViewState>) => void;
   agentNameById: Map<string, string>;
   labels?: Array<{ id: string; name: string }>;
   projects?: Array<{ id: string; name: string }>;
+  companyId?: string | null;
+  currentUserId?: string | null;
 }
 
 export function IssuesActiveFiltersBar({
-  viewState, onUpdateView, agentNameById, labels, projects,
+  viewState, onUpdateView, agentNameById, labels, projects, companyId, currentUserId,
 }: IssuesActiveFiltersBarProps) {
-  if (!hasActiveIssuesFilters(viewState)) return null;
+  useIssuesUrlSync(viewState, onUpdateView);
+  const showActiveFilters = hasActiveIssuesFilters(viewState);
 
   const labelById = new Map((labels ?? []).map((l) => [l.id, l.name]));
   const projectById = new Map((projects ?? []).map((p) => [p.id, p.name]));
@@ -119,37 +124,49 @@ export function IssuesActiveFiltersBar({
     onRemove: () => onUpdateView({ [field]: viewState[field].filter((v) => v !== id) }),
   });
 
-  const chips = [
-    ...viewState.statuses.map((s) => chip("statuses", "Status", s, paperworkIssueStatusLabel(s))),
-    ...viewState.priorities.map((p) => chip("priorities", "Priority", p, statusLabel(p))),
-    ...viewState.assignees.map((a) => chip("assignees", "Assignee", a, assigneeName(a))),
-    ...viewState.labels.map((id) => chip("labels", "Label", id, labelById.get(id) ?? id.slice(0, 8))),
-    ...viewState.projects.map((id) => chip("projects", "Work Context", id, projectById.get(id) ?? id.slice(0, 8))),
-  ];
+  const chips = showActiveFilters
+    ? [
+        ...viewState.statuses.map((s) => chip("statuses", "Status", s, paperworkIssueStatusLabel(s))),
+        ...viewState.priorities.map((p) => chip("priorities", "Priority", p, statusLabel(p))),
+        ...viewState.assignees.map((a) => chip("assignees", "Assignee", a, assigneeName(a))),
+        ...viewState.labels.map((id) => chip("labels", "Label", id, labelById.get(id) ?? id.slice(0, 8))),
+        ...viewState.projects.map((id) => chip("projects", "Work Context", id, projectById.get(id) ?? id.slice(0, 8))),
+      ]
+    : [];
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5" role="region" aria-label="Active filters">
-      {chips.map((chip) => (
-        <button
-          key={chip.key}
-          type="button"
-          aria-label={chip.ariaLabel}
-          onClick={chip.onRemove}
-          className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="truncate max-w-44">{chip.text}</span>
-          <X className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </button>
-      ))}
-      <button
-        type="button"
-        aria-label="Clear all filters"
-        onClick={() => onUpdateView(EMPTY_ISSUES_FILTER_RESET)}
-        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <X className="size-3" aria-hidden="true" />
-        <span>Clear all</span>
-      </button>
+    <div className="space-y-2 tabular-nums">
+      <IssuesSavedViewsBar
+        viewState={viewState}
+        onUpdateView={onUpdateView}
+        companyId={companyId}
+        currentUserId={currentUserId}
+      />
+      {showActiveFilters && (
+        <div className="flex flex-wrap items-center gap-1.5" role="region" aria-label="Active filters">
+          {chips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              aria-label={chip.ariaLabel}
+              onClick={chip.onRemove}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="truncate max-w-44">{chip.text}</span>
+              <X className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Clear all filters"
+            onClick={() => onUpdateView(EMPTY_ISSUES_FILTER_RESET)}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-3" aria-hidden="true" />
+            <span>Clear all</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

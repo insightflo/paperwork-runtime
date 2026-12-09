@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link, useLocation, useNavigate } from "@/lib/router";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { approvalsApi } from "../api/approvals";
@@ -23,24 +23,10 @@ import { cn } from "../lib/utils";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tabs } from "@/components/ui/tabs";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Inbox as InboxIcon,
-  RotateCcw,
-} from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Archive, Check, Inbox as InboxIcon, RotateCcw } from "lucide-react";
 import { PageTabBar } from "../components/PageTabBar";
-import type {
-  Approval,
-  HeartbeatRun,
-  Issue,
-  JoinRequest,
-} from "@paperwork/shared";
+import type { Approval, HeartbeatRun, Issue, JoinRequest } from "@paperwork/shared";
 import {
   ACTIONABLE_APPROVAL_STATUSES,
   getApprovalsForTab,
@@ -56,11 +42,9 @@ import {
 } from "../lib/inbox";
 import { useDismissedInboxItems } from "../hooks/useInboxBadge";
 import { HumanReviewPacket } from "../components/HumanReviewPacket";
-import {
-  InboxQuickSearch,
-  isInboxShortcutBlocked,
-  matchesInboxSearch,
-} from "../components/inbox/InboxQuickSearch";
+import { InboxQuickSearch, matchesInboxSearch } from "../components/inbox/InboxQuickSearch";
+import { InboxBulkBar, InboxSelectCheckbox, runBoundedSettled } from "../components/inbox/InboxBulkBar";
+import { selectInboxRange, useInboxTriageShortcuts, type InboxFilterSlot } from "../components/inbox/triage-shortcuts";
 import {
   clampText,
   DetailFrom,
@@ -75,19 +59,10 @@ import {
   useInboxHeartbeatData,
 } from "../hooks/useInboxHeartbeatData";
 
-type InboxCategoryFilter =
-  | "everything"
-  | "issues_i_touched"
-  | "join_requests"
-  | "approvals"
-  | "failed_runs"
-  | "alerts";
+type InboxCategoryFilter = "everything" | "issues_i_touched" | "join_requests" | "approvals" | "failed_runs" | "alerts";
 /** Telemetry-strip filter keys; "none" shows everything. */
 type TelemetryFilter = "none" | "approvals" | "failed" | "joins" | "alerts" | "live";
-type SectionKey =
-  | "work_items"
-  | "join_requests"
-  | "alerts";
+type SectionKey = "work_items" | "join_requests" | "alerts";
 
 type TriageItem = InboxWorkItem;
 type TriageKind = TriageItem["kind"];
@@ -208,94 +183,136 @@ function summarizeItem(item: TriageItem, lang: ReturnType<typeof useCompanyLangu
   };
 }
 
-/** Compact scannable master-list row with Combo 1 status pulses. */
-function TriageListRow({ item, summary, selected, live, onSelect, onRetry, retryDisabled, retrying, retryTitle, retryLabel }: {
-  item: TriageItem;
-  summary: TriageSummary;
-  selected: boolean;
-  live: boolean;
-  onSelect: () => void;
-  /** Present only on failed_run rows; renders the inline retry chip. */
-  onRetry?: () => void;
-  retryDisabled?: boolean;
-  retrying?: boolean;
-  retryTitle?: string;
-  retryLabel?: string;
+function updateIdSet(setter: Dispatch<SetStateAction<Set<string>>>, ids: readonly string[], add: boolean) {
+  if (ids.length === 0) return;
+  setter((prev) => {
+    const next = new Set(prev);
+    for (const id of ids) {
+      if (add) next.add(id);
+      else next.delete(id);
+    }
+    return next;
+  });
+}
+
+/** Compact scannable master-list row with Combo 1 status pulses and touch-safe quick actions. */
+function TriageListRow({
+  item, summary, selected, checked, live, onSelect, onToggleCheck,
+  onApprove, approveDisabled, approveTitle,
+  onRetry, retryDisabled, retrying, retryTitle, retryLabel,
+  onArchive, archiveDisabled, archiveTitle,
+}: {
+  item: TriageItem; summary: TriageSummary; selected: boolean; checked?: boolean; live: boolean;
+  onSelect: () => void; onToggleCheck?: (shiftKey: boolean) => void;
+  onApprove?: () => void; approveDisabled?: boolean; approveTitle?: string;
+  onRetry?: () => void; retryDisabled?: boolean; retrying?: boolean; retryTitle?: string; retryLabel?: string;
+  onArchive?: () => void; archiveDisabled?: boolean; archiveTitle?: string;
 }) {
   const retryable = item.kind === "failed_run" && !!onRetry;
   const category = CATEGORY[item.kind];
   const indicatorClass = live
     ? "bg-emerald-700 animate-pulse dark:bg-emerald-300"
     : item.kind === "failed_run"
-      ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.7)] animate-pulse dark:bg-[#f87171]"
+      ? "bg-rose-500 shadow-[0_0_8px_rgba(248,113,113,0.7)] animate-pulse dark:bg-destructive"
       : item.kind === "approval" && summary.unread
-        ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.65)] animate-pulse dark:bg-[#f59e0b]"
+        ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.65)] animate-pulse dark:bg-amber-400"
         : summary.unread
           ? "bg-blue-500 shadow-[0_0_6px_rgba(96,165,250,0.65)] dark:bg-[var(--pw-cobalt)]"
           : "bg-transparent";
+  const rowActionBtn =
+    "inline-flex min-h-9 min-w-9 cursor-pointer items-center justify-center rounded-md border opacity-100 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-7 sm:min-w-7 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100";
   return (
-    <li className="relative">
+    <li
+      className={cn(
+        "group relative flex items-stretch border-b border-border/70 transition-colors last:border-b-0",
+        selected
+          ? "bg-primary/10 shadow-[inset_2px_0_0_var(--pw-cobalt)]"
+          : checked
+            ? "bg-accent/40"
+            : "hover:bg-accent/40",
+      )}
+    >
+      {onToggleCheck && (
+        <div className="flex shrink-0 items-center pl-2.5">
+          <InboxSelectCheckbox checked={!!checked} ariaLabel={`Select ${summary.title}`} onToggle={onToggleCheck} />
+        </div>
+      )}
       <button
         type="button"
         onClick={onSelect}
         data-triage-key={triageKey(item)}
         aria-current={selected ? "true" : undefined}
-        className={cn(
-          "grid w-full cursor-pointer grid-cols-[0.625rem_minmax(0,1fr)] items-start gap-x-2.5 border-b border-slate-200/75 px-3.5 py-2.5 text-left transition-colors last:border-b-0 dark:border-white/[0.06]",
-          retryable && "pr-[4.75rem]",
-          selected
-            ? "bg-blue-50/80 shadow-[inset_2px_0_0_var(--pw-cobalt)] dark:bg-[var(--pw-cobalt)]/12 dark:shadow-[inset_2px_0_0_var(--pw-cobalt)]"
-            : "hover:bg-slate-50/90 dark:hover:bg-[#141b29]",
-        )}
+        className="grid min-w-0 flex-1 cursor-pointer grid-cols-[0.625rem_minmax(0,1fr)] items-start gap-x-2.5 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className={cn("mt-[6px] h-2 w-2 rounded-full", indicatorClass)} aria-hidden="true" />
         <span className="block min-w-0">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className={cn(PILL, category.className)}>{category.label}</span>
-            <span className={cn("min-w-0 truncate text-xs", summary.unread ? "font-semibold text-slate-950 dark:text-[#edf2fb]" : "font-medium text-slate-700 dark:text-[#cbd5e1]")}>
+            <span className={cn("min-w-0 truncate text-xs", summary.unread ? "font-semibold text-foreground" : "font-medium text-muted-foreground")}>
               {summary.title}
             </span>
           </span>
-          <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500 tabular-nums dark:text-[#8b97ad]">
+          <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
             {live && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-700/35 bg-emerald-700/10 px-1.5 py-px text-[10px] font-semibold text-emerald-700 dark:border-emerald-300/35 dark:bg-emerald-300/12 dark:text-emerald-300">
                 <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-700 animate-pulse dark:bg-emerald-300" />
                 Live
               </span>
             )}
-            <span className="min-w-0 truncate font-medium text-slate-700 dark:text-[#cbd5e1]">{summary.agent}</span>
+            <span className="min-w-0 truncate font-medium text-foreground/80">{summary.agent}</span>
             <span className="shrink-0 opacity-50">·</span>
             <span className="shrink-0">{summary.time}</span>
           </span>
         </span>
       </button>
-      {retryable && (
-        <button
-          type="button"
-          data-testid="inbox-row-retry"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (!retryDisabled && !retrying) onRetry!();
-          }}
-          disabled={retryDisabled}
-          title={retryTitle}
-          className="absolute right-2 top-2 z-[1] inline-flex items-center gap-1 rounded-md border border-destructive/40 bg-background/90 px-1.5 py-0.5 text-[10px] font-semibold text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-card/90"
-        >
-          <RotateCcw className="size-3" aria-hidden="true" />
-          {retrying ? "Retrying…" : retryLabel ?? "Retry"}
-        </button>
-      )}
+      <div className="flex shrink-0 items-center gap-1 pr-2">
+        {onApprove && (
+          <button
+            type="button"
+            data-testid="inbox-row-approve"
+            aria-label={`Approve ${summary.title}`}
+            disabled={approveDisabled}
+            title={approveTitle}
+            onClick={(event) => { event.stopPropagation(); if (!approveDisabled) onApprove(); }}
+            className={cn(rowActionBtn, "border-primary/40 bg-background/90 text-primary hover:bg-primary/10")}
+          >
+            <Check className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+        {retryable && (
+          <button
+            type="button"
+            data-testid="inbox-row-retry"
+            onClick={(event) => { event.stopPropagation(); if (!retryDisabled && !retrying) onRetry!(); }}
+            disabled={retryDisabled}
+            title={retryTitle}
+            className="inline-flex min-h-9 items-center gap-1 rounded-md border border-destructive/40 bg-background/90 px-2 py-1 text-[10px] font-semibold text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-7 sm:px-1.5 sm:py-0.5"
+          >
+            <RotateCcw className="size-3" aria-hidden="true" />
+            {retrying ? "Retrying…" : retryLabel ?? "Retry"}
+          </button>
+        )}
+        {onArchive && (
+          <button
+            type="button"
+            data-testid="inbox-row-archive"
+            aria-label={item.kind === "issue" ? `Archive ${summary.title}` : `Dismiss ${summary.title}`}
+            disabled={archiveDisabled}
+            title={archiveTitle}
+            onClick={(event) => { event.stopPropagation(); if (!archiveDisabled) onArchive(); }}
+            className={cn(rowActionBtn, "border-border bg-background/90 text-muted-foreground hover:bg-accent hover:text-foreground")}
+          >
+            <Archive className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
     </li>
   );
 }
 
 function DetailTop({ item }: { item: TriageItem }) {
   const category = CATEGORY[item.kind];
-  const ref = item.kind === "issue"
-    ? item.issue.identifier ?? item.issue.id.slice(0, 8)
-    : item.kind === "approval"
-      ? item.approval.id.slice(0, 8)
-      : item.run.id.slice(0, 8);
+  const ref = item.kind === "issue" ? item.issue.identifier ?? item.issue.id.slice(0, 8) : item.kind === "approval" ? item.approval.id.slice(0, 8) : item.run.id.slice(0, 8);
   return (
     <div className="flex min-w-0 items-center gap-2">
       <span className={cn(PILL, category.className)}>{category.label}</span>
@@ -305,26 +322,11 @@ function DetailTop({ item }: { item: TriageItem }) {
 }
 
 /** Right pane: vertical flex column, scrolling body, action bar pinned at the bottom. */
-function DetailPane({ shown, onBack, actionBar, children }: {
-  shown: boolean;
-  onBack: () => void;
-  actionBar: ReactNode;
-  children: ReactNode;
-}) {
+function DetailPane({ shown, onBack, actionBar, children }: { shown: boolean; onBack: () => void; actionBar: ReactNode; children: ReactNode }) {
   return (
-    <section
-      aria-label="Inbox detail"
-      data-testid="inbox-detail"
-      className={cn(
-        TACTILE_SURFACE,
-        "min-w-0 flex-col overflow-hidden lg:flex lg:h-[calc(100dvh-5.75rem)]",
-        shown ? "flex" : "hidden",
-      )}
-    >
+    <section aria-label="Inbox detail" data-testid="inbox-detail" className={cn(TACTILE_SURFACE, "min-w-0 flex-col overflow-hidden lg:flex lg:h-[calc(100dvh-5.75rem)]", shown ? "flex" : "hidden")}>
       <div className="rounded-t-[12px] border-b border-slate-200/80 bg-slate-50/95 px-3 py-1.5 dark:border-white/[0.06] dark:bg-[#090c12]/95 lg:hidden">
-        <Button type="button" variant="ghost" size="xs" onClick={onBack}>
-          ← Back to list
-        </Button>
+        <Button type="button" variant="ghost" size="xs" onClick={onBack}>← Back to list</Button>
       </div>
       <div className="min-w-0 flex-1 p-5 lg:overflow-y-auto">{children}</div>
       <div className="sticky bottom-0 flex flex-none flex-wrap items-center gap-2 rounded-b-[12px] border-t border-slate-200/80 bg-slate-50/95 px-4 py-2.5 backdrop-blur dark:border-white/[0.06] dark:bg-[#090c12]/95">
@@ -355,110 +357,59 @@ export function Inbox() {
   const archiveToastSeqRef = useRef(0);
 
   const pathSegment = location.pathname.split("/").pop() ?? "recent";
-  const tab: InboxTab =
-    pathSegment === "all" || pathSegment === "unread" ? pathSegment : "recent";
+  const tab: InboxTab = pathSegment === "all" || pathSegment === "unread" ? pathSegment : "recent";
   const issueLinkState = useMemo(
-    () =>
-      createIssueDetailLocationState(
-        "Inbox",
-        `${location.pathname}${location.search}${location.hash}`,
-      ),
+    () => createIssueDetailLocationState("Inbox", `${location.pathname}${location.search}${location.hash}`),
     [location.pathname, location.search, location.hash],
   );
 
-  const { data: agents } = useQuery({
-    queryKey: queryKeys.agents.list(selectedCompanyId!),
-    queryFn: () => agentsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
-  });
+  const { data: agents } = useQuery({ queryKey: queryKeys.agents.list(selectedCompanyId!), queryFn: () => agentsApi.list(selectedCompanyId!), enabled: !!selectedCompanyId, placeholderData: keepPreviousData });
+  useEffect(() => { setBreadcrumbs([{ label: "Inbox" }]); }, [setBreadcrumbs]);
+  useEffect(() => { saveLastInboxTab(tab); }, [tab]);
 
-  useEffect(() => {
-    setBreadcrumbs([{ label: "Inbox" }]);
-  }, [setBreadcrumbs]);
-
-  useEffect(() => {
-    saveLastInboxTab(tab);
-  }, [tab]);
-
-  const {
-    data: approvals,
-    isLoading: isApprovalsLoading,
-    error: approvalsError,
-  } = useQuery({
+  const { data: approvals, isLoading: isApprovalsLoading, error: approvalsError } = useQuery({
     queryKey: queryKeys.approvals.list(selectedCompanyId!),
     queryFn: () => approvalsApi.list(selectedCompanyId!),
     enabled: !!selectedCompanyId,
     placeholderData: keepPreviousData,
   });
 
-  const {
-    data: joinRequests = [],
-    isLoading: isJoinRequestsLoading,
-  } = useQuery({
+  const { data: joinRequests = [], isLoading: isJoinRequestsLoading } = useQuery({
     queryKey: queryKeys.access.joinRequests(selectedCompanyId!),
     queryFn: async () => {
-      try {
-        return await accessApi.listJoinRequests(selectedCompanyId!, "pending_approval");
-      } catch (err) {
-        if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
-          return [];
-        }
-        throw err;
-      }
+      try { return await accessApi.listJoinRequests(selectedCompanyId!, "pending_approval"); }
+      catch (err) { if (err instanceof ApiError && (err.status === 403 || err.status === 401)) return []; throw err; }
     },
-    enabled: !!selectedCompanyId,
-    retry: false,
-    placeholderData: keepPreviousData,
+    enabled: !!selectedCompanyId, retry: false, placeholderData: keepPreviousData,
   });
 
-  const { data: dashboard, isLoading: isDashboardLoading } = useQuery({
-    queryKey: queryKeys.dashboard(selectedCompanyId!),
-    queryFn: () => dashboardApi.summary(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
-  });
+  const { data: dashboard, isLoading: isDashboardLoading } = useQuery({ queryKey: queryKeys.dashboard(selectedCompanyId!), queryFn: () => dashboardApi.summary(selectedCompanyId!), enabled: !!selectedCompanyId, placeholderData: keepPreviousData });
 
-  // Bounded to active work items (same filter and cache key as Dashboard). The full unfiltered
-  // list (~10.5k rows / 64MB JSON) was only read to title failed runs, and attention items are
-  // restricted server-side to unresolved issues, which the active statuses cover.
-  const { data: issues, isLoading: isIssuesLoading } = useQuery({
-    queryKey: queryKeys.issues.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    queryFn: () => issuesApi.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
-  });
-  const {
-    data: touchedIssuesRaw = [],
-    isLoading: isTouchedIssuesLoading,
-  } = useQuery({
+  // Bounded to active work items (same filter and cache key as Dashboard).
+  const { data: issues, isLoading: isIssuesLoading } = useQuery({ queryKey: queryKeys.issues.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }), queryFn: () => issuesApi.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }), enabled: !!selectedCompanyId, placeholderData: keepPreviousData });
+  const { data: touchedIssuesRaw = [], isLoading: isTouchedIssuesLoading } = useQuery({
     queryKey: queryKeys.issues.listTouchedByMe(selectedCompanyId!),
-    queryFn: () =>
-      issuesApi.list(selectedCompanyId!, {
-        touchedByUserId: "me",
-        status: "backlog,todo,in_progress,in_review,blocked,done",
-      }),
-    enabled: !!selectedCompanyId,
-    placeholderData: keepPreviousData,
+    queryFn: () => issuesApi.list(selectedCompanyId!, { touchedByUserId: "me", status: "backlog,todo,in_progress,in_review,blocked,done" }),
+    enabled: !!selectedCompanyId, placeholderData: keepPreviousData,
   });
 
-  const {
-    isLoading: isRunsLoading,
-    attentionItems,
-    liveIssueIds,
-    hasMore: attentionHasMore,
-    loadingMore: attentionLoading,
-    loadMore: loadMoreAttention,
-  } = useInboxHeartbeatData(selectedCompanyId);
+  const { isLoading: isRunsLoading, attentionItems, liveIssueIds, hasMore: attentionHasMore, loadingMore: attentionLoading, loadMore: loadMoreAttention } = useInboxHeartbeatData(selectedCompanyId);
+
+  const [fadingOutIssues, setFadingOutIssues] = useState<Set<string>>(() => new Set());
+  const [optimisticArchivedIds, setOptimisticArchivedIds] = useState<Set<string>>(() => new Set());
+  const [bulkSelectedKeys, setBulkSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [bulkPending, setBulkPending] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const lastBulkKeyRef = useRef<string | null>(null);
 
   const touchedIssues = useMemo(() => getRecentTouchedIssues(touchedIssuesRaw), [touchedIssuesRaw]);
   const unreadTouchedIssues = useMemo(
-    () => touchedIssues.filter((issue) => issue.isUnreadForMe),
-    [touchedIssues],
+    () => touchedIssues.filter((issue) => issue.isUnreadForMe && !optimisticArchivedIds.has(issue.id)),
+    [touchedIssues, optimisticArchivedIds],
   );
   const issuesToRender = useMemo(
-    () => (tab === "unread" ? unreadTouchedIssues : touchedIssues),
-    [tab, touchedIssues, unreadTouchedIssues],
+    () => (tab === "unread" ? unreadTouchedIssues : touchedIssues.filter((issue) => !optimisticArchivedIds.has(issue.id))),
+    [tab, touchedIssues, unreadTouchedIssues, optimisticArchivedIds],
   );
 
   const agentById = useMemo(() => {
@@ -492,19 +443,12 @@ export function Inbox() {
         .filter((approval) => !dismissed.has(archivedApprovalKey(approval))),
     [approvals, tab, allApprovalFilter, dismissed],
   );
-  const showJoinRequestsCategory =
-    allCategoryFilter === "everything" || allCategoryFilter === "join_requests";
-  const showTouchedCategory =
-    allCategoryFilter === "everything" || allCategoryFilter === "issues_i_touched";
-  const showApprovalsCategory =
-    allCategoryFilter === "everything" || allCategoryFilter === "approvals";
-  const showFailedRunsCategory =
-    allCategoryFilter === "everything" || allCategoryFilter === "failed_runs";
+  const showJoinRequestsCategory = allCategoryFilter === "everything" || allCategoryFilter === "join_requests";
+  const showTouchedCategory = allCategoryFilter === "everything" || allCategoryFilter === "issues_i_touched";
+  const showApprovalsCategory = allCategoryFilter === "everything" || allCategoryFilter === "approvals";
+  const showFailedRunsCategory = allCategoryFilter === "everything" || allCategoryFilter === "failed_runs";
   const showAlertsCategory = allCategoryFilter === "everything" || allCategoryFilter === "alerts";
-  const failedRunsForTab = useMemo(() => {
-    if (tab === "all" && !showFailedRunsCategory) return [];
-    return failedRuns;
-  }, [failedRuns, tab, showFailedRunsCategory]);
+  const failedRunsForTab = useMemo(() => (tab === "all" && !showFailedRunsCategory ? [] : failedRuns), [failedRuns, tab, showFailedRunsCategory]);
 
   const workItemsToRender = useMemo(
     () =>
@@ -547,30 +491,18 @@ export function Inbox() {
 
   const approveMutation = useMutation({
     mutationFn: (id: string) => approvalsApi.approve(approvals!.find(a => a.id === id)!),
-    onSuccess: (_approval, id) => {
-      setActionError(null);
-      queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) });
-      navigate(`/approvals/${id}?resolved=approved`);
-    },
-    onError: (err) => {
-      setActionError(err instanceof Error ? err.message : "Failed to approve");
-    },
+    onSuccess: (_approval, id) => { setActionError(null); queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) }); navigate(`/approvals/${id}?resolved=approved`); },
+    onError: (err) => setActionError(err instanceof Error ? err.message : "Failed to approve"),
   });
 
   const rejectMutation = useMutation({
     mutationFn: (id: string) => approvalsApi.reject(approvals!.find(a => a.id === id)!),
-    onSuccess: () => {
-      setActionError(null);
-      queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) });
-    },
-    onError: (err) => {
-      setActionError(err instanceof Error ? err.message : "Failed to reject");
-    },
+    onSuccess: () => { setActionError(null); queryClient.invalidateQueries({ queryKey: queryKeys.approvals.list(selectedCompanyId!) }); },
+    onError: (err) => setActionError(err instanceof Error ? err.message : "Failed to reject"),
   });
 
   const approveJoinMutation = useMutation({
-    mutationFn: (joinRequest: JoinRequest) =>
-      accessApi.approveJoinRequest(selectedCompanyId!, joinRequest.id),
+    mutationFn: (joinRequest: JoinRequest) => accessApi.approveJoinRequest(selectedCompanyId!, joinRequest.id),
     onSuccess: () => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.access.joinRequests(selectedCompanyId!) });
@@ -578,22 +510,17 @@ export function Inbox() {
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId!) });
       queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
     },
-    onError: (err) => {
-      setActionError(err instanceof Error ? err.message : "Failed to approve join request");
-    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : "Failed to approve join request"),
   });
 
   const rejectJoinMutation = useMutation({
-    mutationFn: (joinRequest: JoinRequest) =>
-      accessApi.rejectJoinRequest(selectedCompanyId!, joinRequest.id),
+    mutationFn: (joinRequest: JoinRequest) => accessApi.rejectJoinRequest(selectedCompanyId!, joinRequest.id),
     onSuccess: () => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.access.joinRequests(selectedCompanyId!) });
       queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId!) });
     },
-    onError: (err) => {
-      setActionError(err instanceof Error ? err.message : "Failed to reject join request");
-    },
+    onError: (err) => setActionError(err instanceof Error ? err.message : "Failed to reject join request"),
   });
 
   const [retryingRunIds, setRetryingRunIds] = useState<Set<string>>(new Set());
@@ -639,8 +566,6 @@ export function Inbox() {
     },
   });
 
-  const [fadingOutIssues, setFadingOutIssues] = useState<Set<string>>(new Set());
-
   const invalidateInboxIssueQueries = () => {
     if (!selectedCompanyId) return;
     queryClient.invalidateQueries({ queryKey: queryKeys.issues.listTouchedByMe(selectedCompanyId) });
@@ -648,48 +573,36 @@ export function Inbox() {
     queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId) });
   };
 
+  const markIssuesReadInCache = (issueIds: readonly string[]) => {
+    if (!selectedCompanyId || issueIds.length === 0) return;
+    const idSet = new Set(issueIds);
+    queryClient.setQueryData<Issue[]>(queryKeys.issues.listTouchedByMe(selectedCompanyId), (prev) =>
+      prev ? prev.map((issue) => (idSet.has(issue.id) ? { ...issue, isUnreadForMe: false } : issue)) : prev,
+    );
+  };
+
+  const rollbackOptimisticIssues = (issueIds: readonly string[], err: unknown) => {
+    updateIdSet(setOptimisticArchivedIds, issueIds, false);
+    updateIdSet(setFadingOutIssues, issueIds, false);
+    const message = err instanceof Error ? err.message : "Could not archive inbox item.";
+    setActionError(message);
+    toast?.pushToast({ title: "Failed to archive item", body: message, tone: "error" });
+  };
+
   const markReadMutation = useMutation({
     mutationFn: (id: string) => issuesApi.markRead(id),
-    onMutate: (id) => {
-      setFadingOutIssues((prev) => new Set(prev).add(id));
-    },
-    onSuccess: () => {
-      invalidateInboxIssueQueries();
-    },
-    onSettled: (_data, _error, id) => {
-      setTimeout(() => {
-        setFadingOutIssues((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-      }, 300);
-    },
+    onMutate: (id) => { updateIdSet(setOptimisticArchivedIds, [id], true); updateIdSet(setFadingOutIssues, [id], true); },
+    onSuccess: (_data, id) => { markIssuesReadInCache([id]); updateIdSet(setOptimisticArchivedIds, [id], false); invalidateInboxIssueQueries(); },
+    onError: (err, id) => rollbackOptimisticIssues([id], err),
+    onSettled: (_data, _error, id) => { setTimeout(() => updateIdSet(setFadingOutIssues, [id], false), 300); },
   });
 
   const markAllReadMutation = useMutation({
-    mutationFn: async (issueIds: string[]) => {
-      await Promise.all(issueIds.map((issueId) => issuesApi.markRead(issueId)));
-    },
-    onMutate: (issueIds) => {
-      setFadingOutIssues((prev) => {
-        const next = new Set(prev);
-        for (const issueId of issueIds) next.add(issueId);
-        return next;
-      });
-    },
-    onSuccess: () => {
-      invalidateInboxIssueQueries();
-    },
-    onSettled: (_data, _error, issueIds) => {
-      setTimeout(() => {
-        setFadingOutIssues((prev) => {
-          const next = new Set(prev);
-          for (const issueId of issueIds) next.delete(issueId);
-          return next;
-        });
-      }, 300);
-    },
+    mutationFn: async (issueIds: string[]) => { await Promise.all(issueIds.map((issueId) => issuesApi.markRead(issueId))); },
+    onMutate: (issueIds) => { updateIdSet(setOptimisticArchivedIds, issueIds, true); updateIdSet(setFadingOutIssues, issueIds, true); },
+    onSuccess: (_data, issueIds) => { markIssuesReadInCache(issueIds); updateIdSet(setOptimisticArchivedIds, issueIds, false); invalidateInboxIssueQueries(); },
+    onError: (err, issueIds) => rollbackOptimisticIssues(issueIds, err),
+    onSettled: (_data, _error, issueIds) => { setTimeout(() => updateIdSet(setFadingOutIssues, issueIds, false), 300); },
   });
 
   // ---- Master-detail selection ------------------------------------------------
@@ -730,7 +643,15 @@ export function Inbox() {
   };
 
   const dismissWithUndo = (dismissKey: string, body?: string) => {
-    dismiss(dismissKey);
+    try {
+      dismiss(dismissKey);
+    } catch (err) {
+      undismiss(dismissKey);
+      const message = err instanceof Error ? err.message : "Could not dismiss inbox item.";
+      setActionError(message);
+      toast?.pushToast({ title: "Failed to dismiss item", body: message, tone: "error" });
+      return;
+    }
     toast?.pushToast({
       title: "Archived",
       body,
@@ -763,48 +684,105 @@ export function Inbox() {
     return true;
   };
 
-  // j/k navigate · Enter/o open · a approve · r retry · x dismiss. Reads the latest list through a ref
-  // so the listener is bound once; never fires while typing or when a modal dialog is open.
-  const shortcutsRef = useRef({ keys: triageKeys, items: triageItems, selectedKey, approveItem, archiveItem, openItem, retryItem, selectedIndex });
-  shortcutsRef.current = { keys: triageKeys, items: triageItems, selectedKey, approveItem, archiveItem, openItem, retryItem, selectedIndex };
+  const canBulkSelect = canWrite !== false;
+  const activeBulkKeys = useMemo(() => {
+    if (!canBulkSelect || bulkSelectedKeys.size === 0) return new Set<string>();
+    const visible = new Set(triageKeys);
+    const next = new Set<string>();
+    for (const key of bulkSelectedKeys) if (visible.has(key)) next.add(key);
+    return next;
+  }, [canBulkSelect, bulkSelectedKeys, triageKeys]);
 
-  useEffect(() => {
-    const isInteractiveNonTriageTarget = (target: EventTarget | null) => {
-      const el = target as HTMLElement | null;
-      if (!el || typeof el.closest !== "function" || el.closest("[data-triage-key]")) return false;
-      return Boolean(el.closest('a[href], button, [role="button"], [role="tab"], [role="combobox"], [role="menuitem"]'));
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-      if (isInboxShortcutBlocked(event.target)) return;
-      const { keys, items, selectedKey, approveItem, archiveItem, openItem, retryItem, selectedIndex } = shortcutsRef.current;
-      if (keys.length === 0) return;
-      const key = event.key.toLowerCase();
-      if (key === "j" || key === "k") {
-        event.preventDefault();
-        const current = keys.indexOf(selectedKey ?? "");
-        setPickedKey(keys[(current + (key === "j" ? 1 : -1) + keys.length) % keys.length]);
-        return;
+  const selectedBulkItems = useMemo(
+    () => triageItems.filter((item) => activeBulkKeys.has(triageKey(item))),
+    [triageItems, activeBulkKeys],
+  );
+  const bulkArchiveableItems = useMemo(
+    () => selectedBulkItems.filter((item) => item.kind !== "issue" || (item.issue.isUnreadForMe && !fadingOutIssues.has(item.issue.id))),
+    [selectedBulkItems, fadingOutIssues],
+  );
+  const bulkUnreadIssues = useMemo(
+    () => selectedBulkItems.filter((item): item is Extract<TriageItem, { kind: "issue" }> => item.kind === "issue" && !!item.issue.isUnreadForMe && !fadingOutIssues.has(item.issue.id)),
+    [selectedBulkItems, fadingOutIssues],
+  );
+  const allVisibleSelected = triageKeys.length > 0 && activeBulkKeys.size === triageKeys.length;
+  const someVisibleSelected = activeBulkKeys.size > 0 && !allVisibleSelected;
+
+  const clearBulkSelection = () => { setBulkSelectedKeys(new Set()); lastBulkKeyRef.current = null; setBulkError(null); };
+  const toggleBulkKey = (key: string, shiftKey: boolean) => {
+    if (!canBulkSelect) return;
+    setBulkSelectedKeys((prev) => {
+      if (shiftKey && lastBulkKeyRef.current) return selectInboxRange(triageKeys, lastBulkKeyRef.current, key, prev);
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    lastBulkKeyRef.current = key;
+  };
+  const toggleSelectAll = () => {
+    if (!canBulkSelect) return;
+    if (allVisibleSelected) clearBulkSelection();
+    else { setBulkSelectedKeys(new Set(triageKeys)); lastBulkKeyRef.current = triageKeys[triageKeys.length - 1] ?? null; }
+  };
+
+  const runBulkAction = async (mode: "archive" | "mark_read") => {
+    const targets = mode === "archive" ? bulkArchiveableItems : bulkUnreadIssues;
+    if (!canBulkSelect || bulkPending || targets.length === 0) return;
+    setBulkPending(true);
+    setBulkError(null);
+    const issueIds = targets.filter((i): i is Extract<TriageItem, { kind: "issue" }> => i.kind === "issue").map((i) => i.issue.id);
+    updateIdSet(setOptimisticArchivedIds, issueIds, true);
+    updateIdSet(setFadingOutIssues, issueIds, true);
+    const dismissedKeys: string[] = [];
+    try {
+      const { succeeded, failed } = await runBoundedSettled(targets, async (item) => {
+        if (item.kind === "issue") { await issuesApi.markRead(item.issue.id); return; }
+        const key = item.kind === "failed_run" ? `run:${item.run.id}` : archivedApprovalKey(item.approval);
+        dismiss(key);
+        dismissedKeys.push(key);
+      });
+      const okIssueIds = succeeded.filter((i): i is Extract<TriageItem, { kind: "issue" }> => i.kind === "issue").map((i) => i.issue.id);
+      const badIssueIds = failed.map((f) => f.item).filter((i): i is Extract<TriageItem, { kind: "issue" }> => i.kind === "issue").map((i) => i.issue.id);
+      updateIdSet(setOptimisticArchivedIds, [...okIssueIds, ...badIssueIds], false);
+      updateIdSet(setFadingOutIssues, [...okIssueIds, ...badIssueIds], false);
+      if (okIssueIds.length > 0) { markIssuesReadInCache(okIssueIds); invalidateInboxIssueQueries(); }
+      const okKeys = new Set(succeeded.map(triageKey));
+      if (okKeys.size > 0) setBulkSelectedKeys((prev) => new Set([...prev].filter((k) => !okKeys.has(k))));
+      const past = mode === "archive" ? "Archived" : "Marked read";
+      const verb = mode === "archive" ? "archive" : "mark read";
+      if (failed.length > 0) {
+        const msg = succeeded.length > 0 ? `${past} ${succeeded.length}, ${failed.length} failed` : `Failed to ${verb} ${failed.length} item${failed.length === 1 ? "" : "s"}`;
+        setBulkError(msg);
+        toast?.pushToast({ title: msg, body: failed[0]?.reason instanceof Error ? failed[0].reason.message : undefined, tone: succeeded.length > 0 ? "warn" : "error" });
+      } else if (dismissedKeys.length > 0) {
+        toast?.pushToast({
+          title: `Archived ${succeeded.length} item${succeeded.length === 1 ? "" : "s"}`,
+          dedupeKey: `inbox-bulk-archive:${++archiveToastSeqRef.current}`,
+          action: { label: "Undo", onClick: () => dismissedKeys.forEach(undismiss) },
+        });
+      } else if (succeeded.length > 0) {
+        toast?.pushToast({ title: `${past} ${succeeded.length} item${succeeded.length === 1 ? "" : "s"}`, tone: "success" });
       }
-      const item = selectedIndex >= 0 ? items[selectedIndex] : null;
-      if (!item) return;
-      if (key === "a") {
-        event.preventDefault();
-        approveItem(item);
-      } else if (key === "x") {
-        event.preventDefault();
-        archiveItem(item, selectedIndex);
-      } else if (key === "o" || event.key === "Enter") {
-        if (event.key === "Enter" && isInteractiveNonTriageTarget(event.target)) return;
-        event.preventDefault();
-        openItem(item);
-      } else if (key === "r") {
-        if (retryItem(item)) event.preventDefault();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    } finally {
+      setBulkPending(false);
+    }
+  };
+
+  const selectFilterSlot = (slot: InboxFilterSlot) => {
+    if (slot === 1) { setTelemetryFilter("none"); navigate("/inbox/recent"); }
+    else if (slot === 2) { setTelemetryFilter("none"); navigate("/inbox/unread"); }
+    else if (slot === 3) { setTelemetryFilter("none"); navigate("/inbox/all"); }
+    else { setTelemetryFilter("approvals"); }
+  };
+
+  useInboxTriageShortcuts({
+    keys: triageKeys, items: triageItems, selectedKey, selectedIndex,
+    hasBulkSelection: activeBulkKeys.size > 0, hasPickedItem: pickedKey !== null,
+    onSelectKey: setPickedKey, onSelectFilterSlot: selectFilterSlot,
+    onApprove: approveItem, onArchive: archiveItem, onOpen: openItem, onRetry: retryItem,
+    onClearBulkSelection: clearBulkSelection, onClearPickedItem: () => setPickedKey(null),
+  });
 
   if (!selectedCompanyId) {
     return <EmptyState icon={InboxIcon} message="Select a company to view inbox." />;
@@ -837,24 +815,10 @@ export function Inbox() {
       showOnAll: showAlertsCategory && hasAlerts,
     });
 
-  const visibleSections = [
-    showAlertsSection ? "alerts" : null,
-    showJoinRequestsSection ? "join_requests" : null,
-    showWorkItemsSection ? "work_items" : null,
-  ].filter((key): key is SectionKey => key !== null);
-
-  const allLoaded =
-    !isJoinRequestsLoading &&
-    !isApprovalsLoading &&
-    !isDashboardLoading &&
-    !isIssuesLoading &&
-    !isTouchedIssuesLoading &&
-    !isRunsLoading;
-
+  const visibleSections = [showAlertsSection ? "alerts" : null, showJoinRequestsSection ? "join_requests" : null, showWorkItemsSection ? "work_items" : null].filter((key): key is SectionKey => key !== null);
+  const allLoaded = !isJoinRequestsLoading && !isApprovalsLoading && !isDashboardLoading && !isIssuesLoading && !isTouchedIssuesLoading && !isRunsLoading;
   const showSeparatorBefore = (key: SectionKey) => visibleSections.indexOf(key) > 0;
-  const unreadIssueIds = unreadTouchedIssues
-    .filter((issue) => !fadingOutIssues.has(issue.id))
-    .map((issue) => issue.id);
+  const unreadIssueIds = unreadTouchedIssues.filter((issue) => !fadingOutIssues.has(issue.id)).map((issue) => issue.id);
   const canMarkAllRead = unreadIssueIds.length > 0;
 
   const summaries = new Map<string, TriageSummary>();
@@ -892,7 +856,7 @@ export function Inbox() {
       : "Archive (dismiss from inbox)";
     nodes.push(
       <Button key="archive" type="button" size="xs" variant="outline" onClick={() => archiveItem(item, selectedIndex)} disabled={archiveDisabled} title={archiveTitle} data-testid="inbox-archive">
-        Archive<span className="ml-1.5 font-mono text-[10px] opacity-70">x</span>
+        Archive<span className="ml-1.5 font-mono text-[10px] opacity-70">e</span>
       </Button>,
     );
     nodes.push(
@@ -1087,7 +1051,7 @@ export function Inbox() {
   ];
 
   return (
-    <div className="space-y-2 tabular-nums">
+    <div className="space-y-2 tabular-nums" data-pw-number-shortcuts="page">
       <div className={STRIP_CLASS} role="group" aria-label="Inbox telemetry">
         <span className="cockpit-cell shrink-0"><InboxIcon className="h-3.5 w-3.5" aria-hidden /><span className="uppercase tracking-wide">Inbox</span></span>
         {inboxTelemetry.map((cell) => (
@@ -1205,7 +1169,17 @@ export function Inbox() {
                 )}
               >
                 <div className="sticky top-0 z-[1] flex items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/95 px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-slate-500 backdrop-blur dark:border-white/[0.06] dark:bg-[#090c12]/95 dark:text-[#8b97ad]">
-                  <span>{triageItems.length} item{triageItems.length === 1 ? "" : "s"} · {tabLabel}</span>
+                  <span className="flex items-center gap-2">
+                    {canBulkSelect && triageItems.length > 0 && (
+                      <InboxSelectCheckbox
+                        checked={allVisibleSelected ? true : someVisibleSelected ? "mixed" : false}
+                        ariaLabel={allVisibleSelected ? "Deselect all visible inbox items" : "Select all visible inbox items"}
+                        testId="inbox-select-all"
+                        onToggle={() => toggleSelectAll()}
+                      />
+                    )}
+                    <span>{triageItems.length} item{triageItems.length === 1 ? "" : "s"} · {tabLabel}</span>
+                  </span>
                   {selectedKey && <span className="hidden font-mono normal-case tracking-normal text-slate-700 dark:text-[#cbd5e1] lg:inline">{selectedIndex + 1} / {triageItems.length}</span>}
                 </div>
                 {triageItems.length === 0 ? (
@@ -1217,22 +1191,32 @@ export function Inbox() {
                   </div>
                 ) : (
                   <ul>
-                    {triageItems.map((item) => {
+                    {triageItems.map((item, idx) => {
                       const key = triageKey(item);
                       const retryRun = item.kind === "failed_run" ? item.run : null;
+                      const decidableApproval = item.kind === "approval" && isDecidableApproval(item.approval);
+                      const rowArchiveDisabled = item.kind === "issue" && (!item.issue.isUnreadForMe || fadingOutIssues.has(item.issue.id) || markReadMutation.isPending);
                       return (
                         <TriageListRow
                           key={key}
                           item={item}
                           summary={summaries.get(key)!}
                           selected={key === selectedKey}
+                          checked={activeBulkKeys.has(key)}
                           live={item.kind === "issue" && liveIssueIds.has(item.issue.id)}
                           onSelect={() => setPickedKey(key)}
+                          onToggleCheck={canBulkSelect ? (shiftKey) => toggleBulkKey(key, shiftKey) : undefined}
+                          onApprove={decidableApproval ? () => approveItem(item) : undefined}
+                          approveDisabled={!canAdmin || approveMutation.isPending || rejectMutation.isPending}
+                          approveTitle={!canAdmin ? adminRequiredTitle : "Approve"}
                           onRetry={retryRun ? () => retryRunMutation.mutate(retryRun) : undefined}
                           retryDisabled={!canWrite || (retryRun !== null && retryingRunIds.has(retryRun.id))}
                           retrying={retryRun !== null && retryingRunIds.has(retryRun.id)}
                           retryTitle={!canWrite ? writeRequiredTitle : undefined}
                           retryLabel={L(lang, { en: "Retry", ko: "재시도" })}
+                          onArchive={() => archiveItem(item, idx)}
+                          archiveDisabled={rowArchiveDisabled}
+                          archiveTitle={item.kind === "issue" ? (item.issue.isUnreadForMe ? "Archive (mark read)" : "Already read") : "Dismiss from inbox"}
                         />
                       );
                     })}
@@ -1240,28 +1224,19 @@ export function Inbox() {
                 )}
                 {attentionHasMore && (
                   <div className="border-t border-slate-200/80 px-3 py-2 text-center dark:border-white/[0.06]">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => void loadMoreAttention()}
-                      disabled={attentionLoading}
-                    >
+                    <Button type="button" variant="outline" size="xs" onClick={() => void loadMoreAttention()} disabled={attentionLoading}>
                       {attentionLoading ? "Loading…" : "Load more"}
                     </Button>
                   </div>
                 )}
                 <div className="hidden flex-wrap items-center gap-1.5 border-t border-slate-200/80 bg-slate-50/95 px-3.5 py-2 text-[11px] text-slate-500 dark:border-white/[0.06] dark:bg-[#090c12]/95 dark:text-[#8b97ad] lg:flex" data-testid="inbox-keyboard-hints">
-                  <Kbd>j</Kbd><Kbd>k</Kbd><span>navigate</span>
-                  <span aria-hidden="true">·</span>
-                  <Kbd>o</Kbd><span>open</span>
-                  <span aria-hidden="true">·</span>
-                  <Kbd>a</Kbd><span>approve</span>
-                  <span aria-hidden="true">·</span>
-                  <Kbd>r</Kbd><span>retry</span>
-                  <span aria-hidden="true">·</span>
-                  <Kbd>x</Kbd><span>dismiss</span>
-                  <span aria-hidden="true">·</span>
+                  <Kbd>1–4</Kbd><span>tabs</span><span aria-hidden="true">·</span>
+                  <Kbd>j</Kbd><Kbd>k</Kbd><span>nav</span><span aria-hidden="true">·</span>
+                  <Kbd>o</Kbd><span>open</span><span aria-hidden="true">·</span>
+                  <Kbd>a</Kbd><span>approve</span><span aria-hidden="true">·</span>
+                  <Kbd>r</Kbd><span>retry</span><span aria-hidden="true">·</span>
+                  <Kbd>e</Kbd><span>archive</span><span aria-hidden="true">·</span>
+                  <Kbd>Esc</Kbd><span>clear</span><span aria-hidden="true">·</span>
                   <Kbd>/</Kbd><span>filter</span>
                 </div>
               </div>
@@ -1304,23 +1279,10 @@ export function Inbox() {
                       )}
                     </div>
                     <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!canAdmin || approveJoinMutation.isPending || rejectJoinMutation.isPending}
-                        title={!canAdmin ? joinAdminRequiredTitle : undefined}
-                        className="disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={() => { if (!canAdmin) return; rejectJoinMutation.mutate(joinRequest); }}
-                      >
+                      <Button type="button" size="sm" variant="outline" disabled={!canAdmin || approveJoinMutation.isPending || rejectJoinMutation.isPending} title={!canAdmin ? joinAdminRequiredTitle : undefined} className="disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { if (!canAdmin) return; rejectJoinMutation.mutate(joinRequest); }}>
                         {L(lang, { en: "Reject", ko: "거절" })}
                       </Button>
-                      <Button
-                        size="sm"
-                        disabled={!canAdmin || approveJoinMutation.isPending || rejectJoinMutation.isPending}
-                        title={!canAdmin ? joinAdminRequiredTitle : undefined}
-                        className="disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={() => { if (!canAdmin) return; approveJoinMutation.mutate(joinRequest); }}
-                      >
+                      <Button type="button" size="sm" disabled={!canAdmin || approveJoinMutation.isPending || rejectJoinMutation.isPending} title={!canAdmin ? joinAdminRequiredTitle : undefined} className="disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { if (!canAdmin) return; approveJoinMutation.mutate(joinRequest); }}>
                         {L(lang, { en: "Approve", ko: "승인" })}
                       </Button>
                     </div>
@@ -1345,21 +1307,16 @@ export function Inbox() {
         <>
           {showSeparatorBefore("alerts") && <Separator />}
           <div>
-            <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8b97ad]">
-              Alerts
-            </h3>
+            <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Alerts</h3>
             <div className={cn(TACTILE_SURFACE, "divide-y divide-slate-200/75 overflow-hidden dark:divide-white/[0.06]")} aria-live="polite">
               {showAggregateAgentError && (
                 <InboxAlertRow to="/agents" tone="error" onDismiss={() => dismissWithUndo("alert:agent-errors", "Agent errors alert")}>
-                  <span className="font-semibold tabular-nums">{dashboard!.agents.error}</span>{" "}
-                  {dashboard!.agents.error === 1 ? "agent has" : "agents have"} errors
+                  <span className="font-semibold tabular-nums">{dashboard!.agents.error}</span> {dashboard!.agents.error === 1 ? "agent has" : "agents have"} errors
                 </InboxAlertRow>
               )}
               {showBudgetAlert && (
                 <InboxAlertRow to="/costs" tone="warn" onDismiss={() => dismissWithUndo("alert:budget", "Budget utilization alert")}>
-                  Budget at{" "}
-                  <span className="font-semibold tabular-nums">{dashboard!.costs.monthUtilizationPercent}%</span>{" "}
-                  utilization this month
+                  Budget at <span className="font-semibold tabular-nums">{dashboard!.costs.monthUtilizationPercent}%</span> utilization this month
                 </InboxAlertRow>
               )}
             </div>
@@ -1367,6 +1324,13 @@ export function Inbox() {
         </>
       )}
 
+      <InboxBulkBar
+        selectedCount={activeBulkKeys.size} archiveableCount={bulkArchiveableItems.length}
+        unreadIssueCount={bulkUnreadIssues.length} canWrite={canWrite} isPending={bulkPending} errorMessage={bulkError}
+        onArchiveSelected={() => void runBulkAction("archive")}
+        onMarkReadSelected={() => void runBulkAction("mark_read")}
+        onClear={clearBulkSelection}
+      />
     </div>
   );
 }
