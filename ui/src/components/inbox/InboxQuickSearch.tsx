@@ -1,16 +1,14 @@
 import { useEffect, useRef } from "react";
 import { Search, X } from "lucide-react";
-
-const MODAL_SELECTOR = '[role="dialog"][data-state="open"], [aria-modal="true"]';
+import {
+  hasOpenModal,
+  isEditableShortcutTarget,
+  isShortcutBlocked,
+} from "../../lib/shortcut-guard";
 
 /** True when global Inbox shortcuts must pause (open modal or editable target). */
 export function isInboxShortcutBlocked(target: EventTarget | null): boolean {
-  if (typeof document !== "undefined" && document.querySelector(MODAL_SELECTOR)) return true;
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  if (el.isContentEditable || el.getAttribute?.("contenteditable") === "true") return true;
-  if (typeof el.tagName === "string" && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
-  return Boolean(el.closest?.('[contenteditable="true"]'));
+  return hasOpenModal() || isEditableShortcutTarget(target);
 }
 
 /** Case-insensitive token match across a triage item's searchable text fields. */
@@ -33,8 +31,7 @@ export function InboxQuickSearch({ value, onChange, matchCount, totalCount }: In
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-      if (event.key !== "/" || isInboxShortcutBlocked(event.target)) return;
+      if (event.key !== "/" || isShortcutBlocked(event)) return;
       event.preventDefault();
       inputRef.current?.focus();
       inputRef.current?.select();

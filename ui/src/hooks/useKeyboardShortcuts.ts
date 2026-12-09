@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react";
+import {
+  OPEN_MODAL_SELECTOR,
+  hasOpenModal,
+  hasPageNumberShortcutScope,
+  isEditableShortcutTarget,
+} from "../lib/shortcut-guard";
 
-const OPEN_MODAL_SELECTOR =
-  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [aria-modal="true"]';
 const SHORTCUTS_DIALOG_ATTR = "data-shortcuts-dialog";
 const CHORD_TIMEOUT_MS = 1000;
 
@@ -29,13 +33,6 @@ export interface ShortcutHandlers {
   shortcutsOpen?: boolean;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (target instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) {
-    return true;
-  }
-  return target instanceof Element && target.closest('[contenteditable="true"], [contenteditable=""]') !== null;
-}
-
 function getOpenModals(): Element[] {
   return typeof document === "undefined" ? [] : Array.from(document.querySelectorAll(OPEN_MODAL_SELECTOR));
 }
@@ -61,16 +58,17 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing) return;
-      if (isEditableTarget(e.target)) {
+      if (isEditableShortcutTarget(e.target)) {
         clearChord();
         return;
       }
 
       const current = handlersRef.current;
-      const openModals = getOpenModals();
-      if (openModals.length > 0) {
+      if (hasOpenModal()) {
         clearChord();
-        const onlyShortcutsDialog = openModals.every((el) => el.hasAttribute(SHORTCUTS_DIALOG_ATTR));
+        const openModals = getOpenModals();
+        const onlyShortcutsDialog =
+          openModals.length > 0 && openModals.every((el) => el.hasAttribute(SHORTCUTS_DIALOG_ATTR));
         if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && onlyShortcutsDialog) {
           e.preventDefault();
           current.onOpenShortcuts?.();
@@ -105,6 +103,9 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
 
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         if (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4" || e.key === "5") {
+          if (e.key !== "5" && hasPageNumberShortcutScope()) {
+            return;
+          }
           e.preventDefault();
           current.onNavigateWorkspace?.(Number(e.key) as 1 | 2 | 3 | 4 | 5);
           return;
