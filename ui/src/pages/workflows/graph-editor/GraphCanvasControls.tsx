@@ -1,6 +1,7 @@
-import { type JSX, type PointerEvent, type SyntheticEvent } from "react";
+import { type CSSProperties, type JSX, type PointerEvent, type SyntheticEvent } from "react";
 import type { StepDraft } from "../step-draft.js";
 import { buttonDisabledStyle } from "../workflow-page-styles.js";
+import type { EdgeRouteStyle } from "./graphEdgeGeometry.js";
 import {
   graphCanvasEditToolDockStyle,
   graphCanvasEditToolLayerStyle,
@@ -61,16 +62,38 @@ export function GraphCanvasEditTools({
   );
 }
 
+function canvasToggleButtonStyle(active: boolean): CSSProperties {
+  return {
+    ...graphCanvasToolButtonStyle,
+    width: "auto",
+    padding: "0 8px",
+    fontSize: "11px",
+    fontWeight: active ? 800 : 600,
+    whiteSpace: "nowrap",
+    ...(active
+      ? { borderColor: "var(--pw-token-accent)", background: "var(--pw-token-accent-soft)", color: "var(--pw-token-accent-text)" }
+      : { color: "var(--pw-token-text-muted)" }),
+  };
+}
+
 export function GraphCanvasViewTools({
   canvasScale,
   selectedStep,
   setCanvasScaleFromPoint,
   runWorkbenchAction,
+  edgeRouteStyle = "elbow",
+  onEdgeRouteStyleChange,
+  snapToGrid = true,
+  onSnapToGridChange,
 }: {
   canvasScale: number;
   selectedStep: StepDraft | null;
   setCanvasScaleFromPoint: (nextScale: number, clientX?: number, clientY?: number) => void;
   runWorkbenchAction: (actionId: string) => void;
+  edgeRouteStyle?: EdgeRouteStyle;
+  onEdgeRouteStyleChange?: (style: EdgeRouteStyle) => void;
+  snapToGrid?: boolean;
+  onSnapToGridChange?: (snap: boolean) => void;
 }): JSX.Element {
   return (
     <div key="graph-canvas-view-tools-layer" style={graphCanvasViewToolLayerStyle}>
@@ -90,6 +113,23 @@ export function GraphCanvasViewTools({
             C
           </button>
         </div>
+        {onEdgeRouteStyleChange ? (
+          <div key="edge-route-tools" role="group" aria-label="연결선 스타일" style={graphCanvasToolGroupStyle}>
+            <button type="button" style={canvasToggleButtonStyle(edgeRouteStyle === "elbow")} aria-pressed={edgeRouteStyle === "elbow"} title="연결선 스타일 (E)" onClick={() => onEdgeRouteStyleChange("elbow")}>
+              엘보
+            </button>
+            <button type="button" style={canvasToggleButtonStyle(edgeRouteStyle === "bezier")} aria-pressed={edgeRouteStyle === "bezier"} title="연결선 스타일 (E)" onClick={() => onEdgeRouteStyleChange("bezier")}>
+              곡선
+            </button>
+          </div>
+        ) : null}
+        {onSnapToGridChange ? (
+          <div key="grid-snap-tools" role="group" aria-label="격자 스냅" style={graphCanvasToolGroupStyle}>
+            <button type="button" style={canvasToggleButtonStyle(snapToGrid)} aria-pressed={snapToGrid} title="16px 격자 스냅 (G · Alt로 일시 해제)" onClick={() => onSnapToGridChange(!snapToGrid)}>
+              격자
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

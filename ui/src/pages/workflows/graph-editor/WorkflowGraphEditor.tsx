@@ -9,7 +9,9 @@ import { WorkflowGraphTestDrawer } from "./GraphTestDrawer.js";
 import { graphShellStyle, graphWorkbenchResizeHandleStyle } from "./graphStyles.js";
 import { GraphDetailsDialog } from "./GraphDetailsDialog.js";
 import { noticeStyle } from "../workflow-page-styles.js";
-import { type GraphContextMenuState, type GraphNodeDragState } from "./graphUiUtils.js";
+import { type GraphContextMenuState } from "./graphUiUtils.js";
+import type { EdgeRouteStyle } from "./graphEdgeGeometry.js";
+import { useGraphNodeDrag } from "./useGraphNodeDrag.js";
 import { GraphTriggerSummaryCard } from "./GraphTriggerSummaryCard.js";
 import { GraphEmptyState } from "./GraphEmptyState.js";
 import { useRawStepJsonEditor } from "./useRawStepJsonEditor.js";
@@ -62,9 +64,8 @@ function WorkflowGraphEditor({
   const [graphContextMenu, setGraphContextMenu] = useState<GraphContextMenuState | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [pendingConnection, setPendingConnection] = useState<PendingWorkflowConnection | null>(null);
-  const [draggingStepId, setDraggingStepId] = useState<string | null>(null);
-  const graphNodeDragRef = React.useRef<GraphNodeDragState | null>(null);
-  const suppressNodeClickRef = React.useRef<string | null>(null);
+  const [edgeRouteStyle, setEdgeRouteStyle] = useState<EdgeRouteStyle>("elbow");
+  const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
   const graphAgents = useGraphAgents();
   const {
     graph, matchingNodeIds, selectedStep, selectedGraphNode, selectedStepIdForKeyboard,
@@ -133,6 +134,7 @@ function WorkflowGraphEditor({
     isCanvasPanning,
     setCanvasScaleFromPoint,
     centerCanvasOnGraphPoint,
+    fitCanvasToBounds,
     beginCanvasPan,
     handleCanvasPointerMove,
     endCanvasPan,
@@ -194,59 +196,26 @@ function WorkflowGraphEditor({
     setCanvasScaleFromPoint,
     centerCanvasOnGraphPoint,
     closeGraphContextMenu,
+    graphCanvasRef,
+    fitCanvasToBounds,
+    detailsOpen,
+    onToggleGridSnap: () => setSnapToGrid((prev) => !prev),
+    onToggleEdgeRouteStyle: () => setEdgeRouteStyle((prev) => (prev === "elbow" ? "bezier" : "elbow")),
   });
 
-  function beginNodeDrag(event: React.PointerEvent<HTMLButtonElement>, stepId: string, x: number, y: number): void {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    closeGraphContextMenu();
-    selectStep(stepId);
-    graphNodeDragRef.current = {
-      stepId,
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startX: x,
-      startY: y,
-      moved: false,
-    };
-    setDraggingStepId(stepId);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function handleNodePointerMove(event: React.PointerEvent<HTMLButtonElement>): void {
-    const drag = graphNodeDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const deltaX = (event.clientX - drag.startClientX) / canvasScale;
-    const deltaY = (event.clientY - drag.startClientY) / canvasScale;
-    if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) drag.moved = true;
-    updateStepGraphPosition(drag.stepId, drag.startX + deltaX, drag.startY + deltaY);
-  }
-
-  function endNodeDrag(event: React.PointerEvent<HTMLButtonElement>): void {
-    const drag = graphNodeDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (drag.moved) suppressNodeClickRef.current = drag.stepId;
-    graphNodeDragRef.current = null;
-    setDraggingStepId(null);
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture may already be released by the browser.
-    }
-  }
-
-  function handleNodeClick(event: React.MouseEvent<HTMLButtonElement>, stepId: string): void {
-    if (suppressNodeClickRef.current === stepId) {
-      suppressNodeClickRef.current = null;
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    event.stopPropagation();
-    selectStep(stepId);
-  }
+  const {
+    draggingStepId,
+    beginNodeDrag,
+    handleNodePointerMove,
+    endNodeDrag,
+    handleNodeClick,
+  } = useGraphNodeDrag({
+    canvasScale,
+    snapToGrid,
+    onSelectStep: selectStep,
+    onMoveNode: updateStepGraphPosition,
+    onCloseContextMenu: closeGraphContextMenu,
+  });
 
   function handleNodeDoubleClick(event: React.MouseEvent<HTMLButtonElement>, stepId: string): void {
     event.preventDefault();
@@ -375,6 +344,10 @@ function WorkflowGraphEditor({
         runCanvasContextAction={runCanvasContextAction}
         addAfter={addAfter}
         handleDeleteGraphObjectPointerDown={handleDeleteGraphObjectPointerDown}
+        edgeRouteStyle={edgeRouteStyle}
+        onEdgeRouteStyleChange={setEdgeRouteStyle}
+        snapToGrid={snapToGrid}
+        onSnapToGridChange={setSnapToGrid}
       />
 
       </div>

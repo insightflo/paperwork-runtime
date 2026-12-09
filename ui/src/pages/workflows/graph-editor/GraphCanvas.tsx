@@ -149,6 +149,9 @@ export function GraphCanvas({
   addAfter,
   handleDeleteGraphObjectPointerDown,
   edgeRouteStyle = "elbow",
+  onEdgeRouteStyleChange,
+  snapToGrid,
+  onSnapToGridChange,
 }: GraphCanvasProps): JSX.Element {
   const [hoveredNodeId, setHoveredNodeId] = React.useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = React.useState<string | null>(null);
@@ -443,7 +446,9 @@ export function GraphCanvas({
           addAfter={addAfter} handleDeleteGraphObjectPointerDown={handleDeleteGraphObjectPointerDown}
           stopGraphControlEvent={stopGraphControlEvent} />
         <GraphCanvasViewTools canvasScale={canvasScale} selectedStep={selectedStep}
-          setCanvasScaleFromPoint={setCanvasScaleFromPoint} runWorkbenchAction={runWorkbenchAction} />
+          setCanvasScaleFromPoint={setCanvasScaleFromPoint} runWorkbenchAction={runWorkbenchAction}
+          edgeRouteStyle={edgeRouteStyle} onEdgeRouteStyleChange={onEdgeRouteStyleChange}
+          snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange} />
       </div>
       <GraphCanvasStatusStrip workbenchSummary={workbenchSummary} canvasScale={canvasScale} logicalClassCounts={logicalClassCounts} />
     </div>
