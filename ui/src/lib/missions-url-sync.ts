@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizeMissionSort, type MissionSortField, type MissionSortOrder } from "./mission-sort";
 import type { MissionStatus } from "../api/missions";
 
-export type MissionStatusTab = "all" | "active" | "blocked" | "failed" | "completed";
+export type MissionStatusTab = "all" | "need" | "run" | "wait" | "done" | "cancelled";
 
 export const MISSION_STATUS_TABS: readonly MissionStatusTab[] = [
   "all",
-  "active",
-  "blocked",
-  "failed",
-  "completed",
+  "need",
+  "run",
+  "wait",
+  "done",
+  "cancelled",
 ];
 
 export const MISSION_SORT_OPTIONS = [
@@ -54,12 +55,22 @@ export function isServerMissionStatus(value: string | null | undefined): value i
   return typeof value === "string" && SERVER_MISSION_STATUSES.has(value);
 }
 
+const LEGACY_STATUS_TAB_ALIASES: Record<string, MissionStatusTab> = {
+  blocked: "need",
+  active: "run",
+  planning: "wait",
+  paused: "wait",
+  completed: "done",
+  failed: "cancelled",
+};
+
 export function parseMissionStatusTab(raw: string | null | undefined): MissionStatusTab {
   if (!raw) return DEFAULT_MISSION_STATUS_TAB;
   const normalized = raw.trim().toLowerCase();
-  return MISSION_STATUS_TABS.includes(normalized as MissionStatusTab)
-    ? (normalized as MissionStatusTab)
-    : DEFAULT_MISSION_STATUS_TAB;
+  if (MISSION_STATUS_TABS.includes(normalized as MissionStatusTab)) {
+    return normalized as MissionStatusTab;
+  }
+  return LEGACY_STATUS_TAB_ALIASES[normalized] ?? DEFAULT_MISSION_STATUS_TAB;
 }
 
 export function parseMissionSort(

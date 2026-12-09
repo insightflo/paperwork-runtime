@@ -263,8 +263,8 @@ export function Layout() {
               tabIndex={-1}
               data-density-tier={slide.metrics.canvasDensityTier}
               className={cn(
-                "flex-1 bg-background px-4 py-4 md:px-6 md:py-5",
-                isMobile ? "overflow-visible pb-[calc(5rem+env(safe-area-inset-bottom))]" : "overflow-auto cockpit-canvas-sheet",
+                "flex-1 bg-background px-4 py-4 md:px-6 md:pt-5",
+                isMobile ? "overflow-visible pb-[calc(5rem+env(safe-area-inset-bottom))]" : "overflow-auto cockpit-canvas-sheet pb-16 md:pb-20",
               )}
               style={isMobile ? undefined : { ["--pw-token-kpi-cols" as string]: slide.metrics.visibleKpiColumns }}
             >

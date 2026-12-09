@@ -235,20 +235,19 @@ export function IssuesList({
   return (
     <div className="space-y-4 tabular-nums" data-density={density}>
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border bg-card px-2 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:h-10 sm:gap-3 sm:py-0">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <Button type="button" aria-label="New Work Item" size="sm" variant="outline" className="h-8 rounded-md border-blue-600/20 bg-blue-600 font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-blue-500 dark:border-cyan-400/50 dark:bg-cyan-600 dark:text-cyan-50 dark:hover:bg-cyan-500" onClick={() => openNewIssue(newIssueDefaults())}>
-            <Plus className="h-4 w-4 sm:mr-1" />
-            <span className="hidden sm:inline">New Work Item</span>
-          </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border bg-card px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-border dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:h-10 sm:flex-nowrap sm:gap-3 sm:py-0">
+        <Button type="button" aria-label="New Work Item" size="sm" variant="outline" className="h-8 shrink-0 rounded-md border-blue-600/20 bg-blue-600 font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-blue-500 dark:border-cyan-400/50 dark:bg-cyan-600 dark:text-cyan-50 dark:hover:bg-cyan-500" onClick={() => openNewIssue(newIssueDefaults())}>
+          <Plus className="h-4 w-4 sm:mr-1" />
+          <span className="hidden sm:inline">New Work Item</span>
+        </Button>
+        <div className="order-last w-full min-w-0 sm:order-none sm:mr-auto sm:w-auto [&>div]:w-full [&>div>div]:w-full sm:[&>div]:w-auto sm:[&>div>div]:w-64 md:[&>div>div]:w-80">
           <IssuesSearchInput
             value={issueSearch} onChange={handleSearchChange}
             visibleCount={filtered.length} totalCount={sourceIssues.length}
             isSearching={isSearching} hasFilters={hasActiveIssuesFilters(viewState)}
           />
         </div>
-
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {/* View mode toggle */}
           <div className="mr-1 flex items-center overflow-hidden rounded-[10px] border border-border bg-muted/40 dark:border-border dark:bg-muted/40">
             <button

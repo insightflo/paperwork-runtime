@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 
 export interface RadialVelocityGaugeProps {
@@ -28,11 +28,14 @@ function formatCompactTokens(value: number): string {
   return String(Math.round(value));
 }
 
+const CARD_SHELL =
+  "tactile-card flex min-w-0 max-w-full flex-col justify-between overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs tabular-nums";
+
 function segmentColor(index: number, total: number): string {
   const t = total > 1 ? index / (total - 1) : 0;
-  if (t < 0.45) return "var(--pw-cobalt)"; // cobalt baseline (#60a5fa in dark mode)
-  if (t < 0.8) return "var(--pw-lime)"; // neon lime active band (#a3e635 in dark mode)
-  return "var(--pw-amber)"; // amber peak band (#f59e0b in dark mode)
+  if (t < 0.45) return "var(--pw-cobalt)";
+  if (t < 0.8) return "var(--pw-token-success)";
+  return "var(--pw-token-warning)";
 }
 
 function polarToCartesian(cx: number, cy: number, radius: number, angleDeg: number) {
@@ -53,8 +56,6 @@ export function RadialVelocityGauge({
   loading = false,
   className,
 }: RadialVelocityGaugeProps) {
-  const filterId = useId().replace(/:/g, "");
-
   const safeRate = Number.isFinite(tokensPerHour) && tokensPerHour > 0 ? tokensPerHour : 0;
   const safePeak = Number.isFinite(peakTokensPerHour) && peakTokensPerHour > 0 ? peakTokensPerHour : 0;
   const safeTotal = Number.isFinite(totalTokens) && totalTokens > 0 ? totalTokens : 0;
@@ -83,10 +84,7 @@ export function RadialVelocityGauge({
   if (loading) {
     return (
       <div
-        className={cn(
-          "tactile-card border flex flex-col justify-between rounded-[12px] border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-          className,
-        )}
+        className={cn(CARD_SHELL, className)}
         aria-busy="true"
         aria-label="토큰 속도 게이지 로딩 중"
       >
@@ -95,7 +93,7 @@ export function RadialVelocityGauge({
           <div className="h-5 w-20 animate-pulse rounded-full bg-muted" />
         </div>
         <div className="my-3 flex flex-col items-center justify-center">
-          <div className="h-40 w-40 animate-pulse rounded-full border-8 border-muted/50" />
+          <div className="size-40 animate-pulse rounded-full border-8 border-muted/50" />
         </div>
         <div className="flex items-center justify-between">
           <div className="h-3 w-12 animate-pulse rounded bg-muted" />
@@ -113,40 +111,35 @@ export function RadialVelocityGauge({
       : "대기 중";
 
   return (
-    <div
-      className={cn(
-        "tactile-card border flex flex-col justify-between rounded-[12px] border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-        className,
-      )}
-    >
+    <div className={cn(CARD_SHELL, className)}>
       {/* Card Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span
+            aria-hidden="true"
             className={cn(
-              "inline-block h-2 w-2 shrink-0 rounded-full",
-              isLive
-                ? "bg-[#65a30d] shadow-[0_0_8px_rgba(101,163,13,0.35)] dark:bg-[#a3e635] dark:shadow-[0_0_8px_rgba(163,230,53,0.8)]"
-                : "bg-muted-foreground/40",
+              "inline-block size-2 shrink-0 rounded-full",
+              isLive ? "bg-[var(--pw-token-success)]" : "bg-muted-foreground/40",
             )}
           />
-          <h3 className="truncate text-xs font-semibold tracking-tight text-foreground">
+          <h3 className="truncate text-xs font-semibold text-foreground">
             토큰 속도
           </h3>
         </div>
         <span
           className={cn(
-            "inline-flex max-w-[10.5rem] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10px] font-medium tabular-nums",
+            "inline-flex min-w-0 max-w-[10.5rem] items-center gap-1.5 truncate rounded-full border px-2 py-0.5 text-[10px] font-medium tabular-nums",
             activeWorkers > 0
-              ? "border-[#a3e635]/35 bg-[#a3e635]/12 text-[#4d7c0f] dark:text-[#a3e635]"
-              : "border-slate-200/90 bg-slate-100/80 text-slate-500 dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#8b97ad]",
+              ? "border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]"
+              : "border-border bg-muted/30 text-muted-foreground",
           )}
           title={badgeText}
         >
           <span
+            aria-hidden="true"
             className={cn(
-              "h-1.5 w-1.5 shrink-0 rounded-full",
-              activeWorkers > 0 ? "bg-[#65a30d] dark:bg-[#a3e635]" : "bg-muted-foreground/50",
+              "size-1.5 shrink-0 rounded-full",
+              activeWorkers > 0 ? "bg-[var(--pw-token-success)]" : "bg-muted-foreground/50",
             )}
           />
           <span className="truncate">{badgeText}</span>
@@ -154,28 +147,18 @@ export function RadialVelocityGauge({
       </div>
 
       {/* Radial Segmented Arc SVG */}
-      <div className="relative mx-auto my-1 w-full max-w-[260px]">
+      <div className="relative mx-auto my-1 w-full min-w-0 max-w-[260px]">
         <svg
           viewBox="0 0 260 198"
-          className="h-auto w-full overflow-visible"
+          className="block h-auto w-full max-w-full"
           role="img"
           aria-label={`토큰 속도 ${formatCompactTokens(safeRate)} tokens/시간, 최대 ${formatCompactTokens(safePeak)}`}
         >
-          <defs>
-            <filter id={`glow-${filterId}`} x="-25%" y="-25%" width="150%" height="150%">
-              <feGaussianBlur stdDeviation="2.6" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
           {/* Subtle inner reference ring */}
           <path
             d={`M ${polarToCartesian(CX, CY, INNER_R - 7, START_ANGLE_DEG).x.toFixed(1)} ${polarToCartesian(CX, CY, INNER_R - 7, START_ANGLE_DEG).y.toFixed(1)} A ${INNER_R - 7} ${INNER_R - 7} 0 1 1 ${polarToCartesian(CX, CY, INNER_R - 7, START_ANGLE_DEG + SWEEP_ANGLE_DEG).x.toFixed(1)} ${polarToCartesian(CX, CY, INNER_R - 7, START_ANGLE_DEG + SWEEP_ANGLE_DEG).y.toFixed(1)}`}
             fill="none"
-            className="stroke-slate-300/80 dark:stroke-white/[0.09]"
+            stroke="var(--pw-token-ring-track)"
             strokeWidth={1}
             strokeDasharray="2 4"
           />
@@ -190,14 +173,10 @@ export function RadialVelocityGauge({
                 y1={seg.y1.toFixed(2)}
                 x2={seg.x2.toFixed(2)}
                 y2={seg.y2.toFixed(2)}
-                stroke={isLit ? seg.color : undefined}
-                className={cn(
-                  "transition-opacity duration-300",
-                  !isLit && "stroke-slate-300/75 dark:stroke-white/[0.12]",
-                )}
+                stroke={isLit ? seg.color : "var(--pw-token-ring-track)"}
+                className="transition-opacity duration-200"
                 strokeWidth={isLit ? 4.4 : 3.6}
                 strokeLinecap="round"
-                filter={isLit ? `url(#glow-${filterId})` : undefined}
               />
             );
           })}
@@ -208,7 +187,7 @@ export function RadialVelocityGauge({
             y={CY - 4}
             textAnchor="middle"
             className={cn(
-              "fill-foreground text-[32px] font-bold tracking-tight tabular-nums",
+              "fill-foreground text-[32px] font-bold tabular-nums",
               safeRate === 0 && "fill-muted-foreground",
             )}
             style={{ fontVariantNumeric: "tabular-nums" }}
@@ -238,7 +217,7 @@ export function RadialVelocityGauge({
       </div>
 
       {/* Footer Scale */}
-      <div className="flex items-center justify-between border-t border-slate-200/80 pt-2 text-[10px] text-muted-foreground tabular-nums dark:border-white/[0.07]">
+      <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-muted-foreground tabular-nums">
         <span>0</span>
         <span className="font-mono text-[10px] text-muted-foreground/80">
           {Math.round(fillRatio * 100)}% of peak

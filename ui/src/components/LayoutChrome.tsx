@@ -179,14 +179,15 @@ export function StickyLiveRunDock(props: { companyId: string | null; companyPref
   return (
     <div
       data-provider={first.adapterType}
-      className="fixed bottom-4 right-16 z-40 hidden md:flex items-center gap-2.5 rounded-full border border-border/80 bg-card/90 px-3 py-1.5 text-xs text-card-foreground shadow-lg backdrop-blur-md"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 z-40 hidden md:bottom-[max(0.75rem,env(safe-area-inset-bottom))] md:right-16 md:flex items-center gap-2.5 rounded-full border border-border/80 bg-card/90 px-3 py-1.5 text-xs text-card-foreground shadow-lg backdrop-blur-md"
     >
       <span
-        className="h-2 w-2 rounded-full animate-pulse shrink-0"
+        aria-hidden="true"
+        className="size-2 rounded-full animate-pulse shrink-0"
         style={{ backgroundColor: "var(--pw-token-provider-current)" }}
       />
-      <Activity className="h-3.5 w-3.5 shrink-0 text-primary" />
-      <span className="font-medium truncate max-w-[180px]">
+      <Activity aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+      <span className="font-medium truncate max-w-[180px] tabular-nums">
         {active.length === 1 ? first.agentName : `${active.length} active runs`}
       </span>
       <Link

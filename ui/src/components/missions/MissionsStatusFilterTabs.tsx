@@ -3,7 +3,11 @@ import type { MissionListItem } from "../../api/missions";
 import { cn } from "../../lib/utils";
 import { sortMissions, type MissionSortField, type MissionSortOrder } from "../../lib/mission-sort";
 import type { MissionStatusTab } from "../../lib/missions-url-sync";
-import { matchesMissionRadarFilters, type MissionRadarFilterState } from "./MissionFleetRadar";
+import {
+  getMissionRadarBucket,
+  matchesMissionRadarFilters,
+  type MissionRadarFilterState,
+} from "./MissionFleetRadar";
 
 export interface MissionStatusTabMeta {
   key: MissionStatusTab;
@@ -15,36 +19,42 @@ export interface MissionStatusTabMeta {
 export const STATUS_FILTER_TABS: readonly MissionStatusTabMeta[] = [
   {
     key: "all",
-    label: "All",
+    label: "전체",
     activeClass: "border-border bg-secondary text-secondary-foreground font-semibold",
   },
   {
-    key: "active",
-    label: "Active",
-    dotClass: "bg-[var(--pw-token-accent)]",
-    activeClass:
-      "border-[var(--pw-token-border-strong)] bg-[var(--pw-token-accent-soft)] text-[var(--pw-token-accent-text)] font-semibold",
-  },
-  {
-    key: "blocked",
-    label: "Blocked",
-    dotClass: "bg-[var(--pw-token-warning)]",
-    activeClass:
-      "border-[var(--pw-token-warning)] bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)] font-semibold",
-  },
-  {
-    key: "failed",
-    label: "Failed",
+    key: "need",
+    label: "개입 필요",
     dotClass: "bg-[var(--pw-token-danger)]",
     activeClass:
       "border-[var(--pw-token-danger)] bg-[var(--pw-token-danger-soft)] text-[var(--pw-token-danger-text)] font-semibold",
   },
   {
-    key: "completed",
-    label: "Completed",
+    key: "run",
+    label: "실행 중",
+    dotClass: "bg-[var(--pw-token-accent)]",
+    activeClass:
+      "border-[var(--pw-token-border-strong)] bg-[var(--pw-token-accent-soft)] text-[var(--pw-token-accent-text)] font-semibold",
+  },
+  {
+    key: "wait",
+    label: "대기",
+    dotClass: "bg-[var(--pw-token-warning)]",
+    activeClass:
+      "border-[var(--pw-token-warning)] bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)] font-semibold",
+  },
+  {
+    key: "done",
+    label: "완료",
     dotClass: "bg-[var(--pw-token-success)]",
     activeClass:
       "border-[var(--pw-token-success)] bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)] font-semibold",
+  },
+  {
+    key: "cancelled",
+    label: "취소됨",
+    dotClass: "bg-muted-foreground/70",
+    activeClass: "border-border bg-muted text-muted-foreground font-semibold",
   },
 ];
 
@@ -54,13 +64,7 @@ export function getMissionStatusTab(
   mission: MissionListItem,
   attentionMissionIds: ReadonlySet<string>,
 ): Exclude<MissionStatusTab, "all"> {
-  const rawStatus = String(mission.status);
-  if (rawStatus === "failed" || rawStatus === "cancelled") return "failed";
-  if (rawStatus === "completed") return "completed";
-  if (rawStatus === "blocked" || rawStatus === "paused" || attentionMissionIds.has(mission.id)) {
-    return "blocked";
-  }
-  return "active";
+  return getMissionRadarBucket(mission, attentionMissionIds);
 }
 
 export function matchesMissionStatusTab(
@@ -75,7 +79,14 @@ export function countMissionsByStatusTab(
   missions: readonly MissionListItem[],
   attentionMissionIds: ReadonlySet<string>,
 ): MissionStatusTabCounts {
-  const counts: MissionStatusTabCounts = { all: missions.length, active: 0, blocked: 0, failed: 0, completed: 0 };
+  const counts: MissionStatusTabCounts = {
+    all: missions.length,
+    need: 0,
+    run: 0,
+    wait: 0,
+    done: 0,
+    cancelled: 0,
+  };
   for (const mission of missions) {
     counts[getMissionStatusTab(mission, attentionMissionIds)] += 1;
   }
@@ -87,7 +98,6 @@ export interface FilterAndSortMissionsOptions {
   fleetMissions: readonly MissionListItem[];
   pageMissions: readonly MissionListItem[];
   shortKeyById: ReadonlyMap<string, string>;
-  statusTab: MissionStatusTab;
   radarFilters: MissionRadarFilterState;
   attentionMissionIds: ReadonlySet<string>;
   agentMap: Record<string, string>;
@@ -98,16 +108,14 @@ export interface FilterAndSortMissionsOptions {
 export function filterAndSortMissions(opts: FilterAndSortMissionsOptions): MissionListItem[] {
   const source = opts.hasClientFilter ? opts.fleetMissions : opts.pageMissions;
   const matched = opts.hasClientFilter
-    ? source.filter(
-        (mission) =>
-          matchesMissionStatusTab(mission, opts.statusTab, opts.attentionMissionIds) &&
-          matchesMissionRadarFilters(
-            mission,
-            opts.shortKeyById.get(mission.id) ?? "",
-            opts.radarFilters,
-            opts.attentionMissionIds,
-            opts.agentMap,
-          ),
+    ? source.filter((mission) =>
+        matchesMissionRadarFilters(
+          mission,
+          opts.shortKeyById.get(mission.id) ?? "",
+          opts.radarFilters,
+          opts.attentionMissionIds,
+          opts.agentMap,
+        ),
       )
     : source;
   return sortMissions(matched, opts.sortBy, opts.sortOrder);
