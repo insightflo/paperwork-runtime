@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -161,13 +162,13 @@ describe("UI Round 8 Track 4 — Threads, Governance & CollabChannels", () => {
 
   it("enforces zero raw hex literals and zero slate-* classes across all 4 Track 4 UI files", () => {
     const files = [
-      "src/components/CommentThread.tsx",
-      "src/components/comment-thread/CommentThreadSearchBar.tsx",
-      "src/components/MissionGovernanceThreadPanel.tsx",
-      "src/pages/CollabChannels.tsx",
+      "components/CommentThread.tsx",
+      "components/comment-thread/CommentThreadSearchBar.tsx",
+      "components/MissionGovernanceThreadPanel.tsx",
+      "pages/CollabChannels.tsx",
     ];
     for (const rel of files) {
-      const content = readFileSync(resolve(process.cwd(), rel), "utf8");
+      const content = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", rel), "utf8");
       expect(content, `${rel} raw hex`).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
       expect(content, `${rel} slate-*`).not.toMatch(/\bslate-/);
     }

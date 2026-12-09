@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -166,7 +167,7 @@ describe("UI Round 10 Track 1: ErrorBoundary, OfflineReconnectBanner & LiveUpdat
   });
 
   it("mounts OfflineReconnectBanner and route-scoped ErrorBoundary in Layout", () => {
-    const layoutSrc = readFileSync(resolve(process.cwd(), "src/components/Layout.tsx"), "utf8");
+    const layoutSrc = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "components/Layout.tsx"), "utf8");
     expect(layoutSrc).toContain("<OfflineReconnectBanner />");
     expect(layoutSrc).toContain('<ErrorBoundary resetKey={location.pathname} variant="route"');
   });
