@@ -4,32 +4,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import {
-  InstanceGeneralSettings,
-  createNewProviderRow,
-  piCatalogModelName,
-  piCliVersionLabel,
-  resolveGeneralSettingsTab,
-  toLlmStructuredProvidersDraft,
-  toLlmStructuredProvidersPatch,
-  toGeneralPatch,
-  toJudgmentDraft,
-  toLlmStructuredDraft,
-  toLlmStructuredPatch,
+  InstanceGeneralSettings, createNewProviderRow, piCatalogModelName, piCliVersionLabel,
+  resolveGeneralSettingsTab, toGeneralPatch, toJudgmentDraft, toLlmStructuredDraft,
+  toLlmStructuredPatch, toLlmStructuredProvidersDraft, toLlmStructuredProvidersPatch,
 } from "./InstanceGeneralSettings";
-
 import type { InstanceGeneralSettings as GeneralSettings } from "@paperwork/shared";
 import type { PiCliStatusSnapshot } from "@paperwork/shared/types/instance";
 
 const { queryData, piStatusData } = vi.hoisted(() => ({
   queryData: vi.fn((): GeneralSettings => ({ censorUsernameInLogs: false, llmStructuredApiKeyConfigured: false })),
   piStatusData: vi.fn((): PiCliStatusSnapshot => ({
-    installed: false,
-    executablePath: null,
-    version: null,
-    agentDir: "~/.pi/agent",
-    providers: [],
-    catalogModels: [],
-    runtimes: [],
+    installed: false, executablePath: null, version: null, agentDir: "~/.pi/agent",
+    providers: [], catalogModels: [], runtimes: [],
   })),
 }));
 
@@ -38,8 +24,7 @@ vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ isPending: false, mutate: vi.fn() }),
   useQuery: (options?: { queryKey?: readonly unknown[] }) => ({
     data: Array.isArray(options?.queryKey) && options.queryKey[1] === "pi-cli-status" ? piStatusData() : queryData(),
-    isLoading: false,
-    error: null,
+    isLoading: false, error: null,
   }),
 }));
 
@@ -81,9 +66,7 @@ describe("toJudgmentDraft / toGeneralPatch (Judgment API key draft·patch)", () 
 
 describe("toLlmStructuredDraft / toLlmStructuredPatch", () => {
   it("defaults to empty fields and never copies a key", () => {
-    expect(toLlmStructuredDraft(null)).toEqual({
-      llmStructuredBaseUrl: "", llmStructuredModel: "", llmStructuredApiKey: "",
-    });
+    expect(toLlmStructuredDraft(null)).toEqual({ llmStructuredBaseUrl: "", llmStructuredModel: "", llmStructuredApiKey: "" });
     const settings = { llmStructuredBaseUrl: "https://api.deepseek.com/v1", llmStructuredModel: "deepseek-chat", llmStructuredApiKey: "do-not-copy" };
     expect(toLlmStructuredDraft(settings)).toEqual({ ...settings, llmStructuredApiKey: "" });
   });
@@ -147,33 +130,29 @@ describe("pi cli helpers", () => {
 });
 
 describe("InstanceGeneralSettings tabs", () => {
-  it("defaults to the General tab with an accessible 5-tab tablist", () => {
+  it("defaults to the General tab with an accessible 6-tab tablist", () => {
     const html = renderPage();
     expect(html).toContain('role="tablist"');
-    expect(html.match(/role="tab"/g)).toHaveLength(5);
+    expect(html.match(/role="tab"/g)).toHaveLength(6);
     expect(html.match(/role="tabpanel"/g)).toHaveLength(1);
     expect(html).toContain('aria-selected="true"');
-    expect(html).toContain("General settings summary");
-    expect(html).toContain("Censor username in logs");
-    expect(html).not.toContain("Judgment connection");
-    expect(html).not.toContain("Installed Coding Agent CLIs");
-    expect(html).not.toContain("구독 인증");
+    for (const text of ["인증 · 소셜 로그인", "General settings summary", "Censor username in logs"]) expect(html).toContain(text);
+    for (const text of ["Judgment connection", "Installed Coding Agent CLIs", "구독 인증"]) expect(html).not.toContain(text);
   });
 
   it("resolves ?tab= to the requested panel (unknown → general)", () => {
     expect(resolveGeneralSettingsTab(null)).toBe("general");
     expect(resolveGeneralSettingsTab("bogus")).toBe("general");
-    for (const tab of ["providers", "judgment", "runtimes"] as const) expect(resolveGeneralSettingsTab(tab)).toBe(tab);
+    for (const tab of ["providers", "judgment", "runtimes", "retention", "auth"] as const) expect(resolveGeneralSettingsTab(tab)).toBe(tab);
     const providers = renderPage("providers");
-    expect(providers).toContain("구독 인증 (Subscription / OAuth)");
-    expect(providers).toContain("API 인증 (API Key)");
-    expect(providers).not.toContain("Judgment connection");
-    expect(providers).not.toContain("Censor username in logs");
+    for (const text of ["구독 인증 (Subscription / OAuth)", "API 인증 (API Key)"]) expect(providers).toContain(text);
+    for (const text of ["Judgment connection", "Censor username in logs"]) expect(providers).not.toContain(text);
     const runtimes = renderPage("runtimes");
-    expect(runtimes).toContain("멀티 CLI · 모델 런타임 관리");
-    expect(runtimes).toContain("Live Pi Model Catalog");
-    expect(runtimes).not.toContain("구독 인증");
-    expect(runtimes).not.toContain("Censor username in logs");
+    for (const text of ["멀티 CLI · 모델 런타임 관리", "Live Pi Model Catalog"]) expect(runtimes).toContain(text);
+    for (const text of ["구독 인증", "Censor username in logs"]) expect(runtimes).not.toContain(text);
+    const auth = renderPage("auth");
+    for (const text of ['id="panel-auth"', "Google 소셜 로그인", "단계별 발급 가이드 (3단계)", "추가 소셜 프로바이더", "저장하고 즉시 반영"]) expect(auth).toContain(text);
+    expect(auth).not.toContain("Censor username in logs");
   });
 });
 
@@ -248,79 +227,47 @@ describe("InstanceGeneralSettings judgment tab", () => {
 
 describe("InstanceGeneralSettings Multi-CLI manager section (runtimes tab)", () => {
   const snapshot = {
-    installed: true,
-    executablePath: "/home/u/.bun/bin/pi",
-    version: "pi 9.9.9",
-    agentDir: "/home/u/.pi/agent",
-    providers: [],
-    catalogModels: ["solo/m1", "zai/glm-4.5", "zai/glm-4.6"],
+    installed: true, executablePath: "/home/u/.bun/bin/pi", version: "pi 9.9.9", agentDir: "/home/u/.pi/agent",
+    providers: [], catalogModels: ["solo/m1", "zai/glm-4.5", "zai/glm-4.6"],
     runtimes: [
-      {
-        id: "pi", name: "Pi CLI", adapterType: "pi_local", installed: true,
-        executablePath: "/home/u/.bun/bin/pi", version: "9.9.9", authConfigured: true,
-        authSource: "~/.pi/agent/auth.json", modelCount: 3, sampleModels: ["zai/glm-4.6"],
-        supportsSelfUpdate: true, supportsModelUpdate: true, supportsProviderSync: true,
-      },
-      {
-        id: "codex", name: "OpenAI Codex", adapterType: "codex_local", installed: false,
-        executablePath: null, version: null, authConfigured: false, authSource: null,
-        modelCount: 0, sampleModels: [], supportsSelfUpdate: true, supportsModelUpdate: false, supportsProviderSync: false,
-      },
+      { id: "pi", name: "Pi CLI", adapterType: "pi_local", installed: true, executablePath: "/home/u/.bun/bin/pi", version: "9.9.9",
+        authConfigured: true, authSource: "~/.pi/agent/auth.json", modelCount: 3, sampleModels: ["zai/glm-4.6"],
+        supportsSelfUpdate: true, supportsModelUpdate: true, supportsProviderSync: true },
+      { id: "codex", name: "OpenAI Codex", adapterType: "codex_local", installed: false, executablePath: null, version: null,
+        authConfigured: false, authSource: null, modelCount: 0, sampleModels: [],
+        supportsSelfUpdate: true, supportsModelUpdate: false, supportsProviderSync: false },
     ],
   } as PiCliStatusSnapshot;
 
   it("renders multi-CLI runtimes and the catalog when installed", () => {
     piStatusData.mockReturnValueOnce(snapshot);
     const html = renderPage("runtimes");
-    expect(html).toContain("멀티 CLI · 모델 런타임 관리");
-    expect(html).toContain("1 / 2 CLI 설치됨");
-    expect(html).toContain("Installed Coding Agent CLIs");
-    expect(html).toContain("OpenAI Codex");
-    // updateAvailable 미지원(unknown) 상태 — 업데이트 버튼 대신 확인 버튼만 노출
-    expect(html).toContain("업데이트 확인");
-    expect(html).not.toContain("CLI 업데이트");
-    expect(html).not.toContain("업데이트 가능");
-    expect(html).not.toContain("최신 버전");
-    expect(html).toContain("모델 새로고침");
-    expect(html).toContain("Pi CLI v9.9.9");
-    expect(html).toContain("총 3개 모델");
-    expect(html).toContain("/home/u/.bun/bin/pi");
-    expect(html).toContain("Pi CLI ↔ 웹 설정 동기화");
-    expect(html).toContain("모델 카탈로그 새로고침 (pi update --models)");
-    expect(html).toContain("CLI 버전 업데이트 (pi update --self)");
-    expect(html).toContain("모델 검색");
-    expect(html).toContain("zai/glm-4.6");
-    expect(html).toContain("복사");
-    expect(html).toContain("적용");
-    expect(html).toContain("인증됨");
+    for (const text of [
+      "멀티 CLI · 모델 런타임 관리", "1 / 2 CLI 설치됨", "Installed Coding Agent CLIs", "OpenAI Codex",
+      "업데이트 확인", "모델 새로고침", "Pi CLI v9.9.9", "총 3개 모델", "/home/u/.bun/bin/pi",
+      "Pi CLI ↔ 웹 설정 동기화", "모델 카탈로그 새로고침 (pi update --models)", "CLI 버전 업데이트 (pi update --self)",
+      "모델 검색", "zai/glm-4.6", "복사", "적용", "인증됨",
+    ]) expect(html).toContain(text);
+    for (const text of ["CLI 업데이트", "업데이트 가능", "최신 버전"]) expect(html).not.toContain(text);
   });
 
   it("shows the CLI 업데이트 button + 업데이트 가능 badge only when updateAvailable is true", () => {
     piStatusData.mockReturnValueOnce({
-      ...snapshot,
-      catalogModels: [],
+      ...snapshot, catalogModels: [],
       runtimes: [
-        {
-          id: "codex", name: "OpenAI Codex", adapterType: "codex_local", installed: true,
-          executablePath: "/usr/local/bin/codex", version: "1.0.0", authConfigured: false, authSource: null,
-          modelCount: 0, sampleModels: [], supportsSelfUpdate: true, supportsModelUpdate: false, supportsProviderSync: false,
-          latestVersion: "1.0.1", updateAvailable: true,
-        },
-        {
-          id: "claude", name: "Claude Code", adapterType: "claude_local", installed: true,
-          executablePath: "/usr/local/bin/claude", version: "2.0.0", authConfigured: false, authSource: null,
-          modelCount: 0, sampleModels: [], supportsSelfUpdate: true, supportsModelUpdate: false, supportsProviderSync: false,
-          latestVersion: "2.0.0", updateAvailable: false,
-        },
+        { id: "codex", name: "OpenAI Codex", adapterType: "codex_local", installed: true, executablePath: "/usr/local/bin/codex",
+          version: "1.0.0", authConfigured: false, authSource: null, modelCount: 0, sampleModels: [],
+          supportsSelfUpdate: true, supportsModelUpdate: false, supportsProviderSync: false, latestVersion: "1.0.1", updateAvailable: true },
+        { id: "claude", name: "Claude Code", adapterType: "claude_local", installed: true, executablePath: "/usr/local/bin/claude",
+          version: "2.0.0", authConfigured: false, authSource: null, modelCount: 0, sampleModels: [],
+          supportsSelfUpdate: true, supportsModelUpdate: false, supportsProviderSync: false, latestVersion: "2.0.0", updateAvailable: false },
       ],
     });
     const html = renderPage("runtimes");
-    // updateAvailable: true → amber 배지 + 버전 전환 + CLI 업데이트 버튼
     expect(html).toContain("업데이트 가능");
     expect(html).toContain("v1.0.0 → v1.0.1");
     expect(html).toContain("CLI 업데이트");
     expect(html.match(/CLI 업데이트/g)).toHaveLength(1);
-    // updateAvailable: false(최신 확인됨) → 확인 버튼 + 최신 버전 배지, 업데이트 버튼 없음
     expect(html).toContain("최신 버전");
     expect(html).toContain("업데이트 확인");
     expect(html).not.toContain("v2.0.0 →");

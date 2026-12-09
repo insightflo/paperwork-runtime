@@ -76,6 +76,43 @@ export const promptCacheTtlSchema = z.enum(["default", "5m", "1h"]);
 /** 제공자 계정 풀 선택 전략. */
 export const providerAccountPoolStrategySchema = z.enum(["earliest_reset", "round_robin", "manual"]);
 
+export const socialAuthProviderPublicConfigSchema = z.object({
+  enabled: z.boolean(),
+  clientId: z.string().nullable(),
+  clientSecretConfigured: z.boolean(),
+  tenantId: z.string().nullable().optional(),
+  source: z.enum(["saved", "env", "none"]),
+}).strict();
+
+export const instanceSocialAuthSettingsSchema = z.object({
+  google: socialAuthProviderPublicConfigSchema.optional(),
+  github: socialAuthProviderPublicConfigSchema.optional(),
+  microsoft: socialAuthProviderPublicConfigSchema.optional(),
+  kakao: socialAuthProviderPublicConfigSchema.optional(),
+  naver: socialAuthProviderPublicConfigSchema.optional(),
+}).strict();
+
+export const instanceSetupChecklistSettingsSchema = z.object({
+  skipSocialAuth: z.boolean().optional(),
+  skipTeamInvite: z.boolean().optional(),
+  dismissedAt: z.string().nullable().optional(),
+}).strict();
+
+export const socialAuthProviderPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  clientId: z.string().nullable().optional(),
+  clientSecret: z.string().nullable().optional(),
+  tenantId: z.string().nullable().optional(),
+}).strict();
+
+export const instanceSocialAuthPatchSchema = z.object({
+  google: socialAuthProviderPatchSchema.nullable().optional(),
+  github: socialAuthProviderPatchSchema.nullable().optional(),
+  microsoft: socialAuthProviderPatchSchema.nullable().optional(),
+  kakao: socialAuthProviderPatchSchema.nullable().optional(),
+  naver: socialAuthProviderPatchSchema.nullable().optional(),
+}).strict();
+
 export const instanceGeneralSettingsSchema = z.object({
   censorUsernameInLogs: z.boolean().default(false),
   judgmentBaseUrl: judgmentBaseUrlSchema.optional(),
@@ -98,6 +135,8 @@ export const instanceGeneralSettingsSchema = z.object({
   promptCacheTtl: promptCacheTtlSchema.optional(),
   providerAccountPoolStrategy: providerAccountPoolStrategySchema.optional(),
   diskRetention: instanceDiskRetentionSettingsSchema.optional(),
+  socialAuth: instanceSocialAuthSettingsSchema.optional(),
+  setupChecklist: instanceSetupChecklistSettingsSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
@@ -117,6 +156,8 @@ export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
       .refine((items) => new Set(items.map(({ id }) => id)).size === items.length, "Provider IDs must be unique").optional(),
     llmStructuredDefaultProviderId: llmStructuredProviderIdSchema.nullable().optional(),
     diskRetention: patchInstanceDiskRetentionSettingsSchema.nullable().optional(),
+    socialAuth: instanceSocialAuthPatchSchema.optional(),
+    setupChecklist: instanceSetupChecklistSettingsSchema.optional(),
   });
 
 export const instanceExperimentalSettingsSchema = z.object({

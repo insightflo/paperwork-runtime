@@ -25,11 +25,11 @@ import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
 import { configureHttpServerTransport, finishHttpServerShutdownAfterDrain, startHttpServerShutdown } from "./http-transport.js";
-import { toPublicSocialAuthProviders, type PublicSocialAuthProvider } from "./auth/social-providers.js";
+import type { PublicSocialAuthProvider } from "./auth/social-providers.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
 import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
-import { heartbeatService, reconcilePersistedAgentStatusOnStartup, reconcilePersistedRuntimeServicesOnStartup, workflowService } from "./services/index.js";
+import { heartbeatService, instanceSettingsService, reconcilePersistedAgentStatusOnStartup, reconcilePersistedRuntimeServicesOnStartup, workflowService } from "./services/index.js";
 import { scheduleStaggeredCheckpointBootResume } from "./services/workflow/checkpoint-boot-resume.js";
 import { createHeartbeatScheduler } from "./services/heartbeat-scheduler.js";
 import { runExceptionHuddleTimeoutSweep } from "./services/missions/exception-huddle-timeout-db.js";
@@ -592,24 +592,16 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
   
   let authReady = config.deploymentMode === "local_trusted";
   let betterAuthHandler: RequestHandler | undefined;
-  let resolveSession:
-    | ((req: ExpressRequest) => Promise<BetterAuthSessionResult | null>)
-    | undefined;
-  let resolveSessionFromHeaders:
-    | ((headers: Headers) => Promise<BetterAuthSessionResult | null>)
-    | undefined;
-  let socialAuthProviders: readonly PublicSocialAuthProvider[] = [];
+  let resolveSession: ((req: ExpressRequest) => Promise<BetterAuthSessionResult | null>) | undefined;
+  let resolveSessionFromHeaders: ((headers: Headers) => Promise<BetterAuthSessionResult | null>) | undefined;
+  let getSocialAuthProviders: (() => readonly PublicSocialAuthProvider[]) | undefined;
+  let onSocialAuthChanged: (() => Promise<void>) | undefined;
   if (config.deploymentMode === "local_trusted") {
     await ensureLocalTrustedBoardPrincipal(db as any);
   }
   if (config.deploymentMode === "authenticated") {
-    const {
-      createBetterAuthHandler,
-      createBetterAuthInstance,
-      deriveAuthTrustedOrigins,
-      resolveBetterAuthSession,
-      resolveBetterAuthSessionFromHeaders,
-    } = await import("./auth/better-auth.js");
+    const { deriveAuthTrustedOrigins } = await import("./auth/better-auth.js");
+    const { createMutableBetterAuthRuntime } = await import("./auth/mutable-better-auth.js");
     const betterAuthSecret =
       process.env.BETTER_AUTH_SECRET?.trim() || readPaperworkEnv("PAPERWORK_AGENT_JWT_SECRET")?.trim();
     if (!betterAuthSecret) {
@@ -635,11 +627,18 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       },
       "Authenticated mode auth origin configuration",
     );
-    const auth = createBetterAuthInstance(db as any, config, effectiveTrustedOrigins);
-    betterAuthHandler = createBetterAuthHandler(auth);
-    resolveSession = (req) => resolveBetterAuthSession(auth, req);
-    resolveSessionFromHeaders = (headers) => resolveBetterAuthSessionFromHeaders(auth, headers);
-    socialAuthProviders = toPublicSocialAuthProviders(config.authSocialProviders);
+    const authRuntime = createMutableBetterAuthRuntime({
+      db: db as any,
+      config,
+      trustedOrigins: effectiveTrustedOrigins,
+      loadEffectiveSocialProviders: () => instanceSettingsService(db).resolveEffectiveSocialAuthProviders(),
+    });
+    await authRuntime.init();
+    betterAuthHandler = authRuntime.handler;
+    resolveSession = authRuntime.resolveSession;
+    resolveSessionFromHeaders = authRuntime.resolveSessionFromHeaders;
+    getSocialAuthProviders = authRuntime.getPublicSocialProviders;
+    onSocialAuthChanged = async () => { await authRuntime.reloadSocialProviders(); };
     await initializeBoardClaimChallenge(db as any, { deploymentMode: config.deploymentMode });
     authReady = true;
   }
@@ -659,7 +658,8 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
     companyDeletionEnabled: config.companyDeletionEnabled,
     betterAuthHandler,
     resolveSession,
-    socialAuthProviders,
+    getSocialAuthProviders,
+    onSocialAuthChanged,
     onRuntimeShutdown(controller) {
       context.appShutdown = controller;
       if (runtimeExecutionLifecycle.shutdownState()) controller.stopStarts();

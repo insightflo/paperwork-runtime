@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useLocation } from "@/lib/router";
+import { useInRouterContext } from "react-router-dom";
 import {
   CircleDot, LayoutDashboard, DollarSign, History, Network, BookOpen,
   Brain, Boxes, Settings, Rocket, CalendarClock, MessageSquare, ShieldCheck, GitPullRequest,
@@ -11,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { SidebarNavItem } from "./SidebarNavItem";
 import { SidebarProjects } from "./SidebarProjects";
 import { SidebarAgents } from "./SidebarAgents";
+import { SidebarSetupProgress } from "./onboarding/SidebarSetupProgress";
 import { useCompany } from "../context/CompanyContext";
 import { useSidebar } from "../context/SidebarContext";
 import { heartbeatsApi } from "../api/heartbeats";
@@ -70,7 +72,8 @@ interface SidebarProps {
 export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
   const [toolsOpen, setToolsOpen] = useState(loadToolsOpen);
   const { compact: rawCompact } = useSidebarDensity();
-  const { isMobile } = useSidebar();
+  const { isMobile, setSidebarOpen } = useSidebar();
+  const inRouter = useInRouterContext();
   const compact = rawCompact && !isMobile;
   const { selectedCompanyId, selectedCompany } = useCompany();
   const sidebarDataReady = useAfterInitialPaint(900);
@@ -209,6 +212,9 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
           compact ? "gap-2 px-2 py-2" : "gap-3 px-2.5 py-2",
         )}
       >
+        {!compact && inRouter && (
+          <SidebarSetupProgress className="shrink-0" onNavigate={isMobile ? () => setSidebarOpen(false) : undefined} />
+        )}
         {/* Primary Workspace Navigation — always visible */}
         <div className="shrink-0">
           {!compact && (

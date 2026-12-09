@@ -10,8 +10,18 @@ import { eq } from "drizzle-orm";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
 import type { StoredSecretVersionMaterial } from "../secrets/types.js";
 import { mergeDiskRetentionPatch, normalizeDiskRetentionSettings, runLlmStructuredConnectionTest } from "./instance-settings-llm-test.js";
+import type { SocialAuthProvider } from "../auth/social-providers.js";
+import {
+  applySocialAuthPatch, normalizeSetupChecklist, normalizeStoredSocialAuth, projectPublicSocialAuth,
+  resolveEffectiveSocialAuthProviders as resolveStoredEffectiveSocialAuthProviders, type StoredSocialAuthSettings,
+} from "./instance-social-auth.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
+type StoredGeneralSettings = Omit<InstanceGeneralSettings, "socialAuth"> & { socialAuth?: StoredSocialAuthSettings };
+
+function projectPublicGeneralSettings(general: StoredGeneralSettings): InstanceGeneralSettings {
+  return { ...general, socialAuth: projectPublicSocialAuth(general.socialAuth) };
+}
 
 function hasEncryptedMaterial(value: unknown): value is { material: StoredSecretVersionMaterial } {
   if (value === null || typeof value !== "object" || !("material" in value)) return false;
@@ -38,7 +48,7 @@ async function resolveKey(encrypted: unknown) {
   return localEncryptedProvider.resolveVersion({ material: encrypted.material, externalRef: null }).catch(() => undefined);
 }
 
-function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
+function normalizeGeneralSettings(raw: unknown): StoredGeneralSettings {
   const source = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const baseUrl = judgmentBaseUrlSchema.safeParse(source.judgmentBaseUrl);
   const modelId = judgmentModelIdSchema.safeParse(source.judgmentModelId);
@@ -50,6 +60,8 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
   const promptCacheTtl = promptCacheTtlSchema.safeParse(source.promptCacheTtl);
   const poolStrategy = providerAccountPoolStrategySchema.safeParse(source.providerAccountPoolStrategy);
   const diskRetention = normalizeDiskRetentionSettings(source.diskRetention);
+  const socialAuth = normalizeStoredSocialAuth(source.socialAuth);
+  const setupChecklist = normalizeSetupChecklist(source.setupChecklist);
   const analystProviderId = recoveryAnalystProviderIdSchema.safeParse(source.recoveryAnalystProviderId);
   const analystModel = recoveryOverrideStringSchema.safeParse(source.recoveryAnalystModel);
   const turnModel = recoveryOverrideStringSchema.safeParse(source.recoveryTurnModel);
@@ -77,6 +89,8 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
     ...(promptCacheTtl.success && promptCacheTtl.data ? { promptCacheTtl: promptCacheTtl.data } : {}),
     ...(poolStrategy.success && poolStrategy.data ? { providerAccountPoolStrategy: poolStrategy.data } : {}),
     ...(diskRetention ? { diskRetention } : {}),
+    ...(socialAuth ? { socialAuth } : {}),
+    ...(setupChecklist ? { setupChecklist } : {}),
   };
 }
 
@@ -89,60 +103,17 @@ async function resolveLlmRuntimeConfig(general: Record<string, unknown>, provide
   return { baseUrl, model, apiKey: await resolveKey(general.llmStructuredApiKeyEncrypted) };
 }
 
+// [소비 하드닝 4단계 — 플래그 쓰기 경로] 스키마와 이 투영이 함께 있어야 PATCH 로 저장된다.
+// [소비 하드닝 4단계] 파싱 실패 폴백 기본값도 스키마 전체 키와 일치시킨다(fail-open).
 function normalizeExperimentalSettings(raw: unknown): InstanceExperimentalSettings {
   const parsed = instanceExperimentalSettingsSchema.safeParse(raw ?? {});
-  if (parsed.success) {
-    return {
-      enableIsolatedWorkspaces: parsed.data.enableIsolatedWorkspaces ?? false,
-      autoRestartDevServerWhenIdle: parsed.data.autoRestartDevServerWhenIdle ?? false,
-      enableHeartbeatFinalizationV1: parsed.data.enableHeartbeatFinalizationV1 ?? false,
-      enableRunTerminalBoundaryV1: parsed.data.enableRunTerminalBoundaryV1 ?? false,
-      enableRunReopenGuardV1: parsed.data.enableRunReopenGuardV1 ?? false,
-      enableRunRecoveryServiceV1: parsed.data.enableRunRecoveryServiceV1 ?? false,
-      enableWorkProductBindingV1: parsed.data.enableWorkProductBindingV1 ?? false,
-      enableKnowledgePatternInjection: parsed.data.enableKnowledgePatternInjection ?? false,
-      enableQaRebindRecoveryV1: parsed.data.enableQaRebindRecoveryV1 ?? false,
-      enableQaRebindRecoveryCompanyIdsV1: parsed.data.enableQaRebindRecoveryCompanyIdsV1 ?? [],
-      // [소비 하드닝 4단계 — 플래그 쓰기 경로] 스키마와 이 투영이 함께 있어야 PATCH 로 저장된다.
-      enableWorkProductSelectorRejectV1: parsed.data.enableWorkProductSelectorRejectV1 ?? false,
-      enableWorkProductSelectorRejectCompanyIdsV1: parsed.data.enableWorkProductSelectorRejectCompanyIdsV1 ?? [],
-      broadSearchAllowedCompanyIdsV1: parsed.data.broadSearchAllowedCompanyIdsV1 ?? [],
-      broadSearchAllowedMissionIdsV1: parsed.data.broadSearchAllowedMissionIdsV1 ?? [],
-      broadSearchAllowedAgentIdsV1: parsed.data.broadSearchAllowedAgentIdsV1 ?? [],
-      enableStaleSourceIssueWakeupV1: parsed.data.enableStaleSourceIssueWakeupV1 ?? false,
-      staleSourceIssueWakeupAllowedMissionIdsV1: parsed.data.staleSourceIssueWakeupAllowedMissionIdsV1 ?? [],
-      enableResumeReviewReliefV1: parsed.data.enableResumeReviewReliefV1 ?? false,
-      resumeReviewReliefAllowedMissionIdsV1: parsed.data.resumeReviewReliefAllowedMissionIdsV1 ?? [],
-    };
-  }
-  return {
-    enableIsolatedWorkspaces: false,
-    autoRestartDevServerWhenIdle: false,
-    enableHeartbeatFinalizationV1: false,
-    enableRunTerminalBoundaryV1: false,
-    enableRunReopenGuardV1: false,
-    enableRunRecoveryServiceV1: false,
-    enableWorkProductBindingV1: false,
-    enableKnowledgePatternInjection: false,
-    enableQaRebindRecoveryV1: false,
-    enableQaRebindRecoveryCompanyIdsV1: [],
-    // [소비 하드닝 4단계] 파싱 실패 폴백 기본값도 스키마 전체 키와 일치시킨다(fail-open).
-    enableWorkProductSelectorRejectV1: false,
-    enableWorkProductSelectorRejectCompanyIdsV1: [],
-    broadSearchAllowedCompanyIdsV1: [],
-    broadSearchAllowedMissionIdsV1: [],
-    broadSearchAllowedAgentIdsV1: [],
-    enableStaleSourceIssueWakeupV1: false,
-    staleSourceIssueWakeupAllowedMissionIdsV1: [],
-    enableResumeReviewReliefV1: false,
-    resumeReviewReliefAllowedMissionIdsV1: [],
-  };
+  return parsed.success ? parsed.data : instanceExperimentalSettingsSchema.parse({});
 }
 
 function toInstanceSettings(row: typeof instanceSettings.$inferSelect): InstanceSettings {
   return {
     id: row.id,
-    general: normalizeGeneralSettings(row.general),
+    general: projectPublicGeneralSettings(normalizeGeneralSettings(row.general)),
     experimental: normalizeExperimentalSettings(row.experimental),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -184,7 +155,7 @@ export function instanceSettingsService(db: Db) {
 
     getGeneral: async (): Promise<InstanceGeneralSettings> => {
       const row = await getOrCreateRow();
-      return normalizeGeneralSettings(row.general);
+      return projectPublicGeneralSettings(normalizeGeneralSettings(row.general));
     },
     /** 저장된 판단(Jev) API 키 복호화. 미설정·실패면 undefined(server env 키 폴백 유지). */
     getJudgmentApiKey: async (): Promise<string | undefined> =>
@@ -192,6 +163,9 @@ export function instanceSettingsService(db: Db) {
 
     getLlmStructuredRuntimeConfig: async (providerId?: string): Promise<{ baseUrl?: string; model?: string; apiKey?: string }> =>
       resolveLlmRuntimeConfig((await getOrCreateRow()).general, providerId),
+
+    resolveEffectiveSocialAuthProviders: async (environment?: Readonly<Record<string, string | undefined>>): Promise<SocialAuthProvider[]> =>
+      resolveStoredEffectiveSocialAuthProviders((await getOrCreateRow()).general.socialAuth, environment),
 
     getRecoveryAnalystRuntimeConfig: async (): Promise<{ baseUrl?: string; model?: string; apiKey?: string }> => {
       const { general } = await getOrCreateRow();
@@ -230,13 +204,23 @@ export function instanceSettingsService(db: Db) {
     updateGeneral: async (patch: PatchInstanceGeneralSettings): Promise<InstanceSettings> => {
       const current = await getOrCreateRow();
       const currentGeneral = normalizeGeneralSettings(current.general);
-      const { diskRetention: patchDiskRetention, ...scalarPatch } = patch;
+      const { diskRetention: patchDiskRetention, socialAuth: patchSocialAuth, setupChecklist: patchSetupChecklist, ...scalarPatch } = patch;
       const nextGeneral: Record<string, unknown> = {
         ...normalizeGeneralSettings({ ...currentGeneral, ...scalarPatch }),
       };
       const nextDiskRetention = mergeDiskRetentionPatch(currentGeneral.diskRetention, patchDiskRetention);
       if (nextDiskRetention) nextGeneral.diskRetention = nextDiskRetention;
       else delete nextGeneral.diskRetention;
+      if (patchSocialAuth !== undefined) {
+        const nextSocialAuth = await applySocialAuthPatch(currentGeneral.socialAuth, patchSocialAuth);
+        if (nextSocialAuth) nextGeneral.socialAuth = nextSocialAuth;
+        else delete nextGeneral.socialAuth;
+      }
+      if (patchSetupChecklist !== undefined) {
+        const nextChecklist = normalizeSetupChecklist({ ...currentGeneral.setupChecklist, ...patchSetupChecklist });
+        if (nextChecklist) nextGeneral.setupChecklist = nextChecklist;
+        else delete nextGeneral.setupChecklist;
+      }
       for (const maskedFlag of ["llmStructuredApiKeyConfigured", "judgmentApiKeyConfigured"] as const) delete nextGeneral[maskedFlag];
       if (typeof patch.llmStructuredApiKey === "string") {
         const { material } = await localEncryptedProvider.createVersion({ value: patch.llmStructuredApiKey, externalRef: null });

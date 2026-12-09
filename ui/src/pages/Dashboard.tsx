@@ -1,5 +1,6 @@
 import { useEffect, useMemo, type KeyboardEvent } from "react";
 import { Link } from "@/lib/router";
+import { useInRouterContext } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Activity, BarChart3, Bot, ClipboardList, LayoutDashboard, Radio, Rocket } from "lucide-react";
 import { dashboardApi, type DashboardTelemetryWindow } from "../api/dashboard";
@@ -23,6 +24,7 @@ import { HarnessDiagnosisCard } from "../components/HarnessDiagnosisCard";
 import { HarnessProposalsCard } from "../components/HarnessProposalsCard";
 import { ActionRequiredStrip } from "../components/ActionRequiredStrip";
 import { DashboardCommandHeader, type CommandKpis } from "../components/DashboardCommandHeader";
+import { DashboardSetupBanner } from "../components/onboarding/SidebarSetupProgress";
 import { DashboardCollapsibleSection } from "../components/dashboard/DashboardCollapsibleSection";
 import { RadialVelocityGauge } from "../components/dashboard/RadialVelocityGauge";
 import { HealthAndQuotaPanel } from "../components/dashboard/HealthAndQuotaPanel";
@@ -50,6 +52,7 @@ export function Dashboard() {
   const { selectedCompanyId, companies } = useCompany();
   const { openOnboarding } = useDialog();
   const { setBreadcrumbs } = useBreadcrumbs();
+  const inRouter = useInRouterContext();
 
   const [telemetryWindow, setTelemetryWindow] = usePersistedCompanyValue<DashboardTelemetryWindow>(
     selectedCompanyId, "dashboard.telemetryWindow", "6h", TELEMETRY_WINDOWS,
@@ -59,9 +62,7 @@ export function Dashboard() {
   );
   const sections = usePersistedCollapsible(selectedCompanyId, "dashboard", DASHBOARD_SECTIONS);
 
-  useEffect(() => {
-    setBreadcrumbs([{ label: "Dashboard" }]);
-  }, [setBreadcrumbs]);
+  useEffect(() => { setBreadcrumbs([{ label: "Dashboard" }]); }, [setBreadcrumbs]);
 
   const enabled = !!selectedCompanyId;
   const { data: agents } = useQuery({
@@ -144,14 +145,7 @@ export function Dashboard() {
 
   if (!selectedCompanyId) {
     if (companies.length === 0) {
-      return (
-        <EmptyState
-          icon={LayoutDashboard}
-          message="Welcome to Paperwork. Set up your first company and agent to get started."
-          action="Get Started"
-          onAction={openOnboarding}
-        />
-      );
+      return <EmptyState icon={LayoutDashboard} message="Welcome to Paperwork. Set up your first company and agent to get started." action="Get Started" onAction={openOnboarding} />;
     }
     return <EmptyState icon={LayoutDashboard} message="Create or select a company to view the dashboard." />;
   }
@@ -192,7 +186,7 @@ export function Dashboard() {
             onExpandAll={sections.expandAll}
             onCollapseAll={sections.collapseAll}
           />
-
+          {inRouter && <DashboardSetupBanner />}
           <ActionRequiredStrip data={data} agents={agents} issues={issues} />
 
           <DashboardCollapsibleSection
