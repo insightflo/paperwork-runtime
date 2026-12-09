@@ -177,11 +177,11 @@ export function QualityRsiPanel({ overview, promotingSig, onPromoteCanon, langua
                   </button>
                 )}
               </div>
-              <p className="text-xs leading-5 text-pretty text-muted-foreground">{c.summary}</p>
+              <p className="min-w-0 break-words text-xs leading-5 text-pretty text-muted-foreground">{c.summary}</p>
               {c.samples.length > 0 && (
-                <div className="space-y-1.5 rounded-[10px] border border-border/80 bg-muted/40 px-2.5 py-2">
+                <div className="min-w-0 space-y-1.5 rounded-[10px] border border-border/80 bg-muted/40 px-2.5 py-2">
                   {c.samples.map((s, idx) => (
-                    <div key={`${c.signature}:${idx}`} className="font-mono text-[11px] leading-4 text-muted-foreground">
+                    <div key={`${c.signature}:${idx}`} className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-[11px] leading-4 text-muted-foreground">
                       <span className="font-semibold text-foreground">{s.missionTitle}</span>
                       {" — "}
                       <span>{s.detail}</span>

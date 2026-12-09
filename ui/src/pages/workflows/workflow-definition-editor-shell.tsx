@@ -143,7 +143,7 @@ export function WorkflowDefinitionEditorShell({
   onDeleteWorkflow: (workflow: WorkflowOverviewData["workflows"][number]) => void;
 }): JSX.Element {
   return (
-    <div id="wf-editor" key="selected-workflow-shell" style={{ ...workflowManagementShellStyle, overflow: editStepMode === "graph" ? "visible" : "hidden", gridTemplateColumns: railCollapsed ? "36px minmax(640px, 1fr)" : "280px minmax(640px, 1fr)" }}>
+    <div id="wf-editor" key="selected-workflow-shell" style={{ ...workflowManagementShellStyle, overflowX: "auto", overflowY: editStepMode === "graph" ? "auto" : "hidden", gridTemplateColumns: railCollapsed ? "36px minmax(640px, 1fr)" : "280px minmax(640px, 1fr)" }}>
       <WorkflowDefinitionRail
         collapsed={railCollapsed}
         onCollapsedChange={onRailCollapsedChange}

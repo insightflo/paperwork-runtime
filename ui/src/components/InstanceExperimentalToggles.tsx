@@ -76,7 +76,7 @@ export function InstanceExperimentalToggles({ settings, pending, onToggle }: Pro
     return (
       <section key={field} className="rounded-xl border border-border bg-card p-5">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1.5">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <h2 className="text-sm font-semibold">{title}</h2>
             <p className="max-w-2xl text-sm text-muted-foreground">{description}</p>
           </div>
@@ -86,7 +86,7 @@ export function InstanceExperimentalToggles({ settings, pending, onToggle }: Pro
             aria-pressed={enabled}
             disabled={pending}
             className={cn(
-              "relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+              "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60",
               enabled ? "bg-green-600" : "bg-muted",
             )}
             onClick={() => onToggle({ [field]: !enabled })}

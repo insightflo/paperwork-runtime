@@ -130,23 +130,23 @@ export function MissionIssueInspector({ issueId }: MissionIssueInspectorProps) {
   return (
     <div className="rounded-md border border-border xl:max-h-[calc(100dvh-14rem)] xl:overflow-y-auto">
       <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
-        <div className="min-w-0 space-y-2">
-          <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
             <PriorityIcon priority={issue.priority} className="shrink-0" />
             <StatusBadge status={issue.status} />
             {issue.identifier && (
               <span className="text-xs font-mono text-muted-foreground">{issue.identifier}</span>
             )}
           </div>
-          <h3 className="text-base font-semibold leading-tight">{issue.title}</h3>
+          <h3 className="break-words text-base font-semibold leading-tight [overflow-wrap:anywhere]">{issue.title}</h3>
         </div>
-        <Button asChild size="sm" variant="outline">
+        <Button asChild size="sm" variant="outline" className="shrink-0">
           <Link to={`/issues/${issue.id}`}>Open full page</Link>
         </Button>
       </div>
 
-      <div className="grid gap-4 px-4 py-4 lg:grid-cols-[minmax(0,2fr)_minmax(220px,1fr)]">
-        <div className="space-y-4">
+      <div className="grid min-w-0 grid-cols-1 gap-4 px-4 py-4 [&>*]:min-w-0 lg:grid-cols-[minmax(0,2fr)_minmax(220px,1fr)]">
+        <div className="min-w-0 space-y-4">
           <section className="space-y-1.5">
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Description</p>
             <div className="max-h-[min(20rem,34dvh)] overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted/40 px-3 py-2 text-sm leading-relaxed" tabIndex={0} role="region" aria-label="Selected work item description">
@@ -157,7 +157,7 @@ export function MissionIssueInspector({ issueId }: MissionIssueInspectorProps) {
           {issue.ancestors && issue.ancestors.length > 0 && (
             <section className="space-y-1.5">
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Path</p>
-              <div className="text-sm text-muted-foreground">
+              <div className="break-words text-sm text-muted-foreground">
                 {issue.ancestors.map((ancestor) => ancestor.title).join(" / ")}
               </div>
             </section>
