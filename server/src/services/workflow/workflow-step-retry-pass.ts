@@ -79,6 +79,7 @@ async function clearRetryMetadata(input: {
   }
   delete cleaned.workflowRetry;
   delete cleaned.workflowRetryExhaustion;
+  delete cleaned.workflowRetryDispatchingAt;
   if (input.exhaustion) cleaned.workflowRetryExhaustion = input.exhaustion;
 
   const updated = await input.db.update(workflowStepRuns)
@@ -231,7 +232,8 @@ export async function applyWorkflowStepRetryPass(input: {
       metadataChanged = true;
       continue;
     }
-    if (!hasRetry) continue;
+    const existingRetry = readWorkflowRetryMetadata(metadata.workflowRetry);
+    if (!hasRetry || (decision.reason === "recovery_active" && existingRetry?.state === "dispatching")) continue;
     await clearRetryMetadata({
       db: input.db,
       failedRun,

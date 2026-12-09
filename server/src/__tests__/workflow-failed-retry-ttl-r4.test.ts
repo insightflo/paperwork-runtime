@@ -80,13 +80,27 @@ describeDb("workflow failed retry cleanup and structured checkpoint TTL exclusio
     return row.metadata as Record<string, unknown>;
   }
 
-  it("clears stale workflowRetry on a failed step while recovery is active and leaves workflow children untouched", async () => {
+  it("clears stale waiting workflowRetry under active recovery, preserves dispatching, and leaves workflow children untouched", async () => {
     const world = await seedRetryWorld();
     await db.insert(heartbeatRuns).values({ companyId: world.companyId, agentId: world.agentId, issueId: world.issueId, status: "running" });
     await runRetryPass(world);
     const metadata = await stepMetadata(world.stepRun.id);
     expect(metadata.workflowRetry).toBeUndefined();
     expect(metadata.workflowRetryAttempts).toHaveLength(1);
+
+    const dispatching = await seedRetryWorld();
+    const dispatchingMetadata = {
+      workflowRetry: { ...retryMetadata(), state: "dispatching" },
+      workflowRetryDispatchingAt: new Date().toISOString(),
+    };
+    await db.update(workflowStepRuns).set({ metadata: dispatchingMetadata })
+      .where(eq(workflowStepRuns.id, dispatching.stepRun.id));
+    await db.insert(heartbeatRuns).values({ companyId: dispatching.companyId, agentId: dispatching.agentId, issueId: dispatching.issueId, status: "running" });
+    await runRetryPass({ ...dispatching, stepRun: { ...dispatching.stepRun, metadata: dispatchingMetadata } });
+    const preserved = await stepMetadata(dispatching.stepRun.id);
+    expect(preserved.workflowRetry).toEqual(expect.objectContaining({ state: "dispatching", retryNumber: 1 }));
+    expect(preserved.workflowRetryAttempts).toBeUndefined();
+    expect(preserved.workflowRetryDispatchingAt).toBe(dispatchingMetadata.workflowRetryDispatchingAt);
 
     const child = await seedRetryWorld("workflow");
     const before = await stepMetadata(child.stepRun.id);
