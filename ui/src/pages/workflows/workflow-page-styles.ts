@@ -5,16 +5,16 @@ export const pageStyle: CSSProperties = {
   gap: "20px",
   padding: "5px",
   fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-  color: "var(--foreground, #f8fafc)",
+  color: "var(--pw-token-text-primary)",
 };
 
 export const sectionStyle: CSSProperties = {
   display: "grid",
   gap: "12px",
   padding: "16px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "12px",
-  background: "var(--card, #0f172a)",
+  background: "var(--pw-token-bg-surface)",
 };
 
 export const headerRowStyle: CSSProperties = {
@@ -40,7 +40,7 @@ export const sectionTitleStyle: CSSProperties = {
 
 export const mutedTextStyle: CSSProperties = {
   margin: 0,
-  color: "var(--muted-foreground, #94a3b8)",
+  color: "var(--pw-token-text-muted)",
   fontSize: "14px",
   lineHeight: 1.5,
 };
@@ -48,19 +48,19 @@ export const mutedTextStyle: CSSProperties = {
 export const noticeStyle = (tone: "info" | "error" | "success"): CSSProperties => ({
   ...mutedTextStyle,
   padding: "8px 10px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "8px",
-  color: tone === "error" ? "#fca5a5" : tone === "success" ? "#86efac" : "var(--muted-foreground, #94a3b8)",
+  color: tone === "error" ? "var(--pw-token-danger-text)" : tone === "success" ? "var(--pw-token-success-text)" : "var(--pw-token-text-muted)",
   background: tone === "error"
-    ? "rgba(127, 29, 29, 0.18)"
+    ? "var(--pw-token-danger-soft)"
     : tone === "success"
-      ? "rgba(20, 83, 45, 0.18)"
-      : "rgba(15, 23, 42, 0.6)",
+      ? "var(--pw-token-success-soft)"
+      : "var(--pw-token-bg-surface-raised)",
 });
 
 export const highlightedRunRowStyle: CSSProperties = {
-  background: "color-mix(in srgb, #22c55e 14%, transparent)",
-  boxShadow: "inset 3px 0 0 #22c55e",
+  background: "var(--pw-token-success-soft)",
+  boxShadow: "inset 3px 0 0 var(--pw-token-success)",
 };
 
 export const tableStyle: CSSProperties = {
@@ -71,18 +71,18 @@ export const tableStyle: CSSProperties = {
 
 export const thStyle: CSSProperties = {
   padding: "10px 12px",
-  borderBottom: "1px solid var(--border, #334155)",
+  borderBottom: "1px solid var(--pw-token-border)",
   textAlign: "left",
   fontSize: "12px",
   fontWeight: 600,
   letterSpacing: "0.04em",
   textTransform: "uppercase",
-  color: "var(--muted-foreground, #94a3b8)",
+  color: "var(--pw-token-text-muted)",
 };
 
 export const tdStyle: CSSProperties = {
   padding: "12px",
-  borderBottom: "1px solid var(--border, #334155)",
+  borderBottom: "1px solid var(--pw-token-border)",
   verticalAlign: "top",
 };
 
@@ -90,11 +90,11 @@ export const widgetStyle: CSSProperties = {
   display: "grid",
   gap: "10px",
   padding: "14px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "12px",
-  background: "var(--card, #0f172a)",
+  background: "var(--pw-token-bg-surface)",
   fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
-  color: "var(--foreground, #f8fafc)",
+  color: "var(--pw-token-text-primary)",
 };
 
 export const widgetTitleStyle: CSSProperties = {
@@ -118,10 +118,10 @@ export const badgeRowStyle: CSSProperties = {
 
 export const buttonStyle: CSSProperties = {
   padding: "8px 12px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "8px",
-  background: "var(--card, #0f172a)",
-  color: "var(--foreground, #f8fafc)",
+  background: "var(--pw-token-bg-surface)",
+  color: "var(--pw-token-text-primary)",
   cursor: "pointer",
   fontSize: "13px",
 };
@@ -133,21 +133,21 @@ export const buttonDisabledStyle: CSSProperties = {
 
 export const primaryButtonStyle: CSSProperties = {
   ...buttonStyle,
-  background: "color-mix(in srgb, var(--foreground, #f8fafc) 14%, var(--card, #0f172a))",
+  background: "color-mix(in srgb, var(--pw-token-text-primary) 14%, var(--pw-token-bg-surface))",
 };
 
 export const dangerButtonStyle: CSSProperties = {
   ...buttonStyle,
-  background: "color-mix(in srgb, var(--muted-foreground, #94a3b8) 24%, var(--card, #0f172a))",
+  background: "color-mix(in srgb, var(--pw-token-danger) 18%, var(--pw-token-bg-surface))",
 };
 
 export const inputStyle: CSSProperties = {
   width: "100%",
   padding: "8px 10px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "8px",
-  background: "var(--background, #020617)",
-  color: "var(--foreground, #f8fafc)",
+  background: "var(--pw-token-surface-25d-bg)",
+  color: "var(--pw-token-text-primary)",
   fontSize: "13px",
 };
 
@@ -165,10 +165,10 @@ export const helpIconStyle: CSSProperties = {
   width: "16px",
   height: "16px",
   padding: 0,
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "50%",
   background: "transparent",
-  color: "var(--muted-foreground, #94a3b8)",
+  color: "var(--pw-token-text-muted)",
   fontFamily: "inherit",
   fontSize: "11px",
   fontWeight: 700,
@@ -184,11 +184,11 @@ export const helpTooltipStyle: CSSProperties = {
   zIndex: 10000,
   width: "min(280px, calc(100vw - 16px))",
   padding: "8px 10px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border-strong)",
   borderRadius: "8px",
-  background: "color-mix(in srgb, var(--popover, #020617) 94%, var(--background, #020617))",
-  color: "var(--popover-foreground, var(--foreground, #f8fafc))",
-  boxShadow: "0 12px 28px rgba(2, 6, 23, 0.42)",
+  background: "var(--pw-token-bg-surface-raised)",
+  color: "var(--pw-token-text-primary)",
+  boxShadow: "0 12px 28px rgb(var(--pw-token-sheet-shadow-rgb) / 0.42)",
   fontSize: "12px",
   fontWeight: 500,
   lineHeight: 1.45,
@@ -211,12 +211,12 @@ export const paginationInfoStyle: CSSProperties = {
 
 export const filterTabStyle = (isActive: boolean): CSSProperties => ({
   padding: "6px 14px",
-  border: "1px solid var(--border, #334155)",
+  border: "1px solid var(--pw-token-border)",
   borderRadius: "6px",
   background: isActive
-    ? "color-mix(in srgb, var(--foreground, #f8fafc) 14%, var(--card, #0f172a))"
-    : "var(--card, #0f172a)",
-  color: "var(--foreground, #f8fafc)",
+    ? "color-mix(in srgb, var(--pw-token-text-primary) 14%, var(--pw-token-bg-surface))"
+    : "var(--pw-token-bg-surface)",
+  color: "var(--pw-token-text-primary)",
   cursor: "pointer",
   fontSize: "12px",
   fontWeight: isActive ? 700 : 500,
@@ -226,7 +226,7 @@ export const filterTabStyle = (isActive: boolean): CSSProperties => ({
 export const selectStyle: CSSProperties = {
   ...inputStyle,
   appearance: "none",
-  backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%2394a3b8' viewBox='0 0 16 16'%3E%3Cpath d='M8 11L3 6h10z'/%3E%3C/svg%3E\")",
+  backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='rgb(138,128,116)' viewBox='0 0 16 16'%3E%3Cpath d='M8 11L3 6h10z'/%3E%3C/svg%3E\")",
   backgroundRepeat: "no-repeat",
   backgroundPosition: "right 10px center",
   paddingRight: "28px",
@@ -237,9 +237,9 @@ export const graphPolicyBadgeStyle: CSSProperties = {
   alignItems: "center",
   maxWidth: "100%",
   padding: "2px 5px",
-  border: "1px solid color-mix(in srgb, var(--muted-foreground, #94a3b8) 32%, transparent)",
+  border: "1px solid color-mix(in srgb, var(--pw-token-text-muted) 32%, transparent)",
   borderRadius: "999px",
-  color: "var(--muted-foreground, #94a3b8)",
+  color: "var(--pw-token-text-muted)",
   fontSize: "10px",
   fontWeight: 700,
   overflow: "hidden",
@@ -256,54 +256,54 @@ export function statusBadgeStyle(status: string): CSSProperties {
     borderRadius: "999px",
     fontSize: "12px",
     fontWeight: 600,
-    border: "1px solid var(--border, #334155)",
-    color: "var(--foreground, #f8fafc)",
+    border: "1px solid var(--pw-token-border)",
+    color: "var(--pw-token-text-primary)",
   };
 
   if (normalized === "running" || normalized === "active") {
     return {
       ...base,
-      background: "color-mix(in srgb, var(--foreground, #f8fafc) 16%, var(--background, #020617))",
+      background: "color-mix(in srgb, var(--pw-token-accent) 16%, var(--pw-token-surface-25d-bg))",
     };
   }
 
   if (normalized === "completed") {
     return {
       ...base,
-      background: "color-mix(in srgb, var(--foreground, #f8fafc) 22%, var(--background, #020617))",
+      background: "color-mix(in srgb, var(--pw-token-success) 18%, var(--pw-token-surface-25d-bg))",
     };
   }
 
   if (normalized === "succeeded" || normalized === "success" || normalized === "done") {
     return {
       ...base,
-      background: "color-mix(in srgb, #22c55e 22%, var(--background, #020617))",
+      background: "color-mix(in srgb, var(--pw-token-success) 22%, var(--pw-token-surface-25d-bg))",
     };
   }
 
   if (normalized === "failed" || normalized === "aborted") {
     return {
       ...base,
-      background: "color-mix(in srgb, var(--muted-foreground, #94a3b8) 26%, var(--background, #020617))",
+      background: "color-mix(in srgb, var(--pw-token-danger) 20%, var(--pw-token-surface-25d-bg))",
     };
   }
 
   if (normalized === "timed-out" || normalized === "paused") {
     return {
       ...base,
-      background: "color-mix(in srgb, var(--muted-foreground, #94a3b8) 20%, var(--background, #020617))",
+      background: "color-mix(in srgb, var(--pw-token-warning) 20%, var(--pw-token-surface-25d-bg))",
     };
   }
 
   if (normalized === "skipped") {
     return {
       ...base,
-      background: "color-mix(in srgb, var(--muted-foreground, #94a3b8) 14%, var(--background, #020617))",
+      background: "color-mix(in srgb, var(--pw-token-text-muted) 14%, var(--pw-token-surface-25d-bg))",
     };
   }
 
   return {
     ...base,
-    background: "color-mix(in srgb, var(--background, #020617) 78%, var(--card, #0f172a))",
+    background: "color-mix(in srgb, var(--pw-token-surface-25d-bg) 78%, var(--pw-token-bg-surface))",
   };
 }

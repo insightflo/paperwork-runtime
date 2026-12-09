@@ -16,17 +16,17 @@ type Draft = Pick<MissionPlanTemplate, "name" | "selectionDescription" | "instru
 
 const EMPTY_DRAFT: Draft = { name: "", selectionDescription: "", instructions: "", enabled: true };
 const PANEL =
-  "tactile-card rounded-[12px] border border-slate-200/90 bg-white text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] dark:text-[#edf2fb] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.36)]";
+  "tactile-card rounded-[12px] border border-[var(--pw-token-border)] bg-[var(--pw-token-bg-surface)] text-[var(--pw-token-text-primary)] shadow-xs";
 const INSET =
-  "rounded-[10px] border border-slate-200/80 bg-slate-50/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.82)] dark:border-white/[0.07] dark:bg-[#090c12] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]";
+  "rounded-[10px] border border-[var(--pw-token-border)] bg-[var(--pw-token-surface-25d-bg)]";
 const CONTROL =
-  "rounded-lg border-slate-200/90 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus-visible:border-blue-500 focus-visible:ring-blue-500/20 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#edf2fb] dark:placeholder:text-[#627089] dark:focus-visible:border-[#60a5fa] dark:focus-visible:ring-[#60a5fa]/25";
+  "rounded-lg border-[var(--pw-token-border)] bg-[var(--pw-token-bg-surface-raised)] text-xs text-[var(--pw-token-text-primary)] placeholder:text-[var(--pw-token-text-muted)] focus-visible:border-[var(--pw-token-accent)] focus-visible:ring-[var(--pw-token-accent-soft)]";
 const OUTLINE_BUTTON =
-  "border-slate-200/90 bg-white text-slate-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.82)] hover:border-blue-500/40 hover:bg-slate-50 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#edf2fb] dark:hover:border-[#60a5fa]/40 dark:hover:bg-[#141b29]";
+  "border-[var(--pw-token-border)] bg-[var(--pw-token-bg-surface-raised)] text-[var(--pw-token-text-secondary)] hover:border-[var(--pw-token-nav-active-border)] hover:bg-[var(--pw-token-nav-hover-bg)] hover:text-[var(--pw-token-text-primary)]";
 const PRIMARY_BUTTON =
-  "border border-blue-700/20 bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-blue-500 dark:border-[#60a5fa]/35 dark:bg-[#2563eb] dark:text-[#f8fafc] dark:hover:bg-[#3b82f6]";
-const MUTED = "text-slate-500 dark:text-[#8b97ad]";
-const LABEL = "text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#8b97ad]";
+  "border border-[var(--pw-token-nav-active-border)] bg-primary text-primary-foreground hover:bg-primary/90";
+const MUTED = "text-[var(--pw-token-text-muted)]";
+const LABEL = "text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--pw-token-text-muted)]";
 
 export function PlanTemplatesPanel({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
@@ -104,29 +104,29 @@ export function PlanTemplatesPanel({ companyId }: { companyId: string }) {
   const canSave = Boolean(draft.name.trim() && draft.selectionDescription.trim() && draft.instructions.trim() && (creating || selected));
 
   return (
-    <div className="grid min-h-[calc(100vh-15rem)] gap-3 tabular-nums text-slate-900 dark:text-[#edf2fb] xl:grid-cols-[19rem_minmax(0,1fr)]">
+    <div className="grid min-h-[calc(100dvh-15rem)] gap-3 tabular-nums text-[var(--pw-token-text-primary)] xl:grid-cols-[19rem_minmax(0,1fr)]">
       <aside className={cn(PANEL, "flex min-w-0 flex-col overflow-hidden")}>
-        <div className="flex items-center justify-between border-b border-slate-200/80 px-3 py-2.5 dark:border-white/[0.07]">
+        <div className="flex items-center justify-between border-b border-[var(--pw-token-border)] px-3 py-2.5">
           <div className="min-w-0">
-            <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8b97ad]">Plan templates</h2>
-            <p className={cn("mt-0.5 text-xs tabular-nums", MUTED)}><b className="font-mono font-semibold text-slate-950 dark:text-[#eef2f8]">{templates.length}</b> templates</p>
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--pw-token-text-muted)]">Plan templates</h2>
+            <p className={cn("mt-0.5 text-xs tabular-nums", MUTED)}><b className="font-mono font-semibold text-[var(--pw-token-text-primary)]">{templates.length}</b> templates</p>
           </div>
-          <Button variant="ghost" size="icon-sm" onClick={() => listQuery.refetch()} title="Refresh plan templates" className="size-7 text-slate-500 hover:text-slate-950 dark:text-[#8b97ad] dark:hover:bg-white/[0.05] dark:hover:text-[#eef2f8]">
-            <RefreshCw className={cn("h-3.5 w-3.5", listQuery.isFetching && "animate-spin")} />
+          <Button variant="ghost" size="icon-sm" onClick={() => listQuery.refetch()} title="Refresh plan templates" aria-label="Refresh plan templates" className="size-7 text-[var(--pw-token-text-muted)] hover:bg-[var(--pw-token-nav-hover-bg)] hover:text-[var(--pw-token-text-primary)]">
+            <RefreshCw className={cn("size-3.5", listQuery.isFetching && "animate-spin")} />
           </Button>
         </div>
-        <div className="border-b border-slate-200/80 p-2.5 dark:border-white/[0.07]">
+        <div className="border-b border-[var(--pw-token-border)] p-2.5">
           <Button
             variant="outline"
             size="sm"
             className={cn(OUTLINE_BUTTON, "h-8 w-full")}
             onClick={() => { setCreating(true); setSelectedId(null); setDraft(EMPTY_DRAFT); }}
           >
-            <FilePlus2 className="mr-2 h-4 w-4 text-blue-600 dark:text-[#60a5fa]" />New custom template
+            <FilePlus2 className="mr-2 size-4 text-[var(--pw-token-accent-text)]" />New custom template
           </Button>
         </div>
         {listQuery.isLoading ? <div className={cn("p-4 text-sm", MUTED)}>Loading templates…</div>
-          : listQuery.error ? <div className="p-4 text-sm text-rose-700 dark:text-[#fb7185]">{listQuery.error.message}</div> : (
+          : listQuery.error ? <div className="p-4 text-sm text-[var(--pw-token-danger-text)]">{listQuery.error.message}</div> : (
           <div className="py-1.5">
             {templates.map((template) => (
               <button
@@ -134,15 +134,15 @@ export function PlanTemplatesPanel({ companyId }: { companyId: string }) {
                 type="button"
                 onClick={() => { setCreating(false); setSelectedId(template.id); }}
                 className={cn(
-                  "flex w-full items-start gap-2 border-l-2 border-transparent px-4 py-3 text-left transition-[background-color,border-color] duration-150 hover:bg-slate-50 dark:hover:bg-white/[0.035]",
+                  "flex w-full items-start gap-2 border-l-2 border-transparent px-4 py-3 text-left transition-[background-color,border-color] duration-150 hover:bg-[var(--pw-token-nav-hover-bg)]",
                   template.id === selectedId && !creating
-                    ? "border-blue-600 bg-blue-500/10 dark:border-[#60a5fa] dark:bg-[#60a5fa]/10"
+                    ? "border-[var(--pw-token-accent)] bg-[var(--pw-token-nav-active-bg)]"
                     : "",
                 )}
               >
-                <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", template.enabled ? "bg-lime-500 shadow-[0_0_7px_rgba(163,230,53,0.35)] dark:bg-[#a3e635]" : "bg-slate-400/60 dark:bg-[#627089]")} />
+                <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", template.enabled ? "bg-[var(--pw-token-success)]" : "bg-[var(--pw-token-text-muted)]/50")} />
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-slate-950 dark:text-[#eef2f8]">{template.name}</span>
+                  <span className="block truncate text-sm font-medium text-[var(--pw-token-text-primary)]">{template.name}</span>
                   <span className={cn("mt-0.5 block line-clamp-2 text-xs", MUTED)}>{template.selectionDescription}</span>
                 </span>
               </button>
@@ -152,22 +152,22 @@ export function PlanTemplatesPanel({ companyId }: { companyId: string }) {
       </aside>
 
       <main className={cn(PANEL, "min-w-0 space-y-5 p-4")}>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3 dark:border-white/[0.07]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--pw-token-border)] pb-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-slate-950 dark:text-[#eef2f8]">{creating ? "New plan template" : selected?.name ?? "Select a plan template"}</h2>
+              <h2 className="text-balance text-sm font-semibold text-[var(--pw-token-text-primary)]">{creating ? "New plan template" : selected?.name ?? "Select a plan template"}</h2>
               {selected && (
-                <Badge variant="outline" className="border-blue-600/25 bg-blue-500/10 text-[10px] font-semibold uppercase tracking-[0.1em] text-blue-700 dark:border-[#60a5fa]/30 dark:bg-[#60a5fa]/10 dark:text-[#60a5fa]">
+                <Badge variant="outline" className="border-[var(--pw-token-nav-active-border)] bg-[var(--pw-token-accent-soft)] text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--pw-token-accent-text)]">
                   {selected.origin === "system_default" ? "Default" : "Custom"}
                 </Badge>
               )}
             </div>
-            <p className={cn("mt-1 text-xs", MUTED)}>Agents see the name and selection guidance, then fetch the full template when it applies.</p>
+            <p className={cn("mt-1 text-xs text-pretty", MUTED)}>Agents see the name and selection guidance, then fetch the full template when it applies.</p>
           </div>
           <div className="flex items-center gap-2">
             {selected && !creating && (
               <Button variant="outline" size="sm" onClick={() => duplicateMutation.mutate()} disabled={duplicateMutation.isPending} className={cn(OUTLINE_BUTTON, "h-8")}>
-                <Copy className="mr-2 h-4 w-4 text-blue-600 dark:text-[#60a5fa]" />Duplicate
+                <Copy className="mr-2 size-4 text-[var(--pw-token-accent-text)]" />Duplicate
               </Button>
             )}
             {selected?.origin === "custom" && !creating && (
@@ -178,14 +178,14 @@ export function PlanTemplatesPanel({ companyId }: { companyId: string }) {
                   if (window.confirm(`Delete custom plan template “${selected.name}”?`)) deleteMutation.mutate();
                 }}
                 disabled={deleteMutation.isPending}
-                className="h-8 border-rose-600/25 bg-white text-rose-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.82)] hover:border-rose-500/45 hover:bg-rose-50 dark:border-[#f43f5e]/30 dark:bg-[#090c12] dark:text-[#fb7185] dark:hover:border-[#f43f5e]/50 dark:hover:bg-[#f43f5e]/10"
+                className="h-8 border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-bg-surface-raised)] text-[var(--pw-token-danger-text)] hover:border-[var(--pw-token-danger)]/60 hover:bg-[var(--pw-token-danger-soft)]"
               >
-                <Trash className="mr-2 h-4 w-4" />Delete
+                <Trash className="mr-2 size-4" />Delete
               </Button>
             )}
             {(creating || selected) && (
               <Button size="sm" onClick={() => saveMutation.mutate()} disabled={!canSave || saveMutation.isPending} className={cn(PRIMARY_BUTTON, "h-8")}>
-                <Save className="mr-2 h-4 w-4" />Save
+                <Save className="mr-2 size-4" />Save
               </Button>
             )}
           </div>
@@ -199,9 +199,9 @@ export function PlanTemplatesPanel({ companyId }: { companyId: string }) {
                 checked={draft.enabled}
                 disabled={creating}
                 onCheckedChange={(checked) => setDraft((value) => ({ ...value, enabled: checked === true }))}
-                className="border-slate-300 data-[state=checked]:border-lime-600 data-[state=checked]:bg-lime-600 dark:border-white/[0.14] dark:data-[state=checked]:border-[#a3e635] dark:data-[state=checked]:bg-[#a3e635] dark:data-[state=checked]:text-[#0b0f05]"
+                className="border-[var(--pw-token-border-strong)] data-[state=checked]:border-[var(--pw-token-success)] data-[state=checked]:bg-[var(--pw-token-success)] data-[state=checked]:text-[var(--pw-token-surface-25d-bg)]"
               />
-              <label htmlFor="plan-template-enabled" className="text-sm text-slate-800 dark:text-[#dbe4f0]">Available to planning agents</label>
+              <label htmlFor="plan-template-enabled" className="text-sm text-[var(--pw-token-text-secondary)]">Available to planning agents</label>
             </div>
             <label className="block space-y-2">
               <span className={LABEL}>Name</span>
