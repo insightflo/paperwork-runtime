@@ -824,7 +824,7 @@ function EnterpriseBotsCockpit({
     <div className="space-y-3 tabular-nums">
       {/* 1-row 4-cell Combo 1 telemetry strip; cells jump to their tab */}
       <div
-        className="cockpit-strip h-10 w-full gap-0 overflow-x-auto rounded-xl border border-slate-200/90 bg-white px-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)]"
+        className="cockpit-strip grid h-auto w-full grid-cols-2 gap-0 rounded-xl border border-slate-200/90 bg-white px-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)] sm:flex sm:h-10"
         role="group"
         aria-label="Enterprise bot telemetry"
       >
@@ -842,7 +842,7 @@ function EnterpriseBotsCockpit({
               type="button"
               disabled={cellDisabled}
               onClick={activate}
-              className={`cockpit-cell flex-1 min-w-0 cursor-pointer justify-center px-3 transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+              className={`cockpit-cell flex-1 min-w-0 cursor-pointer justify-center px-3 py-1.5 sm:py-0 transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
                 isActive
                   ? "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_var(--primary)] dark:bg-[#151d2b] dark:text-[#edf2fb]"
                   : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-[#8b97ad] dark:hover:bg-[#141b29] dark:hover:text-[#edf2fb]"
@@ -857,16 +857,16 @@ function EnterpriseBotsCockpit({
       </div>
 
       {/* Unified Combo 1 40px tactile cockpit toolbar */}
-      <div className="cockpit-toolbar tactile-card h-10 w-full gap-2 overflow-x-auto rounded-xl border border-slate-200/90 bg-white px-1.5 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]">
+      <div className="cockpit-toolbar tactile-card min-h-10 h-auto w-full flex-wrap gap-2 py-1.5 rounded-xl border border-slate-200/90 bg-white px-1.5 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] sm:h-10 sm:flex-nowrap sm:overflow-x-auto sm:py-0">
         <div
           role="group"
           aria-label="Enterprise bot views"
-          className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-white/[0.08] dark:bg-[#07090d]"
+          className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-white/[0.08] dark:bg-[#07090d] sm:shrink-0 sm:flex-nowrap"
         >
           {visibleTabs.map((t) => <button key={t.key} type="button" data-tab={t.key} aria-pressed={activeTab === t.key} onClick={() => selectTab(t.key)} className={TAB_CLASS}><t.icon className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />{t.label}</button>)}
         </div>
         {isCockpitTab(activeTab) && (<>
-        <div className="relative min-w-[160px] flex-1">
+        <div className="relative min-w-0 basis-full sm:basis-auto sm:min-w-[160px] sm:flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-[#8b97ad]" />
           <input
             value={search}

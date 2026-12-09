@@ -75,7 +75,7 @@ export function InstanceExperimentalSettings() {
 
   return (
     <div className={`max-w-4xl space-y-3 tabular-nums ${cockpitSectionOverrides}`}>
-      <div className={`cockpit-strip h-8 w-full gap-0 overflow-hidden ${PANEL}`} role="group" aria-label="Experimental settings summary">
+      <div className={`cockpit-strip grid h-auto w-full grid-cols-2 gap-0 py-1 sm:flex sm:h-8 sm:py-0 ${PANEL}`} role="group" aria-label="Experimental settings summary">
         <div className="cockpit-cell min-w-0 flex-1 justify-center">
           <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-lime-500 shadow-[0_0_6px_rgba(163,230,53,0.45)] dark:bg-[#a3e635]" />
           <span className="truncate uppercase tracking-wide">Experiments</span>
@@ -95,10 +95,10 @@ export function InstanceExperimentalSettings() {
         </div>
       </div>
 
-      <div className={`cockpit-toolbar h-10 rounded-[12px] px-3 ${PANEL}`}>
+      <div className={`cockpit-toolbar min-h-10 h-auto flex-wrap gap-y-1 py-1.5 rounded-[12px] px-3 sm:h-10 sm:flex-nowrap sm:py-0 ${PANEL}`}>
         <FlaskConical className="h-4 w-4 shrink-0 text-blue-600 dark:text-[#60a5fa]" />
         <h1 className={cockpitSectionHeader}>실험 기능</h1>
-        <p className="min-w-0 truncate text-xs text-slate-500 dark:text-[#8b97ad]">
+        <p className="min-w-0 basis-full text-xs text-slate-500 dark:text-[#8b97ad] sm:basis-auto sm:truncate">
           Opt into features that are still being evaluated before they become default behavior.
         </p>
       </div>

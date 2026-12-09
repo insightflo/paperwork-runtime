@@ -42,7 +42,7 @@ function formatRate(rate: number): string {
 function BottleneckRow({ item }: { item: HarnessBottleneck }) {
   return (
     <li className="space-y-1 rounded-lg border border-slate-200/80 bg-slate-50/75 px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span
           className={cn(
             "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
@@ -54,7 +54,7 @@ function BottleneckRow({ item }: { item: HarnessBottleneck }) {
         <span className="inline-flex items-center rounded-full border border-slate-200/80 bg-white px-2 py-0.5 text-[11px] font-mono text-muted-foreground dark:border-white/[0.07] dark:bg-[#0e131d]">
           {item.component.replace(/_/g, " ")}
         </span>
-        <span className="text-[11px] font-mono text-muted-foreground">{item.metric}</span>
+        <span className="min-w-0 break-all text-[11px] font-mono text-muted-foreground">{item.metric}</span>
       </div>
       <p className="text-xs text-foreground">{item.hypothesis}</p>
       <p className="text-xs text-muted-foreground">
