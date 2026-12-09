@@ -53,7 +53,7 @@ function StripCell({ label, value, active, dot, title, onClick }: StripCellProps
       title={title}
       onClick={onClick}
       className={cn(
-        "cockpit-cell min-w-0 flex-1 justify-center transition-colors",
+        "cockpit-cell min-w-0 flex-1 justify-center py-2 transition-colors sm:py-0",
         active ? "bg-accent text-foreground shadow-[inset_0_-2px_0_var(--pw-token-success)]" : "hover:bg-accent/50 hover:text-foreground",
       )}
     >
@@ -126,7 +126,7 @@ export function Projects() {
   return (
     <div className="space-y-2 tabular-nums">
       {/* 1-row 6-cell cockpit strip: counts double as status-filter shortcuts */}
-      <div className="cockpit-strip tactile-card w-full gap-0 border-border bg-card" role="group" aria-label="Work contexts by status">
+      <div className="cockpit-strip tactile-card w-full h-auto grid grid-cols-2 sm:flex sm:h-8 gap-x-0 gap-y-1 border-border bg-card py-1 sm:gap-y-0 sm:py-0" role="group" aria-label="Work contexts by status">
         <StripCell
           label="Total"
           value={projects.length}
@@ -157,7 +157,7 @@ export function Projects() {
       </div>
 
       {/* Tight single-row 40px toolbar: status tabs · search · count · primary action. */}
-      <div className="cockpit-toolbar tactile-card h-10 w-full border-border bg-card px-1.5">
+      <div className="cockpit-toolbar tactile-card min-h-10 h-auto flex-wrap gap-y-1.5 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 w-full border-border bg-card px-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto overflow-y-hidden">
           {isMobile ? (
             <select
@@ -186,7 +186,7 @@ export function Projects() {
               ))}
             </div>
           )}
-          <div className="relative flex shrink-0 items-center">
+          <div className="relative flex basis-full min-w-0 items-center sm:basis-auto sm:flex-1">
             <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <input
               ref={searchInputRef}

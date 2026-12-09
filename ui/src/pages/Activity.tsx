@@ -85,10 +85,10 @@ const CATEGORY_PILLS: { id: ActivityCategory; label: string; dot: string }[] = [
 
 const STRIP_CELL_CLASS = "cockpit-cell min-w-[5.5rem] flex-1 cursor-pointer justify-center transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const STRIP_CELL_ACTIVE_CLASS = "bg-accent text-accent-foreground shadow-[inset_0_-2px_0_var(--pw-emerald)]";
-const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px] border-border bg-card";
+const STRIP_CLASS = "cockpit-strip tactile-card min-h-8 h-auto flex-wrap sm:h-8 sm:flex-nowrap w-full gap-x-0 gap-y-1 overflow-x-auto rounded-[12px] border-border bg-card";
 const FEED_CLASS = "tactile-card space-y-1 overflow-hidden rounded-[12px] border-border bg-muted/40 p-1 transition-opacity";
-const ROW_CARD_CLASS = "tactile-card tactile-card-interactive overflow-hidden rounded-[8px] border-border/80 bg-card shadow-xs [&_article]:px-3 [&_article]:py-1.5";
-const PAGER_CLASS = "rounded-[12px] border-border bg-card text-foreground [&_button]:text-muted-foreground [&_button:hover]:bg-accent [&_button:hover]:text-foreground [&_span]:text-muted-foreground [&_b]:text-foreground [&_svg]:text-[var(--pw-cobalt)]";
+const ROW_CARD_CLASS = "tactile-card tactile-card-interactive min-w-0 overflow-hidden [&_article]:min-w-0 [&_*]:break-words rounded-[8px] border-border/80 bg-card shadow-xs [&_article]:px-3 [&_article]:py-1.5";
+const PAGER_CLASS = "relative w-full flex-wrap rounded-[12px] border-border bg-card text-foreground [&_button]:text-muted-foreground [&_button:hover]:bg-accent [&_button:hover]:text-foreground [&_span]:text-muted-foreground [&_b]:text-foreground [&_svg]:text-[var(--pw-cobalt)]";
 
 export function categorizeActivityEvent(event: ActivityEvent): Exclude<ActivityCategory, "all"> | null {
   const hay = `${event.entityType} ${event.action}`.toLowerCase();
