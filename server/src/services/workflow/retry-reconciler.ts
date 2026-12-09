@@ -5,8 +5,8 @@
 // them through normal syncWorkflowRunState.
 
 import type { Db } from "@paperwork/db";
-import { eq, and, inArray, or, sql } from "drizzle-orm";
-import { agentWakeupRequests, heartbeatRuns, issues, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
+import { eq, and, desc, inArray, or, sql } from "drizzle-orm";
+import { agentWakeupRequests, heartbeatRuns, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { isWorkflowRetryDue, readWorkflowRetryMetadata, hasMalformedWorkflowRetry, sanitizeErrorSummary } from "./retry-policy.js";
 import { COALESCED_NULL_RUN_MAX_AGE_MS, isOrphanedDispatchingRetry, revertDispatchingRetryToWaiting } from "./retry-metadata.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
@@ -57,21 +57,29 @@ type OrphanDispatchingRow = {
   retryCount: number; executionGeneration: number; metadata: unknown; lastDispatchAcceptedAt: Date | null;
 };
 
-function orphanAgeInput(row: Pick<OrphanDispatchingRow, "metadata" | "lastDispatchAcceptedAt">) {
-  return {
-    metadata: row.metadata,
-    lastDispatchAcceptedAt: row.lastDispatchAcceptedAt,
-    updatedAt: (row as { updatedAt?: Date | null }).updatedAt ?? null,
-  };
+async function orphanAgeInput(
+  db: Db,
+  row: Pick<OrphanDispatchingRow, "metadata" | "lastDispatchAcceptedAt">,
+  companyId: string,
+  stepRunId: string,
+) {
+  const meta = row.metadata as Record<string, unknown> | null;
+  let latestWakeCreatedAt: Date | null = null;
+  if (meta?.workflowRetryDispatchingAt == null && row.lastDispatchAcceptedAt == null) {
+    const [wake] = await db.select({ createdAt: agentWakeupRequests.createdAt }).from(agentWakeupRequests)
+      .where(and(eq(agentWakeupRequests.companyId, companyId), eq(agentWakeupRequests.workflowStepRunId, stepRunId)))
+      .orderBy(desc(agentWakeupRequests.createdAt)).limit(1);
+    latestWakeCreatedAt = wake?.createdAt ?? null;
+  }
+  return { metadata: row.metadata, lastDispatchAcceptedAt: row.lastDispatchAcceptedAt, latestWakeCreatedAt };
 }
 
 async function hasLiveRetryExecutionSignal(db: Db, input: {
-  companyId: string; stepRunId: string; issueId: string | null; agentId: string | null; now: Date;
+  companyId: string; stepRunId: string; issueId: string | null; now: Date;
 }): Promise<boolean> {
   const inFlight = await lifecycleInFlightClause(db);
   const heartbeatScopes = [eq(heartbeatRuns.workflowStepRunId, input.stepRunId)];
   if (input.issueId) heartbeatScopes.push(eq(heartbeatRuns.issueId, input.issueId));
-  if (input.agentId) heartbeatScopes.push(eq(heartbeatRuns.agentId, input.agentId));
   const [liveHeartbeat] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
     eq(heartbeatRuns.companyId, input.companyId), or(...heartbeatScopes), inFlight,
   )).limit(1);
@@ -79,7 +87,6 @@ async function hasLiveRetryExecutionSignal(db: Db, input: {
 
   const wakeScopes = [eq(agentWakeupRequests.workflowStepRunId, input.stepRunId)];
   if (input.issueId) wakeScopes.push(eq(agentWakeupRequests.issueId, input.issueId));
-  if (input.agentId) wakeScopes.push(eq(agentWakeupRequests.agentId, input.agentId));
   const nullRunCutoff = new Date(input.now.getTime() - COALESCED_NULL_RUN_MAX_AGE_MS);
   const liveWakeClause = sql`(
     ${agentWakeupRequests.status} in ('queued', 'claimed', 'deferred_issue_execution')
@@ -115,14 +122,10 @@ async function revertOneOrphanedDispatchingRetry(
       .where(eq(workflowStepRuns.id, candidate.stepRunId)).for("update").limit(1);
     if (!stepRun || stepRun.workflowRunId !== candidate.workflowRunId || stepRun.status !== "pending") return false;
     const retryMeta = readWorkflowRetryMetadata((stepRun.metadata as Record<string, unknown> | null)?.workflowRetry);
-    if (!retryMeta || retryMeta.state !== "dispatching" || !isOrphanedDispatchingRetry(orphanAgeInput(stepRun), now)) return false;
-    const [issue] = stepRun.issueId
-      ? await tx.select({ assigneeAgentId: issues.assigneeAgentId }).from(issues)
-        .where(and(eq(issues.id, stepRun.issueId), eq(issues.companyId, candidate.companyId))).limit(1)
-      : [];
+    if (!retryMeta || retryMeta.state !== "dispatching"
+      || !isOrphanedDispatchingRetry(await orphanAgeInput(tx, stepRun, candidate.companyId, stepRun.id), now)) return false;
     if (await hasLiveRetryExecutionSignal(tx, {
-      companyId: candidate.companyId, stepRunId: stepRun.id, issueId: stepRun.issueId,
-      agentId: issue?.assigneeAgentId ?? null, now,
+      companyId: candidate.companyId, stepRunId: stepRun.id, issueId: stepRun.issueId, now,
     })) return false;
     const reverted = revertDispatchingRetryToWaiting(stepRun.metadata, now);
     if (!reverted) return false;
@@ -155,10 +158,14 @@ async function revertOrphanedDispatchingRetries(db: Db, now: Date): Promise<Reco
     lastDispatchAcceptedAt: workflowStepRuns.lastDispatchAcceptedAt,
   }).from(workflowStepRuns)
     .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
-    .where(and(eq(workflowStepRuns.status, "pending"), eq(workflowRuns.status, "running")));
+    .where(and(
+      eq(workflowStepRuns.status, "pending"),
+      eq(workflowRuns.status, "running"),
+      sql`${workflowStepRuns.metadata}->'workflowRetry'->>'state' = 'dispatching'`,
+    ));
   const results: ReconciliationResult[] = [];
   for (const row of rows) {
-    if (!isOrphanedDispatchingRetry(orphanAgeInput(row), now)) continue;
+    if (!isOrphanedDispatchingRetry(await orphanAgeInput(db, row, row.companyId, row.stepRunId), now)) continue;
     try {
       if (await revertOneOrphanedDispatchingRetry(db, row, now)) {
         results.push({ runId: row.workflowRunId, action: "recovered", reason: "orphaned dispatching workflow retry reverted to waiting" });

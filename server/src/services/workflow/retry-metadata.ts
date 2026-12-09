@@ -153,18 +153,23 @@ export function readWorkflowRetryMetadata(metadata: unknown): WorkflowRetryMetad
   };
 }
 
+function firstValidTimestampMs(value: unknown): number | null {
+  const ms = value instanceof Date ? value.getTime() : typeof value === "string" ? new Date(value).getTime() : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export function isOrphanedDispatchingRetry(input: {
   metadata: unknown;
   lastDispatchAcceptedAt?: Date | string | null;
-  updatedAt?: Date | string | null;
+  latestWakeCreatedAt?: Date | string | null;
 }, now: Date): boolean {
   const meta = input.metadata as Record<string, unknown> | null;
   const retry = readWorkflowRetryMetadata(meta?.workflowRetry);
   if (retry?.state !== "dispatching") return false;
-  const durable = input.lastDispatchAcceptedAt ?? input.updatedAt ?? null;
-  if (!durable) return false;
-  const durableMs = durable instanceof Date ? durable.getTime() : new Date(durable).getTime();
-  if (!Number.isFinite(durableMs)) return false;
+  const durableMs = firstValidTimestampMs(meta?.workflowRetryDispatchingAt)
+    ?? firstValidTimestampMs(input.lastDispatchAcceptedAt)
+    ?? firstValidTimestampMs(input.latestWakeCreatedAt);
+  if (durableMs === null) return false;
   return now.getTime() - durableMs >= ORPHAN_DISPATCHING_GRACE_MS;
 }
 
@@ -176,8 +181,10 @@ export function revertDispatchingRetryToWaiting(
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
   const retry = readWorkflowRetryMetadata(meta.workflowRetry);
   if (!retry || retry.state !== "dispatching") return null;
+  const next = { ...meta };
+  delete next.workflowRetryDispatchingAt;
   return {
-    ...meta,
+    ...next,
     workflowRetry: {
       ...retry,
       state: "waiting" as const,

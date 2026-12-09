@@ -7,6 +7,7 @@ import {
 } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { reconcileDueWorkflowStepRetries } from "../services/workflow/retry-reconciler.js";
+import { markRetryDispatching } from "../services/workflow/retry-dispatch-state.js";
 import { dispatchSourceIssueNativeResume } from "../services/workflow/source-issue-native-resume.js";
 import { hasPendingWorkflowRetryAuthority } from "../services/workflow/workflow-retry-in-flight.js";
 import {
@@ -26,21 +27,24 @@ const retryMeta = (state: "waiting" | "dispatching") => ({
 describe("dispatching orphan pure helpers and fail-closed authority", () => {
   it("reverts only valid dispatching retry metadata, preserving retryNumber/maxRetries", () => {
     const now = new Date("2026-02-01T00:00:00.000Z");
-    const reverted = revertDispatchingRetryToWaiting({ keep: true, workflowRetry: retryMeta("dispatching") }, now);
+    const reverted = revertDispatchingRetryToWaiting({ keep: true, workflowRetryDispatchingAt: now.toISOString(), workflowRetry: retryMeta("dispatching") }, now);
     expect(reverted).toMatchObject({ keep: true, workflowRetry: { state: "waiting", retryNumber: 1, maxRetries: 2, nextEligibleAt: now.toISOString() } });
+    expect(reverted).not.toHaveProperty("workflowRetryDispatchingAt");
     expect(revertDispatchingRetryToWaiting({ workflowRetry: retryMeta("waiting") }, now)).toBeNull();
     expect(revertDispatchingRetryToWaiting({ workflowRetry: { bad: true } }, now)).toBeNull();
   });
 
-  it("uses lastDispatchAcceptedAt before updatedAt and skips missing durable timestamps", () => {
+  it("uses durable timestamps in priority order and fails closed without one", () => {
     const now = new Date();
     const old = new Date(now.getTime() - ORPHAN_DISPATCHING_GRACE_MS - 1);
     const fresh = new Date(now.getTime() - 1_000);
     const metadata = { workflowRetry: retryMeta("dispatching") };
-    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: old }, now)).toBe(true);
-    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: fresh, updatedAt: old }, now)).toBe(false);
-    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: null, updatedAt: old }, now)).toBe(true);
-    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: null, updatedAt: null }, now)).toBe(false);
+    const keyed = { ...metadata, workflowRetryDispatchingAt: old.toISOString() };
+    expect(isOrphanedDispatchingRetry({ metadata: keyed, lastDispatchAcceptedAt: fresh }, now)).toBe(true);
+    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: fresh, latestWakeCreatedAt: old }, now)).toBe(false);
+    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: null, latestWakeCreatedAt: old }, now)).toBe(true);
+    expect(isOrphanedDispatchingRetry({ metadata, lastDispatchAcceptedAt: null, latestWakeCreatedAt: null }, now)).toBe(false);
+    expect(isOrphanedDispatchingRetry({ metadata: { ...metadata, workflowRetryDispatchingAt: "bad" }, lastDispatchAcceptedAt: null }, now)).toBe(false);
   });
 
   it("authority is false for absent/null retry keys and fail-closed true for malformed keys", () => {
@@ -93,12 +97,22 @@ describeEmbeddedPostgres("workflow retry dispatching orphan reconciliation", () 
     const stepRunId = randomUUID();
     await db.insert(workflowDefinitions).values({ id: workflowId, companyId, name: "wf", stepsJson: opts.stepsJson ?? [] });
     await db.insert(workflowRuns).values({ id: workflowRunId, workflowId, companyId, triggeredBy: "system", status: "running", startedAt: new Date() });
+    const [issue] = await db.insert(issues).values({ companyId, title: "retry issue", status: "blocked", assigneeAgentId: agentId }).returning({ id: issues.id });
     await db.insert(workflowStepRuns).values({
-      id: stepRunId, workflowRunId, stepId: "orphan-step", status: "pending", retryCount: 1,
+      id: stepRunId, workflowRunId, stepId: "orphan-step", issueId: issue.id, status: "pending", retryCount: 1,
       executionGeneration: 1, metadata: opts.metadata ?? { workflowRetry: retryMeta("dispatching") },
       lastDispatchAcceptedAt: opts.acceptedAt,
     });
-    return { companyId, agentId, workflowRunId, stepRunId };
+    return { companyId, agentId, workflowRunId, stepRunId, issueId: issue.id };
+  }
+
+  async function deadCoalescedWake(seeded: Awaited<ReturnType<typeof seedRetryStep>>, createdAt = new Date()) {
+    const base = { companyId: seeded.companyId, agentId: seeded.agentId, issueId: seeded.issueId, workflowStepRunId: seeded.stepRunId };
+    const [dead] = await db.insert(heartbeatRuns).values({ ...base, status: "failed", invocationSource: "test" }).returning({ id: heartbeatRuns.id });
+    await db.insert(agentWakeupRequests).values({
+      ...base, source: "test", status: "coalesced", runId: dead.id, workflowRunId: seeded.workflowRunId,
+      requestKind: "workflow_resume", createdAt, finishedAt: createdAt,
+    });
   }
 
   async function readStep(stepRunId: string) {
@@ -123,6 +137,42 @@ describeEmbeddedPostgres("workflow retry dispatching orphan reconciliation", () 
     expect(retry).toMatchObject({ state: "waiting", retryNumber: 1, maxRetries: 2 });
     expect(step?.retryCount).toBe(1);
     expect(await orphanAuditCount(seeded.stepRunId)).toBe(1);
+  });
+
+  it("real markRetryDispatching records durable timestamp and orphan revert clears it", async () => {
+    const seeded = await seedRetryStep({ acceptedAt: null, metadata: { workflowRetry: retryMeta("waiting") } });
+    expect(await markRetryDispatching(db, { stepRunId: seeded.stepRunId, workflowRunId: seeded.workflowRunId, expectedRetryNumber: 1, observedRetryCount: 1, requiredStatus: "pending" })).toBe(true);
+    const marked = await readStep(seeded.stepRunId);
+    const markedMeta = marked?.metadata as Record<string, any>;
+    expect(marked?.lastDispatchAcceptedAt).toBeNull();
+    expect(markedMeta.workflowRetry.state).toBe("dispatching");
+    expect(typeof markedMeta.workflowRetryDispatchingAt).toBe("string");
+    await deadCoalescedWake(seeded);
+    const afterGrace = new Date(new Date(markedMeta.workflowRetryDispatchingAt).getTime() + ORPHAN_DISPATCHING_GRACE_MS + 1_000);
+    await reconcileDueWorkflowStepRetries(db, afterGrace);
+    const step = await readStep(seeded.stepRunId);
+    const meta = step?.metadata as Record<string, any>;
+    expect(meta.workflowRetry.state).toBe("waiting");
+    expect(meta.workflowRetryDispatchingAt).toBeUndefined();
+    expect(step?.lastDispatchAcceptedAt).toBeNull();
+  });
+
+  it("legacy dispatching rows use latest wake createdAt when no newer durable timestamp exists", async () => {
+    const seeded = await seedRetryStep({ acceptedAt: null });
+    await deadCoalescedWake(seeded, new Date(Date.now() - ORPHAN_DISPATCHING_GRACE_MS - 10_000));
+    await reconcileDueWorkflowStepRetries(db, new Date());
+    const meta = (await readStep(seeded.stepRunId))?.metadata as Record<string, any>;
+    expect(meta.workflowRetry.state).toBe("waiting");
+    expect(meta.workflowRetryDispatchingAt).toBeUndefined();
+  });
+
+  it("active heartbeat for the same agent on a different issue does not block orphan revert", async () => {
+    const seeded = await seedRetryStep({ acceptedAt: null });
+    await deadCoalescedWake(seeded, new Date(Date.now() - ORPHAN_DISPATCHING_GRACE_MS - 10_000));
+    const [other] = await db.insert(issues).values({ companyId: seeded.companyId, title: "other issue", status: "in_progress", assigneeAgentId: seeded.agentId }).returning({ id: issues.id });
+    await db.insert(heartbeatRuns).values({ companyId: seeded.companyId, agentId: seeded.agentId, issueId: other.id, status: "running", invocationSource: "test" });
+    await reconcileDueWorkflowStepRetries(db, new Date());
+    expect(((await readStep(seeded.stepRunId))?.metadata as Record<string, any>).workflowRetry.state).toBe("waiting");
   });
 
   it("does not revert within grace, without a durable timestamp, or while a live heartbeat exists", async () => {
