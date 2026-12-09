@@ -5,8 +5,9 @@
 //   것을 한 곳으로 모아 drift 를 막는다.
 // [핵심 계약] RES-476 fix — 과거 run 이 성공해 status='completed' 가 된 stale wake 는
 //   "이미 처리 중" 으로 보지 않는다(현재 todo 재작업을 덮지 않도록). 오직 in-flight
-//   상태(queued/coalesced/deferred_issue_execution) 이고, runId 가 null(아직 run 미생성)
-//   이거나 가리키는 heartbeat_runs 이 queued/running 일 때만 live 로 인정한다.
+//   상태(queued/coalesced/deferred_issue_execution) 이고, 가리키는 heartbeat_runs 이
+//   queued/running 일 때만 live 로 인정한다. runId 가 null 이면 queued/deferred 는 live,
+//   coalesced 는 짧은 유예 기간 안만 live 로 인정한다.
 // [외부 연결] app.ts(findExistingWorkflowResumeWake 호출 2곳), routes/missions.ts(1곳),
 //   server/src/__tests__/workflow-resume-wake.test.ts.
 // [수정시 영향] status 목록이나 liveness 조건을 바꾸면 retry_source_issue /
@@ -16,6 +17,7 @@ import type { Db } from "@paperwork/db";
 import { agentWakeupRequests, heartbeatRuns } from "@paperwork/db";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { lifecycleInFlightClause } from "./heartbeat-finalization/lifecycle-active.js";
+import { COALESCED_NULL_RUN_MAX_AGE_MS } from "./workflow/retry-metadata.js";
 
 export interface ExistingWorkflowResumeWake {
   id: string;
@@ -57,9 +59,22 @@ export async function findExistingWorkflowResumeWake(
           sql`${agentWakeupRequests.payload} ->> 'mutation' = 'workflow_resume'`,
         ),
       ),
-      // liveness guard: runId 가 없거나(아직 run 미생성) 가리키는 run 이 lifecycle in-flight
-      // (queued/running + v1 미정산 terminal)일 때만 "진행 중" 으로 인정. 정산된 terminal run 은 커버하지 않는다.
-      sql`(${agentWakeupRequests.runId} is null or exists (select 1 from heartbeat_runs where id = ${agentWakeupRequests.runId} and ${runLiveness}))`,
+      // liveness guard: runId 가 있으면 그 run 이 lifecycle in-flight(queued/running + v1
+      // 미정산 terminal)일 때만 인정한다. runId 가 없으면 queued/deferred 는 기존대로 live,
+      // coalesced 는 bounded age 안쪽만 live 로 인정해 오래된 고아 wake 가 resume 을 막지 못하게 한다.
+      sql`(
+        (
+          ${agentWakeupRequests.runId} is null
+          and (
+            ${agentWakeupRequests.status} <> 'coalesced'
+            or ${agentWakeupRequests.createdAt} > now() - make_interval(secs => ${COALESCED_NULL_RUN_MAX_AGE_MS / 1000})
+          )
+        )
+        or (
+          ${agentWakeupRequests.runId} is not null
+          and exists (select 1 from heartbeat_runs where id = ${agentWakeupRequests.runId} and ${runLiveness})
+        )
+      )`,
     ))
     .limit(1)
     .then((rows) => rows[0] ?? null);

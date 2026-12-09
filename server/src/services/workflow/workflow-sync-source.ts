@@ -241,7 +241,8 @@ export async function settleRunningStepRunsForTerminalRun(
     .for("update");
   for (const stepRun of open) {
     const priorMetadata = (stepRun.metadata as Record<string, unknown> | null) ?? {};
-    const settledMetadata = settleToolQueueMetadata(priorMetadata, input.now.toISOString());
+    const { workflowRetry: _staleRetry, ...retrylessMetadata } = priorMetadata;
+    const settledMetadata = settleToolQueueMetadata(retrylessMetadata, input.now.toISOString());
     // [이유] 요약이 이미 있으면 실제 dispatch 실패 기록이므로 정산 진단으로 덮어쓰지 않는다.
     const settlementErrorSummary = (stepRun.lastDispatchErrorSummary ?? "").trim().length > 0
       ? undefined
