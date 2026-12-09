@@ -58,7 +58,7 @@ function diffLineType(line: string): "add" | "del" | "hunk" | "context" {
 
 function DiffBlock({ diffLines }: { diffLines: string[] }) {
   return (
-    <pre className={cn("overflow-x-auto p-3 font-mono text-xs leading-relaxed", INSET_SURFACE)}>
+    <pre tabIndex={0} className={cn("max-h-[min(24rem,42dvh)] overflow-auto p-3 font-mono text-xs leading-relaxed", INSET_SURFACE)}>
       {diffLines.map((line, index) => {
         const type = diffLineType(line);
         return (
@@ -159,7 +159,7 @@ function SkillDraftCard({
         <summary className={cn("cursor-pointer text-xs font-semibold transition-colors hover:text-slate-950 dark:hover:text-[#eef2f8]", TEXT_MUTED)}>
           SKILL.md 미리보기
         </summary>
-        <pre className={cn("mt-2 overflow-x-auto whitespace-pre-wrap p-3 font-mono text-xs leading-relaxed", INSET_SURFACE)}>
+        <pre tabIndex={0} className={cn("mt-2 max-h-[min(24rem,42dvh)] overflow-auto whitespace-pre-wrap p-3 font-mono text-xs leading-relaxed", INSET_SURFACE)}>
           {draft.skillMarkdown}
         </pre>
       </details>
