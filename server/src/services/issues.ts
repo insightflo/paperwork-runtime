@@ -1480,7 +1480,7 @@ export function issueService(db: Db) {
           checkoutRunId,
           executionRunId: checkoutRunId,
           status: "in_progress",
-          startedAt: now,
+          startedAt: checkoutRunId ? sql<Date>`CASE WHEN ${issues.checkoutRunId} = ${checkoutRunId} AND ${issues.startedAt} IS NOT NULL THEN ${issues.startedAt} ELSE ${now.toISOString()}::timestamptz END` : now,
           updatedAt: now,
         })
         .where(

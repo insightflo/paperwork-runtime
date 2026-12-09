@@ -191,6 +191,9 @@ export function workflowAgentApiRoutes(db: Db) {
     const issue = await loadIssue(db, routeParam(req.params.id, "id"));
     assertCompanyAccess(req, issue.companyId);
     await assertNotPlanQaWorkflowVerdict(db, issue);
+    if (req.actor.type !== "agent" || !req.actor.runId) {
+      throw forbidden("Workflow validation verdicts require an active agent heartbeat run");
+    }
     const { actor } = await authorizeWorkflowApi(req, db, issue);
     const data: WorkflowVerdictSubmit = req.body;
     const verdict = await submitWorkflowVerdict({ db, issue, actor, data });
