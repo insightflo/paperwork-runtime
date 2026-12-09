@@ -20,21 +20,21 @@ type Tone = "emerald" | "amber" | "crimson" | "cobalt" | "muted";
  * Shared with the Work/Issues pages: 1-row strip, 40px toolbar, hairline rows and
  * semantic pills so verdict/outcome scanning needs no label reading. */
 const TONE_DOT: Record<Tone, string> = {
-  emerald: "bg-lime-500 dark:bg-[#a3e635]", amber: "bg-amber-500 dark:bg-[#f59e0b]", crimson: "bg-rose-500 dark:bg-[#f87171]", cobalt: "bg-blue-500 dark:bg-[#60a5fa]", muted: "bg-slate-400 dark:bg-[#8b97ad]",
+  emerald: "bg-[var(--pw-token-success)]", amber: "bg-[var(--pw-token-warning)]", crimson: "bg-[var(--pw-token-danger)]", cobalt: "bg-[var(--pw-token-info-text)]", muted: "bg-[var(--pw-token-text-muted)]",
 };
 const TONE_PILL: Record<Tone, string> = {
-  emerald: "bg-lime-500/15 dark:bg-[#a3e635]/15 text-lime-700 dark:text-[#a3e635]", amber: "bg-amber-500/15 dark:bg-[#f59e0b]/15 text-amber-600 dark:text-[#f59e0b]", crimson: "bg-rose-500/15 dark:bg-[#f87171]/15 text-rose-700 dark:text-[#f87171]",
-  cobalt: "bg-blue-500/15 dark:bg-[#60a5fa]/15 text-blue-600 dark:text-[#60a5fa]", muted: "bg-slate-400/15 dark:bg-[#8b97ad]/15 text-slate-500 dark:text-[#8b97ad]",
+  emerald: "bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]", amber: "bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)]", crimson: "bg-[var(--pw-token-danger-soft)] text-[var(--pw-token-danger-text)]",
+  cobalt: "bg-[var(--pw-token-info-soft)] text-[var(--pw-token-info-text)]", muted: "bg-muted text-muted-foreground",
 };
 const PILL_CLASS = "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-semibold uppercase tracking-wide";
 const TAB_CLASS =
-  "h-7 cursor-pointer rounded-md px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 dark:focus-visible:ring-[#60a5fa]/30 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-[inset_0_-2px_0_#65a30d,0_1px_2px_rgba(15,23,42,0.08)] dark:aria-pressed:bg-[#141c2b] dark:aria-pressed:text-[#edf2fb] dark:aria-pressed:shadow-[inset_0_-2px_0_#a3e635,inset_0_1px_0_rgba(255,255,255,0.08)] text-slate-500 dark:text-[#8b97ad] hover:text-slate-950 dark:hover:text-[#edf2fb]";
-const ROW_CLASS = "flex items-start gap-3 px-3 py-2 transition-colors hover:bg-slate-50 dark:hover:bg-[#141b29]";
-const LIST_CLASS = "tactile-card divide-y divide-slate-200/75 overflow-hidden rounded-[12px] border-slate-200/90 bg-white/95 dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
-const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
-const TOOLBAR_CLASS = "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 px-2 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
-/** Child panels keep their own layout; only surfaces are re-skinned to cockpit hairlines. */
-const RSI_PANEL_CLASS = "tactile-card rounded-[12px] border-slate-200/90 bg-white/95 p-3 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
+  "h-7 cursor-pointer rounded-md px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_0_var(--pw-token-success)] text-muted-foreground hover:text-foreground";
+const ROW_CLASS = "flex items-start gap-3 px-3 py-2 transition-colors hover:bg-accent/50";
+const LIST_CLASS = "tactile-card divide-y divide-border/75 overflow-hidden rounded-xl border-border bg-card";
+const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-xl border-border bg-card";
+const TOOLBAR_CLASS = "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-xl border-border bg-card px-2";
+/** Child panels keep their own layout; only surfaces are re-skinned to warm-paper hairlines. */
+const RSI_PANEL_CLASS = "tactile-card rounded-xl border-border bg-card p-3";
 
 function formatPct(value: number | null): string {
   return value === null ? "—" : `${value}%`;
@@ -144,20 +144,20 @@ export function Quality() {
         title={L(lang, { en: "Recurring Plan QA rejections and post-pass blind spots auto-graduate into Wiki lessons with minimal human intervention. Only pin rules that must be permanent as ★ Standard Rules.", ko: "반복되는 Plan QA 반려와 통과 후 미탐(구멍)은 사람 승인 없이 Wiki 교훈에 자동 반영됩니다. 꼭 영구 고정할 규칙만 ★ 표준 규약으로 지정하세요." })}>
         {stripCells.map((cell) => (
           <div key={cell.label} className="cockpit-cell min-w-[5.5rem] flex-1 justify-center" title={cell.title}>
-            <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[cell.tone]}`} />
+            <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[cell.tone]}`} />
             <span className="truncate uppercase tracking-wide">{cell.label}</span>
-            <b className="ml-1 font-semibold text-slate-950 dark:text-[#edf2fb]">{cell.value}</b>
+            <b className="ml-1 font-semibold text-foreground">{cell.value}</b>
           </div>
         ))}
       </div>
 
       {/* Tight 40px toolbar: section tabs + the single mutating action */}
       <div className={TOOLBAR_CLASS}>
-        <div role="group" aria-label={L(lang, { en: "Quality sections", ko: "품질 섹션" })} className="flex min-w-0 shrink items-center gap-0.5 overflow-x-auto rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-100 dark:bg-[#090c12] p-0.5">
+        <div role="group" aria-label={L(lang, { en: "Quality sections", ko: "품질 섹션" })} className="flex min-w-0 shrink items-center gap-0.5 overflow-x-auto rounded-md border border-border bg-background p-0.5">
           {tabs.map((t) => (
             <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)} className={TAB_CLASS}>
               {t.label}
-              <span className={cn("ml-1 font-mono text-[10px]", tab === t.key ? "text-blue-600 dark:text-[#60a5fa]" : "text-slate-500 dark:text-[#8b97ad]")}>{t.count}</span>
+              <span className={cn("ml-1 font-mono text-[10px]", tab === t.key ? "text-[var(--pw-token-accent-text)]" : "text-muted-foreground")}>{t.count}</span>
             </button>
           ))}
         </div>
@@ -166,16 +166,16 @@ export function Quality() {
           disabled={syncMut.isPending || !canWrite}
           onClick={() => { if (!canWrite) return; syncMut.mutate(); }}
           title={!canWrite ? L(lang, { en: "Member, admin, or owner role required to sync RSI", ko: "RSI 동기화에는 member·admin·owner 역할이 필요합니다" }) : undefined}
-          className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-blue-500/40 dark:border-[#60a5fa]/50 bg-blue-600 dark:bg-[#2563eb] px-2.5 text-xs font-semibold text-[#f8fafc] hover:bg-blue-500 dark:hover:bg-[#3b82f6] disabled:opacity-50"
+          className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-primary/40 bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", syncMut.isPending && "animate-spin")} />
+          <RefreshCw aria-hidden="true" className={cn("size-3.5", syncMut.isPending && "animate-spin")} />
           {syncMut.isPending
             ? L(lang, { en: "Syncing...", ko: "동기화 중..." })
             : L(lang, { en: "Sync RSI Now", ko: "지금 RSI 동기화" })}
         </button>
         {!canWrite && (
           <span
-            className="inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300"
+            className="inline-flex shrink-0 items-center rounded-md border border-[var(--pw-token-warning)]/35 bg-[var(--pw-token-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--pw-token-warning-text)]"
             title={L(lang, { en: "Member, admin, or owner role required to sync RSI", ko: "RSI 동기화에는 member·admin·owner 역할이 필요합니다" })}
           >
             Read-only{currentRole ? ` (${currentRole})` : ""}
@@ -184,15 +184,15 @@ export function Quality() {
       </div>
 
       {(error || errorMsg) && (
-        <div className="flex items-center gap-2 rounded-[12px] border border-rose-500/35 dark:border-[#f87171]/40 bg-rose-500/10 dark:bg-[#f87171]/10 px-3 py-2 text-xs text-rose-700 dark:text-[#f87171]" role="alert">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 py-2 text-xs text-[var(--pw-token-danger-text)]" role="alert">
+          <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate">{errorMsg ?? (error instanceof Error ? error.message : String(error))}</span>
         </div>
       )}
       {notice && (
-        <div className="flex items-center justify-between gap-3 rounded-[12px] border border-lime-500/30 dark:border-[#a3e635]/30 bg-lime-500/10 dark:bg-[#a3e635]/10 px-3 py-2 text-xs text-lime-700 dark:text-[#a3e635]" role="status">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] px-3 py-2 text-xs text-[var(--pw-token-success-text)]" role="status">
           <span className="flex min-w-0 items-center gap-1.5">
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="truncate">{notice}</span>
           </span>
           <button type="button" onClick={() => setNotice(null)} className="shrink-0 text-[11px] underline">
@@ -224,14 +224,14 @@ export function Quality() {
                 </Pill>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <Link to={`/missions/${v.missionId}`} className="min-w-0 truncate text-xs font-medium text-slate-900 dark:text-[#edf2fb] hover:underline">
+                    <Link to={`/missions/${v.missionId}`} className="min-w-0 truncate text-xs font-medium text-foreground hover:underline">
                       {v.missionTitle}
                     </Link>
-                    <span className="shrink-0 font-mono text-[10px] text-slate-500 dark:text-[#8b97ad]">{v.diagnosticCount} dx</span>
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{v.diagnosticCount} dx</span>
                   </div>
-                  {v.topDetail && <p className="mt-0.5 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-600 dark:text-[#cbd5e1]">{v.topDetail}</p>}
+                  {v.topDetail && <p className="mt-0.5 whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[var(--pw-token-text-secondary)]">{v.topDetail}</p>}
                 </div>
-                <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-[#8b97ad]">{v.createdAt.slice(0, 10)}</span>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{v.createdAt.slice(0, 10)}</span>
               </div>
             ))}
           </div>
@@ -257,8 +257,8 @@ export function Quality() {
               <div key={item.id} className={ROW_CLASS}>
                 <Pill tone="amber">{item.triggerSource}</Pill>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-slate-900 dark:text-[#edf2fb]">{item.title}</p>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500 dark:text-[#8b97ad]">
+                  <p className="truncate text-xs font-medium text-foreground">{item.title}</p>
+                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
                     {item.missionId && (
                       <Link to={`/missions/${item.missionId}`} className="min-w-0 truncate underline">
                         {item.missionTitle ?? item.missionId.slice(0, 8)}
@@ -268,7 +268,7 @@ export function Quality() {
                     <span>{item.status}</span>
                   </div>
                 </div>
-                <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-[#8b97ad]">{item.createdAt.slice(0, 10)}</span>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{item.createdAt.slice(0, 10)}</span>
               </div>
             ))}
           </div>

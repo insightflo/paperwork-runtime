@@ -25,15 +25,15 @@ const STATUS_TABS: { value: StatusTab; label: string }[] = [
     .map((status) => ({ value: status, label: status.replace("_", " ") })),
 ];
 
-// Tactile cockpit palette: white/slate light surfaces, #0e131d/#090c12 obsidian dark surfaces, cobalt focus, lime active pulses.
+// Warm-paper semantic cockpit tokens from paperwork-tokens.css and index.css.
 const CONTROL =
-  "h-7 rounded-md border border-slate-200/90 bg-white px-2 text-xs text-slate-950 outline-none transition-colors focus:border-[#2563eb] placeholder:text-slate-400 dark:border-white/[0.08] dark:bg-[#090c12] dark:text-[#eef2f8] dark:focus:border-[#60a5fa] dark:placeholder:text-[#627089]";
-const SEGMENT_ACTIVE = "bg-slate-100 text-slate-950 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.14)] dark:bg-[#151d2e] dark:text-[#eef2f8] dark:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]";
-const SEGMENT_IDLE = "text-slate-500 hover:text-slate-950 dark:text-[#8f9db3] dark:hover:text-[#eef2f8]";
+  "h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none transition-colors focus:border-[var(--pw-token-accent)] placeholder:text-muted-foreground";
+const SEGMENT_ACTIVE = "bg-card text-foreground shadow-[inset_0_0_0_1px_var(--pw-token-border-strong)]";
+const SEGMENT_IDLE = "text-muted-foreground hover:text-foreground";
 /** Explicit column tracks: color + name/description (flexes, truncates) | target | updated | status pill (never wraps). */
 const ROW_TRACKS =
   "grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-x-3 sm:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_max-content]";
-const LIST_FRAME = "tactile-card divide-y divide-slate-200/80 border-slate-200/90 bg-white dark:divide-white/[0.07] dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]";
+const LIST_FRAME = "tactile-card divide-y divide-border/75 border-border bg-card";
 
 interface StripCellProps {
   label: string;
@@ -54,10 +54,10 @@ function StripCell({ label, value, active, dot, title, onClick }: StripCellProps
       onClick={onClick}
       className={cn(
         "cockpit-cell min-w-0 flex-1 justify-center transition-colors",
-        active ? "bg-slate-100 text-slate-950 shadow-[inset_0_-2px_0_#65a30d] dark:bg-[#151d2e] dark:text-[#eef2f8] dark:shadow-[inset_0_-2px_0_#a3e635]" : "hover:bg-slate-50 hover:text-slate-950 dark:hover:bg-white/[0.05] dark:hover:text-[#eef2f8]",
+        active ? "bg-accent text-foreground shadow-[inset_0_-2px_0_var(--pw-token-success)]" : "hover:bg-accent/50 hover:text-foreground",
       )}
     >
-      <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+      <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", dot)} />
       <span className="truncate uppercase tracking-wide">{label}</span>
       <b className="ml-1">{value}</b>
     </button>
@@ -126,12 +126,12 @@ export function Projects() {
   return (
     <div className="space-y-2 tabular-nums">
       {/* 1-row 6-cell cockpit strip: counts double as status-filter shortcuts */}
-      <div className="cockpit-strip w-full gap-0 border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" role="group" aria-label="Work contexts by status">
+      <div className="cockpit-strip tactile-card w-full gap-0 border-border bg-card" role="group" aria-label="Work contexts by status">
         <StripCell
           label="Total"
           value={projects.length}
           active={tab === "all" && !pausedOnly}
-          dot="bg-blue-500 dark:bg-[#60a5fa]"
+          dot="bg-[var(--pw-token-accent)]"
           title="Show all work contexts"
           onClick={() => { setTab("all"); setPausedOnly(false); }}
         />
@@ -141,7 +141,7 @@ export function Projects() {
             label={status.replace("_", " ")}
             value={counts[status]}
             active={tab === status && !pausedOnly}
-            dot={status === "in_progress" ? "bg-lime-500 dark:bg-[#a3e635]" : status === "completed" ? "bg-slate-400 dark:bg-[#627089]" : "bg-amber-500 dark:bg-[#f59e0b]"}
+            dot={status === "in_progress" ? "bg-[var(--pw-token-success)]" : status === "completed" ? "bg-[var(--pw-token-text-muted)]" : "bg-[var(--pw-token-warning)]"}
             title={`Show ${status.replace("_", " ")} work contexts`}
             onClick={() => selectTab(status)}
           />
@@ -150,14 +150,14 @@ export function Projects() {
           label="Paused"
           value={counts.paused}
           active={pausedOnly}
-          dot={counts.paused > 0 ? "bg-rose-500 dark:bg-[#fb7185]" : "bg-slate-300 dark:bg-[#4a5670]"}
+          dot={counts.paused > 0 ? "bg-[var(--pw-token-danger)]" : "bg-[var(--pw-token-border-strong)]"}
           title="Show work contexts paused by budget hard stop"
           onClick={() => setPausedOnly((current) => !current)}
         />
       </div>
 
       {/* Tight single-row 40px toolbar: status tabs · search · count · primary action. */}
-      <div className="cockpit-toolbar h-10 w-full tactile-card border-slate-200/90 bg-white dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] pl-1.5 pr-1.5">
+      <div className="cockpit-toolbar tactile-card h-10 w-full border-border bg-card px-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto overflow-y-hidden">
           {isMobile ? (
             <select
@@ -172,7 +172,7 @@ export function Projects() {
               <option value="paused">Paused</option>
             </select>
           ) : (
-            <div role="group" aria-label="Filter work contexts by status" className="flex shrink-0 items-center gap-0.5 rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#090c12] p-0.5">
+            <div role="group" aria-label="Filter work contexts by status" className="flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-background p-0.5">
               {STATUS_TABS.map((item) => (
                 <button
                   key={item.value}
@@ -187,7 +187,7 @@ export function Projects() {
             </div>
           )}
           <div className="relative flex shrink-0 items-center">
-            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-[#8f9db3]" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <input
               ref={searchInputRef}
               type="search"
@@ -204,21 +204,21 @@ export function Projects() {
                 size="icon-xs"
                 aria-label="Clear search"
                 onClick={() => { setQuery(""); searchInputRef.current?.focus(); }}
-                className="absolute right-1 top-1/2 size-5 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-[#8f9db3] dark:hover:text-[#eef2f8]"
+                className="absolute right-1 top-1/2 size-5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3" aria-hidden="true" />
                 <span className="sr-only">Clear search</span>
               </Button>
             ) : (
-              <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-slate-200/90 bg-slate-50 px-1 font-mono text-[10px] leading-4 text-slate-400 dark:border-white/[0.1] dark:bg-[#0e131d] dark:text-[#627089]">/</kbd>
+              <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground">/</kbd>
             )}
           </div>
-          <span aria-live="polite" className="hidden shrink-0 text-[11px] text-slate-500 dark:text-[#8f9db3] sm:block">
-            <span className="font-mono text-slate-950 dark:text-[#eef2f8]">{visible.length}</span> of {projects.length}
+          <span aria-live="polite" className="hidden shrink-0 text-[11px] text-muted-foreground sm:block">
+            <span className="font-mono text-foreground">{visible.length}</span> of {projects.length}
           </span>
         </div>
-        <Button size="sm" variant="outline" onClick={openNewProject} disabled={!canWrite} title={!canWrite ? "Member, admin, or owner role required to create work contexts" : undefined} className="h-7 shrink-0 bg-[#2563eb] px-2.5 text-xs text-[#f8fafc] hover:bg-[#1d4fd8] disabled:cursor-not-allowed disabled:opacity-50">
-          <Plus className="h-3.5 w-3.5" />
+        <Button type="button" size="sm" onClick={openNewProject} disabled={!canWrite} title={!canWrite ? "Member, admin, or owner role required to create work contexts" : undefined} className="h-7 shrink-0 bg-primary px-2.5 text-xs text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">
+          <Plus aria-hidden="true" className="size-3.5" />
           Add Work Context
         </Button>
       </div>
@@ -236,16 +236,16 @@ export function Projects() {
 
       {projects.length > 0 && (
         <div aria-label="Work contexts" className={cn("overflow-hidden", LIST_FRAME)}>
-          <div className={cn(ROW_TRACKS, "h-7 px-3 text-[10.5px] uppercase tracking-[0.08em] text-slate-500 dark:text-[#8f9db3]")}>
+          <div className={cn(ROW_TRACKS, "h-7 px-3 text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground")}>
             <span>Name</span>
             <span className="hidden text-right sm:block">Target</span>
             <span className="hidden text-right sm:block">Updated</span>
             <span className="text-right">Status</span>
           </div>
           {visible.length === 0 && (
-            <div aria-live="polite" className="flex flex-col items-center gap-2.5 px-3 py-6 text-center text-xs text-slate-500 dark:text-[#8f9db3]">
+            <div aria-live="polite" className="flex flex-col items-center gap-2.5 px-3 py-6 text-center text-xs text-muted-foreground">
               <p className="text-pretty">No work contexts match this filter.</p>
-              <Button type="button" size="sm" onClick={resetFilters} className="h-7 bg-[#2563eb] px-3 text-xs text-[#f8fafc] hover:bg-[#1d4fd8]">
+              <Button type="button" size="sm" onClick={resetFilters} className="h-7 bg-primary px-3 text-xs text-primary-foreground hover:bg-primary/90">
                 Reset filters
               </Button>
             </div>
@@ -254,21 +254,21 @@ export function Projects() {
             <Link
               key={project.id}
               to={projectUrl(project)}
-              className={cn(ROW_TRACKS, "h-10 px-3 text-sm no-underline text-inherit transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.05]")}
+              className={cn(ROW_TRACKS, "h-10 px-3 text-sm no-underline text-inherit transition-colors hover:bg-accent/50")}
             >
               <span className="flex min-w-0 items-center gap-2.5">
-                <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-sm border border-slate-200/90 dark:border-white/[0.08]" style={{ backgroundColor: project.color ?? "#6366f1" }} />
+                <span aria-hidden="true" className="size-2.5 shrink-0 rounded-sm border border-border" style={{ backgroundColor: project.color ?? "var(--pw-token-accent)" }} />
                 <span className="min-w-0">
-                  <span className="block truncate font-medium text-slate-950 dark:text-[#eef2f8]">{project.name}</span>
+                  <span className="block truncate font-medium text-foreground">{project.name}</span>
                   {project.description && (
-                    <span className="block truncate text-[11px] text-slate-500 dark:text-[#8f9db3]">{project.description}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{project.description}</span>
                   )}
                 </span>
               </span>
-              <span className="hidden text-right text-xs text-slate-500 dark:text-[#8f9db3] sm:block">
+              <span className="hidden text-right text-xs text-muted-foreground sm:block">
                 {project.targetDate ? formatDate(project.targetDate) : "—"}
               </span>
-              <span className="hidden text-right text-xs text-slate-500 dark:text-[#8f9db3] sm:block">{formatDate(project.updatedAt)}</span>
+              <span className="hidden text-right text-xs text-muted-foreground sm:block">{formatDate(project.updatedAt)}</span>
               <span className="flex justify-end">
                 <StatusBadge status={project.status} />
               </span>
