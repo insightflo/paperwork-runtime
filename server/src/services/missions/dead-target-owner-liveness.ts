@@ -110,7 +110,6 @@ export async function wakeMissionOwnerForPostCancelTurn(db: Db, input: {
   ownerAgentId: string;
   issueId?: string | null;
   cancelledDecisionId: string;
-  onWake?: () => unknown | Promise<unknown>;
 }): Promise<boolean> {
   if (is(db, PgTransaction)) return false;
   let wakeIssueId = input.issueId ?? null;
@@ -132,20 +131,17 @@ export async function wakeMissionOwnerForPostCancelTurn(db: Db, input: {
   }).onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
   if (!claim) return false;
   try {
-    if (input.onWake) await input.onWake();
-    else {
-      const { heartbeatService } = await import("../heartbeat.js");
-      await heartbeatService(db).wakeup(input.ownerAgentId, {
-        source: "automation", triggerDetail: "system", reason: "post_cancel_owner_turn_before_backstop",
-        idempotencyKey: key,
-        payload: { missionId: input.missionId, ...issueScope, cancelledDecisionId: input.cancelledDecisionId },
-        requestedByActorType: "system", requestedByActorId: "system-backstop-gate",
-        contextSnapshot: {
-          missionId: input.missionId, ...issueScope, source: "post_cancel_owner_turn_before_backstop",
-          cancelledDecisionId: input.cancelledDecisionId,
-        },
-      });
-    }
+    const { heartbeatService } = await import("../heartbeat.js");
+    await heartbeatService(db).wakeup(input.ownerAgentId, {
+      source: "automation", triggerDetail: "system", reason: "post_cancel_owner_turn_before_backstop",
+      idempotencyKey: key,
+      payload: { missionId: input.missionId, ...issueScope, cancelledDecisionId: input.cancelledDecisionId },
+      requestedByActorType: "system", requestedByActorId: "system-backstop-gate",
+      contextSnapshot: {
+        missionId: input.missionId, ...issueScope, source: "post_cancel_owner_turn_before_backstop",
+        cancelledDecisionId: input.cancelledDecisionId,
+      },
+    });
     return true;
   } catch (error) {
     logger.warn({ err: error, missionId: input.missionId, cancelledDecisionId: input.cancelledDecisionId },
@@ -203,7 +199,7 @@ export async function canEmitSystemBackstopCard(db: Db, input: MissionOwnerScope
   const key = postCancelOwnerWakeKey(cancelledCard.id);
   const [escapeWake] = await db.select({ id: agentWakeupRequests.id }).from(agentWakeupRequests).where(and(
     eq(agentWakeupRequests.companyId, input.companyId), eq(agentWakeupRequests.idempotencyKey, key),
-    inArray(agentWakeupRequests.status, ["skipped", "failed"]),
+    inArray(agentWakeupRequests.status, ["skipped", "failed", "cancelled", "timed_out"]),
   )).limit(1);
   if (escapeWake) return { allow: true };
   if (input.wakeOwnerOnCancelDeferral !== false && !is(db, PgTransaction) && scope.ownerAgentId) {

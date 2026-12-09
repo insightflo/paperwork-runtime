@@ -8,6 +8,7 @@ import {
 import type { OperatorDecisionDefinition } from "@paperwork/shared";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { ensureDeadTargetHumanEscalation } from "../services/missions/mission-owner-dead-target-loop.js";
+import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { createOwnerUnblockCapEscalationCard, ensureOwnerUnblockCapEscalation } from "../services/missions/owner-unblock-cap-escalation.js";
 import { canEmitSystemBackstopCard, isMechanicalSystemBackstopCard, postCancelOwnerWakeKey } from "../services/missions/dead-target-owner-liveness.js";
 import { emitTerminalMissionHumanOperatorReport } from "../services/missions/terminal-mission-human-operator-alert.js";
@@ -19,9 +20,7 @@ vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 vi.mock("../services/missions/dead-target-card-live-events.js", () => ({ publishDeadTargetLoopLiveEvent: vi.fn() }));
 
 type World = Awaited<ReturnType<typeof seedWorld>>;
-const mechanicalTypes = [
-  "mission_owner_dead_target_escalation", "mission_owner_unblock_cap_escalation", "terminal_mission_human_operator_report",
-] as const;
+const mechanicalTypes = ["mission_owner_dead_target_escalation", "mission_owner_unblock_cap_escalation", "terminal_mission_human_operator_report"] as const;
 
 function decisionDefinition(symptom: string): OperatorDecisionDefinition {
   return {
@@ -29,8 +28,7 @@ function decisionDefinition(symptom: string): OperatorDecisionDefinition {
     selection: null, comment: { mode: "disabled", label: null, placeholder: null, maxLength: 500 },
     approvedScope: [], forbiddenScope: [], humanReview: {
       schemaVersion: "human-review-v1", symptom, decisionSubject: "오너 판단", evidence: [], interpretation: "구조화 판단",
-      impact: { ifApproved: "승인", ifRejected: "반려", ifWrong: "재확인" }, unresolvedFacts: [], questions: [],
-      recommendedNextStep: "오너 결정", requiredReviewer: "operator",
+      impact: { ifApproved: "승인", ifRejected: "반려", ifWrong: "재확인" }, unresolvedFacts: [], questions: [], recommendedNextStep: "오너 결정", requiredReviewer: "operator",
     },
   };
 }
@@ -275,7 +273,17 @@ describeDb("CARD-2 shared system-backstop gate", () => {
     expect(heartbeatMock.wakeup).not.toHaveBeenCalled();
   });
 
-  it.each(["skipped", "failed"] as const)("post-cancel wake ending %s allows the backstop without deadlock", async (status) => {
+  it.each([false, true])("post-commit owner unblock wake records heartbeat idempotency when callback=%s", async (withCallback) => {
+    const w = await seedWorld(db), callback = vi.fn();
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, w.ownerAction.id));
+    await db.insert(issues).values({ companyId: w.companyId, missionId: w.mission.id, title: `third-anchor-${w.mission.id}`, status: "cancelled", assigneeAgentId: w.ownerAgent.id, originKind: "mission_main_executor_unblock", originId: w.source.id });
+    const cancelled = await insertCancelledCard(db, w, new Date()); heartbeatMock.wakeup.mockReset();
+    await createOwnerActions({ db, deps: withCallback ? { onOwnerActionCreated: callback } : {} }).ensureMainExecutorUnblockIssue(w.mission, w.source);
+    await vi.waitFor(() => expect(heartbeatMock.wakeup).toHaveBeenCalledWith(w.ownerAgent.id, expect.objectContaining({ idempotencyKey: postCancelOwnerWakeKey(cancelled.id), reason: "post_cancel_owner_turn_before_backstop" })), { timeout: 5000 });
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it.each(["skipped", "failed", "cancelled", "timed_out"] as const)("post-cancel wake ending %s allows the backstop without deadlock", async (status) => {
     const w = await seedWorld(db);
     const cancelled = await insertCancelledCard(db, w, new Date());
     await db.insert(agentWakeupRequests).values({

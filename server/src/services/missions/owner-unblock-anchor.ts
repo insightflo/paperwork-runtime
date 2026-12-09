@@ -247,15 +247,11 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
         mission: result.mission, source: result.source, escalation: result.capEscalation,
       });
     }
-    if (result.postCancelDeferral && options.notifyOwner !== false && deps.onOwnerActionCreated) {
+    if (result.postCancelDeferral && options.notifyOwner !== false) {
       const deferral = result.postCancelDeferral;
       void wakeMissionOwnerForPostCancelTurn(db, {
         companyId: result.mission.companyId, missionId: result.mission.id, ownerAgentId: result.mission.ownerAgentId,
         issueId: deferral.oversightIssue.id, cancelledDecisionId: deferral.cancelledDecisionId,
-        onWake: () => deps.onOwnerActionCreated!({
-          mission: result.mission, issue: deferral.oversightIssue, sourceIssue: result.source,
-          reason: "post_cancel_owner_turn_before_backstop" as never,
-        }),
       }).catch((err) => {
         logger.warn({ err, missionId: result.mission.id, issueId: deferral.oversightIssue.id }, "failed to wake owner after post-cancel deferral");
       });
