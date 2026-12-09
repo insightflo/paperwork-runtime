@@ -3,6 +3,9 @@ import { eq } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 
 type SuppressionInput = {
+  status?: unknown;
+  startedAt?: unknown;
+  issueStatus?: unknown;
   error?: unknown;
   errorMessage?: unknown;
   errorCode?: unknown;
@@ -14,12 +17,23 @@ type SuppressionInput = {
   suppressedByRetry?: unknown;
 };
 
+const UNPROVEN_WORKFLOW_ATTEMPT_CODE = "heartbeat_workflow_attempt_unproven";
+const TERMINAL_ISSUE_STATUSES = new Set(["done", "cancelled"]);
+
 // Display-only filtering: this never schedules retries or changes run state.
 export function shouldSuppressRunFailure(input: SuppressionInput): boolean {
   if ([input.willRetry, input.autoRetryScheduled, input.fallbackScheduled,
     input.retryScheduled, input.suppressedByRetry].some((value) => value === true)) return true;
   if (typeof input.errorCode === "string"
     && input.errorCode.trim().toLowerCase() === "adapter_failed_transient") return true;
+  const hasUnprovenWorkflowAttempt = [input.error, input.errorMessage, input.errorCode]
+    .some((value) => typeof value === "string"
+      && value.trim().toLowerCase() === UNPROVEN_WORKFLOW_ATTEMPT_CODE);
+  if (typeof input.status === "string" && input.status.trim().toLowerCase() === "cancelled"
+    && input.startedAt === null
+    && typeof input.issueStatus === "string"
+    && TERMINAL_ISSUE_STATUSES.has(input.issueStatus.trim().toLowerCase())
+    && hasUnprovenWorkflowAttempt) return true;
   const overload = /\b(?:429|529|55p03)\b|\brate limit reached for requests\b|\boverloaded\b|\b503\s+service unavailable\b|\btoo many requests\b|\bcanceling statement due to lock timeout\b|stale_queued|heartbeat_workflow_identity_mismatch/i;
   return [input.error, input.errorMessage, input.errorCode, input.stderrExcerpt]
     .some((value) => typeof value === "string" && overload.test(value));
@@ -77,6 +91,8 @@ export async function buildRunFailureNotification(
     const [row] = await db
       .select({
         status: heartbeatRuns.status,
+        startedAt: heartbeatRuns.startedAt,
+        issueStatus: issues.status,
         error: heartbeatRuns.error,
         errorCode: heartbeatRuns.errorCode,
         stderrExcerpt: heartbeatRuns.stderrExcerpt,
@@ -93,7 +109,15 @@ export async function buildRunFailureNotification(
       .where(eq(heartbeatRuns.id, runId))
       .limit(1);
     if (!row) return null;
-    return { message: composeRunFailureNotification({ ...row, status, runId }) };
+    return {
+      message: composeRunFailureNotification({
+        ...row,
+        startedAt: row.startedAt,
+        issueStatus: row.issueStatus,
+        status,
+        runId,
+      }),
+    };
   } catch (err) {
     logger.warn({
       msg: "Failed to enrich run-failure notification; falling back to minimal format",
