@@ -509,7 +509,7 @@ export function DefinitionsTable({
   });
 
     return (
-      <div className="workflow-definitions-cockpit grid gap-2 tabular-nums">
+      <div className="workflow-definitions-cockpit grid min-w-0 grid-cols-1 gap-2 tabular-nums [&>*]:min-w-0">
         <style data-workflow-definitions-cockpit="true">{WORKFLOW_DEFINITIONS_COCKPIT_CSS}</style>
         {tableError ? <p key="table-error" className={noticeClass("error")}>{tableError}</p> : null}
         {tableNotice ? <p key="table-notice" className={noticeClass(tableNotice.tone)}>{tableNotice.message}</p> : null}
