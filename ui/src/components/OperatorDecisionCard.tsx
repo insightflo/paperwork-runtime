@@ -252,7 +252,7 @@ export function OperatorDecisionCard({ decision, onResolve }: OperatorDecisionCa
       {subject !== decision.title && !compactCard && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{decision.title}</p>}
       {/* 판단 카드(humanReview)가 있으면 마크다운 description 은 중복 — 표시하지 않는다. */}
       {!decision.definition.humanReview && (
-        <p id={descriptionId} className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-slate-300">{decision.description}</p>
+        <p id={descriptionId} role="region" aria-label={L(lang, { en: "Decision description", ko: "결정 설명" })} tabIndex={0} className="mt-1 max-h-[min(16rem,28dvh)] overflow-y-auto overflow-x-hidden pr-1 whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-slate-300">{decision.description}</p>
       )}
 
       {/* [owner-choice-card] choice 옵션 블록 — 요약·추천 표시·(해당 시) 2시간 자동 진행 안내 배너.

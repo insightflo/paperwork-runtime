@@ -144,7 +144,7 @@ export function RunSessionAndIssues({ run, adapterType }: { run: HeartbeatRun; a
             {claudeLoginResult?.stdout && (
               <div className="space-y-1">
                 <span className={EYEBROW}>Execution output</span>
-                <pre className={cn(LOG_SURFACE, "overflow-x-auto whitespace-pre-wrap p-3 text-slate-800 dark:text-foreground/90")}>
+                <pre tabIndex={0} className={cn(LOG_SURFACE, "max-h-[min(18rem,32dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap p-3 text-slate-800 dark:text-foreground/90")}>
                   {claudeLoginResult.stdout}
                 </pre>
               </div>
@@ -152,7 +152,7 @@ export function RunSessionAndIssues({ run, adapterType }: { run: HeartbeatRun; a
             {claudeLoginResult?.stderr && (
               <div className="space-y-1">
                 <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-rose-700 dark:text-rose-300">Execution error output</span>
-                <pre className={cn(LOG_SURFACE, "overflow-x-auto whitespace-pre-wrap border-rose-500/20 p-3 text-rose-700 dark:border-rose-400/20 dark:text-rose-300")}>
+                <pre tabIndex={0} className={cn(LOG_SURFACE, "max-h-[min(18rem,32dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap border-rose-500/20 p-3 text-rose-700 dark:border-rose-400/20 dark:text-rose-300")}>
                   {claudeLoginResult.stderr}
                 </pre>
               </div>
