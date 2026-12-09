@@ -636,7 +636,7 @@ export function Missions() {
       />
 
       {/* Single-row compact controls toolbar (40px): executor, date range, sort, inspector, refresh, new mission */}
-      <div className="tactile-card flex h-10 items-center gap-2 rounded-[12px] border border-border bg-card/95 pl-2 pr-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_20px_-12px_rgba(0,0,0,0.7)]">
+      <div className="tactile-card flex min-h-10 h-auto flex-wrap gap-y-1.5 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 items-center gap-x-2 rounded-[12px] border border-border bg-card/95 pl-2 pr-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_20px_-12px_rgba(0,0,0,0.7)]">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
           <select
             aria-label="Main executor"
