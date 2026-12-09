@@ -30,79 +30,80 @@ const STEP_TYPE_META: Record<
   agent: {
     label: "Agent",
     icon: Bot,
-    badgeClass:
-      "border-blue-200/80 bg-blue-50/80 text-blue-700 dark:border-[#60a5fa]/25 dark:bg-[#60a5fa]/10 dark:text-[#93c5fd]",
+    badgeClass: "border-primary/30 bg-primary/10 text-primary",
   },
   tool: {
     label: "Tool",
     icon: Wrench,
     badgeClass:
-      "border-amber-200/80 bg-amber-50/80 text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300",
+      "border-amber-600/25 bg-amber-500/10 text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300",
   },
   workflow: {
     label: "Workflow",
     icon: Workflow,
     badgeClass:
-      "border-violet-200/80 bg-violet-50/80 text-violet-700 dark:border-violet-400/25 dark:bg-violet-400/10 dark:text-violet-300",
+      "border-violet-600/25 bg-violet-500/10 text-violet-800 dark:border-violet-400/25 dark:bg-violet-400/10 dark:text-violet-300",
   },
   if: {
     label: "IF",
     icon: GitBranch,
     badgeClass:
-      "border-cyan-200/80 bg-cyan-50/80 text-cyan-700 dark:border-cyan-400/25 dark:bg-cyan-400/10 dark:text-cyan-300",
+      "border-cyan-600/25 bg-cyan-500/10 text-cyan-800 dark:border-cyan-400/25 dark:bg-cyan-400/10 dark:text-cyan-300",
   },
   complete: {
     label: "Complete",
     icon: CheckCircle2,
     badgeClass:
-      "border-emerald-200/80 bg-emerald-50/80 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300",
+      "border-emerald-600/25 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300",
   },
   human_wait: {
     label: "Human Wait",
     icon: Hourglass,
     badgeClass:
-      "border-orange-200/80 bg-orange-50/80 text-orange-700 dark:border-orange-400/25 dark:bg-orange-400/10 dark:text-orange-300",
+      "border-orange-600/25 bg-orange-500/10 text-orange-800 dark:border-orange-400/25 dark:bg-orange-400/10 dark:text-orange-300",
   },
 };
 
 const STEP_CARD_CLASS =
-  "tactile-card grid gap-3 rounded-[12px] border border-slate-200/90 bg-white p-3.5 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] transition-colors dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:text-[#edf2fb] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_8px_24px_-8px_rgba(0,0,0,0.55)]";
+  "tactile-card grid gap-3 rounded-[12px] border border-border bg-card p-3.5 text-card-foreground transition-colors";
 
 const COLLAPSED_HEADER_CLASS =
-  "tactile-card tactile-card-interactive flex cursor-pointer select-none items-center gap-2.5 rounded-[12px] border border-slate-200/90 bg-white px-3 py-2.5 text-[13px] text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:text-[#edf2fb] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_18px_-8px_rgba(0,0,0,0.5)] dark:hover:border-white/[0.15]";
+  "tactile-card tactile-card-interactive flex select-none items-center gap-2 rounded-[12px] border border-border bg-card px-3 py-2 text-[13px] text-card-foreground hover:border-primary/35";
 
-const SELECTED_RING_CLASS =
-  "ring-2 ring-blue-500/35 border-blue-400/70 dark:ring-[#60a5fa]/40 dark:border-[#60a5fa]/50";
+const SELECT_HEADER_BUTTON_CLASS =
+  "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+const SELECTED_RING_CLASS = "ring-2 ring-ring/40 border-primary/60";
 
 const SUBPANEL_CLASS =
-  "grid gap-2 rounded-[10px] border border-slate-200/75 bg-slate-50/75 p-3 dark:border-white/[0.06] dark:bg-[#090c12]/65";
+  "grid gap-2 rounded-[10px] border border-border/80 bg-muted/45 p-3";
 
 const STEP_ROW_CLASS = "grid grid-cols-1 gap-2.5 sm:grid-cols-2";
 
 const INPUT_CLASS =
-  "w-full rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-[13px] text-slate-950 placeholder:text-slate-400 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] transition-colors focus:border-blue-500/70 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-55 dark:border-white/[0.08] dark:bg-[#090c12] dark:text-[#edf2fb] dark:placeholder:text-slate-500 dark:focus:border-[#60a5fa]/60 dark:focus:ring-[#60a5fa]/20";
+  "w-full rounded-lg border border-input bg-background px-2.5 py-2 text-[13px] text-foreground placeholder:text-muted-foreground transition-colors focus:border-primary/70 focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-55";
 
 const SELECT_CLASS = `${INPUT_CLASS} pr-7`;
 
 const TEXTAREA_CLASS = `${INPUT_CLASS} resize-y`;
 
 const ACTION_BUTTON_CLASS =
-  "inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/[0.08] dark:bg-[#0e131d] dark:text-slate-200 dark:hover:border-white/[0.16] dark:hover:bg-white/[0.06] dark:focus-visible:ring-[#60a5fa]/35";
+  "inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:border-primary/40 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45";
 
 const COMPACT_BUTTON_CLASS =
-  "inline-flex items-center justify-center gap-1 rounded-md border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/[0.08] dark:bg-[#090c12] dark:text-slate-200 dark:hover:border-white/[0.16] dark:hover:bg-white/[0.08] dark:focus-visible:ring-[#60a5fa]/35";
+  "inline-flex items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40";
 
 const COMPACT_ICON_BUTTON_CLASS =
-  "inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-200/90 bg-white text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 disabled:cursor-not-allowed disabled:opacity-35 dark:border-white/[0.08] dark:bg-[#090c12] dark:text-slate-400 dark:hover:border-white/[0.16] dark:hover:bg-white/[0.08] dark:hover:text-slate-100 dark:focus-visible:ring-[#60a5fa]/35";
+  "inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-35";
 
 const DANGER_COMPACT_BUTTON_CLASS =
-  "inline-flex items-center justify-center gap-1 rounded-md border border-rose-200/80 bg-rose-50/75 px-2 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/35 dark:border-rose-500/25 dark:bg-rose-950/35 dark:text-rose-300 dark:hover:border-rose-400/40 dark:hover:bg-rose-950/55";
+  "inline-flex items-center justify-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-[11px] font-medium text-destructive transition-colors hover:border-destructive/50 hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const CHECKBOX_LABEL_CLASS =
-  "inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400";
+  "inline-flex items-center gap-2 text-xs text-muted-foreground";
 
 const CHECKBOX_CLASS =
-  "h-3.5 w-3.5 rounded border-slate-300 accent-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/20 dark:accent-[#60a5fa]";
+  "h-3.5 w-3.5 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 function StepTypeBadge({ type }: { type: StepDraft["type"] }): JSX.Element {
   const meta = STEP_TYPE_META[type];
@@ -234,12 +235,12 @@ export function StepEditor({
   return (
     <div className="grid gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[13px] font-semibold tabular-nums text-slate-600 dark:text-slate-400">
+        <span className="text-[13px] font-semibold tabular-nums text-muted-foreground">
           Steps ({steps.length})
         </span>
         <div className="flex items-center gap-1.5">
           {selectedIndex !== null && (
-            <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] tabular-nums text-muted-foreground">
               insert after step {selectedIndex + 1}
             </span>
           )}
@@ -256,27 +257,29 @@ export function StepEditor({
 
         if (isCollapsed) {
           return (
-            <div
-              key={i}
-              className={`${COLLAPSED_HEADER_CLASS} ${isSelected ? SELECTED_RING_CLASS : ""}`}
-              onClick={() => {
-                setSelectedIndex(isSelected ? null : i);
-              }}
-              onDoubleClick={() => toggleCollapse(i)}
-            >
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
-              <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-slate-100 px-1 text-[11px] font-semibold tabular-nums text-slate-600 dark:bg-white/[0.06] dark:text-slate-400">
-                {i + 1}
-              </span>
-              <StepTypeBadge type={step.type} />
-              <span className="truncate font-mono text-[13px] font-semibold text-slate-900 dark:text-[#edf2fb]">
-                {step.id || "(no id)"}
-              </span>
-              {step.title && (
-                <span className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  — {step.title}
+            <div key={i} className={`${COLLAPSED_HEADER_CLASS} ${isSelected ? SELECTED_RING_CLASS : ""}`}>
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                aria-expanded={false}
+                className={SELECT_HEADER_BUTTON_CLASS}
+                onClick={() => setSelectedIndex(isSelected ? null : i)}
+                onDoubleClick={() => toggleCollapse(i)}
+              >
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md bg-muted px-1 text-[11px] font-semibold tabular-nums text-muted-foreground">
+                  {i + 1}
                 </span>
-              )}
+                <StepTypeBadge type={step.type} />
+                <span className="truncate font-mono text-[13px] font-semibold text-foreground">
+                  {step.id || "(no id)"}
+                </span>
+                {step.title && (
+                  <span className="truncate text-xs text-muted-foreground">
+                    — {step.title}
+                  </span>
+                )}
+              </button>
               <span className="ml-auto flex shrink-0 items-center gap-1">
                 {canReorder && (
                   <>
@@ -286,10 +289,7 @@ export function StepEditor({
                       aria-label="Move step up"
                       title="Move step up"
                       disabled={i === 0}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        moveStep(i, -1);
-                      }}
+                      onClick={() => moveStep(i, -1)}
                     >
                       <ArrowUp className="h-3 w-3" aria-hidden="true" />
                     </button>
@@ -299,33 +299,16 @@ export function StepEditor({
                       aria-label="Move step down"
                       title="Move step down"
                       disabled={i === steps.length - 1}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        moveStep(i, 1);
-                      }}
+                      onClick={() => moveStep(i, 1)}
                     >
                       <ArrowDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  className={COMPACT_BUTTON_CLASS}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleCollapse(i);
-                  }}
-                >
+                <button type="button" className={COMPACT_BUTTON_CLASS} onClick={() => toggleCollapse(i)}>
                   Expand
                 </button>
-                <button
-                  type="button"
-                  className={DANGER_COMPACT_BUTTON_CLASS}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    remove(i);
-                  }}
-                >
+                <button type="button" className={DANGER_COMPACT_BUTTON_CLASS} onClick={() => remove(i)}>
                   <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                   Remove
                 </button>
@@ -335,19 +318,22 @@ export function StepEditor({
         }
 
         return (
-          <div
-            key={i}
-            className={`${STEP_CARD_CLASS} ${isSelected ? SELECTED_RING_CLASS : ""}`}
-            onClick={() => setSelectedIndex(isSelected ? null : i)}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 pb-2.5 dark:border-white/[0.06]">
-              <div className="flex items-center gap-2">
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
-                <span className="text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-400">
+          <div key={i} className={`${STEP_CARD_CLASS} ${isSelected ? SELECTED_RING_CLASS : ""}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-2.5">
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                aria-expanded={true}
+                className={SELECT_HEADER_BUTTON_CLASS}
+                onClick={() => setSelectedIndex(isSelected ? null : i)}
+                onDoubleClick={() => toggleCollapse(i)}
+              >
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="text-xs font-semibold tabular-nums text-muted-foreground">
                   Step {i + 1}
                 </span>
                 <StepTypeBadge type={step.type} />
-              </div>
+              </button>
               <div className="flex items-center gap-1">
                 {canReorder && (
                   <>
@@ -357,10 +343,7 @@ export function StepEditor({
                       aria-label="Move step up"
                       title="Move step up"
                       disabled={i === 0}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        moveStep(i, -1);
-                      }}
+                      onClick={() => moveStep(i, -1)}
                     >
                       <ArrowUp className="h-3 w-3" aria-hidden="true" />
                     </button>
@@ -370,39 +353,22 @@ export function StepEditor({
                       aria-label="Move step down"
                       title="Move step down"
                       disabled={i === steps.length - 1}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        moveStep(i, 1);
-                      }}
+                      onClick={() => moveStep(i, 1)}
                     >
                       <ArrowDown className="h-3 w-3" aria-hidden="true" />
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  className={COMPACT_BUTTON_CLASS}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleCollapse(i);
-                  }}
-                >
+                <button type="button" className={COMPACT_BUTTON_CLASS} onClick={() => toggleCollapse(i)}>
                   Collapse
                 </button>
-                <button
-                  type="button"
-                  className={DANGER_COMPACT_BUTTON_CLASS}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    remove(i);
-                  }}
-                >
+                <button type="button" className={DANGER_COMPACT_BUTTON_CLASS} onClick={() => remove(i)}>
                   <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                   Remove
                 </button>
               </div>
             </div>
-            <div className={STEP_ROW_CLASS} onClick={(e) => e.stopPropagation()}>
+            <div className={STEP_ROW_CLASS}>
               <div className="grid gap-1">
                 <FieldLabel help="Stable step id used by dependencies and runtime step runs. Keep it unique in this workflow.">ID</FieldLabel>
                 <input
@@ -422,7 +388,7 @@ export function StepEditor({
                 />
               </div>
             </div>
-            <div className="grid gap-1" onClick={(e) => e.stopPropagation()}>
+            <div className="grid gap-1">
               <FieldLabel help="Instruction text passed to the selected agent or used to describe the tool step.">Description (에이전트에게 전달할 작업 지시)</FieldLabel>
               <textarea
                 className={`${TEXTAREA_CLASS} min-h-[120px]`}
@@ -432,7 +398,7 @@ export function StepEditor({
                 rows={2}
               />
             </div>
-            <div className={STEP_ROW_CLASS} onClick={(e) => e.stopPropagation()}>
+            <div className={STEP_ROW_CLASS}>
               <div className="grid gap-1">
                 <FieldLabel help="Agent and Tool perform work. IF evaluates registered JSON output. Complete ends its selected branch successfully. Human Wait pauses the branch until a human records a decision.">Type</FieldLabel>
                 <select
@@ -461,7 +427,7 @@ export function StepEditor({
                   <option value="human_wait">Human Wait (사람 승인 대기)</option>
                 </select>
                 {availableTools.length === 0 ? (
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] text-muted-foreground">
                     Tool steps are inactive until workflow tools are available.
                   </span>
                 ) : null}
@@ -478,19 +444,19 @@ export function StepEditor({
               </div>
             </div>
             {(step.type === "if" || step.type === "complete") ? (
-              <div className={SUBPANEL_CLASS} onClick={(event) => event.stopPropagation()}>
+              <div className={SUBPANEL_CLASS}>
                 <GraphInspectorControlNode
                   steps={steps}
                   selectedStep={step}
                   updateSelected={(patch) => update(i, patch)}
                 />
-                <p className="m-0 text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="m-0 text-[11px] text-muted-foreground">
                   IF의 True/False 연결과 Complete 입력 연결은 그래프 편집기에서 설정하세요.
                 </p>
               </div>
             ) : null}
             {step.type === "tool" && (
-              <div className="grid gap-1" onClick={(e) => e.stopPropagation()}>
+              <div className="grid gap-1">
                 <FieldLabel help="JSON arguments passed to the workflow tool. Invalid JSON blocks saving and shows a parse error.">Tool Args (JSON)</FieldLabel>
                 <textarea
                   className={`${TEXTAREA_CLASS} min-h-[96px] font-mono text-xs`}
@@ -502,7 +468,7 @@ export function StepEditor({
               </div>
             )}
             {step.type === "agent" && (
-              <div className="grid gap-1" onClick={(e) => e.stopPropagation()}>
+              <div className="grid gap-1">
                 <FieldLabel help="Tool or skill names this agent step may use. The picker only shows tools granted to the selected agent.">Agent tool / skill access</FieldLabel>
                 <WorkflowToolPicker
                   value={step.tools}
@@ -512,9 +478,9 @@ export function StepEditor({
                 />
               </div>
             )}
-            <div className={SUBPANEL_CLASS} onClick={(e) => e.stopPropagation()}>
+            <div className={SUBPANEL_CLASS}>
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-slate-600 dark:text-slate-400">
+                <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
                   Runtime output contract
                 </span>
                 <HelpIcon label="Controls runtime behavior for produced artifacts, input/output contracts, resources, and secrets." />
@@ -577,7 +543,7 @@ export function StepEditor({
                 />
               </div>
             </div>
-            <div className={STEP_ROW_CLASS} onClick={(e) => e.stopPropagation()}>
+            <div className={STEP_ROW_CLASS}>
               <div className="grid gap-1">
                 <FieldLabel help="Comma-separated upstream step ids. Empty means this can be an entry step.">Depends On / upstream IDs</FieldLabel>
                 <input
@@ -675,7 +641,7 @@ export function StepEditor({
                 </>
               )}
             </div>
-            <div className={SUBPANEL_CLASS} onClick={(e) => e.stopPropagation()}>
+            <div className={SUBPANEL_CLASS}>
               <FieldLabel help="Optional expression that stops the workflow early when it evaluates as true. Leave blank for normal downstream execution.">Early Stop Condition</FieldLabel>
               <textarea
                 className={`${TEXTAREA_CLASS} min-h-[54px] font-mono text-xs`}
@@ -698,7 +664,7 @@ export function StepEditor({
         );
       })}
       {steps.length === 0 && (
-        <p className="tactile-card m-0 rounded-[12px] border border-dashed border-slate-300/90 bg-white px-4 py-8 text-center text-sm text-slate-500 dark:border-white/[0.12] dark:bg-[#0e131d] dark:bg-none dark:text-slate-400">
+        <p className="tactile-card m-0 rounded-[12px] border border-dashed border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
           No steps yet. Click &quot;+ Add Step&quot; to begin.
         </p>
       )}
