@@ -1,5 +1,4 @@
 import * as React from "react";
-import { useEffect } from "react";
 import type { StepDraft } from "../step-draft.js";
 import {
   appendStepAfter,
@@ -37,7 +36,9 @@ import {
   isGraphPathSelectionAction,
 } from "./workflowGraphActionHelpers.js";
 import { createWorkflowGraphStructureActions } from "./workflowGraphStructureActions.js";
-import { isEditableKeyboardTarget, nextSelectedEdgeIdAfterDisconnect } from "./WorkflowGraphEditorHelpers.js";
+import { nextSelectedEdgeIdAfterDisconnect } from "./WorkflowGraphEditorHelpers.js";
+import { computeGraphNodesBounds, type GraphCanvasBounds } from "./useWorkflowGraphCanvasViewport.js";
+import { useGraphEditorShortcuts } from "./useGraphEditorShortcuts.js";
 
 type SetState<T> = React.Dispatch<React.SetStateAction<T>>;
 
@@ -66,6 +67,11 @@ export function useWorkflowGraphActions({
   setCanvasScaleFromPoint,
   centerCanvasOnGraphPoint,
   closeGraphContextMenu,
+  graphCanvasRef,
+  fitCanvasToBounds,
+  detailsOpen,
+  onToggleGridSnap,
+  onToggleEdgeRouteStyle,
 }: {
   steps: StepDraft[];
   onChange: (steps: StepDraft[]) => void;
@@ -91,6 +97,11 @@ export function useWorkflowGraphActions({
   setCanvasScaleFromPoint: (nextScale: number, clientX?: number, clientY?: number) => void;
   centerCanvasOnGraphPoint: (graphX: number, graphY: number) => void;
   closeGraphContextMenu: () => void;
+  graphCanvasRef?: React.RefObject<HTMLDivElement | null>;
+  fitCanvasToBounds?: (bounds: GraphCanvasBounds) => void;
+  detailsOpen?: boolean;
+  onToggleGridSnap?: () => void;
+  onToggleEdgeRouteStyle?: () => void;
 }) {
   function updateStepGraphPosition(stepId: string, x: number, y: number): void {
     onChange(steps.map((step) => (step.id === stepId ? {
@@ -194,47 +205,28 @@ export function useWorkflowGraphActions({
     setGraphError,
   });
 
+  function fitCanvas(): void {
+    const bounds = fitCanvasToBounds
+      ? computeGraphNodesBounds(graph.nodes, graph.edges, graphCanvasRef?.current)
+      : null;
+    if (bounds && fitCanvasToBounds) {
+      fitCanvasToBounds(bounds);
+      return;
+    }
+    setCanvasScaleFromPoint(0.86);
+  }
+
   function runWorkbenchAction(actionId: string): void {
-    if (actionId === "fit-canvas") {
-      setCanvasScaleFromPoint(0.86);
-      return;
-    }
-    if (actionId === "actual-size") {
-      setCanvasScaleFromPoint(1);
-      return;
-    }
-    if (actionId === "center-selected") {
-      centerSelectedGraphStep();
-      return;
-    }
-    if (actionId === "diagnostics") {
-      setGraphInspectorMode("edit");
-      setShowGraphDetails(true);
-      return;
-    }
-    if (isGraphPaletteNodeAction(actionId)) {
-      insertPaletteNode(actionId);
-      return;
-    }
-    if (isGraphPathSelectionAction(actionId)) {
-      expandSelectedPath(actionId);
-      return;
-    }
-    if (actionId === "group") {
-      groupSelectedGraphSelection();
-      return;
-    }
-    if (actionId === "branch-wrap") {
-      wrapSelectedGraphSelection("branch");
-      return;
-    }
-    if (actionId === "loop-wrap") {
-      wrapSelectedGraphSelection("loop");
-      return;
-    }
-    if (actionId === "route-failure") {
-      routeSelectedPathFailures();
-    }
+    if (actionId === "fit-canvas") { fitCanvas(); return; }
+    if (actionId === "actual-size") { setCanvasScaleFromPoint(1); return; }
+    if (actionId === "center-selected") { centerSelectedGraphStep(); return; }
+    if (actionId === "diagnostics") { setGraphInspectorMode("edit"); setShowGraphDetails(true); return; }
+    if (isGraphPaletteNodeAction(actionId)) { insertPaletteNode(actionId); return; }
+    if (isGraphPathSelectionAction(actionId)) { expandSelectedPath(actionId); return; }
+    if (actionId === "group") { groupSelectedGraphSelection(); return; }
+    if (actionId === "branch-wrap") { wrapSelectedGraphSelection("branch"); return; }
+    if (actionId === "loop-wrap") { wrapSelectedGraphSelection("loop"); return; }
+    if (actionId === "route-failure") routeSelectedPathFailures();
   }
 
   function duplicateStep(stepId: string): void {
@@ -289,24 +281,20 @@ export function useWorkflowGraphActions({
     event.stopPropagation();
   }
 
-  useEffect(() => {
-    if (!selectedStepIdForKeyboard && !selectedEdgeId) return undefined;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
-      if (isEditableKeyboardTarget(event.target)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const edge = graph.edges.find((candidate) => candidate.id === selectedEdgeId);
-      if (edge) {
-        disconnect(edge.source, edge.target, edge.when);
-        return;
-      }
-      if (!selectedStepIdForKeyboard) return;
-      deleteStep(selectedStepIdForKeyboard);
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [graph.edges, selectedEdgeId, selectedStepIdForKeyboard, steps]);
+  useGraphEditorShortcuts({
+    detailsOpen,
+    pendingConnection,
+    onDeleteSelected: () => {
+      if (deleteSelectedEdge()) return;
+      if (selectedStepIdForKeyboard) deleteStep(selectedStepIdForKeyboard);
+    },
+    onCancelPendingConnection: () => setPendingConnection(null),
+    onFitCanvas: fitCanvas,
+    onResetZoom: () => setCanvasScaleFromPoint(1),
+    onCenterSelected: centerSelectedGraphStep,
+    onToggleGridSnap,
+    onToggleEdgeRouteStyle,
+  });
 
   function handleCanvasClick(): void {
     closeGraphContextMenu();
