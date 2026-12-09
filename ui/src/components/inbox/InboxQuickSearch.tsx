@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import {
   hasOpenModal,
   isEditableShortcutTarget,
@@ -27,21 +28,51 @@ interface InboxQuickSearchProps {
 }
 
 export function InboxQuickSearch({ value, onChange, matchCount, totalCount }: InboxQuickSearchProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [active, setActive] = useState(false);
+
+  const handleClose = useCallback(() => {
+    if (value.length > 0) onChange("");
+    inputRef.current?.blur();
+    setActive(false);
+  }, [onChange, value]);
+
+  useFocusTrap({
+    open: active,
+    containerRef,
+    initialFocusRef: inputRef,
+    onClose: handleClose,
+  });
+
+  useEffect(() => {
+    if (!active) return;
+    inputRef.current?.select();
+  }, [active]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "/" || isShortcutBlocked(event)) return;
       event.preventDefault();
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      setActive(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div
+      ref={containerRef}
+      data-quick-search-active={active ? "true" : undefined}
+      onBlur={(event) => {
+        if (!active) return;
+        const nextTarget = event.relatedTarget as Node | null;
+        if (nextTarget && !containerRef.current?.contains(nextTarget)) {
+          setActive(false);
+        }
+      }}
+      className="flex shrink-0 items-center gap-1.5"
+    >
       <div className="relative flex items-center">
         <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" aria-hidden="true" />
         <input
@@ -50,21 +81,21 @@ export function InboxQuickSearch({ value, onChange, matchCount, totalCount }: In
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (active || event.nativeEvent.isComposing || event.key !== "Escape") return;
             event.preventDefault();
             if (value.length > 0) onChange("");
             event.currentTarget.blur();
           }}
           aria-label="Filter inbox"
           placeholder="Filter inbox…"
-          className="h-7 w-40 rounded-md border border-border/80 bg-background/80 pl-7 pr-6 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-48"
+          className="h-7 w-40 rounded-md border border-border/80 bg-background/80 pl-7 pr-6 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-48"
         />
         {value.length > 0 ? (
           <button
             type="button"
             onClick={() => { onChange(""); inputRef.current?.focus(); }}
             aria-label="Clear inbox filter"
-            className="absolute right-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="absolute right-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="size-3" aria-hidden="true" />
           </button>

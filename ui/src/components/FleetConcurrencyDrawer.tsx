@@ -1,6 +1,6 @@
-import { useEffect } from "react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Download, Layers, X } from "lucide-react";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 
 export interface FleetConcurrencyDrawerProps {
   open: boolean;
@@ -26,19 +26,9 @@ export function FleetConcurrencyDrawer({
   children,
 }: FleetConcurrencyDrawerProps) {
   const drawerTitle = title ?? DEFAULT_TITLE;
+  const drawerRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, open]);
+  useFocusTrap({ open, containerRef: drawerRef, onClose });
 
   if (!open) return null;
 
@@ -51,11 +41,13 @@ export function FleetConcurrencyDrawer({
       className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/40 backdrop-blur-sm md:items-stretch md:justify-end"
     >
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={drawerTitle}
         data-testid="fleet-concurrency-drawer"
-        className="flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl md:h-dvh md:max-h-none md:max-w-xl md:rounded-none md:border-t-0 md:border-l"
+        className="flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl focus:outline-none md:h-dvh md:max-h-none md:max-w-xl md:rounded-none md:border-t-0 md:border-l"
       >
         <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-border md:hidden" aria-hidden="true" />
         <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 md:px-5 md:py-4">
