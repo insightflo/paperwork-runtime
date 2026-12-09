@@ -28,14 +28,14 @@ export function WorkflowPageHeader({
 }): JSX.Element {
   return (
     <div key="workflow-page-header" className="grid shrink-0 gap-1.5 tabular-nums">
-      <div className="cockpit-strip tactile-card h-7 w-full gap-0 overflow-hidden rounded-[10px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]" role="group" aria-label="Workflow command summary">
+      <div className="cockpit-strip tactile-card min-h-7 h-auto w-full flex-wrap gap-0 rounded-[10px] border-slate-200/90 bg-white/95 py-1 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] sm:h-7 sm:flex-nowrap sm:py-0" role="group" aria-label="Workflow command summary">
         <span className="cockpit-cell shrink-0 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 dark:text-[#8b97ad]">Workflow ops</span>
         <span className="cockpit-cell min-w-0 flex-1 justify-center text-[11px] text-slate-500 dark:text-[#8b97ad]">
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-lime-500 shadow-[0_0_7px_rgba(163,230,53,0.65)] dark:bg-[#a3e635]" />
           Definitions · runs · recovery
         </span>
       </div>
-      <div id="wf-header" className="cockpit-toolbar tactile-card h-10 w-full rounded-xl border-slate-200/90 bg-white pl-2 pr-1.5 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d]">
+      <div id="wf-header" className="cockpit-toolbar tactile-card min-h-10 h-auto w-full flex-wrap gap-y-1.5 rounded-xl border-slate-200/90 bg-white py-1.5 pl-2 pr-1.5 dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] sm:h-10 sm:flex-nowrap sm:py-0">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <h1 key="title" className="truncate text-sm font-semibold tracking-tight text-slate-950 dark:text-[#eef2f8]">Workflows</h1>
           <button
