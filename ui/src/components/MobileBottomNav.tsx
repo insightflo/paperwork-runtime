@@ -33,6 +33,9 @@ interface MobileNavActionItem {
 
 type MobileNavItem = MobileNavLinkItem | MobileNavActionItem;
 
+const NAV_ITEM_CLASS =
+  "relative flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+
 export function MobileBottomNav({ visible }: MobileBottomNavProps) {
   const location = useLocation();
   const { selectedCompanyId } = useCompany();
@@ -59,12 +62,13 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
   return (
     <nav
       className={cn(
-        "fixed bottom-0 left-0 right-0 z-30 border-t border-border/80 bg-sidebar/95 backdrop-blur-md transition-transform duration-200 ease-out md:hidden pb-[env(safe-area-inset-bottom)]",
-        visible ? "translate-y-0" : "translate-y-full",
+        "fixed bottom-0 left-0 right-0 z-30 border-t border-border/80 bg-sidebar/95 backdrop-blur-md transition-transform duration-200 ease-out motion-reduce:transition-none md:hidden pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]",
+        visible ? "translate-y-0" : "translate-y-full pointer-events-none",
       )}
       aria-label="Mobile navigation"
+      inert={!visible || undefined}
     >
-      <div className="grid h-16 grid-cols-5 px-1">
+      <div className="grid min-h-16 grid-cols-5 items-stretch gap-0.5 px-1 py-1">
         {items.map((item) => {
           if (item.type === "action") {
             const Icon = item.icon;
@@ -75,13 +79,13 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
                 type="button"
                 onClick={item.onClick}
                 className={cn(
-                  "relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-md text-[10px] font-medium transition-colors",
+                  NAV_ITEM_CLASS,
                   active
                     ? "text-primary"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon className="h-[18px] w-[18px]" />
+                <Icon className="size-[18px] shrink-0" aria-hidden="true" />
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -94,7 +98,7 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
               to={item.to}
               className={({ isActive }) =>
                 cn(
-                  "relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-md text-[10px] font-medium transition-colors",
+                  NAV_ITEM_CLASS,
                   isActive
                     ? "text-primary"
                     : "text-muted-foreground hover:text-foreground",
@@ -104,9 +108,12 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
               {({ isActive }) => (
                 <>
                   <span className="relative">
-                    <Icon className={cn("h-[18px] w-[18px]", isActive && "stroke-[2.3]")} />
+                    <Icon
+                      className={cn("size-[18px] shrink-0", isActive && "stroke-[2.3]")}
+                      aria-hidden="true"
+                    />
                     {item.badge != null && item.badge > 0 && (
-                      <span className="absolute -right-2 -top-2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none text-primary-foreground">
+                      <span className="absolute -right-2 -top-2 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-primary-foreground">
                         {item.badge > 99 ? "99+" : item.badge}
                       </span>
                     )}

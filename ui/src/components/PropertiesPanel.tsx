@@ -3,7 +3,15 @@ import { PanelRightOpen } from "lucide-react";
 import { usePanel } from "../context/PanelContext";
 import { useCompany } from "../context/CompanyContext";
 import { InspectorSidePanel } from "./InspectorSidePanel";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "./ui/sheet";
 
+const MOBILE_BREAKPOINT_PX = 768;
 const WIDE_DESKTOP_BREAKPOINT_PX = 1280;
 export const INSPECTOR_TOGGLE_EVENT = "paperwork:toggle-inspector";
 
@@ -14,30 +22,48 @@ export interface InspectorController {
   setExpanded: (next: boolean) => void;
 }
 
-function getWideDesktopMediaQuery(): MediaQueryList | null {
+function getMediaQuery(query: string): MediaQueryList | null {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return null;
-  return window.matchMedia(`(min-width: ${WIDE_DESKTOP_BREAKPOINT_PX}px)`);
+  return window.matchMedia(query);
+}
+
+function useMediaBreakpoint(query: string, fallback: () => boolean, ssrDefault = false): boolean {
+  const [matches, setMatches] = useState(() => {
+    const mql = getMediaQuery(query);
+    if (mql) return mql.matches;
+    return typeof window === "undefined" ? ssrDefault : fallback();
+  });
+
+  useEffect(() => {
+    const mql = getMediaQuery(query);
+    if (!mql) return;
+    setMatches(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, [query]);
+
+  return matches;
+}
+
+function useIsMobileViewport(): boolean {
+  return useMediaBreakpoint(
+    `(max-width: ${MOBILE_BREAKPOINT_PX - 1}px)`,
+    () => window.innerWidth < MOBILE_BREAKPOINT_PX,
+  );
 }
 
 export function useInspectorController(): InspectorController {
   const { panelContent, panelVisible, setPanelVisible, togglePanelVisible } = usePanel();
   const [narrowOpen, setNarrowOpen] = useState(false);
-  const [isWideDesktop, setIsWideDesktop] = useState(() => {
-    const mql = getWideDesktopMediaQuery();
-    if (mql) return mql.matches;
-    return typeof window === "undefined" ? true : window.innerWidth >= WIDE_DESKTOP_BREAKPOINT_PX;
-  });
+  const isMobile = useIsMobileViewport();
+  const isWideDesktop = useMediaBreakpoint(
+    `(min-width: ${WIDE_DESKTOP_BREAKPOINT_PX}px)`,
+    () => window.innerWidth >= WIDE_DESKTOP_BREAKPOINT_PX,
+    true,
+  );
 
-  useEffect(() => {
-    const mql = getWideDesktopMediaQuery();
-    if (!mql) return;
-    setIsWideDesktop(mql.matches);
-    const onChange = (event: MediaQueryListEvent) => setIsWideDesktop(event.matches);
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
-
-  const usePersistentPanel = isWideDesktop || Boolean(panelContent);
+  const usePersistentPanel = !isMobile && (isWideDesktop || Boolean(panelContent));
   const isExpanded = usePersistentPanel ? panelVisible : narrowOpen;
 
   const setExpanded = useCallback(
@@ -64,6 +90,34 @@ export function useInspectorController(): InspectorController {
 
 export function PropertiesPanel({ controller }: { controller: InspectorController }) {
   const { selectedCompanyId } = useCompany();
+  const isMobile = useIsMobileViewport();
+
+  if (isMobile) {
+    return (
+      <Sheet open={controller.isExpanded} onOpenChange={controller.setExpanded}>
+        <SheetContent
+          side="bottom"
+          className="md:hidden h-[85dvh] max-h-[90dvh] gap-0 overflow-hidden rounded-t-xl"
+          style={{ ["--pw-token-inspector-width" as string]: "100%" }}
+        >
+          <SheetHeader className="shrink-0 border-b border-border/80 px-4 py-3 pr-14">
+            <SheetTitle className="text-sm font-semibold">인스펙터</SheetTitle>
+            <SheetDescription className="sr-only">
+              속성, 실시간 작업, 서브에이전트 및 대기 큐 인스펙터
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {controller.isExpanded ? (
+              <InspectorSidePanel
+                companyId={selectedCompanyId}
+                panelContent={controller.panelContent}
+              />
+            ) : null}
+          </div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
 
   if (!controller.isExpanded) {
     return (
@@ -72,15 +126,15 @@ export function PropertiesPanel({ controller }: { controller: InspectorControlle
       >
         <button
           type="button"
-          className="flex h-full w-11 cursor-pointer flex-col items-center gap-2.5 px-1.5 py-3 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground dark:hover:bg-card"
+          className="flex h-full w-11 cursor-pointer flex-col items-center gap-2.5 px-1.5 py-3 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset dark:hover:bg-card"
           onClick={() => controller.setExpanded(true)}
           aria-label="인스펙터 열기"
           title="인스펙터 열기"
         >
           <span
-            className="tactile-card flex h-7 w-7 items-center justify-center rounded-[10px] border border-border/70 bg-background/80 text-blue-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-primary/25 dark:bg-card dark:text-primary dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]"
+            className="tactile-card flex size-7 items-center justify-center rounded-[10px] border border-border/70 bg-background/80 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-primary/25 dark:bg-card dark:text-primary dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]"
           >
-            <PanelRightOpen className="h-4 w-4 shrink-0" />
+            <PanelRightOpen className="size-4 shrink-0" aria-hidden="true" />
           </span>
           <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.22em] text-muted-foreground [writing-mode:vertical-rl]">
             Inspector
