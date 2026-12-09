@@ -38,9 +38,9 @@ const TELEMETRY_WINDOWS: readonly DashboardTelemetryWindow[] = ["10m", "1h", "6h
 const BOTTOM_TABS = ["sessions", "dgate"] as const;
 type BottomTab = (typeof BOTTOM_TABS)[number];
 
-const CARD_LIST_CLASS = "tactile-card overflow-hidden rounded-xl border border-border bg-card text-card-foreground divide-y divide-border shadow-xs";
+const CARD_LIST_CLASS = "tactile-card min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card text-card-foreground divide-y divide-border shadow-xs";
 const CARD_ROW_CLASS = "block cursor-pointer px-4 py-3 text-sm text-inherit no-underline transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
-const TAB_BASE_CLASS = "inline-flex cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const TAB_BASE_CLASS = "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function getRecentIssues(issues: Issue[]): Issue[] {
   return [...issues].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
@@ -162,11 +162,11 @@ export function Dashboard() {
   const activeWorkers = telemetry?.host?.activeRuns ?? data?.agents?.running ?? 0;
 
   return (
-    <div className="space-y-4 tabular-nums">
+    <div className="min-w-0 max-w-full space-y-4 overflow-x-clip tabular-nums">
       {error && <p className="text-sm text-destructive" role="alert">{error.message}</p>}
 
       {hasNoAgents && (
-        <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 rounded-md border border-[var(--pw-amber)]/35 bg-[var(--pw-amber-soft)] px-4 py-3">
+        <div role="status" aria-live="polite" className="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--pw-amber)]/35 bg-[var(--pw-amber-soft)] px-4 py-3">
           <div className="flex items-center gap-2.5">
             <Bot className="size-4 shrink-0 text-[var(--pw-amber)]" aria-hidden="true" />
             <p className="text-sm text-foreground">You have no agents.</p>
@@ -196,7 +196,7 @@ export function Dashboard() {
           <ActionRequiredStrip data={data} agents={agents} issues={issues} />
 
           <DashboardCollapsibleSection
-            id="telemetry"
+            id="telemetry" className="min-w-0 max-w-full"
             title="실시간 텔레메트리 · 시스템 상태"
             subtitle="처리 속도 · 호스트 · 공급자 쿼터"
             icon={<Activity className="size-3.5" />}
@@ -204,9 +204,9 @@ export function Dashboard() {
             onToggle={() => sections.toggle("telemetry")}
             collapsedSummary={`${formatTokens(telemetry?.velocity.tokensPerHour ?? 0)}/h · 가동 ${activeWorkers} · ${telemetryWindow}`}
           >
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row1">
+            <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row1">
               <RadialVelocityGauge
-                className="lg:col-span-4"
+                className="min-w-0 lg:col-span-4"
                 tokensPerHour={telemetry?.velocity.tokensPerHour ?? 0}
                 peakTokensPerHour={telemetry?.velocity.peakTokensPerHour ?? 0}
                 totalTokens={telemetry?.velocity.totalTokens ?? 0}
@@ -216,7 +216,7 @@ export function Dashboard() {
                 loading={telemetryLoading && !telemetry}
               />
               <HealthAndQuotaPanel
-                className="lg:col-span-8"
+                className="min-w-0 lg:col-span-8"
                 window={telemetryWindow}
                 onWindowChange={setTelemetryWindow}
                 host={telemetry?.host ?? null}
@@ -229,7 +229,7 @@ export function Dashboard() {
           </DashboardCollapsibleSection>
 
           <DashboardCollapsibleSection
-            id="flow"
+            id="flow" className="min-w-0 max-w-full"
             title="토큰 흐름 · 사용량 분포"
             subtitle="모델별 추이 · 프로젝트/에이전트 비중"
             icon={<BarChart3 className="size-3.5" />}
@@ -237,9 +237,9 @@ export function Dashboard() {
             onToggle={() => sections.toggle("flow")}
             collapsedSummary={`총 ${formatTokens(telemetry?.velocity.totalTokens ?? 0)} · 모델 ${(telemetry?.models ?? []).length}개 · ${telemetryWindow}`}
           >
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row2">
+            <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-12" data-testid="dashboard-1top-row2">
               <TokenFlowChart
-                className="lg:col-span-8"
+                className="min-w-0 lg:col-span-8"
                 buckets={telemetry?.buckets ?? []}
                 models={telemetry?.models ?? []}
                 avgTokensPerBucket={telemetry?.velocity.avgTokensPerBucket ?? 0}
@@ -247,7 +247,7 @@ export function Dashboard() {
                 loading={telemetryLoading && !telemetry}
               />
               <UsageTreemap
-                className="lg:col-span-4"
+                className="min-w-0 lg:col-span-4"
                 projectShares={telemetry?.projectShares ?? []}
                 agentShares={telemetry?.agentShares ?? []}
                 loading={telemetryLoading && !telemetry}
@@ -256,7 +256,7 @@ export function Dashboard() {
           </DashboardCollapsibleSection>
 
           <DashboardCollapsibleSection
-            id="live"
+            id="live" className="min-w-0 max-w-full"
             title="실시간 세션 · 내부 통제 관제"
             subtitle="활성 실행 · Dgate 실행 규칙"
             icon={<Radio className="size-3.5" />}
@@ -264,8 +264,8 @@ export function Dashboard() {
             onToggle={() => sections.toggle("live")}
             collapsedSummary={`세션 ${activeSessionCount}/${liveSessionRows.length} · 워커 ${controlPlaneActiveWorkers}${controlPlanePendingGates > 0 ? ` · 게이트 ${controlPlanePendingGates}` : ""}`}
           >
-            <div className="space-y-2" data-testid="dashboard-1top-row3" aria-label="실시간 세션 및 내부 통제 관제">
-              <div role="tablist" aria-label="실시간 모니터링 탭" className="tactile-card inline-flex items-center gap-1 rounded-[10px] border border-border bg-muted p-1">
+            <div className="min-w-0 max-w-full space-y-2 overflow-x-clip" data-testid="dashboard-1top-row3" aria-label="실시간 세션 및 내부 통제 관제">
+              <div role="tablist" aria-label="실시간 모니터링 탭" className="tactile-card inline-flex max-w-full flex-wrap items-center gap-1 rounded-[10px] border border-border bg-muted p-1">
                 <button
                   type="button" role="tab" aria-selected={bottomTab === "sessions"}
                   onClick={() => setBottomTab("sessions")} onKeyDown={handleBottomTabKeyDown}
@@ -303,7 +303,7 @@ export function Dashboard() {
 
       {data && (
         <DashboardCollapsibleSection
-          id="recent"
+          id="recent" className="min-w-0 max-w-full"
           title="최근 미션 · 최근 작업"
           subtitle="활성 미션 및 최근 갱신 이슈"
           icon={<ClipboardList className="size-3.5" />}
@@ -311,14 +311,14 @@ export function Dashboard() {
           onToggle={() => sections.toggle("recent")}
           collapsedSummary={`미션 ${recentMissions.length} · 작업 ${recentIssues.length}`}
         >
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid min-w-0 max-w-full gap-4 md:grid-cols-2">
             {missions && missions.length > 0 && (
               <div className="min-w-0">
                 <h3 className="mb-3 text-[11px] font-semibold uppercase text-muted-foreground">최근 미션</h3>
                 <div className={CARD_LIST_CLASS}>
                   {recentMissions.map((mission) => (
                     <Link key={mission.id} to={`/missions/${mission.id}`} className={CARD_ROW_CLASS}>
-                      <div className="flex items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
                         <Rocket className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                         <span className="flex-1 truncate">{mission.title}</span>
                         <StatusBadge status={mission.status} />
@@ -339,11 +339,11 @@ export function Dashboard() {
                 <div className={CARD_LIST_CLASS}>
                   {recentIssues.slice(0, 10).map((issue) => (
                     <Link key={issue.id} to={`/issues/${issue.identifier ?? issue.id}`} className={CARD_ROW_CLASS}>
-                      <div className="flex items-start gap-2 sm:items-center sm:gap-3">
+                      <div className="flex min-w-0 items-start gap-2 sm:items-center sm:gap-3">
                         <span className="shrink-0 sm:hidden"><StatusIcon status={issue.status} /></span>
                         <span className="flex min-w-0 flex-1 flex-col gap-1 sm:contents">
                           <span className="line-clamp-2 text-sm sm:order-2 sm:min-w-0 sm:flex-1 sm:line-clamp-none sm:truncate">{issue.title}</span>
-                          <span className="flex items-center gap-2 sm:order-1 sm:shrink-0">
+                          <span className="flex min-w-0 flex-wrap items-center gap-2 sm:order-1 sm:shrink-0 sm:flex-nowrap">
                             <span className="hidden sm:inline-flex"><PriorityIcon priority={issue.priority} /></span>
                             <span className="hidden sm:inline-flex"><StatusIcon status={issue.status} /></span>
                             <span className="font-mono text-xs text-muted-foreground">{issue.identifier ?? issue.id.slice(0, 8)}</span>

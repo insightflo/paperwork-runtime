@@ -11,10 +11,10 @@ import {
 } from "@/lib/utils";
 
 const TACTILE_CARD_CLASS =
-  "tactile-card overflow-hidden border-slate-200/90 bg-white text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:text-[#eef2f8] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.36)] tabular-nums";
+  "tactile-card min-w-0 max-w-full overflow-hidden border border-border bg-card text-card-foreground shadow-xs tabular-nums";
 
 const TIMELINE_ROW_CLASS =
-  "rounded-xl border border-slate-200/85 bg-slate-50/75 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] dark:border-white/[0.07] dark:bg-[#07090d]/80 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]";
+  "rounded-xl border border-border bg-muted/35 p-3";
 
 interface FinanceTimelineCardProps {
   rows: FinanceEvent[];
@@ -31,17 +31,17 @@ export function FinanceTimelineCard({
         <div className="flex items-center gap-2">
           <span
             aria-hidden
-            className="h-2 w-2 rounded-full bg-blue-500 shadow-[0_0_7px_rgba(37,99,235,0.35)] dark:bg-[#60a5fa] dark:shadow-[0_0_8px_rgba(96,165,250,0.7)]"
+            className="size-2 shrink-0 rounded-full bg-primary"
           />
-          <CardTitle className="text-base text-slate-950 dark:text-[#eef2f8]">Recent financial events</CardTitle>
+          <CardTitle className="text-base text-foreground">Recent financial events</CardTitle>
         </div>
-        <CardDescription className="text-slate-500 dark:text-[#8b97ad]">
+        <CardDescription className="text-pretty text-muted-foreground">
           Top-ups, fees, credits, commitments, and other non-request charges.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 px-4 pb-4 pt-3">
         {rows.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-slate-200/90 bg-slate-50/70 px-3 py-4 text-sm text-slate-500 dark:border-white/[0.09] dark:bg-[#07090d]/60 dark:text-[#8b97ad]">
+          <p className="rounded-xl border border-dashed border-border bg-muted/30 px-3 py-4 text-sm text-muted-foreground">
             {emptyMessage}
           </p>
         ) : (
@@ -55,7 +55,7 @@ export function FinanceTimelineCard({
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
                       variant="outline"
-                      className="border-blue-500/25 bg-blue-500/10 font-mono text-[11px] text-blue-700 dark:border-[#60a5fa]/30 dark:bg-[#60a5fa]/10 dark:text-[#60a5fa]"
+                      className="border-[var(--pw-token-info-text)]/30 bg-[var(--pw-token-info-soft)] font-mono text-[11px] text-[var(--pw-token-info-text)]"
                     >
                       {financeEventKindDisplayName(row.eventKind)}
                     </Badge>
@@ -64,21 +64,21 @@ export function FinanceTimelineCard({
                       className={cn(
                         "font-mono text-[11px]",
                         row.direction === "credit"
-                          ? "border-lime-500/30 bg-lime-500/10 text-lime-700 dark:border-[#a3e635]/30 dark:bg-[#a3e635]/10 dark:text-[#a3e635]"
-                          : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:border-[#f59e0b]/30 dark:bg-[#f59e0b]/10 dark:text-[#f59e0b]",
+                          ? "border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]"
+                          : "border-[var(--pw-token-warning)]/35 bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)]",
                       )}
                     >
                       {financeDirectionDisplayName(row.direction)}
                     </Badge>
-                    <span className="text-xs text-slate-500 dark:text-[#8b97ad]">{formatDateTime(row.occurredAt)}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">{formatDateTime(row.occurredAt)}</span>
                   </div>
-                  <div className="text-sm font-medium text-slate-950 dark:text-[#eef2f8]">
+                  <div className="text-sm font-medium text-foreground">
                     {providerDisplayName(row.biller)}
                     {row.provider ? ` -> ${providerDisplayName(row.provider)}` : ""}
-                    {row.model ? <span className="ml-1 font-mono text-xs text-slate-500 dark:text-[#8b97ad]">{row.model}</span> : null}
+                    {row.model ? <span className="ml-1 font-mono text-xs text-muted-foreground">{row.model}</span> : null}
                   </div>
                   {(row.description || row.externalInvoiceId || row.region || row.pricingTier) && (
-                    <div className="space-y-1 text-xs text-slate-500 dark:text-[#8b97ad]">
+                    <div className="space-y-1 text-xs text-muted-foreground">
                       {row.description ? <div>{row.description}</div> : null}
                       {row.externalInvoiceId ? <div className="font-mono">invoice {row.externalInvoiceId}</div> : null}
                       {row.region ? <div className="font-mono">region {row.region}</div> : null}
@@ -87,10 +87,10 @@ export function FinanceTimelineCard({
                   )}
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
-                  <div className="font-mono text-sm font-semibold text-slate-950 dark:text-[#eef2f8]">{formatCents(row.amountCents)}</div>
-                  <div className="text-xs text-slate-500 dark:text-[#8b97ad]">{row.currency}</div>
+                  <div className="font-mono text-sm font-semibold text-foreground">{formatCents(row.amountCents)}</div>
+                  <div className="text-xs text-muted-foreground">{row.currency}</div>
                   {row.estimated ? (
-                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-amber-700 dark:text-[#f59e0b]">
+                    <div className="text-[10.5px] font-semibold uppercase text-[var(--pw-token-warning-text)]">
                       estimated
                     </div>
                   ) : null}
