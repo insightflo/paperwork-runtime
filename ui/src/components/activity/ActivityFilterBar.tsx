@@ -64,7 +64,7 @@ interface ActivityFilterBarProps {
   onExportCsv: () => void;
 }
 
-const TOOLBAR_CLASS = "cockpit-toolbar tactile-card flex min-h-10 h-auto py-1.5 flex-wrap gap-y-1.5 sm:h-10 sm:py-0 w-full items-center gap-x-2 rounded-[12px] border-border bg-card px-2";
+const TOOLBAR_CLASS = "cockpit-toolbar tactile-card flex min-h-10 h-auto py-1.5 flex-wrap gap-y-1.5 w-full items-center gap-x-2 rounded-[12px] border-border bg-card px-2";
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function ActivityFilterBar({

@@ -469,7 +469,7 @@ export function Agents() {
       </section>
 
       {/* Widescreen primary toolbar: search + adapter/role filters + view toggle + new agent */}
-      <div className="tactile-card flex min-h-10 h-auto flex-wrap gap-y-2 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 items-center justify-between gap-2 rounded-[12px] px-2.5">
+      <div className="tactile-card flex min-h-10 h-auto flex-wrap gap-y-2 py-1.5 items-center justify-between gap-2 rounded-[12px] px-2.5">
         <div className="flex min-w-24 flex-1 flex-wrap items-center gap-2 sm:min-w-0">
           {/* Search input */}
           <label className="relative flex basis-full min-w-0 max-w-xs items-center sm:basis-auto sm:min-w-[180px] sm:flex-1">
