@@ -28,7 +28,7 @@ export type MissionScheduleHorizon = {
   readonly latestScheduledRunStatus: string;
   /** 같은 워크플로의 스케줄 런 시리즈에서 최신부터 연속된 실패 수(체크포인트 정지 running 포함). */
   readonly consecutiveFailures: number;
-  /** 실패가 1회 이상일 때만 채우는 내구 비자기치유 원인 — 없으면 null. */
+  /** 연속 실패 중이거나 앵커가 사실상 실패일 때 채우는 내구 비자기치유 원인 — 더 새로운 건강한 running 런에 대체되면 null. */
   readonly nonSelfHealingReason: string | null;
   /** 활성 스케줄의 다음 발생 시각 — 없으면 지평이 닫힌 것(게이트 미적용). */
   readonly nextScheduledRunAt: Date | null;
@@ -168,8 +168,15 @@ export async function readMissionScheduleHorizon(
     consecutiveFailures += 1;
   }
 
-  const anchorFailedSteps = (stepsByRun.get(anchor.id) ?? []).filter((step) => step.status === "failed");
-  const nonSelfHealingReason = consecutiveFailures >= 1 ? durableNonSelfHealingReason(anchorFailedSteps, evidence) : null;
+  const anchorSteps = stepsByRun.get(anchor.id) ?? [];
+  const anchorFailedSteps = anchorSteps.filter((step) => step.status === "failed");
+  const anchorIndex = recent.findIndex((run) => run.id === anchor.id);
+  const supersededByHealthyRunning = anchorIndex > 0 && recent.slice(0, anchorIndex).some((run) =>
+    run.status === "running" && !isEffectivelyFailedScheduledRun(run, stepsByRun.get(run.id) ?? []));
+  const anchorEffectivelyFailed = isEffectivelyFailedScheduledRun(anchor, anchorSteps);
+  const nonSelfHealingReason = !supersededByHealthyRunning && (consecutiveFailures >= 1 || anchorEffectivelyFailed)
+    ? durableNonSelfHealingReason(anchorFailedSteps, evidence)
+    : null;
 
   const [company] = await db
     .select({ timezone: companies.timezone })

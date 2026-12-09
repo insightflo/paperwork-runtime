@@ -217,10 +217,21 @@ export async function applyWorkflowStepRetryPass(input: {
         errorSummary,
         observedExecutionGeneration: failedRun.executionGeneration,
       });
-      if (result.result === "scheduled") metadataChanged = true;
+      if (result.result === "scheduled") {
+        metadataChanged = true;
+        continue;
+      }
+      if (!hasRetry) continue;
+      await clearRetryMetadata({
+        db: input.db,
+        failedRun,
+        metadata,
+        appendTerminalAttempt: true,
+      });
+      metadataChanged = true;
       continue;
     }
-    if (!hasRetry || decision.reason === "recovery_active") continue;
+    if (!hasRetry) continue;
     await clearRetryMetadata({
       db: input.db,
       failedRun,
