@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { DashboardUsageShare } from "@/api/dashboard";
+import { Link } from "@/lib/router";
 import { cn, formatCents } from "@/lib/utils";
 
 export interface UsageTreemapProps {
@@ -21,15 +22,18 @@ interface TreemapRect {
 }
 
 const TILE_STYLES = [
-  { bg: "bg-[#60a5fa]/12 dark:bg-[#60a5fa]/18", border: "border-[#60a5fa]/45", accent: "text-[#2563eb] dark:text-[#60a5fa]" },
-  { bg: "bg-[#a3e635]/14 dark:bg-[#a3e635]/16", border: "border-[#a3e635]/45", accent: "text-[#4d7c0f] dark:text-[#a3e635]" },
-  { bg: "bg-[#f59e0b]/14 dark:bg-[#f59e0b]/18", border: "border-[#f59e0b]/45", accent: "text-[#b45309] dark:text-[#f59e0b]" },
-  { bg: "bg-[#a855f7]/15 dark:bg-[#a855f7]/18", border: "border-[#a855f7]/45", accent: "text-[#9333ea] dark:text-[#c084fc]" },
-  { bg: "bg-[#10b981]/15 dark:bg-[#10b981]/18", border: "border-[#10b981]/45", accent: "text-[#059669] dark:text-[#34d399]" },
-  { bg: "bg-[#f43f5e]/15 dark:bg-[#f43f5e]/18", border: "border-[#f43f5e]/45", accent: "text-[#e11d48] dark:text-[#fb7185]" },
-  { bg: "bg-[#06b6d4]/15 dark:bg-[#06b6d4]/18", border: "border-[#06b6d4]/45", accent: "text-[#0891b2] dark:text-[#22d3ee]" },
-  { bg: "bg-slate-500/15 dark:bg-slate-500/20", border: "border-slate-500/40", accent: "text-slate-600 dark:text-slate-300" },
+  { bg: "bg-[var(--pw-token-accent-soft)]", border: "border-[var(--pw-token-accent)]/40", accent: "text-[var(--pw-token-accent-text)]" },
+  { bg: "bg-[var(--pw-token-success-soft)]", border: "border-[var(--pw-token-success)]/40", accent: "text-[var(--pw-token-success-text)]" },
+  { bg: "bg-[var(--pw-token-warning-soft)]", border: "border-[var(--pw-token-warning)]/40", accent: "text-[var(--pw-token-warning-text)]" },
+  { bg: "bg-[var(--pw-token-info-soft)]", border: "border-[var(--pw-token-info-text)]/40", accent: "text-[var(--pw-token-info-text)]" },
+  { bg: "bg-[var(--pw-cobalt-soft)]", border: "border-[var(--pw-cobalt)]/40", accent: "text-[var(--pw-cobalt)]" },
+  { bg: "bg-[var(--pw-token-danger-soft)]", border: "border-[var(--pw-token-danger)]/40", accent: "text-[var(--pw-token-danger-text)]" },
+  { bg: "bg-[var(--pw-token-wait-quota-soft)]", border: "border-[var(--pw-token-wait-quota)]/40", accent: "text-[var(--pw-token-wait-quota)]" },
+  { bg: "bg-muted/75", border: "border-border", accent: "text-muted-foreground" },
 ];
+
+const CARD_SHELL = "tactile-card flex flex-col justify-between border border-border bg-card p-4 text-card-foreground";
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function formatCompactTokens(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -39,10 +43,13 @@ function formatCompactTokens(value: number): string {
   return String(Math.round(value));
 }
 
-/**
- * Simple proportional squarified/row-packed treemap layout in percentage space (0..100).
- * Splits along the longer axis to preserve readable aspect ratios.
- */
+function buildCostsDrilldownUrl(mode: TreemapMode, item: DashboardUsageShare): string {
+  const params = new URLSearchParams({ scope: mode });
+  if (item.id) params.set(mode === "project" ? "projectId" : "agentId", item.id);
+  else params.set("q", item.name);
+  return `/costs?${params.toString()}`;
+}
+
 function layoutTreemap(
   items: DashboardUsageShare[],
   x = 0,
@@ -52,14 +59,11 @@ function layoutTreemap(
   offsetIdx = 0,
 ): TreemapRect[] {
   if (items.length === 0 || w <= 0 || h <= 0) return [];
-  if (items.length === 1) {
-    return [{ item: items[0], x, y, w, h, colorIdx: offsetIdx }];
-  }
+  if (items.length === 1) return [{ item: items[0], x, y, w, h, colorIdx: offsetIdx }];
 
   const total = items.reduce((acc, it) => acc + Math.max(0, it.tokens), 0);
   if (total <= 0) return [];
 
-  // Partition into two balanced halves by cumulative weight (binary space partition)
   let accum = 0;
   let splitIdx = 1;
   const half = total / 2;
@@ -80,54 +84,33 @@ function layoutTreemap(
       ...layoutTreemap(first, x, y, w1, h, offsetIdx),
       ...layoutTreemap(second, x + w1, y, w - w1, h, offsetIdx + first.length),
     ];
-  } else {
-    const h1 = h * ratio;
-    return [
-      ...layoutTreemap(first, x, y, w, h1, offsetIdx),
-      ...layoutTreemap(second, x, y + h1, w, h - h1, offsetIdx + first.length),
-    ];
   }
+  const h1 = h * ratio;
+  return [
+    ...layoutTreemap(first, x, y, w, h1, offsetIdx),
+    ...layoutTreemap(second, x, y + h1, w, h - h1, offsetIdx + first.length),
+  ];
 }
 
-export function UsageTreemap({
-  projectShares,
-  agentShares,
-  loading = false,
-  className,
-}: UsageTreemapProps) {
+export function UsageTreemap({ projectShares, agentShares, loading = false, className }: UsageTreemapProps) {
   const [mode, setMode] = useState<TreemapMode>("project");
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
 
   const activeItems = useMemo(() => {
     const raw = mode === "project" ? projectShares : agentShares;
-    return [...raw]
-      .filter((item) => item.tokens > 0)
-      .sort((a, b) => b.tokens - a.tokens)
-      .slice(0, 12);
+    return [...raw].filter((item) => item.tokens > 0).sort((a, b) => b.tokens - a.tokens).slice(0, 12);
   }, [mode, projectShares, agentShares]);
 
-  const totalTokens = useMemo(
-    () => activeItems.reduce((acc, item) => acc + item.tokens, 0),
-    [activeItems],
-  );
-
+  const totalTokens = useMemo(() => activeItems.reduce((acc, item) => acc + item.tokens, 0), [activeItems]);
   const rects = useMemo(() => layoutTreemap(activeItems), [activeItems]);
-
-  const hoveredRect = useMemo(
-    () => rects.find((r) => `${r.item.id ?? r.item.name}:${r.colorIdx}` === hoveredKey) ?? null,
-    [rects, hoveredKey],
+  const activeRect = useMemo(
+    () => rects.find((r) => `${r.item.id ?? r.item.name}:${r.colorIdx}` === activeKey) ?? null,
+    [rects, activeKey],
   );
 
   if (loading) {
     return (
-      <div
-        className={cn(
-          "tactile-card border flex flex-col justify-between rounded-[12px] border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-          className,
-        )}
-        aria-busy="true"
-        aria-label="사용량 맵 로딩 중"
-      >
+      <div className={cn(CARD_SHELL, className)} aria-busy="true" aria-label="사용량 맵 로딩 중">
         <div className="flex items-center justify-between">
           <div className="h-3.5 w-24 animate-pulse rounded bg-muted" />
           <div className="h-6 w-28 animate-pulse rounded bg-muted" />
@@ -142,17 +125,11 @@ export function UsageTreemap({
   }
 
   return (
-    <div
-      className={cn(
-        "tactile-card border flex flex-col justify-between rounded-[12px] border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-        className,
-      )}
-    >
-      {/* Header with Project / Agent Toggle */}
+    <div className={cn(CARD_SHELL, className)}>
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <h3 className="whitespace-nowrap text-xs font-semibold tracking-tight text-foreground">사용량 맵</h3>
-          <span className="rounded border border-slate-200/90 bg-slate-100/80 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums dark:border-white/[0.08] dark:bg-[#07090d] dark:text-[#8b97ad]">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="whitespace-nowrap text-xs font-semibold text-foreground">사용량 맵</h3>
+          <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
             {formatCompactTokens(totalTokens)} tok
           </span>
         </div>
@@ -160,48 +137,43 @@ export function UsageTreemap({
         <div
           role="tablist"
           aria-label="사용량 맵 기준"
-          className="inline-flex shrink-0 items-center rounded-md border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-white/[0.08] dark:bg-[#07090d]"
+          className="inline-flex shrink-0 items-center rounded-md border border-border bg-muted p-0.5"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "project"}
-            onClick={() => setMode("project")}
-            className={cn(
-              "whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-              mode === "project"
-                ? "bg-white text-slate-950 shadow-sm ring-1 ring-[#60a5fa]/45 dark:bg-[#141c2b] dark:text-[#60a5fa]"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            프로젝트
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "agent"}
-            onClick={() => setMode("agent")}
-            className={cn(
-              "whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
-              mode === "agent"
-                ? "bg-white text-slate-950 shadow-sm ring-1 ring-[#60a5fa]/45 dark:bg-[#141c2b] dark:text-[#60a5fa]"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            에이전트
-          </button>
+          {(["project", "agent"] as const).map((tabMode) => {
+            const selected = mode === tabMode;
+            return (
+              <button
+                key={tabMode}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setMode(tabMode)}
+                className={cn(
+                  "whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  FOCUS_RING,
+                  selected
+                    ? "bg-card text-foreground shadow-sm ring-1 ring-primary/40"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tabMode === "project" ? "프로젝트" : "에이전트"}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Treemap Canvas */}
       {rects.length === 0 ? (
-        <div className="flex h-[216px] items-center justify-center rounded-md border border-dashed border-slate-300/90 bg-slate-50/70 text-xs text-muted-foreground dark:border-white/[0.1] dark:bg-[#07090d]">
-          선택한 기간의 사용량 데이터가 없습니다.
+        <div className="flex h-[216px] flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border bg-muted/40 px-3 text-center text-xs text-muted-foreground">
+          <span>선택한 기간의 사용량 데이터가 없습니다.</span>
+          <Link to="/costs" className={cn("rounded-sm text-[11px] font-medium text-primary underline-offset-4 hover:underline", FOCUS_RING)}>
+            비용 상세 보기
+          </Link>
         </div>
       ) : (
         <div
-          className="relative h-[216px] w-full overflow-hidden rounded-md border border-slate-200/75 bg-slate-100/65 dark:border-white/[0.06] dark:bg-[#07090d]"
-          onMouseLeave={() => setHoveredKey(null)}
+          className="relative h-[216px] w-full overflow-hidden rounded-md border border-border bg-muted/40"
+          onMouseLeave={() => setActiveKey(null)}
         >
           {rects.map((rect) => {
             const tileKey = `${rect.item.id ?? rect.item.name}:${rect.colorIdx}`;
@@ -214,36 +186,28 @@ export function UsageTreemap({
             return (
               <div
                 key={tileKey}
-                title={titleText}
-                onMouseEnter={() => setHoveredKey(tileKey)}
-                style={{
-                  left: `${rect.x}%`,
-                  top: `${rect.y}%`,
-                  width: `${rect.w}%`,
-                  height: `${rect.h}%`,
-                }}
+                style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` }}
                 className="absolute p-[2px]"
               >
-                <div
+                <Link
+                  to={buildCostsDrilldownUrl(mode, rect.item)}
+                  title={titleText}
+                  aria-label={`${titleText} — 비용 상세 보기`}
+                  onMouseEnter={() => setActiveKey(tileKey)}
+                  onFocus={() => setActiveKey(tileKey)}
+                  onBlur={() => setActiveKey((cur) => (cur === tileKey ? null : cur))}
                   className={cn(
-                    "flex h-full w-full flex-col justify-between overflow-hidden rounded border p-2 transition-[filter,box-shadow,border-color] duration-150",
+                    "flex h-full w-full flex-col justify-between overflow-hidden rounded border p-2 text-left no-underline transition-[border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                     style.bg,
                     style.border,
-                    hoveredKey === tileKey && "ring-1 ring-[#2563eb]/45 brightness-105 dark:ring-[#60a5fa]/65",
+                    activeKey === tileKey && "border-[var(--pw-token-border-strong)] ring-1 ring-primary/45",
                   )}
                 >
                   {isLarge ? (
                     <>
                       <div className="flex items-start justify-between gap-1">
-                        <span className="truncate text-[11px] font-semibold text-foreground">
-                          {rect.item.name}
-                        </span>
-                        <span
-                          className={cn(
-                            "shrink-0 font-mono text-[10px] font-semibold tabular-nums",
-                            style.accent,
-                          )}
-                        >
+                        <span className="truncate text-[11px] font-semibold text-foreground">{rect.item.name}</span>
+                        <span className={cn("shrink-0 font-mono text-[10px] font-semibold tabular-nums", style.accent)}>
                           {pctLabel}
                         </span>
                       </div>
@@ -258,45 +222,28 @@ export function UsageTreemap({
                     </>
                   ) : isMedium ? (
                     <div className="flex h-full flex-col justify-between">
-                      <span className="truncate text-[10px] font-semibold text-foreground">
-                        {rect.item.name}
-                      </span>
-                      <span
-                        className={cn(
-                          "font-mono text-[10px] font-semibold tabular-nums",
-                          style.accent,
-                        )}
-                      >
-                        {pctLabel}
-                      </span>
+                      <span className="truncate text-[10px] font-semibold text-foreground">{rect.item.name}</span>
+                      <span className={cn("font-mono text-[10px] font-semibold tabular-nums", style.accent)}>{pctLabel}</span>
                     </div>
                   ) : (
-                    <span
-                      className={cn(
-                        "truncate font-mono text-[9px] font-semibold tabular-nums",
-                        style.accent,
-                      )}
-                    >
+                    <span className={cn("truncate font-mono text-[9px] font-semibold tabular-nums", style.accent)}>
                       {pctLabel}
                     </span>
                   )}
-                </div>
+                </Link>
               </div>
             );
           })}
         </div>
       )}
 
-      {/* Compact Hover / Top-Item Footer */}
-      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2 text-[10px] text-muted-foreground tabular-nums dark:border-white/[0.07]">
-        {hoveredRect ? (
+      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2 text-[10px] text-muted-foreground tabular-nums">
+        {activeRect ? (
           <>
-            <span className="truncate font-medium text-foreground">
-              {hoveredRect.item.name}
-            </span>
+            <span className="truncate font-medium text-foreground">{activeRect.item.name}</span>
             <span className="shrink-0 font-mono">
-              {formatCompactTokens(hoveredRect.item.tokens)} tok ·{" "}
-              {hoveredRect.item.sharePct.toFixed(1)}% · {formatCents(hoveredRect.item.costCents)}
+              {formatCompactTokens(activeRect.item.tokens)} tok · {activeRect.item.sharePct.toFixed(1)}% ·{" "}
+              {formatCents(activeRect.item.costCents)}
             </span>
           </>
         ) : activeItems.length > 0 ? (
