@@ -193,9 +193,9 @@ vi.mock("../components/PageSkeleton", () => ({
 }));
 
 vi.mock("../components/MissionIssueTree", () => ({
-  MissionIssueTree: ({ missionId }: { missionId: string }) => (
-    <section data-component="MissionIssueTree">Issue tree for {missionId}</section>
-  ),
+  MissionIssueTree: ({ missionId }: { missionId: string }) => <section data-component="MissionIssueTree">Issue tree for {missionId}</section>,
+  MissionIssueRow: ({ issue }: { issue: { id: string; title: string } }) => <button type="button" data-component="MissionIssueRow">{issue.title}</button>,
+  useMissionIssueData: () => ({ selectedCompanyId: "company-1", issues: [], isLoading: false, error: null, liveRunsByIssueId: new Map() }),
 }));
 
 vi.mock("../components/MissionIssueInspector", () => ({
@@ -261,8 +261,8 @@ describe("MissionDetail", () => {
     expect(html).toContain("Planner");
     expect(html).toContain("Work");
     expect(html).toContain("Mission work items");
-    expect(html).toContain('data-component="MissionIssueTree"');
-    expect(html).toContain("Issue tree for mission-1");
+    expect(html).toContain("전체 0 · 에이전트 0 · 도구 0");
+    expect(html).toContain("No work items linked to this mission.");
     expect(html).toContain("Selected work item");
     expect(html).toContain('data-component="MissionIssueInspector"');
     expect(html).toContain("Inspector for none");
