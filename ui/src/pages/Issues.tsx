@@ -125,6 +125,11 @@ export function Issues() {
   const queryClient = useQueryClient();
 
   const initialSearch = searchParams.get("q") ?? "";
+  const rawAssignee = searchParams.get("assignee");
+  const initialAssignees = useMemo(() => {
+    const parsed = rawAssignee?.split(",").map((v) => v.trim()).filter(Boolean);
+    return parsed && parsed.length > 0 ? parsed : undefined;
+  }, [rawAssignee]);
   const [activeGroup, setActiveGroup] = useState<StatusGroup | null>(null);
   const [searchActive, setSearchActive] = useState(initialSearch.trim().length > 0);
   // Client-side filters (Filter popover) narrow rows inside IssuesList; while any is active the
@@ -369,7 +374,7 @@ export function Issues() {
           liveIssueIds={liveIssueIds}
           viewStateKey="paperwork:issues-view"
           issueLinkState={issueLinkState}
-          initialAssignees={searchParams.get("assignee") ? [searchParams.get("assignee")!] : undefined}
+          initialAssignees={initialAssignees}
           initialSearch={initialSearch}
           onSearchChange={handleSearchChange}
           onFiltersChange={setClientFilterCount}

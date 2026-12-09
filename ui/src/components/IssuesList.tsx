@@ -539,6 +539,7 @@ export function IssuesList({
             issues={filtered}
             agents={agents}
             liveIssueIds={liveIssueIds}
+            projectId={projectId}
             onUpdateIssue={onUpdateIssue}
           />
         </Suspense>

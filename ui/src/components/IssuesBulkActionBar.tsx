@@ -64,15 +64,15 @@ export function useIssueBulkSelection(filteredIds: readonly string[], visibleOrd
   useEffect(() => {
     if (activeSelectedIds.size === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-slot="popover-content"]')) return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [aria-modal="true"], [data-slot="popover-content"][data-state="open"]')) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       event.preventDefault();
       clearSelection();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [activeSelectedIds.size, clearSelection]);
 
   return { activeSelectedIds, clearSelection, toggleSelect, toggleGroupSelect };

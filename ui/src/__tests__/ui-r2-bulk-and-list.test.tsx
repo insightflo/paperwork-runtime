@@ -130,17 +130,30 @@ describe("R2-02: Bulk Multi-Select, Shift+Click, Group Select-All & Esc", () => 
     }
     expect(host.querySelector('[role="region"][aria-label="Bulk actions"]')?.textContent).toContain("4 selected");
 
-    // Esc ignored while a dialog is open
-    const dialog = document.createElement("div");
-    dialog.setAttribute("role", "dialog");
+    // Esc ignored while an open dialog is present
+    const dialog = Object.assign(document.createElement("div"), { role: "dialog" });
+    dialog.setAttribute("data-state", "open");
     document.body.append(dialog);
-    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(host.querySelector('[role="region"][aria-label="Bulk actions"]')).not.toBeNull();
     dialog.remove();
 
-    // Esc clears selection when idle
-    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(host.querySelector('[role="region"][aria-label="Bulk actions"]')).toBeNull();
+    // P1-2: Esc #1 clears bulk selection on document with defaultPrevented; Esc #2 reaches window
+    const onWindowEsc = vi.fn();
+    const winEsc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) onWindowEsc(); };
+    const dispatchEsc = async () => {
+      const ev = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => { document.body.dispatchEvent(ev); });
+      return ev;
+    };
+    window.addEventListener("keydown", winEsc);
+    try {
+      expect((await dispatchEsc()).defaultPrevented).toBe(true);
+      expect(host.querySelector('[role="region"][aria-label="Bulk actions"]')).toBeNull();
+      expect(onWindowEsc).not.toHaveBeenCalled();
+      expect((await dispatchEsc()).defaultPrevented).toBe(false);
+      expect(onWindowEsc).toHaveBeenCalledTimes(1);
+    } finally { window.removeEventListener("keydown", winEsc); }
   });
 
   it("supports per-group Select-All tri-state without collapsing group and hides selection for read-only users", async () => {
@@ -271,13 +284,15 @@ describe("R2-07 & R2-08: Sticky Headers, Collapse/Expand All, Density & Lazy Kan
     expect(getViewState("legacy-no-density").density).toBe("comfortable");
   });
 
-  it("lazy-loads KanbanBoard inside Suspense when switching to board view", async () => {
-    await renderApp(<IssuesList issues={sampleIssues} viewStateKey="r2-board" onUpdateIssue={vi.fn()} />);
+  it("lazy-loads KanbanBoard inside Suspense and forwards projectId to column Quick-Add", async () => {
+    await renderApp(<IssuesList issues={sampleIssues} projectId="proj-99" viewStateKey="r2-board" onUpdateIssue={vi.fn()} />);
     await click(host.querySelector('button[aria-label="Board view"]'));
     expect(host.querySelector('button[aria-label="Board view"]')?.getAttribute("aria-pressed")).toBe("true");
     await vi.waitFor(async () => {
       await act(async () => { await new Promise((r) => setTimeout(r, 25)); });
       expect(host.textContent).toContain("Work item 1");
     }, { timeout: 5000 });
+    await click(host.querySelector('[data-kanban-column="todo"] button[aria-label^="New Work Item in "]'));
+    expect(mocks.newIssue).toHaveBeenCalledWith({ status: "todo", projectId: "proj-99" });
   });
 });

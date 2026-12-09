@@ -63,12 +63,13 @@ export const ISSUES_TOOLBAR_CLASS = [
   // High-density rows with crisp hairlines (prefixed and unprefixed issue routes)
   "[&_[data-state=open]_a[href*='/issues/']]:border-border/80",
   "[&_[data-state=open]_a[href*='/issues/']]:sm:py-1.5",
-  // Compact density spacing (descendant or ancestor data-density="compact")
+  // Compact density spacing (higher specificity than [data-state=open] sm:py-1.5)
   '[&_[data-density="compact"]_a[href*="/issues/"]]:py-1',
-  '[&_[data-density="compact"]_a[href*="/issues/"]]:sm:py-1',
   '[&_[data-density="compact"]_a[href*="/issues/"]]:gap-1.5',
+  '[&_[data-state=open]_a[href*="/issues/"][data-density="compact"]]:sm:py-1',
+  '[&_[data-density="compact"]_[data-state=open]_a[href*="/issues/"]]:sm:py-1',
   '[[data-density="compact"]_&_a[href*="/issues/"]]:py-1',
-  '[[data-density="compact"]_&_a[href*="/issues/"]]:sm:py-1',
+  '[[data-density="compact"]_&_[data-state=open]_a[href*="/issues/"]]:sm:py-1',
   '[[data-density="compact"]_&_a[href*="/issues/"]]:gap-1.5',
   // j/k selection highlight (semantic surface, inset ring, and left rail)
   "[&_a[href*='/issues/'][data-pw-selected=true]]:bg-accent/70",
