@@ -247,7 +247,7 @@ export function MissionDetail() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <div className="cockpit-toolbar h-auto min-h-8 min-w-0 flex-wrap py-1">
-          <div className="w-full min-w-0 max-w-full overflow-x-auto sm:w-auto">
+          <div className="w-full min-w-0 max-w-full overflow-x-auto pb-1.5 sm:w-auto sm:overflow-visible sm:pb-0">
             <TabsList variant="line" className="h-7 shrink-0">
               <TabsTrigger value="overview" className="gap-1.5 text-xs"><Rocket className="size-3.5" aria-hidden="true" />Overview</TabsTrigger>
               <TabsTrigger value="issues" className="gap-1.5 text-xs"><ListTree className="size-3.5" aria-hidden="true" />Work</TabsTrigger>

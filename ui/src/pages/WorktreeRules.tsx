@@ -642,11 +642,11 @@ export function WorktreeRules() {
 
       {/* 1-row cockpit strip: rule counts double as severity-filter shortcuts */}
       <div className="cockpit-strip h-auto flex-wrap gap-y-1 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 w-full gap-0 rounded-xl" role="group" aria-label="Approval gates by severity">
-        <span className="cockpit-cell shrink-0">
+        <span className="cockpit-cell shrink-0 py-2 sm:py-0">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="uppercase tracking-wide">Approval Gates</span>
         </span>
-        <span className="cockpit-cell min-w-0 flex-none sm:flex-1 justify-center" title="All rules">
+        <span className="cockpit-cell min-w-0 flex-none sm:flex-1 justify-center py-2 sm:py-0" title="All rules">
           Total <b className="ml-1">{all.length}</b>
         </span>
         {SEVERITIES.map((s) => (
@@ -657,7 +657,7 @@ export function WorktreeRules() {
             title={`Show ${s} rules`}
             onClick={() => selectSeverity(s)}
             className={cn(
-              "cockpit-cell min-w-0 flex-none sm:flex-1 cursor-pointer justify-center transition-colors",
+              "cockpit-cell min-w-0 flex-none sm:flex-1 cursor-pointer justify-center py-2 sm:py-0 transition-colors",
               mainTab === "rules" && severityFilter === s ? "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_var(--pw-cobalt)] dark:bg-muted dark:text-foreground dark:shadow-[inset_0_-2px_0_var(--pw-cobalt)]" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground",
             )}
           >
@@ -666,7 +666,7 @@ export function WorktreeRules() {
             <b className="ml-1">{countBySeverity(s)}</b>
           </button>
         ))}
-        <span className="cockpit-cell min-w-0 flex-none sm:flex-1 justify-center" title="Rules currently enforcing">
+        <span className="cockpit-cell min-w-0 flex-none sm:flex-1 justify-center py-2 sm:py-0" title="Rules currently enforcing">
           Enabled <b className="ml-1">{enabledCount}</b>
         </span>
       </div>

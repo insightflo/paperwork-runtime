@@ -824,7 +824,7 @@ function EnterpriseBotsCockpit({
     <div className="space-y-3 tabular-nums">
       {/* 1-row 4-cell Combo 1 telemetry strip; cells jump to their tab */}
       <div
-        className="cockpit-strip grid h-auto w-full grid-cols-2 gap-0 rounded-xl border border-slate-200/90 bg-white px-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)] sm:flex sm:h-10"
+        className="cockpit-strip grid h-auto w-full grid-cols-2 gap-0 overflow-hidden rounded-xl border border-slate-200/90 bg-white px-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)] sm:flex sm:h-10"
         role="group"
         aria-label="Enterprise bot telemetry"
       >

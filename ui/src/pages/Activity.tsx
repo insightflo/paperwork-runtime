@@ -83,7 +83,7 @@ const CATEGORY_PILLS: { id: ActivityCategory; label: string; dot: string }[] = [
   { id: "worktree", label: "워크트리", dot: "bg-muted-foreground" },
 ];
 
-const STRIP_CELL_CLASS = "cockpit-cell min-w-[5.5rem] flex-1 cursor-pointer justify-center transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const STRIP_CELL_CLASS = "cockpit-cell min-w-[5.5rem] flex-1 cursor-pointer justify-center py-2 sm:py-0 transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const STRIP_CELL_ACTIVE_CLASS = "bg-accent text-accent-foreground shadow-[inset_0_-2px_0_var(--pw-emerald)]";
 const STRIP_CLASS = "cockpit-strip tactile-card min-h-8 h-auto flex-wrap sm:h-8 sm:flex-nowrap w-full gap-x-0 gap-y-1 overflow-x-auto rounded-[12px] border-border bg-card";
 const FEED_CLASS = "tactile-card space-y-1 overflow-hidden rounded-[12px] border-border bg-muted/40 p-1 transition-opacity";

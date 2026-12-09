@@ -109,7 +109,7 @@ export const workflowManagementShellStyle: CSSProperties = {
   minHeight: "620px",
   border: "1px solid var(--border, #334155)",
   borderRadius: "8px",
-  overflow: "hidden",
+  overflowX: "auto", overflowY: "hidden",
   background: "var(--background, #020617)",
 };
 
