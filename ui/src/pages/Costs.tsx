@@ -684,14 +684,14 @@ export function Costs() {
   return (
     <div className="space-y-3 tabular-nums">
       <div className="space-y-2">
-        <div className="cockpit-toolbar tactile-card h-10 w-full rounded-xl pl-2 pr-1.5">
-          <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+        <div className="cockpit-toolbar tactile-card min-h-10 h-auto py-1 sm:h-10 sm:py-0 flex-wrap sm:flex-nowrap w-full rounded-xl pl-2 pr-1.5">
+          <div className="flex min-w-16 flex-1 items-baseline gap-2 overflow-hidden sm:min-w-0">
             <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">Costs</h1>
             <p className="hidden truncate text-xs text-muted-foreground sm:block">
               Inference spend, platform fees, credits, and live quota windows.
             </p>
           </div>
-          <div role="group" aria-label="Cost date range presets" className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-muted/70 p-0.5">
+          <div role="group" aria-label="Cost date range presets" className="ml-auto flex w-full max-w-full overflow-x-auto items-center gap-0.5 rounded-md border border-border bg-muted/70 p-0.5 sm:w-auto">
             {PRESET_KEYS.map((key) => (
               <button
                 key={key}

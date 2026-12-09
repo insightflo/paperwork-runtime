@@ -569,7 +569,7 @@ const MAIN_TABS: { id: MainTab; label: string }[] = [
 ];
 
 // Combo 1 segmented-control primitives.
-const SEGMENT = "flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-white/[0.08] dark:bg-background";
+const SEGMENT = "flex max-w-full overflow-x-auto shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/90 bg-slate-100/80 p-0.5 dark:border-white/[0.08] dark:bg-background";
 const SEGMENT_ACTIVE = "bg-white text-slate-950 shadow-sm dark:bg-muted dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]";
 const SEGMENT_IDLE = "text-slate-600 hover:text-slate-950 dark:text-muted-foreground dark:hover:text-foreground";
 
@@ -641,12 +641,12 @@ export function WorktreeRules() {
       {error && <p role="alert" className="text-sm text-destructive">{error instanceof Error ? error.message : String(error)}</p>}
 
       {/* 1-row cockpit strip: rule counts double as severity-filter shortcuts */}
-      <div className="cockpit-strip h-10 w-full gap-0 overflow-hidden rounded-xl" role="group" aria-label="Approval gates by severity">
+      <div className="cockpit-strip h-auto flex-wrap gap-y-1 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 w-full gap-0 rounded-xl" role="group" aria-label="Approval gates by severity">
         <span className="cockpit-cell shrink-0">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="uppercase tracking-wide">Approval Gates</span>
         </span>
-        <span className="cockpit-cell min-w-0 flex-1 justify-center" title="All rules">
+        <span className="cockpit-cell min-w-0 flex-none sm:flex-1 justify-center" title="All rules">
           Total <b className="ml-1">{all.length}</b>
         </span>
         {SEVERITIES.map((s) => (
@@ -657,7 +657,7 @@ export function WorktreeRules() {
             title={`Show ${s} rules`}
             onClick={() => selectSeverity(s)}
             className={cn(
-              "cockpit-cell min-w-0 flex-1 cursor-pointer justify-center transition-colors",
+              "cockpit-cell min-w-0 flex-none sm:flex-1 cursor-pointer justify-center transition-colors",
               mainTab === "rules" && severityFilter === s ? "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_var(--pw-cobalt)] dark:bg-muted dark:text-foreground dark:shadow-[inset_0_-2px_0_var(--pw-cobalt)]" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted dark:hover:text-foreground",
             )}
           >
@@ -666,13 +666,13 @@ export function WorktreeRules() {
             <b className="ml-1">{countBySeverity(s)}</b>
           </button>
         ))}
-        <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Rules currently enforcing">
+        <span className="cockpit-cell min-w-0 flex-none sm:flex-1 justify-center" title="Rules currently enforcing">
           Enabled <b className="ml-1">{enabledCount}</b>
         </span>
       </div>
 
       {/* Tight single-row 40px toolbar: sections · severity tabs · visible count · primary action. */}
-      <div className="cockpit-toolbar tactile-card h-10 w-full rounded-xl pl-1.5 pr-1.5">
+      <div className="cockpit-toolbar tactile-card min-h-10 h-auto flex-wrap gap-y-1.5 py-1.5 sm:h-10 sm:flex-nowrap sm:py-0 w-full rounded-xl pl-1.5 pr-1.5">
         <div role="group" aria-label="Sections" className={SEGMENT}>
           {MAIN_TABS.map((tab) => (
             <Segment key={tab.id} pressed={mainTab === tab.id} onClick={() => setMainTab(tab.id)}>{tab.label}</Segment>
