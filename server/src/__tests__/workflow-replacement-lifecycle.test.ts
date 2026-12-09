@@ -1,13 +1,14 @@
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb, approvals, activityLog } from "@paperwork/db";
+import { createDb, approvals, activityLog, companies, workflowDefinitions, workflowRuns, workflowRecoveryAuthorities, workflowRunDefinitions } from "@paperwork/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { seedReplacement } from "./helpers/replacement-scenario.js";
 import * as lifecycle from "../services/workflow/replacement-approval.js";
 import { admitReplacement } from "../services/workflow/replacement-admission.js";
 import { approvalService } from "../services/approvals.js";
+import { workflowService } from "../services/workflow/engine.js";
 
 describe("replacement board lifecycle", () => {
   let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>, db: ReturnType<typeof createDb>;
@@ -83,6 +84,68 @@ describe("replacement board lifecycle", () => {
     await expect(lifecycle.resubmitReplacement(db, s.companyId, s.proposal.id, s.board, { metadata: { changed: true } })).rejects.toThrow();
     expect(await row(s.proposal.id)).toEqual(before);
     expect(await admitReplacement(db, s.input, s.actor)).toMatchObject({ replay: true, run: { id: target.run.id } });
+    await expect(admitReplacement(db, { ...s.input, runDate: "1970-01-01" }, s.actor)).rejects.toThrow("replacement_scope_mismatch");
+    expect(await admitReplacement(db, { ...s.input, runDate: target.run.runDate }, s.actor)).toMatchObject({ replay: true, run: { id: target.run.id } });
     await expect(admitReplacement(db, { ...s.input, replacementIntent: { ...s.input.replacementIntent, idempotencyKey: "new-key" } }, s.actor)).rejects.toThrow("replacement_authority_consumed");
+  });
+  it("replacement inherits a non-null source runDate", async () => {
+    const s = await seed();
+    await db.update(workflowRuns).set({ runDate: "2026-07-06" }).where(eq(workflowRuns.id, s.run.id));
+    await lifecycle.approveReplacement(db, s.companyId, s.proposal.id, s.board);
+    const target = await admitReplacement(db, s.input, s.actor);
+    expect(target.run.runDate).toBe("2026-07-06");
+  });
+  it("mismatched input runDate is rejected when the source runDate is set", async () => {
+    const s = await seed();
+    await db.update(workflowRuns).set({ runDate: "2026-07-06" }).where(eq(workflowRuns.id, s.run.id));
+    await lifecycle.approveReplacement(db, s.companyId, s.proposal.id, s.board);
+    await expect(admitReplacement(db, { ...s.input, runDate: "2026-07-07" }, s.actor)).rejects.toThrow("replacement_scope_mismatch");
+    expect(await db.select().from(workflowRuns).where(eq(workflowRuns.companyId, s.companyId))).toHaveLength(1);
+    expect(await db.select().from(workflowRecoveryAuthorities).where(eq(workflowRecoveryAuthorities.companyId, s.companyId))).toHaveLength(0);
+  });
+  it("legacy null source runDate falls back to the workflow timezone date", async () => {
+    const s = await seed();
+    await db.update(companies).set({ timezone: "America/New_York" }).where(eq(companies.id, s.companyId));
+    await db.update(workflowDefinitions).set({ timezone: "Asia/Seoul" }).where(eq(workflowDefinitions.id, s.run.workflowId));
+    await lifecycle.approveReplacement(db, s.companyId, s.proposal.id, s.board);
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-07-06T15:00:00.000Z"));
+    try {
+      const target = await admitReplacement(db, s.input, s.actor);
+      expect(target.run.runDate).toBe("2026-07-07");
+    } finally { vi.useRealTimers(); }
+  });
+  it("legacy null source runDate rejects a mismatched input runDate", async () => {
+    const s = await seed();
+    await db.update(workflowDefinitions).set({ timezone: "Asia/Seoul" }).where(eq(workflowDefinitions.id, s.run.workflowId));
+    await lifecycle.approveReplacement(db, s.companyId, s.proposal.id, s.board);
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-07-06T15:00:00.000Z"));
+    try {
+      await expect(admitReplacement(db, { ...s.input, runDate: "2026-07-06" }, s.actor)).rejects.toThrow("replacement_scope_mismatch");
+    } finally { vi.useRealTimers(); }
+    expect(await db.select().from(workflowRuns).where(eq(workflowRuns.companyId, s.companyId))).toHaveLength(1);
+    expect(await db.select().from(workflowRecoveryAuthorities).where(eq(workflowRecoveryAuthorities.companyId, s.companyId))).toHaveLength(0);
+  });
+  it("inherited runDate lets a scheduled replacement block another scheduled claim", async () => {
+    const s = await seed();
+    await db.update(workflowRuns).set({ runDate: "2026-07-06" }).where(eq(workflowRuns.id, s.run.id));
+    await db.update(workflowDefinitions).set({ schedule: "0 9 * * *", timezone: "UTC" }).where(eq(workflowDefinitions.id, s.run.workflowId));
+    await lifecycle.approveReplacement(db, s.companyId, s.proposal.id, s.board);
+    const target = await admitReplacement(db, { ...s.input, triggerSource: "schedule" }, s.actor);
+    expect(target.run).toMatchObject({ runDate: "2026-07-06", triggerSource: "schedule" });
+    const claim = await workflowService.claimScheduledRun(db, { workflowId: s.run.workflowId, companyId: s.companyId,
+      scheduledAt: new Date("2026-07-06T13:00:00.000Z"), runDate: "2026-07-06", timezone: "UTC" });
+    expect(claim).toMatchObject({ claimed: false, scheduledSlotId: null, run: null });
+  });
+  it("missing frozen definition row rolls back the outer transaction", async () => {
+    const s = await seed(); await lifecycle.approveReplacement(db, s.companyId, s.proposal.id, s.board);
+    await db.$client.unsafe(`CREATE FUNCTION swallow_replacement_definition() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+      CREATE TRIGGER swallow_replacement_definition BEFORE INSERT ON workflow_run_definitions FOR EACH ROW EXECUTE FUNCTION swallow_replacement_definition()`);
+    const input = { ...s.input };
+    Object.defineProperty(input, "missionId", { value: s.input.missionId, enumerable: false, writable: true, configurable: true });
+    try { await expect(admitReplacement(db, input, s.actor)).rejects.toThrow("replacement_definition_missing"); }
+    finally { await db.$client.unsafe("DROP TRIGGER swallow_replacement_definition ON workflow_run_definitions; DROP FUNCTION swallow_replacement_definition()"); }
+    expect(await db.select().from(workflowRuns).where(eq(workflowRuns.companyId, s.companyId))).toHaveLength(1);
+    expect(await db.select().from(workflowRecoveryAuthorities).where(eq(workflowRecoveryAuthorities.companyId, s.companyId))).toHaveLength(0);
+    expect(await db.select().from(workflowRunDefinitions).where(eq(workflowRunDefinitions.companyId, s.companyId))).toHaveLength(0);
   });
 });
