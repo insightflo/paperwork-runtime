@@ -19,53 +19,35 @@ export const ISSUES_TOOLBAR_CLASS = [
   "[&>div>div:first-child]:sm:h-10",
   "[&>div>div:first-child]:rounded-[10px]",
   "[&>div>div:first-child]:border",
-  "[&>div>div:first-child]:border-slate-200/90",
-  "dark:[&>div>div:first-child]:border-white/[0.08]",
-  "[&>div>div:first-child]:bg-white/95",
-  "dark:[&>div>div:first-child]:bg-[#0e131d]",
+  "[&>div>div:first-child]:border-border",
+  "[&>div>div:first-child]:bg-card",
   "[&>div>div:first-child]:py-0",
   "[&>div>div:first-child]:pl-2",
   "[&>div>div:first-child]:pr-1.5",
-  "[&>div>div:first-child]:shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]",
-  "dark:[&>div>div:first-child]:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]",
-  // Cobalt "+ New" CTA
+  "[&>div>div:first-child]:shadow-xs",
+  // Primary "+ New" CTA
   "[&>div>div:first-child>div:first-child>button:first-child]:h-7",
   "[&>div>div:first-child>div:first-child>button:first-child]:rounded-md",
-  "[&>div>div:first-child>div:first-child>button:first-child]:border-blue-600/20",
-  "[&>div>div:first-child>div:first-child>button:first-child]:bg-blue-600",
+  "[&>div>div:first-child>div:first-child>button:first-child]:border-primary/30",
+  "[&>div>div:first-child>div:first-child>button:first-child]:bg-primary",
   "[&>div>div:first-child>div:first-child>button:first-child]:font-semibold",
-  "[&>div>div:first-child>div:first-child>button:first-child]:text-white",
-  "[&>div>div:first-child>div:first-child>button:first-child]:shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]",
-  "[&>div>div:first-child>div:first-child>button:first-child]:hover:bg-blue-500",
-  "dark:[&>div>div:first-child>div:first-child>button:first-child]:border-[#60a5fa]/50",
-  "dark:[&>div>div:first-child>div:first-child>button:first-child]:bg-[#2563eb]",
-  "dark:[&>div>div:first-child>div:first-child>button:first-child]:text-[#f8fafc]",
-  "dark:[&>div>div:first-child>div:first-child>button:first-child]:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]",
-  "dark:[&>div>div:first-child>div:first-child>button:first-child]:hover:bg-[#3b82f6]",
+  "[&>div>div:first-child>div:first-child>button:first-child]:text-primary-foreground",
+  "[&>div>div:first-child>div:first-child>button:first-child]:shadow-xs",
+  "[&>div>div:first-child>div:first-child>button:first-child]:hover:bg-primary/90",
   // Search field
   "[&>div>div:first-child_input]:h-7",
   "[&>div>div:first-child_input]:rounded-md",
-  "[&>div>div:first-child_input]:border-slate-200/90",
-  "[&>div>div:first-child_input]:bg-white",
-  "[&>div>div:first-child_input]:text-slate-900",
-  "[&>div>div:first-child_input]:placeholder:text-slate-400",
-  "[&>div>div:first-child_input]:shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]",
-  "[&>div>div:first-child_input]:focus-visible:border-blue-500",
+  "[&>div>div:first-child_input]:border-border",
+  "[&>div>div:first-child_input]:bg-background",
+  "[&>div>div:first-child_input]:text-foreground",
+  "[&>div>div:first-child_input]:placeholder:text-muted-foreground",
+  "[&>div>div:first-child_input]:focus-visible:border-ring",
   "[&>div>div:first-child_input]:focus-visible:ring-2",
-  "[&>div>div:first-child_input]:focus-visible:ring-blue-500/20",
-  "dark:[&>div>div:first-child_input]:border-white/[0.1]",
-  "dark:[&>div>div:first-child_input]:bg-[#090c12]",
-  "dark:[&>div>div:first-child_input]:text-[#eef2f8]",
-  "dark:[&>div>div:first-child_input]:placeholder:text-[#627089]",
-  "dark:[&>div>div:first-child_input]:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
-  "dark:[&>div>div:first-child_input]:focus-visible:border-[#60a5fa]",
-  "dark:[&>div>div:first-child_input]:focus-visible:ring-[#60a5fa]/25",
+  "[&>div>div:first-child_input]:focus-visible:ring-ring/25",
   // View-mode toggle (list / board) styled as status tabs
   "[&>div>div:first-child>div:last-child>div:first-child]:rounded-[10px]",
-  "[&>div>div:first-child>div:last-child>div:first-child]:border-slate-200/90",
-  "[&>div>div:first-child>div:last-child>div:first-child]:bg-slate-100/90",
-  "dark:[&>div>div:first-child>div:last-child>div:first-child]:border-white/[0.08]",
-  "dark:[&>div>div:first-child>div:last-child>div:first-child]:bg-[#090c12]",
+  "[&>div>div:first-child>div:last-child>div:first-child]:border-border",
+  "[&>div>div:first-child>div:last-child>div:first-child]:bg-muted/60",
   "[&>div>div:first-child>div:last-child>div:first-child>button]:h-6",
   "[&>div>div:first-child>div:last-child>div:first-child>button]:w-7",
   "[&>div>div:first-child>div:last-child>div:first-child>button]:p-0",
@@ -77,17 +59,23 @@ export const ISSUES_TOOLBAR_CLASS = [
   "[&_button[data-state]]:text-[11px]",
   "[&_button[data-state]]:uppercase",
   "[&_button[data-state]]:tracking-[0.12em]",
-  "[&_button[data-state]]:text-slate-500",
-  "dark:[&_button[data-state]]:text-[#8f9db3]",
-  // High-density rows with crisp hairlines
-  "[&_[data-state=open]>a[href^='/issues']]:border-slate-200/80",
-  "dark:[&_[data-state=open]>a[href^='/issues']]:border-white/[0.06]",
-  "[&_[data-state=open]>a[href^='/issues']]:sm:py-1.5",
-  // j/k selection highlight
-  "[&_[data-state=open]>a[data-pw-selected=true]]:bg-blue-50",
-  "[&_[data-state=open]>a[data-pw-selected=true]]:shadow-[inset_2px_0_0_#2563eb]",
-  "dark:[&_[data-state=open]>a[data-pw-selected=true]]:bg-[#151d2b]",
-  "dark:[&_[data-state=open]>a[data-pw-selected=true]]:shadow-[inset_2px_0_0_#60a5fa]",
+  "[&_button[data-state]]:text-muted-foreground",
+  // High-density rows with crisp hairlines (prefixed and unprefixed issue routes)
+  "[&_[data-state=open]_a[href*='/issues/']]:border-border/80",
+  "[&_[data-state=open]_a[href*='/issues/']]:sm:py-1.5",
+  // Compact density spacing (descendant or ancestor data-density="compact")
+  '[&_[data-density="compact"]_a[href*="/issues/"]]:py-1',
+  '[&_[data-density="compact"]_a[href*="/issues/"]]:sm:py-1',
+  '[&_[data-density="compact"]_a[href*="/issues/"]]:gap-1.5',
+  '[[data-density="compact"]_&_a[href*="/issues/"]]:py-1',
+  '[[data-density="compact"]_&_a[href*="/issues/"]]:sm:py-1',
+  '[[data-density="compact"]_&_a[href*="/issues/"]]:gap-1.5',
+  // j/k selection highlight (semantic surface, inset ring, and left rail)
+  "[&_a[href*='/issues/'][data-pw-selected=true]]:bg-accent/70",
+  "[&_a[href*='/issues/'][data-pw-selected=true]]:ring-1",
+  "[&_a[href*='/issues/'][data-pw-selected=true]]:ring-inset",
+  "[&_a[href*='/issues/'][data-pw-selected=true]]:ring-ring/45",
+  "[&_a[href*='/issues/'][data-pw-selected=true]]:shadow-[inset_2px_0_0_var(--ring)]",
 ].join(" ");
 
 /* ── Server-backed paging ── */
@@ -156,9 +144,9 @@ export type IssuePaging = ReturnType<typeof useIssuePaging>;
 
 const PAGER_BUTTON_CLASS = [
   "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium",
-  "text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#9aa7bd] dark:hover:bg-[#151d2b] dark:hover:text-[#eef2f8]",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 dark:focus-visible:ring-[#60a5fa]/35",
-  "disabled:cursor-default disabled:bg-transparent disabled:text-slate-400 disabled:hover:bg-transparent dark:disabled:text-[#59667c]",
+  "text-muted-foreground hover:bg-accent hover:text-foreground",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+  "disabled:cursor-default disabled:bg-transparent disabled:text-muted-foreground/50 disabled:hover:bg-transparent",
 ].join(" ");
 
 interface IssuesPaginationProps {
@@ -193,24 +181,24 @@ export function IssuesPagination({
       aria-label="Work items pages"
       aria-busy={busy}
       data-fetching={busy}
-      className="cockpit-strip h-8 w-full justify-between rounded-[10px] border-slate-200/90 bg-white/95 px-2 text-slate-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:text-[#eef2f8] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_20px_-8px_rgba(0,0,0,0.65)]"
+      className="cockpit-strip h-8 w-full justify-between rounded-[10px] border-border bg-card px-2 text-foreground shadow-xs"
     >
       <button type="button" className={PAGER_BUTTON_CLASS} disabled={page <= 1 || isFetching} onClick={onPrev}>
-        <ChevronLeft className="h-3 w-3" aria-hidden />
+        <ChevronLeft className="size-3" aria-hidden="true" />
         Prev
       </button>
       <span className="cockpit-cell gap-2" role="status" aria-live="polite">
         <span
-          className="inline-flex h-3 w-3 items-center justify-center text-blue-600 dark:text-[#60a5fa]"
+          className="inline-flex size-3 items-center justify-center text-primary"
           data-spinner={busy || undefined}
-          aria-hidden
+          aria-hidden="true"
         >
-          {isFetching ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+          {isFetching ? <Loader2 className="size-3 animate-spin" /> : null}
         </span>
         <span>
           Page <b className="font-mono tabular-nums">{page}</b>
         </span>
-        <span className="font-mono text-slate-500 tabular-nums dark:text-[#8f9db3]">
+        <span className="font-mono text-muted-foreground tabular-nums">
           Showing {from}–{to}
         </span>
       </span>
@@ -223,7 +211,7 @@ export function IssuesPagination({
         onClick={onNext}
       >
         Next
-        <ChevronRight className="h-3 w-3" aria-hidden />
+        <ChevronRight className="size-3" aria-hidden="true" />
       </button>
     </nav>
   );
