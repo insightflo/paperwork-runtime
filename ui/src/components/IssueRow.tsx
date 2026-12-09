@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import type { Issue } from "@paperwork/shared";
+import { Check } from "lucide-react";
 import { Link } from "@/lib/router";
 import { cn } from "../lib/utils";
 import { PriorityIcon } from "./PriorityIcon";
 import { StatusIcon } from "./StatusIcon";
+import type { IssueListDensity } from "./issuesListView";
 
 type UnreadState = "hidden" | "visible" | "fading";
 
@@ -18,6 +20,10 @@ interface IssueRowProps {
   trailingMeta?: ReactNode;
   unreadState?: UnreadState | null;
   onMarkRead?: () => void;
+  selected?: boolean;
+  onToggleSelect?: (issueId: string, shiftKey: boolean) => void;
+  canWrite?: boolean;
+  density?: IssueListDensity;
   className?: string;
 }
 
@@ -32,31 +38,71 @@ export function IssueRow({
   trailingMeta,
   unreadState = null,
   onMarkRead,
+  selected = false,
+  onToggleSelect,
+  canWrite,
+  density = "comfortable",
   className,
 }: IssueRowProps) {
   const issuePathId = issue.identifier ?? issue.id;
   const identifier = issue.identifier ?? issue.id.slice(0, 8);
   const showUnreadSlot = unreadState !== null;
   const showUnreadDot = unreadState === "visible" || unreadState === "fading";
+  const showSelect = Boolean(onToggleSelect) && canWrite !== false;
 
   return (
     <Link
       to={`/issues/${issuePathId}`}
       state={issueLinkState}
+      data-density={density}
+      data-selected={selected ? "true" : undefined}
       className={cn(
-        "flex items-start gap-2 border-b border-border py-2.5 pl-2 pr-3 text-sm no-underline text-inherit transition-colors hover:bg-accent/50 last:border-b-0 sm:items-center sm:py-2 sm:pl-1",
+        "flex items-start border-b border-border pl-2 pr-3 no-underline text-inherit transition-colors hover:bg-accent/50 last:border-b-0 sm:items-center sm:pl-2",
+        density === "compact" ? "gap-1.5 py-1 text-xs sm:py-1" : "gap-2 py-2.5 text-sm sm:py-2",
+        selected && "bg-accent/40",
         className,
       )}
     >
+      {showSelect ? (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selected}
+          aria-label={`Select work item ${issue.identifier ?? issue.title}`}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onToggleSelect!(issue.id, event.shiftKey);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              onToggleSelect!(issue.id, event.shiftKey);
+            }
+          }}
+          className={cn(
+            "mt-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:mt-0",
+            selected
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-input bg-background text-transparent hover:border-ring",
+          )}
+        >
+          {selected ? <Check className="size-3" aria-hidden="true" /> : null}
+        </button>
+      ) : null}
       <span className="shrink-0 pt-px sm:hidden">
         {mobileLeading ?? <StatusIcon status={issue.status} />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1 sm:contents">
-        <span className="line-clamp-2 text-sm sm:order-2 sm:min-w-0 sm:flex-1 sm:truncate sm:line-clamp-none">
+        <span className={cn(
+          "line-clamp-2 sm:order-2 sm:min-w-0 sm:flex-1 sm:truncate sm:line-clamp-none",
+          density === "compact" ? "text-xs" : "text-sm",
+        )}>
           {issue.title}
         </span>
         <span className="flex items-center gap-2 sm:order-1 sm:shrink-0">
-          {desktopLeadingSpacer ? (
+          {desktopLeadingSpacer && !showSelect ? (
             <span className="hidden w-3.5 shrink-0 sm:block" />
           ) : null}
           {desktopMetaLeading ?? (
