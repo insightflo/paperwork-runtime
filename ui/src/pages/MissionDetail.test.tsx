@@ -8,7 +8,7 @@ import { MissionDetail } from "./MissionDetail";
 
 vi.mock("@tanstack/react-query", () => ({
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
-    if (queryKey[0] === "missions" && queryKey[1] === "detail") {
+    if (queryKey[0] === "missions" && queryKey[1] === "detail" && queryKey.length === 3) {
       return {
         data: {
           id: "mission-1",
@@ -234,13 +234,11 @@ vi.mock("@/components/ui/separator", () => ({
 }));
 
 vi.mock("lucide-react", () => ({
-  Rocket: () => <span>Rocket</span>,
-  RotateCcw: () => <span>RotateCcw</span>,
-  ListTree: () => <span>ListTree</span>,
-  GitBranch: () => <span>GitBranch</span>,
-  RefreshCw: () => <span>RefreshCw</span>,
-  Settings: () => <span>Settings</span>,
-  User: () => <span>User</span>,
+  AlertCircle: () => <span>AlertCircle</span>, Clock: () => <span>Clock</span>, ExternalLink: () => <span>ExternalLink</span>,
+  FileCode2: () => <span>FileCode2</span>, GitBranch: () => <span>GitBranch</span>, ListTree: () => <span>ListTree</span>,
+  Package: () => <span>Package</span>, RefreshCw: () => <span>RefreshCw</span>, Rocket: () => <span>Rocket</span>,
+  RotateCcw: () => <span>RotateCcw</span>, Settings: () => <span>Settings</span>, User: () => <span>User</span>,
+  Wrench: () => <span>Wrench</span>,
 }));
 
 describe("MissionDetail", () => {

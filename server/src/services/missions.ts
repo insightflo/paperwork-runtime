@@ -28,7 +28,7 @@ import { missionPlanArtifactService, type MissionPlanRuntimeSummary } from "./mi
 import { buildMissionDetail } from "./missions/mission-detail.js";
 import { type MissionSupervisionHeartbeatRun } from "./missions/mission-supervision-context.js";
 import type { MissionOwnerActionExplanation } from "./missions/mission-owner-recovery-explanations.js";
-import { normalizeConditionalEdges, readCapBoostAmount } from "./workflow/control-flow/types.js";
+import { normalizeConditionalEdges } from "./workflow/control-flow/types.js";
 import { loadMissionWorkflowRunDefinitions } from "./missions/workflow-run-definitions.js";
 import { buildMissionRunFlowmap, readVendoredFlowmapTemplate, renderFlowmapHtml } from "./missions/mission-flowmap-export.js";
 import { asStringArray, asTrimmedString, isMissionDateOnlyFilter, parseMissionDateFilter, parsePluginDate } from "./missions/utils.js";
@@ -62,6 +62,7 @@ import type { PlanQaWakeupHandler } from "./mission-owner-plan-decisions.js";
 // [목적] mission 생성 시점에 working.md를 미리 provisioning 하기 위해 import.
 // [외부 연결] create()에서 호출 → 첫 PLAN 런이 working.md를 발견하지 못해 실패하던 gap을 닫는다.
 import { ensureMissionWorkingNote } from "./missions/mission-working-note.js";
+import { mapMissionWorkflowRunSteps } from "./missions/tool-step-progress.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -253,20 +254,6 @@ function assertMissionId(value: string): void {
     throw badRequest(`Invalid mission id: ${value}`);
   }
 }
-
-/**
- * [QA rework cap 표시] step 정의의 back-edge 중 최대 maxIterations 를 구한다.
- *   producer rework cap 표시(UI)와 일치하는 producer-level 판정(loop-driver) 기준과 동일하다.
- *   back-edge 가 없으면 null(일반 step).
- */
-function qaReworkCapForStep(step: { conditionalDependencies?: unknown }): number | null {
-  const edges = normalizeConditionalEdges(step.conditionalDependencies) ?? [];
-  const caps = edges
-    .filter((edge) => edge.isBackEdge === true && typeof edge.maxIterations === "number")
-    .map((edge) => edge.maxIterations as number);
-  return caps.length > 0 ? Math.max(...caps) : null;
-}
-
 
 // ---------------------------------------------------------------------------
 // Service
@@ -939,76 +926,13 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
     const agentIdByName = new Map(companyAgents.map((agent) => [agent.name, agent.id]));
 
     const nativeDetails = runs.map(({ run, workflowName, workflowSteps }) => {
-      const definitionSteps = workflowSteps;
-      const definitionStepOrder = new Map(definitionSteps.map((step, index) => [step.id, index]));
-      const rawStepRuns = [...(stepRunsMap.get(run.id) ?? [])].sort((left, right) => {
-        const leftIndex = definitionStepOrder.get(left.stepId) ?? Number.MAX_SAFE_INTEGER;
-        const rightIndex = definitionStepOrder.get(right.stepId) ?? Number.MAX_SAFE_INTEGER;
-        return leftIndex - rightIndex || left.stepId.localeCompare(right.stepId);
+      const { rawStepRuns, steps } = mapMissionWorkflowRunSteps({
+        definitionSteps: workflowSteps,
+        stepRuns: stepRunsMap.get(run.id) ?? [],
+        stepIssueMap,
+        stepWorkProductsMap,
+        agentIdByName,
       });
-      const stepRunByStepId = new Map(rawStepRuns.map((stepRun) => [stepRun.stepId, stepRun]));
-
-      const steps: MissionWorkflowRunStep[] = definitionSteps.map((step) => {
-        const stepRun = stepRunByStepId.get(step.id);
-        const persistedStep = step as typeof step & { agent?: unknown; agentName?: unknown; assigneeAgentName?: unknown; type?: unknown };
-        const agentName =
-          asTrimmedString(persistedStep.agentName)
-          ?? asTrimmedString(persistedStep.agent)
-          ?? asTrimmedString(persistedStep.assigneeAgentName);
-        const agentId = asTrimmedString(step.agentId) ?? (agentName ? agentIdByName.get(agentName) : undefined) ?? "";
-        return {
-          stepId: step.id,
-          name: step.name,
-          type: normalizeMissionWorkflowStepType(persistedStep.type),
-          agentId,
-          dependencies: [...step.dependencies],
-          conditionalDependencies: step.conditionalDependencies ?? [],
-          description: step.description ?? null,
-          toolNames: Array.isArray(step.toolNames)
-            ? step.toolNames.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-            : [],
-          knowledgeBaseIds: Array.isArray(step.knowledgeBaseIds)
-            ? step.knowledgeBaseIds.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-            : [],
-          status: normalizeMissionWorkflowStepStatus(stepRun?.status ?? "pending"),
-          issueId: stepRun?.issueId ?? null,
-          issue: stepRun?.issueId ? stepIssueMap.get(stepRun.issueId) ?? null : null,
-          workProducts: stepRun?.issueId ? stepWorkProductsMap.get(stepRun.issueId) ?? [] : [],
-          startedAt: stepRun?.startedAt ?? null,
-          completedAt: stepRun?.completedAt ?? null,
-          stepRunId: stepRun?.id ?? null,
-          iterationIndex: stepRun?.iterationIndex ?? 0,
-          reworkCap: qaReworkCapForStep(step),
-          capBoost: readCapBoostAmount(stepRun?.metadata ?? null),
-        };
-      });
-
-      const knownStepIds = new Set(definitionSteps.map((step) => step.id));
-      for (const stepRun of rawStepRuns) {
-        if (knownStepIds.has(stepRun.stepId)) continue;
-        steps.push({
-          stepId: stepRun.stepId,
-          name: stepRun.stepId,
-          type: "agent",
-          agentId: "",
-          dependencies: [],
-          conditionalDependencies: [],
-          description: null,
-          toolNames: [],
-          knowledgeBaseIds: [],
-          status: normalizeMissionWorkflowStepStatus(stepRun.status),
-          issueId: stepRun.issueId,
-          issue: stepRun.issueId ? stepIssueMap.get(stepRun.issueId) ?? null : null,
-          workProducts: stepRun.issueId ? stepWorkProductsMap.get(stepRun.issueId) ?? [] : [],
-          startedAt: stepRun.startedAt,
-          completedAt: stepRun.completedAt,
-          stepRunId: stepRun.id,
-          iterationIndex: stepRun.iterationIndex ?? 0,
-          reworkCap: null,
-          capBoost: readCapBoostAmount(stepRun.metadata ?? null),
-        });
-      }
-
       return {
         ...run,
         workflowName: workflowName ?? null,

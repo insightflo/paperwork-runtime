@@ -476,7 +476,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
           {adapterInvokePayload.prompt !== undefined && (
             <div>
               <div className="text-xs text-muted-foreground mb-1">Prompt</div>
-              <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
+              <pre tabIndex={0} className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs max-h-[min(18rem,32dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap">
                 {typeof adapterInvokePayload.prompt === "string"
                   ? redactPathText(adapterInvokePayload.prompt, censorUsernameInLogs)
                   : JSON.stringify(redactPathValue(adapterInvokePayload.prompt, censorUsernameInLogs), null, 2)}
@@ -486,7 +486,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
           {adapterInvokePayload.context !== undefined && (
             <div>
               <div className="text-xs text-muted-foreground mb-1">Context</div>
-              <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap">
+              <pre tabIndex={0} className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs max-h-[min(18rem,32dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap">
                 {JSON.stringify(redactPathValue(adapterInvokePayload.context, censorUsernameInLogs), null, 2)}
               </pre>
             </div>
@@ -494,7 +494,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
           {adapterInvokePayload.env !== undefined && (
             <div>
               <div className="text-xs text-muted-foreground mb-1">Environment</div>
-              <pre className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
+              <pre tabIndex={0} className="bg-neutral-100 dark:bg-neutral-950 rounded-md p-2 text-xs max-h-[min(18rem,32dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap font-mono">
                 {formatEnvForDisplay(adapterInvokePayload.env, censorUsernameInLogs)}
               </pre>
             </div>
@@ -536,7 +536,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
           {run.stderrExcerpt && run.stderrExcerpt.trim() && (
             <div>
               <div className="text-xs text-red-700 dark:text-red-300 mb-1">stderr excerpt</div>
-              <pre className="bg-red-50 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap text-red-800 dark:text-red-100">
+              <pre tabIndex={0} className="bg-red-50 dark:bg-neutral-950 rounded-md p-2 text-xs max-h-[min(20rem,36dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap text-red-800 dark:text-red-100">
                 {redactPathText(run.stderrExcerpt, censorUsernameInLogs)}
               </pre>
             </div>
@@ -544,7 +544,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
           {run.resultJson && (
             <div>
               <div className="text-xs text-red-700 dark:text-red-300 mb-1">adapter result JSON</div>
-              <pre className="bg-red-50 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap text-red-800 dark:text-red-100">
+              <pre tabIndex={0} className="bg-red-50 dark:bg-neutral-950 rounded-md p-2 text-xs max-h-[min(20rem,36dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap text-red-800 dark:text-red-100">
                 {JSON.stringify(redactPathValue(run.resultJson, censorUsernameInLogs), null, 2)}
               </pre>
             </div>
@@ -552,7 +552,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
           {run.stdoutExcerpt && run.stdoutExcerpt.trim() && !run.resultJson && (
             <div>
               <div className="text-xs text-red-700 dark:text-red-300 mb-1">stdout excerpt</div>
-              <pre className="bg-red-50 dark:bg-neutral-950 rounded-md p-2 text-xs overflow-x-auto whitespace-pre-wrap text-red-800 dark:text-red-100">
+              <pre tabIndex={0} className="bg-red-50 dark:bg-neutral-950 rounded-md p-2 text-xs max-h-[min(20rem,36dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap text-red-800 dark:text-red-100">
                 {redactPathText(run.stdoutExcerpt, censorUsernameInLogs)}
               </pre>
             </div>

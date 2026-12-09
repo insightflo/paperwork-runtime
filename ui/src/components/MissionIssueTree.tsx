@@ -14,6 +14,7 @@ interface MissionIssueTreeProps {
   missionId: string;
   selectedIssueId?: string | null;
   onSelectIssue?: (issueId: string) => void;
+  autoSelect?: boolean;
 }
 
 interface IssueNodeProps {
@@ -134,7 +135,7 @@ function IssueNode({ issue, allIssues, liveRunsByIssueId, depth, selectedIssueId
   );
 }
 
-export function MissionIssueTree({ missionId, selectedIssueId, onSelectIssue }: MissionIssueTreeProps) {
+export function MissionIssueTree({ missionId, selectedIssueId, onSelectIssue, autoSelect = true }: MissionIssueTreeProps) {
   const { selectedCompanyId } = useCompany();
 
   const { data: issues, isLoading, error } = useQuery({
@@ -174,10 +175,11 @@ export function MissionIssueTree({ missionId, selectedIssueId, onSelectIssue }: 
   }, [issues]);
 
   useEffect(() => {
+    if (!autoSelect) return;
     if (!issues || issues.length === 0 || !onSelectIssue) return;
     if (selectedIssueId && issues.some((issue) => issue.id === selectedIssueId)) return;
     onSelectIssue(roots[0]?.id ?? issues[0].id);
-  }, [issues, onSelectIssue, roots, selectedIssueId]);
+  }, [autoSelect, issues, onSelectIssue, roots, selectedIssueId]);
 
   if (!selectedCompanyId) return null;
 
@@ -187,7 +189,7 @@ export function MissionIssueTree({ missionId, selectedIssueId, onSelectIssue }: 
         {[12, 20, 28].map((leftPadding) => (
           <div
             key={`mission-issue-skeleton-${leftPadding}`}
-            className="h-7 animate-pulse rounded-md bg-slate-100 dark:bg-[#111826]"
+            className="h-7 animate-pulse rounded-md bg-muted dark:bg-card"
             style={{ marginLeft: `${leftPadding}px`, width: `calc(100% - ${leftPadding + 12}px)` }}
           />
         ))}
@@ -219,17 +221,19 @@ export function MissionIssueTree({ missionId, selectedIssueId, onSelectIssue }: 
 
   return (
     <div className="tactile-card overflow-hidden rounded-[12px] border-slate-200/90 bg-white/95 py-1 tabular-nums dark:border-white/[0.08] dark:bg-none dark:bg-[#0e131d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_-18px_rgba(0,0,0,0.85)]">
-      {roots.map((issue) => (
-        <IssueNode
-          key={issue.id}
-          issue={issue}
-          allIssues={issues}
-          liveRunsByIssueId={liveRunsByIssueId}
-          depth={0}
-          selectedIssueId={selectedIssueId}
-          onSelectIssue={onSelectIssue}
-        />
-      ))}
+      <div className="max-h-[min(28rem,44dvh)] overflow-y-auto overflow-x-hidden" tabIndex={0} role="region" aria-label="Mission work items list">
+        {roots.map((issue) => (
+          <IssueNode
+            key={issue.id}
+            issue={issue}
+            allIssues={issues}
+            liveRunsByIssueId={liveRunsByIssueId}
+            depth={0}
+            selectedIssueId={selectedIssueId}
+            onSelectIssue={onSelectIssue}
+          />
+        ))}
+      </div>
     </div>
   );
 }

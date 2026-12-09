@@ -40,6 +40,27 @@ export type MissionWorkflowRunProgress = {
   skippedSteps: number;
 };
 
+export type MissionWorkflowToolStepPhase =
+  | "pending" | "queued" | "claimed" | "running" | "completed" | "failed" | "skipped";
+
+export interface MissionWorkflowStepToolProgress {
+  toolName: string | null;
+  phase: MissionWorkflowToolStepPhase;
+  queueStatus: string | null;
+  requestId: string | null;
+  queuedAt: string | null;
+  claimedAt: string | null;
+  settledAt: string | null;
+  completedAt: string | null;
+  heartbeatRunId: string | null;
+  retryCount: number;
+  success: boolean | null;
+  argsPreview: string | null;
+  outputPreview: string | null;
+  error: string | null;
+  artifactPath: string | null;
+}
+
 /** 정규화된 workflow step. */
 export type MissionWorkflowRunStep = {
   stepId: string;
@@ -63,6 +84,7 @@ export type MissionWorkflowRunStep = {
   iterationIndex?: number;
   reworkCap?: number | null;
   capBoost?: number;
+  toolProgress?: MissionWorkflowStepToolProgress;
 };
 
 const MISSION_WORKFLOW_STEP_STATUSES = new Set([

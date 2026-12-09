@@ -277,7 +277,7 @@ export function MissionExecutionOverview({ missionId, mission }: MissionExecutio
           <span className="rounded-full border border-border px-2 py-1 text-xs text-muted-foreground">read-only</span>
         </div>
         {(mission.ownerActionExplanations ?? []).length > 0 ? (
-          <div className="space-y-2">
+          <div className="space-y-2 max-h-[min(18rem,30dvh)] overflow-y-auto pr-1" tabIndex={0} role="region" aria-label="Mission owner status explanations">
             {(mission.ownerActionExplanations ?? []).map((item) => (
               <article key={item.ownerActionIssue.id} className="rounded border border-border/70 px-3 py-2 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -408,7 +408,7 @@ export function MissionExecutionOverview({ missionId, mission }: MissionExecutio
             <div>
               <p className="text-xs uppercase tracking-wide text-muted-foreground mb-2">Workflow runs</p>
               {workflowRunList.length > 0 ? (
-                <div className="space-y-2">
+                <div className="space-y-2 max-h-[min(26rem,42dvh)] overflow-y-auto pr-1" tabIndex={0} role="region" aria-label="Delivery contract workflow runs">
                   {workflowRunList.map((run) => {
                     const runToolNames = Array.from(
                       new Set(run.steps.flatMap((step) => step.toolNames).filter((toolName) => toolName.trim().length > 0)),

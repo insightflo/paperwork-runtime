@@ -268,7 +268,7 @@ export function RunDetail({
       {run.stderrExcerpt && (
         <div className="tactile-card rounded-xl border border-destructive/30 bg-destructive/5 p-3 space-y-2">
           <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-destructive">stderr</span>
-          <pre className="rounded-lg border border-destructive/20 bg-card/80 p-3 text-xs font-mono text-destructive overflow-x-auto whitespace-pre-wrap">
+          <pre tabIndex={0} className="rounded-lg border border-destructive/20 bg-card/80 p-3 text-xs font-mono text-destructive max-h-[min(20rem,36dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap">
             {redactRunOutputText(run.stderrExcerpt, true)}
           </pre>
         </div>
@@ -277,7 +277,7 @@ export function RunDetail({
       {run.stdoutExcerpt && !run.logRef && (
         <div className="tactile-card rounded-xl border border-border bg-card p-3 space-y-2">
           <span className={EYEBROW_CLASS}>stdout</span>
-          <pre className="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono text-foreground overflow-x-auto whitespace-pre-wrap">
+          <pre tabIndex={0} className="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono text-foreground max-h-[min(20rem,36dvh)] overflow-y-auto overflow-x-auto whitespace-pre-wrap">
             {redactRunOutputText(run.stdoutExcerpt, true)}
           </pre>
         </div>

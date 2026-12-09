@@ -765,7 +765,7 @@ export function IssueDetail() {
         <span className="cockpit-cell hidden sm:inline-flex"><span className={metricLabel}>Created</span><b>{formatDate(issue.createdAt)}</b></span>
       </div>
 
-      <section className="tactile-card border-border bg-card dark:border-border dark:bg-card px-3 py-2">
+      <section className="tactile-card max-h-[38dvh] overflow-y-auto overflow-x-hidden border-border bg-card dark:border-border dark:bg-card px-3 py-2" tabIndex={0} role="region" aria-label="Issue description">
         {/* [RBAC] 설명 수정·이미지 첨부는 쓰기 권한 필요 — 읽기 전용은 표시만. */}
         {canWrite ? (
           <InlineEditor
@@ -925,6 +925,7 @@ export function IssueDetail() {
             suggestedAssigneeValue={suggestedAssigneeValue}
             mentions={mentionOptions}
             readOnly={!canWrite}
+            timelineClassName="max-h-[min(36rem,52dvh)] overflow-y-auto pr-2"
             onAdd={async (body, reopen, reassignment) => {
               if (reassignment) {
                 await addCommentAndReassign.mutateAsync({ body, reopen, reassignment });
@@ -936,9 +937,7 @@ export function IssueDetail() {
               const attachment = await uploadAttachment.mutateAsync(file);
               return attachment.contentPath;
             }}
-            onAttachImage={async (file) => {
-              await uploadAttachment.mutateAsync(file);
-            }}
+            onAttachImage={async (file) => { await uploadAttachment.mutateAsync(file); }}
             liveRunSlot={<LiveRunWidget issueId={issueId!} companyId={issue.companyId} liveRuns={liveRuns} activeRun={activeRun} />}
           />
         </TabsContent>
@@ -1031,7 +1030,7 @@ export function IssueDetail() {
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground tabular-nums">Work Products ({workProducts.length})</span>
             <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", secondaryOpen.workProducts && "rotate-180")} />
           </CollapsibleTrigger>
-          <CollapsibleContent><div className="border-t border-border dark:border-border divide-y divide-border dark:divide-border">
+          <CollapsibleContent><div className="max-h-[min(24rem,40dvh)] overflow-y-auto pr-1 border-t border-border dark:border-border divide-y divide-border dark:divide-border" tabIndex={0} role="region" aria-label="Issue work products">
             {workProducts.map((product) => <div key={product.id} id={`work-product-${product.id}`} className="flex items-start justify-between gap-3 px-3 py-2 text-xs">
               <div><p className="font-medium">{product.title}</p><p className="text-muted-foreground">{product.summary ?? `${product.provider} · ${product.type}`}</p><p className="mt-1 font-mono text-[11px] text-muted-foreground tabular-nums">{product.id}</p></div>
               <Button size="sm" variant="outline" onClick={() => void openWorkProductInBrowser(product.id)}>원본 열기</Button>

@@ -17,8 +17,7 @@ import { CopyText } from "../components/CopyText";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GitBranch, ListTree, RefreshCw, Rocket, Settings } from "lucide-react";
-import { MissionIssueTree } from "../components/MissionIssueTree";
-import { MissionIssueInspector } from "../components/MissionIssueInspector";
+import { MissionWorkTab } from "../components/missions/MissionWorkTab";
 import { MissionExecutionOverview } from "../components/MissionExecutionOverview";
 import { WorkflowDagPanel } from "../components/WorkflowDagPanel";
 import { MISSION_PILL_TONE, MissionExecutionRulesPanel } from "../components/missions/MissionExecutionRulesPanel";
@@ -125,24 +124,27 @@ export function MissionDetail() {
   }, [missionId, searchParams]);
 
   const activeTab = resolveMissionDetailTab(searchParams.get("tab"));
+  const selectedToolStepKey = searchParams.get("toolStep");
 
-  function updateSearchParam(key: string, value: string | null) {
+  function updateSearchParams(updates: Record<string, string | null>) {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      if (value) next.set(key, value);
-      else next.delete(key);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value) next.set(key, value); else next.delete(key);
+      }
       return next;
     }, { replace: true });
   }
-
   function setActiveTab(nextTab: string) {
     const normalized = resolveMissionDetailTab(nextTab);
-    updateSearchParam("tab", normalized === "overview" ? null : normalized);
+    updateSearchParams({ tab: normalized === "overview" ? null : normalized });
   }
-
-  function setSelectedIssueId(issueId: string | null) {
+  function handleSelectIssue(issueId: string | null) {
     setSelectedIssueIdState(issueId);
-    updateSearchParam("issue", issueId);
+    updateSearchParams({ issue: issueId, toolStep: null });
+  }
+  function handleSelectToolStep(key: string | null) {
+    updateSearchParams(key ? { tab: "issues", toolStep: key } : { toolStep: null });
   }
 
   function refreshMissionDetail() {
@@ -268,16 +270,7 @@ export function MissionDetail() {
         </TabsContent>
 
         <TabsContent value="issues" className="mt-4">
-          <div className="grid gap-4 xl:grid-cols-[minmax(320px,1fr)_minmax(420px,1.3fr)]">
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Mission work items</p>
-              <MissionIssueTree missionId={missionId} selectedIssueId={selectedIssueId} onSelectIssue={setSelectedIssueId} />
-            </div>
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase text-muted-foreground">Selected work item</p>
-              <MissionIssueInspector issueId={selectedIssueId} />
-            </div>
-          </div>
+          <MissionWorkTab missionId={missionId} workflowRuns={revisionRunData ?? []} selectedIssueId={selectedIssueId} onSelectIssue={handleSelectIssue} selectedToolStepKey={selectedToolStepKey} onSelectToolStep={handleSelectToolStep} />
         </TabsContent>
 
         <TabsContent value="workflow" className="mt-4">
