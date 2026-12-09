@@ -116,7 +116,7 @@ describe("AuthPage OAuth provider buttons", () => {
     });
   });
 
-  it("keeps custom OAuth and OIDC provider IDs renderable", async () => {
+  it("renders dedicated Kakao and Naver SVG badges while keeping custom OIDC provider IDs renderable", async () => {
     vi.mocked(authApi.getSocialProviders).mockResolvedValue([
       { id: "kakao", label: "Kakao" },
       { id: "naver", label: "Naver" },
@@ -126,8 +126,11 @@ describe("AuthPage OAuth provider buttons", () => {
     await renderPage();
 
     const kakaoIcon = providerButton("kakao").querySelector("svg")?.innerHTML ?? "";
-    expect(kakaoIcon).toContain("M15 12H3");
-    expect(providerButton("naver").querySelector("svg")?.innerHTML).toBe(kakaoIcon);
-    expect(providerButton("acme-oidc").querySelector("svg")?.innerHTML).toBe(kakaoIcon);
+    const naverIcon = providerButton("naver").querySelector("svg")?.innerHTML ?? "";
+    const customIcon = providerButton("acme-oidc").querySelector("svg")?.innerHTML ?? "";
+    expect(kakaoIcon).toContain("M12 3C6.477 3 2 6.463 2 10.736");
+    expect(naverIcon).toContain("M4 4h5.6l4.8 7.1V4H20v16h-5.6l-4.8-7.1V20H4z");
+    expect(customIcon).toContain("M15 12H3");
+    expect(new Set([kakaoIcon, naverIcon, customIcon]).size).toBe(3);
   });
 });

@@ -214,7 +214,7 @@ export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAut
             <ol id="google-oauth-guide" className="space-y-2 border-t border-border px-3 py-3 text-xs text-muted-foreground">
               <li className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-foreground">1.</span>
-                <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer"
+                <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-medium text-[var(--pw-token-accent-text)] underline underline-offset-2">
                   Google Cloud Console<ExternalLink className="size-3" aria-hidden />
                 </a>
@@ -259,7 +259,7 @@ export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAut
                 {isOpen && (
                   <div id={`social-auth-card-${meta.id}`} className="space-y-3 border-t border-border px-3 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <a href={meta.consoleUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--pw-token-accent-text)] underline underline-offset-2">
+                      <a href={meta.consoleUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--pw-token-accent-text)] underline underline-offset-2">
                         {meta.consoleName} 열기<ExternalLink className="size-3" aria-hidden />
                       </a>
                       <div className="flex items-center gap-2">
