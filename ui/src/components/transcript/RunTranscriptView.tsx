@@ -1,16 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TranscriptEntry } from "../../adapters";
 import { MarkdownBody } from "../MarkdownBody";
 import { cn, formatTokens } from "../../lib/utils";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleAlert,
-  TerminalSquare,
-  User,
-  Wrench,
-} from "lucide-react";
+import { useVirtualWindow } from "../../hooks/useVirtualWindow";
+import { ArrowDown, Check, ChevronDown, ChevronRight, CircleAlert, TerminalSquare, User, Wrench } from "lucide-react";
+
+const TRANSCRIPT_VIRTUAL_THRESHOLD = 120;
 
 export type TranscriptMode = "nice" | "raw";
 export type TranscriptDensity = "comfortable" | "compact";
@@ -28,63 +23,13 @@ interface RunTranscriptViewProps {
 }
 
 type TranscriptBlock =
-  | {
-      type: "message";
-      role: "assistant" | "user";
-      ts: string;
-      text: string;
-      streaming: boolean;
-    }
-  | {
-      type: "thinking";
-      ts: string;
-      text: string;
-      streaming: boolean;
-    }
-  | {
-      type: "tool";
-      ts: string;
-      endTs?: string;
-      name: string;
-      toolUseId?: string;
-      input: unknown;
-      result?: string;
-      isError?: boolean;
-      status: "running" | "completed" | "error";
-    }
-  | {
-      type: "activity";
-      ts: string;
-      activityId?: string;
-      name: string;
-      status: "running" | "completed";
-    }
-  | {
-      type: "command_group";
-      ts: string;
-      endTs?: string;
-      items: Array<{
-        ts: string;
-        endTs?: string;
-        input: unknown;
-        result?: string;
-        isError?: boolean;
-        status: "running" | "completed" | "error";
-      }>;
-    }
-  | {
-      type: "stdout";
-      ts: string;
-      text: string;
-    }
-  | {
-      type: "event";
-      ts: string;
-      label: string;
-      tone: "info" | "warn" | "error" | "neutral";
-      text: string;
-      detail?: string;
-    };
+  | { type: "message"; role: "assistant" | "user"; ts: string; text: string; streaming: boolean }
+  | { type: "thinking"; ts: string; text: string; streaming: boolean }
+  | { type: "tool"; ts: string; endTs?: string; name: string; toolUseId?: string; input: unknown; result?: string; isError?: boolean; status: "running" | "completed" | "error" }
+  | { type: "activity"; ts: string; activityId?: string; name: string; status: "running" | "completed" }
+  | { type: "command_group"; ts: string; endTs?: string; items: Array<{ ts: string; endTs?: string; input: unknown; result?: string; isError?: boolean; status: "running" | "completed" | "error" }> }
+  | { type: "stdout"; ts: string; text: string }
+  | { type: "event"; ts: string; label: string; tone: "info" | "warn" | "error" | "neutral"; text: string; detail?: string };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -138,17 +83,8 @@ function formatToolPayload(value: unknown): string {
 function extractToolUseId(input: unknown): string | undefined {
   const record = asRecord(input);
   if (!record) return undefined;
-  const candidates = [
-    record.toolUseId,
-    record.tool_use_id,
-    record.callId,
-    record.call_id,
-    record.id,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim()) {
-      return candidate;
-    }
+  for (const candidate of [record.toolUseId, record.tool_use_id, record.callId, record.call_id, record.id]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate;
   }
   return undefined;
 }
@@ -922,26 +858,17 @@ function TranscriptStdoutRow({
 }
 
 function RawTranscriptView({
-  entries,
-  density,
+  entries, density, startIndex = 0, topSpacerPx = 0, bottomSpacerPx = 0,
 }: {
-  entries: TranscriptEntry[];
-  density: TranscriptDensity;
+  entries: TranscriptEntry[]; density: TranscriptDensity; startIndex?: number; topSpacerPx?: number; bottomSpacerPx?: number;
 }) {
   const compact = density === "compact";
   return (
     <div className={cn("font-mono", compact ? "space-y-1 text-[11px]" : "space-y-1.5 text-xs")}>
+      {topSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="top" style={{ height: topSpacerPx }} />}
       {entries.map((entry, idx) => (
-        <div
-          key={`${entry.kind}-${entry.ts}-${idx}`}
-          className={cn(
-            "grid gap-x-3",
-            "grid-cols-[auto_1fr]",
-          )}
-        >
-          <span className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            {entry.kind}
-          </span>
+        <div key={`${entry.kind}-${entry.ts}-${startIndex + idx}`} className="grid grid-cols-[auto_1fr] gap-x-3">
+          <span className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">{entry.kind}</span>
           <pre className="min-w-0 whitespace-pre-wrap break-words text-foreground/80">
             {entry.kind === "tool_call"
               ? `${entry.name}\n${formatToolPayload(entry.input)}`
@@ -955,24 +882,66 @@ function RawTranscriptView({
           </pre>
         </div>
       ))}
+      {bottomSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="bottom" style={{ height: bottomSpacerPx }} />}
     </div>
   );
 }
 
 export function RunTranscriptView({
-  entries,
-  mode = "nice",
-  density = "comfortable",
-  limit,
-  streaming = false,
-  collapseStdout = false,
-  emptyMessage = "No transcript yet.",
-  className,
-  thinkingClassName,
+  entries, mode = "nice", density = "comfortable", limit, streaming = false,
+  collapseStdout = false, emptyMessage = "No transcript yet.", className, thinkingClassName,
 }: RunTranscriptViewProps) {
   const blocks = useMemo(() => normalizeTranscript(entries, streaming), [entries, streaming]);
   const visibleBlocks = limit ? blocks.slice(-limit) : blocks;
   const visibleEntries = limit ? entries.slice(-limit) : entries;
+  const isRaw = mode === "raw";
+  const itemCount = isRaw ? visibleEntries.length : visibleBlocks.length;
+  const isVirtualized = itemCount > TRANSCRIPT_VIRTUAL_THRESHOLD;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualWindow({
+    count: isVirtualized ? itemCount : 0,
+    estimateSize: isRaw ? (density === "compact" ? 28 : 34) : (density === "compact" ? 56 : 72),
+    overscan: 10,
+    enabled: isVirtualized,
+    scrollContainerRef: containerRef,
+    findScrollParent: true,
+  });
+  const prevCountRef = useRef(itemCount);
+  const pinnedRef = useRef(streaming);
+  const didAutoJumpRef = useRef(false);
+
+  useEffect(() => {
+    if (!isVirtualized) {
+      prevCountRef.current = itemCount;
+      pinnedRef.current = streaming;
+      didAutoJumpRef.current = false;
+      return;
+    }
+    if (streaming && !didAutoJumpRef.current) {
+      didAutoJumpRef.current = true;
+      pinnedRef.current = true;
+      virtual.scrollToIndex(itemCount - 1, "end");
+    } else if (streaming && itemCount > prevCountRef.current && pinnedRef.current) {
+      virtual.scrollToIndex(itemCount - 1, "end");
+    } else if (itemCount === prevCountRef.current) {
+      pinnedRef.current = virtual.endIndex >= itemCount - 1;
+    }
+    prevCountRef.current = itemCount;
+  }, [isVirtualized, itemCount, streaming, virtual.endIndex, virtual.scrollToIndex]);
+
+  const jumpButton = isVirtualized && virtual.endIndex < itemCount - 1 ? (
+    <div className="pointer-events-none sticky bottom-2 z-10 flex justify-end">
+      <button
+        type="button"
+        aria-label="Jump to latest"
+        onClick={() => { pinnedRef.current = true; virtual.scrollToIndex(itemCount - 1, "end"); }}
+        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 py-1 text-xs font-medium text-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tabular-nums"
+      >
+        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Jump to latest</span>
+      </button>
+    </div>
+  ) : null;
 
   if (entries.length === 0) {
     return (
@@ -982,34 +951,46 @@ export function RunTranscriptView({
     );
   }
 
-  if (mode === "raw") {
+  if (isRaw) {
+    const renderedEntries = isVirtualized ? visibleEntries.slice(virtual.startIndex, virtual.endIndex + 1) : visibleEntries;
     return (
-      <div className={className}>
-        <RawTranscriptView entries={visibleEntries} density={density} />
+      <div ref={isVirtualized ? containerRef : undefined} data-virtualized={isVirtualized ? "true" : undefined} className={className}>
+        <RawTranscriptView
+          entries={renderedEntries} density={density}
+          startIndex={isVirtualized ? virtual.startIndex : 0}
+          topSpacerPx={isVirtualized ? virtual.topSpacerPx : 0}
+          bottomSpacerPx={isVirtualized ? virtual.bottomSpacerPx : 0}
+        />
+        {jumpButton}
       </div>
     );
   }
 
+  const renderedBlocks = isVirtualized ? visibleBlocks.slice(virtual.startIndex, virtual.endIndex + 1) : visibleBlocks;
+  const startOffset = isVirtualized ? virtual.startIndex : 0;
+
   return (
-    <div className={cn("space-y-3", className)}>
-      {visibleBlocks.map((block, index) => (
-        <div
-          key={`${block.type}-${block.ts}-${index}`}
-          className={cn(index === visibleBlocks.length - 1 && streaming && "animate-in fade-in slide-in-from-bottom-1 duration-300")}
-        >
-          {block.type === "message" && <TranscriptMessageBlock block={block} density={density} />}
-          {block.type === "thinking" && (
-            <TranscriptThinkingBlock block={block} density={density} className={thinkingClassName} />
-          )}
-          {block.type === "tool" && <TranscriptToolCard block={block} density={density} />}
-          {block.type === "command_group" && <TranscriptCommandGroup block={block} density={density} />}
-          {block.type === "stdout" && (
-            <TranscriptStdoutRow block={block} density={density} collapseByDefault={collapseStdout} />
-          )}
-          {block.type === "activity" && <TranscriptActivityRow block={block} density={density} />}
-          {block.type === "event" && <TranscriptEventRow block={block} density={density} />}
-        </div>
-      ))}
+    <div ref={isVirtualized ? containerRef : undefined} data-virtualized={isVirtualized ? "true" : undefined} className={cn("space-y-3", className)}>
+      {isVirtualized && virtual.topSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="top" style={{ height: virtual.topSpacerPx }} />}
+      {renderedBlocks.map((block, offset) => {
+        const index = startOffset + offset;
+        return (
+          <div
+            key={`${block.type}-${block.ts}-${index}`}
+            className={cn(index === visibleBlocks.length - 1 && streaming && "animate-in fade-in slide-in-from-bottom-1 duration-300")}
+          >
+            {block.type === "message" && <TranscriptMessageBlock block={block} density={density} />}
+            {block.type === "thinking" && <TranscriptThinkingBlock block={block} density={density} className={thinkingClassName} />}
+            {block.type === "tool" && <TranscriptToolCard block={block} density={density} />}
+            {block.type === "command_group" && <TranscriptCommandGroup block={block} density={density} />}
+            {block.type === "stdout" && <TranscriptStdoutRow block={block} density={density} collapseByDefault={collapseStdout} />}
+            {block.type === "activity" && <TranscriptActivityRow block={block} density={density} />}
+            {block.type === "event" && <TranscriptEventRow block={block} density={density} />}
+          </div>
+        );
+      })}
+      {isVirtualized && virtual.bottomSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="bottom" style={{ height: virtual.bottomSpacerPx }} />}
+      {jumpButton}
     </div>
   );
 }
