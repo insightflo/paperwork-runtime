@@ -1,4 +1,5 @@
 import { workflowStepRuns } from "@paperwork/db";
+import { hasMalformedWorkflowRetry, readWorkflowRetryMetadata } from "./retry-metadata.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -12,5 +13,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export function hasPendingWorkflowRetryAuthority(stepRun: StepRun): boolean {
   if (!["pending", "running"].includes(stepRun.status)) return false;
   const metadata = isRecord(stepRun.metadata) ? stepRun.metadata : null;
-  return metadata !== null && Object.prototype.hasOwnProperty.call(metadata, "workflowRetry");
+  if (!metadata || !Object.prototype.hasOwnProperty.call(metadata, "workflowRetry")) return false;
+  const retry = metadata.workflowRetry;
+  if (retry === null || retry === undefined) return false;
+  if (readWorkflowRetryMetadata(retry) !== null) return true;
+  return hasMalformedWorkflowRetry(metadata);
 }

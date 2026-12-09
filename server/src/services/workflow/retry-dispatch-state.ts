@@ -65,6 +65,7 @@ export async function markRetryDispatching(
     .set({
       metadata: {
         ...metadata,
+        workflowRetryDispatchingAt: new Date().toISOString(),
         workflowRetry: { ...retry, state: "dispatching" as const },
       },
     })
