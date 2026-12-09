@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import type { MissionWorkflowRun, MissionWorkflowStep } from "../../api/mission-workflow-types";
 import { MissionIssueInspector } from "../MissionIssueInspector";
 import { MissionIssueTree } from "../MissionIssueTree";
@@ -45,27 +45,20 @@ export function MissionWorkTab({
   selectedToolStepKey,
   onSelectToolStep,
 }: MissionWorkTabProps) {
-  const userIssueClickRef = useRef(false);
-
-  const selectedToolStep = useMemo(
-    () => findSelectedToolStep(workflowRuns, selectedToolStepKey),
-    [selectedToolStepKey, workflowRuns],
+  const safeWorkflowRuns = useMemo(
+    () => (Array.isArray(workflowRuns) ? workflowRuns : []),
+    [workflowRuns],
   );
 
-  const handleIssueTreeClickCapture = useCallback(() => {
-    userIssueClickRef.current = true;
-    queueMicrotask(() => {
-      userIssueClickRef.current = false;
-    });
-  }, []);
+  const selectedToolStep = useMemo(
+    () => findSelectedToolStep(safeWorkflowRuns, selectedToolStepKey),
+    [selectedToolStepKey, safeWorkflowRuns],
+  );
 
   const handleSelectIssue = useCallback(
     (issueId: string) => {
-      if (userIssueClickRef.current) {
-        userIssueClickRef.current = false;
-        if (selectedToolStepKey !== null) {
-          onSelectToolStep(null);
-        }
+      if (selectedToolStepKey !== null) {
+        onSelectToolStep(null);
       }
       onSelectIssue(issueId);
     },
@@ -78,18 +71,16 @@ export function MissionWorkTab({
         <p className="text-[11px] font-semibold uppercase text-muted-foreground">Mission work items</p>
         <div className="space-y-3">
           <MissionToolStepList
-            workflowRuns={workflowRuns}
+            workflowRuns={safeWorkflowRuns}
             selectedToolStepKey={selectedToolStepKey}
             onSelectToolStep={onSelectToolStep}
           />
-          <div onClickCapture={handleIssueTreeClickCapture}>
-            {/* TODO(track2b): pass autoSelect={!selectedToolStepKey} once Track 3 merges */}
-            <MissionIssueTree
-              missionId={missionId}
-              selectedIssueId={selectedIssueId}
-              onSelectIssue={handleSelectIssue}
-            />
-          </div>
+          <MissionIssueTree
+            missionId={missionId}
+            selectedIssueId={selectedToolStep ? null : selectedIssueId}
+            onSelectIssue={handleSelectIssue}
+            autoSelect={!selectedToolStepKey}
+          />
         </div>
       </div>
       <div className="min-w-0 space-y-2">
