@@ -1,9 +1,12 @@
-import { issues, workflowTransitionEvents, type Db } from "@paperwork/db";
+import { issues, operatorDecisions, workflowTransitionEvents, type Db } from "@paperwork/db";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
 import type { MissionRow } from "../missions.js";
 import { admitHumanCardForSource } from "./human-card-admission.js";
-import { createMissionOwnerHumanInputDecisionCard } from "./mission-owner-human-input-card.js";
+import {
+  buildHumanInputDecisionCardRequestKey,
+  createMissionOwnerHumanInputDecisionCard,
+} from "./mission-owner-human-input-card.js";
 import { isTerminalIssueStatus } from "./mission-owner-recovery-comments.js";
 import { TERMINAL_RECOVERY_ACTION_OPTIONS } from "./terminal-recovery-card-options.js";
 import type { IssueRow } from "./shared-types.js";
@@ -105,6 +108,25 @@ export async function createOwnerUnblockCapEscalationCard(db: Db, input: {
       "owner unblock anchor cap exhausted; ensuring one mission-level operator escalation surface");
   }
   try {
+    const requestKey = buildHumanInputDecisionCardRequestKey(escalation.decisionEventId);
+    const [existingDecision] = await db.select({
+      id: operatorDecisions.id,
+      status: operatorDecisions.status,
+    }).from(operatorDecisions).where(and(
+      eq(operatorDecisions.companyId, mission.companyId),
+      eq(operatorDecisions.requestKey, requestKey),
+    )).limit(1);
+    if (existingDecision) {
+      logger.info({
+        event: "cap_escalation_card_exists",
+        missionId: mission.id,
+        sourceIssueId: source.id,
+        existingDecisionId: existingDecision.id,
+        existingStatus: existingDecision.status,
+        requestKey,
+      }, "owner unblock cap escalation card already exists; skipping duplicate create");
+      return;
+    }
     await createMissionOwnerHumanInputDecisionCard(db, {
       companyId: mission.companyId,
       missionId: mission.id,
