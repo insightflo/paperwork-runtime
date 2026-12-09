@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { CliRuntimesTab } from "./instance-general/CliRuntimesTab";
 import { ProvidersTab } from "./instance-general/ProvidersTab";
 import { RetentionTab } from "./instance-general/RetentionTab";
+import { SocialAuthSettingsPanel } from "@/components/settings/SocialAuthSettingsPanel";
 import {
   chip, chipPrimary, cockpitPanel, cockpitSectionHeader, INPUT, PILL_OK, PILL_WARN,
   toGeneralPatch, toJudgmentDraft, useLlmStructuredProviders,
@@ -42,6 +43,7 @@ const TABS = [
   { id: "judgment", label: "Judgment", hint: "판단 연결" },
   { id: "runtimes", label: "CLI Runtimes", hint: "CLI 런타임 · 모델 카탈로그" },
   { id: "retention", label: "Retention", hint: "디스크 보존 정책" },
+  { id: "auth", label: "인증 · 소셜 로그인", hint: "Google·GitHub·Kakao 등 소셜 로그인 OAuth 설정" },
 ] as const;
 export type GeneralSettingsTabId = (typeof TABS)[number]["id"];
 const TAB_IDS: readonly string[] = TABS.map(({ id }) => id);
@@ -262,6 +264,16 @@ export function InstanceGeneralSettings() {
       )}
 
       {activeTab === "retention" && <RetentionTab />}
+
+      {activeTab === "auth" && (
+        <SocialAuthSettingsPanel
+          settings={generalQuery.data}
+          onSaved={() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.auth.providers });
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -43,6 +43,45 @@ export interface UsageLimitGateSnapshot {
 export type PromptCacheTtl = "default" | "5m" | "1h";
 export type ProviderAccountPoolStrategy = "earliest_reset" | "round_robin" | "manual";
 
+export type SocialAuthProviderId = "google" | "github" | "microsoft" | "kakao" | "naver";
+export type SocialAuthProviderSource = "saved" | "env" | "none";
+
+export interface SocialAuthProviderPublicConfig {
+  enabled: boolean;
+  clientId: string | null;
+  clientSecretConfigured: boolean;
+  tenantId?: string | null;
+  source: SocialAuthProviderSource;
+}
+
+export type InstanceSocialAuthSettings = Partial<Record<SocialAuthProviderId, SocialAuthProviderPublicConfig>>;
+
+export interface SocialAuthProviderPatch {
+  enabled?: boolean;
+  clientId?: string | null;
+  clientSecret?: string | null;
+  tenantId?: string | null;
+}
+
+export type InstanceSocialAuthPatch = Partial<Record<SocialAuthProviderId, SocialAuthProviderPatch | null>>;
+
+export interface InstanceSetupChecklistSettings {
+  skipSocialAuth?: boolean;
+  skipTeamInvite?: boolean;
+  dismissedAt?: string | null;
+}
+
+export function buildSocialCallbackUrl(providerId: SocialAuthProviderId, origin?: string): string {
+  const raw =
+    origin !== undefined
+      ? origin
+      : typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "";
+  const resolvedOrigin = raw.replace(/\/+$/, "");
+  return `${resolvedOrigin}/api/auth/callback/${providerId}`;
+}
+
 /**
  * [stage28-w2] W1(stage28/w1-account-pool)이 packages/shared 에 추가할 필드의 UI 로컬 교집합 타입.
  * W1 병합 전에도 이 워크트리가 독립적으로 컴파일되도록 하며, 병합 후 shared 타입으로 흡수 예정.
@@ -51,11 +90,15 @@ export type UsageLimitGateGeneralSettings = InstanceGeneralSettings & {
   hiddenModels?: string[];
   promptCacheTtl?: PromptCacheTtl;
   providerAccountPoolStrategy?: ProviderAccountPoolStrategy;
+  socialAuth?: InstanceSocialAuthSettings;
+  setupChecklist?: InstanceSetupChecklistSettings;
 };
 export type UsageLimitGateGeneralSettingsPatch = PatchInstanceGeneralSettings & {
   hiddenModels?: string[];
   promptCacheTtl?: PromptCacheTtl;
   providerAccountPoolStrategy?: ProviderAccountPoolStrategy;
+  socialAuth?: InstanceSocialAuthPatch;
+  setupChecklist?: InstanceSetupChecklistSettings;
 };
 
 export const instanceSettingsApi = {
