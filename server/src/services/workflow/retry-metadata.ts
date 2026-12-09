@@ -23,6 +23,9 @@ export interface WorkflowRetryAttemptSummary {
 const FAILURE_SUMMARY_MAX = 500;
 const MAX_ATTEMPT_HISTORY = 20;
 
+export const ORPHAN_DISPATCHING_GRACE_MS = 5 * 60 * 1000;
+export const COALESCED_NULL_RUN_MAX_AGE_MS = 15 * 60 * 1000;
+
 export function sanitizeErrorSummary(value: unknown): string | null {
   const raw = String(value ?? "");
   const trimmedStart = raw.trim();
@@ -147,6 +150,39 @@ export function readWorkflowRetryMetadata(metadata: unknown): WorkflowRetryMetad
     sourceRequestId: boundedString(m.sourceRequestId),
     sourceCompletedAt: boundedString(m.sourceCompletedAt),
     lastErrorSummary: sanitizeErrorSummary(m.lastErrorSummary),
+  };
+}
+
+export function isOrphanedDispatchingRetry(input: {
+  metadata: unknown;
+  lastDispatchAcceptedAt?: Date | string | null;
+  updatedAt?: Date | string | null;
+}, now: Date): boolean {
+  const meta = input.metadata as Record<string, unknown> | null;
+  const retry = readWorkflowRetryMetadata(meta?.workflowRetry);
+  if (retry?.state !== "dispatching") return false;
+  const durable = input.lastDispatchAcceptedAt ?? input.updatedAt ?? null;
+  if (!durable) return false;
+  const durableMs = durable instanceof Date ? durable.getTime() : new Date(durable).getTime();
+  if (!Number.isFinite(durableMs)) return false;
+  return now.getTime() - durableMs >= ORPHAN_DISPATCHING_GRACE_MS;
+}
+
+export function revertDispatchingRetryToWaiting(
+  metadata: unknown,
+  now: Date,
+): Record<string, unknown> | null {
+  const meta = metadata as Record<string, unknown> | null;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const retry = readWorkflowRetryMetadata(meta.workflowRetry);
+  if (!retry || retry.state !== "dispatching") return null;
+  return {
+    ...meta,
+    workflowRetry: {
+      ...retry,
+      state: "waiting" as const,
+      nextEligibleAt: now.toISOString(),
+    },
   };
 }
 

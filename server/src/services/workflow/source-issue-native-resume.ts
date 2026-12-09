@@ -19,7 +19,7 @@
 //   복원하고 status 는 건드리지 않는다 — 이것이 native 계약). 새 endpoint · 범용 retry framework 없음.
 // [수정시 영향] failureClass/reason 분기가 바뀌면 owner-action-completion · app.ts callback 의
 //   dispatchKind 매핑과 done closeout guard 가 정렬되어야 한다.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { agentWakeupRequests, heartbeatRuns, workflowDefinitions, workflowRuns, workflowStepRuns } from "@paperwork/db";
 import type { wakeExistingWorkflowStepIssue, WorkflowStep } from "./dag-engine.js";
@@ -29,6 +29,7 @@ import { applyOwnerCapOverrideRetry } from "./source-issue-cap-override.js";
 import { recoverOwnerCapOverride } from "./source-issue-cap-override-recovery.js";
 import { findExistingWorkflowResumeWake } from "../workflow-resume-wake.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
+import { COALESCED_NULL_RUN_MAX_AGE_MS } from "./retry-metadata.js";
 
 // "live" 실행 신호 상태 집합 — owner-action-unblock-handback.ts 와 동일. 이 상태의 wake/heartbeat 보유 시 중복 dispatch 금지.
 const LIVE_WAKEUP_STATUSES = ["queued", "claimed", "deferred_issue_execution", "coalesced"] as const;
@@ -204,6 +205,20 @@ export async function dispatchSourceIssueNativeResume(
   // 5. 중복 wake 억제 — narrow native-only 체크가 아니라 "이슈에 이미 live 실행 신호가 있으면"
   //   dispatch 금지. native OR generic wake(queued/claimed/deferred_issue_execution/coalesced) 또는
   //   queued/running heartbeat run 모두 커버한다(회사 스코프). 이슈 단위이므로 agentId 무관.
+  const runLiveness = await lifecycleInFlightClause(db);
+  const nullRunCoalescedCutoff = new Date(Date.now() - COALESCED_NULL_RUN_MAX_AGE_MS);
+  const boundedLiveWakeClause = sql`(
+    ${agentWakeupRequests.status} in ('queued', 'claimed', 'deferred_issue_execution')
+    or (
+      ${agentWakeupRequests.status} = 'coalesced'
+      and (
+        (${agentWakeupRequests.runId} is not null and exists (
+          select 1 from heartbeat_runs where id = ${agentWakeupRequests.runId} and ${runLiveness}
+        ))
+        or (${agentWakeupRequests.runId} is null and ${agentWakeupRequests.createdAt} > ${nullRunCoalescedCutoff.toISOString()})
+      )
+    )
+  )`;
   const [liveWake] = await db
     .select({
       id: agentWakeupRequests.id,
@@ -217,6 +232,7 @@ export async function dispatchSourceIssueNativeResume(
       eq(agentWakeupRequests.companyId, input.companyId),
       eq(agentWakeupRequests.issueId, input.issueId),
       inArray(agentWakeupRequests.status, [...LIVE_WAKEUP_STATUSES]),
+      boundedLiveWakeClause,
     ))
     .orderBy(desc(agentWakeupRequests.requestedAt))
     .limit(1);
