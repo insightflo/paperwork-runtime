@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   agentWakeupRequests, agents, companies, createDb, heartbeatRuns, issues, missions,
@@ -8,17 +8,13 @@ import {
 import type { OperatorDecisionDefinition } from "@paperwork/shared";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { ensureDeadTargetHumanEscalation } from "../services/missions/mission-owner-dead-target-loop.js";
-import {
-  createOwnerUnblockCapEscalationCard,
-  ensureOwnerUnblockCapEscalation,
-} from "../services/missions/owner-unblock-cap-escalation.js";
-import {
-  canEmitSystemBackstopCard,
-  isMechanicalSystemBackstopCard,
-} from "../services/missions/dead-target-owner-liveness.js";
+import { createOwnerUnblockCapEscalationCard, ensureOwnerUnblockCapEscalation } from "../services/missions/owner-unblock-cap-escalation.js";
+import { canEmitSystemBackstopCard, isMechanicalSystemBackstopCard, postCancelOwnerWakeKey } from "../services/missions/dead-target-owner-liveness.js";
 import { emitTerminalMissionHumanOperatorReport } from "../services/missions/terminal-mission-human-operator-alert.js";
 import { MAX_SOURCE_ANCHORS } from "../services/missions/unblock-source-eligibility.js";
 
+const heartbeatMock = vi.hoisted(() => ({ wakeup: vi.fn() }));
+vi.mock("../services/heartbeat.js", () => ({ heartbeatService: () => ({ wakeup: heartbeatMock.wakeup }) }));
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 vi.mock("../services/missions/dead-target-card-live-events.js", () => ({ publishDeadTargetLoopLiveEvent: vi.fn() }));
 
@@ -77,22 +73,17 @@ function deadTargetInput(w: World) {
     workflowRunId: w.workflowRunId, reason: "CARD-2 gate contract test", evidence: "contract fixture",
   };
 }
-
 function terminalInput(w: World): Parameters<typeof emitTerminalMissionHumanOperatorReport>[1] {
   return {
     expectedCompanyId: w.companyId, expectedMissionId: w.mission.id,
     issue: {
-      id: w.ownerAction.id, companyId: w.companyId, missionId: w.mission.id,
-      originKind: "mission_main_executor_unblock", originId: w.source.id,
-      title: w.ownerAction.title, identifier: w.ownerAction.identifier,
+      id: w.ownerAction.id, companyId: w.companyId, missionId: w.mission.id, originKind: "mission_main_executor_unblock",
+      originId: w.source.id, title: w.ownerAction.title, identifier: w.ownerAction.identifier,
     },
-    missionTitle: w.mission.title, sourceIssueIdentifier: w.source.identifier,
-    workflowRunId: w.workflowRunId,
-    failedRuns: [{ id: w.workflowRunId, status: "failed", errorCode: "adapter_failed" }],
-    retryAttempts: null, retryMaxRetries: null,
+    missionTitle: w.mission.title, sourceIssueIdentifier: w.source.identifier, workflowRunId: w.workflowRunId,
+    failedRuns: [{ id: w.workflowRunId, status: "failed", errorCode: "adapter_failed" }], retryAttempts: null, retryMaxRetries: null,
   };
 }
-
 async function produceCap(db: Db, w: World) {
   const escalation = await ensureOwnerUnblockCapEscalation(db, {
     mission: w.mission, source: w.source, latestAnchor: w.latestAnchor, visibleAnchors: MAX_SOURCE_ANCHORS, workflowRunId: null,
@@ -100,20 +91,28 @@ async function produceCap(db: Db, w: World) {
   if (escalation) await createOwnerUnblockCapEscalationCard(db, { mission: w.mission, source: w.source, escalation });
   return escalation;
 }
-
 async function backstopState(db: Db, companyId: string) {
   const cards = await db.select().from(operatorDecisions).where(eq(operatorDecisions.companyId, companyId));
   const events = await db.select().from(workflowTransitionEvents).where(and(
     eq(workflowTransitionEvents.companyId, companyId), inArray(workflowTransitionEvents.eventType, [...mechanicalTypes])));
   return { cards, events };
 }
-
 async function insertRun(db: Db, w: World, agentId: string, status = "running") {
   const [run] = await db.insert(heartbeatRuns).values({
     companyId: w.companyId, agentId, issueId: w.source.id, status, startedAt: new Date(), updatedAt: new Date(),
     contextSnapshot: { missionId: w.mission.id },
   }).returning();
   return run;
+}
+async function insertCancelledCard(db: Db, w: World, cancelledAt: Date) {
+  const [card] = await db.insert(operatorDecisions).values({
+    companyId: w.companyId, requestKey: `moi2:${randomUUID()}`, requestHash: randomUUID(), interactionType: "single_select",
+    status: "cancelled", cancelledAt, title: "cancelled owner card", description: "", sourceType: "mission_owner_human_input",
+    sourceId: randomUUID(), sourceContext: { missionId: w.mission.id, workflowId: null, workflowRunId: null, artifactRefs: [] },
+    issueId: w.ownerAction.id, requestedByAgentId: w.ownerAgent.id, definition: decisionDefinition("취소된 오너 카드"),
+    continuationMode: "issue_current_assignee",
+  }).returning();
+  return card;
 }
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -126,10 +125,8 @@ describeDb("CARD-2 shared system-backstop gate", () => {
     database = await startEmbeddedPostgresTestDatabase("paperwork-card2-gate-");
     db = createDb(database.connectionString);
   }, 60_000);
-  afterAll(async () => {
-    await db?.$client.end({ timeout: 5 });
-    await database?.cleanup();
-  });
+  afterAll(async () => { await db?.$client.end({ timeout: 5 }); await database?.cleanup(); });
+  beforeEach(() => { heartbeatMock.wakeup.mockReset(); });
 
   it("active owner heartbeat defers all mechanical producers", async () => {
     const w = await seedWorld(db);
@@ -149,9 +146,8 @@ describeDb("CARD-2 shared system-backstop gate", () => {
       companyId: w.companyId, agentId: w.controlAgent.id, source: "test", status: "queued",
       missionId: w.mission.id, issueId: w.oversight.id, finishedAt: null, updatedAt: new Date(),
     }).returning();
-    await expect(canEmitSystemBackstopCard(db, {
-      companyId: w.companyId, missionId: w.mission.id, ownerAgentId: w.ownerAgent.id,
-    })).resolves.toMatchObject({ allow: false, reason: "owner_wakeup_active", wakeupId: wake.id });
+    await expect(canEmitSystemBackstopCard(db, { companyId: w.companyId, missionId: w.mission.id, ownerAgentId: w.ownerAgent.id }))
+      .resolves.toMatchObject({ allow: false, reason: "owner_wakeup_active", wakeupId: wake.id });
     expect((await ensureDeadTargetHumanEscalation(db, deadTargetInput(w))).reason).toBe("owner-run-active");
     expect(await produceCap(db, w)).toBeNull();
     await expect(emitTerminalMissionHumanOperatorReport(db, terminalInput(w)))
@@ -195,7 +191,6 @@ describeDb("CARD-2 shared system-backstop gate", () => {
     })).toBeNull();
     await expect(emitTerminalMissionHumanOperatorReport(db, terminalInput(w)))
       .resolves.toMatchObject({ emitted: false, reason: "owner_card_pending" });
-
     const isolated = await seedWorld(db);
     await insertRun(db, isolated, isolated.workerAgent.id);
     expect((await ensureDeadTargetHumanEscalation(db, deadTargetInput(isolated))).reason).toBe("card-created");
@@ -207,11 +202,9 @@ describeDb("CARD-2 shared system-backstop gate", () => {
       companyId: w.companyId, requestKey: `moi1:${randomUUID()}`, requestHash: randomUUID(), interactionType: "single_select",
       title: "blank fallback", description: "", sourceType: "mission_owner_human_input", sourceId: randomUUID(),
       sourceContext: { missionId: w.mission.id, workflowId: null, workflowRunId: null, artifactRefs: [] },
-      issueId: w.ownerAction.id, requestedByAgentId: w.ownerAgent.id, definition: decisionDefinition(""),
-      continuationMode: "issue_current_assignee",
+      issueId: w.ownerAction.id, requestedByAgentId: w.ownerAgent.id, definition: decisionDefinition(""), continuationMode: "issue_current_assignee",
     });
-    await expect(canEmitSystemBackstopCard(db, { companyId: w.companyId, missionId: w.mission.id }))
-      .resolves.toEqual({ allow: true });
+    await expect(canEmitSystemBackstopCard(db, { companyId: w.companyId, missionId: w.mission.id })).resolves.toEqual({ allow: true });
   });
 
   it("terminal owner heartbeat allows both producers and their cards classify as mechanical", async () => {
@@ -241,5 +234,56 @@ describeDb("CARD-2 shared system-backstop gate", () => {
     expect(state.events).toHaveLength(1);
     expect(state.events[0]?.eventType).toBe("terminal_mission_human_operator_report");
     await expect(isMechanicalSystemBackstopCard(db, w.companyId, state.cards[0]!)).resolves.toBe(true);
+  });
+
+  it("cancelled owner card defers all producers and wakes the owner exactly once across repeated ticks", async () => {
+    const w = await seedWorld(db);
+    const cancelAt = new Date();
+    const priorRun = await insertRun(db, w, w.ownerAgent.id);
+    await db.update(heartbeatRuns).set({
+      status: "failed", startedAt: new Date(cancelAt.getTime() - 2_000), finishedAt: new Date(cancelAt.getTime() - 1_000),
+    }).where(eq(heartbeatRuns.id, priorRun.id));
+    const cancelled = await insertCancelledCard(db, w, cancelAt);
+    for (let tick = 0; tick < 2; tick += 1) {
+      await expect(canEmitSystemBackstopCard(db, { companyId: w.companyId, missionId: w.mission.id }))
+        .resolves.toMatchObject({ allow: false, reason: "owner_turn_pending_after_cancel", cancelledDecisionId: cancelled.id, cancelledAt: cancelAt });
+      expect((await ensureDeadTargetHumanEscalation(db, deadTargetInput(w))).reason).toBe("owner-turn-pending-after-cancel");
+      expect(await produceCap(db, w)).toBeNull();
+      await expect(emitTerminalMissionHumanOperatorReport(db, terminalInput(w)))
+        .resolves.toMatchObject({ emitted: false, reason: "owner_turn_pending_after_cancel" });
+    }
+    expect(heartbeatMock.wakeup).toHaveBeenCalledTimes(1);
+    expect(heartbeatMock.wakeup).toHaveBeenCalledWith(w.ownerAgent.id, expect.objectContaining({
+      reason: "post_cancel_owner_turn_before_backstop", idempotencyKey: postCancelOwnerWakeKey(cancelled.id),
+    }));
+    expect(await backstopState(db, w.companyId)).toMatchObject({ cards: [expect.objectContaining({ id: cancelled.id })], events: [] });
+    expect((await backstopState(db, w.companyId)).cards).toHaveLength(1);
+  });
+
+  it.each(["started", "finished"] as const)("owner run %s after cancel allows the backstop again", async (kind) => {
+    const w = await seedWorld(db);
+    const cancelAt = new Date();
+    await insertCancelledCard(db, w, cancelAt);
+    const after = new Date(cancelAt.getTime() + 1_000);
+    const before = new Date(cancelAt.getTime() - 1_000);
+    const run = await insertRun(db, w, w.ownerAgent.id, "queued");
+    await db.update(heartbeatRuns).set(kind === "started"
+      ? { status: "cancelled", startedAt: after, finishedAt: null }
+      : { status: "failed", startedAt: before, finishedAt: after }).where(eq(heartbeatRuns.id, run.id));
+    await expect(canEmitSystemBackstopCard(db, { companyId: w.companyId, missionId: w.mission.id })).resolves.toEqual({ allow: true });
+    expect((await ensureDeadTargetHumanEscalation(db, deadTargetInput(w))).reason).toBe("card-created");
+    expect(heartbeatMock.wakeup).not.toHaveBeenCalled();
+  });
+
+  it.each(["skipped", "failed"] as const)("post-cancel wake ending %s allows the backstop without deadlock", async (status) => {
+    const w = await seedWorld(db);
+    const cancelled = await insertCancelledCard(db, w, new Date());
+    await db.insert(agentWakeupRequests).values({
+      companyId: w.companyId, agentId: w.ownerAgent.id, source: "test", status, missionId: w.mission.id,
+      issueId: w.oversight.id, idempotencyKey: postCancelOwnerWakeKey(cancelled.id), finishedAt: new Date(),
+    });
+    await expect(canEmitSystemBackstopCard(db, { companyId: w.companyId, missionId: w.mission.id })).resolves.toEqual({ allow: true });
+    expect((await ensureDeadTargetHumanEscalation(db, deadTargetInput(w))).reason).toBe("card-created");
+    expect(heartbeatMock.wakeup).not.toHaveBeenCalled();
   });
 });

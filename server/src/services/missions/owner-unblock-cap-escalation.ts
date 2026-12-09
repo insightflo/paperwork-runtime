@@ -27,6 +27,7 @@ export async function ensureOwnerUnblockCapEscalation(db: Db, input: {
   latestAnchor: IssueRow;
   visibleAnchors: number;
   workflowRunId: string | null;
+  onPostCancelDeferral?: (info: { cancelledDecisionId: string; oversightIssue: typeof issues.$inferSelect }) => void;
 }): Promise<OwnerUnblockCapEscalation | null> {
   const { mission, source, latestAnchor } = input;
   const admission = await admitHumanCardForSource(db, mission.companyId, source.id);
@@ -44,7 +45,12 @@ export async function ensureOwnerUnblockCapEscalation(db: Db, input: {
     ownerAgentId: mission.ownerAgentId,
     anchorIssueIds: [source.id, latestAnchor.id],
   });
-  if (!gate.allow) return null;
+  if (!gate.allow) {
+    if (gate.reason === "owner_turn_pending_after_cancel") {
+      input.onPostCancelDeferral?.({ cancelledDecisionId: gate.cancelledDecisionId, oversightIssue: oversight });
+    }
+    return null;
+  }
 
   const idempotencyKey = `owner-unblock-cap-escalation:v1:${mission.id}:${source.id}`;
   const claimed = await db.insert(workflowTransitionEvents).values({

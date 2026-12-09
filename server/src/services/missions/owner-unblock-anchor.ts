@@ -24,6 +24,7 @@ import {
 } from "./owner-unblock-cap-escalation.js";
 import { isIneligibleUnblockSourceIssue, loadIneligibleUnblockRunIds, MAX_SOURCE_ANCHORS } from "./unblock-source-eligibility.js";
 import { runWithRecoveryPostCommitScope } from "../recovery/recovery-post-commit.js";
+import { wakeMissionOwnerForPostCancelTurn } from "./dead-target-owner-liveness.js";
 
 type OwnerUnblockAnchorDependencies = {
   db: Db;
@@ -40,6 +41,7 @@ type EnsureOwnerUnblockResult = {
   issue: IssueRow;
   created: boolean;
   capEscalation?: OwnerUnblockCapEscalation;
+  postCancelDeferral?: { cancelledDecisionId: string; oversightIssue: IssueRow };
 };
 
 export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIssue }: OwnerUnblockAnchorDependencies) {
@@ -170,12 +172,14 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
       // reusing a dead anchor must not become a repeating warning loop.
       if (visible.length >= MAX_SOURCE_ANCHORS) {
         const latest = visible[visible.length - 1]!;
+        let postCancelDeferral: EnsureOwnerUnblockResult["postCancelDeferral"];
         const capEscalation = await ensureOwnerUnblockCapEscalation(tx as unknown as Db, {
           mission, source, latestAnchor: latest, visibleAnchors: visible.length,
           workflowRunId: run?.id ?? null,
+          onPostCancelDeferral: (info) => { postCancelDeferral = info; },
         });
         return { mission, source, issue: latest, created: false,
-          ...(capEscalation ? { capEscalation } : {}) };
+          ...(capEscalation ? { capEscalation } : {}), ...(postCancelDeferral ? { postCancelDeferral } : {}) };
       }
       // A real blocked source needs a live anchor even without any human lifetime.
       // Preserve the existing explicit no-action renewal for nonblocked legacy callers.
@@ -241,6 +245,19 @@ export function createOwnerUnblockAnchor({ db, deps, createMissionOwnerActionIss
     if (result.capEscalation) {
       await createOwnerUnblockCapEscalationCard(db, {
         mission: result.mission, source: result.source, escalation: result.capEscalation,
+      });
+    }
+    if (result.postCancelDeferral && options.notifyOwner !== false && deps.onOwnerActionCreated) {
+      const deferral = result.postCancelDeferral;
+      void wakeMissionOwnerForPostCancelTurn(db, {
+        companyId: result.mission.companyId, missionId: result.mission.id, ownerAgentId: result.mission.ownerAgentId,
+        issueId: deferral.oversightIssue.id, cancelledDecisionId: deferral.cancelledDecisionId,
+        onWake: () => deps.onOwnerActionCreated!({
+          mission: result.mission, issue: deferral.oversightIssue, sourceIssue: result.source,
+          reason: "post_cancel_owner_turn_before_backstop" as never,
+        }),
+      }).catch((err) => {
+        logger.warn({ err, missionId: result.mission.id, issueId: deferral.oversightIssue.id }, "failed to wake owner after post-cancel deferral");
       });
     }
     if (result.created && options.notifyOwner !== false && deps.onOwnerActionCreated && !suppressOwnerWake) {

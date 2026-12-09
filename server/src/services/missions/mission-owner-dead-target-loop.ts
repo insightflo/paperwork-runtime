@@ -215,7 +215,7 @@ export async function ensureDeadTargetHumanEscalation(db: Db, input: {
     anchorIssueIds: [input.ownerActionIssueId, input.sourceIssueId].filter((id): id is string => Boolean(id)),
     now: input.now,
   });
-  if (!gate.allow) return { ensured: false, reason: gate.reason === "owner_card_pending" ? "owner-card-pending" : "owner-run-active" };
+  if (!gate.allow) return { ensured: false, reason: gate.reason === "owner_card_pending" ? "owner-card-pending" : gate.reason === "owner_turn_pending_after_cancel" ? "owner-turn-pending-after-cancel" : "owner-run-active" };
   let claimed = await db
     .insert(workflowTransitionEvents)
     .values(escalationEvent(baseClaimKey))
