@@ -75,7 +75,7 @@ export function InboxAlertRow({
     <div className="group/alert relative flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/50">
       <Link
         to={to}
-        className="flex flex-1 cursor-pointer items-center gap-3 text-inherit no-underline"
+        className="flex flex-1 cursor-pointer items-center gap-3 rounded-sm text-inherit no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <AlertTriangle
           aria-hidden="true"
@@ -89,7 +89,7 @@ export function InboxAlertRow({
       <button
         type="button"
         onClick={onDismiss}
-        className="rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/alert:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="pw-hover-reveal flex items-center justify-center rounded-md p-1.5 text-muted-foreground opacity-100 transition-opacity hover:bg-accent hover:text-foreground sm:opacity-0 sm:group-hover/alert:opacity-100 sm:group-focus-within/alert:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label="Dismiss"
       >
         <X className="size-3.5" aria-hidden="true" />

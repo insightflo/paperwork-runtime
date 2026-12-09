@@ -69,15 +69,16 @@ function SortableProjectItem({
             if (isMobile) setSidebarOpen(false);
           }}
           className={cn(
-            "flex items-center gap-2.5 px-3 py-1.5 text-[13px] font-medium transition-colors",
+            "flex items-center gap-2.5 rounded-sm px-3 py-1.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             activeProjectRef === routeRef || activeProjectRef === project.id
               ? "bg-accent text-foreground"
               : "text-foreground/80 hover:bg-accent/50 hover:text-foreground",
           )}
         >
           <span
-            className="shrink-0 h-3.5 w-3.5 rounded-sm"
-            style={{ backgroundColor: project.color ?? "#6366f1" }}
+            aria-hidden="true"
+            className="size-3.5 shrink-0 rounded-sm"
+            style={{ backgroundColor: project.color ?? "var(--primary)" }}
           />
           <span className="flex-1 truncate">{project.name}</span>
           {project.pauseReason === "budget" ? <BudgetSidebarMarker title="Work context paused by budget" /> : null}
@@ -142,10 +143,11 @@ export function SidebarProjects() {
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="group">
         <div className="flex items-center px-3 py-1.5">
-          <CollapsibleTrigger className="flex items-center gap-1 flex-1 min-w-0">
+          <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <ChevronRight
+              aria-hidden="true"
               className={cn(
-                "h-3 w-3 text-muted-foreground/60 transition-transform opacity-0 group-hover:opacity-100",
+                "pw-hover-reveal size-3 text-muted-foreground/60 opacity-100 transition-transform sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100",
                 open && "rotate-90"
               )}
             />
@@ -154,14 +156,15 @@ export function SidebarProjects() {
             </span>
           </CollapsibleTrigger>
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               openNewProject();
             }}
-            className="flex items-center justify-center h-4 w-4 rounded text-muted-foreground/60 hover:text-foreground hover:bg-accent/50 transition-colors"
+            className="pw-hover-reveal flex size-5 items-center justify-center rounded text-muted-foreground/70 opacity-100 transition-[color,background-color,opacity] hover:bg-accent/50 hover:text-foreground sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="New work context"
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="size-3" aria-hidden="true" />
           </button>
         </div>
       </div>
