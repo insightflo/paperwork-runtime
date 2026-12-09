@@ -3,8 +3,6 @@ import { useParams, useNavigate, Link, Navigate, useBeforeUnload } from "@/lib/r
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   agentsApi,
-  type AgentKey,
-  type ClaudeLoginResult,
   type AgentPermissionUpdate,
 } from "../api/agents";
 import { budgetsApi } from "../api/budgets";
@@ -17,7 +15,7 @@ import { useDialog } from "../context/DialogContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { PageTabBar } from "../components/PageTabBar";
-import { adapterLabels, roleLabels, help } from "../components/agent-config-primitives";
+import { roleLabels } from "../components/agent-config-primitives";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { RunButton, PauseResumeButton } from "../components/AgentActionButtons";
 import { BudgetPolicyCard } from "../components/BudgetPolicyCard";
@@ -31,39 +29,18 @@ import {
 } from "@/components/ui/popover";
 import {
   MoreHorizontal,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  Timer,
-  Loader2,
-  Slash,
   RotateCcw,
   Trash2,
   Plus,
-  Key,
-  Eye,
-  EyeOff,
   Copy,
-  ChevronRight,
-  ChevronDown,
-  HelpCircle,
-  Wrench,
 } from "lucide-react";
 import { AgentIcon, AgentIconPicker } from "../components/AgentIconPicker";
 import {
   isUuidLike,
-  type Agent,
-  type AgentSkillEntry,
-  type AgentSkillSnapshot,
   type AgentDetail as AgentDetailRecord,
   type BudgetPolicySummary,
   type HeartbeatRun,
-  type HeartbeatRunCursor,
-  type HeartbeatRunEvent,
-  type HeartbeatRunStats,
   type HeartbeatRunSummary,
-  type AgentRuntimeState,
-  type LiveEvent,
 } from "@paperwork/shared";
 import { agentRouteRef } from "../lib/utils";
 import { PromptsTab } from "../components/agent-detail/PromptsTab";
@@ -71,7 +48,8 @@ import { RunsTab } from "../components/agent-detail/RunViews";
 import { AgentOverview } from "../components/agent-detail/AgentOverview";
 import { AgentConfigurePage } from "../components/agent-detail/ConfigureViews";
 import { AgentSkillsTab } from "../components/agent-detail/AgentSkillsTab";
-import { parseAgentDetailView, runMetrics, setsEqual, type AgentDetailView } from "./agent-detail-view-helpers";
+import { AgentUnsavedGuard } from "../components/agent-detail/AgentUnsavedGuard";
+import { parseAgentDetailView, runMetrics, type AgentDetailView } from "./agent-detail-view-helpers";
 
 // Cockpit status pill tones aligned with the canonical status color map.
 const PILL_TONE: Record<string, string> = {
@@ -92,6 +70,17 @@ function StatusPill({ status }: { status: string }) {
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 const EMPTY_HEARTBEAT_RUN_SUMMARIES: HeartbeatRunSummary[] = [];
+const AGENT_TAB_ITEMS: { value: AgentDetailView; label: string }[] = [
+  { value: "dashboard", label: "Dashboard" },
+  { value: "instructions", label: "Instructions" },
+  { value: "skills", label: "Skills" },
+  { value: "configuration", label: "Configuration" },
+  { value: "runs", label: "Runs" },
+  { value: "budget", label: "Budget" },
+];
+const AGENT_TAB_LABELS: Record<string, string> = Object.fromEntries(
+  AGENT_TAB_ITEMS.map((item) => [item.value, item.label]),
+);
 
 export function AgentDetail() {
   const { companyPrefix, agentId, tab: urlTab, runId: urlRunId } = useParams<{
@@ -113,9 +102,12 @@ export function AgentDetail() {
   const needsRunData = activeView === "runs" || Boolean(urlRunId);
   const shouldLoadHeartbeats = needsDashboardData || needsRunData;
   const [configDirty, setConfigDirty] = useState(false);
+  const [skillsDirty, setSkillsDirty] = useState(false);
   const [configSaving, setConfigSaving] = useState(false);
+  const [pendingTab, setPendingTab] = useState<string | null>(null);
   const saveConfigActionRef = useRef<(() => void) | null>(null);
   const cancelConfigActionRef = useRef<(() => void) | null>(null);
+  const hasUnsavedChanges = configDirty || skillsDirty;
   const { isMobile } = useSidebar();
   const routeAgentRef = agentId ?? "";
   const routeCompanyId = useMemo(() => {
@@ -374,12 +366,46 @@ export function AgentDetail() {
     return () => closePanel();
   }, [closePanel]);
 
+  useEffect(() => {
+    setConfigDirty(false);
+    setSkillsDirty(false);
+    setConfigSaving(false);
+    setPendingTab(null);
+  }, [activeView]);
+
+  const handleTabChange = useCallback((nextTab: string) => {
+    if (nextTab === activeView) return;
+    if (hasUnsavedChanges) {
+      setPendingTab(nextTab);
+      return;
+    }
+    navigate(`/agents/${canonicalAgentRef}/${nextTab}`);
+  }, [activeView, hasUnsavedChanges, navigate, canonicalAgentRef]);
+
+  const handleDiscardAndSwitch = useCallback(() => {
+    const target = pendingTab;
+    cancelConfigActionRef.current?.();
+    setConfigDirty(false);
+    setSkillsDirty(false);
+    setPendingTab(null);
+    if (target) navigate(`/agents/${canonicalAgentRef}/${target}`);
+  }, [pendingTab, navigate, canonicalAgentRef]);
+
+  const handleSaveAndSwitch = useCallback(() => {
+    const target = pendingTab;
+    saveConfigActionRef.current?.();
+    setConfigDirty(false);
+    setSkillsDirty(false);
+    setPendingTab(null);
+    if (target) navigate(`/agents/${canonicalAgentRef}/${target}`);
+  }, [pendingTab, navigate, canonicalAgentRef]);
+
   useBeforeUnload(
     useCallback((event) => {
-      if (!configDirty) return;
+      if (!hasUnsavedChanges) return;
       event.preventDefault();
       event.returnValue = "";
-    }, [configDirty]),
+    }, [hasUnsavedChanges]),
   );
 
   if (isLoading) return <PageSkeleton variant="detail" />;
@@ -498,21 +524,14 @@ export function AgentDetail() {
       {!urlRunId && (
         <Tabs
           value={activeView}
-          onValueChange={(value) => navigate(`/agents/${canonicalAgentRef}/${value}`)}
+          onValueChange={handleTabChange}
         >
           {/* 32px cockpit toolbar with hairline tabs. */}
           <div className="cockpit-toolbar h-auto min-h-8 flex-wrap py-1">
           <PageTabBar
-            items={[
-              { value: "dashboard", label: "Dashboard" },
-              { value: "instructions", label: "Instructions" },
-              { value: "skills", label: "Skills" },
-              { value: "configuration", label: "Configuration" },
-              { value: "runs", label: "Runs" },
-              { value: "budget", label: "Budget" },
-            ]}
+            items={AGENT_TAB_ITEMS}
             value={activeView}
-            onValueChange={(value) => navigate(`/agents/${canonicalAgentRef}/${value}`)}
+            onValueChange={handleTabChange}
           />
           </div>
         </Tabs>
@@ -525,61 +544,18 @@ export function AgentDetail() {
         </p>
       )}
 
-      {/* Floating Save/Cancel (desktop) */}
-      {!isMobile && (
-        <div
-          className={cn(
-            "sticky top-6 z-10 float-right transition-opacity duration-150",
-            showConfigActionBar
-              ? "opacity-100"
-              : "opacity-0 pointer-events-none"
-          )}
-        >
-          <div className="tactile-card flex items-center gap-2 border-slate-200/90 bg-white/95 px-3 py-1.5 backdrop-blur-sm dark:border-white/[0.08] dark:bg-none dark:bg-card/95">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => cancelConfigActionRef.current?.()}
-              disabled={configSaving}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => saveConfigActionRef.current?.()}
-              disabled={configSaving}
-            >
-              {configSaving ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile bottom Save/Cancel bar */}
-      {isMobile && showConfigActionBar && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/90 bg-white/95 backdrop-blur-sm dark:border-white/[0.08] dark:bg-card/95">
-          <div
-            className="flex items-center justify-end gap-2 px-3 py-2"
-            style={{ paddingBottom: "max(env(safe-area-inset-bottom), 0.5rem)" }}
-          >
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => cancelConfigActionRef.current?.()}
-              disabled={configSaving}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => saveConfigActionRef.current?.()}
-              disabled={configSaving}
-            >
-              {configSaving ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </div>
-      )}
+      <AgentUnsavedGuard
+        isMobile={isMobile}
+        showSaveBar={showConfigActionBar}
+        saving={configSaving}
+        pendingTabLabel={pendingTab ? (AGENT_TAB_LABELS[pendingTab] ?? pendingTab) : null}
+        canSave={canWrite}
+        onSave={() => saveConfigActionRef.current?.()}
+        onCancel={() => cancelConfigActionRef.current?.()}
+        onStay={() => setPendingTab(null)}
+        onDiscardAndSwitch={handleDiscardAndSwitch}
+        onSaveAndSwitch={handleSaveAndSwitch}
+      />
 
       {/* View content */}
       {activeView === "dashboard" && (
@@ -623,6 +599,9 @@ export function AgentDetail() {
         <AgentSkillsTab
           agent={agent}
           companyId={resolvedCompanyId ?? undefined}
+          onDirtyChange={setSkillsDirty}
+          onSaveActionChange={setSaveConfigAction}
+          onCancelActionChange={setCancelConfigAction}
         />
       )}
 
