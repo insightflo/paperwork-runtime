@@ -27,6 +27,7 @@ let client: QueryClient;
 const secret = { id: "secret-1", name: "api-token" } as CompanySecret;
 
 beforeEach(() => {
+  window.localStorage.clear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   host = document.createElement("div");
   document.body.append(host);
@@ -37,6 +38,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
   host.remove();
+  window.localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

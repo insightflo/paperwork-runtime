@@ -123,14 +123,14 @@ export function Dashboard() {
   const commandKpis = useMemo<CommandKpis | undefined>(() => {
     if (!data) return undefined;
     return {
-      runningAgents: data.agents.running,
-      enabledAgents: data.agents.active + data.agents.running + data.agents.paused + data.agents.error,
-      inProgressTasks: data.tasks.inProgress,
-      blockedTasks: data.tasks.blocked,
+      runningAgents: data.agents?.running ?? 0,
+      enabledAgents: (data.agents?.active ?? 0) + (data.agents?.running ?? 0) + (data.agents?.paused ?? 0) + (data.agents?.error ?? 0),
+      inProgressTasks: data.tasks?.inProgress ?? 0,
+      blockedTasks: data.tasks?.blocked ?? 0,
       activeMissions: (missions ?? []).filter((m) => m.status === "active").length,
-      monthSpendCents: data.costs.monthSpendCents,
-      monthBudgetCents: data.costs.monthBudgetCents,
-      waitCount: data.pendingApprovals + data.budgets.pendingApprovals,
+      monthSpendCents: data.costs?.monthSpendCents ?? 0,
+      monthBudgetCents: data.costs?.monthBudgetCents ?? 0,
+      waitCount: (data.pendingApprovals ?? 0) + (data.budgets?.pendingApprovals ?? 0),
     };
   }, [data, missions]);
 
@@ -159,7 +159,7 @@ export function Dashboard() {
   if (isLoading) return <PageSkeleton variant="dashboard" />;
 
   const hasNoAgents = agents !== undefined && agents.length === 0;
-  const activeWorkers = telemetry?.host.activeRuns ?? data?.agents.running ?? 0;
+  const activeWorkers = telemetry?.host?.activeRuns ?? data?.agents?.running ?? 0;
 
   return (
     <div className="space-y-4 tabular-nums">

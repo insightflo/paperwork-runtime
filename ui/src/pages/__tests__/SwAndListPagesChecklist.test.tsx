@@ -199,7 +199,9 @@ describe("list page accessibility contracts", () => {
   });
 
   it.each(["Issues.tsx", "Activity.tsx"])("names all %s page-owned filter controls", (name) => {
-    const nodes = pageJsx(name);
+    const nodes = name === "Activity.tsx"
+      ? [...pageJsx(name), ...pageJsx("../components/activity/ActivityFilterBar.tsx")]
+      : pageJsx(name);
     for (const control of nodes.filter((node) => ["input", "Input", "select"].includes(tag(node)))) {
       expect(attr(control, "aria-label") || attr(control, "aria-labelledby") || nodes.some((label) =>
         tag(label) === "label" && attr(label, "htmlFor") === attr(control, "id") && attr(control, "id"))).toBeTruthy();

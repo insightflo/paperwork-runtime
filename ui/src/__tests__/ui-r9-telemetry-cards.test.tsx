@@ -101,12 +101,13 @@ describe("UI Round 9 Track 4 — Telemetry Drill-Downs & Warm-Paper Cards", () =
   it("BudgetIncidentCard supports tabular-nums, /costs deep link, accessible triggers, and IME-safe Enter", () => {
     const onRaiseAndResume = vi.fn();
     const onKeepPaused = vi.fn();
-    const incident = {
+    const incident: BudgetIncident = {
       id: "inc-1", companyId: "c1", policyId: "pol-1", scopeType: "agent", scopeId: "a1", scopeName: "Codex Builder",
-      metric: "billed_cents", windowKind: "calendar_month_utc", windowStart: "2026-12-01T00:00:00Z",
-      windowEnd: "2027-01-01T00:00:00Z", thresholdType: "hard", amountLimit: 5000, amountObserved: 5200,
-      status: "open", approvalId: null, resolvedAt: null, createdAt: "2026-12-05T00:00:00Z", updatedAt: "2026-12-05T00:00:00Z",
-    } as BudgetIncident;
+      metric: "billed_cents", windowKind: "calendar_month_utc", windowStart: new Date("2026-12-01T00:00:00Z"),
+      windowEnd: new Date("2027-01-01T00:00:00Z"), thresholdType: "hard", amountLimit: 5000, amountObserved: 5200,
+      status: "open", approvalId: null, approvalStatus: null, resolvedAt: null,
+      createdAt: new Date("2026-12-05T00:00:00Z"), updatedAt: new Date("2026-12-05T00:00:00Z"),
+    };
 
     render(<BudgetIncidentCard incident={incident} onRaiseAndResume={onRaiseAndResume} onKeepPaused={onKeepPaused} />);
 
