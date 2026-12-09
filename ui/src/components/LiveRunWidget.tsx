@@ -4,9 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { heartbeatsApi, type ActiveRunForIssue, type LiveRunForIssue } from "../api/heartbeats";
 import { queryKeys } from "../lib/queryKeys";
 import { cn, formatDateTime } from "../lib/utils";
-import { ExternalLink, Square } from "lucide-react";
+import { ExternalLink, PanelRightOpen, Square } from "lucide-react";
 import { Identity } from "./Identity";
 import { StatusBadge } from "./StatusBadge";
+import { requestInspectLiveRun } from "./inspector/LiveRunLogToolbar";
 import { RunTranscriptView } from "./transcript/RunTranscriptView";
 import { useLiveRunTranscripts } from "./transcript/useLiveRunTranscripts";
 import type { TranscriptEntry } from "../adapters/types";
@@ -16,6 +17,7 @@ interface LiveRunWidgetProps {
   companyId?: string | null;
   liveRuns: readonly LiveRunForIssue[] | undefined;
   activeRun: ActiveRunForIssue | null | undefined;
+  onInspectRun?: (run: LiveRunForIssue) => void;
 }
 
 const META_CHIP_CLASS =
@@ -66,7 +68,7 @@ function summarizeLiveSteps(entries: readonly TranscriptEntry[]) {
   return { tools, thinking, errors };
 }
 
-export function LiveRunWidget({ issueId, companyId, liveRuns, activeRun }: LiveRunWidgetProps) {
+export function LiveRunWidget({ issueId, companyId, liveRuns, activeRun, onInspectRun }: LiveRunWidgetProps) {
   const queryClient = useQueryClient();
   const [cancellingRunIds, setCancellingRunIds] = useState(new Set<string>());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -201,16 +203,28 @@ export function LiveRunWidget({ issueId, companyId, liveRuns, activeRun }: LiveR
                       disabled={cancellingRunIds.has(run.id)}
                       className="inline-flex items-center gap-1 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-700 transition-[border-color,background-color,color,transform,opacity] duration-150 hover:border-red-500/50 hover:bg-red-500/15 active:scale-[0.96] disabled:opacity-50 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-300 dark:hover:border-red-400/50 dark:hover:bg-red-400/15"
                     >
-                      <Square className="h-2.5 w-2.5" fill="currentColor" />
+                      <Square className="size-2.5" fill="currentColor" aria-hidden="true" />
                       {cancellingRunIds.has(run.id) ? "Stopping…" : "Stop"}
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onInspectRun?.(run);
+                      requestInspectLiveRun(run.id);
+                    }}
+                    aria-label={`Inspect ${run.agentName} run ${run.id.slice(0, 8)}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-[11px] font-semibold text-foreground transition-[border-color,background-color,color,transform] duration-150 hover:border-primary/40 hover:bg-primary/10 hover:text-primary active:scale-[0.96]"
+                  >
+                    <PanelRightOpen className="size-3" aria-hidden="true" />
+                    Inspect
+                  </button>
                   <Link
                     to={`/agents/${run.agentId}/runs/${run.id}`}
                     className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 transition-[border-color,background-color,color,transform] duration-150 hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-cyan-800 active:scale-[0.96] dark:text-cyan-300 dark:hover:border-cyan-400/45 dark:hover:bg-cyan-400/10 dark:hover:text-cyan-200"
                   >
                     Open run
-                    <ExternalLink className="h-3 w-3" />
+                    <ExternalLink className="size-3" aria-hidden="true" />
                   </Link>
                 </div>
               </div>
