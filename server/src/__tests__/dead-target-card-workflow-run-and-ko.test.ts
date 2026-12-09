@@ -173,7 +173,7 @@ describeEP("CARD-1d2 dead-target workflowRunId and Korean nextAction contract", 
 
     await db.insert(recoveryAnalyses).values({
       companyId: world.companyId, missionId: world.missionId, workflowRunId,
-      fingerprint: `fp-live-${randomUUID()}`, status: "completed", shadow: false, model: "test", durationMs: 5,
+      fingerprint: `fp-live-${randomUUID()}|ko-v1`, status: "completed", shadow: false, model: "test", durationMs: 5,
       options: [liveRetryOption()],
     });
     const overlayFacts = await loadRecoveryCardOverlayFacts(db, [card]);

@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import {
+  agents, companies, createDb, issues, missions, operatorDecisions, recoveryAnalyses,
+  workflowDefinitions, workflowRuns, workflowStepRuns, type Db,
+} from "@paperwork/db";
 import type { OperatorDecisionDefinition } from "@paperwork/shared/types/operator-decision";
 import type { RecoveryOption, RecoveryRiskClass } from "@paperwork/shared/validators/recovery-option";
-import { buildRecoveryAnalystPrompt } from "../services/recovery/recovery-analyst-run.js";
+import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
+import { loadOperatorDecisionProjection } from "../services/operator-decision-view.js";
 import {
-  overlayRecoveryAnalysisView, type RecoveryCardOverlayFacts,
+  buildRecoveryFailureFingerprint, RECOVERY_ANALYST_PROMPT_VERSION,
+} from "../services/recovery/recovery-analyst-collect.js";
+import { buildRecoveryAnalystPrompt, runRecoveryAnalysis } from "../services/recovery/recovery-analyst-run.js";
+import {
+  loadRecoveryCardOverlayFacts, overlayRecoveryAnalysisView, type RecoveryCardOverlayFacts,
 } from "../services/recovery/recovery-card-overlay.js";
 import { isStrippedSymptomText } from "../services/recovery/recovery-card-overlay-text.js";
 import { TERMINAL_RECOVERY_ACTION_OPTIONS } from "../services/missions/terminal-recovery-card-options.js";
@@ -15,6 +25,14 @@ type AnalystInput = Parameters<typeof buildRecoveryAnalystPrompt>[0];
 
 const JARGON_SYMPTOM = "원천 RES-13806이 종결된 오너 언블록 앵커 3개 이후에도 막혀 있습니다";
 const CANCEL_BOILERPLATE = "추가 복구를 중단하고 미션 또는 해당 복구 요청을 종료하도록 오너에게 지시합니다.";
+
+let db: Db;
+let temp: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>>;
+beforeAll(async () => {
+  temp = await startEmbeddedPostgresTestDatabase("card2-recovery-quality-");
+  db = createDb(temp.connectionString);
+}, 180_000);
+afterAll(async () => { await db?.$client.end({ timeout: 5 }); await temp?.cleanup(); });
 
 function makeRecoveryOption(
   actionType: string, risk: RecoveryRiskClass, summary: string, expectedOutcome: string, why: string,
@@ -65,6 +83,29 @@ function makeFacts(options: RecoveryOption[]): RecoveryCardOverlayFacts {
   };
 }
 
+async function seedVersionedOverlayWorld() {
+  const [company] = await db.insert(companies).values({
+    name: `CARD2B ${randomUUID()}`, issuePrefix: `C2${randomUUID().replaceAll("-", "").slice(0, 7).toUpperCase()}`,
+  }).returning();
+  const [agent] = await db.insert(agents).values({ companyId: company!.id, name: "owner", status: "idle" }).returning();
+  const [mission] = await db.insert(missions).values({
+    companyId: company!.id, ownerAgentId: agent!.id, title: "Versioned overlay", status: "active",
+  }).returning();
+  const [workflow] = await db.insert(workflowDefinitions).values({
+    companyId: company!.id, missionId: mission!.id, name: "Versioned WF", stepsJson: [{ id: "collect", type: "tool" }],
+  }).returning();
+  const [run] = await db.insert(workflowRuns).values({
+    workflowId: workflow!.id, companyId: company!.id, missionId: mission!.id, status: "failed", triggeredBy: "test",
+  }).returning();
+  const [issue] = await db.insert(issues).values({
+    companyId: company!.id, missionId: mission!.id, title: "Collect source", status: "blocked", assigneeAgentId: agent!.id,
+  }).returning();
+  const [stepRun] = await db.insert(workflowStepRuns).values({
+    workflowRunId: run!.id, stepId: "collect", issueId: issue!.id, status: "failed",
+  }).returning();
+  return { company: company!, agent: agent!, mission: mission!, run: run!, issue: issue!, stepRun: stepRun! };
+}
+
 describe("CARD-2 Gate 3 recovery content quality", () => {
   it("requires plain Korean evidence-first analyst output and forbids internal jargon", () => {
     const input = { failure: { fingerprint: "fp-card2" } } as unknown as AnalystInput;
@@ -79,6 +120,12 @@ describe("CARD-2 Gate 3 recovery content quality", () => {
     for (const jargon of ["오너 언블록 앵커", "원천 RES-", "오너에게 지시합니다"]) {
       expect(prompt.systemPrompt).toContain(jargon);
     }
+  });
+
+  it("appends the ko-v1 prompt version to recovery failure fingerprints", () => {
+    const fingerprint = buildRecoveryFailureFingerprint({ stepId: "collect", errorCode: "http-502", resourceRef: "res-1" });
+    expect(fingerprint).toBe(`collect|http-502|res-1|${RECOVERY_ANALYST_PROMPT_VERSION}`);
+    expect(fingerprint.length).toBeLessThanOrEqual(500);
   });
 
   it("strips internal jargon without treating the mission-owner decision heading as a symptom", () => {
@@ -125,6 +172,71 @@ describe("CARD-2 Gate 3 recovery content quality", () => {
     expect(recommended[0]?.recommendationReason).toContain("동일 입력 재시도");
     expect(recommended[0]?.description).toContain("완료된 단계를 보존");
     expect(recommended[0]?.description).toContain("502");
+  });
+
+  it("ignores unversioned legacy overlay rows and coexists with a fresh ko-v1 analysis", async () => {
+    const w = await seedVersionedOverlayWorld();
+    const target = {
+      companyId: w.company.id, missionId: w.mission.id, workflowRunId: w.run.id, stepRunId: w.stepRun.id,
+      stepId: "collect", errorCode: "http-502", resourceRef: w.issue.id,
+    };
+    const legacyFingerprint = `collect|http-502|${w.issue.id}`;
+    const versionedFingerprint = buildRecoveryFailureFingerprint(target);
+    expect(versionedFingerprint).toBe(`${legacyFingerprint}|ko-v1`);
+    const legacyOption = makeRecoveryOption(
+      "retry_source_issue", "low", "Legacy English collect failure",
+      "Retry the failed step.", "Legacy English rationale.",
+    );
+    await db.insert(recoveryAnalyses).values({
+      companyId: w.company.id, missionId: w.mission.id, workflowRunId: w.run.id,
+      fingerprint: legacyFingerprint, options: [legacyOption], model: "legacy-english", durationMs: 1,
+      status: "completed", shadow: false,
+    });
+    const [card] = await db.insert(operatorDecisions).values({
+      companyId: w.company.id, requestKey: `moi1:${randomUUID()}`, requestHash: "hash-versioned-overlay",
+      status: "pending", priority: "high", interactionType: "single_select",
+      title: "미션 확인 필요", description: JARGON_SYMPTOM,
+      sourceType: MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE, sourceId: randomUUID(),
+      sourceContext: { missionId: w.mission.id, workflowRunId: w.run.id, decisionKind: "escalate" },
+      definition: makeDefinition(JARGON_SYMPTOM), issueId: w.issue.id, requestedByAgentId: w.agent.id,
+    }).returning();
+
+    const legacyFacts = await loadRecoveryCardOverlayFacts(db, [card!]);
+    expect(legacyFacts.has(card!.id)).toBe(false);
+    const legacyProjection = await loadOperatorDecisionProjection(db, card!);
+    expect(legacyProjection.view.description).toBe(JARGON_SYMPTOM);
+    expect(legacyProjection.view.definition.options.some((opt) => opt.recommended)).toBe(false);
+
+    const koOption = makeRecoveryOption(
+      "retry_source_issue", "low", "collect 외부 API가 HTTP 502로 일시 실패했습니다.",
+      "완료된 단계를 보존하고 실패 단계만 재실행합니다.",
+      "일시적인 502 응답이므로 동일 입력 재시도가 원인을 해소합니다.",
+    );
+    koOption.cause.fingerprint = versionedFingerprint;
+    let calls = 0;
+    const result = await runRecoveryAnalysis(db, target, {
+      shadow: false,
+      modelConfig: { baseUrl: "https://llm.example", apiKey: "test-key", model: "test-model" },
+      callModel: async () => {
+        calls += 1;
+        return {
+          parsedJson: { options: [koOption] }, rawText: "{}", model: "test-model", usage: null, latencyMs: 1, attempts: 1,
+        };
+      },
+    });
+    expect(result).toMatchObject({ status: "completed", deduplicated: false, fingerprint: versionedFingerprint });
+    expect(calls).toBe(1);
+    const rows = await db.select().from(recoveryAnalyses).where(eq(recoveryAnalyses.missionId, w.mission.id));
+    expect(rows.map((row) => row.fingerprint).sort()).toEqual([legacyFingerprint, versionedFingerprint].sort());
+
+    const facts = await loadRecoveryCardOverlayFacts(db, [card!]);
+    expect(facts.get(card!.id)?.analysis?.workflowRunId).toBe(w.run.id);
+    const projection = await loadOperatorDecisionProjection(db, card!);
+    expect(projection.view.description).toContain("HTTP 502");
+    expect(projection.view.description).not.toContain("Legacy English");
+    const recommended = projection.view.definition.options.filter((opt) => opt.recommended === true);
+    expect(recommended).toHaveLength(1);
+    expect(recommended[0]?.id).toBe("resume-this-run");
   });
 
   it("removes mechanical owner-ordering copy from terminal recovery options", () => {

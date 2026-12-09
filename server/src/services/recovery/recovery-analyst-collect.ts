@@ -111,15 +111,19 @@ function token(value: unknown, max = 160): string {
     .trim();
 }
 
+export const RECOVERY_ANALYST_PROMPT_VERSION = "ko-v1";
+
 export function buildRecoveryFailureFingerprint(input: {
   stepId: string;
   errorCode?: string | null;
   resourceRef?: string | null;
+  promptVersion?: string;
 }): string {
   const step = token(input.stepId, 120) || "unknown-step";
   const code = token(input.errorCode, 120) || "unknown-error";
   const resource = token(input.resourceRef, 160) || "unknown-resource";
-  return `${step}|${code}|${resource}`;
+  const promptVersion = input.promptVersion ?? RECOVERY_ANALYST_PROMPT_VERSION;
+  return `${step}|${code}|${resource}|${promptVersion}`;
 }
 
 async function latestWorkflowRun(db: Db, target: RecoveryAnalysisTarget) {
