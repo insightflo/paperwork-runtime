@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import {
   operatorDecisions, recoveryAnalyses, workflowRuns, workflowStepRuns, workflowTransitionEvents,
@@ -10,6 +10,7 @@ import { MISSION_OWNER_DECISION_SOURCE } from "../missions/mission-owner-decisio
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../missions/mission-owner-human-input-card.js";
 import { OWNER_HUMAN_SOURCE } from "../missions/owner-human-request-contract.js";
 import { WORKFLOW_RESTART_FROM_START_OPTION_ID } from "../missions/workflow-restart-option.js";
+import { RECOVERY_ANALYST_PROMPT_VERSION } from "./recovery-analyst-collect.js";
 import { revalidateRecoveryOptionRisk } from "./recovery-risk-table.js";
 import {
   applyRecoveryAnalysisTextOverlay, isStrippedSymptomText, matchAdmittedOptionId,
@@ -101,6 +102,7 @@ export async function loadRecoveryCardOverlayFacts(
     }).from(recoveryAnalyses).where(and(
       inArray(recoveryAnalyses.companyId, companyIds), inArray(recoveryAnalyses.missionId, missionIds),
       eq(recoveryAnalyses.status, "completed"), eq(recoveryAnalyses.shadow, false),
+      like(recoveryAnalyses.fingerprint, `%|${RECOVERY_ANALYST_PROMPT_VERSION}`),
     )).orderBy(desc(recoveryAnalyses.createdAt), desc(recoveryAnalyses.id)) : Promise.resolve([]),
     eventIds.length > 0 ? db.select({
       id: workflowTransitionEvents.id, companyId: workflowTransitionEvents.companyId,

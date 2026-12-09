@@ -145,7 +145,7 @@ describe("CARD-1c read-time recovery_analyses & legacy escalation overlay", () =
     await db.insert(recoveryAnalyses).values([
       {
         companyId: w.company.id, missionId: w.mission.id, workflowRunId: w.runB.id,
-        fingerprint: "fp-runB-live", status: "completed", shadow: false, model: "test", durationMs: 12,
+        fingerprint: "fp-runB-live|ko-v1", status: "completed", shadow: false, model: "test", durationMs: 12,
         options: [
           makeRegisteredOption("cancel_mission", "high", "Destructive fallback", "Cancel"),
           makeRegisteredOption("retry_source_issue", "low", "generate-image HTTP 502 일시 장애", "완료 단계를 보존하고 실패 단계만 재개하세요."),
@@ -153,14 +153,14 @@ describe("CARD-1c read-time recovery_analyses & legacy escalation overlay", () =
       },
       {
         companyId: w3.company.id, missionId: w3.mission.id, workflowRunId: w3.runB.id,
-        fingerprint: "fp-w3-live", status: "completed", shadow: false, model: "test", durationMs: 12,
+        fingerprint: "fp-w3-live|ko-v1", status: "completed", shadow: false, model: "test", durationMs: 12,
         options: [makeRegisteredOption("cancel_mission", "high", "High-risk only fallback", "Cancel")],
       },
     ]);
     const [w4, w5] = [await seedMissionWorld(), await seedMissionWorld()];
     await db.insert(recoveryAnalyses).values([
-      { companyId: w4.company.id, missionId: w4.mission.id, workflowRunId: w4.runB.id, fingerprint: "fp-w4", status: "completed", shadow: false, model: "test", durationMs: 10, options: [makeRegisteredOption("retry_source_issue", "low", "HTTP 502 malformed guard", "Resume")] },
-      { companyId: w5.company.id, missionId: w5.mission.id, workflowRunId: w5.runB.id, fingerprint: "fp-w5", status: "completed", shadow: false, model: "test", durationMs: 10, options: [makeRegisteredOption("retry_source_issue", "low", "Run-scoped only", "Should not leak to run-less card")] },
+      { companyId: w4.company.id, missionId: w4.mission.id, workflowRunId: w4.runB.id, fingerprint: "fp-w4|ko-v1", status: "completed", shadow: false, model: "test", durationMs: 10, options: [makeRegisteredOption("retry_source_issue", "low", "HTTP 502 malformed guard", "Resume")] },
+      { companyId: w5.company.id, missionId: w5.mission.id, workflowRunId: w5.runB.id, fingerprint: "fp-w5|ko-v1", status: "completed", shadow: false, model: "test", durationMs: 10, options: [makeRegisteredOption("retry_source_issue", "low", "Run-scoped only", "Should not leak to run-less card")] },
     ]);
     const malformedDef = makeDefinition({ recommendedRestart: true });
     delete (malformedDef.humanReview as unknown as Record<string, unknown>).interpretation;

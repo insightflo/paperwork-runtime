@@ -9,6 +9,8 @@ import { issueService } from "../services/issues.js";
 import { createOwnerActions } from "../services/missions/owner-actions.js";
 import { MAX_SOURCE_ANCHORS } from "../services/missions/unblock-source-eligibility.js";
 
+const heartbeatMock = vi.hoisted(() => ({ wakeup: vi.fn() }));
+vi.mock("../services/heartbeat.js", () => ({ heartbeatService: () => ({ wakeup: heartbeatMock.wakeup }) }));
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 
 const support = await getEmbeddedPostgresTestSupport();
