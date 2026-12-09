@@ -1,9 +1,14 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Missions } from "../pages/Missions";
+import { MissionFleetRadar } from "../components/missions/MissionFleetRadar";
 import { buildMissionUrlSearch, readMissionUrlState } from "../lib/missions-url-sync";
+import type { MissionListItem } from "../api/missions";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -238,5 +243,46 @@ describe("UI Round 4 Track A: Missions URL sync & status filter tabs", () => {
       remountedSort.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(window.location.search).toBe("?view=compact");
+  });
+
+  it("hides redundant status pills in MissionFleetRadar when hideStatusPills is set while keeping search and workflow controls", async () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const baseProps = {
+      missions: MISSIONS as unknown as MissionListItem[],
+      attentionMissionIds: new Set(["m-blocked"]),
+      radarStatus: "all" as const,
+      onRadarStatusChange: vi.fn(),
+      searchQuery: "",
+      onSearchQueryChange: vi.fn(),
+      workflowFilter: "all",
+      onWorkflowFilterChange: vi.fn(),
+    };
+    await act(async () => { root?.render(<MissionFleetRadar {...baseProps} hideStatusPills />); });
+    expect(host.querySelector('[aria-label="Radar status filters"]')).toBeNull();
+    expect(host.querySelectorAll("[data-radar-status]").length).toBe(0);
+    expect(host.querySelector('input[aria-label="Search missions"]')).not.toBeNull();
+    expect(host.querySelector('select[aria-label="Filter by workflow"]')).not.toBeNull();
+
+    await act(async () => { root?.render(<MissionFleetRadar {...baseProps} />); });
+    expect(host.querySelector('[aria-label="Radar status filters"]')).not.toBeNull();
+    expect(host.querySelectorAll("[data-radar-status]").length).toBe(6);
+  });
+
+  it("wires Missions to hide duplicate radar status pills and keeps Layout bottom clearance above StickyLiveRunDock", async () => {
+    const container = await mount();
+    expect(container.querySelector('[role="tablist"][aria-label="Mission status tabs"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Radar status filters"]')).toBeNull();
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const missionsSrc = readFileSync(path.resolve(testDir, "../pages/Missions.tsx"), "utf8");
+    const layoutSrc = readFileSync(path.resolve(testDir, "../components/Layout.tsx"), "utf8");
+    const chromeSrc = readFileSync(path.resolve(testDir, "../components/LayoutChrome.tsx"), "utf8");
+    expect(missionsSrc).toMatch(/<MissionFleetRadar\b[^>]*\bhideStatusPills\b/s);
+    expect(layoutSrc).toMatch(/<main\b[\s\S]*?\b(?:md:)?pb-(?:16|20)\b/);
+    expect(chromeSrc).toContain("bottom-[max(0.75rem,env(safe-area-inset-bottom))]");
+    expect(chromeSrc).not.toMatch(/\bslate-\d+/);
+    expect(chromeSrc).not.toMatch(/(?<![\w-])#[0-9a-fA-F]{3,8}\b/);
   });
 });

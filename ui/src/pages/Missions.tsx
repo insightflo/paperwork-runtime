@@ -632,8 +632,8 @@ export function Missions() {
         }}
       />
 
-      {/* Combo 1 Fleet Mission Radar: Status chips with live counts, search & workflow filter */}
       <MissionFleetRadar
+        hideStatusPills
         missions={fleetMissions}
         attentionMissionIds={attentionMissionIds}
         radarStatus={radarStatus}

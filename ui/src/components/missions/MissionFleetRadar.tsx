@@ -147,6 +147,7 @@ export interface MissionFleetRadarProps {
   workflowFilter: string;
   onWorkflowFilterChange: (next: string) => void;
   searchInputRef?: RefObject<HTMLInputElement | null>;
+  hideStatusPills?: boolean;
 }
 
 export function MissionFleetRadar({
@@ -159,6 +160,7 @@ export function MissionFleetRadar({
   workflowFilter,
   onWorkflowFilterChange,
   searchInputRef,
+  hideStatusPills = false,
 }: MissionFleetRadarProps) {
   const counts = useMemo(() => {
     const next: Record<RadarStatusBucket, number> = {
@@ -189,37 +191,39 @@ export function MissionFleetRadar({
       data-mission-radar
       className="tactile-card flex flex-wrap items-center gap-2 rounded-[12px] border border-border bg-card p-2.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] tabular-nums dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_-18px_rgba(0,0,0,0.85)]"
     >
-      <div
-        role="group"
-        aria-label="Radar status filters"
-        className="flex flex-wrap items-center gap-1"
-      >
-        {RADAR_CHIPS.map((chip) => {
-          const active = radarStatus === chip.key;
-          return (
-            <button
-              key={chip.key}
-              type="button"
-              data-radar-status={chip.key}
-              aria-pressed={active}
-              onClick={() => onRadarStatusChange(chip.key)}
-              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all whitespace-nowrap ${
-                active
-                  ? chip.activeChipClass
-                  : "border-transparent bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
-              }`}
-            >
-              {chip.key !== "all" && (
-                <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${chip.dotClass}`} />
-              )}
-              <span>{chip.label}</span>
-              <span className="font-mono text-[11px] font-extrabold tabular-nums">
-                {counts[chip.key]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {!hideStatusPills && (
+        <div
+          role="group"
+          aria-label="Radar status filters"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {RADAR_CHIPS.map((chip) => {
+            const active = radarStatus === chip.key;
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                data-radar-status={chip.key}
+                aria-pressed={active}
+                onClick={() => onRadarStatusChange(chip.key)}
+                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all whitespace-nowrap ${
+                  active
+                    ? chip.activeChipClass
+                    : "border-transparent bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                {chip.key !== "all" && (
+                  <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${chip.dotClass}`} />
+                )}
+                <span>{chip.label}</span>
+                <span className="font-mono text-[11px] font-extrabold tabular-nums">
+                  {counts[chip.key]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="relative min-w-[180px] flex-1 max-w-xs">
         <Search
