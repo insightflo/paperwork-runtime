@@ -24,10 +24,10 @@ import { ATTENTION_LABELS, ATTENTION_TONE, buildOperatorSections, continuationSt
 import { selectHumanOperatorSurface, type HumanOperatorRequestStateProblem, type HumanOperatorScope } from "../lib/human-operator-surface";
 import { filterOperatorSections, handleOperatorKeyDown, handleOperatorTablistKeyDown, OPERATOR_FILTER_TABS, sectionItemCount, type OperatorFilterTabId, type OptimisticDecisionStatus } from "../lib/human-operator-filter-tabs";
 
-const HAIRLINE_ROW = "rounded-xl border border-border bg-card text-card-foreground shadow-sm transition-colors hover:bg-muted";
-const PILL_CLASS = "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-semibold uppercase tracking-wide";
+const HAIRLINE_ROW = "min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm transition-colors hover:bg-muted";
+const PILL_CLASS = "inline-flex h-5 max-w-full shrink-0 items-center rounded-full px-2 text-[10px] font-semibold uppercase tracking-wide";
 const BADGE_PILL = cn(PILL_CLASS, "border border-border bg-muted text-muted-foreground");
-const EVIDENCE_TEXT = "whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-muted-foreground";
+const EVIDENCE_TEXT = "min-w-0 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-muted-foreground";
 const TAB_CLASS = "h-6 cursor-pointer rounded px-2 text-xs whitespace-nowrap transition-colors text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground";
 const FILTER_TAB_CLASS = "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const OPTIMISTIC_BADGE_CLASS = "mb-1 inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground";
@@ -97,7 +97,7 @@ function HumanOperatorRow({ request, card, requestState, requestStateProblem, sc
   </>);
   const evidenceBody = (<>
     <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{evidenceHeading}</p>
-    <p className="whitespace-pre-line font-mono text-xs leading-relaxed text-muted-foreground">{request.summary}</p>
+    <p className="min-w-0 whitespace-pre-line break-words font-mono text-xs leading-relaxed text-muted-foreground">{request.summary}</p>
     {summaryPanel}
     {requestReasons}
   </>);
@@ -138,18 +138,18 @@ function HumanOperatorRow({ request, card, requestState, requestStateProblem, sc
         : "";
     return (
       <li data-human-operator-lifecycle={scope.lifecycle} className={cn(HAIRLINE_ROW, "px-3 py-1.5")}>
-        <details data-human-operator-history-fold>
-          <summary className="flex min-w-0 cursor-pointer items-center gap-2 text-xs">
+        <details data-human-operator-history-fold className="min-w-0 max-w-full">
+          <summary className="flex min-w-0 max-w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:flex-nowrap">
             <StatusBadge status={scope.missionStatus ?? "unknown"} />
             <span data-human-input-card-badge className={BADGE_PILL}>{cardStatusBadge}</span>
-            <span className="min-w-0 truncate font-medium text-foreground">{request.title}</span>
-            {resultSummary && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{resultSummary}</span>}
+            <span className="min-w-0 max-w-full basis-full truncate font-medium text-foreground sm:basis-auto sm:flex-1">{request.title}</span>
+            {resultSummary && <span className="min-w-0 max-w-full break-words font-mono text-[11px] text-muted-foreground sm:max-w-[40%] sm:truncate">{resultSummary}</span>}
             {requestState.attention === true && <AttentionPill value="needed" />}
             {requestState.attention === false && <AttentionPill value="none" />}
             {requestState.attention === null && <AttentionPill value="unknown" />}
-            <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground">{formatRequestTime(decisionState.resolvedAt ?? decisionState.cancelledAt ?? request.timestamp)}</span>
+            <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{formatRequestTime(decisionState.resolvedAt ?? decisionState.cancelledAt ?? request.timestamp)}</span>
           </summary>
-          <div className="mt-2 space-y-1.5 border-t border-border pt-2">
+          <div className="mt-2 min-w-0 space-y-1.5 border-t border-border pt-2">
             <Button asChild variant="outline" size="sm" className="w-full shrink-0 lg:w-auto">
               <Link to={missionLink(request)}>{L(lang, { en: "Open mission", ko: "미션 열기" })}<ExternalLink className="ml-1.5 h-3.5 w-3.5" /></Link>
             </Button>
@@ -171,7 +171,7 @@ function HumanOperatorRow({ request, card, requestState, requestStateProblem, sc
             <StatusBadge status={scope.missionStatus ?? "unknown"} />
             <span data-human-input-card-badge className={BADGE_PILL}>{cardStatusBadge}</span>
             {(!requestState || requestState.attention === null) ? <AttentionPill value="unknown" /> : <AttentionPill value={requestState.attention ? "needed" : "none"} />}
-            <span className="font-mono text-[11px] text-muted-foreground">{formatRequestTime(request.timestamp)}</span>
+            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{formatRequestTime(request.timestamp)}</span>
           </div>
           <div>
             <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{request.title}</h2>
@@ -313,23 +313,23 @@ export function HumanOperator() {
   ];
 
   return (
-    <div data-pw-number-shortcuts="page" className="space-y-2 tabular-nums">
-      <div className="cockpit-strip w-full gap-0 rounded-xl border-border bg-card shadow-sm" role="group" aria-label={L(lang, { en: "Human operator queue", ko: "사람 운영자 대기열" })}>
+    <div data-pw-number-shortcuts="page" className="min-w-0 max-w-full space-y-2 tabular-nums">
+      <div data-human-operator-status-strip className="cockpit-strip grid h-auto w-full min-w-0 max-w-full grid-cols-2 gap-0 overflow-hidden rounded-xl border-border bg-card p-0 shadow-sm sm:h-7 sm:grid-cols-5 sm:px-2" role="group" aria-label={L(lang, { en: "Human operator queue", ko: "사람 운영자 대기열" })}>
         {stripCells.map((cell) => (
-          <div key={cell.label} className="cockpit-cell min-w-0 flex-1 justify-center">
-            <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${cell.dot}`} />
+          <div key={cell.label} className="cockpit-cell min-w-0 justify-center border-b border-border px-2.5 py-2 odd:border-l-0 sm:border-b-0 sm:px-2 sm:py-0 sm:odd:border-l sm:first:border-l-0 sm:first:pl-0">
+            <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${cell.dot}`} />
             <span className="truncate uppercase tracking-wide">{cell.label}</span>
-            <b className="ml-1">{cell.value}</b>
+            <b className="ml-1 tabular-nums">{cell.value}</b>
           </div>
         ))}
-        <div className="cockpit-cell min-w-0 shrink-0">
+        <div className="cockpit-cell col-span-2 min-w-0 justify-center border-l-0 px-2.5 py-2 sm:col-span-1 sm:border-l sm:px-2 sm:py-0">
           <span className="truncate uppercase tracking-wide">{L(lang, { en: "Displayed", ko: "표시" })}</span>
-          <b className="ml-1 text-[var(--pw-cobalt)]">{surface.displayedCount}</b>
+          <b className="ml-1 tabular-nums text-[var(--pw-cobalt)]">{surface.displayedCount}</b>
         </div>
       </div>
 
-      <div className="cockpit-toolbar h-10 rounded-xl border border-border bg-card px-2 shadow-sm">
-        <div role="group" aria-label={L(lang, { en: "Jump to a mission group", ko: "미션 그룹으로 이동" })} className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-muted p-0.5">
+      <div className="cockpit-toolbar h-auto min-h-10 min-w-0 max-w-full flex-wrap gap-y-1.5 rounded-xl border border-border bg-card px-2 py-1.5 shadow-sm sm:h-10 sm:flex-nowrap sm:py-0">
+        <div role="group" aria-label={L(lang, { en: "Jump to a mission group", ko: "미션 그룹으로 이동" })} className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted p-0.5 sm:shrink-0 sm:flex-nowrap">
           {visibleSections.map((s) => (
             <button key={s.lifecycle} type="button" className={TAB_CLASS}
               onClick={() => document.getElementById(`human-operator-${s.lifecycle}-heading`)?.scrollIntoView?.({ block: "start" })}>
@@ -337,18 +337,18 @@ export function HumanOperator() {
             </button>
           ))}
         </div>
-        <div className="ml-2 flex min-w-0 flex-1 items-center gap-2 text-[11px]">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px] sm:ml-2">
           <p aria-live="polite" className="shrink-0 font-semibold text-foreground">{displayedLabel}</p>
           <p data-human-operator-recent-window className="min-w-0 truncate text-muted-foreground" title={recentWindowNotice}>{recentWindowNotice}</p>
         </div>
-        <Button type="button" variant="outline" size="sm" className="ml-2 h-7 shrink-0 border-border bg-card px-2.5 text-xs text-foreground hover:bg-muted" onClick={() => void refreshAll()} disabled={isFetching}>
-          <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} aria-hidden="true" />
+        <Button type="button" variant="outline" size="sm" className="ml-auto h-7 shrink-0 border-border bg-card px-2.5 text-xs text-foreground hover:bg-muted sm:ml-2" onClick={() => void refreshAll()} disabled={isFetching}>
+          <RefreshCw className={`mr-1.5 size-3.5 ${isFetching ? "animate-spin" : ""}`} aria-hidden="true" />
           {isFetching ? "Refreshing" : "Refresh"}
         </Button>
       </div>
 
-      <div data-human-operator-filter-bar className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs shadow-sm">
-        <div role="tablist" aria-label={L(lang, { en: "Filter operator queue", ko: "운영자 대기열 필터" })} data-human-operator-filter-tabs className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-muted p-0.5" onKeyDown={(e) => handleOperatorTablistKeyDown(e, activeTab, setActiveTab)}>
+      <div data-human-operator-filter-bar className="flex min-w-0 max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs shadow-sm">
+        <div role="tablist" aria-label={L(lang, { en: "Filter operator queue", ko: "운영자 대기열 필터" })} data-human-operator-filter-tabs className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-muted p-0.5 sm:shrink-0 sm:flex-nowrap" onKeyDown={(e) => handleOperatorTablistKeyDown(e, activeTab, setActiveTab)}>
           {OPERATOR_FILTER_TABS.map((tab) => (
             <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id} data-human-operator-tab={tab.id} onClick={() => setActiveTab(tab.id)} className={cn(FILTER_TAB_CLASS, activeTab === tab.id ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
               <span>{L(lang, tab.label)}</span>
@@ -357,7 +357,7 @@ export function HumanOperator() {
             </button>
           ))}
         </div>
-        <div className="flex min-w-[180px] flex-1 items-center gap-2">
+        <div className="flex min-w-0 w-full flex-1 items-center gap-2 sm:w-auto sm:min-w-[180px]">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <label htmlFor="human-operator-quick-filter" className="sr-only">{L(lang, { en: "Filter pending cards and requests", ko: "대기 카드 및 요청 필터" })}</label>
           <input ref={searchInputRef} id="human-operator-quick-filter" data-human-operator-filter-input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={L(lang, { en: "Filter by title, symptom, mission, agent, or ID… (/)", ko: "제목, 증상, 미션, 에이전트 또는 ID로 필터… (/)" })} aria-label={L(lang, { en: "Filter pending cards and requests", ko: "대기 카드 및 요청 필터" })} className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" />
@@ -380,7 +380,7 @@ export function HumanOperator() {
         const count = sectionItemCount(data);
         const headingId = `human-operator-${lifecycle}-heading`;
         return (
-          <section key={lifecycle} aria-labelledby={headingId} className="scroll-mt-2 space-y-1.5">
+          <section key={lifecycle} aria-labelledby={headingId} className="min-w-0 max-w-full scroll-mt-2 space-y-1.5">
             <h2 id={headingId} className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
               {title} <b className="font-mono text-[10px] font-medium text-[var(--pw-cobalt)]">{count}</b>
               <span className="sr-only">{L(lang, { en: `${count} displayed`, ko: `${count}개 표시` })}</span>
@@ -401,7 +401,7 @@ export function HumanOperator() {
               </div>
             )}
             {lifecycle === "active" && <ExternalAutomationApprovals />}
-            {data.requests.length > 0 && <ul className="space-y-1.5">{data.requests.map((row) => <HumanOperatorRow key={row.request.id} {...row} optimisticStatus={row.card ? optimisticDecisions[row.card.id] : undefined} onResolve={resolveDecision} />)}</ul>}
+            {data.requests.length > 0 && <ul className="min-w-0 max-w-full space-y-1.5">{data.requests.map((row) => <HumanOperatorRow key={row.request.id} {...row} optimisticStatus={row.card ? optimisticDecisions[row.card.id] : undefined} onResolve={resolveDecision} />)}</ul>}
             {hasActiveFilter && surface.displayedCount > 0 && filteredDisplayedCount === 0 && lifecycle === "active" && (
               <div data-human-operator-filter-empty className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-3 text-sm">
                 <p className="text-pretty text-muted-foreground">{trimmedQuery ? L(lang, { en: `No matches for "${trimmedQuery}".`, ko: `"${trimmedQuery}"에 일치하는 항목이 없습니다.` }) : L(lang, { en: "No items in this view.", ko: "이 탭에 표시할 항목이 없습니다." })}</p>
