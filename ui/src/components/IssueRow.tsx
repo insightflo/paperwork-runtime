@@ -57,8 +57,8 @@ export function IssueRow({
       data-density={density}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "flex items-start border-b border-border pl-2 pr-3 no-underline text-inherit transition-colors hover:bg-accent/50 last:border-b-0 sm:items-center sm:pl-2",
-        density === "compact" ? "gap-1.5 py-1 text-xs sm:py-1" : "gap-2 py-2.5 text-sm sm:py-2",
+        "flex min-h-12 items-start border-b border-border pl-2 pr-3 no-underline text-inherit transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring last:border-b-0 sm:min-h-0 sm:items-center sm:pl-2",
+        density === "compact" ? "gap-2 py-2 text-xs sm:gap-1.5 sm:py-1" : "gap-2.5 py-3 text-sm sm:gap-2 sm:py-2",
         selected && "bg-accent/40",
         className,
       )}
@@ -81,27 +81,31 @@ export function IssueRow({
               onToggleSelect!(issue.id, event.shiftKey);
             }
           }}
-          className={cn(
-            "mt-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:mt-0",
-            selected
-              ? "border-primary bg-primary text-primary-foreground"
-              : "border-input bg-background text-transparent hover:border-ring",
-          )}
+          className="group/check -my-2 -ml-1 inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:my-0 sm:ml-0 sm:min-h-0 sm:min-w-0 sm:size-4"
         >
-          {selected ? <Check className="size-3" aria-hidden="true" /> : null}
+          <span
+            className={cn(
+              "inline-flex size-4 items-center justify-center rounded-[4px] border transition-colors",
+              selected
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-input bg-background text-transparent group-hover/check:border-ring",
+            )}
+          >
+            {selected ? <Check className="size-3" aria-hidden="true" /> : null}
+          </span>
         </button>
       ) : null}
-      <span className="shrink-0 pt-px sm:hidden">
+      <span className="flex shrink-0 items-center pt-0.5 sm:hidden">
         {mobileLeading ?? <StatusIcon status={issue.status} />}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1 sm:contents">
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5 sm:contents">
         <span className={cn(
-          "line-clamp-2 sm:order-2 sm:min-w-0 sm:flex-1 sm:truncate sm:line-clamp-none",
+          "line-clamp-2 leading-snug sm:order-2 sm:min-w-0 sm:flex-1 sm:truncate sm:line-clamp-none sm:leading-normal",
           density === "compact" ? "text-xs" : "text-sm",
         )}>
           {issue.title}
         </span>
-        <span className="flex items-center gap-2 sm:order-1 sm:shrink-0">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:order-1 sm:flex-nowrap sm:shrink-0">
           {desktopLeadingSpacer && !showSelect ? (
             <span className="hidden w-3.5 shrink-0 sm:block" />
           ) : null}
@@ -113,17 +117,19 @@ export function IssueRow({
               <span className="hidden shrink-0 sm:inline-flex">
                 <StatusIcon status={issue.status} />
               </span>
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                 {identifier}
               </span>
             </>
           )}
           {mobileMeta ? (
             <>
-              <span className="text-xs text-muted-foreground sm:hidden" aria-hidden="true">
+              <span className="text-xs text-muted-foreground/70 sm:hidden" aria-hidden="true">
                 &middot;
               </span>
-              <span className="text-xs text-muted-foreground sm:hidden">{mobileMeta}</span>
+              <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground sm:hidden">
+                {mobileMeta}
+              </span>
             </>
           ) : null}
         </span>
@@ -132,12 +138,12 @@ export function IssueRow({
         <span className="ml-auto hidden shrink-0 items-center gap-2 sm:order-3 sm:flex sm:gap-3">
           {desktopTrailing}
           {trailingMeta ? (
-            <span className="text-xs text-muted-foreground">{trailingMeta}</span>
+            <span className="text-xs tabular-nums text-muted-foreground">{trailingMeta}</span>
           ) : null}
         </span>
       ) : null}
       {showUnreadSlot ? (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center self-center">
+        <span className="inline-flex size-4 shrink-0 items-center justify-center self-center">
           {showUnreadDot ? (
             <button
               type="button"
@@ -153,18 +159,18 @@ export function IssueRow({
                   onMarkRead?.();
                 }
               }}
-              className="inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors hover:bg-blue-500/20"
+              className="-mr-2 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full transition-colors hover:bg-[var(--pw-cobalt-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:mr-0 sm:min-h-0 sm:min-w-0 sm:size-4"
               aria-label="Mark as read"
             >
               <span
                 className={cn(
-                  "block h-2 w-2 rounded-full bg-blue-600 transition-opacity duration-300 dark:bg-blue-400",
+                  "block size-2 rounded-full bg-[var(--pw-cobalt)] transition-opacity duration-200",
                   unreadState === "fading" ? "opacity-0" : "opacity-100",
                 )}
               />
             </button>
           ) : (
-            <span className="inline-flex h-4 w-4" aria-hidden="true" />
+            <span className="inline-flex size-4" aria-hidden="true" />
           )}
         </span>
       ) : null}

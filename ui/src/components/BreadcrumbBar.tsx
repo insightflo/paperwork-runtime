@@ -27,11 +27,11 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Fragment, type ReactNode } from "react";
 
-// 48px Combo 1 Tactile Cockpit command header: [sidebar toggle + prefix/crumbs + live chip] | ⌘K search | status/action slot.
+// 48px Combo 1 Tactile Cockpit command header: mobile flex [toggle + crumbs | actions], md+ 3-col with centered ⌘K search.
 const headerClassName =
-  "h-12 shrink-0 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-slate-200/90 bg-white/90 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-sm px-3 md:px-4 dark:border-[#242d3f] dark:bg-[#0b0e14]/95 dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]";
+  "h-12 shrink-0 flex items-center justify-between gap-2 md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:gap-3 border-b border-border bg-card/90 text-foreground shadow-xs backdrop-blur-sm px-2 sm:px-3 md:px-4";
 
-const crumbSeparatorClassName = "text-slate-400 dark:text-[#4a5670] [&>svg]:size-3 [&>svg]:stroke-[1.75]";
+const crumbSeparatorClassName = "text-muted-foreground/60 [&>svg]:size-3 [&>svg]:stroke-[1.75]";
 
 const LIVE_STATUS_META: Record<LiveConnectionState, { label: string; title: string; chipClass: string; dotClass: string }> = {
   connected: {
@@ -71,18 +71,18 @@ export function BreadcrumbBar() {
       type="button"
       variant="ghost"
       size="icon-sm"
-      className="-ml-1 shrink-0 text-slate-500 hover:bg-slate-100 hover:text-[var(--pw-cobalt)] dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-[var(--pw-cobalt)]"
+      className="-ml-1 min-h-11 min-w-11 shrink-0 text-muted-foreground hover:bg-accent hover:text-[var(--pw-cobalt)] sm:min-h-8 sm:min-w-8 sm:size-8"
       onClick={toggleSidebar}
       aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
       title="Toggle sidebar ([)"
       aria-expanded={sidebarOpen}
     >
       {isMobile ? (
-        <Menu className="h-5 w-5" />
+        <Menu className="size-5" aria-hidden="true" />
       ) : sidebarOpen ? (
-        <PanelLeftClose className="h-4 w-4" />
+        <PanelLeftClose className="size-4" aria-hidden="true" />
       ) : (
-        <PanelLeftOpen className="h-4 w-4" />
+        <PanelLeftOpen className="size-4" aria-hidden="true" />
       )}
     </Button>
   );
@@ -95,13 +95,13 @@ export function BreadcrumbBar() {
       aria-label="Open command palette"
       aria-keyshortcuts="Meta+K"
       title="Search missions, agents, approvals… (⌘K)"
-      className="hidden h-[30px] w-[clamp(220px,32vw,420px)] justify-start gap-2 rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 text-xs font-normal text-slate-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900 md:flex dark:border-white/[0.08] dark:bg-[#0d111a] dark:bg-[linear-gradient(180deg,#131926,#0d111a)] dark:text-slate-400 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.3)] dark:hover:border-white/[0.15] dark:hover:bg-[#131926] dark:hover:text-slate-100"
+      className="hidden h-[30px] w-[clamp(220px,32vw,420px)] justify-start gap-2 rounded-lg border border-border bg-muted/70 px-2.5 text-xs font-normal text-muted-foreground shadow-xs transition-colors hover:border-ring/40 hover:bg-card hover:text-foreground md:flex"
     >
-      <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pw-cobalt)]" />
+      <Search className="size-3.5 shrink-0 text-[var(--pw-cobalt)]" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate text-left">Search missions, agents, approvals…</span>
       <kbd
         aria-hidden="true"
-        className="ml-auto shrink-0 rounded border border-slate-200 bg-white px-1.5 py-px font-mono text-[10px] leading-[1.4] text-slate-500 tabular-nums shadow-[inset_0_-1px_0_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-slate-300 dark:shadow-[inset_0_-1px_0_rgba(0,0,0,0.4)]"
+        className="ml-auto shrink-0 rounded border border-border bg-card px-1.5 py-px font-mono text-[10px] leading-[1.4] text-muted-foreground tabular-nums shadow-xs"
       >
         ⌘K
       </kbd>
@@ -114,11 +114,11 @@ export function BreadcrumbBar() {
       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         {companyPrefix && (
           <>
-            <span className="shrink-0 font-mono text-xs font-medium text-slate-400 dark:text-[#627089]">{companyPrefix}</span>
-            <span aria-hidden="true" className="shrink-0 text-xs text-slate-300 dark:text-white/20">/</span>
+            <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground">{companyPrefix}</span>
+            <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/50">/</span>
           </>
         )}
-        <h1 className="truncate text-sm font-semibold uppercase tracking-wider text-slate-900 tabular-nums dark:text-slate-100">{breadcrumbs[0].label}</h1>
+        <h1 className="truncate text-sm font-semibold uppercase tracking-wider text-foreground tabular-nums">{breadcrumbs[0].label}</h1>
       </div>
     );
   } else if (breadcrumbs.length > 1) {
@@ -126,8 +126,8 @@ export function BreadcrumbBar() {
       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         {companyPrefix && (
           <>
-            <span className="shrink-0 font-mono text-xs font-medium text-slate-400 dark:text-[#627089]">{companyPrefix}</span>
-            <span aria-hidden="true" className="shrink-0 text-xs text-slate-300 dark:text-white/20">/</span>
+            <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground">{companyPrefix}</span>
+            <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/50">/</span>
           </>
         )}
         <Breadcrumb className="min-w-0 overflow-hidden">
@@ -139,9 +139,9 @@ export function BreadcrumbBar() {
                   {i > 0 && <BreadcrumbSeparator className={crumbSeparatorClassName} />}
                   <BreadcrumbItem className={isLast ? "min-w-0" : "shrink-0"}>
                     {isLast || !crumb.href ? (
-                      <BreadcrumbPage className="truncate font-semibold text-slate-900 dark:text-slate-100">{crumb.label}</BreadcrumbPage>
+                      <BreadcrumbPage className="truncate font-semibold text-foreground">{crumb.label}</BreadcrumbPage>
                     ) : (
-                      <BreadcrumbLink asChild className="text-slate-500 hover:text-[var(--pw-cobalt)] dark:text-slate-400 dark:hover:text-[var(--pw-cobalt)]">
+                      <BreadcrumbLink asChild className="text-muted-foreground hover:text-[var(--pw-cobalt)]">
                         <Link to={crumb.href}>{crumb.label}</Link>
                       </BreadcrumbLink>
                     )}
@@ -157,7 +157,7 @@ export function BreadcrumbBar() {
 
   return (
     <div className={headerClassName}>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         {menuButton}
         {crumbs}
         {breadcrumbs.length > 0 && (
@@ -177,7 +177,7 @@ export function BreadcrumbBar() {
         )}
       </div>
       {searchButton}
-      <div className="flex min-w-0 items-center justify-end gap-1.5">
+      <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5 md:min-w-0">
         {showQuickCreate && dialog && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -186,49 +186,49 @@ export function BreadcrumbBar() {
                 size="icon-sm"
                 aria-label="Quick create"
                 title="Quick create"
-                className="h-7 w-7 shrink-0 rounded-lg border border-blue-600/25 bg-blue-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_1px_2px_rgba(37,99,235,0.2)] transition-colors hover:bg-blue-500 dark:border-[var(--pw-cobalt)]/40 dark:bg-blue-600 dark:text-[#f8fafc] dark:hover:bg-[#3b82f6]"
+                className="min-h-11 min-w-11 shrink-0 rounded-lg border border-primary/25 bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 sm:min-h-8 sm:min-w-8 sm:size-8 md:size-7"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="size-3.5" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
               sideOffset={6}
-              className="w-52 rounded-xl border-slate-200/90 bg-white/95 p-1 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-white/10 dark:bg-card/95 dark:text-slate-100 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_16px_40px_rgba(0,0,0,0.55)]"
+              className="w-52 rounded-xl border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-md"
             >
-              <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+              <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                 Quick create
               </DropdownMenuLabel>
-              <DropdownMenuSeparator className="bg-slate-200/80 dark:bg-white/[0.08]" />
+              <DropdownMenuSeparator className="bg-border" />
               <DropdownMenuItem
-                className="cursor-pointer rounded-lg text-xs"
+                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewMission()}
               >
-                <Rocket className="h-3.5 w-3.5 text-[var(--pw-cobalt)]" />
+                <Rocket className="size-3.5 text-[var(--pw-cobalt)]" aria-hidden="true" />
                 New Mission
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="cursor-pointer rounded-lg text-xs"
+                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewIssue()}
               >
-                <SquarePen className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" />
+                <SquarePen className="size-3.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
                 New Work Item
-                <kbd className="ml-auto rounded border border-slate-200 bg-slate-50 px-1 py-px font-mono text-[10px] text-slate-500 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-400">
+                <kbd aria-hidden="true" className="ml-auto rounded border border-border bg-muted px-1 py-px font-mono text-[10px] text-muted-foreground">
                   C
                 </kbd>
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="cursor-pointer rounded-lg text-xs"
+                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewAgent()}
               >
-                <Bot className="h-3.5 w-3.5 text-amber-600 dark:text-[#f59e0b]" />
+                <Bot className="size-3.5 text-[var(--pw-token-warning)]" aria-hidden="true" />
                 New Agent
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="cursor-pointer rounded-lg text-xs"
+                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewProject()}
               >
-                <FolderKanban className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                <FolderKanban className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 New Work Context
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -241,9 +241,9 @@ export function BreadcrumbBar() {
           onClick={openCommandPalette}
           aria-label="Search"
           title="Search (⌘K)"
-          className="h-7 w-7 shrink-0 text-slate-500 hover:bg-slate-100 hover:text-slate-900 md:hidden dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100"
+          className="min-h-11 min-w-11 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground sm:min-h-8 sm:min-w-8 sm:size-8 md:hidden"
         >
-          <Search className="h-4 w-4" />
+          <Search className="size-4" aria-hidden="true" />
         </Button>
       </div>
     </div>
