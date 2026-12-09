@@ -43,22 +43,29 @@ export function FleetConcurrencyDrawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-foreground/40 backdrop-blur-sm">
+    <div
+      data-fleet-concurrency-drawer-backdrop
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/40 backdrop-blur-sm md:items-stretch md:justify-end"
+    >
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={drawerTitle}
         data-testid="fleet-concurrency-drawer"
-        className="flex h-full w-full max-w-xl flex-col border-l border-border bg-card text-card-foreground shadow-2xl"
+        className="flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl md:h-dvh md:max-h-none md:max-w-xl md:rounded-none md:border-t-0 md:border-l"
       >
-        <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+        <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-border md:hidden" aria-hidden="true" />
+        <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3.5 md:px-5 md:py-4">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-secondary-foreground">
-              <Layers className="h-4 w-4" aria-hidden />
+            <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-secondary-foreground">
+              <Layers className="size-4" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold tracking-tight">{drawerTitle}</h2>
-              {headline ? <p className="mt-1 text-sm leading-5 text-muted-foreground">{headline}</p> : null}
+              <h2 className="truncate text-balance text-sm font-semibold">{drawerTitle}</h2>
+              {headline ? <p className="mt-1 text-pretty text-sm leading-5 text-muted-foreground">{headline}</p> : null}
             </div>
           </div>
 
@@ -67,9 +74,9 @@ export function FleetConcurrencyDrawer({
               <a
                 href={csvExportUrl}
                 download="queue-telemetry.csv"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-secondary px-2.5 text-xs font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border bg-secondary px-3 text-xs font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 md:px-2.5"
               >
-                <Download className="h-3.5 w-3.5" aria-hidden />
+                <Download className="size-3.5" aria-hidden="true" />
                 CSV
               </a>
             ) : null}
@@ -77,14 +84,14 @@ export function FleetConcurrencyDrawer({
               type="button"
               aria-label="닫기"
               onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+              className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <X className="h-4 w-4" aria-hidden />
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-5">{children}</div>
       </aside>
     </div>
   );

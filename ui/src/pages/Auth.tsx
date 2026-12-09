@@ -13,7 +13,7 @@ const PASSWORD_MIN_LENGTH = 10;
 const PASSWORD_HINT = "Use at least 10 characters.";
 const RESET_PASSWORD_LENGTH_ERROR = "New password must be at least 10 characters.";
 const inputClass =
-  "w-full rounded-lg border border-[#1f1b16]/12 bg-[#faf7f0] px-3 py-2 text-sm text-[#1f1b16] outline-none transition-colors placeholder:text-[#9a9184] focus:border-[#9a3b2e]/60 focus:ring-2 focus:ring-[#9a3b2e]/20 dark:border-[#f3eee4]/12 dark:bg-[#171412] dark:text-[#f3eee4] dark:placeholder:text-[#a89f93]/70 dark:focus:border-[#c85a48]/60 dark:focus:ring-[#c85a48]/25";
+  "w-full rounded-lg border border-input bg-background/60 px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/60 focus:ring-2 focus:ring-ring/20 dark:bg-background";
 const copy: Record<AuthMode, { title: string; body: string; submit: string }> = {
   sign_in: { title: "Sign in to Paperwork", body: "Use your email and password to access this instance.", submit: "Sign In" },
   sign_up: { title: "Create your Paperwork account", body: "Create an account for this instance. Email confirmation is not required in v1.", submit: "Create Account" },
@@ -21,24 +21,24 @@ const copy: Record<AuthMode, { title: string; body: string; submit: string }> = 
   reset_password: { title: "Choose a new password", body: "Enter a new password with at least 10 characters.", submit: "Reset Password" },
 };
 const brandItems = [
-  { title: "Workflow orchestration", body: "Coordinate missions, approvals, and execution state in one operating layer.", accent: "border-[#9a3b2e]/50 bg-[#9a3b2e]/20 text-[#e29a8a]" },
-  { title: "Multi-user RBAC", body: "Give people and agents differentiated permissions inside company boundaries.", accent: "border-[#4f7d5a]/50 bg-[#4f7d5a]/20 text-[#9cc7a6]" },
-  { title: "Controlled bot terminals", body: "Operate worker terminals through centrally governed execution controls.", accent: "border-[#b8863b]/50 bg-[#b8863b]/20 text-[#dcb67a]" },
+  { title: "Workflow orchestration", body: "Coordinate missions, approvals, and execution state in one operating layer.", accent: "border-[var(--pw-token-accent)]/40 bg-[var(--pw-token-accent-soft)] text-[var(--pw-token-accent-text)]" },
+  { title: "Multi-user RBAC", body: "Give people and agents differentiated permissions inside company boundaries.", accent: "border-[var(--pw-token-success)]/40 bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]" },
+  { title: "Controlled bot terminals", body: "Operate worker terminals through centrally governed execution controls.", accent: "border-[var(--pw-token-warning)]/40 bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)]" },
 ];
 
 function Field({ id, label, hint, invalid, ...props }: InputHTMLAttributes<HTMLInputElement> & { id: string; label: string; hint?: string; invalid?: boolean }) {
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#6b6257] dark:text-[#a89f93]">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label}</label>
       <input id={id} name={id} className={inputClass} aria-invalid={invalid || undefined}
         aria-describedby={[hint ? `${id}-hint` : null, invalid ? "auth-error" : null].filter(Boolean).join(" ") || undefined} {...props} />
-      {hint && <p id={`${id}-hint`} className="mt-1.5 text-xs text-[#6b6257] dark:text-[#a89f93]">{hint}</p>}
+      {hint && <p id={`${id}-hint`} className="mt-1.5 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
 
 function ProviderBadge({ id }: { id: string }) {
-  const iconClass = "h-4 w-4";
+  const iconClass = "size-4";
   const icons: Record<string, ReactNode> = {
     google: <svg viewBox="0 0 24 24" className={iconClass} aria-hidden="true"><path fill="currentColor" d="M12.545 10.239v3.821h5.445c-.712 2.315-2.647 3.972-5.445 3.972-3.332 0-6.033-2.701-6.033-6.032s2.701-6.032 6.033-6.032c1.498 0 2.866.549 3.921 1.453l2.814-2.814C17.503 2.988 15.139 2 12.545 2 7.021 2 2.543 6.477 2.543 12s4.478 10 10.002 10c8.396 0 10.249-7.85 9.426-11.761L12.545 10.239z"/></svg>,
     github: <Github className={iconClass} aria-hidden="true" />,
@@ -46,7 +46,7 @@ function ProviderBadge({ id }: { id: string }) {
     oidc: <Fingerprint className={iconClass} aria-hidden="true" />,
   };
   return (
-    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#1f1b16]/12 bg-[#f6f1e7] text-[#1f1b16] shadow-xs dark:border-[#f3eee4]/12 dark:bg-[#171412] dark:text-[#f3eee4]">
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-foreground shadow-xs">
       {icons[id.toLowerCase()] ?? <LogIn className={iconClass} aria-hidden="true" />}
     </span>
   );
@@ -153,9 +153,9 @@ export function AuthPage() {
 
   if (isSessionLoading) {
     return (
-      <div className="fixed inset-0 flex items-center justify-center bg-[#f3eee4] dark:bg-[#171412]">
-        <div className="tactile-card inline-flex items-center gap-2.5 rounded-xl border border-[#1f1b16]/10 bg-[#faf7f0] px-4 py-2.5 text-sm text-[#6b6257] shadow-xs dark:border-[#f3eee4]/10 dark:bg-[#1f1b16] dark:text-[#a89f93] dark:shadow-[inset_0_1px_0_rgba(243,238,228,0.06)]">
-          <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-[#4f7d5a] dark:bg-[#7fae8a]" />
+      <div className="fixed inset-0 flex items-center justify-center bg-background">
+        <div className="tactile-card inline-flex items-center gap-2.5 rounded-xl border border-border bg-card px-4 py-2.5 text-sm text-muted-foreground shadow-xs">
+          <span aria-hidden className="size-2 animate-pulse rounded-full bg-[var(--pw-token-success)]" />
           <p>Loading…</p>
         </div>
       </div>
@@ -163,22 +163,22 @@ export function AuthPage() {
   }
 
   return (
-    <div className="fixed inset-0 flex bg-[#f3eee4] text-[#1f1b16] dark:bg-[#171412] dark:text-[#f3eee4]">
+    <div className="fixed inset-0 flex bg-background text-foreground">
       <div className="flex w-full flex-col overflow-y-auto md:w-1/2">
         <div className="mx-auto my-auto w-full max-w-md px-6 py-10 sm:px-8">
-          <div className="tactile-card rounded-2xl border border-[#1f1b16]/10 bg-[#faf7f0] p-7 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_3px_rgba(31,27,22,0.06)] dark:border-[#f3eee4]/10 dark:bg-[#1f1b16] dark:shadow-[inset_0_1px_0_rgba(243,238,228,0.06),0_18px_48px_-20px_rgba(0,0,0,0.85)] sm:p-8">
+          <div className="tactile-card rounded-2xl border border-border bg-card p-7 text-card-foreground shadow-sm sm:p-8">
             <div className="mb-7 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <PapercompanyLogoIcon className="h-7 w-7" />
-                <span className="text-sm font-semibold tracking-tight text-[#1f1b16] dark:text-[#f3eee4]">Paperwork</span>
+                <PapercompanyLogoIcon className="size-7" />
+                <span className="text-sm font-semibold tracking-tight text-foreground">Paperwork</span>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#4f7d5a]/35 bg-[#4f7d5a]/12 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#3f6a4c] dark:border-[#7fae8a]/35 dark:bg-[#7fae8a]/12 dark:text-[#a9d2b3]">
-                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#4f7d5a] shadow-[0_0_6px_rgba(79,125,90,0.75)] dark:bg-[#7fae8a]" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--pw-token-success-text)]">
+                <span aria-hidden className="size-1.5 rounded-full bg-[var(--pw-token-success)]" />
                 Auth Gateway
               </span>
             </div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#1f1b16] dark:text-[#f3eee4]">{copy[mode].title}</h1>
-            <p className="mt-1.5 text-sm text-[#6b6257] dark:text-[#a89f93]">{copy[mode].body}</p>
+            <h1 className="text-xl font-semibold tracking-tight text-balance text-foreground">{copy[mode].title}</h1>
+            <p className="mt-1.5 text-sm text-pretty text-muted-foreground">{copy[mode].body}</p>
             <form
               className="mt-6 space-y-4"
               onSubmit={(event) => {
@@ -215,65 +215,62 @@ export function AuthPage() {
               )}
               {mode === "sign_in" && (
                 <div className="text-right">
-                  <button type="button" className="text-xs font-medium text-[#6b6257] underline underline-offset-2 transition-colors hover:text-[#9a3b2e] dark:text-[#a89f93] dark:hover:text-[#e29a8a]" onClick={() => switchMode("forgot_password")}>Forgot password?</button>
+                  <button type="button" className="text-xs font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode("forgot_password")}>Forgot password?</button>
                 </div>
               )}
-              {error && <p id="auth-error" role="alert" className="rounded-lg border border-[#9a3b2e]/35 bg-[#9a3b2e]/10 px-3 py-2 text-xs text-[#8a3327] dark:border-[#c85a48]/40 dark:bg-[#c85a48]/12 dark:text-[#e8a090]">{error}</p>}
-              {notice && <p role="status" aria-live="polite" className="rounded-lg border border-[#4f7d5a]/35 bg-[#4f7d5a]/12 px-3 py-2 text-xs text-[#3f6a4c] dark:border-[#7fae8a]/35 dark:bg-[#7fae8a]/12 dark:text-[#a9d2b3]">{notice}</p>}
+              {error && <p id="auth-error" role="alert" className="rounded-lg border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 py-2 text-xs text-[var(--pw-token-danger-text)]">{error}</p>}
+              {notice && <p role="status" aria-live="polite" className="rounded-lg border border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] px-3 py-2 text-xs text-[var(--pw-token-success-text)]">{notice}</p>}
               <Button
                 type="submit"
                 disabled={mutation.isPending}
                 aria-disabled={!hasRequiredFields || mutation.isPending}
-                className={`h-10 w-full rounded-lg bg-[#9a3b2e] text-[#faf7f0] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#c85a48] ${!hasRequiredFields && !mutation.isPending ? "opacity-50" : ""}`}
+                className={`h-10 w-full rounded-lg bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 ${!hasRequiredFields && !mutation.isPending ? "opacity-50" : ""}`}
               >
                 {mutation.isPending ? "Working…" : copy[mode].submit}
               </Button>
             </form>
             {showSocial && (
               <div className="mt-6">
-                <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-[#6b6257] dark:text-[#a89f93]">
-                  <span className="h-px flex-1 bg-[#1f1b16]/12 dark:bg-[#f3eee4]/10" /><span>or continue with</span><span className="h-px flex-1 bg-[#1f1b16]/12 dark:bg-[#f3eee4]/10" />
+                <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                  <span className="h-px flex-1 bg-border" /><span>or continue with</span><span className="h-px flex-1 bg-border" />
                 </div>
                 <div className="mt-4 space-y-2">
                   {socialProviders.map((provider) => (
-                    <Button key={provider.id} type="button" variant="outline" data-auth-provider={provider.id} className="h-10 w-full justify-start rounded-lg border-border/80 bg-card/70 px-3 shadow-none transition-colors hover:border-primary/50 hover:bg-accent/60 dark:border-border/80 dark:bg-card/70 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] dark:hover:border-primary/50 dark:hover:bg-accent/60" disabled={socialMutation.isPending} onClick={() => socialMutation.mutate(provider.id)}>
+                    <Button key={provider.id} type="button" variant="outline" data-auth-provider={provider.id} className="h-10 w-full justify-start rounded-lg border-border/80 bg-card/70 px-3 shadow-none transition-colors hover:border-primary/50 hover:bg-accent/60" disabled={socialMutation.isPending} onClick={() => socialMutation.mutate(provider.id)}>
                       <ProviderBadge id={provider.id} /><span className="truncate">Continue with {provider.label}</span>
                     </Button>
                   ))}
                 </div>
               </div>
             )}
-            <div className="mt-6 border-t border-[#1f1b16]/10 pt-5 text-sm text-[#6b6257] dark:border-[#f3eee4]/8 dark:text-[#a89f93]">
+            <div className="mt-6 border-t border-border pt-5 text-sm text-muted-foreground">
               {mode === "sign_in" || mode === "sign_up" ? (
                 <>
                   {mode === "sign_in" ? "Need an account?" : "Already have an account?"}{" "}
-                  <button type="button" className="font-medium text-[#1f1b16] underline underline-offset-2 transition-colors hover:text-[#9a3b2e] dark:text-[#f3eee4] dark:hover:text-[#e29a8a]" onClick={() => switchMode(mode === "sign_in" ? "sign_up" : "sign_in")}>{mode === "sign_in" ? "Create one" : "Sign in"}</button>
+                  <button type="button" className="font-medium text-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode(mode === "sign_in" ? "sign_up" : "sign_in")}>{mode === "sign_in" ? "Create one" : "Sign in"}</button>
                 </>
               ) : (
-                <button type="button" className="font-medium text-[#1f1b16] underline underline-offset-2 transition-colors hover:text-[#9a3b2e] dark:text-[#f3eee4] dark:hover:text-[#e29a8a]" onClick={() => switchMode("sign_in")}>Back to sign in</button>
+                <button type="button" className="font-medium text-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode("sign_in")}>Back to sign in</button>
               )}
             </div>
           </div>
         </div>
       </div>
-      <div
-        className="relative hidden w-1/2 overflow-hidden border-l border-[#1f1b16]/10 bg-[#171412] text-[#f3eee4] md:flex"
-        style={{ backgroundImage: "radial-gradient(640px 280px at 20% 0%, rgba(154, 59, 46, 0.16), transparent 70%), radial-gradient(560px 260px at 88% 8%, rgba(79, 125, 90, 0.14), transparent 72%)" }}
-      >
+      <div className="dark relative hidden w-1/2 overflow-hidden border-l border-border bg-background text-foreground md:flex">
         <div className="m-auto w-full max-w-lg px-12 py-16">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#f3eee4]/12 bg-[#1f1b16]/90 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#d9d1c3] shadow-[inset_0_1px_0_rgba(243,238,228,0.06)]">
-            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[#7fae8a] shadow-[0_0_8px_rgba(127,174,138,0.7)]" />
+          <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-foreground shadow-xs">
+            <span aria-hidden className="size-1.5 rounded-full bg-[var(--pw-token-success)]" />
             Paperwork Enterprise
           </div>
-          <h2 className="mt-8 text-4xl font-semibold tracking-tight text-[#f3eee4]">Run agent work under enterprise control.</h2>
-          <p className="mt-4 text-sm leading-6 text-[#a89f93]">Paperwork connects human operators, AI workers, approvals, and execution systems in one governed control plane.</p>
+          <h2 className="mt-8 text-4xl font-semibold tracking-tight text-balance text-foreground">Run agent work under enterprise control.</h2>
+          <p className="mt-4 text-sm leading-6 text-pretty text-muted-foreground">Paperwork connects human operators, AI workers, approvals, and execution systems in one governed control plane.</p>
           <div className="mt-10 space-y-4 tabular-nums">
             {brandItems.map((item, index) => (
-              <div key={item.title} className="flex gap-4 rounded-xl border border-[#f3eee4]/10 bg-[#1f1b16]/90 p-4 shadow-[inset_0_1px_0_rgba(243,238,228,0.06),0_10px_28px_-16px_rgba(0,0,0,0.8)]">
-                <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold ${item.accent}`}>0{index + 1}</div>
+              <div key={item.title} className="flex gap-4 rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className={`flex size-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold ${item.accent}`}>0{index + 1}</div>
                 <div>
-                  <h3 className="text-sm font-medium text-[#f3eee4]">{item.title}</h3>
-                  <p className="mt-1 text-xs leading-5 text-[#a89f93]">{item.body}</p>
+                  <h3 className="text-sm font-medium text-foreground">{item.title}</h3>
+                  <p className="mt-1 text-xs leading-5 text-pretty text-muted-foreground">{item.body}</p>
                 </div>
               </div>
             ))}

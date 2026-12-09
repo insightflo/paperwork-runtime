@@ -186,11 +186,11 @@ function CopyableValue({ value, label, mono, className }: { value: string; label
       </span>
       <button
         type="button"
-        className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-colors hover:bg-accent/60 hover:text-foreground focus:opacity-100 group-hover:opacity-100 dark:hover:bg-accent"
+        className="mt-0.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded p-0.5 text-muted-foreground opacity-100 transition-opacity hover:bg-accent/60 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:min-w-0 sm:opacity-0 sm:group-hover:opacity-100 dark:hover:bg-accent"
         onClick={handleCopy}
         title={copied ? "Copied!" : "Copy to clipboard"} aria-label={copied ? "Copied!" : "Copy to clipboard"} aria-live="polite"
       >
-        {copied ? <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3 w-3" />}
+        {copied ? <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
       </button>
     </div>
   );

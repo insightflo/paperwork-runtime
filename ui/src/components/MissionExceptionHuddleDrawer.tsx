@@ -61,21 +61,22 @@ export function MissionExceptionHuddleDrawer({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex justify-end bg-slate-950/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/45 backdrop-blur-[2px] md:items-stretch md:justify-end"
     >
       <aside
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "tactile-card flex h-full w-full max-w-md flex-col border-l border-slate-200/90 bg-white shadow-2xl dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none",
+          "tactile-card flex max-h-[85dvh] w-full flex-col rounded-t-2xl rounded-b-none border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl md:h-dvh md:max-h-none md:max-w-md md:rounded-none md:border-t-0 md:border-l",
           className,
         )}
       >
-        <header className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3.5 dark:border-white/[0.06]">
+        <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-border md:hidden" aria-hidden="true" />
+        <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-[#f59e0b]" aria-hidden />
-            <h2 id={titleId} className="truncate text-sm font-semibold text-slate-950 dark:text-[#edf2fb]">
+            <ShieldAlert className="size-4 shrink-0 text-[var(--pw-token-warning)]" aria-hidden="true" />
+            <h2 id={titleId} className="truncate text-balance text-sm font-semibold text-foreground">
               {title}
             </h2>
           </div>
@@ -83,9 +84,9 @@ export function MissionExceptionHuddleDrawer({
             type="button"
             aria-label="닫기"
             onClick={onClose}
-            className="inline-flex h-7.5 cursor-pointer items-center justify-center rounded-lg border border-slate-200/90 bg-white px-2 text-slate-700 transition-colors hover:bg-slate-50 dark:border-white/[0.1] dark:bg-[#090d14] dark:text-[#cbd5e1] dark:hover:bg-[#141b29]"
+            className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <X className="h-3.5 w-3.5" aria-hidden />
+            <X className="size-4" aria-hidden="true" />
           </button>
         </header>
 
@@ -96,7 +97,7 @@ export function MissionExceptionHuddleDrawer({
           <div
             role="tablist"
             aria-label="예외 허들 기록 탭"
-            className="tactile-card inline-flex w-fit shrink-0 items-center gap-1 rounded-[10px] border border-slate-200/90 bg-slate-100/80 p-1 dark:border-white/[0.08] dark:bg-background dark:bg-none"
+            className="tactile-card inline-flex w-fit shrink-0 items-center gap-1 rounded-[10px] border border-border bg-muted/80 p-1"
           >
             <button
               type="button"
@@ -106,13 +107,13 @@ export function MissionExceptionHuddleDrawer({
               aria-controls={historyPanelId}
               onClick={() => setActiveTab("history")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 activeTab === "history"
-                  ? "bg-white text-slate-950 shadow-sm ring-1 ring-[#84cc16]/40 dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                  : "text-slate-600 hover:text-slate-950 dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]",
+                  ? "bg-card text-foreground shadow-sm ring-1 ring-[var(--pw-token-success)]/45"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <History className="h-3.5 w-3.5" aria-hidden />
+              <History className="size-3.5" aria-hidden="true" />
               <span>이력 / History</span>
             </button>
             <button
@@ -123,13 +124,13 @@ export function MissionExceptionHuddleDrawer({
               aria-controls={auditPanelId}
               onClick={() => setActiveTab("audit")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 activeTab === "audit"
-                  ? "bg-white text-slate-950 shadow-sm ring-1 ring-[var(--pw-cobalt)]/45 dark:bg-[#151d2e] dark:text-[#eef2f8]"
-                  : "text-slate-600 hover:text-slate-950 dark:text-[#9aa7bd] dark:hover:text-[#eef2f8]",
+                  ? "bg-card text-foreground shadow-sm ring-1 ring-[var(--pw-token-accent)]/45"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <FileText className="h-3.5 w-3.5" aria-hidden />
+              <FileText className="size-3.5" aria-hidden="true" />
               <span>감사 기록 / Audit</span>
             </button>
           </div>
@@ -139,7 +140,7 @@ export function MissionExceptionHuddleDrawer({
               id={historyPanelId}
               role="tabpanel"
               aria-labelledby={historyTabId}
-              className="min-h-0 flex-1 overflow-y-auto"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
             >
               {historySlot}
             </div>
@@ -148,7 +149,7 @@ export function MissionExceptionHuddleDrawer({
               id={auditPanelId}
               role="tabpanel"
               aria-labelledby={auditTabId}
-              className="min-h-0 flex-1 overflow-y-auto"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
             >
               {auditSlot}
             </div>

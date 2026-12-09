@@ -1,31 +1,20 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { heartbeatsApi } from "../../api/heartbeats";
 import { instanceSettingsApi } from "../../api/instanceSettings";
 import { ApiError } from "../../api/client";
 import { queryKeys } from "../../lib/queryKeys";
 import { getUIAdapter, buildTranscript } from "../../adapters";
 import { cn } from "../../lib/utils";
-import { Button } from "@/components/ui/button";
 import { RunTranscriptView, type TranscriptMode } from "../transcript/RunTranscriptView";
-import {
-  isUuidLike,
-  type Agent,
-  type AgentSkillEntry,
-  type AgentSkillSnapshot,
-  type AgentDetail as AgentDetailRecord,
-  type BudgetPolicySummary,
-  type HeartbeatRun,
-  type HeartbeatRunCursor,
-  type HeartbeatRunEvent,
-  type HeartbeatRunStats,
-  type HeartbeatRunSummary,
-  type AgentRuntimeState,
-  type LiveEvent,
-} from "@paperwork/shared";
+import type { HeartbeatRun, HeartbeatRunEvent, LiveEvent } from "@paperwork/shared";
 import { findScrollContainer, readScrollMetrics, scrollToContainerBottom, type ScrollContainer } from "../../pages/agent-detail-scroll";
-import { asRecord, asNonEmptyString, formatEnvForDisplay, isMarkdown, redactPathText, redactPathValue } from "../../pages/agent-detail-redaction";
+import { asRecord, asNonEmptyString, formatEnvForDisplay, redactPathText, redactPathValue } from "../../pages/agent-detail-redaction";
 import { WorkspaceOperationsSection } from "../../pages/agent-detail-workspace-operations";
+import {
+  LogFilterToolbar, filterLogLines, filterRunEvents, formatFilteredLogExcerpt,
+  type LogSeverityFilter, type LogStreamFilter, type RawLogLine,
+} from "./LogFilterToolbar";
 
 const LIVE_SCROLL_BOTTOM_TOLERANCE_PX = 32;
 
@@ -33,7 +22,7 @@ const LIVE_SCROLL_BOTTOM_TOLERANCE_PX = 32;
 
 export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType: string }) {
   const [events, setEvents] = useState<HeartbeatRunEvent[]>([]);
-  const [logLines, setLogLines] = useState<Array<{ ts: string; stream: "stdout" | "stderr" | "system"; chunk: string }>>([]);
+  const [logLines, setLogLines] = useState<RawLogLine[]>([]);
   const [loading, setLoading] = useState(true);
   const [logLoading, setLogLoading] = useState(!!run.logRef);
   const [logError, setLogError] = useState<string | null>(null);
@@ -41,10 +30,14 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
   const [isFollowing, setIsFollowing] = useState(false);
   const [isStreamingConnected, setIsStreamingConnected] = useState(false);
   const [transcriptMode, setTranscriptMode] = useState<TranscriptMode>("nice");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [streamFilter, setStreamFilter] = useState<LogStreamFilter>("all");
+  const [severityFilter, setSeverityFilter] = useState<LogSeverityFilter>("all");
   const logEndRef = useRef<HTMLDivElement>(null);
   const pendingLogLineRef = useRef("");
   const scrollContainerRef = useRef<ScrollContainer | null>(null);
   const isFollowingRef = useRef(false);
+  const autoFollowPausedRef = useRef(false);
   const lastMetricsRef = useRef<{ scrollHeight: number; distanceFromBottom: number }>({
     scrollHeight: 0,
     distanceFromBottom: Number.POSITIVE_INFINITY,
@@ -116,13 +109,30 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
     const container = getScrollContainer();
     const metrics = readScrollMetrics(container);
     lastMetricsRef.current = metrics;
+    if (autoFollowPausedRef.current) return;
     const nearBottom = metrics.distanceFromBottom <= LIVE_SCROLL_BOTTOM_TOLERANCE_PX;
     isFollowingRef.current = nearBottom;
     setIsFollowing((prev) => (prev === nearBottom ? prev : nearBottom));
   }, [getScrollContainer]);
 
+  const handleToggleAutoFollow = useCallback(() => {
+    if (isFollowingRef.current) {
+      autoFollowPausedRef.current = true;
+      isFollowingRef.current = false;
+      setIsFollowing(false);
+      return;
+    }
+    autoFollowPausedRef.current = false;
+    isFollowingRef.current = true;
+    setIsFollowing(true);
+    const container = getScrollContainer();
+    scrollToContainerBottom(container, "auto");
+    lastMetricsRef.current = readScrollMetrics(container);
+  }, [getScrollContainer]);
+
   useEffect(() => {
     scrollContainerRef.current = null;
+    autoFollowPausedRef.current = false;
     lastMetricsRef.current = {
       scrollHeight: 0,
       distanceFromBottom: Number.POSITIVE_INFINITY,
@@ -160,7 +170,7 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
 
   // Auto-scroll only for live runs when following
   useEffect(() => {
-    if (!isLive || !isFollowingRef.current) return;
+    if (!isLive || !isFollowingRef.current || autoFollowPausedRef.current) return;
 
     const container = getScrollContainer();
     const previous = lastMetricsRef.current;
@@ -402,34 +412,24 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
   }, [censorUsernameInLogs, events]);
 
   const adapter = useMemo(() => getUIAdapter(adapterType), [adapterType]);
-  const transcript = useMemo(
-    () => buildTranscript(logLines, adapter.parseStdoutLine, { censorUsernameInLogs }),
-    [adapter, censorUsernameInLogs, logLines],
-  );
+  const hasActiveFilter = streamFilter !== "all" || severityFilter !== "all" || searchQuery.trim().length > 0;
+  const filteredLogLines = useMemo(() => filterLogLines(logLines, streamFilter, severityFilter, searchQuery, censorUsernameInLogs), [logLines, streamFilter, severityFilter, searchQuery, censorUsernameInLogs]);
+  const filteredEvents = useMemo(() => filterRunEvents(events, streamFilter, severityFilter, searchQuery, censorUsernameInLogs), [events, streamFilter, severityFilter, searchQuery, censorUsernameInLogs]);
+  const transcript = useMemo(() => buildTranscript(filteredLogLines, adapter.parseStdoutLine, { censorUsernameInLogs }), [adapter, censorUsernameInLogs, filteredLogLines]);
+  const exportText = useMemo(() => formatFilteredLogExcerpt(filteredLogLines, filteredEvents, censorUsernameInLogs), [filteredLogLines, filteredEvents, censorUsernameInLogs]);
 
   useEffect(() => {
     setTranscriptMode("nice");
+    setSearchQuery("");
+    setStreamFilter("all");
+    setSeverityFilter("all");
   }, [run.id]);
 
-  if (loading && logLoading) {
-    return <p className="text-xs text-muted-foreground">Loading run logs...</p>;
-  }
+  if (loading && logLoading) return <p className="text-xs text-muted-foreground">Loading run logs...</p>;
+  if (events.length === 0 && logLines.length === 0 && !logError) return <p className="text-xs text-muted-foreground">No log events.</p>;
 
-  if (events.length === 0 && logLines.length === 0 && !logError) {
-    return <p className="text-xs text-muted-foreground">No log events.</p>;
-  }
-
-  const levelColors: Record<string, string> = {
-    info: "text-foreground",
-    warn: "text-yellow-600 dark:text-yellow-400",
-    error: "text-red-600 dark:text-red-400",
-  };
-
-  const streamColors: Record<string, string> = {
-    stdout: "text-foreground",
-    stderr: "text-red-600 dark:text-red-300",
-    system: "text-blue-600 dark:text-blue-300",
-  };
+  const levelColors: Record<string, string> = { info: "text-foreground", warn: "text-amber-600 dark:text-amber-400", error: "text-destructive" };
+  const streamColors: Record<string, string> = { stdout: "text-foreground", stderr: "text-destructive", system: "text-muted-foreground" };
 
   return (
     <div className="space-y-3">
@@ -502,60 +502,19 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
         </div>
       )}
 
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground">
-          Transcript ({transcript.length})
-        </span>
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-lg border border-border/70 bg-background/70 p-0.5">
-            {(["nice", "raw"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-[11px] font-medium capitalize transition-colors",
-                  transcriptMode === mode
-                    ? "bg-accent text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => setTranscriptMode(mode)}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
-          {isLive && !isFollowing && (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                const container = getScrollContainer();
-                isFollowingRef.current = true;
-                setIsFollowing(true);
-                scrollToContainerBottom(container, "auto");
-                lastMetricsRef.current = readScrollMetrics(container);
-              }}
-            >
-              Jump to live
-            </Button>
-          )}
-          {isLive && (
-            <span className="flex items-center gap-1 text-xs text-cyan-400">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-pulse absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
-              </span>
-              Live
-            </span>
-          )}
-        </div>
-      </div>
+      <LogFilterToolbar
+        runId={run.id} transcriptCount={transcript.length}
+        matchedCount={filteredLogLines.length + filteredEvents.length} totalCount={logLines.length + events.length}
+        transcriptMode={transcriptMode} onTranscriptModeChange={setTranscriptMode}
+        searchQuery={searchQuery} onSearchQueryChange={setSearchQuery}
+        streamFilter={streamFilter} onStreamFilterChange={setStreamFilter}
+        severityFilter={severityFilter} onSeverityFilterChange={setSeverityFilter}
+        isLive={isLive} isFollowing={isFollowing} onToggleAutoFollow={handleToggleAutoFollow} exportText={exportText}
+      />
       <div className="max-h-[38rem] overflow-y-auto rounded-2xl border border-border/70 bg-background/40 p-3 sm:p-4">
         <RunTranscriptView
-          entries={transcript}
-          mode={transcriptMode}
-          streaming={isLive}
-          emptyMessage={run.logRef ? "Waiting for transcript..." : "No persisted transcript for this run."}
+          entries={transcript} mode={transcriptMode} streaming={isLive}
+          emptyMessage={hasActiveFilter && logLines.length > 0 ? "No log entries match the current filters." : run.logRef ? "Waiting for transcript..." : "No persisted transcript for this run."}
         />
         {logError && (
           <div role="alert" className="mt-3 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-xs text-red-700 dark:text-red-300">
@@ -603,9 +562,13 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
 
       {events.length > 0 && (
         <div>
-          <div className="mb-2 text-xs font-medium text-muted-foreground">Events ({events.length})</div>
-          <div className="bg-neutral-100 dark:bg-neutral-950 rounded-lg p-3 font-mono text-xs space-y-0.5">
-            {events.map((evt) => {
+          <div className="mb-2 text-xs font-medium text-muted-foreground tabular-nums">
+            Events ({hasActiveFilter ? `${filteredEvents.length} / ${events.length}` : events.length})
+          </div>
+          <div className="bg-muted/40 border border-border rounded-lg p-3 font-mono text-xs space-y-0.5">
+            {filteredEvents.length === 0 ? (
+              <div className="text-muted-foreground">No events match the current filters.</div>
+            ) : filteredEvents.map((evt) => {
               const color = evt.color
                 ?? (evt.level ? levelColors[evt.level] : null)
                 ?? (evt.stream ? streamColors[evt.stream] : null)
@@ -613,10 +576,10 @@ export function LogViewer({ run, adapterType }: { run: HeartbeatRun; adapterType
 
               return (
                 <div key={evt.id} className="flex gap-2">
-                  <span className="text-neutral-400 dark:text-neutral-600 shrink-0 select-none w-16">
+                  <span className="text-muted-foreground shrink-0 select-none w-16 tabular-nums">
                     {new Date(evt.createdAt).toLocaleTimeString("en-US", { hour12: false })}
                   </span>
-                  <span className={cn("shrink-0 w-14", evt.stream ? (streamColors[evt.stream] ?? "text-neutral-500") : "text-neutral-500")}>
+                  <span className={cn("shrink-0 w-14", evt.stream ? (streamColors[evt.stream] ?? "text-muted-foreground") : "text-muted-foreground")}>
                     {evt.stream ? `[${evt.stream}]` : ""}
                   </span>
                   <span className={cn("break-all", color)}>

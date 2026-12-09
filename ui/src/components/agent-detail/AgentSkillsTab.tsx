@@ -1,55 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { useParams, useNavigate, Link, Navigate, useBeforeUnload } from "@/lib/router";
+import { useEffect, useMemo, useState, useRef } from "react";
+import { Link } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  agentsApi,
-  type AgentKey,
-  type ClaudeLoginResult,
-  type AgentPermissionUpdate,
-} from "../../api/agents";
+import { agentsApi } from "../../api/agents";
 import { companySkillsApi } from "../../api/companySkills";
 import { workflowToolsApi, type WorkflowToolOption } from "../../api/tools";
 import { queryKeys } from "../../lib/queryKeys";
-import { adapterLabels, roleLabels, help } from "../agent-config-primitives";
+import { adapterLabels } from "../agent-config-primitives";
 import { MarkdownBody } from "../MarkdownBody";
 import { PageSkeleton } from "../PageSkeleton";
 import { cn } from "../../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  MoreHorizontal,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  Timer,
-  Loader2,
-  Slash,
-  RotateCcw,
-  Trash2,
-  Plus,
-  Key,
-  Eye,
-  EyeOff,
-  Copy,
-  ChevronRight,
-  ChevronDown,
-  HelpCircle,
-  Wrench,
-} from "lucide-react";
-import {
-  isUuidLike,
-  type Agent,
-  type AgentSkillEntry,
-  type AgentSkillSnapshot,
-  type AgentDetail as AgentDetailRecord,
-  type BudgetPolicySummary,
-  type HeartbeatRun,
-  type HeartbeatRunCursor,
-  type HeartbeatRunEvent,
-  type HeartbeatRunStats,
-  type HeartbeatRunSummary,
-  type AgentRuntimeState,
-  type LiveEvent,
-} from "@paperwork/shared";
+import { Loader2, Wrench } from "lucide-react";
+import type { Agent, AgentSkillEntry } from "@paperwork/shared";
 import {
   applyAgentSkillSnapshot,
   arraysEqual,
@@ -59,9 +21,15 @@ import {
 export function AgentSkillsTab({
   agent,
   companyId,
+  onDirtyChange,
+  onSaveActionChange,
+  onCancelActionChange,
 }: {
   agent: Agent;
   companyId?: string;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaveActionChange?: (save: (() => void) | null) => void;
+  onCancelActionChange?: (cancel: (() => void) | null) => void;
 }) {
   type SkillRow = {
     id: string;
@@ -263,6 +231,35 @@ export function AgentSkillsTab({
     return "Paperwork가 이 어댑터의 스킬을 관리할 수 없습니다. 어댑터에서 직접 관리해 주세요.";
   }, [skillSnapshot?.mode]);
   const hasUnsavedChanges = !arraysEqual(skillDraft, lastSavedSkills);
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
+  useEffect(() => {
+    onSaveActionChange?.(
+      hasUnsavedChanges
+        ? () => {
+            if (!syncSkills.isPending && !arraysEqual(skillDraft, lastSavedSkillsRef.current)) {
+              syncSkills.mutate(skillDraft);
+            }
+          }
+        : null,
+    );
+  }, [hasUnsavedChanges, onSaveActionChange, skillDraft, syncSkills.isPending, syncSkills.mutate]);
+  useEffect(() => {
+    onCancelActionChange?.(
+      hasUnsavedChanges
+        ? () => {
+            skipNextSkillAutosaveRef.current = true;
+            setSkillDraft(lastSavedSkillsRef.current);
+          }
+        : null,
+    );
+  }, [hasUnsavedChanges, onCancelActionChange]);
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+    onSaveActionChange?.(null);
+    onCancelActionChange?.(null);
+  }, [onDirtyChange, onSaveActionChange, onCancelActionChange]);
   const saveStatusLabel = syncSkills.isPending
     ? "Saving changes..."
     : hasUnsavedChanges

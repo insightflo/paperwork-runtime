@@ -166,19 +166,19 @@ export function QueuePanel(props: {
   };
 
   return (
-    <div className="tactile-card overflow-hidden rounded-[12px] border-slate-200/90 dark:border-white/[0.08] dark:bg-card">
-      <div className="flex items-center justify-between border-b border-slate-200/80 bg-white/70 px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.08] dark:bg-[var(--pw-canvas)]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-        <span className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-700 tabular-nums dark:text-card-foreground">대기/큐 ({scopedItems.length})</span>
+    <div className="tactile-card overflow-hidden rounded-[12px] border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border bg-[var(--pw-canvas)]/85 px-3 py-2">
+        <span className="text-xs font-semibold uppercase tracking-[0.14em] text-card-foreground tabular-nums">대기/큐 ({scopedItems.length})</span>
         {props.pendingModel && (
-          <span className="rounded-full border border-[var(--pw-amber)]/40 bg-[var(--pw-amber-soft)] px-2 py-0.5 text-[10px] font-semibold text-amber-700 tabular-nums dark:bg-[var(--pw-amber-soft)] dark:text-[var(--pw-amber)]">
+          <span className="rounded-full border border-[var(--pw-amber)]/40 bg-[var(--pw-amber-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--pw-amber)] tabular-nums">
             {props.pendingModel} · 이번 턴 종료 후 적용
           </span>
         )}
       </div>
 
-      <div className="max-h-56 divide-y divide-slate-200/80 overflow-y-auto overscroll-contain dark:divide-white/[0.06]">
+      <div className="max-h-56 divide-y divide-border overflow-y-auto overscroll-contain">
         {scopedItems.length === 0 && (
-          <p className="px-3 py-3 text-xs text-slate-500 dark:text-muted-foreground">
+          <p className="px-3 py-3 text-xs text-muted-foreground">
             {query.isError ? "큐 엔드포인트 연결 불가 (백엔드 미배포)" : "대기 중인 항목이 없습니다."}
           </p>
         )}
@@ -187,12 +187,12 @@ export function QueuePanel(props: {
             key={item.id} draggable tabIndex={0} aria-label={`큐 항목 ${index + 1}`}
             onDragStart={(e) => { dragRef.current = index; e.dataTransfer.setData("text/plain", item.id); e.dataTransfer.effectAllowed = "move"; }}
             onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, index)} onKeyDown={(e) => onItemKeyDown(e, index)}
-            className="group flex items-center gap-1.5 px-2 py-1.5 text-xs text-slate-700 transition-colors duration-150 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45 dark:text-foreground dark:hover:bg-accent/30 dark:focus-visible:ring-ring/55"
+            className="group flex items-center gap-1.5 px-2 py-1.5 text-xs text-foreground transition-colors duration-150 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/55"
           >
-            <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-slate-400 dark:text-muted-foreground" />
+            <GripVertical className="size-3.5 shrink-0 cursor-grab text-muted-foreground" aria-hidden="true" />
             {editingId === item.id ? (
               <input
-                autoFocus value={editText} onChange={(e) => setEditText(e.target.value)}
+                autoFocus value={editText} aria-label="프롬프트 수정" onChange={(e) => setEditText(e.target.value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
                   if (e.key === "Enter") {
@@ -203,24 +203,24 @@ export function QueuePanel(props: {
                   if (e.key === "Escape") setEditingId((curr) => (curr === item.id ? null : curr));
                 }}
                 onBlur={() => { if (editingId === item.id && savingRef.current !== item.id) void saveEdit(item.id); }}
-                className="min-w-0 flex-1 rounded-md border border-primary/35 bg-white/85 px-1.5 py-1 text-xs text-slate-800 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] outline-none transition-colors focus:border-primary/60 focus:ring-2 focus:ring-primary/20 dark:border-[var(--pw-cobalt)]/35 dark:bg-background dark:text-foreground dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] dark:focus:border-[var(--pw-cobalt)]/60 dark:focus:ring-[var(--pw-cobalt)]/20"
+                className="min-w-0 flex-1 rounded-md border border-primary/40 bg-background px-1.5 py-1 text-xs text-foreground outline-none transition-colors focus:border-primary/70 focus:ring-2 focus:ring-ring/30"
               />
             ) : (
               <button
                 type="button"
-                className="min-w-0 flex-1 truncate text-left transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35 dark:hover:text-[var(--pw-cobalt)] dark:focus-visible:ring-[var(--pw-cobalt)]/45"
+                className="min-w-0 flex-1 truncate text-left transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 title="클릭해 프롬프트 수정"
                 onClick={() => { setEditingId(item.id); setEditText(queueItemLabel(item)); }}
               >
                 {queueItemLabel(item)}
               </button>
             )}
-            <span className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
+            <span className="pw-hover-reveal-flex flex shrink-0 items-center gap-0.5 sm:hidden sm:group-hover:flex sm:group-focus-within:flex">
               {props.agentId && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-6 px-1.5 text-[10px] font-semibold text-slate-500 transition-colors hover:bg-[var(--pw-amber-soft)] hover:text-amber-700 dark:text-muted-foreground dark:hover:bg-[var(--pw-amber-soft)] dark:hover:text-[var(--pw-amber)]"
+                  className="h-6 px-1.5 text-[10px] font-semibold text-muted-foreground transition-colors hover:bg-[var(--pw-amber-soft)] hover:text-[var(--pw-amber)]"
                   onClick={() => splitAsTask(item)}
                 >
                   태스크로 분리
@@ -230,10 +230,10 @@ export function QueuePanel(props: {
                 variant="ghost"
                 size="icon-xs"
                 aria-label="큐 항목 취소"
-                className="text-slate-400 transition-colors hover:bg-[var(--pw-crimson-soft)] hover:text-destructive dark:text-muted-foreground dark:hover:bg-[var(--pw-crimson-soft)] dark:hover:text-[var(--pw-crimson)]"
+                className="text-muted-foreground transition-colors hover:bg-[var(--pw-crimson-soft)] hover:text-destructive"
                 onClick={() => cancel(item.id)}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="size-3.5" aria-hidden="true" />
               </Button>
             </span>
           </div>
@@ -241,13 +241,13 @@ export function QueuePanel(props: {
       </div>
 
       {actionError && (
-        <p className="border-t border-destructive/20 bg-destructive/10 px-3 py-1.5 text-[10px] font-medium text-destructive dark:text-[var(--pw-crimson)]">
+        <p role="alert" className="border-t border-destructive/20 bg-destructive/10 px-3 py-1.5 text-[10px] font-medium text-destructive">
           {actionError}
         </p>
       )}
 
       {props.agentId && (
-        <div className="flex items-center gap-1.5 border-t border-slate-200/80 bg-white/55 px-2 py-2 dark:border-white/[0.08] dark:bg-[var(--pw-canvas)]/70">
+        <div className="flex items-center gap-1.5 border-t border-border bg-[var(--pw-canvas)]/70 px-2 py-2">
           <input
             value={steerText}
             onChange={(e) => setSteerText(e.target.value)}
@@ -259,17 +259,17 @@ export function QueuePanel(props: {
               }
             }}
             placeholder="즉시 개입 메시지…"
-            className="min-w-0 flex-1 rounded-md border border-slate-300/80 bg-white/85 px-2 py-1.5 text-xs text-slate-800 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)] outline-none transition-colors placeholder:text-slate-400 focus:border-primary/55 focus:ring-2 focus:ring-primary/20 dark:border-white/[0.08] dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] dark:placeholder:text-muted-foreground dark:focus:border-[var(--pw-cobalt)]/55 dark:focus:ring-[var(--pw-cobalt)]/20"
+            className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/25"
             aria-label="즉시 개입(Steer)"
           />
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 border border-primary/35 bg-primary/10 px-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/15 disabled:opacity-50 dark:border-[var(--pw-cobalt)]/35 dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
+            className="h-7 border border-primary/35 bg-primary/10 px-2 text-xs font-semibold text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
             onClick={steer}
             disabled={!steerText.trim()}
           >
-            <Send className="mr-1 h-3 w-3" />
+            <Send className="mr-1 size-3" aria-hidden="true" />
             개입(Steer)
           </Button>
         </div>
@@ -279,8 +279,8 @@ export function QueuePanel(props: {
           className={cn(
             "px-3 pb-2 text-[10px] font-medium",
             props.steerSupported === false
-              ? "text-slate-500 dark:text-muted-foreground"
-              : "text-lime-700 dark:text-[var(--pw-lime)]",
+              ? "text-muted-foreground"
+              : "text-[var(--pw-lime)]",
           )}
         >
           {props.steerSupported === false

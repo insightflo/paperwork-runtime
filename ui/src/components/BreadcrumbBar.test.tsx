@@ -82,12 +82,13 @@ describe("BreadcrumbBar", () => {
     const header = host.firstElementChild as HTMLElement;
     expect(header.className).toContain("h-12");
     expect(header.className).not.toContain("h-11");
-    expect(header.className).toContain("border-[#242d3f]");
     expect(header.className).toContain("border-b");
-    expect(header.className).toContain("bg-[#0b0e14]/95");
+    expect(header.className).toContain("border-border");
+    expect(header.className).toContain("bg-card/90");
+    expect(header.className).toContain("text-foreground");
     expect(header.className).toContain("backdrop-blur-sm");
-    // Legacy semantic token colours must not leak back into the cockpit shell.
-    expect(header.className).not.toContain("bg-background/95");
+    // Warm-paper semantic tokens replace legacy raw dark hex chrome.
+    expect(header.className).not.toMatch(/#[0-9a-fA-F]{3,8}/);
     expect(host.querySelector("h1")).toBeNull();
     expect(host.querySelector("nav")).toBeNull();
     expect(menuButton().getAttribute("aria-label")).toBe("Collapse sidebar");

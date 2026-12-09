@@ -25,22 +25,22 @@ import type { Approval, ApprovalStatus } from "@paperwork/shared";
 type StatusFilter = "pending" | "all";
 
 const STATUS_GROUPS: { status: ApprovalStatus; label: { en: string; ko: string }; dot: string; to: StatusFilter }[] = [
-  { status: "pending", label: { en: "Pending", ko: "대기" }, dot: "bg-amber-500 dark:bg-amber-400", to: "pending" },
-  { status: "revision_requested", label: { en: "Revision", ko: "수정 요청" }, dot: "bg-blue-500 dark:bg-primary", to: "pending" },
-  { status: "approved", label: { en: "Approved", ko: "승인됨" }, dot: "bg-emerald-700 dark:bg-emerald-300", to: "all" },
-  { status: "rejected", label: { en: "Rejected", ko: "거절됨" }, dot: "bg-rose-500 dark:bg-rose-400", to: "all" },
-  { status: "cancelled", label: { en: "Cancelled", ko: "취소됨" }, dot: "bg-muted-foreground", to: "all" },
+  { status: "pending", label: { en: "Pending", ko: "대기" }, dot: "bg-[var(--pw-token-warning)]", to: "pending" },
+  { status: "revision_requested", label: { en: "Revision", ko: "수정 요청" }, dot: "bg-[var(--pw-token-accent)]", to: "pending" },
+  { status: "approved", label: { en: "Approved", ko: "승인됨" }, dot: "bg-[var(--pw-token-success)]", to: "all" },
+  { status: "rejected", label: { en: "Rejected", ko: "거절됨" }, dot: "bg-[var(--pw-token-danger)]", to: "all" },
+  { status: "cancelled", label: { en: "Cancelled", ko: "취소됨" }, dot: "bg-[var(--pw-token-text-muted)]", to: "all" },
 ];
 const STRIP_CELL_CLASS =
   "flex h-10 min-w-0 items-center justify-center gap-2 px-3 text-[11px] transition-colors text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const STRIP_CELL_ACTIVE_CLASS =
-  "bg-accent text-foreground shadow-[inset_0_-2px_0_var(--color-emerald-700)] dark:shadow-[inset_0_-2px_0_var(--color-emerald-300)]";
+  "bg-accent text-foreground shadow-[inset_0_-2px_0_var(--pw-token-success)]";
 const STATUS_RAIL: Record<ApprovalStatus, string> = {
-  pending: "border-l-amber-500 dark:border-l-amber-400",
-  revision_requested: "border-l-blue-500 dark:border-l-primary",
-  approved: "border-l-emerald-700 dark:border-l-emerald-300",
-  rejected: "border-l-rose-500 dark:border-l-rose-400",
-  cancelled: "border-l-muted-foreground",
+  pending: "border-l-[var(--pw-token-warning)]",
+  revision_requested: "border-l-[var(--pw-token-accent)]",
+  approved: "border-l-[var(--pw-token-success)]",
+  rejected: "border-l-[var(--pw-token-danger)]",
+  cancelled: "border-l-[var(--pw-token-text-muted)]",
 };
 const ROW_EVIDENCE_CLASS =
   "[&_pre]:whitespace-pre-wrap [&_pre]:border [&_pre]:border-border [&_pre]:bg-muted/60 [&_pre]:text-muted-foreground [&_.whitespace-pre-wrap]:font-mono";
@@ -203,7 +203,7 @@ export function Approvals() {
         })}
         <div className={cn(STRIP_CELL_CLASS, "cursor-default")}>
           <span className="truncate uppercase tracking-wide">{t("Queue", "대기열")}</span>
-          <b className="ml-1 text-amber-600 dark:text-amber-400">{data ? pendingCount : "—"}</b>
+          <b className="ml-1 text-[var(--pw-token-warning-text)]">{data ? pendingCount : "—"}</b>
         </div>
       </div>
 
@@ -211,7 +211,7 @@ export function Approvals() {
         <Tabs value={statusFilter} onValueChange={(v) => navigate(`/approvals/${v}`)}>
           <PageTabBar items={[
             { value: "pending", label: <>{t("Pending", "대기 중")}{pendingCount > 0 && (
-              <span className="ml-1.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-amber-700 dark:bg-amber-400/15 dark:text-amber-400">
+              <span className="ml-1.5 rounded-full bg-[var(--pw-token-warning-soft)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--pw-token-warning-text)]">
                 {pendingCount}
               </span>
             )}</> },
@@ -221,7 +221,7 @@ export function Approvals() {
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {!canDecide && (
             <span
-              className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/15 dark:text-amber-200"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--pw-token-warning)]/35 bg-[var(--pw-token-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--pw-token-warning-text)]"
               title={t("Admin or owner role required to approve, reject, or request revision", "승인, 거절 또는 수정 요청은 관리자 이상 권한이 필요합니다.")}
             >
               <Lock aria-hidden="true" className="size-3 shrink-0" />
@@ -244,7 +244,7 @@ export function Approvals() {
 
       {rows.length === 0 && revisionQueue.length === 0 && !isFetching && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card py-14 text-center shadow-xs">
-          <ShieldCheck aria-hidden="true" className="mb-3 size-7 text-emerald-700 dark:text-emerald-300" />
+          <ShieldCheck aria-hidden="true" className="mb-3 size-7 text-[var(--pw-token-success)]" />
           <p className="text-xs text-pretty text-muted-foreground">
             {statusFilter === "pending" ? t("No pending approvals.", "대기 중인 승인이 없습니다.") : t("No approvals yet.", "아직 승인 요청이 없습니다.")}
           </p>
@@ -259,7 +259,7 @@ export function Approvals() {
           {revisionQueue.length > 0 && (
             <section aria-label={t("Revision requested", "수정 요청")}>
               <header className="flex items-center gap-2 bg-muted/50 px-3 py-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-blue-500 dark:bg-primary" />
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-[var(--pw-token-accent)]" />
                 <span className="truncate">{t("Revision requested", "수정 요청")}</span>
                 <b className="ml-1 font-mono text-primary">{revisionQueue.length}{(revisionData?.length ?? 0) > PAGE_SIZE && "+"}</b>
                 <span className="ml-auto normal-case tracking-normal">{t("Still actionable · resubmission pending", "여전히 승인/거절 가능 · 재제출 대기")}</span>

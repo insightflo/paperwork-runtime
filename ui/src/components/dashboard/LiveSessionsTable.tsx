@@ -1,8 +1,13 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState, type MouseEvent } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Link } from "@/lib/router";
 import type { DashboardLiveSession } from "@/api/dashboard";
+import { heartbeatsApi } from "@/api/heartbeats";
+import { CompanyContext } from "@/context/CompanyContext";
+import { useOptionalToast } from "@/context/ToastContext";
+import { queryKeys } from "@/lib/queryKeys";
 import { cn, formatCents } from "@/lib/utils";
-import { Search } from "lucide-react";
+import { ExternalLink, Search, Square, X } from "lucide-react";
 
 export type LiveSessionRow = DashboardLiveSession & {
   issueTitle?: string | null;
@@ -17,6 +22,8 @@ export interface LiveSessionsTableProps {
   sessions: LiveSessionRow[];
   loading?: boolean;
   className?: string;
+  canWrite?: boolean;
+  onCancelRun?: (runId: string) => Promise<void> | void;
 }
 
 type StatusFilter = "all" | "active" | "idle";
@@ -35,9 +42,8 @@ const PROVIDER_DOT_CLASSES: Record<string, string> = {
 };
 const DEFAULT_PROVIDER_DOT_CLASS = "bg-slate-400";
 
-function isSessionActive(status: string): boolean {
-  return ACTIVE_STATUSES.has(status.toLowerCase());
-}
+const isSessionActive = (status: string) => ACTIVE_STATUSES.has(status.toLowerCase());
+const stopNav = (e: MouseEvent<HTMLElement>) => { e.preventDefault(); e.stopPropagation(); };
 
 function formatCompactTokens(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -51,18 +57,14 @@ function formatDuration(elapsedSec?: number | null, startedAt?: string | null): 
   let sec = typeof elapsedSec === "number" && Number.isFinite(elapsedSec) ? Math.max(0, Math.floor(elapsedSec)) : null;
   if (sec === null && startedAt) {
     const startMs = new Date(startedAt).getTime();
-    if (Number.isFinite(startMs)) {
-      sec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
-    }
+    if (Number.isFinite(startMs)) sec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
   }
   if (sec === null) return "—";
   if (sec < 60) return `${sec}초`;
   const min = Math.floor(sec / 60);
   if (min < 60) return `${min}분 ${sec % 60}초`;
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}시간 ${String(min % 60).padStart(2, "0")}분`;
-  const days = Math.floor(hr / 24);
-  return `${days}일 ${hr % 24}시간`;
+  return hr < 24 ? `${hr}시간 ${String(min % 60).padStart(2, "0")}분` : `${Math.floor(hr / 24)}일 ${hr % 24}시간`;
 }
 
 function shortModelName(model?: string | null): string {
@@ -80,8 +82,7 @@ function providerDotClass(adapterType?: string | null, model?: string | null): s
 }
 
 function adapterLabel(adapterType?: string | null): string {
-  if (!adapterType) return "agent";
-  return adapterType.replace(/_local$/i, "").replace(/-/g, " ");
+  return adapterType ? adapterType.replace(/_local$/i, "").replace(/-/g, " ") : "agent";
 }
 
 function computeBurnRate(session: LiveSessionRow): number {
@@ -95,49 +96,20 @@ function computeBurnRate(session: LiveSessionRow): number {
     const ms = Date.now() - new Date(session.startedAt).getTime();
     if (Number.isFinite(ms) && ms > 0) elapsed = ms / 1000;
   }
-  if (!elapsed || elapsed < 10) return tokens;
-  return Math.round((tokens / elapsed) * 3600);
+  return !elapsed || elapsed < 10 ? tokens : Math.round((tokens / elapsed) * 3600);
 }
 
-function burnArcColor(ratio: number): string {
-  if (ratio >= 0.85) return "var(--pw-crimson)";
-  if (ratio >= 0.6) return "var(--pw-amber)";
-  if (ratio >= 0.25) return "var(--pw-cobalt)";
-  return "var(--pw-emerald)";
-}
+const burnArcColor = (ratio: number) =>
+  ratio >= 0.85 ? "var(--pw-crimson)" : ratio >= 0.6 ? "var(--pw-amber)" : ratio >= 0.25 ? "var(--pw-cobalt)" : "var(--pw-emerald)";
 
 function MiniBurnGauge({ rate, maxRate }: { rate: number; maxRate: number }) {
   const ratio = rate > 0 && maxRate > 0 ? Math.min(1, Math.max(0.08, rate / maxRate)) : 0;
-  // Semicircle radius 10 centered at (14, 13): arc length = pi * 10 ~= 31.416
   const arcLen = Math.PI * 10;
-  const dashOffset = arcLen * (1 - ratio);
-  const color = burnArcColor(ratio);
-
   return (
-    <svg
-      width={28}
-      height={16}
-      viewBox="0 0 28 16"
-      className="shrink-0 overflow-visible"
-      aria-hidden="true"
-    >
-      <path
-        d="M 4 13 A 10 10 0 0 1 24 13"
-        fill="none"
-        className="stroke-muted-foreground/20"
-        strokeWidth={2.6}
-        strokeLinecap="round"
-      />
+    <svg width={28} height={16} viewBox="0 0 28 16" className="shrink-0 overflow-visible" aria-hidden="true">
+      <path d="M 4 13 A 10 10 0 0 1 24 13" fill="none" className="stroke-muted-foreground/20" strokeWidth={2.6} strokeLinecap="round" />
       {ratio > 0 && (
-        <path
-          d="M 4 13 A 10 10 0 0 1 24 13"
-          fill="none"
-          stroke={color}
-          strokeWidth={2.6}
-          strokeLinecap="round"
-          strokeDasharray={arcLen}
-          strokeDashoffset={dashOffset}
-        />
+        <path d="M 4 13 A 10 10 0 0 1 24 13" fill="none" stroke={burnArcColor(ratio)} strokeWidth={2.6} strokeLinecap="round" strokeDasharray={arcLen} strokeDashoffset={arcLen * (1 - ratio)} />
       )}
     </svg>
   );
@@ -159,67 +131,76 @@ function StatusPill({ status }: { status: string }) {
 
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold", meta.cls)}>
-      <span className="relative flex h-1.5 w-1.5">
-        {meta.pulse && <span className={cn("absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full opacity-75", meta.dot)} />}
-        <span className={cn("relative inline-flex h-1.5 w-1.5 rounded-full", meta.dot)} />
+      <span className="relative flex size-1.5" aria-hidden="true">
+        {meta.pulse && <span className={cn("absolute inline-flex size-full motion-safe:animate-ping rounded-full opacity-75", meta.dot)} />}
+        <span className={cn("relative inline-flex size-1.5 rounded-full", meta.dot)} />
       </span>
       {meta.label}
     </span>
   );
 }
 
+const CARD_SHELL =
+  "tactile-card border rounded-[12px] border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]";
+const SELECT_CLASS =
+  "h-7 rounded-md border border-border bg-card px-2 text-[11px] text-foreground outline-none transition-colors hover:border-foreground/20 focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15";
+const ACTION_ICON_BTN =
+  "inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+const CANCEL_ICON_BTN =
+  "inline-flex size-6 cursor-pointer items-center justify-center rounded-md border border-destructive/30 bg-destructive/10 text-destructive transition-colors hover:bg-destructive/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+const CONFIRM_BTN =
+  "inline-flex h-6 cursor-pointer items-center rounded-md bg-destructive px-2 text-[10px] font-semibold text-destructive-foreground transition-colors hover:bg-destructive/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+
 export function LiveSessionsTable({
   sessions,
   loading = false,
   className,
+  canWrite: canWriteProp,
+  onCancelRun,
 }: LiveSessionsTableProps) {
+  const companyCtx = useContext(CompanyContext);
+  const queryClient = useContext(QueryClientContext);
+  const toast = useOptionalToast();
+  const canWrite = canWriteProp ?? companyCtx?.canWrite ?? false;
+  const companyId = companyCtx?.selectedCompanyId ?? null;
+
   const [search, setSearch] = useState("");
   const [modelFilter, setModelFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortBy, setSortBy] = useState<SortKey>("recent");
+  const [confirmCancelRunId, setConfirmCancelRunId] = useState<string | null>(null);
+  const [cancellingRunId, setCancellingRunId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   const { activeCount, idleCount } = useMemo(() => {
-    let active = 0;
-    for (const s of sessions) {
-      if (isSessionActive(s.status)) active += 1;
-    }
+    const active = sessions.filter((s) => isSessionActive(s.status)).length;
     return { activeCount: active, idleCount: Math.max(0, sessions.length - active) };
   }, [sessions]);
 
   const modelOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const s of sessions) {
-      if (s.model) set.add(s.model);
-    }
+    for (const s of sessions) if (s.model) set.add(s.model);
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [sessions]);
 
-  const enriched = useMemo(() => {
-    return sessions.map((s) => {
-      const recentTokens = Math.max(0, s.recentTokens ?? s.tokens ?? 0);
-      const totalTokens = Math.max(0, s.totalTokens ?? s.tokens ?? 0);
-      const outputTokens = typeof s.outputTokens === "number" && Number.isFinite(s.outputTokens) ? s.outputTokens : null;
-      const burnRate = computeBurnRate(s);
-      const startedMs = s.startedAt ? new Date(s.startedAt).getTime() : 0;
-      return {
-        raw: s,
-        recentTokens,
-        totalTokens,
-        outputTokens,
-        burnRate,
-        startedMs: Number.isFinite(startedMs) ? startedMs : 0,
-        active: isSessionActive(s.status),
-      };
-    });
-  }, [sessions]);
+  const enriched = useMemo(
+    () =>
+      sessions.map((s) => {
+        const startedMs = s.startedAt ? new Date(s.startedAt).getTime() : 0;
+        return {
+          raw: s,
+          recentTokens: Math.max(0, s.recentTokens ?? s.tokens ?? 0),
+          totalTokens: Math.max(0, s.totalTokens ?? s.tokens ?? 0),
+          outputTokens: typeof s.outputTokens === "number" && Number.isFinite(s.outputTokens) ? s.outputTokens : null,
+          burnRate: computeBurnRate(s),
+          startedMs: Number.isFinite(startedMs) ? startedMs : 0,
+          active: isSessionActive(s.status),
+        };
+      }),
+    [sessions],
+  );
 
-  const maxBurnRate = useMemo(() => {
-    let max = 0;
-    for (const row of enriched) {
-      if (row.burnRate > max) max = row.burnRate;
-    }
-    return max;
-  }, [enriched]);
+  const maxBurnRate = useMemo(() => enriched.reduce((max, row) => Math.max(max, row.burnRate), 0), [enriched]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -229,76 +210,60 @@ export function LiveSessionsTable({
         if (statusFilter === "idle" && row.active) return false;
         if (modelFilter !== "all" && row.raw.model !== modelFilter) return false;
         if (q) {
-          const hay = [
-            row.raw.agentName,
-            row.raw.projectName,
-            row.raw.issueIdentifier,
-            row.raw.issueTitle,
-            row.raw.model,
-            row.raw.adapterType,
-            row.raw.runId,
-          ]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase();
+          const hay = [row.raw.agentName, row.raw.projectName, row.raw.issueIdentifier, row.raw.issueTitle, row.raw.model, row.raw.adapterType, row.raw.runId]
+            .filter(Boolean).join(" ").toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === "recent") {
-          if (b.recentTokens !== a.recentTokens) return b.recentTokens - a.recentTokens;
-          return Number(b.active) - Number(a.active);
-        }
-        if (sortBy === "total") {
-          if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens;
-          return Number(b.active) - Number(a.active);
-        }
-        if (sortBy === "burn") {
-          if (b.burnRate !== a.burnRate) return b.burnRate - a.burnRate;
-          return Number(b.active) - Number(a.active);
-        }
+        if (sortBy === "recent") return b.recentTokens !== a.recentTokens ? b.recentTokens - a.recentTokens : Number(b.active) - Number(a.active);
+        if (sortBy === "total") return b.totalTokens !== a.totalTokens ? b.totalTokens - a.totalTokens : Number(b.active) - Number(a.active);
+        if (sortBy === "burn") return b.burnRate !== a.burnRate ? b.burnRate - a.burnRate : Number(b.active) - Number(a.active);
         return b.startedMs - a.startedMs;
       });
   }, [enriched, search, statusFilter, modelFilter, sortBy]);
 
+  const handleCancelRun = async (session: LiveSessionRow) => {
+    if (!canWrite) return;
+    setCancelError(null);
+    setCancellingRunId(session.runId);
+    try {
+      if (onCancelRun) await onCancelRun(session.runId);
+      else await heartbeatsApi.cancel(session.runId);
+      setConfirmCancelRunId(null);
+      if (queryClient && companyId) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(companyId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.liveRuns(companyId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(companyId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.runDetail(session.runId) });
+      }
+      toast?.pushToast({ title: `${session.agentName} 실행 중단 요청됨`, tone: "success" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "실행 중단에 실패했습니다.";
+      setCancelError(msg);
+      toast?.pushToast({ title: "실행 중단 실패", body: msg, tone: "error" });
+    } finally {
+      setCancellingRunId(null);
+    }
+  };
+
   if (loading) {
     return (
-      <div
-        className={cn(
-          "tactile-card border rounded-[12px] border-border bg-card p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-          className,
-        )}
-        aria-busy="true"
-        aria-label="실행 중인 세션 로딩 중"
-      >
+      <div className={cn(CARD_SHELL, "p-4", className)} aria-busy="true" aria-label="실행 중인 세션 로딩 중">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="h-4 w-36 animate-pulse rounded bg-muted" />
           <div className="h-7 w-64 animate-pulse rounded bg-muted" />
         </div>
         <div className="space-y-2">
-          {[0, 1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="h-11 w-full animate-pulse rounded-md border border-border bg-muted"
-            />
-          ))}
+          {[0, 1, 2, 3].map((idx) => <div key={idx} className="h-11 w-full animate-pulse rounded-md border border-border bg-muted" />)}
         </div>
       </div>
     );
   }
 
-  const selectClass =
-    "h-7 rounded-md border border-border bg-card px-2 text-[11px] text-foreground outline-none transition-colors hover:border-foreground/20 focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15";
-
   return (
-    <div
-      className={cn(
-        "tactile-card border flex flex-col rounded-[12px] border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-        className,
-      )}
-    >
-      {/* Header & Status Counters */}
+    <div className={cn(CARD_SHELL, "flex flex-col", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-semibold tracking-tight text-foreground">실행 중인 세션</h3>
@@ -306,11 +271,9 @@ export function LiveSessionsTable({
             {sessions.length}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-600 dark:text-cyan-400 tabular-nums">
-            <span className="relative flex h-1.5 w-1.5">
-              {activeCount > 0 && (
-                <span className="absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full bg-cyan-500 opacity-75" />
-              )}
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-cyan-600 dark:bg-cyan-500" />
+            <span className="relative flex size-1.5" aria-hidden="true">
+              {activeCount > 0 && <span className="absolute inline-flex size-full motion-safe:animate-ping rounded-full bg-cyan-500 opacity-75" />}
+              <span className="relative inline-flex size-1.5 rounded-full bg-cyan-600 dark:bg-cyan-500" />
             </span>
             작업 중 {activeCount}
           </span>
@@ -319,10 +282,9 @@ export function LiveSessionsTable({
           </span>
         </div>
 
-        {/* Filter Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <input
               type="search"
               value={search}
@@ -332,38 +294,16 @@ export function LiveSessionsTable({
               className="h-7 w-52 rounded-md border border-border bg-card pl-7 pr-2 text-[11px] text-foreground placeholder:text-muted-foreground/75 outline-none transition-colors focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-[var(--pw-cobalt)]/15"
             />
           </div>
-
-          <select
-            aria-label="모델 필터"
-            value={modelFilter}
-            onChange={(e) => setModelFilter(e.target.value)}
-            className={selectClass}
-          >
+          <select aria-label="모델 필터" value={modelFilter} onChange={(e) => setModelFilter(e.target.value)} className={SELECT_CLASS}>
             <option value="all">모든 모델</option>
-            {modelOptions.map((m) => (
-              <option key={m} value={m}>
-                {shortModelName(m)}
-              </option>
-            ))}
+            {modelOptions.map((m) => <option key={m} value={m}>{shortModelName(m)}</option>)}
           </select>
-
-          <select
-            aria-label="상태 필터"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-            className={selectClass}
-          >
+          <select aria-label="상태 필터" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)} className={SELECT_CLASS}>
             <option value="all">모든 상태</option>
             <option value="active">작업 중</option>
             <option value="idle">완료·대기</option>
           </select>
-
-          <select
-            aria-label="정렬 기준"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
-            className={selectClass}
-          >
+          <select aria-label="정렬 기준" value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} className={SELECT_CLASS}>
             <option value="recent">최근 토큰순</option>
             <option value="total">전체 누적순</option>
             <option value="burn">소진 속도순</option>
@@ -372,7 +312,15 @@ export function LiveSessionsTable({
         </div>
       </div>
 
-      {/* Table */}
+      {cancelError && (
+        <div role="alert" className="flex items-center justify-between gap-2 border-b border-destructive/25 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+          <span>{cancelError}</span>
+          <button type="button" aria-label="오류 메시지 닫기" onClick={(e) => { stopNav(e); setCancelError(null); }} className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-destructive hover:bg-destructive/15">
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-1 px-4 py-10 text-center text-xs text-muted-foreground">
           <p className="font-medium text-foreground/80">
@@ -395,41 +343,32 @@ export function LiveSessionsTable({
                 <th className="px-3 py-2 text-right">최근 윈도우</th>
                 <th className="px-3 py-2 text-right">누적 토큰</th>
                 <th className="px-3 py-2 text-right">소진 속도</th>
-                <th className="px-4 py-2 text-right">경과 시간</th>
+                <th className="px-3 py-2 text-right">경과 시간</th>
+                <th className="px-4 py-2 text-right">작업</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {filtered.map(({ raw, recentTokens, totalTokens, outputTokens, burnRate }) => {
-                const targetHref = raw.issueId
-                  ? `/issues/${raw.issueIdentifier ?? raw.issueId}`
-                  : `/agents/${raw.agentId}/runs/${raw.runId}`;
+              {filtered.map(({ raw, recentTokens, totalTokens, outputTokens, burnRate, active }) => {
+                const targetHref = raw.issueId ? `/issues/${raw.issueIdentifier ?? raw.issueId}` : `/agents/${raw.agentId}/runs/${raw.runId}`;
+                const runDetailHref = `/agents/${raw.agentId}/runs/${raw.runId}`;
                 const dotClass = providerDotClass(raw.adapterType, raw.model);
                 const costCents = typeof raw.costCents === "number" && Number.isFinite(raw.costCents) ? raw.costCents : 0;
+                const canCancel = canWrite && active;
+                const isConfirming = confirmCancelRunId === raw.runId;
+                const isCancelling = cancellingRunId === raw.runId;
 
                 return (
-                  <tr
-                    key={raw.runId}
-                    data-session-row={raw.runId}
-                    className="transition-colors hover:bg-muted"
-                  >
-                    {/* Status */}
-                    <td className="whitespace-nowrap px-4 py-2.5">
-                      <StatusPill status={raw.status} />
-                    </td>
-
-                    {/* Execution location / Project & Issue */}
+                  <tr key={raw.runId} data-session-row={raw.runId} className="transition-colors hover:bg-muted">
+                    <td className="whitespace-nowrap px-4 py-2.5"><StatusPill status={raw.status} /></td>
                     <td className="max-w-[20rem] px-3 py-2.5">
-                      <Link
-                        to={targetHref}
-                        className="group block min-w-0 no-underline text-inherit"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
+                      <Link to={targetHref} className="group block min-w-0 no-underline text-inherit">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           {raw.issueIdentifier && (
                             <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
                               {raw.issueIdentifier}
                             </span>
                           )}
-                          <span className="truncate font-medium text-foreground group-hover:text-[var(--pw-cobalt)] transition-colors">
+                          <span className="truncate font-medium text-foreground transition-colors group-hover:text-[var(--pw-cobalt)]">
                             {raw.issueTitle ?? raw.agentName}
                           </span>
                         </div>
@@ -444,56 +383,89 @@ export function LiveSessionsTable({
                         </div>
                       </Link>
                     </td>
-
-                    {/* AI Tool / Model */}
                     <td className="max-w-[14rem] px-3 py-2.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass)} />
-                        <span className="truncate font-medium text-foreground">
-                          {adapterLabel(raw.adapterType)}
-                        </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className={cn("size-2 shrink-0 rounded-full", dotClass)} aria-hidden="true" />
+                        <span className="truncate font-medium text-foreground">{adapterLabel(raw.adapterType)}</span>
                       </div>
                       <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground" title={raw.model ?? undefined}>
                         {shortModelName(raw.model)}
                       </p>
                     </td>
-
-                    {/* Recent Window Tokens */}
                     <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                      <p className="font-mono font-semibold text-foreground">
-                        {formatCompactTokens(recentTokens)}
-                      </p>
+                      <p className="font-mono font-semibold text-foreground">{formatCompactTokens(recentTokens)}</p>
                       <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
                         {outputTokens !== null ? `출력 ${formatCompactTokens(outputTokens)}` : "윈도우 합계"}
                       </p>
                     </td>
-
-                    {/* Total Run Tokens */}
                     <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                      <p className="font-mono font-semibold text-foreground">
-                        {formatCompactTokens(totalTokens)}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-                        {costCents > 0 ? formatCents(costCents) : "$0.00"}
-                      </p>
+                      <p className="font-mono font-semibold text-foreground">{formatCompactTokens(totalTokens)}</p>
+                      <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{costCents > 0 ? formatCents(costCents) : "$0.00"}</p>
                     </td>
-
-                    {/* Burn Rate with compact SVG mini-arc */}
                     <td className="whitespace-nowrap px-3 py-2.5 text-right">
                       <div className="inline-flex items-center justify-end gap-2">
                         <MiniBurnGauge rate={burnRate} maxRate={maxBurnRate} />
                         <div className="text-right">
-                          <p className="font-mono font-semibold text-foreground">
-                            {formatCompactTokens(burnRate)}
-                          </p>
+                          <p className="font-mono font-semibold text-foreground">{formatCompactTokens(burnRate)}</p>
                           <p className="text-[9.5px] text-muted-foreground">tokens/시간</p>
                         </div>
                       </div>
                     </td>
-
-                    {/* Elapsed Duration */}
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-[11px] text-muted-foreground">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[11px] text-muted-foreground">
                       {formatDuration(raw.elapsedSec, raw.startedAt)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                      <div className="inline-flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                        <Link
+                          to={runDetailHref}
+                          aria-label={`실행 상세 열기: ${raw.agentName} (${raw.runId.slice(0, 8)})`}
+                          title="실행 상세 열기"
+                          onClick={(e) => e.stopPropagation()}
+                          className={ACTION_ICON_BTN}
+                        >
+                          <ExternalLink className="size-3" aria-hidden="true" />
+                        </Link>
+                        {canCancel && !isConfirming && (
+                          <button
+                            type="button"
+                            aria-label={`실행 취소: ${raw.agentName}`}
+                            title="실행 취소"
+                            disabled={isCancelling}
+                            onClick={(e) => { stopNav(e); if (!canWrite) return; setCancelError(null); setConfirmCancelRunId(raw.runId); }}
+                            className={CANCEL_ICON_BTN}
+                          >
+                            <Square className="size-3" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canCancel && isConfirming && (
+                          <span
+                            role="group"
+                            aria-label={`${raw.agentName} 실행 취소 확인`}
+                            onClick={stopNav}
+                            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setConfirmCancelRunId(null); } }}
+                            className="inline-flex items-center gap-1"
+                          >
+                            <button
+                              type="button"
+                              aria-label={`실행 취소 확정: ${raw.agentName}`}
+                              disabled={isCancelling}
+                              onClick={(e) => { stopNav(e); void handleCancelRun(raw); }}
+                              className={CONFIRM_BTN}
+                            >
+                              {isCancelling ? "중단 중…" : "중단 확인"}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`실행 취소 닫기: ${raw.agentName}`}
+                              disabled={isCancelling}
+                              onClick={(e) => { stopNav(e); setConfirmCancelRunId(null); }}
+                              className={ACTION_ICON_BTN}
+                            >
+                              <X className="size-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

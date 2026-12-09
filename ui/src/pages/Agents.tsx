@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { Link, useNavigate, useLocation } from "@/lib/router";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { useNavigate, useLocation } from "@/lib/router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentsApi, type OrgNode } from "../api/agents";
 import { heartbeatsApi } from "../api/heartbeats";
 import { dashboardApi } from "../api/dashboard";
@@ -8,12 +8,12 @@ import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useSidebar } from "../context/SidebarContext";
+import { useOptionalToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
-import { StatusBadge } from "../components/StatusBadge";
 import { agentStatusDot, agentStatusDotDefault } from "../lib/status-colors";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
-import { relativeTime, cn, agentRouteRef, agentUrl } from "../lib/utils";
+import { cn, agentRouteRef, agentUrl } from "../lib/utils";
 import {
   AgentTelemetryCard,
   filterTelemetryAgents,
@@ -21,6 +21,11 @@ import {
   type AgentUsageSummary,
   type TelemetryStatusFilter,
 } from "../components/agents/AgentTelemetryCard";
+import {
+  AgentRow,
+  OrgTreeNode,
+  type AgentRowActionHandlers,
+} from "../components/agents/AgentListRows";
 import { Button } from "@/components/ui/button";
 import {
   Bot,
@@ -59,10 +64,6 @@ const STATUS_ROUTES: Partial<Record<TelemetryStatusFilter, string>> = {
   running: "/agents/active",
   attention: "/agents/error",
 };
-
-/** Explicit column tracks for compact list view. */
-const ROW_TRACKS =
-  "grid grid-cols-[0.875rem_minmax(0,1fr)_max-content] items-center gap-x-3 sm:grid-cols-[0.875rem_minmax(0,1fr)_7rem_5.75rem_max-content]";
 
 function statusFilterFromPath(pathSegment: string): TelemetryStatusFilter {
   if (pathSegment === "active") return "running";
@@ -116,12 +117,16 @@ function FleetCell({
 }
 
 export function Agents() {
-  const { selectedCompanyId, canAdmin = true } = useCompany();
+  const { selectedCompanyId, canWrite = true, canAdmin = true } = useCompany();
   const { openNewAgent } = useDialog();
   const { setBreadcrumbs } = useBreadcrumbs();
+  const toast = useOptionalToast();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const { isMobile } = useSidebar();
+  const [rowActionError, setRowActionError] = useState<string | null>(null);
+  const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
 
   const pathSegment = location.pathname.split("/").pop() ?? "all";
   const [statusFilter, setStatusFilter] = useState<TelemetryStatusFilter>(() =>
@@ -324,6 +329,54 @@ export function Agents() {
   const filteredOrg = useMemo(
     () => filterOrgTree(orgTree ?? [], (node) => filteredIdSet.has(node.id)),
     [orgTree, filteredIdSet],
+  );
+
+  const agentRowMutation = useMutation({
+    mutationFn: async ({ agentId, action }: { agentId: string; action: "invoke" | "pause" | "resume" }) => {
+      if (!canWrite || !selectedCompanyId) throw new Error("Write permission required");
+      if (action === "invoke") return agentsApi.invoke(agentId, selectedCompanyId);
+      if (action === "pause") return agentsApi.pause(agentId, selectedCompanyId);
+      return agentsApi.resume(agentId, selectedCompanyId);
+    },
+    onMutate: ({ agentId }) => {
+      setRowActionError(null);
+      setBusyAgentId(agentId);
+    },
+    onSuccess: (data, { agentId, action }) => {
+      if (selectedCompanyId) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.agents.list(selectedCompanyId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.org(selectedCompanyId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.liveRuns(selectedCompanyId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(selectedCompanyId) });
+      }
+      const target = agentMap.get(agentId);
+      const label = target?.name ?? agentId;
+      const runId = action === "invoke" && data && typeof data === "object" && "id" in data ? String((data as HeartbeatRun).id) : null;
+      const title = action === "invoke" ? `${label} 실행 요청됨` : action === "pause" ? `${label} 일시정지됨` : `${label} 재개됨`;
+      toast?.pushToast({
+        title,
+        tone: "success",
+        action: runId && target ? { label: "실행 열기", href: `/agents/${agentRouteRef(target)}/runs/${runId}` } : undefined,
+      });
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : "에이전트 작업에 실패했습니다.";
+      setRowActionError(msg);
+      toast?.pushToast({ title: "작업 실패", body: msg, tone: "error" });
+    },
+    onSettled: () => setBusyAgentId(null),
+  });
+
+  const rowActions: AgentRowActionHandlers = useMemo(
+    () => ({
+      canWrite,
+      busyAgentId,
+      onRun: (agentId) => { if (canWrite) agentRowMutation.mutate({ agentId, action: "invoke" }); },
+      onPause: (agentId) => { if (canWrite) agentRowMutation.mutate({ agentId, action: "pause" }); },
+      onResume: (agentId) => { if (canWrite) agentRowMutation.mutate({ agentId, action: "resume" }); },
+      onOpenLiveRun: (href) => navigate(href),
+    }),
+    [canWrite, busyAgentId, agentRowMutation, navigate],
   );
 
   if (!selectedCompanyId) {
@@ -620,6 +673,7 @@ export function Agents() {
       </div>
 
       {error && <p className="text-sm text-destructive" role="alert">{error.message}</p>}
+      {rowActionError && <p className="text-sm text-destructive" role="alert">{rowActionError}</p>}
 
       {agents && agents.length === 0 && (
         <EmptyState
@@ -677,6 +731,7 @@ export function Agents() {
           {filtered.map((agent) => (
             <AgentRow
               key={agent.id}
+              agentId={agent.id}
               to={agentUrl(agent)}
               name={agent.name}
               sub={`${roleLabels[agent.role] ?? agent.role}${agent.title ? ` - ${agent.title}` : ""}`}
@@ -686,6 +741,7 @@ export function Agents() {
               status={agent.status}
               live={liveRunByAgent.get(agent.id)}
               agentRef={agentRouteRef(agent)}
+              actions={rowActions}
             />
           ))}
         </div>
@@ -708,6 +764,9 @@ export function Agents() {
               agentMap={agentMap}
               liveRunByAgent={liveRunByAgent}
               latestExecutionByAgent={latestExecutionByAgent}
+              roleLabels={roleLabels}
+              adapterLabels={adapterLabels}
+              actions={rowActions}
             />
           ))}
         </div>
@@ -725,135 +784,5 @@ export function Agents() {
         </p>
       )}
     </div>
-  );
-}
-
-/** Fixed-track grid row for compact list / org views. */
-function AgentRow({
-  to,
-  name,
-  sub,
-  dot,
-  adapter,
-  executionAt,
-  status,
-  live,
-  agentRef,
-  style,
-}: {
-  to: string;
-  name: string;
-  sub: string;
-  dot: string;
-  adapter: string | null;
-  executionAt: Date | string | null;
-  status: string;
-  live?: AgentLiveRunSummary;
-  agentRef: string;
-  style?: CSSProperties;
-}) {
-  return (
-    <Link
-      to={to}
-      style={style}
-      className={cn(
-        ROW_TRACKS,
-        "w-full px-3.5 py-2.5 text-left no-underline text-inherit transition-colors hover:bg-muted/50 dark:hover:bg-muted",
-      )}
-    >
-      <span className="relative flex h-2.5 w-2.5">
-        <span className={`absolute inline-flex h-full w-full rounded-full ${dot}`} />
-      </span>
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">{name}</span>
-        <span className="truncate text-xs text-muted-foreground">{sub}</span>
-      </span>
-      <span
-        title={adapter ?? undefined}
-        className="hidden truncate font-mono text-xs text-muted-foreground sm:block dark:text-muted-foreground"
-      >
-        {adapter ?? "—"}
-      </span>
-      <span
-        title={executionAt ? new Date(executionAt).toLocaleString() : "최근 실행 기록 없음"}
-        className="hidden min-w-0 flex-col text-right font-mono text-xs tabular-nums text-muted-foreground sm:flex dark:text-muted-foreground"
-      >
-        <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-muted-foreground/80 dark:text-muted-foreground">최근 실행</span>
-        <span className="truncate">{executionAt ? relativeTime(executionAt) : "—"}</span>
-      </span>
-      <span className="flex items-center justify-end gap-2">
-        {live && <LiveRunIndicator agentRef={agentRef} runId={live.runId} liveCount={live.liveCount} />}
-        <StatusBadge status={status} />
-      </span>
-    </Link>
-  );
-}
-
-function OrgTreeNode({
-  node,
-  depth,
-  agentMap,
-  liveRunByAgent,
-  latestExecutionByAgent,
-}: {
-  node: OrgNode;
-  depth: number;
-  agentMap: Map<string, Agent>;
-  liveRunByAgent: Map<string, AgentLiveRunSummary>;
-  latestExecutionByAgent: ReadonlyMap<string, Date | string>;
-}) {
-  const agent = agentMap.get(node.id);
-  return (
-    <div style={{ paddingLeft: depth * 24 }}>
-      <AgentRow
-        to={agent ? agentUrl(agent) : `/agents/${node.id}`}
-        name={node.name}
-        sub={roleLabels[node.role] ?? node.role}
-        dot={agentStatusDot[node.status] ?? agentStatusDotDefault}
-        adapter={agent ? adapterLabels[agent.adapterType] ?? agent.adapterType : null}
-        executionAt={latestExecutionByAgent.get(node.id) ?? null}
-        status={node.status}
-        live={liveRunByAgent.get(node.id)}
-        agentRef={agent ? agentRouteRef(agent) : node.id}
-      />
-      {node.reports.length > 0 && (
-        <div className="ml-4 border-l border-border dark:border-white/[0.08]">
-          {node.reports.map((child) => (
-            <OrgTreeNode
-              key={child.id}
-              node={child}
-              depth={depth + 1}
-              agentMap={agentMap}
-              liveRunByAgent={liveRunByAgent}
-              latestExecutionByAgent={latestExecutionByAgent}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LiveRunIndicator({
-  agentRef,
-  runId,
-  liveCount,
-}: {
-  agentRef: string;
-  runId: string;
-  liveCount: number;
-}) {
-  return (
-    <Link
-      to={`/agents/${agentRef}/runs/${runId}`}
-      className="flex items-center gap-1.5 rounded-full bg-emerald-700/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 no-underline transition-colors hover:bg-emerald-700/20 dark:bg-emerald-300/15 dark:text-emerald-300"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <span className="relative flex h-2 w-2">
-        <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-emerald-700 opacity-75 dark:bg-emerald-300" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-700 dark:bg-emerald-300" />
-      </span>
-      실행 중{liveCount > 1 ? ` (${liveCount})` : ""}
-    </Link>
   );
 }
