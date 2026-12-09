@@ -22,16 +22,17 @@ const SECONDARY_PROVIDERS: readonly ProviderMeta[] = [
 
 const SAVE_OK = "저장 완료 — 재시작 없이 로그인 화면에 즉시 반영됐습니다.";
 const RESET_OK = "시크릿 초기화 완료 — 새 시크릿을 입력하거나 환경변수로 대체할 수 있습니다.";
+const ENV_SECRET_REQUIRED = "환경변수 설정을 웹 저장으로 전환하려면 Client Secret도 함께 입력해야 합니다.";
+const WARN_BADGE = "border-[var(--pw-token-warning)]/35 bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)]";
 
 function getStatusBadge(config?: SocialAuthProviderPublicConfig): { label: string; className: string } {
   if (config?.enabled) {
-    return config.source === "env"
-      ? { label: "활성 · 환경변수", className: "border-[var(--pw-token-accent)]/35 bg-[var(--pw-token-accent-soft)] text-[var(--pw-token-accent-text)]" }
-      : { label: "활성 · 저장됨", className: "border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]" };
+    if (config.source === "env") return { label: "활성 · 환경변수", className: "border-[var(--pw-token-accent)]/35 bg-[var(--pw-token-accent-soft)] text-[var(--pw-token-accent-text)]" };
+    return config.source === "saved" && Boolean(config.clientId) && config.clientSecretConfigured
+      ? { label: "활성 · 저장됨", className: "border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]" }
+      : { label: "설정 미완료", className: WARN_BADGE };
   }
-  if (config && (config.source !== "none" || Boolean(config.clientId) || config.clientSecretConfigured)) {
-    return { label: "비활성", className: "border-[var(--pw-token-warning)]/35 bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)]" };
-  }
+  if (config && (config.source !== "none" || Boolean(config.clientId) || config.clientSecretConfigured)) return { label: "비활성", className: WARN_BADGE };
   return { label: "미설정", className: "border-border bg-muted text-muted-foreground" };
 }
 const toBaseDraft = (c?: SocialAuthProviderPublicConfig): ProviderDraft => ({
@@ -57,11 +58,7 @@ function CopyableCodeRow({ label, value, copiedKey, copyId, onCopy }: {
   );
 }
 
-export interface SocialAuthSettingsPanelProps {
-  settings?: UsageLimitGateGeneralSettings | null;
-  onSaved?: () => void;
-  origin?: string;
-}
+export interface SocialAuthSettingsPanelProps { settings?: UsageLimitGateGeneralSettings | null; onSaved?: () => void; origin?: string }
 
 export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAuthSettingsPanelProps) {
   const queryClient = useQueryClient();
@@ -114,6 +111,10 @@ export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAut
   const submitProvider = (id: SocialAuthProviderId) => {
     const draft = getDraft(id);
     const secret = draft.clientSecret.trim();
+    if (getConfig(id)?.source === "env" && draft.enabled && !secret) {
+      setFeedback((prev) => ({ ...prev, [id]: { kind: "error", message: ENV_SECRET_REQUIRED } }));
+      return;
+    }
     const patch: SocialAuthProviderPatch = {
       enabled: draft.enabled,
       clientId: draft.clientId.trim() || null,
@@ -122,8 +123,7 @@ export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAut
     };
     saveMutation.mutate({ id, patch, message: SAVE_OK });
   };
-  const resetSecret = (id: SocialAuthProviderId) =>
-    saveMutation.mutate({ id, patch: { clientSecret: null }, message: RESET_OK });
+  const resetSecret = (id: SocialAuthProviderId) => saveMutation.mutate({ id, patch: { clientSecret: null }, message: RESET_OK });
 
   const renderSwitch = (id: SocialAuthProviderId, label: string, enabled: boolean) => (
     <button type="button" role="switch" aria-checked={enabled} aria-label={`${label} 소셜 로그인 활성화`}

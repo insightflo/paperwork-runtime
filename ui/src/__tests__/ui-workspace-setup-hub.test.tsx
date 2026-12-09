@@ -7,15 +7,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { patchInstanceGeneralSettingsSchema } from "@paperwork/shared";
 import { accessApi } from "../api/access";
 import { agentsApi } from "../api/agents";
 import { authApi } from "../api/auth";
 import { api } from "../api/client";
+import { instanceSettingsApi, type UsageLimitGateGeneralSettings } from "../api/instanceSettings";
 import { issuesApi } from "../api/issues";
 import { missionsApi } from "../api/missions";
 import { DashboardSetupBanner, SidebarSetupProgress } from "../components/onboarding/SidebarSetupProgress";
 import { SetupStepGuidePanel } from "../components/onboarding/SetupStepGuidePanel";
 import { WorkspaceSetupCard } from "../components/onboarding/WorkspaceSetupCard";
+import { SocialAuthSettingsPanel } from "../components/settings/SocialAuthSettingsPanel";
 import { computeWorkspaceSetupSteps } from "../lib/workspace-setup-steps";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -182,9 +185,12 @@ describe("SetupStepGuidePanel", () => {
     await act(async () => { submitBtn.click(); });
     await settle();
 
-    expect(patchSpy).toHaveBeenCalledWith("/instance/settings/general", {
-      authProviders: { google: { enabled: true, clientId: "goog-id-123", clientSecret: "goog-sec-456" } },
-    });
+    const expectedPayload = {
+      socialAuth: { google: { enabled: true, clientId: "goog-id-123", clientSecret: "goog-sec-456" } },
+    };
+    expect(patchSpy).toHaveBeenCalledWith("/instance/settings/general", expectedPayload);
+    const sentPayload = patchSpy.mock.calls[0]?.[1];
+    expect(patchInstanceGeneralSettingsSchema.safeParse(sentPayload).success).toBe(true);
     expect(host.querySelector('[role="status"]')?.textContent).toContain("재시작 없이 로그인 화면에 즉시 반영됐습니다.");
   });
 
@@ -246,5 +252,41 @@ describe("Track 4a static hygiene", () => {
     const sidebarProgressSrc = readFileSync(resolve(SRC_ROOT, "components/onboarding/SidebarSetupProgress.tsx"), "utf8");
     expect(sidebarProgressSrc).not.toMatch(/\buseMutation\b/);
     expect(sidebarProgressSrc).not.toMatch(/\buseQueryClient\b/);
+  });
+});
+
+describe("SocialAuthSettingsPanel Gate 3 guards", () => {
+  it("blocks env-to-saved save without Client Secret when enabled, allows disabling env, and flags incomplete saved config", async () => {
+    const envSettings: UsageLimitGateGeneralSettings = {
+      censorUsernameInLogs: false,
+      socialAuth: { google: { enabled: true, clientId: "env-goog-id", clientSecretConfigured: true, source: "env" } },
+    };
+    const updateSpy = vi.spyOn(instanceSettingsApi, "updateGeneral").mockResolvedValueOnce({
+      censorUsernameInLogs: false,
+      socialAuth: { google: { enabled: false, clientId: "env-goog-id", clientSecretConfigured: false, source: "saved" } },
+    });
+
+    await renderNode(<SocialAuthSettingsPanel settings={envSettings} origin="https://paperwork.example.com" />);
+    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("저장하고 즉시 반영"))!;
+    await act(async () => { saveBtn.click(); });
+    await settle();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("환경변수 설정을 웹 저장으로 전환하려면 Client Secret도 함께 입력해야 합니다.");
+
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Google 소셜 로그인 활성화"]')!;
+    await act(async () => { toggle.click(); });
+    await act(async () => { saveBtn.click(); });
+    await settle();
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenCalledWith({ socialAuth: { google: { enabled: false, clientId: "env-goog-id" } } });
+    expect(patchInstanceGeneralSettingsSchema.safeParse(updateSpy.mock.calls[0]?.[0]).success).toBe(true);
+
+    const incompleteSaved: UsageLimitGateGeneralSettings = {
+      censorUsernameInLogs: false,
+      socialAuth: { google: { enabled: true, clientId: "saved-only-id", clientSecretConfigured: false, source: "saved" } },
+    };
+    await renderNode(<SocialAuthSettingsPanel key="incomplete" settings={incompleteSaved} origin="https://paperwork.example.com" />);
+    expect(host.textContent).toContain("설정 미완료");
+    expect(host.textContent).not.toContain("활성 · 저장됨");
   });
 });

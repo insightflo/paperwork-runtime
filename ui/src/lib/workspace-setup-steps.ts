@@ -175,7 +175,7 @@ export function useWorkspaceSetupProgress() {
 
 export async function saveGoogleOAuthQuickSetup(payload: GoogleOAuthQuickSetupPayload): Promise<void> {
   await api.patch("/instance/settings/general", {
-    authProviders: { google: { enabled: true, clientId: payload.clientId.trim(), clientSecret: payload.clientSecret.trim() } },
+    socialAuth: { google: { enabled: true, clientId: payload.clientId.trim(), clientSecret: payload.clientSecret.trim() } },
   });
 }
 
