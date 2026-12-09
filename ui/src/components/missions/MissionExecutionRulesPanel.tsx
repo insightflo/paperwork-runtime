@@ -11,7 +11,7 @@ export const MISSION_PILL_TONE: Record<string, string> = {
   running: "text-cyan-700 dark:text-cyan-300", in_progress: "text-cyan-700 dark:text-cyan-300",
   planning: "text-blue-700 dark:text-blue-300", paused: "text-amber-700 dark:text-amber-300", pending_approval: "text-amber-700 dark:text-amber-300",
   failed: "text-red-700 dark:text-red-300", blocked: "text-red-700 dark:text-red-300", terminated: "text-red-700 dark:text-red-300",
-  cancelled: "text-slate-600 dark:text-slate-300", canceled: "text-slate-600 dark:text-slate-300",
+  cancelled: "text-muted-foreground", canceled: "text-muted-foreground",
 };
 
 type JsonRecord = Record<string, unknown>;
