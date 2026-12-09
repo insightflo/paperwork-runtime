@@ -814,9 +814,9 @@ function WorkflowRunGraph({
     setSelectedStepId(null);
     syncDagUrlParams({ runId, stepId: null });
   };
-  const handleSelectStep = (stepId: string) => {
-    setSelectedStepId(stepId);
-    syncDagUrlParams({ runId: run.id, stepId });
+  const handleSelectStep = (nextStepId: string | null) => {
+    setSelectedStepId(nextStepId);
+    syncDagUrlParams({ runId: run.id, stepId: nextStepId });
   };
   const handleJumpToAttention = () => {
     const nextIndex = findNextAttentionStepIndex(run.steps, selectedStepId);
@@ -951,7 +951,7 @@ function WorkflowRunGraph({
                   key={`${run.id}-${step.stepId}`}
                   type="button"
                   data-step-id={step.stepId}
-                  onClick={() => handleSelectStep(step.stepId)}
+                  onClick={() => handleSelectStep(isSelected ? null : step.stepId)}
                   aria-pressed={isSelected}
                   title={step.name}
                   className={cn(

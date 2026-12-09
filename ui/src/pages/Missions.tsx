@@ -429,30 +429,33 @@ export function Missions() {
   const linkedIssues = Array.isArray(previewIssues) ? previewIssues : [];
 
   const currentSortValue = sortValue;
+  const updateSearchParams = useCallback(
+    (updates: Record<string, string | null>, options?: { resetPage?: boolean }) => {
+      const base = typeof window !== "undefined" && window.location.search ? window.location.search : searchParams;
+      const params = new URLSearchParams(base);
+      for (const [key, value] of Object.entries(updates)) {
+        if (!value || value === "all") params.delete(key);
+        else params.set(key, value);
+      }
+      if (options?.resetPage) params.delete("page");
+      setSearchParams(params);
+    },
+    [searchParams, setSearchParams],
+  );
+
   const resetClientFilters = useCallback(() => {
     setRadarStatus("all");
     setWorkflowFilter("all");
     resetUrlFilters();
     setLocalPage(1);
-  }, [resetUrlFilters]);
+    if (rawStatusParam !== null) {
+      updateSearchParams({ status: null }, { resetPage: true });
+    }
+  }, [rawStatusParam, resetUrlFilters, updateSearchParams]);
   const refreshCurrentTab = () => {
     if (!selectedCompanyId) return;
     queryClient.invalidateQueries({ queryKey: queryKeys.sidebarBadges(selectedCompanyId) });
     void refetchMissions();
-  };
-
-  const updateSearchParams = (
-    updates: Record<string, string | null>,
-    options?: { resetPage?: boolean },
-  ) => {
-    const base = typeof window !== "undefined" && window.location.search ? window.location.search : searchParams;
-    const params = new URLSearchParams(base);
-    for (const [key, value] of Object.entries(updates)) {
-      if (!value || value === "all") params.delete(key);
-      else params.set(key, value);
-    }
-    if (options?.resetPage) params.delete("page");
-    setSearchParams(params);
   };
 
   const handlePageChange = (nextPage: number) => {
@@ -623,6 +626,9 @@ export function Missions() {
         onChange={(next) => {
           setStatusTab(next);
           setLocalPage(1);
+          if (statusFilter !== "all" || rawStatusParam !== null) {
+            updateSearchParams({ status: next === "all" ? null : next }, { resetPage: true });
+          }
         }}
       />
 

@@ -57,7 +57,10 @@ vi.mock("../../context/PanelContext", () => ({ usePanel: () => ({
 }) }));
 vi.mock("../../context/DialogContext", () => ({ useDialog: () => ({ openNewIssue: vi.fn(), openNewMission: vi.fn() }) }));
 vi.mock("../../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: harness.setBreadcrumbs }) }));
-vi.mock("../../context/ToastContext", () => ({ useToast: () => ({ pushToast: vi.fn() }) }));
+vi.mock("../../context/ToastContext", () => ({
+  useToast: () => ({ pushToast: vi.fn() }),
+  useOptionalToast: () => ({ pushToast: vi.fn() }),
+}));
 vi.mock("../../hooks/useProjectOrder", () => ({ useProjectOrder: () => ({ orderedProjects: [] }) }));
 // Keep shared editor/runtime widgets outside this page-owned markup audit.
 vi.mock("../../components/InlineEditor", () => ({ InlineEditor: ({ value }: { value: string }) => <span>{value}</span> }));

@@ -216,6 +216,11 @@ describe("R2-10 KanbanBoard keyboard a11y, inline edit, and read-only guard", ()
     expect(onUpdateIssue).toHaveBeenCalledWith("issue-1", { status: "in_progress" });
     expect(host.querySelector("[data-current-path]")?.getAttribute("data-current-path")).toBe("/");
 
+    // Flush Radix FocusScope onUnmountAutoFocus macrotask before opening the next Popover.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
     // Inline priority edit via PriorityIcon Popover
     const priorityTrigger = card.querySelector<HTMLButtonElement>('button[aria-label="Change priority: Medium"]')!;
     expect(priorityTrigger.getAttribute("type")).toBe("button");
