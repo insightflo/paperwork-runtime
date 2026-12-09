@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Link } from "@/lib/router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -24,11 +24,23 @@ import {
   type ConnectorState,
   type ConnectorVisualStyle,
 } from "../pages/workflows/graph-editor/connector-styles";
+import {
+  DAG_PAN_DEFAULT,
+  DAG_ZOOM_DEFAULT,
+  findNextAttentionStepIndex,
+  getStepAssignee,
+  panDagBy,
+  readDagUrlParams,
+  resetDagPan,
+  resetDagZoom,
+  syncDagUrlParams,
+  zoomInDag,
+  zoomOutDag,
+  type DagPanOffset,
+} from "./workflows/dag-navigation";
+import { WorkflowDagControls, WorkflowRunSelector } from "./workflows/WorkflowDagControls";
 import { Button } from "@/components/ui/button";
 import { GitBranch, User, Wrench } from "lucide-react";
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 interface WorkflowDagPanelProps {
   missionId: string;
@@ -36,13 +48,7 @@ interface WorkflowDagPanelProps {
   defaultMode?: "graph" | "text";
 }
 
-const ROLE_ORDER: MissionAgentRole[] = [
-  "owner",
-  "executor",
-  "reviewer",
-  "specialist",
-  "observer",
-];
+const ROLE_ORDER: MissionAgentRole[] = ["owner", "executor", "reviewer", "specialist", "observer"];
 
 const ROLE_COLORS: Record<MissionAgentRole, string> = {
   owner: "border-sky-500/40 bg-sky-500/10 text-sky-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
@@ -155,6 +161,48 @@ function formatStatusLabel(status: string) {
   return status.replace(/_/g, " ");
 }
 
+function WorkflowRunSummaryHeader({
+  run,
+  actions,
+}: {
+  run: MissionWorkflowRun;
+  actions?: ReactNode;
+}) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold tracking-[-0.01em] text-foreground truncate">
+            {run.workflowName ?? "Unnamed workflow"}
+          </p>
+          <p className="font-mono text-xs tabular-nums text-muted-foreground truncate">{run.id}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              "rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em]",
+              RUN_STATUS_TONE[run.status] ?? RUN_STATUS_TONE.pending,
+            )}
+          >
+            {formatStatusLabel(run.status)}
+          </span>
+          {actions}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
+        <span>Triggered by: {run.triggeredBy}</span>
+        <span>Started: {run.startedAt ? formatDateTime(run.startedAt) : "—"}</span>
+        <span>Ended: {run.completedAt ? formatDateTime(run.completedAt) : "—"}</span>
+        <span>Steps: {run.progress.totalSteps}</span>
+        <span>Completed: {run.progress.completedSteps}</span>
+        {run.progress.runningSteps > 0 ? <span>Running: {run.progress.runningSteps}</span> : null}
+        {run.progress.failedSteps > 0 ? <span>Failed: {run.progress.failedSteps}</span> : null}
+        {run.progress.skippedSteps > 0 ? <span>Skipped: {run.progress.skippedSteps}</span> : null}
+      </div>
+    </>
+  );
+}
+
 function WorkflowRunList({
   runs,
   missionId,
@@ -178,52 +226,25 @@ function WorkflowRunList({
 
   return (
     <div className="space-y-3">
-      {runs.map((run) => {
-        return (
-          <div key={run.id} className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-border dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold tracking-[-0.01em] text-foreground truncate">
-                  {run.workflowName ?? "Unnamed workflow"}
-                </p>
-                <p className="font-mono text-xs tabular-nums text-muted-foreground truncate">{run.id}</p>
-              </div>
-              <span
-                className={cn(
-                  "rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em]",
-                  RUN_STATUS_TONE[run.status] ?? RUN_STATUS_TONE.pending,
-                )}
-              >
-                {formatStatusLabel(run.status)}
-              </span>
+      {runs.map((run) => (
+        <div key={run.id} className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-border dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
+          <WorkflowRunSummaryHeader run={run} />
+          {run.steps.length > 0 ? (
+            <div className="space-y-2 border-t border-border pt-3 dark:border-border">
+              {run.steps.map((step) => (
+                <WorkflowStepRow
+                  key={`${run.id}-${step.stepId}`}
+                  missionId={missionId}
+                  step={step}
+                  steps={run.steps}
+                  agentMap={agentMap}
+                  stepRunId={step.stepRunId ?? null}
+                />
+              ))}
             </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
-              <span>Triggered by: {run.triggeredBy}</span>
-              <span>Started: {run.startedAt ? formatDateTime(run.startedAt) : "—"}</span>
-              <span>Ended: {run.completedAt ? formatDateTime(run.completedAt) : "—"}</span>
-              <span>Steps: {run.progress.totalSteps}</span>
-              <span>Completed: {run.progress.completedSteps}</span>
-              {run.progress.runningSteps > 0 ? <span>Running: {run.progress.runningSteps}</span> : null}
-              {run.progress.failedSteps > 0 ? <span>Failed: {run.progress.failedSteps}</span> : null}
-              {run.progress.skippedSteps > 0 ? <span>Skipped: {run.progress.skippedSteps}</span> : null}
-            </div>
-            {run.steps.length > 0 ? (
-              <div className="space-y-2 border-t border-border pt-3 dark:border-border">
-                {run.steps.map((step) => (
-                  <WorkflowStepRow
-                    key={`${run.id}-${step.stepId}`}
-                    missionId={missionId}
-                    step={step}
-                    steps={run.steps}
-                    agentMap={agentMap}
-                    stepRunId={step.stepRunId ?? null}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -507,78 +528,26 @@ function WorkflowStepRow({
   );
 }
 
-function getStepAssignee(
-  step: MissionWorkflowStep,
-  agentMap: Record<string, string>,
-): { kind: "agent" | "tool" | "unassigned"; label: string; title: string } {
-  if (step.type === "tool") {
-    return {
-      kind: "tool",
-      label: "tool",
-      title: step.toolNames.length > 0 ? `Tool step: ${step.toolNames.join(", ")}` : "Tool step",
-    };
-  }
-
-  const agentId = step.agentId.trim();
-  const issueAssigneeAgentId = step.issue?.assigneeAgentId?.trim() ?? "";
-  const resolvedAgentId = agentId || issueAssigneeAgentId;
-  if (resolvedAgentId) {
-    return {
-      kind: "agent",
-      label: agentMap[resolvedAgentId] ?? resolvedAgentId,
-      title: resolvedAgentId,
-    };
-  }
-
-  return {
-    kind: "unassigned",
-    label: "Unassigned",
-    title: "No agent or tool is assigned to this step yet.",
-  };
-}
-
-// ---------------------------------------------------------------------------
 // WorkflowRunGraph — read-only DAG visualization (default Execution Flow view)
-// [목적] mission workflow run 의 step 들을 dependency level(L→R) 배치 + SVG edge 로 시각화.
-//   read-only. node 선택 시 기존 WorkflowStepRow 를 detail rail 로 재사용(text mode 장점 섞기).
-// [수정시 주의] 좌표는 frame width 에 맞춰 재계산. cycle/미해결 dependency 방어.
-// ---------------------------------------------------------------------------
-
 const GRAPH_CONTAINER_X_PADDING = 24;
 const GRAPH_ROW_HEIGHT = 96;
 const GRAPH_NODE_MIN_WIDTH = 180;
 const GRAPH_NODE_MAX_WIDTH = 240;
 const GRAPH_COLUMN_MIN_GAP = 32;
-// back-edge(rework loop) arc 가 지나갈 상단 여백.
 const GRAPH_BACK_EDGE_HEADROOM = 56;
 const GRAPH_BACK_EDGE_LANE_STRIDE = 36;
 const GRAPH_PORT_SPAN = 36;
 
-// [목적] step.dependencies 기반 topological level 계산(0 = entry). cycle/미존재 dep 방어.
-// [출력] stepId -> level. dep 없으면 0, 있으면 max(dep level)+1.
-// [주의] IF 조건분기(conditionalDependencies 의 forward edge)도 level 계산에 포함한다.
-//   조건 전용으로 진입하는 step 이 level 0 으로 평탄화되어 Entry 로 오표시되는 버그 방지.
-//   back-edge(rework loop)는 순환 구조라 level 계산에서 제외 — 그래프 배치는 forward-only.
 function computeStepLevels(steps: MissionWorkflowStep[]): Map<string, number> {
   const byId = new Map(steps.map((step) => [step.stepId, step]));
   const levels = new Map<string, number>();
   const visiting = new Set<string>();
   const inboundForwardDepIds = (step: MissionWorkflowStep): string[] =>
-    Array.from(
-      new Set([
-        ...step.dependencies,
-        ...forwardConditionalDependencies(step).map((edge) => edge.stepId),
-      ]),
-    );
+    Array.from(new Set([...step.dependencies, ...forwardConditionalDependencies(step).map((edge) => edge.stepId)]));
   const resolve = (id: string): number => {
     if (levels.has(id)) return levels.get(id)!;
     const step = byId.get(id);
-    if (!step) {
-      levels.set(id, 0);
-      return 0;
-    }
-    if (visiting.has(id)) {
-      // cycle 방어 — 순환 dep 면 0으로 평탄화
+    if (!step || visiting.has(id)) {
       levels.set(id, 0);
       return 0;
     }
@@ -593,12 +562,10 @@ function computeStepLevels(steps: MissionWorkflowStep[]): Map<string, number> {
   return levels;
 }
 
-// [목적] 조건부 의존성 중 forward edge(IF 분기)만 추출. back-edge(loop) 제외.
 function forwardConditionalDependencies(step: MissionWorkflowStep): MissionWorkflowConditionalDependency[] {
   return (step.conditionalDependencies ?? []).filter((edge) => edge.isBackEdge !== true);
 }
 
-// [목적] 조건부 의존성 중 back-edge(QA rework loop)만 추출.
 function backEdgeDependencies(step: MissionWorkflowStep): MissionWorkflowConditionalDependency[] {
   return (step.conditionalDependencies ?? []).filter((edge) => edge.isBackEdge === true);
 }
@@ -643,53 +610,40 @@ function ConnectorPath({ path, visual }: { path: string; visual: ConnectorVisual
   );
 }
 
-// [목적] text 모드/step 상세에서 조건부 의존성을 사람이 읽는 문구로 변환.
 function describeConditionalDependency(
   edge: MissionWorkflowConditionalDependency,
   steps: MissionWorkflowStep[],
 ): string {
   const name = steps.find((candidate) => candidate.stepId === edge.stepId)?.name ?? edge.stepId;
-  switch (edge.when) {
-    case "condition_true":
-      return `IF true: ${name}`;
-    case "condition_false":
-      return `IF false: ${name}`;
-    case "failure":
-      return `on failure: ${name}`;
-    case "always":
-      return `always after: ${name}`;
-    case "qa_request_changes":
-      return `rework from: ${name}`;
-    default:
-      return `after success: ${name}`;
-  }
+  const labels: Record<string, string> = {
+    condition_true: "IF true",
+    condition_false: "IF false",
+    failure: "on failure",
+    always: "always after",
+    qa_request_changes: "rework from",
+  };
+  return `${(edge.when && labels[edge.when]) || "after success"}: ${name}`;
 }
 
 function useElementWidth<T extends HTMLElement>() {
   const ref = useRef<T | null>(null);
   const [width, setWidth] = useState(0);
-
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-
     const updateWidth = () => {
       const nextWidth = Math.floor(element.clientWidth);
-      setWidth((previousWidth) => (previousWidth === nextWidth ? previousWidth : nextWidth));
+      setWidth((prev) => (prev === nextWidth ? prev : nextWidth));
     };
-
     updateWidth();
-
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", updateWidth);
       return () => window.removeEventListener("resize", updateWidth);
     }
-
     const observer = new ResizeObserver(updateWidth);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-
   return [ref, width] as const;
 }
 
@@ -702,8 +656,11 @@ function WorkflowRunGraph({
   missionId: string;
   agentMap: Record<string, string>;
 }) {
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => readDagUrlParams().runId);
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(() => readDagUrlParams().stepId);
+  const [zoom, setZoom] = useState<number>(DAG_ZOOM_DEFAULT);
+  const [pan, setPan] = useState<DagPanOffset>(DAG_PAN_DEFAULT);
+  const dragRef = useRef<{ pointerId: number; clientX: number; clientY: number; startPan: DagPanOffset } | null>(null);
   const [graphFrameRef, graphFrameWidth] = useElementWidth<HTMLDivElement>();
 
   if (runs.length === 0) {
@@ -852,23 +809,45 @@ function WorkflowRunGraph({
 
   const selectedStep = selectedStepId ? run.steps.find((step) => step.stepId === selectedStepId) ?? null : null;
 
+  const handleSelectRun = (runId: string) => {
+    setSelectedRunId(runId);
+    setSelectedStepId(null);
+    syncDagUrlParams({ runId, stepId: null });
+  };
+  const handleSelectStep = (stepId: string) => {
+    setSelectedStepId(stepId);
+    syncDagUrlParams({ runId: run.id, stepId });
+  };
+  const handleJumpToAttention = () => {
+    const nextIndex = findNextAttentionStepIndex(run.steps, selectedStepId);
+    const nextStep = nextIndex >= 0 ? run.steps[nextIndex] : undefined;
+    if (!nextStep) return;
+    handleSelectStep(nextStep.stepId);
+    const targetBtn = [...(graphFrameRef.current?.querySelectorAll<HTMLButtonElement>("button[data-step-id]") ?? [])]
+      .find((btn) => btn.dataset.stepId === nextStep.stepId);
+    if (targetBtn && typeof targetBtn.scrollIntoView === "function") {
+      targetBtn.scrollIntoView({ block: "nearest", inline: "center" });
+    }
+  };
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement | null)?.closest("button, a, input")) return;
+    dragRef.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, startPan: pan };
+  };
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setPan(panDagBy(drag.startPan, event.clientX - drag.clientX, event.clientY - drag.clientY));
+  };
+  const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+  };
+
   return (
     <div className="space-y-3">
       <div className="tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card p-4 space-y-2 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(15,23,42,0.10)] dark:border-border dark:bg-card dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.42)]">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold tracking-[-0.01em] text-foreground truncate">{run.workflowName ?? "Unnamed workflow"}</p>
-            <p className="font-mono text-xs tabular-nums text-muted-foreground truncate">{run.id}</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={cn(
-                "rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em]",
-                RUN_STATUS_TONE[run.status] ?? RUN_STATUS_TONE.pending,
-              )}
-            >
-              {formatStatusLabel(run.status)}
-            </span>
+        <WorkflowRunSummaryHeader
+          run={run}
+          actions={
             <a
               href={missionsApi.workflowRunFlowmapDownloadPath(missionId, run.id)}
               download
@@ -877,54 +856,52 @@ function WorkflowRunGraph({
             >
               Export flowmap
             </a>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
-          <span>Triggered by: {run.triggeredBy}</span>
-          <span>Started: {run.startedAt ? formatDateTime(run.startedAt) : "—"}</span>
-          <span>Ended: {run.completedAt ? formatDateTime(run.completedAt) : "—"}</span>
-          <span>Steps: {run.progress.totalSteps}</span>
-          <span>Completed: {run.progress.completedSteps}</span>
-          {run.progress.runningSteps > 0 ? <span>Running: {run.progress.runningSteps}</span> : null}
-          {run.progress.failedSteps > 0 ? <span>Failed: {run.progress.failedSteps}</span> : null}
-          {run.progress.skippedSteps > 0 ? <span>Skipped: {run.progress.skippedSteps}</span> : null}
-        </div>
-        {runs.length > 1 ? (
-          <div className="flex flex-wrap gap-1 pt-1">
-            {runs.map((candidateRun) => (
-              <button
-                key={candidateRun.id}
-                type="button"
-                onClick={() => {
-                  setSelectedRunId(candidateRun.id);
-                  setSelectedStepId(null);
-                }}
-                className={cn(
-                  "rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide transition-colors",
-                  candidateRun.id === run.id
-                    ? "border-cyan-600/35 bg-cyan-500/10 text-cyan-700 dark:border-[var(--pw-cobalt)]/35 dark:bg-[var(--pw-cobalt-soft)] dark:text-[var(--pw-cobalt)]"
-                    : "border-border text-slate-500 hover:bg-muted dark:border-border dark:text-muted-foreground dark:hover:bg-accent",
-                )}
-              >
-                {candidateRun.workflowName ?? candidateRun.id.slice(0, 8)}
-              </button>
-            ))}
-          </div>
-        ) : null}
+          }
+        />
+        <WorkflowRunSelector runs={runs} activeRunId={run.id} onSelectRun={handleSelectRun} />
       </div>
+
+      <WorkflowDagControls
+        zoom={zoom}
+        pan={pan}
+        steps={run.steps}
+        selectedStep={selectedStep}
+        missionId={missionId}
+        agentMap={agentMap}
+        onZoomIn={() => setZoom((z) => zoomInDag(z))}
+        onZoomOut={() => setZoom((z) => zoomOutDag(z))}
+        onReset={() => {
+          setZoom(resetDagZoom());
+          setPan(resetDagPan());
+        }}
+        onJumpToAttention={handleJumpToAttention}
+      />
 
       {run.steps.length === 0 ? (
         <div className="tactile-card rounded-[12px] border border-dashed border-border bg-card p-4 text-center text-slate-900 dark:border-border dark:bg-card dark:text-foreground text-sm text-muted-foreground">
           No steps in this run.
         </div>
       ) : (
-        <div ref={graphFrameRef} className="tactile-card overflow-x-auto overscroll-contain rounded-[12px] border-[var(--pw-hairline)] bg-muted/40 p-3 dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_12px_32px_rgba(0,0,0,0.22)]">
+        <div
+          ref={graphFrameRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+          className="tactile-card overflow-auto overscroll-contain rounded-[12px] border-[var(--pw-hairline)] bg-muted/40 p-3 cursor-grab active:cursor-grabbing dark:border-border dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_12px_32px_rgba(0,0,0,0.22)]"
+        >
           <div
             className="relative"
+            data-testid="dag-canvas"
+            data-zoom={zoom}
+            data-pan-x={pan.x}
+            data-pan-y={pan.y}
             style={{
               width: graphFrameWidth > 0 ? graphWidth : "100%",
               minWidth: minGraphWidth,
               height: graphHeight,
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: "0 0",
             }}
           >
             <svg
@@ -973,7 +950,8 @@ function WorkflowRunGraph({
                 <button
                   key={`${run.id}-${step.stepId}`}
                   type="button"
-                  onClick={() => setSelectedStepId(isSelected ? null : step.stepId)}
+                  data-step-id={step.stepId}
+                  onClick={() => handleSelectStep(step.stepId)}
                   aria-pressed={isSelected}
                   title={step.name}
                   className={cn(
