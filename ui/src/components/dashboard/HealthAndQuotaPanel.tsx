@@ -1,10 +1,7 @@
 import { useMemo } from "react";
 import type { ProviderQuotaResult, QuotaWindow } from "@paperwork/shared";
-import type {
-  DashboardTelemetryHost,
-  DashboardTelemetryWindow,
-  DgateDashboardBridgeResponse,
-} from "@/api/dashboard";
+import type { DashboardTelemetryHost, DashboardTelemetryWindow, DgateDashboardBridgeResponse } from "@/api/dashboard";
+import { Link } from "@/lib/router";
 import { cn, providerDisplayName } from "@/lib/utils";
 
 export interface HealthAndQuotaPanelProps {
@@ -26,6 +23,8 @@ const WINDOW_OPTIONS: { value: DashboardTelemetryWindow; label: string }[] = [
 ];
 
 const DOT_SEGMENTS = 20;
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const METRIC_CARD_CLASS = "rounded-md border border-border bg-muted/45 px-3 py-2.5";
 
 interface QuotaCardEntry {
   key: string;
@@ -59,22 +58,22 @@ function formatResetCountdown(resetsAt: string | null): string {
 }
 
 function resourceBarColor(pct: number): string {
-  if (pct >= 90) return "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.55)]";
-  if (pct >= 75) return "bg-[#d97706] shadow-[0_0_6px_rgba(217,119,6,0.35)] dark:bg-[#f59e0b] dark:shadow-[0_0_6px_rgba(245,158,11,0.5)]";
-  return "bg-[#65a30d] shadow-[0_0_6px_rgba(101,163,13,0.32)] dark:bg-[#a3e635] dark:shadow-[0_0_6px_rgba(163,230,53,0.55)]";
+  if (pct >= 90) return "bg-[var(--pw-token-danger)]";
+  if (pct >= 75) return "bg-[var(--pw-token-warning)]";
+  return "bg-[var(--pw-token-success)]";
 }
 
 function quotaDotColor(usedPct: number): string {
-  if (usedPct >= 90) return "bg-rose-500";
-  if (usedPct >= 70) return "bg-[#d97706] dark:bg-[#f59e0b]";
-  return "bg-[#65a30d] dark:bg-[#a3e635]";
+  if (usedPct >= 90) return "bg-[var(--pw-token-danger)]";
+  if (usedPct >= 70) return "bg-[var(--pw-token-warning)]";
+  return "bg-[var(--pw-token-success)]";
 }
 
 function quotaTextColor(usedPct: number | null): string {
   if (usedPct === null) return "text-muted-foreground";
-  if (usedPct >= 90) return "text-rose-500 dark:text-rose-400";
-  if (usedPct >= 70) return "text-[#b45309] dark:text-[#f59e0b]";
-  return "text-[#4d7c0f] dark:text-[#a3e635]";
+  if (usedPct >= 90) return "text-[var(--pw-token-danger-text)]";
+  if (usedPct >= 70) return "text-[var(--pw-token-warning-text)]";
+  return "text-[var(--pw-token-success-text)]";
 }
 
 function flattenQuotaCards(results: readonly ProviderQuotaResult[] | undefined): QuotaCardEntry[] {
@@ -100,6 +99,10 @@ function flattenQuotaCards(results: readonly ProviderQuotaResult[] | undefined):
   return entries.sort((a, b) => (b.usedPercent ?? -1) - (a.usedPercent ?? -1));
 }
 
+function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 export function HealthAndQuotaPanel({
   window: activeWindow,
   onWindowChange,
@@ -111,56 +114,34 @@ export function HealthAndQuotaPanel({
   className,
 }: HealthAndQuotaPanelProps) {
   const sys = dgate?.available ? dgate.snapshot?.system ?? null : null;
-
   const cpuPct = clampPct(sys?.cpu_pct ?? host?.cpuPct ?? null);
   const memPct = clampPct(sys?.mem_pct ?? host?.memPct ?? null);
-  const memUsedGb =
-    typeof sys?.mem_used_gb === "number" && Number.isFinite(sys.mem_used_gb)
-      ? sys.mem_used_gb
-      : typeof host?.memUsedGb === "number" && Number.isFinite(host.memUsedGb)
-        ? host.memUsedGb
-        : null;
-  const memTotalGb =
-    typeof sys?.mem_total_gb === "number" && Number.isFinite(sys.mem_total_gb)
-      ? sys.mem_total_gb
-      : typeof host?.memTotalGb === "number" && Number.isFinite(host.memTotalGb)
-        ? host.memTotalGb
-        : null;
-
+  const memUsedGb = finiteOrNull(sys?.mem_used_gb) ?? finiteOrNull(host?.memUsedGb);
+  const memTotalGb = finiteOrNull(sys?.mem_total_gb) ?? finiteOrNull(host?.memTotalGb);
   const activeRuns =
-    typeof host?.activeRuns === "number" && Number.isFinite(host.activeRuns)
-      ? host.activeRuns
-      : dgate?.available && dgate.snapshot
-        ? dgate.snapshot.open_forks
-        : 0;
+    finiteOrNull(host?.activeRuns) ?? (dgate?.available && dgate.snapshot ? dgate.snapshot.open_forks : 0);
   const activeRunsPct = Math.min(100, activeRuns > 0 ? Math.max(12, Math.round((activeRuns / 12) * 100)) : 0);
-
   const quotaCards = useMemo(() => flattenQuotaCards(quotas), [quotas]);
 
   return (
-    <div
-      className={cn(
-        "tactile-card border flex flex-col justify-between gap-3 rounded-[12px] border-slate-200/90 bg-white p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]",
-        className,
-      )}
-    >
-      {/* Top Strip: Interactive Time Window Scrubber */}
+    <div className={cn("tactile-card flex flex-col justify-between gap-3 border border-border bg-card p-4 text-card-foreground", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-xs font-semibold tracking-tight text-foreground">
-            시스템 · 프로바이더 쿼터
-          </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-xs font-semibold text-foreground">시스템 · 프로바이더 쿼터</h3>
           {dgate?.available && (
-            <span className="rounded border border-[#60a5fa]/35 bg-[#60a5fa]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#2563eb] dark:text-[#60a5fa]">
+            <span className="rounded border border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--pw-token-success-text)]">
               CONTROL PLANE LIVE
             </span>
           )}
+          <Link to="/costs?tab=providers" className={cn("rounded-sm text-[11px] font-medium text-primary underline-offset-4 hover:underline", FOCUS_RING)}>
+            쿼터 · 비용 상세
+          </Link>
         </div>
 
         <div
           role="tablist"
           aria-label="텔레메트리 시간 범위"
-          className="inline-flex items-center rounded-md border border-slate-200/90 bg-slate-100/90 p-0.5 dark:border-white/[0.08] dark:bg-[#07090d]"
+          className="inline-flex items-center rounded-md border border-border bg-muted p-0.5"
         >
           {WINDOW_OPTIONS.map((opt) => {
             const selected = opt.value === activeWindow;
@@ -173,8 +154,9 @@ export function HealthAndQuotaPanel({
                 onClick={() => onWindowChange(opt.value)}
                 className={cn(
                   "rounded px-2.5 py-1 text-[11px] font-medium transition-colors tabular-nums",
+                  FOCUS_RING,
                   selected
-                    ? "bg-white text-slate-950 shadow-sm ring-1 ring-[#a3e635]/60 dark:bg-[#141c2b] dark:text-[#a3e635] dark:ring-[#a3e635]/45"
+                    ? "bg-card text-foreground shadow-sm ring-1 ring-primary/40"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -185,22 +167,17 @@ export function HealthAndQuotaPanel({
         </div>
       </div>
 
-      {/* Middle Strip: 3 Compact Resource Cards */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {/* CPU Card */}
-        <div className="rounded-md border border-slate-200/80 bg-slate-50/75 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+        <div className={METRIC_CARD_CLASS}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[11px] font-medium text-muted-foreground">CPU</span>
             <span className="text-sm font-semibold tabular-nums text-foreground">
               {loading ? "—" : cpuPct !== null ? `${Math.round(cpuPct)}%` : "N/A"}
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[0.08]">
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
-              className={cn(
-                "h-full rounded-full transition-[width] duration-300",
-                cpuPct !== null ? resourceBarColor(cpuPct) : "bg-muted-foreground/30",
-              )}
+              className={cn("h-full rounded-full transition-[width] duration-200", cpuPct !== null ? resourceBarColor(cpuPct) : "bg-muted-foreground/30")}
               style={{ width: `${cpuPct ?? 0}%` }}
             />
           </div>
@@ -213,43 +190,31 @@ export function HealthAndQuotaPanel({
           </p>
         </div>
 
-        {/* Memory Card */}
-        <div className="rounded-md border border-slate-200/80 bg-slate-50/75 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+        <div className={METRIC_CARD_CLASS}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[11px] font-medium text-muted-foreground">메모리</span>
             <span className="text-sm font-semibold tabular-nums text-foreground">
               {loading ? "—" : memPct !== null ? `${Math.round(memPct)}%` : "N/A"}
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[0.08]">
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
-              className={cn(
-                "h-full rounded-full transition-[width] duration-300",
-                memPct !== null ? resourceBarColor(memPct) : "bg-muted-foreground/30",
-              )}
+              className={cn("h-full rounded-full transition-[width] duration-200", memPct !== null ? resourceBarColor(memPct) : "bg-muted-foreground/30")}
               style={{ width: `${memPct ?? 0}%` }}
             />
           </div>
           <p className="mt-1.5 truncate text-[10px] text-muted-foreground tabular-nums">
-            {memUsedGb !== null && memTotalGb !== null
-              ? `${memUsedGb.toFixed(1)} / ${memTotalGb.toFixed(1)} GB`
-              : "시스템 메모리"}
+            {memUsedGb !== null && memTotalGb !== null ? `${memUsedGb.toFixed(1)} / ${memTotalGb.toFixed(1)} GB` : "시스템 메모리"}
           </p>
         </div>
 
-        {/* Active Runs Card */}
-        <div className="rounded-md border border-slate-200/80 bg-slate-50/75 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+        <div className={METRIC_CARD_CLASS}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-[11px] font-medium text-muted-foreground">활성 실행</span>
-            <span className="text-sm font-semibold tabular-nums text-foreground">
-              {loading ? "—" : activeRuns}
-            </span>
+            <span className="text-sm font-semibold tabular-nums text-foreground">{loading ? "—" : activeRuns}</span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[0.08]">
-            <div
-              className="h-full rounded-full bg-[#2563eb] shadow-[0_0_6px_rgba(37,99,235,0.3)] transition-[width] duration-300 dark:bg-[#60a5fa] dark:shadow-[0_0_6px_rgba(96,165,250,0.5)]"
-              style={{ width: `${activeRunsPct}%` }}
-            />
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${activeRunsPct}%` }} />
           </div>
           <p className="mt-1.5 truncate text-[10px] text-muted-foreground tabular-nums">
             {host?.activeAgents != null
@@ -261,21 +226,19 @@ export function HealthAndQuotaPanel({
         </div>
       </div>
 
-      {/* Bottom Strip: Provider Quota Dot-Bar Cards */}
       <div>
         {quotasLoading ? (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((idx) => (
-              <div
-                key={idx}
-                className="h-[74px] animate-pulse rounded-md border border-slate-200/80 bg-slate-100/80 dark:border-white/[0.07] dark:bg-[#07090d]"
-              />
+              <div key={idx} className="h-[74px] animate-pulse rounded-md border border-border bg-muted/60" />
             ))}
           </div>
         ) : quotaCards.length === 0 ? (
-          <div className="flex items-center justify-between rounded-md border border-dashed border-slate-300/90 bg-slate-50/70 px-3 py-3 text-xs text-muted-foreground dark:border-white/[0.1] dark:bg-[#07090d]">
+          <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-border bg-muted/40 px-3 py-3 text-xs text-muted-foreground">
             <span>연결된 프로바이더 쿼터 창이 없습니다.</span>
-            <span className="font-mono text-[10px] text-muted-foreground/70">quota-windows</span>
+            <Link to="/costs?tab=providers" className={cn("shrink-0 rounded-sm text-[11px] font-medium text-primary underline-offset-4 hover:underline", FOCUS_RING)}>
+              프로바이더 보기
+            </Link>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -283,15 +246,18 @@ export function HealthAndQuotaPanel({
               const pct = card.usedPercent;
               const filledDots = pct !== null ? Math.round((pct / 100) * DOT_SEGMENTS) : 0;
               return (
-                <div
+                <Link
                   key={card.key}
-                  className="flex flex-col justify-between rounded-md border border-slate-200/80 bg-slate-50/75 px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+                  to={`/costs?tab=providers&provider=${encodeURIComponent(card.provider)}`}
+                  aria-label={`${card.providerLabel} ${card.windowLabel} 프로바이더 쿼터 상세 보기`}
+                  className={cn(
+                    "tactile-card-interactive flex flex-col justify-between rounded-md border border-border bg-muted/45 px-3 py-2 text-inherit no-underline",
+                    FOCUS_RING,
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-[11px] font-semibold text-foreground">
-                        {card.providerLabel}
-                      </p>
+                      <p className="truncate text-[11px] font-semibold text-foreground">{card.providerLabel}</p>
                       <p className="truncate text-[10px] text-muted-foreground">
                         {card.windowLabel} · {formatResetCountdown(card.resetsAt)}
                       </p>
@@ -299,14 +265,14 @@ export function HealthAndQuotaPanel({
                     <span
                       className={cn(
                         "text-right font-bold leading-none tabular-nums",
-                        pct === null ? "min-w-0 max-w-[68%] truncate text-[11px]" : "shrink-0 text-base", quotaTextColor(pct),
+                        pct === null ? "min-w-0 max-w-[68%] truncate text-[11px]" : "shrink-0 text-base",
+                        quotaTextColor(pct),
                       )}
                     >
                       {pct !== null ? `${Math.round(pct)}%` : card.valueLabel ?? "—"}
                     </span>
                   </div>
 
-                  {/* 20-segment 1top-style horizontal dot/block bar */}
                   <div
                     className="mt-2.5 flex items-center gap-[2px]"
                     role="progressbar"
@@ -315,22 +281,17 @@ export function HealthAndQuotaPanel({
                     aria-valuemax={100}
                     aria-label={`${card.providerLabel} ${card.windowLabel} 사용률`}
                   >
-                    {Array.from({ length: DOT_SEGMENTS }, (_, idx) => {
-                      const isFilled = idx < filledDots;
-                      return (
-                        <span
-                          key={idx}
-                          className={cn(
-                            "h-2 flex-1 rounded-[2px] transition-colors",
-                            isFilled && pct !== null
-                              ? quotaDotColor(pct)
-                              : "bg-slate-300/70 dark:bg-white/[0.08]",
-                          )}
-                        />
-                      );
-                    })}
+                    {Array.from({ length: DOT_SEGMENTS }, (_, idx) => (
+                      <span
+                        key={idx}
+                        className={cn(
+                          "h-2 flex-1 rounded-[2px] transition-colors",
+                          idx < filledDots && pct !== null ? quotaDotColor(pct) : "bg-[var(--pw-token-ring-track)]",
+                        )}
+                      />
+                    ))}
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>

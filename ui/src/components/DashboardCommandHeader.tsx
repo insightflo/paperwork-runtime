@@ -3,6 +3,8 @@ import { Link } from "@/lib/router";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CircleDot,
   DollarSign,
   Hourglass,
@@ -33,6 +35,16 @@ export interface CommandKpis {
   waitCount: number;
 }
 
+export interface DashboardCommandHeaderProps {
+  companyId: string;
+  kpis?: CommandKpis;
+  allCollapsed?: boolean;
+  collapsedCount?: number;
+  totalSections?: number;
+  onExpandAll?: () => void;
+  onCollapseAll?: () => void;
+}
+
 export function computeWaitCount(pendingDecisions: number, queuedWakeups: number): number {
   return pendingDecisions + queuedWakeups;
 }
@@ -44,16 +56,17 @@ interface WaitEntry {
 }
 
 const TONE_CLASSES: Record<WaitEntry["tone"], string> = {
-  question: "border-amber-500/25 bg-amber-500/10 text-amber-800 dark:border-[var(--pw-amber)]/35 dark:bg-[var(--pw-amber-soft)] dark:text-[var(--pw-amber)]",
-  approval: "border-rose-500/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/35 dark:bg-rose-500/10 dark:text-rose-300",
-  queue: "border-blue-500/25 bg-blue-500/10 text-blue-700 dark:border-[var(--pw-cobalt)]/35 dark:bg-[var(--pw-cobalt)]/10 dark:text-[var(--pw-cobalt)]",
+  question: "border-[var(--pw-amber)]/30 bg-[var(--pw-amber-soft)] text-[var(--pw-amber)]",
+  approval: "border-destructive/30 bg-destructive/10 text-destructive",
+  queue: "border-[var(--pw-cobalt)]/30 bg-[var(--pw-cobalt-soft)] text-[var(--pw-cobalt)]",
 };
 
-const ACTION_PILL_CLASS = "inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/85 px-2.5 py-1 text-[11px] font-medium text-slate-600 no-underline shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] transition-colors hover:border-[var(--pw-cobalt)]/45 hover:bg-white hover:text-[var(--pw-cobalt)] dark:border-white/[0.09] dark:bg-background dark:text-muted-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] dark:hover:border-[var(--pw-cobalt)]/45 dark:hover:bg-accent dark:hover:text-[var(--pw-cobalt)]";
-const KPI_TILE_CLASS = "block rounded-[10px] border border-slate-200/90 bg-slate-50/80 px-3 py-2.5 no-underline text-inherit shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-[var(--pw-cobalt)]/45 hover:bg-white dark:hover:border-[var(--pw-cobalt)]/45 dark:hover:bg-accent";
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card";
+const ACTION_PILL_CLASS = `inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground no-underline transition-colors hover:border-primary/45 hover:bg-card hover:text-foreground ${FOCUS_RING}`;
+const KPI_TILE_CLASS = `block rounded-[10px] border border-border bg-secondary/60 px-3 py-2.5 no-underline text-inherit transition-colors hover:border-primary/45 hover:bg-card ${FOCUS_RING}`;
 
-export function DashboardCommandHeader(props: { companyId: string; kpis?: CommandKpis }) {
-  const { companyId } = props;
+export function DashboardCommandHeader(props: DashboardCommandHeaderProps) {
+  const { companyId, allCollapsed, collapsedCount, totalSections, onExpandAll, onCollapseAll } = props;
 
   const { data: summary, isError: summaryError } = useQuery({
     queryKey: queryKeys.dashboard(companyId),
@@ -127,27 +140,51 @@ export function DashboardCommandHeader(props: { companyId: string; kpis?: Comman
     { icon: Hourglass, label: "대기/차단 현황", value: waitDisplay, sub: pending ? `결정 ${pendingCards.length}${hasMore ? "+" : ""} · 큐 ${queueItems.length}` : (hasSummary ? "승인+큐" : summaryPlaceholderSub), to: "/human-operator" },
   ];
 
+  const showSectionToggle = Boolean(onExpandAll || onCollapseAll);
+
   return (
     <section
       aria-label="명령 헤더"
-      className="tactile-card space-y-3 rounded-[12px] border border-slate-200/90 bg-white p-3.5 tabular-nums text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:bg-none dark:text-card-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_6px_24px_-10px_rgba(0,0,0,0.65)]"
+      className="tactile-card space-y-3 rounded-xl border border-border bg-card p-3.5 tabular-nums text-card-foreground shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/30 bg-emerald-700/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:border-emerald-300/35 dark:bg-emerald-300/10 dark:text-emerald-300">
-          <Rocket className="h-3.5 w-3.5" />
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--pw-emerald)]/30 bg-[var(--pw-lime-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--pw-emerald)]">
+          <Rocket className="size-3.5" aria-hidden="true" />
           실시간 운영 현황
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
+          {showSectionToggle && (
+            <button
+              type="button"
+              data-testid="dashboard-sections-toggle-all"
+              aria-label={allCollapsed ? "모든 대시보드 섹션 펼치기" : "모든 대시보드 섹션 접기"}
+              aria-pressed={Boolean(allCollapsed)}
+              onClick={() => (allCollapsed ? onExpandAll?.() : onCollapseAll?.())}
+              className={`${ACTION_PILL_CLASS} cursor-pointer`}
+            >
+              {allCollapsed ? (
+                <ChevronsUpDown className="size-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronsDownUp className="size-3.5" aria-hidden="true" />
+              )}
+              <span>{allCollapsed ? "모두 펼치기" : "모두 접기"}</span>
+              {typeof collapsedCount === "number" && typeof totalSections === "number" && collapsedCount > 0 && (
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                  {collapsedCount}/{totalSections}
+                </span>
+              )}
+            </button>
+          )}
           <Link to="/human-operator" className={ACTION_PILL_CLASS}>
-            <UserRoundCheck className="h-3.5 w-3.5" />
+            <UserRoundCheck className="size-3.5" aria-hidden="true" />
             결정함{waitCount > 0 ? ` ${waitDisplay}` : ""}
           </Link>
           <Link to="/worktree/rules" className={ACTION_PILL_CLASS}>
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
             Hermit Gate · 실행 규칙
           </Link>
           <Link to="/channels" className={ACTION_PILL_CLASS}>
-            <MessageSquare className="h-3.5 w-3.5" />
+            <MessageSquare className="size-3.5" aria-hidden="true" />
             채널 협업 보드
           </Link>
           <button
@@ -155,7 +192,7 @@ export function DashboardCommandHeader(props: { companyId: string; kpis?: Comman
             onClick={() => typeof window !== "undefined" && window.dispatchEvent(new CustomEvent(INSPECTOR_TOGGLE_EVENT))}
             className={`${ACTION_PILL_CLASS} cursor-pointer max-md:hidden`}
           >
-            <PanelRightOpen className="h-3.5 w-3.5" />
+            <PanelRightOpen className="size-3.5" aria-hidden="true" />
             우측 인스펙터
           </button>
         </div>
@@ -163,48 +200,44 @@ export function DashboardCommandHeader(props: { companyId: string; kpis?: Comman
 
       <div className="pw-kpi-grid">
         {tiles.map((tile) => (
-          <Link
-            key={tile.label}
-            to={tile.to}
-            className={KPI_TILE_CLASS}
-          >
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-muted-foreground">
-              <tile.icon className="h-3.5 w-3.5 text-[var(--pw-cobalt)]" />
+          <Link key={tile.label} to={tile.to} className={KPI_TILE_CLASS}>
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <tile.icon className="size-3.5 text-primary" aria-hidden="true" />
               {tile.label}
             </div>
-            <div className="mt-1 text-lg font-semibold leading-none tabular-nums text-slate-950 dark:text-card-foreground">
+            <div className="mt-1 text-lg font-semibold leading-none tabular-nums text-card-foreground">
               {tile.value}
             </div>
-            <div className="mt-1 text-[10px] tabular-nums text-slate-500 dark:text-muted-foreground">{tile.sub}</div>
+            <div className="mt-1 text-[10px] tabular-nums text-muted-foreground">{tile.sub}</div>
           </Link>
         ))}
       </div>
 
       {waits.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto rounded-[10px] border border-slate-200/80 bg-slate-50/75 px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500 dark:text-muted-foreground">
-            <Inbox className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-2 overflow-x-auto rounded-[10px] border border-border bg-muted/60 px-2 py-1.5">
+          <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+            <Inbox className="size-3.5" aria-hidden="true" />
             대기열
           </span>
           {waits.map((w) => (
             <Link
               key={w.id}
               to={w.tone === "queue" ? "/worktree/rules" : "/human-operator"}
-              className={`shrink-0 max-w-56 truncate rounded-full border px-2 py-0.5 text-[10px] font-medium no-underline ${TONE_CLASSES[w.tone]}`}
+              className={`shrink-0 max-w-56 truncate rounded-full border px-2 py-0.5 text-[10px] font-medium no-underline ${TONE_CLASSES[w.tone]} ${FOCUS_RING}`}
               title={w.label}
             >
               {w.label}
             </Link>
           ))}
           {waitCount > waits.length && (
-            <Link to="/human-operator" className="shrink-0 text-[10px] text-[var(--pw-cobalt)] underline underline-offset-2 transition-colors hover:text-emerald-700 dark:text-[var(--pw-cobalt)] dark:hover:text-emerald-300">
+            <Link to="/human-operator" className={`shrink-0 rounded-sm text-[10px] text-primary underline underline-offset-2 transition-colors hover:text-foreground ${FOCUS_RING}`}>
               +{waitCount - waits.length} 더 보기
             </Link>
           )}
         </div>
       )}
 
-      <p className="text-[10px] text-slate-500 dark:text-muted-foreground">
+      <p className="text-[10px] text-muted-foreground">
         사이드바 경계를 드래그하면 뷰가 스냅됩니다 (compact · peek · expanded).
       </p>
     </section>

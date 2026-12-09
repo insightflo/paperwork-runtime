@@ -124,7 +124,14 @@ describe("MissionGovernanceThreadPanel", () => {
     expect(html).toContain("Approval gate waiting");
     expect(html).toContain("Owner approval is required before proceeding.");
     expect(html).toContain("Diagnostic evidence and decision history only");
-    expect(html).not.toContain("<button");
+    const buttonTags = html.match(/<button\b[^>]*>/g) ?? [];
+    expect(buttonTags).toHaveLength(4);
+    for (const tag of buttonTags) {
+      expect(tag).toContain('type="button"');
+      expect(tag).toMatch(
+        /data-governance-severity="(?:all|critical|warning|info)"|data-testid="governance-(?:clear-filters|empty-clear)"/,
+      );
+    }
     expect(html).not.toContain("href=");
     expect(html).not.toMatch(/wake|resume|retry|replan|apply/i);
   });

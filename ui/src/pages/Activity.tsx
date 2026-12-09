@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInRouterContext } from "@/lib/router";
 import { api } from "../api/client";
 import { agentsApi } from "../api/agents";
 import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
@@ -10,41 +11,84 @@ import { queryKeys } from "../lib/queryKeys";
 import { EmptyState } from "../components/EmptyState";
 import { ActivityRow } from "../components/ActivityRow";
 import { PageSkeleton } from "../components/PageSkeleton";
-import { CompactPagination, PAGE_SIZE, PAGE_WINDOW_KEY, pageOffset, splitFetchedPage, usePageNumber, useScrollToTopOnPageChange } from "../components/CompactPagination";
+import { CompactPagination, PAGE_SIZE, PAGE_WINDOW_KEY, pageOffset, splitFetchedPage, useScrollToTopOnPageChange } from "../components/CompactPagination";
 import { OperatorDecisionActivity } from "../components/OperatorDecisionActivity";
+import { ActivityFilterBar, downloadActivityCsv, matchesActivityPeriod, type ActivityPeriod } from "../components/activity/ActivityFilterBar";
 import { Button } from "@/components/ui/button";
 import { useListSearchShortcut } from "../hooks/useListSearchShortcut";
-import { History, Search, X } from "lucide-react";
+import { History } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { Agent, ActivityEvent } from "@paperwork/shared";
 
 export type ActivityCategory = "all" | "agent" | "mission" | "decision" | "worktree";
+export interface ActivityUrlState { category: ActivityCategory; q: string; period: ActivityPeriod; page: number; }
+export interface ActivityDiffBadge { from: string; to: string; }
 
-function fetchActivityPage(companyId: string, offset: number) {
-  return api.get<ActivityEvent[]>(`/companies/${companyId}/activity?limit=${PAGE_SIZE + 1}&offset=${offset}`);
-}
-const activityPageKey = (companyId: string, page: number) => [...queryKeys.activity(companyId), PAGE_WINDOW_KEY, PAGE_SIZE, page] as const;
-/** A freshly prefetched next page is not re-requested when the user simply returns to the previous page. */
+const VALID_CATEGORIES = new Set<ActivityCategory>(["all", "agent", "mission", "decision", "worktree"]);
+const VALID_PERIODS = new Set<ActivityPeriod>(["all", "24h", "7d", "30d"]);
+const DEFAULT_URL_STATE: ActivityUrlState = { category: "all", q: "", period: "all", page: 1 };
 const NEXT_PAGE_PREFETCH_STALE_MS = 30_000;
 
-/* ── Cockpit strip + toolbar vocabulary ──
- * Categories carry a micro status dot so the 1-row strip and the DiffBadge pills
- * below all speak the same emerald/amber/crimson/cobalt language. */
+export function parseActivityCategory(raw: string | null | undefined): ActivityCategory {
+  const norm = raw?.trim().toLowerCase() as ActivityCategory | undefined;
+  return norm && VALID_CATEGORIES.has(norm) ? norm : "all";
+}
+export function parseActivityPeriod(raw: string | null | undefined): ActivityPeriod {
+  const norm = raw?.trim().toLowerCase() as ActivityPeriod | undefined;
+  return norm && VALID_PERIODS.has(norm) ? norm : "all";
+}
+export function parseActivityPage(raw: string | null | undefined): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+export function readActivityUrlState(search?: string): ActivityUrlState {
+  const params = new URLSearchParams(search !== undefined ? search : typeof window !== "undefined" ? window.location.search : "");
+  return {
+    category: parseActivityCategory(params.get("category")),
+    q: params.get("q") ?? "",
+    period: parseActivityPeriod(params.get("period")),
+    page: parseActivityPage(params.get("page")),
+  };
+}
+
+export function buildActivityUrlSearch(currentSearch: string, state: ActivityUrlState): string {
+  const params = new URLSearchParams(currentSearch);
+  if (state.category !== "all") params.set("category", state.category); else params.delete("category");
+  const q = state.q.trim();
+  if (q) params.set("q", q); else params.delete("q");
+  if (state.period !== "all") params.set("period", state.period); else params.delete("period");
+  if (state.page > 1) params.set("page", String(state.page)); else params.delete("page");
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export function syncActivityUrlState(state: ActivityUrlState): void {
+  if (typeof window === "undefined" || typeof window.history?.replaceState !== "function") return;
+  const nextUrl = `${window.location.pathname}${buildActivityUrlSearch(window.location.search, state)}${window.location.hash}`;
+  if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }
+}
+
+const fetchActivityPage = (companyId: string, offset: number) =>
+  api.get<ActivityEvent[]>(`/companies/${companyId}/activity?limit=${PAGE_SIZE + 1}&offset=${offset}`);
+const activityPageKey = (companyId: string, page: number) => [...queryKeys.activity(companyId), PAGE_WINDOW_KEY, PAGE_SIZE, page] as const;
+
 const CATEGORY_PILLS: { id: ActivityCategory; label: string; dot: string }[] = [
-  { id: "all", label: "전체", dot: "bg-blue-500 dark:bg-[var(--pw-cobalt)]" },
-  { id: "agent", label: "에이전트", dot: "bg-emerald-700 dark:bg-emerald-300" },
-  { id: "mission", label: "미션", dot: "bg-blue-500 dark:bg-[var(--pw-cobalt)]" },
-  { id: "decision", label: "결정", dot: "bg-amber-500 dark:bg-[var(--pw-amber)]" },
-  { id: "worktree", label: "워크트리", dot: "bg-slate-400 dark:bg-muted-foreground" },
+  { id: "all", label: "전체", dot: "bg-[var(--pw-cobalt)]" },
+  { id: "agent", label: "에이전트", dot: "bg-[var(--pw-emerald)]" },
+  { id: "mission", label: "미션", dot: "bg-[var(--pw-cobalt)]" },
+  { id: "decision", label: "결정", dot: "bg-[var(--pw-amber)]" },
+  { id: "worktree", label: "워크트리", dot: "bg-muted-foreground" },
 ];
 
-const STRIP_CELL_CLASS =
-  "cockpit-cell min-w-[5.5rem] flex-1 cursor-pointer justify-center transition-colors hover:bg-slate-50 hover:text-slate-950 dark:hover:bg-accent dark:hover:text-foreground";
-const STRIP_CELL_ACTIVE_CLASS = "bg-slate-100/90 text-slate-950 shadow-[inset_0_-2px_0_var(--color-emerald-700)] dark:bg-accent dark:text-accent-foreground dark:shadow-[inset_0_-2px_0_var(--color-emerald-300)]";
-const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 dark:border-white/[0.08] dark:bg-none dark:bg-card";
-const TOOLBAR_CLASS = "cockpit-toolbar tactile-card h-10 w-full overflow-x-auto rounded-[12px] border-slate-200/90 bg-white/95 px-2 dark:border-white/[0.08] dark:bg-none dark:bg-card";
-const FEED_CLASS = "tactile-card space-y-1 overflow-hidden rounded-[12px] border-slate-200/90 bg-slate-50/75 p-1 transition-opacity dark:border-white/[0.08] dark:bg-none dark:bg-background";
-const ROW_CARD_CLASS = "tactile-card tactile-card-interactive overflow-hidden rounded-[8px] border-slate-200/80 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.07] dark:bg-none dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] [&_article]:px-3 [&_article]:py-1.5";
+const STRIP_CELL_CLASS = "cockpit-cell min-w-[5.5rem] flex-1 cursor-pointer justify-center transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const STRIP_CELL_ACTIVE_CLASS = "bg-accent text-accent-foreground shadow-[inset_0_-2px_0_var(--pw-emerald)]";
+const STRIP_CLASS = "cockpit-strip tactile-card h-8 w-full gap-0 overflow-x-auto rounded-[12px] border-border bg-card";
+const FEED_CLASS = "tactile-card space-y-1 overflow-hidden rounded-[12px] border-border bg-muted/40 p-1 transition-opacity";
+const ROW_CARD_CLASS = "tactile-card tactile-card-interactive overflow-hidden rounded-[8px] border-border/80 bg-card shadow-xs [&_article]:px-3 [&_article]:py-1.5";
+const PAGER_CLASS = "rounded-[12px] border-border bg-card text-foreground [&_button]:text-muted-foreground [&_button:hover]:bg-accent [&_button:hover]:text-foreground [&_span]:text-muted-foreground [&_b]:text-foreground [&_svg]:text-[var(--pw-cobalt)]";
 
 export function categorizeActivityEvent(event: ActivityEvent): Exclude<ActivityCategory, "all"> | null {
   const hay = `${event.entityType} ${event.action}`.toLowerCase();
@@ -55,20 +99,9 @@ export function categorizeActivityEvent(event: ActivityEvent): Exclude<ActivityC
   return null;
 }
 
-export interface ActivityDiffBadge {
-  from: string;
-  to: string;
-}
-
-/** Derive a compact "변경 전 → 변경 후" badge from event.details when a from/to pair exists. */
 export function extractActivityDiff(details: Record<string, unknown> | null): ActivityDiffBadge | null {
   if (!details) return null;
-  const pairs: [string, string][] = [
-    ["before", "after"],
-    ["from", "to"],
-    ["previousStatus", "status"],
-  ];
-  for (const [fromKey, toKey] of pairs) {
+  for (const [fromKey, toKey] of [["before", "after"], ["from", "to"], ["previousStatus", "status"]] as const) {
     const from = details[fromKey];
     const to = details[toKey];
     if (from != null && to != null && String(from) !== String(to)) {
@@ -81,13 +114,9 @@ export function extractActivityDiff(details: Record<string, unknown> | null): Ac
 function DiffBadge({ diff }: { diff: ActivityDiffBadge }) {
   return (
     <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono" title="변경 전 → 변경 후">
-      <span style={{ color: "var(--pw-token-diff-before-text)", backgroundColor: "var(--pw-token-diff-before-bg)" }} className="rounded px-1">
-        {diff.from}
-      </span>
-      <span className="text-slate-500 dark:text-muted-foreground">→</span>
-      <span style={{ color: "var(--pw-token-diff-after-text)", backgroundColor: "var(--pw-token-diff-after-bg)" }} className="rounded px-1">
-        {diff.to}
-      </span>
+      <span style={{ color: "var(--pw-token-diff-before-text)", backgroundColor: "var(--pw-token-diff-before-bg)" }} className="rounded px-1">{diff.from}</span>
+      <span className="text-muted-foreground">→</span>
+      <span style={{ color: "var(--pw-token-diff-after-text)", backgroundColor: "var(--pw-token-diff-after-bg)" }} className="rounded px-1">{diff.to}</span>
     </span>
   );
 }
@@ -96,18 +125,55 @@ export function Activity() {
   const { selectedCompanyId } = useCompany();
   const { setBreadcrumbs } = useBreadcrumbs();
   const queryClient = useQueryClient();
-  const [category, setCategory] = useState<ActivityCategory>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  // Explicit server-backed paging: page resets to 1 whenever the company or a filter changes.
-  const [page, setPage] = usePageNumber(`${selectedCompanyId ?? ""}|${category}|${searchQuery.trim()}`);
+  const inRouter = useInRouterContext();
+  const urlSyncActive = inRouter || (typeof window !== "undefined" && (window.location.pathname !== "/" || window.location.search.length > 0));
+  const [navState, setNavState] = useState<ActivityUrlState & { companyKey: string | null }>(() => ({
+    ...(urlSyncActive ? readActivityUrlState(window.location.search) : DEFAULT_URL_STATE),
+    companyKey: selectedCompanyId,
+  }));
+  const { category, q: searchQuery, period } = navState;
+  const page = navState.companyKey === selectedCompanyId ? navState.page : 1;
+  const navRef = useRef({ category, q: searchQuery, period, page, companyKey: selectedCompanyId, urlSyncActive });
+  navRef.current = { category, q: searchQuery, period, page, companyKey: selectedCompanyId, urlSyncActive };
+
+  const applyUrlPatch = useCallback((patch: Partial<ActivityUrlState>) => {
+    const cur = navRef.current;
+    const next: ActivityUrlState = {
+      category: patch.category !== undefined ? parseActivityCategory(patch.category) : cur.category,
+      q: patch.q !== undefined ? patch.q : cur.q,
+      period: patch.period !== undefined ? parseActivityPeriod(patch.period) : cur.period,
+      page: patch.page !== undefined ? Math.max(1, Math.trunc(patch.page)) : cur.page,
+    };
+    navRef.current = { ...cur, ...next };
+    setNavState({ ...next, companyKey: cur.companyKey });
+    if (cur.urlSyncActive) syncActivityUrlState(next);
+  }, []);
+
+  const setCategory = useCallback((next: ActivityCategory) => applyUrlPatch({ category: next, page: 1 }), [applyUrlPatch]);
+  const setSearchQuery = useCallback((next: string) => applyUrlPatch({ q: next, page: 1 }), [applyUrlPatch]);
+  const setPeriod = useCallback((next: ActivityPeriod) => applyUrlPatch({ period: next, page: 1 }), [applyUrlPatch]);
+  const setPage = useCallback((next: number) => applyUrlPatch({ page: next }), [applyUrlPatch]);
+  const resetFilters = useCallback(() => applyUrlPatch(DEFAULT_URL_STATE), [applyUrlPatch]);
+
+  useEffect(() => {
+    if (navState.companyKey === selectedCompanyId) return;
+    const next: ActivityUrlState = { category: navState.category, q: navState.q, period: navState.period, page: 1 };
+    setNavState({ ...next, companyKey: selectedCompanyId });
+    if (urlSyncActive && navState.page !== 1) syncActivityUrlState(next);
+  }, [selectedCompanyId, navState.companyKey, navState.category, navState.q, navState.period, navState.page, urlSyncActive]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => setNavState({ ...readActivityUrlState(window.location.search), companyKey: navRef.current.companyKey });
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   const listRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   useScrollToTopOnPageChange(page, listRef);
   useListSearchShortcut(searchInputRef, { value: searchQuery, onClear: () => setSearchQuery("") });
-
-  useEffect(() => {
-    setBreadcrumbs([{ label: "Activity" }]);
-  }, [setBreadcrumbs]);
+  useEffect(() => { setBreadcrumbs([{ label: "Activity" }]); }, [setBreadcrumbs]);
 
   const { data, isLoading, isFetching, isPlaceholderData, error } = useQuery({
     queryKey: activityPageKey(selectedCompanyId!, page),
@@ -117,12 +183,10 @@ export function Activity() {
   });
   const { items: activityEvents, hasMore } = useMemo(() => splitFetchedPage(data), [data]);
 
-  // Rows can vanish between pages (live updates); never strand the user on an empty trailing page.
   useEffect(() => {
     if (data && !isPlaceholderData && activityEvents.length === 0 && page > 1) setPage(page - 1);
   }, [data, isPlaceholderData, activityEvents.length, page, setPage]);
 
-  // Prefetch the next page so Prev/Next feels instant.
   useEffect(() => {
     if (!selectedCompanyId || !hasMore || isPlaceholderData) return;
     const next = page + 1;
@@ -132,28 +196,12 @@ export function Activity() {
       staleTime: NEXT_PAGE_PREFETCH_STALE_MS,
     });
   }, [queryClient, selectedCompanyId, hasMore, isPlaceholderData, page]);
-  const { data: agents } = useQuery({
-    queryKey: queryKeys.agents.list(selectedCompanyId!),
-    queryFn: () => agentsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-  });
-  const { data: issues } = useQuery({
-    queryKey: queryKeys.issues.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    queryFn: () => issuesApi.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }),
-    enabled: !!selectedCompanyId,
-  });
-  const { data: projects } = useQuery({
-    queryKey: queryKeys.projects.list(selectedCompanyId!),
-    queryFn: () => projectsApi.list(selectedCompanyId!),
-    enabled: !!selectedCompanyId,
-  });
 
-  const agentMap = useMemo(() => {
-    const map = new Map<string, Agent>();
-    for (const a of agents ?? []) map.set(a.id, a);
-    return map;
-  }, [agents]);
+  const { data: agents } = useQuery({ queryKey: queryKeys.agents.list(selectedCompanyId!), queryFn: () => agentsApi.list(selectedCompanyId!), enabled: !!selectedCompanyId });
+  const { data: issues } = useQuery({ queryKey: queryKeys.issues.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }), queryFn: () => issuesApi.list(selectedCompanyId!, { status: ACTIVE_ISSUE_STATUS_FILTER }), enabled: !!selectedCompanyId });
+  const { data: projects } = useQuery({ queryKey: queryKeys.projects.list(selectedCompanyId!), queryFn: () => projectsApi.list(selectedCompanyId!), enabled: !!selectedCompanyId });
 
+  const agentMap = useMemo(() => new Map<string, Agent>((agents ?? []).map((a) => [a.id, a])), [agents]);
   const entityNameMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const i of issues ?? []) map.set(`issue:${i.id}`, i.identifier ?? i.id.slice(0, 8));
@@ -161,100 +209,58 @@ export function Activity() {
     for (const p of projects ?? []) map.set(`project:${p.id}`, p.name);
     return map;
   }, [issues, agents, projects]);
+  const entityTitleMap = useMemo(() => new Map<string, string>((issues ?? []).map((i) => [`issue:${i.id}`, i.title])), [issues]);
 
-  const entityTitleMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const i of issues ?? []) map.set(`issue:${i.id}`, i.title);
-    return map;
-  }, [issues]);
-
+  const periodEvents = useMemo(() => (period === "all" ? activityEvents : activityEvents.filter((e) => matchesActivityPeriod(e.createdAt, period))), [activityEvents, period]);
   const categoryCounts = useMemo(() => {
-    // Counts describe the current server page (PAGE_SIZE rows), not the whole log.
     const counts: Record<ActivityCategory, number> = { all: 0, agent: 0, mission: 0, decision: 0, worktree: 0 };
-    for (const event of activityEvents) {
+    for (const event of periodEvents) {
       counts.all += 1;
       const key = categorizeActivityEvent(event);
       if (key) counts[key] += 1;
     }
     return counts;
-  }, [activityEvents]);
+  }, [periodEvents]);
 
   const filtered = useMemo(() => {
-    let events = activityEvents;
-    if (category !== "all") {
-      events = events.filter((e) => categorizeActivityEvent(e) === category);
-    }
+    let events = category === "all" ? periodEvents : periodEvents.filter((e) => categorizeActivityEvent(e) === category);
     const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      events = events.filter((e) =>
-        `${e.action} ${e.entityType} ${e.actorId} ${e.agentId ?? ""} ${JSON.stringify(e.details ?? {})}`
-          .toLowerCase()
-          .includes(q),
-      );
-    }
+    if (q) events = events.filter((e) => `${e.action} ${e.entityType} ${e.actorId} ${e.agentId ?? ""} ${JSON.stringify(e.details ?? {})}`.toLowerCase().includes(q));
     return events;
-  }, [activityEvents, category, searchQuery]);
-  const filterActive = category !== "all" || searchQuery.trim() !== "";
-  const resetFilters = () => { setCategory("all"); setSearchQuery(""); };
+  }, [periodEvents, category, searchQuery]);
+  const filterActive = category !== "all" || period !== "all" || searchQuery.trim() !== "";
 
-  if (!selectedCompanyId) {
-    return <EmptyState icon={History} message="Select a company to view activity." />;
-  }
-  if (isLoading) {
-    return <PageSkeleton variant="list" />;
-  }
+  if (!selectedCompanyId) return <EmptyState icon={History} message="Select a company to view activity." />;
+  if (isLoading) return <PageSkeleton variant="list" />;
 
   return (
     <div className="space-y-2 tabular-nums">
-      {/* 1-row 5-cell cockpit strip: event totals per category double as filter shortcuts */}
       <div className={STRIP_CLASS} role="group" aria-label="활동 유형별 건수" title="현재 페이지 기준 건수">
         {CATEGORY_PILLS.map((pill) => {
           const active = category === pill.id;
           return (
-            <button
-              key={pill.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setCategory(pill.id)}
-              className={cn(STRIP_CELL_CLASS, active && STRIP_CELL_ACTIVE_CLASS)}
-            >
-              <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${pill.dot}`} />
+            <button key={pill.id} type="button" aria-pressed={active} onClick={() => setCategory(pill.id)} className={cn(STRIP_CELL_CLASS, active && STRIP_CELL_ACTIVE_CLASS)}>
+              <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${pill.dot}`} />
               <span className="truncate uppercase tracking-wide">{pill.label}</span>
-              <b className="ml-1 font-semibold text-slate-950 dark:text-foreground">{data ? categoryCounts[pill.id] : "—"}</b>
+              <b className="ml-1 font-semibold text-foreground">{data ? categoryCounts[pill.id] : "—"}</b>
             </button>
           );
         })}
         <div className={cn(STRIP_CELL_CLASS, "cursor-default")} aria-live="polite" aria-atomic="true">
           <span className="truncate uppercase tracking-wide">표시</span>
-          <b className="ml-1 text-blue-600 dark:text-[var(--pw-cobalt)]">{filtered.length}</b>
+          <b className="ml-1 text-[var(--pw-cobalt)]">{filtered.length}</b>
         </div>
       </div>
 
-      {/* Tight 40px toolbar: full-width local search */}
-      <div className={TOOLBAR_CLASS}>
-        <div className="relative min-w-0 flex-1">
-          <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-muted-foreground" />
-          <input
-            ref={searchInputRef}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="활동 검색…"
-            aria-label="활동 검색"
-            className="h-7 w-full rounded-md border border-slate-200/90 dark:border-white/[0.08] bg-slate-100 dark:bg-background pl-7 pr-8 text-xs text-slate-900 dark:text-foreground outline-none placeholder:text-slate-400 dark:placeholder:text-muted-foreground focus:border-blue-500 dark:focus:border-[var(--pw-cobalt)] focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-[var(--pw-cobalt)]/25"
-          />
-          {searchQuery ? (
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="Clear search" onClick={() => { setSearchQuery(""); searchInputRef.current?.focus(); }} className="absolute right-1 top-1/2 size-5 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-muted-foreground dark:hover:text-foreground">
-              <X className="size-3" aria-hidden="true" />
-            </Button>
-          ) : (
-            <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-slate-200/90 bg-white px-1 font-mono text-[10px] leading-4 text-slate-400 dark:border-white/[0.1] dark:bg-card dark:text-muted-foreground">/</kbd>
-          )}
-        </div>
-      </div>
+      <ActivityFilterBar
+        searchQuery={searchQuery} onSearchChange={setSearchQuery} searchInputRef={searchInputRef}
+        period={period} onPeriodChange={setPeriod} filterActive={filterActive}
+        onResetFilters={resetFilters} filteredCount={filtered.length}
+        onExportCsv={() => downloadActivityCsv(filtered)}
+      />
 
       {error && <p role="alert" aria-live="polite" className="text-sm text-destructive">{error.message}</p>}
-
-      <CompactPagination page={page} count={filtered.length} hasMore={hasMore} loading={isFetching} onPageChange={setPage} className="rounded-[12px] border-slate-200/90 bg-slate-50/95 text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] dark:border-white/[0.08] dark:bg-background dark:text-foreground dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] [&_button]:text-slate-600 dark:[&_button]:text-secondary-foreground [&_button:hover]:bg-white dark:[&_button:hover]:bg-accent [&_span]:text-slate-600 dark:[&_span]:text-muted-foreground [&_b]:text-slate-950 dark:[&_b]:text-foreground [&_svg]:text-blue-600 dark:[&_svg]:text-[var(--pw-cobalt)]" />
+      <CompactPagination page={page} count={filtered.length} hasMore={hasMore} loading={isFetching} onPageChange={setPage} className={PAGER_CLASS} />
 
       {filtered.length === 0 && !isFetching && (
         filterActive ? (
@@ -263,9 +269,7 @@ export function Activity() {
             <p className="text-sm font-medium text-foreground/90 text-pretty">이 페이지에 조건에 맞는 활동이 없습니다.</p>
             <Button type="button" variant="outline" size="sm" onClick={resetFilters}>Reset filters</Button>
           </div>
-        ) : (
-          <EmptyState icon={History} message="No activity yet." />
-        )
+        ) : <EmptyState icon={History} message="No activity yet." />
       )}
 
       {filtered.length > 0 && (
@@ -274,7 +278,7 @@ export function Activity() {
             const diff = extractActivityDiff(event.details);
             const row = event.action.startsWith("operator_decision.")
               ? <OperatorDecisionActivity key={event.id} event={event} />
-              : <ActivityRow key={event.id} event={event} agentMap={agentMap} entityNameMap={entityNameMap} entityTitleMap={entityTitleMap} />;
+              : <ActivityRow key={event.id} event={event} agentMap={agentMap} entityNameMap={entityNameMap} entityTitleMap={entityTitleMap} showCopyJson />;
             return (
               <div key={event.id} className={ROW_CARD_CLASS}>
                 {row}

@@ -27,15 +27,8 @@ const readRecord = (value: unknown): Record<string, unknown> | null =>
     : null;
 const shortId = (value: string) => value.slice(0, 8);
 
-function resolveAgentName(
-  queryClient: LiveQueryClient,
-  companyId: string,
-  agentId: string,
-): string | null {
-  const agents = queryClient.getQueryData<Agent[]>(queryKeys.agents.list(companyId));
-  if (!agents) return null;
-  const agent = agents.find((a) => a.id === agentId);
-  return agent?.name ?? null;
+function resolveAgentName(queryClient: LiveQueryClient, companyId: string, agentId: string): string | null {
+  return queryClient.getQueryData<Agent[]>(queryKeys.agents.list(companyId))?.find((a) => a.id === agentId)?.name ?? null;
 }
 
 const truncate = (text: string, max: number): string =>
@@ -301,31 +294,20 @@ interface ToastGate {
 function shouldSuppressToast(gate: ToastGate, category: string): boolean {
   const now = Date.now();
   if (now < gate.suppressUntil) return true;
-
   const hits = gate.cooldownHits.get(category);
   if (!hits) return false;
-
   const recent = hits.filter((t) => now - t < TOAST_COOLDOWN_WINDOW_MS);
   gate.cooldownHits.set(category, recent);
   return recent.length >= TOAST_COOLDOWN_MAX;
 }
 
-function recordToastHit(gate: ToastGate, category: string) {
-  const now = Date.now();
-  const hits = gate.cooldownHits.get(category) ?? [];
-  hits.push(now);
-  gate.cooldownHits.set(category, hits);
-}
-
-function gatedPushToast(
-  gate: ToastGate,
-  pushToast: (toast: ToastInput) => string | null,
-  category: string,
-  toast: ToastInput,
-) {
+function gatedPushToast(gate: ToastGate, pushToast: (toast: ToastInput) => string | null, category: string, toast: ToastInput) {
   if (shouldSuppressToast(gate, category)) return;
-  const id = pushToast(toast);
-  if (id !== null) recordToastHit(gate, category);
+  if (pushToast(toast) !== null) {
+    const hits = gate.cooldownHits.get(category) ?? [];
+    hits.push(Date.now());
+    gate.cooldownHits.set(category, hits);
+  }
 }
 
 function handleLiveEvent(
@@ -474,14 +456,28 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
       clearReconnect();
       if (!socket || socket.readyState === WebSocket.CLOSED) connect();
     };
+    const onManualReconnect = () => {
+      if (closed) return;
+      reconnectAttempt = 0;
+      clearReconnect();
+      setConnectionState("reconnecting");
+      if (socket) {
+        socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+        if (socket.readyState !== WebSocket.CLOSED) socket.close(1000, "manual_reconnect");
+        socket = null;
+      }
+      connect();
+    };
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
+    window.addEventListener("paperwork:live-reconnect", onManualReconnect);
     connect();
 
     return () => {
       closed = true;
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("paperwork:live-reconnect", onManualReconnect);
       invalidationBatcher.dispose();
       clearReconnect();
       if (socket) {
@@ -491,9 +487,5 @@ export function LiveUpdatesProvider({ children }: { children: ReactNode }) {
     };
   }, [queryClient, selectedCompanyId, pushToast, currentUserId]);
 
-  return (
-    <LiveConnectionContext.Provider value={connectionState}>
-      {children}
-    </LiveConnectionContext.Provider>
-  );
+  return <LiveConnectionContext.Provider value={connectionState}>{children}</LiveConnectionContext.Provider>;
 }

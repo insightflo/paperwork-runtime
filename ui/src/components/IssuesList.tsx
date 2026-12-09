@@ -18,39 +18,22 @@ import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { CircleDot, Plus, Filter, ArrowUpDown, Layers, Check, X, ChevronRight, List, Columns3, User, ChevronsDownUp, ChevronsUpDown, Minus, Rows3 } from "lucide-react";
+import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import { EMPTY_ISSUES_FILTER_RESET, IssuesActiveFiltersBar, IssuesSearchInput, hasActiveIssuesFilters } from "./IssuesActiveFiltersBar";
 import {
-  applyFilters,
-  arraysEqual,
-  countActiveFilters,
-  defaultViewState,
-  getViewState,
-  groupIssues,
-  paperworkIssueStatusLabel, priorityOrder,
-  quickFilterPresets,
-  saveViewState,
-  sortIssues,
-  statusLabel,
-  statusOrder,
-  toggleAllCollapsedGroups,
-  toggleInArray,
-  type IssueViewState,
+  applyFilters, arraysEqual, countActiveFilters, defaultViewState, getViewState, groupIssues,
+  paperworkIssueStatusLabel, priorityOrder, quickFilterPresets, saveViewState, sortIssues,
+  statusLabel, statusOrder, toggleAllCollapsedGroups, toggleInArray, type IssueViewState,
 } from "./issuesListView";
 import type { Issue } from "@paperwork/shared";
 
 const KanbanBoard = lazy(() => import("./KanbanBoard").then((m) => ({ default: m.KanbanBoard })));
+const FLAT_VIRTUAL_THRESHOLD = 80;
 
 /* ── Component ── */
 
-interface Agent {
-  id: string;
-  name: string;
-}
-
-interface ProjectOption {
-  id: string;
-  name: string;
-}
+interface Agent { id: string; name: string; }
+interface ProjectOption { id: string; name: string; }
 
 interface IssuesListProps {
   issues: Issue[];
@@ -71,20 +54,8 @@ interface IssuesListProps {
 }
 
 export function IssuesList({
-  issues,
-  isLoading,
-  error,
-  agents,
-  projects,
-  liveIssueIds,
-  projectId,
-  viewStateKey,
-  issueLinkState,
-  initialAssignees,
-  initialSearch,
-  onSearchChange,
-  onFiltersChange,
-  onUpdateIssue,
+  issues, isLoading, error, agents, projects, liveIssueIds, projectId, viewStateKey,
+  issueLinkState, initialAssignees, initialSearch, onSearchChange, onFiltersChange, onUpdateIssue,
 }: IssuesListProps) {
   const { selectedCompanyId, canWrite = true } = useCompany();
   const { openNewIssue } = useDialog();
@@ -206,6 +177,61 @@ export function IssuesList({
     [groupKeys, updateView, viewState.collapsedGroups],
   );
 
+  const virtualScrollRef = useRef<HTMLDivElement>(null);
+  const activeRowIdxRef = useRef(-1);
+  const [activeVirtualId, setActiveVirtualId] = useState<string | null>(null);
+  const isFlatVirtual = !isLoading && viewState.viewMode === "list" && viewState.groupBy === "none" && filtered.length > FLAT_VIRTUAL_THRESHOLD;
+  const virtual = useVirtualWindow({
+    count: isFlatVirtual ? filtered.length : 0,
+    estimateSize: density === "compact" ? 36 : 46,
+    overscan: 8,
+    enabled: isFlatVirtual,
+    scrollContainerRef: virtualScrollRef,
+  });
+
+  useEffect(() => {
+    activeRowIdxRef.current = -1;
+    setActiveVirtualId(null);
+  }, [filtered, isFlatVirtual]);
+
+  useEffect(() => {
+    if (!isFlatVirtual || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const t = e.target;
+      if (t instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      if (t instanceof Element && t.closest('[contenteditable="true"], [contenteditable=""]')) return;
+      if (document.querySelector('[role="dialog"][data-state="open"], [aria-modal="true"], [data-slot="popover-content"][data-state="open"]')) return;
+      if (e.key === "Escape") { activeRowIdxRef.current = -1; setActiveVirtualId(null); return; }
+      if (e.key !== "j" && e.key !== "k") return;
+      const selEl = virtualScrollRef.current?.querySelector<HTMLAnchorElement>('a[href*="/issues/"][data-pw-selected="true"]');
+      let cur = activeRowIdxRef.current;
+      if (selEl) {
+        const href = selEl.getAttribute("href") ?? "";
+        const found = filtered.findIndex((item) => href.endsWith(`/issues/${item.identifier ?? item.id}`));
+        if (found !== -1) cur = found;
+      }
+      const next = cur === -1 ? (e.key === "j" ? 0 : filtered.length - 1) : Math.min(filtered.length - 1, Math.max(0, cur + (e.key === "j" ? 1 : -1)));
+      activeRowIdxRef.current = next;
+      setActiveVirtualId(filtered[next]?.id ?? null);
+      virtual.scrollToIndex(next, "nearest");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [filtered, isFlatVirtual, virtual.scrollToIndex]);
+
+  useEffect(() => {
+    if (!isFlatVirtual) return;
+    const root = virtualScrollRef.current;
+    if (!root) return;
+    const activeIssue = activeVirtualId ? filtered.find((item) => item.id === activeVirtualId) : null;
+    const targetSuffix = activeIssue ? `/issues/${activeIssue.identifier ?? activeIssue.id}` : null;
+    for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href*="/issues/"]')) {
+      if (targetSuffix && (link.getAttribute("href") ?? "").endsWith(targetSuffix)) link.setAttribute("data-pw-selected", "true");
+      else link.removeAttribute("data-pw-selected");
+    }
+  }, [isFlatVirtual, activeVirtualId, filtered, virtual.startIndex, virtual.endIndex]);
+
   return (
     <div className="space-y-4 tabular-nums" data-density={density}>
       {/* Toolbar */}
@@ -309,11 +335,8 @@ export function IssuesList({
                     <span className="text-xs text-muted-foreground">Status</span>
                     <div className="space-y-0.5">
                       {statusOrder.map((s) => (
-                        <label key={s} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                          <Checkbox aria-label={`Status: ${statusLabel(s)}`}
-                            checked={viewState.statuses.includes(s)}
-                            onCheckedChange={() => updateView({ statuses: toggleInArray(viewState.statuses, s) })}
-                          />
+                        <label key={s} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                          <Checkbox aria-label={`Status: ${statusLabel(s)}`} checked={viewState.statuses.includes(s)} onCheckedChange={() => updateView({ statuses: toggleInArray(viewState.statuses, s) })} />
                           <StatusIcon status={s} />
                           <span className="text-sm">{paperworkIssueStatusLabel(s)}</span>
                         </label>
@@ -323,16 +346,12 @@ export function IssuesList({
 
                   {/* Priority + Assignee stacked in right column */}
                   <div className="space-y-3">
-                    {/* Priority */}
                     <div className="space-y-1">
                       <span className="text-xs text-muted-foreground">Priority</span>
                       <div className="space-y-0.5">
                         {priorityOrder.map((p) => (
-                          <label key={p} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                            <Checkbox aria-label={`Priority: ${statusLabel(p)}`}
-                              checked={viewState.priorities.includes(p)}
-                              onCheckedChange={() => updateView({ priorities: toggleInArray(viewState.priorities, p) })}
-                            />
+                          <label key={p} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                            <Checkbox aria-label={`Priority: ${statusLabel(p)}`} checked={viewState.priorities.includes(p)} onCheckedChange={() => updateView({ priorities: toggleInArray(viewState.priorities, p) })} />
                             <PriorityIcon priority={p} />
                             <span className="text-sm">{statusLabel(p)}</span>
                           </label>
@@ -340,33 +359,23 @@ export function IssuesList({
                       </div>
                     </div>
 
-                    {/* Assignee */}
                     <div className="space-y-1">
                       <span className="text-xs text-muted-foreground">Assignee</span>
                       <div className="space-y-0.5 max-h-32 overflow-y-auto">
-                        <label className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                          <Checkbox aria-label="Assignee: No assignee"
-                            checked={viewState.assignees.includes("__unassigned")}
-                            onCheckedChange={() => updateView({ assignees: toggleInArray(viewState.assignees, "__unassigned") })}
-                          />
+                        <label className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                          <Checkbox aria-label="Assignee: No assignee" checked={viewState.assignees.includes("__unassigned")} onCheckedChange={() => updateView({ assignees: toggleInArray(viewState.assignees, "__unassigned") })} />
                           <span className="text-sm">No assignee</span>
                         </label>
                         {currentUserId && (
-                          <label className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                            <Checkbox aria-label="Assignee: Me"
-                              checked={viewState.assignees.includes("__me")}
-                              onCheckedChange={() => updateView({ assignees: toggleInArray(viewState.assignees, "__me") })}
-                            />
+                          <label className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                            <Checkbox aria-label="Assignee: Me" checked={viewState.assignees.includes("__me")} onCheckedChange={() => updateView({ assignees: toggleInArray(viewState.assignees, "__me") })} />
                             <User className="h-3.5 w-3.5 text-muted-foreground" />
                             <span className="text-sm">Me</span>
                           </label>
                         )}
                         {(agents ?? []).map((agent) => (
-                          <label key={agent.id} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                            <Checkbox aria-label={`Assignee: ${agent.name}`}
-                              checked={viewState.assignees.includes(agent.id)}
-                              onCheckedChange={() => updateView({ assignees: toggleInArray(viewState.assignees, agent.id) })}
-                            />
+                          <label key={agent.id} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                            <Checkbox aria-label={`Assignee: ${agent.name}`} checked={viewState.assignees.includes(agent.id)} onCheckedChange={() => updateView({ assignees: toggleInArray(viewState.assignees, agent.id) })} />
                             <span className="text-sm">{agent.name}</span>
                           </label>
                         ))}
@@ -378,11 +387,8 @@ export function IssuesList({
                         <span className="text-xs text-muted-foreground">Labels</span>
                         <div className="space-y-0.5 max-h-32 overflow-y-auto">
                           {labels.map((label) => (
-                            <label key={label.id} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                              <Checkbox aria-label={`Label: ${label.name}`}
-                                checked={viewState.labels.includes(label.id)}
-                                onCheckedChange={() => updateView({ labels: toggleInArray(viewState.labels, label.id) })}
-                              />
+                            <label key={label.id} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                              <Checkbox aria-label={`Label: ${label.name}`} checked={viewState.labels.includes(label.id)} onCheckedChange={() => updateView({ labels: toggleInArray(viewState.labels, label.id) })} />
                               <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: label.color }} />
                               <span className="text-sm">{label.name}</span>
                             </label>
@@ -396,11 +402,8 @@ export function IssuesList({
                         <span className="text-xs text-muted-foreground">Work Context</span>
                         <div className="space-y-0.5 max-h-32 overflow-y-auto">
                           {projects.map((project) => (
-                            <label key={project.id} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 dark:hover:bg-muted/40 cursor-pointer">
-                              <Checkbox aria-label={`Work Context: ${project.name}`}
-                                checked={viewState.projects.includes(project.id)}
-                                onCheckedChange={() => updateView({ projects: toggleInArray(viewState.projects, project.id) })}
-                              />
+                            <label key={project.id} className="flex items-center gap-2 px-2 py-1 rounded-sm hover:bg-muted/40 cursor-pointer">
+                              <Checkbox aria-label={`Work Context: ${project.name}`} checked={viewState.projects.includes(project.id)} onCheckedChange={() => updateView({ projects: toggleInArray(viewState.projects, project.id) })} />
                               <span className="text-sm">{project.name}</span>
                             </label>
                           ))}
@@ -589,76 +592,73 @@ export function IssuesList({
               </div>
             )}
             <CollapsibleContent>
-              {group.items.map((issue) => (
-                <IssueRow
-                  key={issue.id} issue={issue} issueLinkState={issueLinkState}
-                  desktopLeadingSpacer={!canWrite} selected={activeSelectedIds.has(issue.id)}
-                  onToggleSelect={canWrite ? toggleSelect : undefined} canWrite={canWrite} density={density}
-                  className="border-border text-foreground tabular-nums hover:bg-muted/40 dark:border-border dark:text-foreground dark:hover:bg-muted/40"
-                  mobileLeading={<StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />}
-                  desktopMetaLeading={(
-                    <>
-                      <span className="hidden sm:inline-flex">
-                        <PriorityIcon priority={issue.priority} onChange={onUpdateIssue ? (priority) => onUpdateIssue(issue.id, { priority }) : undefined} />
-                      </span>
-                      <span className="hidden shrink-0 sm:inline-flex">
-                        <StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
-                      </span>
-                      <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground dark:text-muted-foreground">
-                        {issue.identifier ?? issue.id.slice(0, 8)}
-                      </span>
-                      {liveIssueIds?.has(issue.id) && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-600/25 bg-cyan-500/10 px-1.5 py-0.5 tabular-nums dark:border-cyan-400/35 dark:bg-cyan-400/10 sm:gap-1.5 sm:px-2">
-                          <span className="relative flex h-2 w-2">
-                            <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-cyan-500 opacity-75 dark:bg-cyan-400" />
-                            <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-500 dark:bg-cyan-400" />
-                          </span>
-                          <span className="hidden text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 sm:inline">
-                            Live
-                          </span>
+              {(() => {
+                const useVirtual = isFlatVirtual && group.key === "__all";
+                const renderedItems = useVirtual ? group.items.slice(virtual.startIndex, virtual.endIndex + 1) : group.items;
+                const rows = renderedItems.map((issue) => (
+                  <IssueRow
+                    key={issue.id} issue={issue} issueLinkState={issueLinkState}
+                    desktopLeadingSpacer={!canWrite} selected={activeSelectedIds.has(issue.id)}
+                    onToggleSelect={canWrite ? toggleSelect : undefined} canWrite={canWrite} density={density}
+                    className="border-border text-foreground tabular-nums hover:bg-muted/40"
+                    mobileLeading={<StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />}
+                    desktopMetaLeading={(
+                      <>
+                        <span className="hidden sm:inline-flex">
+                          <PriorityIcon priority={issue.priority} onChange={onUpdateIssue ? (priority) => onUpdateIssue(issue.id, { priority }) : undefined} />
                         </span>
-                      )}
-                    </>
-                  )}
-                  mobileMeta={timeAgo(issue.updatedAt)}
-                  desktopTrailing={(
-                    <>
-                      {(issue.labels ?? []).length > 0 && (
-                        <span className="hidden items-center gap-1 overflow-hidden md:flex md:max-w-[240px]">
-                          {(issue.labels ?? []).slice(0, 3).map((label) => (
-                            <span
-                              key={label.id}
-                              className="inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium"
-                              style={{
-                                borderColor: label.color,
-                                color: label.color,
-                                backgroundColor: `${label.color}1f`,
-                              }}
-                            >
-                              {label.name}
-                            </span>
-                          ))}
-                          {(issue.labels ?? []).length > 3 && (
-                            <span className="text-[10px] text-muted-foreground">
-                              +{(issue.labels ?? []).length - 3}
-                            </span>
-                          )}
+                        <span className="hidden shrink-0 sm:inline-flex">
+                          <StatusIcon status={issue.status} onChange={(s) => onUpdateIssue(issue.id, { status: s })} />
                         </span>
-                      )}
-                      <IssueAssigneePicker
-                        assigneeAgentId={issue.assigneeAgentId}
-                        assigneeUserId={issue.assigneeUserId}
-                        agents={agents}
-                        agentNameById={agentNameById}
-                        currentUserId={currentUserId}
-                        disabled={!canWrite}
-                        onSelect={(assigneeAgentId, assigneeUserId) => onUpdateIssue(issue.id, { assigneeAgentId, assigneeUserId })}
-                      />
-                    </>
-                  )}
-                  trailingMeta={formatDate(issue.createdAt)}
-                />
-              ))}
+                        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                          {issue.identifier ?? issue.id.slice(0, 8)}
+                        </span>
+                        {liveIssueIds?.has(issue.id) && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-cyan-600/25 bg-cyan-500/10 px-1.5 py-0.5 tabular-nums dark:border-cyan-400/35 dark:bg-cyan-400/10 sm:gap-1.5 sm:px-2">
+                            <span className="relative flex h-2 w-2">
+                              <span className="absolute inline-flex h-full w-full animate-pulse rounded-full bg-cyan-500 opacity-75 dark:bg-cyan-400" />
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-500 dark:bg-cyan-400" />
+                            </span>
+                            <span className="hidden text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 sm:inline">Live</span>
+                          </span>
+                        )}
+                      </>
+                    )}
+                    mobileMeta={timeAgo(issue.updatedAt)}
+                    desktopTrailing={(
+                      <>
+                        {(issue.labels ?? []).length > 0 && (
+                          <span className="hidden items-center gap-1 overflow-hidden md:flex md:max-w-[240px]">
+                            {(issue.labels ?? []).slice(0, 3).map((label) => (
+                              <span key={label.id} className="inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium"
+                                style={{ borderColor: label.color, color: label.color, backgroundColor: `${label.color}1f` }}>
+                                {label.name}
+                              </span>
+                            ))}
+                            {(issue.labels ?? []).length > 3 && (
+                              <span className="text-[10px] text-muted-foreground">+{(issue.labels ?? []).length - 3}</span>
+                            )}
+                          </span>
+                        )}
+                        <IssueAssigneePicker
+                          assigneeAgentId={issue.assigneeAgentId} assigneeUserId={issue.assigneeUserId}
+                          agents={agents} agentNameById={agentNameById} currentUserId={currentUserId}
+                          disabled={!canWrite} onSelect={(assigneeAgentId, assigneeUserId) => onUpdateIssue(issue.id, { assigneeAgentId, assigneeUserId })}
+                        />
+                      </>
+                    )}
+                    trailingMeta={formatDate(issue.createdAt)}
+                  />
+                ));
+                if (!useVirtual) return rows;
+                return (
+                  <div ref={virtualScrollRef} data-virtualized="true" className="max-h-[70vh] overflow-y-auto">
+                    {virtual.topSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="top" style={{ height: virtual.topSpacerPx }} />}
+                    {rows}
+                    {virtual.bottomSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="bottom" style={{ height: virtual.bottomSpacerPx }} />}
+                  </div>
+                );
+              })()}
             </CollapsibleContent>
           </Collapsible>
           );

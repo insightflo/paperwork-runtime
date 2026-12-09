@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FileText, History, ShieldAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 
 export interface MissionExceptionHuddleDrawerProps {
   open: boolean;
@@ -29,6 +29,7 @@ export function MissionExceptionHuddleDrawer({
   className,
 }: MissionExceptionHuddleDrawerProps) {
   const idBase = useId();
+  const drawerRef = useRef<HTMLElement>(null);
   const [activeTab, setActiveTab] = useState<HuddleDrawerTab>(initialTab);
   const titleId = `${idBase}-title`;
   const historyPanelId = `${idBase}-history-panel`;
@@ -42,16 +43,7 @@ export function MissionExceptionHuddleDrawer({
     setActiveTab(initialTab);
   }, [initialTab, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, open]);
+  useFocusTrap({ open, containerRef: drawerRef, onClose });
 
   if (!open) return null;
 
@@ -64,11 +56,13 @@ export function MissionExceptionHuddleDrawer({
       className="fixed inset-0 z-50 flex items-end justify-center bg-foreground/45 backdrop-blur-[2px] md:items-stretch md:justify-end"
     >
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "tactile-card flex max-h-[85dvh] w-full flex-col rounded-t-2xl rounded-b-none border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl md:h-dvh md:max-h-none md:max-w-md md:rounded-none md:border-t-0 md:border-l",
+          "tactile-card flex max-h-[85dvh] w-full flex-col rounded-t-2xl rounded-b-none border-t border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl focus:outline-none md:h-dvh md:max-h-none md:max-w-md md:rounded-none md:border-t-0 md:border-l",
           className,
         )}
       >

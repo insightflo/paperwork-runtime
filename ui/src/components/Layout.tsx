@@ -10,6 +10,8 @@ import { CommandPalette } from "./CommandPalette";
 import { ToastViewport } from "./ToastViewport";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { BoundaryDragHandle, useMobileEdgeSwipe } from "./BoundaryDragHandle";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { OfflineReconnectBanner } from "./OfflineReconnectBanner";
 import { WorktreeBanner } from "./WorktreeBanner";
 import { DevRestartBanner } from "./DevRestartBanner";
 import { useDialog } from "../context/DialogContext";
@@ -254,6 +256,7 @@ export function Layout() {
           <div className={cn("cockpit-header-slot", isMobile && "sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85")}>
             <BreadcrumbBar />
           </div>
+          <OfflineReconnectBanner />
           <div className={cn(isMobile ? "block" : "flex flex-1 min-h-0")}>
             <main
               id="main-content"
@@ -263,19 +266,15 @@ export function Layout() {
                 "flex-1 bg-background px-4 py-4 md:px-6 md:py-5",
                 isMobile ? "overflow-visible pb-[calc(5rem+env(safe-area-inset-bottom))]" : "overflow-auto cockpit-canvas-sheet",
               )}
-              style={
-                isMobile
-                  ? undefined
-                  : {
-                      ["--pw-token-kpi-cols" as string]: slide.metrics.visibleKpiColumns,
-                    }
-              }
+              style={isMobile ? undefined : { ["--pw-token-kpi-cols" as string]: slide.metrics.visibleKpiColumns }}
             >
               <div className={cn(isFullBleedRoute ? "h-full w-full" : "mx-auto w-full max-w-[1480px]")}>
                 {hasUnknownCompanyPrefix ? (
                   <NotFoundPage scope="invalid_company_prefix" requestedPrefix={companyPrefix ?? selectedCompany?.issuePrefix} />
                 ) : (
-                  <Outlet />
+                  <ErrorBoundary resetKey={location.pathname} variant="route" onNavigateHome={() => navigate("/", { replace: true })}>
+                    <Outlet />
+                  </ErrorBoundary>
                 )}
               </div>
             </main>
