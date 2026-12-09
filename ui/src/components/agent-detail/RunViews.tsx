@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RotateCcw } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, RotateCcw } from "lucide-react";
 import type { HeartbeatRun, HeartbeatRunCursor, HeartbeatRunSummary } from "@paperwork/shared";
 import { agentsApi } from "../../api/agents";
 import { heartbeatsApi } from "../../api/heartbeats";
 import { queryKeys } from "../../lib/queryKeys";
 import { relativeTime, formatTokens } from "../../lib/utils";
+import { useOptionalToast } from "../../context/ToastContext";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "../StatusBadge";
 import { ScrollToBottom } from "../ScrollToBottom";
@@ -19,40 +20,64 @@ import { runMetrics } from "../../pages/agent-detail-view-helpers";
 import { resolveRunCostPricing, RunCostValue } from "../RunCostValue";
 import { asNonEmptyString, asRecord, redactRunOutputText } from "../../pages/agent-detail-redaction";
 
-const RUN_DETAIL_PANEL_CLASS =
-  "tactile-card overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_-18px_rgba(0,0,0,0.85)]";
-const EYEBROW_CLASS = "text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-muted-foreground";
+const RUN_DETAIL_PANEL_CLASS = "tactile-card overflow-hidden rounded-xl border border-border bg-card shadow-xs";
+const EYEBROW_CLASS = "text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground";
+const NAV_BTN_CLASS =
+  "inline-flex size-6 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40";
+
+function buildWakePayload(contextSnapshot: unknown, resumeRunId?: string): Record<string, unknown> {
+  const payload: Record<string, unknown> = resumeRunId ? { resumeFromRunId: resumeRunId } : {};
+  const context = asRecord(contextSnapshot);
+  if (!context) return payload;
+  const issueId = asNonEmptyString(context.issueId);
+  const taskId = asNonEmptyString(context.taskId);
+  const taskKey = asNonEmptyString(context.taskKey);
+  if (issueId) payload.issueId = issueId;
+  if (taskId) payload.taskId = taskId;
+  if (taskKey) payload.taskKey = taskKey;
+  if (resumeRunId) {
+    const commentId = asNonEmptyString(context.wakeCommentId) ?? asNonEmptyString(context.commentId);
+    if (commentId) payload.commentId = commentId;
+  }
+  return payload;
+}
 
 export function RunsTab(props: {
-  initialRuns: HeartbeatRunSummary[];
-  nextCursor: HeartbeatRunCursor | null;
-  companyId: string;
-  agentId: string;
-  agentRouteId: string;
-  selectedRunId: string | null;
-  adapterType: string;
+  initialRuns: HeartbeatRunSummary[]; nextCursor: HeartbeatRunCursor | null; companyId: string;
+  agentId: string; agentRouteId: string; selectedRunId: string | null; adapterType: string;
 }) {
   return (
     <AgentRunsTab
       {...props}
-      renderRunDetail={(run) => (
-        <RunDetail run={run} agentRouteId={props.agentRouteId} adapterType={props.adapterType} />
-      )}
+      renderRunDetail={(run) => {
+        const idx = props.initialRuns.findIndex((item) => item.id === run.id);
+        return (
+          <RunDetail
+            run={run} agentRouteId={props.agentRouteId} adapterType={props.adapterType}
+            prevRunId={idx > 0 ? props.initialRuns[idx - 1]?.id ?? null : null}
+            nextRunId={idx >= 0 && idx < props.initialRuns.length - 1 ? props.initialRuns[idx + 1]?.id ?? null : null}
+            runIndex={idx >= 0 ? idx + 1 : null} runTotal={props.initialRuns.length}
+          />
+        );
+      }}
     />
   );
 }
 
-function RunDetail({
-  run: initialRun,
-  agentRouteId,
-  adapterType,
+export function RunDetail({
+  run: initialRun, agentRouteId, adapterType,
+  prevRunId = null, nextRunId = null, runIndex = null, runTotal = 0,
 }: {
-  run: HeartbeatRun | HeartbeatRunSummary;
-  agentRouteId: string;
-  adapterType: string;
+  run: HeartbeatRun | HeartbeatRunSummary; agentRouteId: string; adapterType: string;
+  prevRunId?: string | null; nextRunId?: string | null; runIndex?: number | null; runTotal?: number;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const toast = useOptionalToast();
+  const [copiedId, setCopiedId] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
+  useEffect(() => { setCopiedId(false); }, [initialRun.id]);
   const { data: hydratedRun } = useQuery({
     queryKey: queryKeys.runDetail(initialRun.id),
     queryFn: () => heartbeatsApi.get(initialRun.id),
@@ -63,34 +88,14 @@ function RunDetail({
 
   const cancelRun = useMutation({
     mutationFn: () => heartbeatsApi.cancel(run.id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(run.companyId, run.agentId) });
-    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(run.companyId, run.agentId) }); },
   });
 
   const canResumeLostRun = run.errorCode === "process_lost" && run.status === "failed";
-  const resumePayload = useMemo(() => {
-    const payload: Record<string, unknown> = { resumeFromRunId: run.id };
-    const context = asRecord(run.contextSnapshot);
-    if (!context) return payload;
-    const issueId = asNonEmptyString(context.issueId);
-    const taskId = asNonEmptyString(context.taskId);
-    const taskKey = asNonEmptyString(context.taskKey);
-    const commentId = asNonEmptyString(context.wakeCommentId) ?? asNonEmptyString(context.commentId);
-    if (issueId) payload.issueId = issueId;
-    if (taskId) payload.taskId = taskId;
-    if (taskKey) payload.taskKey = taskKey;
-    if (commentId) payload.commentId = commentId;
-    return payload;
-  }, [run.contextSnapshot, run.id]);
-
+  const resumePayload = useMemo(() => buildWakePayload(run.contextSnapshot, run.id), [run.contextSnapshot, run.id]);
   const resumeRun = useMutation({
     mutationFn: async () => {
-      const result = await agentsApi.wakeup(
-        run.agentId,
-        { source: "on_demand", triggerDetail: "manual", reason: "resume_process_lost_run", payload: resumePayload },
-        run.companyId,
-      );
+      const result = await agentsApi.wakeup(run.agentId, { source: "on_demand", triggerDetail: "manual", reason: "resume_process_lost_run", payload: resumePayload }, run.companyId);
       if (!("id" in result)) throw new Error("Resume request was skipped because the agent is not currently invokable.");
       return result;
     },
@@ -101,34 +106,16 @@ function RunDetail({
   });
 
   const canRetryRun = run.status === "failed" || run.status === "timed_out";
-  const retryPayload = useMemo(() => {
-    const payload: Record<string, unknown> = {};
-    const context = asRecord(run.contextSnapshot);
-    if (!context) return payload;
-    const issueId = asNonEmptyString(context.issueId);
-    const taskId = asNonEmptyString(context.taskId);
-    const taskKey = asNonEmptyString(context.taskKey);
-    if (issueId) payload.issueId = issueId;
-    if (taskId) payload.taskId = taskId;
-    if (taskKey) payload.taskKey = taskKey;
-    return payload;
-  }, [run.contextSnapshot]);
-
+  const retryPayload = useMemo(() => buildWakePayload(run.contextSnapshot), [run.contextSnapshot]);
   const retryRun = useMutation({
     mutationFn: async () => {
-      const result = await agentsApi.wakeup(
-        run.agentId,
-        { source: "on_demand", triggerDetail: "manual", reason: "retry_failed_run", payload: retryPayload },
-        run.companyId,
-      );
+      const result = await agentsApi.wakeup(run.agentId, { source: "on_demand", triggerDetail: "manual", reason: "retry_failed_run", payload: retryPayload }, run.companyId);
       if (!("id" in result)) throw new Error("Retry was skipped because the agent is not currently invokable.");
       return result;
     },
     onSuccess: (newRun) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(run.companyId, run.agentId) });
-      if (newRun.agentId !== run.agentId) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(run.companyId, newRun.agentId) });
-      }
+      if (newRun.agentId !== run.agentId) queryClient.invalidateQueries({ queryKey: queryKeys.heartbeats(run.companyId, newRun.agentId) });
       navigate(`/agents/${newRun.agentId}/runs/${newRun.id}`);
     },
   });
@@ -161,29 +148,68 @@ function RunDetail({
     metrics.input > 0 || metrics.output > 0 || metrics.cached > 0 || metrics.cost > 0 || hasUnknownPricing;
   const hasNonZeroExit = run.exitCode !== null && run.exitCode !== 0;
 
+  const handleCopyRunId = async () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(run.id);
+      setCopiedId(true);
+      toast?.pushToast({ title: "Copied run ID", body: run.id.slice(0, 8), tone: "success" });
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedId(false), 1500);
+    } catch {
+      toast?.pushToast({ title: "Failed to copy run ID", tone: "error" });
+    }
+  };
+
   return (
     <div className="space-y-4 min-w-0 tabular-nums">
       <div className={RUN_DETAIL_PANEL_CLASS}>
         <div className="flex flex-col sm:flex-row">
           <div className="flex-1 p-4 space-y-3">
             <div className="space-y-2">
-              <div className={EYEBROW_CLASS}>실행 / Execution</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className={EYEBROW_CLASS}>실행 / Execution</div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={`Copy run ID ${run.id}`}
+                    title={`Copy ${run.id}`}
+                    onClick={() => void handleCopyRunId()}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/40 px-2 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground tabular-nums"
+                  >
+                    <span>{run.id.slice(0, 8)}</span>
+                    {copiedId ? <Check className="size-3 text-foreground" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                  </button>
+                  <span className="sr-only" role="status" aria-live="polite">{copiedId ? `Copied run ID ${run.id}` : ""}</span>
+                  {runIndex !== null && runTotal > 1 && (
+                    <span className="px-1 text-[11px] text-muted-foreground tabular-nums">{runIndex} / {runTotal}</span>
+                  )}
+                  <button type="button" aria-label="Previous run" disabled={!prevRunId} className={NAV_BTN_CLASS}
+                    onClick={() => { if (prevRunId) navigate(`/agents/${agentRouteId}/runs/${prevRunId}`); }}>
+                    <ChevronLeft className="size-3.5" aria-hidden="true" />
+                  </button>
+                  <button type="button" aria-label="Next run" disabled={!nextRunId} className={NAV_BTN_CLASS}
+                    onClick={() => { if (nextRunId) navigate(`/agents/${agentRouteId}/runs/${nextRunId}`); }}>
+                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={run.status} />
                 {(run.status === "running" || run.status === "queued") && (
-                  <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive text-xs h-6 px-2" onClick={() => cancelRun.mutate()} disabled={cancelRun.isPending}>
+                  <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive text-xs h-6 px-2" onClick={() => cancelRun.mutate()} disabled={cancelRun.isPending}>
                     {cancelRun.isPending ? "Cancelling…" : "Cancel"}
                   </Button>
                 )}
                 {canResumeLostRun && (
-                  <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}>
-                    <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                  <Button type="button" variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={() => resumeRun.mutate()} disabled={resumeRun.isPending}>
+                    <RotateCcw className="size-3.5 mr-1" aria-hidden="true" />
                     {resumeRun.isPending ? "Resuming…" : "Resume"}
                   </Button>
                 )}
                 {canRetryRun && !canResumeLostRun && (
-                  <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={() => retryRun.mutate()} disabled={retryRun.isPending}>
-                    <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                  <Button type="button" variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={() => retryRun.mutate()} disabled={retryRun.isPending}>
+                    <RotateCcw className="size-3.5 mr-1" aria-hidden="true" />
                     {retryRun.isPending ? "Retrying…" : "Retry"}
                   </Button>
                 )}
@@ -194,17 +220,17 @@ function RunDetail({
             {startTime && (
               <div className="space-y-1.5">
                 <div className={EYEBROW_CLASS}>실행 시간 / Timing</div>
-                <div className="text-sm font-mono text-slate-800 dark:text-foreground/90">
+                <div className="text-sm font-mono text-foreground">
                   {startTime}
-                  {endTime && <span className="text-slate-400 dark:text-muted-foreground/80"> &rarr; </span>}
+                  {endTime && <span className="text-muted-foreground"> &rarr; </span>}
                   {endTime}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-muted-foreground">
+                <div className="text-[11px] text-muted-foreground">
                   {relativeTime(run.startedAt!)}
                   {run.finishedAt && <> &rarr; {relativeTime(run.finishedAt)}</>}
                 </div>
                 {displayDurationSec !== null && (
-                  <div className="text-xs text-slate-500 dark:text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     Duration: {displayDurationSec >= 60 ? `${Math.floor(displayDurationSec / 60)}m ${displayDurationSec % 60}s` : `${displayDurationSec}s`}
                   </div>
                 )}
@@ -212,7 +238,7 @@ function RunDetail({
             )}
             {run.error && <ErrorReferenceChip error={run.error} code={run.errorCode} allowDiagnosticExpand />}
             {hasNonZeroExit && (
-              <div className="text-xs text-red-600 dark:text-red-400">
+              <div className="text-xs text-destructive">
                 Exit code {run.exitCode}
                 {run.signal && <span className="text-muted-foreground ml-1">(signal: {run.signal})</span>}
               </div>
@@ -220,27 +246,17 @@ function RunDetail({
           </div>
 
           {hasMetrics && (
-            <div className="border-t sm:border-t-0 sm:border-l border-slate-200/80 dark:border-white/[0.07] p-4 grid grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-3 content-center tabular-nums">
-              <div className="col-span-2">
-                <div className={EYEBROW_CLASS}>실행 사용량 / Usage</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-muted-foreground">Input</div>
-                <div className="text-sm font-medium font-mono text-slate-900 dark:text-foreground">{formatTokens(metrics.input)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-muted-foreground">Output</div>
-                <div className="text-sm font-medium font-mono text-slate-900 dark:text-foreground">{formatTokens(metrics.output)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-muted-foreground">Cached</div>
-                <div className="text-sm font-medium font-mono text-slate-900 dark:text-foreground">{formatTokens(metrics.cached)}</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-muted-foreground">Cost</div>
-                <div className="text-sm font-medium font-mono text-slate-900 dark:text-foreground">
-                  <RunCostValue run={run} fractionDigits={4} zeroLabel="-" />
+            <div className="border-t sm:border-t-0 sm:border-l border-border p-4 grid grid-cols-2 gap-x-4 sm:gap-x-8 gap-y-3 content-center tabular-nums">
+              <div className="col-span-2"><div className={EYEBROW_CLASS}>실행 사용량 / Usage</div></div>
+              {([["Input", formatTokens(metrics.input)], ["Output", formatTokens(metrics.output)], ["Cached", formatTokens(metrics.cached)]] as const).map(([label, val]) => (
+                <div key={label}>
+                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <div className="text-sm font-medium font-mono text-foreground">{val}</div>
                 </div>
+              ))}
+              <div>
+                <div className="text-xs text-muted-foreground">Cost</div>
+                <div className="text-sm font-medium font-mono text-foreground"><RunCostValue run={run} fractionDigits={4} zeroLabel="-" /></div>
               </div>
             </div>
           )}
@@ -250,18 +266,18 @@ function RunDetail({
       </div>
 
       {run.stderrExcerpt && (
-        <div className="tactile-card rounded-xl border border-red-200/80 bg-red-50/70 p-3 space-y-2 dark:border-red-400/20 dark:bg-red-500/[0.07]">
-          <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-red-700 dark:text-red-300">stderr</span>
-          <pre className="rounded-lg border border-red-200/80 bg-white/70 p-3 text-xs font-mono text-red-700 dark:border-red-400/20 dark:bg-muted/30 dark:text-red-300 overflow-x-auto whitespace-pre-wrap">
+        <div className="tactile-card rounded-xl border border-destructive/30 bg-destructive/5 p-3 space-y-2">
+          <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-destructive">stderr</span>
+          <pre className="rounded-lg border border-destructive/20 bg-card/80 p-3 text-xs font-mono text-destructive overflow-x-auto whitespace-pre-wrap">
             {redactRunOutputText(run.stderrExcerpt, true)}
           </pre>
         </div>
       )}
 
       {run.stdoutExcerpt && !run.logRef && (
-        <div className="tactile-card rounded-xl border border-slate-200/90 bg-white p-3 space-y-2 dark:border-white/[0.08] dark:bg-card">
+        <div className="tactile-card rounded-xl border border-border bg-card p-3 space-y-2">
           <span className={EYEBROW_CLASS}>stdout</span>
-          <pre className="rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 text-xs font-mono text-foreground dark:border-white/[0.07] dark:bg-muted/30 dark:text-foreground/90 overflow-x-auto whitespace-pre-wrap">
+          <pre className="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono text-foreground overflow-x-auto whitespace-pre-wrap">
             {redactRunOutputText(run.stdoutExcerpt, true)}
           </pre>
         </div>
