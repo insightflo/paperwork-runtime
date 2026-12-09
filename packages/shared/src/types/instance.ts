@@ -1,5 +1,33 @@
 import type { InstanceDiskRetentionSettings } from "./disk-retention.js";
 
+export type SocialAuthProviderId = "google" | "github" | "microsoft" | "kakao" | "naver";
+export type SocialAuthProviderSource = "saved" | "env" | "none";
+
+export type SocialAuthProviderPublicConfig = {
+  enabled: boolean;
+  clientId: string | null;
+  clientSecretConfigured: boolean;
+  tenantId?: string | null;
+  source: SocialAuthProviderSource;
+};
+
+export type InstanceSocialAuthSettings = Partial<Record<SocialAuthProviderId, SocialAuthProviderPublicConfig>>;
+
+export type SocialAuthProviderPatch = {
+  enabled?: boolean;
+  clientId?: string | null;
+  clientSecret?: string | null;
+  tenantId?: string | null;
+};
+
+export type InstanceSocialAuthPatch = Partial<Record<SocialAuthProviderId, SocialAuthProviderPatch | null>>;
+
+export type InstanceSetupChecklistSettings = {
+  skipSocialAuth?: boolean;
+  skipTeamInvite?: boolean;
+  dismissedAt?: string | null;
+};
+
 export interface LlmStructuredProvider {
   id: string;
   name: string;
@@ -45,6 +73,8 @@ export interface InstanceGeneralSettings {
   providerAccountPoolStrategy?: "earliest_reset" | "round_robin" | "manual";
   /** 디스크 보존 정책 오버라이드. 미설정(undefined)이면 환경변수/제품 기본값 사용. */
   diskRetention?: InstanceDiskRetentionSettings;
+  socialAuth?: InstanceSocialAuthSettings;
+  setupChecklist?: InstanceSetupChecklistSettings;
 }
 
 export interface InstanceExperimentalSettings {
