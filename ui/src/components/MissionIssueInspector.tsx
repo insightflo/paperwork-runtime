@@ -128,7 +128,7 @@ export function MissionIssueInspector({ issueId }: MissionIssueInspectorProps) {
   }
 
   return (
-    <div className="rounded-md border border-border">
+    <div className="rounded-md border border-border xl:max-h-[calc(100dvh-14rem)] xl:overflow-y-auto">
       <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0 space-y-2">
           <div className="flex items-center gap-2">
@@ -149,7 +149,7 @@ export function MissionIssueInspector({ issueId }: MissionIssueInspectorProps) {
         <div className="space-y-4">
           <section className="space-y-1.5">
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Description</p>
-            <div className="rounded-md bg-muted/40 px-3 py-2 text-sm leading-relaxed">
+            <div className="max-h-[min(20rem,34dvh)] overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted/40 px-3 py-2 text-sm leading-relaxed" tabIndex={0} role="region" aria-label="Selected work item description">
               {issue.description?.trim() || "No description yet."}
             </div>
           </section>
@@ -172,7 +172,7 @@ export function MissionIssueInspector({ issueId }: MissionIssueInspectorProps) {
             issueStatus={issue.status}
             onAdd={async () => {}}
             readOnly
-            timelineClassName="max-h-[min(42rem,calc(100vh-22rem))] overflow-y-auto overscroll-contain pr-2"
+            timelineClassName="max-h-[min(28rem,44dvh)] overflow-y-auto pr-2"
           />
         </div>
 

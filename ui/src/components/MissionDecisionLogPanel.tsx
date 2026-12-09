@@ -46,14 +46,10 @@ function provenanceLabel(record: MissionDecisionRecord, lang: CompanyDefaultLang
 }
 
 /** 근거 참조 표시용: shortId(8) 로 잘라 `type shortId` 를 쉼표로 연결한다(마크다운 렌더와 동일 규칙). */
-function evidenceRefsLabel(refs: MissionDecisionEvidenceRef[]) {
-  return refs.map((ref) => `${ref.type} ${ref.id.slice(0, 8)}`).join(", ");
-}
+function evidenceRefsLabel(refs: MissionDecisionEvidenceRef[]) { return refs.map((ref) => `${ref.type} ${ref.id.slice(0, 8)}`).join(", "); }
 
 /** title 속성용 전체 원문: `type:id` 를 쉼표로 연결한다. */
-function evidenceRefsFullTitle(refs: MissionDecisionEvidenceRef[]) {
-  return refs.map((ref) => `${ref.type}:${ref.id}`).join(", ");
-}
+function evidenceRefsFullTitle(refs: MissionDecisionEvidenceRef[]) { return refs.map((ref) => `${ref.type}:${ref.id}`).join(", "); }
 
 export function MissionDecisionLogPanel({ missionId }: MissionDecisionLogPanelProps) {
   const lang = useCompanyLanguage();
@@ -147,57 +143,57 @@ export function MissionDecisionLogPanel({ missionId }: MissionDecisionLogPanelPr
           {L(lang, { en: `No decisions recorded yet. Agents and the board report decisions via POST /api/missions/${missionId}/decision-reports.`, ko: `아직 기록된 결정이 없습니다. 에이전트와 운영자는 POST /api/missions/${missionId}/decision-reports로 결정을 보고합니다.` })}
         </p>
       ) : (
-        <ul className="space-y-2">
-          {decisions.map((record) => (
-            <li key={record.id} className="rounded-[10px] border border-slate-200/80 bg-slate-50/60 p-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-mono text-[13px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                    {record.id}
-                    {record.supersedes ? (
-                      <span className="ml-2 text-xs text-muted-foreground">{L(lang, { en: "supersedes", ko: "대체" })} {record.supersedes}</span>
-                    ) : null}
-                  </p>
-                  <p className={`mt-1 ${record.status === "retired" ? "text-muted-foreground" : ""}`}>
-                    {record.summary}
-                  </p>
+        <div className="max-h-[min(24rem,40dvh)] overflow-y-auto pr-1" tabIndex={0} role="region" aria-label="Mission decision log list">
+          <ul className="space-y-2">
+            {decisions.map((record) => (
+              <li key={record.id} className="rounded-[10px] border border-slate-200/80 bg-slate-50/60 p-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-white/[0.07] dark:bg-[#07090d] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-mono text-[13px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                      {record.id}
+                      {record.supersedes ? (
+                        <span className="ml-2 text-xs text-muted-foreground">{L(lang, { en: "supersedes", ko: "대체" })} {record.supersedes}</span>
+                      ) : null}
+                    </p>
+                    <p className={`mt-1 ${record.status === "retired" ? "text-muted-foreground" : ""}`}>
+                      {record.summary}
+                    </p>
+                  </div>
+                  <span className={`text-xs font-medium ${statusClass(record.status)}`} title={record.status}>{humanLabel(lang, "missionDecisionStatus", record.status).label}</span>
+                  {record.demotedByEvidence ? (
+                    <span
+                      className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#f59e0b]"
+                      title={`Demoted by machine evidence check: ${record.demotedByEvidence.mismatches.map((m) => `${m.type} ${m.id} (${m.current})`).join(", ")}`}
+                    >
+                      {L(lang, { en: "evidence stale", ko: "근거가 오래됨" })}
+                    </span>
+                  ) : null}
+                  {record.source === "board" ? <span className="rounded-full border border-slate-300/80 bg-slate-100/70 px-1.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#8f9db3]">board</span> : null}
                 </div>
-                <span className={`text-xs font-medium ${statusClass(record.status)}`} title={record.status}>{humanLabel(lang, "missionDecisionStatus", record.status).label}</span>
-                {record.demotedByEvidence ? (
-                  <span
-                    className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/12 dark:text-[#f59e0b]"
-                    title={`Demoted by machine evidence check: ${record.demotedByEvidence.mismatches.map((m) => `${m.type} ${m.id} (${m.current})`).join(", ")}`}
-                  >
-                    {L(lang, { en: "evidence stale", ko: "근거가 오래됨" })}
-                  </span>
-                ) : null}
-                {record.source === "board" ? <span className="rounded-full border border-slate-300/80 bg-slate-100/70 px-1.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#8f9db3]">board</span> : null}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-500 dark:text-[#8f9db3]">
-                <span>{formatDecisionDate(record.updatedAt, lang)}</span>
-                <span>{provenanceLabel(record, lang)}</span>
-                {record.lastConflictingProposal ? <span>{L(lang, { en: "proposal pending", ko: "제안 대기 중" })} ({record.lastConflictingProposal.from})</span> : null}
-                {record.evidenceRefs?.length ? (
-                  <span title={evidenceRefsFullTitle(record.evidenceRefs)}>
-                    {L(lang, { en: "evidence:", ko: "근거:" })} {evidenceRefsLabel(record.evidenceRefs)}
-                  </span>
-                ) : null}
-                {record.status === "confirmed" || record.status === "under_review" ? (
-                  <button
-                    type="button"
-                    disabled={retireMutation.isPending}
-                    onClick={() =>
-                      retireMutation.mutate({ updates: [{ id: record.id, status: "retired" }] })
-                    }
-                    className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 transition-colors hover:bg-amber-500/15 disabled:opacity-50 dark:border-[#f59e0b]/30 dark:bg-[#f59e0b]/10 dark:text-[#f59e0b] dark:hover:bg-[#f59e0b]/15"
-                  >
-                    {L(lang, { en: "Retire", ko: "폐기" })}
-                  </button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-500 dark:text-[#8f9db3]">
+                  <span>{formatDecisionDate(record.updatedAt, lang)}</span>
+                  <span>{provenanceLabel(record, lang)}</span>
+                  {record.lastConflictingProposal ? <span>{L(lang, { en: "proposal pending", ko: "제안 대기 중" })} ({record.lastConflictingProposal.from})</span> : null}
+                  {record.evidenceRefs?.length ? (
+                    <span title={evidenceRefsFullTitle(record.evidenceRefs)}>
+                      {L(lang, { en: "evidence:", ko: "근거:" })} {evidenceRefsLabel(record.evidenceRefs)}
+                    </span>
+                  ) : null}
+                  {record.status === "confirmed" || record.status === "under_review" ? (
+                    <button
+                      type="button"
+                      disabled={retireMutation.isPending}
+                      onClick={() => retireMutation.mutate({ updates: [{ id: record.id, status: "retired" }] })}
+                      className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 transition-colors hover:bg-amber-500/15 disabled:opacity-50 dark:border-[#f59e0b]/30 dark:bg-[#f59e0b]/10 dark:text-[#f59e0b] dark:hover:bg-[#f59e0b]/15"
+                    >
+                      {L(lang, { en: "Retire", ko: "폐기" })}
+                    </button>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {retireMutation.error ? (
@@ -294,7 +290,7 @@ export function MissionDecisionLogPanel({ missionId }: MissionDecisionLogPanelPr
       {log?.stateMarkdown ? (
         <details className="rounded-[10px] border border-slate-200/80 bg-slate-50/60 p-3 dark:border-white/[0.07] dark:bg-[#07090d]">
           <summary className="cursor-pointer font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-[#8f9db3]">Mission state (markdown)</summary>
-          <pre className="mt-2 overflow-x-auto overscroll-contain rounded-md bg-white/70 p-2 font-mono text-xs tabular-nums text-slate-600 dark:bg-[#0e131d] dark:text-slate-300">{log.stateMarkdown}</pre>
+          <pre className="mt-2 max-h-[min(20rem,34dvh)] overflow-auto overscroll-contain rounded-md bg-white/70 p-2 font-mono text-xs tabular-nums text-slate-600 dark:bg-[#0e131d] dark:text-slate-300" tabIndex={0} role="region" aria-label="Mission state markdown">{log.stateMarkdown}</pre>
         </details>
       ) : null}
     </section>
