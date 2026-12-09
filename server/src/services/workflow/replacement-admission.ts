@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { activityLog, approvals, missions, workflowRuns, workflowRecoveryAuthorities, workflowRunDefinitions, type Db } from "@paperwork/db";
+import { activityLog, approvals, companies, missions, workflowRuns, workflowRecoveryAuthorities, workflowRunDefinitions, type Db } from "@paperwork/db";
 import type { Express } from "express";
 import { replacementIntentSchema, replacementApprovalPayloadSchema } from "@paperwork/shared/validators/workflow-replacement";
 import { conflict, forbidden } from "../../errors.js";
@@ -10,6 +10,7 @@ import { replacementDefinitionHash } from "./replacement-definition.js";
 import { createWorkflowRunWithDefinition } from "./workflow-run-create.js";
 import type { CreateWorkflowRunInput } from "./types.js";
 import { replacementRequesterEligible } from "./replacement-snapshot-guards.js";
+import { formatDateKeyInTimezone } from "./workflow-run-date.js";
 
 export type TriggerActor = Express.Request["actor"];
 export async function assertAgentReplacementRequired(db: Db, input: CreateWorkflowRunInput, actor?: TriggerActor) {
@@ -23,6 +24,7 @@ export async function assertAgentReplacementRequired(db: Db, input: CreateWorkfl
 // directly so approval and replacement-run materialization cannot be split by a crash.
 export async function admitReplacementInTransaction(db: Db, input: CreateWorkflowRunInput, actor?: TriggerActor) {
   const intent = replacementIntentSchema.parse(input.replacementIntent);
+  const requestedRunDate = typeof input.runDate === "string" ? input.runDate.trim() : "";
   if (!replacementRequesterEligible(actor, input.companyId)) throw forbidden("replacement_requester_required");
   const requester = actor!;
   const [observed] = await db.select().from(workflowRuns).where(and(eq(workflowRuns.id, intent.sourceRunId), eq(workflowRuns.companyId, input.companyId)));
@@ -40,6 +42,7 @@ export async function admitReplacementInTransaction(db: Db, input: CreateWorkflo
     if (used.recoveryKind !== "replacement_from_start_v1" || used.requestHash !== requestHashFor(metadata) || !used.replacementRunId) throw conflict("replacement_authority_consumed");
     const [target] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, used.replacementRunId));
     if (!target) throw conflict("replacement_target_missing");
+    if (requestedRunDate && requestedRunDate !== target.runDate) throw conflict("replacement_scope_mismatch");
     return { run: target, replay: true };
   }
   const scope = await lockReplacementScope(db, input.companyId, source.id, intent.decisionEventId);
@@ -54,6 +57,9 @@ export async function admitReplacementInTransaction(db: Db, input: CreateWorkflo
   if (!ownerSelfApproved && (!approval.decidedByUserId || approval.decidedByUserId.startsWith("agent:"))) throw conflict("replacement_operator_approval_required");
   const p = parsed.data;
   const definition = await lockReplacementDefinition(db, input.companyId, source.workflowId);
+  const [company] = await db.select({ timezone: companies.timezone }).from(companies).where(eq(companies.id, input.companyId)).limit(1);
+  const resolvedRunDate = source.runDate ?? formatDateKeyInTimezone(new Date(), definition.timezone ?? company?.timezone ?? "UTC");
+  if (requestedRunDate && requestedRunDate !== resolvedRunDate) throw conflict("replacement_scope_mismatch");
   const metadata = normalizeWorkflowRunInputs(p.inputContract, input.metadata);
   const requestHash = requestHashFor(metadata);
   if (p.sourceRunId !== source.id || p.companyId !== input.companyId || p.missionId !== input.missionId || p.workflowId !== input.workflowId
@@ -64,8 +70,9 @@ export async function admitReplacementInTransaction(db: Db, input: CreateWorkflo
     || p.inputHash !== hashStructuredValue(metadata) || p.inputHash !== hashStructuredValue(p.metadata)
     || p.definitionHash !== await replacementDefinitionHash(db, definition, scope.mission.id, p.targetRunId)) throw conflict("replacement_approval_scope_mismatch");
   const authorityId = crypto.randomUUID();
-  const run = await createWorkflowRunWithDefinition(db, { ...input, metadata: { ...p.metadata, replacementAuthorityId: authorityId } }, p.targetRunId);
+  const run = await createWorkflowRunWithDefinition(db, { ...input, runDate: resolvedRunDate, metadata: { ...p.metadata, replacementAuthorityId: authorityId } }, p.targetRunId);
   const [frozen] = await db.select().from(workflowRunDefinitions).where(eq(workflowRunDefinitions.workflowRunId, run.id));
+  if (!frozen) throw conflict("replacement_definition_missing");
   if (frozen.definitionHash !== p.definitionHash) throw conflict("replacement_definition_changed");
   await db.insert(workflowRecoveryAuthorities).values({ id: authorityId, companyId: input.companyId, workflowRunId: source.id,
     targetAuthorityVersion: source.dispatchAuthorityVersion, resultingAuthorityVersion: source.dispatchAuthorityVersion,
