@@ -22,17 +22,11 @@ const BUTTON_CLASS =
 const ALERT_CLASS =
   "rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive";
 
-/** Map an API endpoint-bot record to the display-only summary the status list expects. */
 function toSummary(record: EndpointBotRecord): EndpointBotSummary {
-  const parsedLastSeenAt = Date.parse(record.lastSeenAt);
-  const lastSeenAt = Number.isFinite(parsedLastSeenAt) ? new Date(parsedLastSeenAt).toISOString() : "";
+  const parsed = Date.parse(record.lastSeenAt);
   return {
-    deviceId: record.deviceId,
-    botName: record.botName,
-    os: record.os,
-    arch: record.arch,
-    online: record.online,
-    lastSeenAt,
+    deviceId: record.deviceId, botName: record.botName, os: record.os, arch: record.arch, online: record.online,
+    lastSeenAt: Number.isFinite(parsed) ? new Date(parsed).toISOString() : "",
     detectedClis: record.detectedClis.map((cli) => (typeof cli === "string" ? cli : cli.id)),
     allowedFolders: record.allowedFolders.map((grant) => ({ path: grant.path, mode: grant.mode })),
     pendingOutboxCount: record.pendingOutboxCount,
@@ -44,18 +38,10 @@ function isAuditKind(kind: string): kind is EndpointAuditItem["kind"] {
 }
 
 function toAuditItems(records: EndpointAuditEventRecord[]): EndpointAuditItem[] {
-  return records.flatMap((record) => {
-    if (!isAuditKind(record.kind)) return [];
-    return [{
-      id: record.id,
-      botName: record.botName,
-      kind: record.kind,
-      targetPath: record.targetPath,
-      outcome: record.outcome,
-      summary: record.summary,
-      createdAt: new Date(record.createdAtMs).toISOString(),
-    }];
-  });
+  return records.flatMap((r) => isAuditKind(r.kind) ? [{
+    id: r.id, botName: r.botName, kind: r.kind, targetPath: r.targetPath,
+    outcome: r.outcome, summary: r.summary, createdAt: new Date(r.createdAtMs).toISOString(),
+  }] : []);
 }
 
 function errorMessage(error: unknown): string {
@@ -124,6 +110,7 @@ export function PersonalEndpoints({ companyId: companyIdProp, embedded = false }
   const endpointCount = endpointsQuery.data?.length ?? 0;
   const onlineCount = endpointsQuery.data?.filter((record) => record.online).length ?? 0;
   const auditCount = auditQuery.data?.stats?.total ?? 0;
+  const isPollingPairing = Boolean(pairingMutation.data && pairingMutation.data.expiresAtMs > Date.now());
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-4 px-4 py-6 tabular-nums sm:px-6">
@@ -225,9 +212,20 @@ export function PersonalEndpoints({ companyId: companyIdProp, embedded = false }
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Endpoint health</p>
             <h2 className="mt-1 text-base font-semibold text-foreground">연결 상태</h2>
           </div>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            <b className="font-mono text-foreground">{onlineCount}</b>/{endpointCount} online
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {isPollingPairing && (
+              <span role="status" className="rounded-full border border-emerald-600/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                5초 자동 갱신 중
+              </span>
+            )}
+            <span className="text-xs tabular-nums text-muted-foreground">
+              <b className="font-mono text-foreground">{onlineCount}</b>/{endpointCount} online
+            </span>
+            <button type="button" onClick={() => void endpointsQuery.refetch()} disabled={endpointsQuery.isFetching}
+              className="inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50">
+              {endpointsQuery.isFetching ? "갱신 중…" : "새로고침"}
+            </button>
+          </div>
         </div>
         {endpointsQuery.isLoading && <div role="status" aria-live="polite" aria-label="단말 봇 불러오는 중"><PageSkeleton /></div>}
         {endpointsQuery.error && <p role="alert" className={ALERT_CLASS}>단말 봇 목록을 불러오지 못했습니다: {errorMessage(endpointsQuery.error)}</p>}

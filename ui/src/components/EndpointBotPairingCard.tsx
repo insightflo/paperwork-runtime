@@ -111,6 +111,7 @@ export function EndpointBotPairingCard({
   const [localName, setLocalName] = useState("");
   const [localFolder, setLocalFolder] = useState("~/Projects");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [issuedSnapshot, setIssuedSnapshot] = useState<{ code: string; name: string; folder: string } | null>(null);
 
   useEffect(() => {
     if (!pairingExpiresAtMs || pairingExpiresAtMs <= Date.now()) return;
@@ -124,6 +125,19 @@ export function EndpointBotPairingCard({
   const nameValue = controlledName ? botName : localName;
   const folderValue = controlledFolder ? folderPath : localFolder;
   const trimmedCode = pairingCode?.trim() || null;
+  const latestInputs = useRef({ name: "", folder: "" });
+  latestInputs.current = { name: nameValue.trim(), folder: folderValue.trim() };
+
+  useEffect(() => {
+    if (!trimmedCode) { setIssuedSnapshot(null); return; }
+    setIssuedSnapshot({ code: trimmedCode, name: latestInputs.current.name, folder: latestInputs.current.folder });
+  }, [trimmedCode]);
+
+  const isDrifted = Boolean(
+    trimmedCode && issuedSnapshot && issuedSnapshot.code === trimmedCode
+    && (issuedSnapshot.name !== nameValue.trim() || issuedSnapshot.folder !== folderValue.trim()),
+  );
+  const folderPlaceholder = deviceTab === "Windows" ? "C:\\Users\\me\\Projects" : "~/Projects";
 
   const effectiveDesktopName = nameValue.trim() || (deviceTab === "Windows" ? "my-windows" : "my-mac");
   const effectiveLinuxName = nameValue.trim() || "my-linux";
@@ -186,9 +200,21 @@ export function EndpointBotPairingCard({
             </label>
             <label className="grid gap-1 text-sm font-medium">
               허용 작업 폴더
-              <input aria-label="허용 작업 폴더" value={folderValue} onChange={(event) => handleFolderChange(event.target.value)} className="h-9 rounded-md border border-border bg-background px-3 text-foreground" />
+              <input aria-label="허용 작업 폴더" value={folderValue} placeholder={folderPlaceholder} onChange={(event) => handleFolderChange(event.target.value)} className="h-9 rounded-md border border-border bg-background px-3 text-foreground placeholder:text-muted-foreground" />
+              <span className="text-[11px] font-normal text-muted-foreground">예: {folderPlaceholder}</span>
             </label>
           </div>
+
+          {isDrifted && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              <span>입력값이 바뀌어 기존 코드와 다릅니다 — 새 코드를 발급해 주세요</span>
+              {onIssuePairingCode && (
+                <button type="button" onClick={onIssuePairingCode} disabled={isIssuingCode} className="inline-flex h-7 shrink-0 items-center rounded-md border border-amber-500/40 bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">
+                  새 코드 발급
+                </button>
+              )}
+            </div>
+          )}
 
           {onIssuePairingCode && (
             <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3 py-2.5">

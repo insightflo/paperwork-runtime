@@ -29,6 +29,17 @@ const KIND_OPTIONS = [
   { value: "shell_exec", label: "로컬 명령 실행" },
 ] as const;
 
+const TASK_PRESETS: ReadonlyArray<{
+  label: string;
+  kind: EndpointLocalTaskInput["kind"];
+  targetPath: string;
+  command?: string;
+}> = [
+  { label: "상태 확인", kind: "shell_exec", targetPath: "~/Projects", command: "git status --short" },
+  { label: "폴더 목록", kind: "list_dir", targetPath: "~/Projects" },
+  { label: "README 요약", kind: "read_file", targetPath: "~/Projects/README.md" },
+];
+
 const inputClass = "h-9 rounded-md border border-border bg-background px-3 text-foreground";
 const buttonClass =
   "inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50";
@@ -59,18 +70,30 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
   const [taskId, setTaskId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // 선택한 봇이 목록에서 사라지거나 오프라인이 되면 첫 온라인 봇으로 되돌린다.
+  // 선택한 봇이 목록에서 사라지면 첫 온라인 봇(없으면 첫 봇)으로 맞춘다.
   useEffect(() => {
-    if (!onlineEndpoints.some((endpoint) => endpoint.deviceId === deviceId)) {
-      setDeviceId(onlineEndpoints[0]?.deviceId ?? "");
+    if (!endpoints.some((endpoint) => endpoint.deviceId === deviceId)) {
+      setDeviceId(onlineEndpoints[0]?.deviceId ?? endpoints[0]?.deviceId ?? "");
     }
-  }, [onlineEndpoints, deviceId]);
+  }, [endpoints, onlineEndpoints, deviceId]);
 
+  const selectedEndpoint = endpoints.find((endpoint) => endpoint.deviceId === deviceId) ?? null;
+  const isOfflineSelected = Boolean(selectedEndpoint && !selectedEndpoint.online);
   const isSubmitting = submitting ?? busy;
-  const canSubmit = onlineEndpoints.length > 0 && deviceId !== "" && !isSubmitting;
+  const canSubmit = Boolean(selectedEndpoint?.online) && !isSubmitting;
+
+  function applyPreset(preset: (typeof TASK_PRESETS)[number]) {
+    setKind(preset.kind);
+    setTargetPath(preset.targetPath);
+    setCommand(preset.command ?? "");
+    setValidationError(null);
+    setDispatchError(null);
+    setTaskId(null);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!selectedEndpoint || !selectedEndpoint.online) return;
     if (!canSubmit) return;
     const error = validate(kind, targetPath, command);
     setValidationError(error);
@@ -81,7 +104,7 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
     try {
       const input: EndpointLocalTaskInput = { kind, targetPath: targetPath.trim() };
       if (kind === "shell_exec") input.command = command.trim();
-      const result = await onDispatch(deviceId, input);
+      const result = await onDispatch(selectedEndpoint.deviceId, input);
       setTaskId(result && typeof result === "object" && "taskId" in result ? result.taskId : null);
     } catch (error) {
       setDispatchError(errorMessage(error));
@@ -97,6 +120,16 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
         온라인 상태인 개인 단말 봇에 폴더 목록 조회, 파일 읽기, 로컬 명령 실행 작업을 보냅니다.
       </p>
 
+      <div role="group" aria-label="빠른 작업 프리셋" className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">빠른 프리셋</span>
+        {TASK_PRESETS.map((preset) => (
+          <button key={preset.label} type="button" onClick={() => applyPreset(preset)}
+            className="inline-flex h-7 items-center rounded-full border border-border bg-muted/50 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted">
+            {preset.label}
+          </button>
+        ))}
+      </div>
+
       <form onSubmit={handleSubmit} noValidate className="grid gap-3">
         <label className="grid gap-1 text-sm font-medium">
           대상 봇
@@ -108,7 +141,7 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
             disabled={endpoints.length === 0}
           >
             {endpoints.map((endpoint) => (
-              <option key={endpoint.deviceId} value={endpoint.deviceId} disabled={!endpoint.online}>{endpoint.botName} {endpoint.online ? "· 온라인" : "· 오프라인"}</option>
+              <option key={endpoint.deviceId} value={endpoint.deviceId}>{endpoint.botName} {endpoint.online ? "· 온라인" : "· 오프라인"}</option>
             ))}
           </select>
         </label>
@@ -116,6 +149,12 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
         {onlineEndpoints.length === 0 && (
           <p role="status" className="text-sm text-muted-foreground">
             온라인 상태인 개인 단말 봇이 없습니다
+          </p>
+        )}
+
+        {isOfflineSelected && (
+          <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+            단말이 오프라인 상태라 작업을 보낼 수 없습니다
           </p>
         )}
 
