@@ -10,10 +10,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const onboardingSource = readFileSync(
-  new URL("./OnboardingWizard.tsx", import.meta.url),
-  "utf8",
-);
+const onboardingSource = [
+  readFileSync(new URL("./OnboardingWizard.tsx", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("./onboarding/wizard/WizardAgentStep.tsx", import.meta.url),
+    "utf8",
+  ),
+].join("\n");
 const agentConfigFormSource = readFileSync(
   new URL("./AgentConfigForm.tsx", import.meta.url),
   "utf8",

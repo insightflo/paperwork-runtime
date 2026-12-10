@@ -1,32 +1,79 @@
 import { Plus } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 
-interface EmptyStateProps {
+export interface EmptyStateProps {
   icon: LucideIcon;
   message: string;
+  description?: string;
   action?: string;
+  actionIcon?: LucideIcon;
   onAction?: () => void;
+  secondaryAction?: string;
+  onSecondaryAction?: () => void;
+  secondaryHref?: string;
 }
 
-export function EmptyState({ icon: Icon, message, action, onAction }: EmptyStateProps) {
+export function EmptyState({
+  icon: Icon,
+  message,
+  description,
+  action,
+  actionIcon: ActionIcon = Plus,
+  onAction,
+  secondaryAction,
+  onSecondaryAction,
+  secondaryHref,
+}: EmptyStateProps) {
+  const inRouter = useInRouterContext();
+  const hasPrimary = Boolean(action && onAction);
+  const hasSecondary = Boolean(secondaryAction && (onSecondaryAction || secondaryHref));
+
   return (
-    <div className="tactile-card relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-border/80 bg-card/40 px-6 py-12 text-center tabular-nums dark:border-white/[0.12] dark:bg-none dark:bg-[#0e131d] dark:text-[#eef2f8] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_-18px_rgba(0,0,0,0.85)]">
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-slate-900/10 to-transparent dark:via-white/15" />
-      <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-lg border border-border/70 bg-background/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-white/[0.09] dark:bg-[#090c12] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
-        <Icon className="h-5 w-5 text-muted-foreground/70 dark:text-[#60a5fa]" />
+    <div className="tactile-card relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-border bg-card/70 px-6 py-10 text-center text-card-foreground shadow-xs tabular-nums">
+      <div className="mb-3.5 flex size-11 items-center justify-center rounded-lg border border-border bg-muted/60 text-muted-foreground">
+        <Icon aria-hidden="true" className="size-5 text-[var(--pw-token-accent)]" />
       </div>
-      <p className="max-w-md text-sm font-medium leading-6 text-foreground/90 dark:text-[#eef2f8]">{message}</p>
-      {action && onAction && (
-        <Button
-          type="button"
-          className="mt-4 border border-blue-600/20 bg-blue-600 text-white hover:bg-blue-500 dark:border-[#a3e635]/45 dark:bg-[#a3e635] dark:text-[#0b0f05] dark:hover:bg-[#bef264]"
-          size="sm"
-          onClick={onAction}
-        >
-          <Plus className="h-4 w-4 mr-1.5" />
-          {action}
-        </Button>
+      <p className="max-w-md text-sm font-semibold leading-6 text-balance text-foreground">{message}</p>
+      {description && (
+        <p className="mt-1.5 max-w-md text-xs leading-5 text-pretty text-muted-foreground">{description}</p>
+      )}
+      {(hasPrimary || hasSecondary) && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {hasPrimary && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={onAction}
+              className="bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ActionIcon aria-hidden="true" className="mr-1.5 size-4" />
+              {action}
+            </Button>
+          )}
+          {secondaryAction && onSecondaryAction && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onSecondaryAction}
+              className="border-border bg-card text-foreground hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {secondaryAction}
+            </Button>
+          )}
+          {secondaryAction && !onSecondaryAction && secondaryHref && (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="border-border bg-card text-foreground hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {inRouter ? <Link to={secondaryHref}>{secondaryAction}</Link> : <a href={secondaryHref}>{secondaryAction}</a>}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

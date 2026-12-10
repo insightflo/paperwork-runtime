@@ -251,32 +251,32 @@ describe("AgentConfigForm a11y", () => {
 });
 
 describe("OnboardingWizard a11y", () => {
+  beforeEach(() => { window.localStorage.clear(); });
+
   it("labels every wizard input and types navigation buttons", async () => {
     await mount(<OnboardingWizard />);
 
-    const close = document.querySelector('button[aria-label="Close onboarding"]');
+    const close = document.querySelector('button[aria-label="온보딩 닫기"]');
     expect(close?.getAttribute("type")).toBe("button");
 
-    const tabs = [...document.querySelectorAll('button[aria-label^="Go to step"]')];
+    const tabs = [...document.querySelectorAll('button[role="tab"]')];
     expect(tabs.length).toBe(4);
-    for (const tab of tabs) {
-      expect(tab.getAttribute("type")).toBe("button");
-    }
+    tabs.forEach((tab) => expect(tab.getAttribute("type")).toBe("button"));
     expect(tabs[0]?.getAttribute("aria-current")).toBe("step");
 
-    expect(document.querySelector('label[for="onboarding-company-name"]')?.textContent).toContain("Company name");
-    expect(document.querySelector("input#onboarding-company-name")).toBeTruthy();
+    expect(document.querySelector('label[for="onboarding-company-name"]')?.textContent).toContain("회사 이름");
+    const companyInput = document.querySelector<HTMLInputElement>("input#onboarding-company-name");
+    expect(companyInput).toBeTruthy();
 
-    click(tabs[1]);
+    type(companyInput!, "테스트사");
+    click(buttonWithText("다음", document));
+    await flush();
     await flush();
 
-    expect(document.querySelector('label[for="onboarding-agent-name"]')?.textContent).toContain("Agent name");
+    expect(document.querySelector('label[for="onboarding-agent-name"]')?.textContent).toContain("에이전트 이름");
     expect(document.querySelector("input#onboarding-agent-name")).toBeTruthy();
 
-    const group = document.querySelector(
-      '[role="group"][aria-labelledby="onboarding-adapter-type-label"]',
-    );
-    expect(group).toBeTruthy();
+    const group = document.querySelector('[role="group"][aria-labelledby="onboarding-adapter-type-label"]');
     expect(group?.querySelectorAll("button[aria-pressed]").length).toBe(2);
 
     const more = document.querySelector('button[aria-controls="onboarding-more-adapters"]');
@@ -286,20 +286,17 @@ describe("OnboardingWizard a11y", () => {
     expect(more?.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById("onboarding-more-adapters")?.querySelectorAll("button[aria-pressed]").length).toBe(3);
 
-    const modelTrigger = [...document.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Default"),
-    );
-    click(modelTrigger);
+    click([...document.querySelectorAll("button")].find((b) => b.textContent?.includes("기본값")));
     await flush();
-    expect(document.querySelector('input[aria-label="Search models"]')).toBeTruthy();
+    expect(document.querySelector('input[aria-label="모델 검색"]')).toBeTruthy();
 
-    const step3 = document.querySelector('button[aria-label="Go to step 3: Work"]');
-    click(step3);
+    click(buttonWithText("다음", document));
+    await flush();
     await flush();
 
-    expect(document.querySelector('label[for="onboarding-task-title"]')?.textContent).toContain("Work item title");
+    expect(document.querySelector('label[for="onboarding-task-title"]')?.textContent).toContain("작업 제목");
     expect(document.querySelector("input#onboarding-task-title")).toBeTruthy();
-    expect(document.querySelector('label[for="onboarding-task-description"]')?.textContent).toContain("Description");
+    expect(document.querySelector('label[for="onboarding-task-description"]')?.textContent).toContain("상세 설명");
     expect(document.querySelector("textarea#onboarding-task-description")).toBeTruthy();
   });
 
@@ -308,21 +305,21 @@ describe("OnboardingWizard a11y", () => {
     await mount(<OnboardingWizard />);
 
     type(document.querySelector("input#onboarding-company-name")!, "테스트사");
-    click(buttonWithText("Next", document));
+    click(buttonWithText("다음", document));
     await flush();
     await flush();
 
     expect(document.querySelector('p[role="alert"]')?.textContent).toContain("회사 생성 실패");
 
-    click(buttonWithText("Next", document));
+    click(buttonWithText("다음", document));
     await flush();
     await flush();
 
-    click(buttonWithText("Test now", document));
+    click(buttonWithText("지금 테스트", document));
     await flush();
     await flush();
 
     const status = document.querySelector('[role="status"][aria-live="polite"]');
-    expect(status?.textContent).toContain("Passed");
+    expect(status?.textContent).toContain("통과됨");
   });
 });

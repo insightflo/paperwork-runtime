@@ -1,4 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useState, type JSX } from "react";
+import { Workflow } from "lucide-react";
+import { EmptyState } from "../../components/EmptyState";
+import { EMPTY_STATE_PRESETS } from "../../components/onboarding/empty-state-presets";
 import { buildManualRunFeedback, findNewRunId, manualRunUnavailableMessage } from "./run-feedback.js";
 import { WorkflowRunDialog } from "./workflow-run-dialog.js";
 import type { WorkflowRunSubmission } from "./workflow-run-inputs.js";
@@ -20,11 +23,7 @@ import type { StepWorkspaceGraphEditorProps } from "./step-workspace-editor.js";
 // graph-editor UI 묶음은 무거우므로 편집기를 처음 열 때 로드한다(lazy 경계).
 const LazyWorkflowGraphEditor = lazy(async () => ({ default: (await import("./graph-editor/WorkflowGraphEditor.js")).renderWorkflowGraphEditor }));
 function renderLazyWorkflowGraphEditor(props: StepWorkspaceGraphEditorProps): JSX.Element {
-  return (
-    <Suspense fallback={null}>
-      <LazyWorkflowGraphEditor {...props} />
-    </Suspense>
-  );
+  return <Suspense fallback={null}><LazyWorkflowGraphEditor {...props} /></Suspense>;
 }
 
 export { jsonToSteps, stepsToJson };
@@ -482,7 +481,7 @@ export function DefinitionsTable({
   }
 
   if (workflows.length === 0) {
-    return <p className="tactile-card rounded-xl border-slate-200/90 bg-white px-3 py-2 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-none dark:bg-card dark:text-slate-400">No workflows defined yet.</p>;
+    return <EmptyState icon={Workflow} {...EMPTY_STATE_PRESETS.workflowsDefault} />;
   }
 
   const editingWorkflow = workflows.find((workflow) => workflow.id === editingWorkflowId) ?? null;

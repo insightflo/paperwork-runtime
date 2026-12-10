@@ -18,6 +18,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useOptionalToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { EmptyState } from "../components/EmptyState";
+import { EMPTY_STATE_PRESETS } from "../components/onboarding/empty-state-presets";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { CompactPagination } from "../components/CompactPagination";
 import {
@@ -40,17 +41,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { normalizeQueueItems, queueItemLabel } from "../components/QueuePanel";
-import {
-  AlertTriangle,
-  Inbox,
-  PanelRightOpen,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Rocket,
-  X,
-} from "lucide-react";
+import { AlertTriangle, Inbox, PanelRightOpen, Pause, Play, Plus, RefreshCw, Rocket, RotateCcw, X } from "lucide-react";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50] as const;
 
@@ -765,12 +756,9 @@ export function Missions() {
         <div className="space-y-2">
           <EmptyState
             icon={Rocket}
-            message={
-              hasClientRadarFilter
-                ? "No missions match the current radar filter or search query."
-                : "No missions match the current filters."
-            }
-            action={hasClientRadarFilter ? "Reset Radar Filters" : canWrite ? "Create Mission" : undefined}
+            {...(hasClientRadarFilter ? EMPTY_STATE_PRESETS.missionsFiltered : EMPTY_STATE_PRESETS.missionsDefault)}
+            action={hasClientRadarFilter ? EMPTY_STATE_PRESETS.missionsFiltered.action : canWrite ? EMPTY_STATE_PRESETS.missionsDefault.action : undefined}
+            actionIcon={hasClientRadarFilter ? RotateCcw : Plus}
             onAction={hasClientRadarFilter ? resetClientFilters : canWrite ? openNewMission : undefined}
           />
         </div>
