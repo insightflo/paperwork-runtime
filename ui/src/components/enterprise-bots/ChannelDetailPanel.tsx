@@ -24,6 +24,7 @@ export interface ChannelDetailPanelProps {
     request: ChannelInvokePreviewRequest,
   ) => Promise<ChannelInvokePreviewResult | void> | ChannelInvokePreviewResult | void;
   onDecision?: (approvalId: string, decision: "approve" | "deny") => void;
+  onOpenApprovals?: () => void;
 }
 
 export function ChannelDetailPanel({
@@ -34,6 +35,7 @@ export function ChannelDetailPanel({
   busyAction,
   onPreview,
   onDecision,
+  onOpenApprovals,
 }: ChannelDetailPanelProps) {
   const queue = channel ? approvals.filter((p) => p.channelId === channel.id) : approvals;
 
@@ -70,6 +72,7 @@ export function ChannelDetailPanel({
           auditEntries={auditEntries}
           busy={busyAction === `preview:${channel.id}`}
           onPreview={onPreview}
+          onOpenApprovals={onOpenApprovals}
         />
       )}
       <div className="space-y-2">

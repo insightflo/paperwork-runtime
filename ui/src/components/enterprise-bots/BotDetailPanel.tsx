@@ -113,8 +113,13 @@ export function BotDetailPanel({
   if (bot.lastPingStatus) {
     rows.push([
       "Last Ping",
-      <span data-last-ping-status className="font-mono text-[11px]">
-        {bot.lastPingStatus}{bot.lastPingLatencyMs != null ? ` · ${bot.lastPingLatencyMs}ms` : ""}
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <span data-last-ping-status className="font-mono text-[11px]">
+          {bot.lastPingStatus}{bot.lastPingLatencyMs != null ? ` · ${bot.lastPingLatencyMs}ms` : ""}
+        </span>
+        <span data-ping-rtt-label className="text-[10px] text-muted-foreground">
+          클라이언트 왕복 측정
+        </span>
       </span>,
     ]);
   }
@@ -188,15 +193,20 @@ export function BotDetailPanel({
         <div
           data-ping-result
           aria-live="polite"
-          className={`rounded-lg border px-3 py-2 font-mono text-[11px] ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 font-mono text-[11px] ${
             pingResult.ok
               ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300"
               : "border-destructive/35 bg-destructive/10 text-destructive"
           }`}
         >
-          {pingResult.ok
-            ? `Ping OK${pingResult.status != null ? ` (${pingResult.status})` : ""}${pingResult.latencyMs != null ? ` · ${pingResult.latencyMs}ms` : ""}`
-            : `Ping failed: ${pingResult.error ?? pingResult.status ?? "unreachable"}`}
+          <span>
+            {pingResult.ok
+              ? `Ping OK${pingResult.status != null ? ` (${pingResult.status})` : ""}${pingResult.latencyMs != null ? ` · ${pingResult.latencyMs}ms` : ""}`
+              : `Ping failed: ${pingResult.error ?? pingResult.status ?? "unreachable"}`}
+          </span>
+          <span data-ping-rtt-label className="font-sans text-[10px] text-muted-foreground">
+            클라이언트 왕복 측정 (RTT 추정)
+          </span>
         </div>
       )}
       <CapabilityMatrix

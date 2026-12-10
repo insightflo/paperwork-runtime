@@ -8,6 +8,7 @@ import { decideApprovalWithNote, deleteTeam, restoreBot, rotateBotInboundToken, 
 import { secretsApi } from "../api/secrets";
 import { EmptyState } from "../components/EmptyState";
 import { ApprovalQueueDrawer } from "../components/enterprise-bots/ApprovalQueueDrawer";
+import { BotAuditDrilldownBar, EnterpriseTabErrorBoundary } from "../components/enterprise-bots/BotAuditAndTelemetryBar";
 import { BotControlPlaneEndpointsTab, BotControlPlaneExternalChannelsTab } from "../components/enterprise-bots/BotControlPlaneTabs";
 import { BotDetailPanel, KindTag, SecurityBadge, StatusPill } from "../components/enterprise-bots/BotDetailPanel";
 import { ChannelDetailPanel } from "../components/enterprise-bots/ChannelDetailPanel";
@@ -300,7 +301,7 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
         {isCockpitTab(activeTab) && (
           <>
             <div className="relative min-w-0 basis-full sm:basis-auto sm:min-w-[160px] sm:flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute inset-y-0 left-2.5 my-auto h-3.5 w-3.5 text-muted-foreground" />
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search ${meta.key}...`} aria-label="Search enterprise bots" className="h-7 w-full rounded-lg border border-border bg-muted/40 pl-8 pr-3 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:bg-background focus:ring-2 focus:ring-primary/20" />
             </div>
             <button type="button" onClick={() => setAttachOpen(true)} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"><Plus className="h-3.5 w-3.5" aria-hidden />커넥터 연결</button>
@@ -347,68 +348,73 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
         </div>
       )}
 
-      {activeTab === "endpoints" && <BotControlPlaneEndpointsTab companyId={companyId} />}
-      {activeTab === "external-channels" && <BotControlPlaneExternalChannelsTab companyId={companyId} />}
-      {isCockpitTab(activeTab) && (
-        <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,58%)_minmax(0,42%)] xl:items-start">
-          <div data-testid="enterprise-bots-list" aria-live="polite" className={`${PANEL_CLASS} min-w-0 p-3`}>
-            {isLoading ? (
-              <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">엔터프라이즈 봇 로드 중...</div>
-            ) : list.length === 0 ? (
-              <EmptyState icon={meta.icon} message={q ? "검색 결과가 없습니다." : meta.empty} />
-            ) : (
-              <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
-                {list.map((item) => {
-                  const active = item.id === currentId;
-                  const chPending = "members" in item ? data.pendingApprovals.filter((p) => p.channelId === item.id).length : 0;
-                  const Icon = "callableBy" in item ? Bot : "ownerId" in item ? Monitor : Hash;
-                  return (
-                    <div key={item.id} data-selected={active || undefined} onClick={() => pick(item.id)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(item.id); } }} className={`flex min-w-0 cursor-pointer flex-col gap-2.5 rounded-xl border p-3 text-xs transition-all ${active ? "border-primary/50 bg-primary/5 shadow-xs" : "border-border/80 bg-muted/40 hover:border-border hover:bg-card"}`}>
-                      <div className="flex min-w-0 items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2"><Icon className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0 truncate text-sm font-semibold text-foreground">{item.name}</span></div>
-                        {"status" in item ? <StatusPill dot={STATUS_DOT_CLASS[item.status]} tone={statusTone(item.status)}>{item.status}</StatusPill> : chPending > 0 ? <StatusPill dot={STATUS_DOT_CLASS.paused} tone="warn">{chPending} pending</StatusPill> : null}
-                      </div>
-                      {"callableBy" in item && <div className="flex flex-wrap items-center gap-1.5"><KindTag>{item.kind}</KindTag><SecurityBadge callableBy={item.callableBy} dataScope={item.dataScope} /></div>}
-                      {"ownerId" in item && <div className="flex flex-wrap items-center gap-1.5"><KindTag>{item.kind}</KindTag></div>}
-                      <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
-                        {"callableBy" in item && <><span className="truncate">Owner: <span className="font-medium text-foreground">{item.ownerName}</span></span><span className="shrink-0 font-mono">{item.capabilities.length} cap{item.capabilities.length === 1 ? "" : "s"}</span></>}
-                        {"ownerId" in item && <><span className="truncate font-medium text-foreground">{item.ownerName}</span><span className="shrink-0 font-mono">{formatRelative(item.lastHeartbeatAt, now)}</span></>}
-                        {"members" in item && <><span>{item.members.length} members</span><span>{chPending} approvals</span></>}
-                      </div>
-                    </div>
-                  );
-                })}
+      <EnterpriseTabErrorBoundary resetKey={activeTab}>
+        {activeTab === "endpoints" && <BotControlPlaneEndpointsTab companyId={companyId} />}
+        {activeTab === "external-channels" && <BotControlPlaneExternalChannelsTab companyId={companyId} />}
+        {isCockpitTab(activeTab) && (
+          <div className="space-y-3">
+            <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,58%)_minmax(0,42%)] xl:items-start">
+              <div data-testid="enterprise-bots-list" aria-live="polite" className={`${PANEL_CLASS} min-w-0 p-3`}>
+                {isLoading ? (
+                  <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">엔터프라이즈 봇 로드 중...</div>
+                ) : list.length === 0 ? (
+                  <EmptyState icon={meta.icon} message={q ? "검색 결과가 없습니다." : meta.empty} />
+                ) : (
+                  <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
+                    {list.map((item) => {
+                      const active = item.id === currentId;
+                      const chPending = "members" in item ? data.pendingApprovals.filter((p) => p.channelId === item.id).length : 0;
+                      const Icon = "callableBy" in item ? Bot : "ownerId" in item ? Monitor : Hash;
+                      return (
+                        <button key={item.id} type="button" role="button" aria-label={item.name} data-selected={active || undefined} onClick={() => pick(item.id)} className={`flex min-w-0 cursor-pointer flex-col gap-2.5 rounded-xl border p-3 text-left text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary/50 bg-primary/5 shadow-xs" : "border-border/80 bg-muted/40 hover:border-border hover:bg-card"}`}>
+                          <span className="flex w-full min-w-0 items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-2"><Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden /><span className="min-w-0 truncate text-sm font-semibold text-foreground">{item.name}</span></span>
+                            {"status" in item ? <StatusPill dot={STATUS_DOT_CLASS[item.status]} tone={statusTone(item.status)}>{item.status}</StatusPill> : chPending > 0 ? <StatusPill dot={STATUS_DOT_CLASS.paused} tone="warn">{chPending} pending</StatusPill> : null}
+                          </span>
+                          {"callableBy" in item && <span className="flex flex-wrap items-center gap-1.5"><KindTag>{item.kind}</KindTag><SecurityBadge callableBy={item.callableBy} dataScope={item.dataScope} /></span>}
+                          {"ownerId" in item && <span className="flex flex-wrap items-center gap-1.5"><KindTag>{item.kind}</KindTag></span>}
+                          <span className="mt-auto flex w-full items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+                            {"callableBy" in item && <><span className="truncate">Owner: <span className="font-medium text-foreground">{item.ownerName}</span></span><span className="shrink-0 font-mono">{item.capabilities.length} cap{item.capabilities.length === 1 ? "" : "s"}</span></>}
+                            {"ownerId" in item && <><span className="truncate font-medium text-foreground">{item.ownerName}</span><span className="shrink-0 font-mono">{formatRelative(item.lastHeartbeatAt, now)}</span></>}
+                            {"members" in item && <><span>{item.members.length} members</span><span>{chPending} approvals</span></>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <section aria-label={`${meta.label} detail`} className={`${PANEL_CLASS} order-first min-w-0 self-start p-4 xl:order-none`}>
-            {activeTab === "bots" && (
-              <BotDetailPanel
-                bot={data.bots.find((b) => b.id === currentId)} canAdmin={canAdmin}
-                pingResult={currentId ? pingResults[currentId] : undefined} extraSamples={currentId ? pingSamples[currentId] : undefined} busyAction={busyAction}
-                onPing={props.onPingBot ? (botId) => void runAction(`ping:${botId}`, "Ping failed", async () => {
-                  const res = await props.onPingBot!(botId);
-                  if (!res) return;
-                  setPingResults((prev) => ({ ...prev, [botId]: res }));
-                  const sample: HealthSample = { ts: res.checkedAt ?? new Date().toISOString(), ok: res.ok, rttMs: res.latencyMs ?? null, statusCode: typeof res.status === "number" ? res.status : null, errorRef: res.error ?? null };
-                  setPingSamples((prev) => ({ ...prev, [botId]: [...(prev[botId] ?? []), sample].slice(-20) }));
-                }) : undefined}
-                onToggleStatus={props.onUpdateBot ? (bot) => void runAction(`status:${bot.id}`, "Failed to update bot", () => props.onUpdateBot!(bot.id, { status: bot.status === "paused" ? "active" : "paused" })) : undefined}
-                onSaveCapabilities={props.onUpdateBotCapabilities ? (botId, next) => void runAction(`caps:${botId}`, "Failed to save capabilities", () => props.onUpdateBotCapabilities!(botId, next)) : undefined}
-                onRevoke={props.onDeleteBot ? (botId) => void runAction(`delete:${botId}`, "Failed to revoke bot", () => props.onDeleteBot!(botId)) : undefined}
-                onRotateToken={props.onRotateBotToken ? (botId) => void runAction(`rotate:${botId}`, "토큰 재발급 실패", async () => {
-                  const res = await props.onRotateBotToken!(botId);
-                  if (res?.inboundToken) { setIssuedToken({ label: `Rotated inbound token for ${res.bot?.name ?? botId}`, token: res.inboundToken, hint: "Store this pcp_bot_ token securely now. It will not be shown again." }); setTokenCopied(false); }
-                }) : undefined}
-                onRestoreBot={props.onRestoreBot ? (botId) => void runAction(`restore:${botId}`, "봇 복구 실패", () => props.onRestoreBot!(botId)) : undefined}
-              />
-            )}
-            {activeTab === "terminals" && <TerminalDetailPanel terminal={data.terminals.find((t) => t.id === currentId)} teams={mergedTeams} viewerId={viewerId} viewerRole={viewerRole} now={now} busyAction={busyAction} onCommand={props.onCommandTerminal ? (id, action) => void runAction(`term:${id}:${action}`, `Terminal ${action} failed`, () => props.onCommandTerminal!(id, action)) : undefined} />}
-            {activeTab === "channels" && <ChannelDetailPanel channel={data.channels.find((c) => c.id === currentId)} bots={data.bots} approvals={data.pendingApprovals} auditEntries={auditEntries} busyAction={busyAction} onPreview={props.onPreviewChannelInvoke ? async (req) => (await runAction(`preview:${req.channelId}`, "Dry-run preview failed", () => props.onPreviewChannelInvoke!(req))) as ChannelInvokePreviewResult | undefined : undefined} onDecision={onDecision} />}
-          </section>
-        </div>
-      )}
+              <section aria-label={`${meta.label} detail`} className={`${PANEL_CLASS} order-first min-w-0 self-start p-4 xl:order-none`}>
+                {activeTab === "bots" && (
+                  <BotDetailPanel
+                    bot={data.bots.find((b) => b.id === currentId)} canAdmin={canAdmin}
+                    pingResult={currentId ? pingResults[currentId] : undefined} extraSamples={currentId ? pingSamples[currentId] : undefined} busyAction={busyAction}
+                    onPing={props.onPingBot ? (botId) => void runAction(`ping:${botId}`, "Ping failed", async () => {
+                      const res = await props.onPingBot!(botId);
+                      if (!res) return;
+                      setPingResults((prev) => ({ ...prev, [botId]: res }));
+                      const sample: HealthSample = { ts: res.checkedAt ?? new Date().toISOString(), ok: res.ok, rttMs: res.latencyMs ?? null, statusCode: typeof res.status === "number" ? res.status : null, errorRef: res.error ?? null };
+                      setPingSamples((prev) => ({ ...prev, [botId]: [...(prev[botId] ?? []), sample].slice(-20) }));
+                    }) : undefined}
+                    onToggleStatus={props.onUpdateBot ? (bot) => void runAction(`status:${bot.id}`, "Failed to update bot", () => props.onUpdateBot!(bot.id, { status: bot.status === "paused" ? "active" : "paused" })) : undefined}
+                    onSaveCapabilities={props.onUpdateBotCapabilities ? (botId, next) => void runAction(`caps:${botId}`, "Failed to save capabilities", () => props.onUpdateBotCapabilities!(botId, next)) : undefined}
+                    onRevoke={props.onDeleteBot ? (botId) => void runAction(`delete:${botId}`, "Failed to revoke bot", () => props.onDeleteBot!(botId)) : undefined}
+                    onRotateToken={props.onRotateBotToken ? (botId) => void runAction(`rotate:${botId}`, "토큰 재발급 실패", async () => {
+                      const res = await props.onRotateBotToken!(botId);
+                      if (res?.inboundToken) { setIssuedToken({ label: `Rotated inbound token for ${res.bot?.name ?? botId}`, token: res.inboundToken, hint: "Store this pcp_bot_ token securely now. It will not be shown again." }); setTokenCopied(false); }
+                    }) : undefined}
+                    onRestoreBot={props.onRestoreBot ? (botId) => void runAction(`restore:${botId}`, "봇 복구 실패", () => props.onRestoreBot!(botId)) : undefined}
+                  />
+                )}
+                {activeTab === "terminals" && <TerminalDetailPanel terminal={data.terminals.find((t) => t.id === currentId)} teams={mergedTeams} viewerId={viewerId} viewerRole={viewerRole} now={now} busyAction={busyAction} onCommand={props.onCommandTerminal ? (id, action) => void runAction(`term:${id}:${action}`, `Terminal ${action} failed`, () => props.onCommandTerminal!(id, action)) : undefined} />}
+                {activeTab === "channels" && <ChannelDetailPanel channel={data.channels.find((c) => c.id === currentId)} bots={data.bots} approvals={data.pendingApprovals} auditEntries={auditEntries} busyAction={busyAction} onOpenApprovals={() => setApprovalDrawerOpen(true)} onPreview={props.onPreviewChannelInvoke ? async (req) => (await runAction(`preview:${req.channelId}`, "Dry-run preview failed", () => props.onPreviewChannelInvoke!(req))) as ChannelInvokePreviewResult | undefined : undefined} onDecision={onDecision} />}
+              </section>
+            </div>
+            <BotAuditDrilldownBar entries={auditEntries} bots={data.bots} terminals={data.terminals} />
+          </div>
+        )}
+      </EnterpriseTabErrorBoundary>
 
       <ApprovalQueueDrawer open={approvalDrawerOpen} approvals={data.pendingApprovals} canAdmin={canAdmin} viewerId={viewerId} busyApprovalId={busyAction?.startsWith("approval:") ? busyAction.slice("approval:".length) : null} now={now} onClose={() => setApprovalDrawerOpen(false)} onDecision={onDecision} />
       {attachOpen && <AttachConnectorModal companyId={companyId} secrets={secrets} teams={mergedTeams} onTeamCreated={handleTeamCreated} busy={busyAction === "create-bot"} onClose={() => setAttachOpen(false)} onSubmit={async (payload) => {
