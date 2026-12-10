@@ -1,22 +1,30 @@
 /** @vitest-environment jsdom */
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { execFileSync } from "node:child_process";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EndpointBotPairingCard } from "./EndpointBotPairingCard";
+import { EndpointBotPairingCard, type EndpointBotPairingCardProps } from "./EndpointBotPairingCard";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const container = document.createElement("div");
 let root: Root | null = null;
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
-async function render() {
+const FORBIDDEN = [
+  "bash scripts/install-paperwork-bot.sh",
+  "paperwork-bot init",
+  "paperwork.example.com",
+];
+
+async function renderCard(element: ReactElement = <EndpointBotPairingCard />) {
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => root!.render(<EndpointBotPairingCard />));
+  await act(async () => root!.render(element));
 }
 async function click(selector: string) {
-  await act(async () => { container.querySelector<HTMLElement>(selector)!.click(); });
+  const el = container.querySelector<HTMLElement>(selector);
+  expect(el, `missing element ${selector}`).toBeTruthy();
+  await act(async () => { el!.click(); });
 }
 async function input(label: string, value: string) {
   const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -28,6 +36,11 @@ async function input(label: string, value: string) {
   });
 }
 const command = () => container.querySelector("[aria-label='설치 명령']")!.textContent!;
+const linuxCommand = () => container.querySelector("[aria-label='Linux 설치 명령']")!.textContent!;
+const assertNoForbiddenStrings = () => {
+  const html = container.innerHTML;
+  for (const banned of FORBIDDEN) expect(html).not.toContain(banned);
+};
 
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -39,23 +52,50 @@ afterEach(async () => {
 });
 
 describe("EndpointBotPairingCard", () => {
-  it("shows each OS command and its default name while switching tabs", async () => {
-    await render();
+  it("renders macOS, Windows, Mobile tabs and collapsible Linux CLI with zero forbidden strings", async () => {
+    await renderCard();
     const origin = window.location.origin;
-    expect(command()).toBe(`bash scripts/install-paperwork-bot.sh --server ${origin} --name my-mac --folder ~/Projects`);
+
+    expect(container.querySelector('[aria-label="기기 유형 선택"]')).toBeTruthy();
     expect(container.querySelector('button[aria-label="macOS"]')?.getAttribute("aria-pressed")).toBe("true");
-    await click('button[aria-label="Linux"]');
-    expect(command()).toBe(`bash scripts/install-paperwork-bot.sh --server ${origin} --name my-linux --folder ~/Projects`);
+    expect(command()).toBe(
+      `curl -fsSL https://raw.githubusercontent.com/insightflo/paperwork-runtime/main/scripts/install-paperwork-bot.sh | sh -s -- --server ${origin} --name my-mac --folder ~/Projects`,
+    );
+    expect(container.querySelector('a[href$="paperwork-bot-aarch64-apple-darwin.tar.gz"]')?.getAttribute("rel")).toContain("noopener");
+    expect(container.querySelector('a[href$="paperwork-bot-x86_64-apple-darwin.tar.gz"]')).toBeTruthy();
+    assertNoForbiddenStrings();
+
     await click('button[aria-label="Windows"]');
-    expect(command()).toBe(`paperwork-bot init --server ${origin} --name my-windows --folder ~/Projects`);
+    expect(command()).toBe(
+      `$env:PAPERWORK_SERVER_URL='${origin}'; $env:PAPERWORK_BOT_NAME='my-windows'; $env:PAPERWORK_BOT_FOLDER='~/Projects'; irm https://raw.githubusercontent.com/insightflo/paperwork-runtime/main/scripts/install-paperwork-bot.ps1 | iex`,
+    );
+    expect(container.querySelector('a[href$="paperwork-bot-x86_64-pc-windows-msvc.zip"]')).toBeTruthy();
+    expect(container.querySelector('a[href$="paperwork-bot-aarch64-pc-windows-msvc.zip"]')).toBeTruthy();
     expect(container.textContent).toContain("Windows PowerShell");
+    assertNoForbiddenStrings();
+
+    const linuxToggle = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Linux (고급 · 서버 CLI)"))!;
+    expect(linuxToggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { linuxToggle.click(); });
+    expect(linuxToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("systemd --user");
+    expect(container.querySelector('a[href$="paperwork-bot-x86_64-unknown-linux-gnu.tar.gz"]')).toBeTruthy();
+    expect(linuxCommand()).toContain("--name my-linux --folder ~/Projects");
+    assertNoForbiddenStrings();
+
+    await click('button[aria-label="모바일 (iOS · Android)"]');
+    expect(container.textContent).toContain("모바일 컨트롤러");
+    expect(container.textContent).toContain("홈 화면에 추가");
+    expect(container.querySelector('svg[role="img"][aria-label="모바일 접속 QR 코드"] path')?.getAttribute("d")).toBeTruthy();
+    expect(container.textContent).toContain(origin);
+    assertNoForbiddenStrings();
   });
 
-  it("uses custom values and safely quotes shell-sensitive input", async () => {
-    await render();
-    await input("단말 이름", "dev's laptop; echo nope");
+  it("safely quotes shell-sensitive bash input and neutralizes PowerShell metacharacters", async () => {
+    await renderCard();
+    await input("단말 이름", "dev's laptop; $env:SECRET `id`");
     await input("허용 작업 폴더", "~/Projects/My Work");
-    expect(command()).toContain("--name 'dev'\\''s laptop; echo nope' --folder ~/'Projects/My Work'");
+    expect(command()).toContain("--name 'dev'\\''s laptop; $env:SECRET `id`' --folder ~/'Projects/My Work'");
     const folderArgument = command().match(/--folder (.+)$/)?.[1];
     expect(folderArgument).toBe("~/'Projects/My Work'");
     const expandedFolder = execFileSync("bash", ["-c", `set -- ${folderArgument}; printf '%s' "$1"`], {
@@ -63,21 +103,52 @@ describe("EndpointBotPairingCard", () => {
       env: { ...process.env, HOME: "/tmp/paperwork home" },
     });
     expect(expandedFolder).toBe("/tmp/paperwork home/Projects/My Work");
+
     await click('button[aria-label="Windows"]');
-    expect(command()).toContain("--name 'dev''s laptop; echo nope' --folder '~/Projects/My Work'");
+    expect(command()).toContain("$env:PAPERWORK_BOT_NAME='dev''s laptop; $env:SECRET `id`'");
+    expect(command()).toContain("$env:PAPERWORK_BOT_FOLDER='~/Projects/My Work'");
   });
 
-  it("falls back to OS name and folder defaults when fields are empty", async () => {
-    await render();
+  it("auto-injects issued pairing code and rw mode across macOS, Windows, and Linux commands", async () => {
+    const onIssuePairingCode = vi.fn();
+    const props: EndpointBotPairingCardProps = {
+      botName: "studio-mac",
+      folderPath: "/Users/me/Work",
+      folderMode: "rw",
+      pairingCode: "ABCD23",
+      pairingExpiresAtMs: Date.now() + 300_000,
+      onIssuePairingCode,
+    };
+    await renderCard(<EndpointBotPairingCard {...props} />);
+    expect(container.querySelector("[data-pairing-code-pill]")?.textContent).toBe("ABCD23");
+    expect(container.querySelector("[data-pairing-code]")).toBeNull();
+    expect(command()).toContain("--name studio-mac --folder /Users/me/Work:rw --code ABCD23");
+
+    const reissueBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("새 코드 발급"))!;
+    await act(async () => { reissueBtn.click(); });
+    expect(onIssuePairingCode).toHaveBeenCalledTimes(1);
+
+    await click('button[aria-label="Windows"]');
+    expect(command()).toContain("$env:PAPERWORK_BOT_FOLDER='/Users/me/Work:rw'; $env:PAPERWORK_PAIR_CODE='ABCD23'");
+
+    const linuxToggle = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Linux (고급 · 서버 CLI)"))!;
+    await act(async () => { linuxToggle.click(); });
+    expect(linuxCommand()).toContain("--name studio-mac --folder /Users/me/Work:rw --code ABCD23");
+  });
+
+  it("falls back to OS name and folder defaults when uncontrolled fields are empty", async () => {
+    await renderCard();
     await input("단말 이름", "custom");
     await input("단말 이름", "   ");
     await input("허용 작업 폴더", "");
-    await click('button[aria-label="Linux"]');
-    expect(command()).toContain("--name my-linux --folder ~/Projects");
+    expect(command()).toContain("--name my-mac --folder ~/Projects");
+    const linuxToggle = [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Linux (고급 · 서버 CLI)"))!;
+    await act(async () => { linuxToggle.click(); });
+    expect(linuxCommand()).toContain("--name my-linux --folder ~/Projects");
   });
 
-  it("copies the command, clears feedback on edits, and ignores stale completion", async () => {
-    await render();
+  it("copies the command, clears feedback on edits, ignores stale completion, and handles clipboard errors", async () => {
+    await renderCard();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await click('button[aria-label="명령 복사"]');
@@ -92,10 +163,7 @@ describe("EndpointBotPairingCard", () => {
     await input("단말 이름", "newer");
     await act(async () => resolveCopy());
     expect(container.querySelector('button[aria-label="명령 복사"]')?.textContent).toBe("명령 복사");
-  });
 
-  it("shows clipboard failure and clears it when the command changes", async () => {
-    await render();
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
     await click('button[aria-label="명령 복사"]');
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("클립보드를 사용할 수 없습니다");
@@ -106,25 +174,15 @@ describe("EndpointBotPairingCard", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("클립보드를 사용할 수 없습니다");
   });
 
-  it("replaces prior clipboard feedback after the next same-command attempt", async () => {
-    await render();
-    const writeText = vi.fn()
-      .mockRejectedValueOnce(new Error("denied"))
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("denied"));
+  it("copies mobile server origin and shows alert when mobile clipboard fails", async () => {
+    await renderCard();
+    await click('button[aria-label="모바일 (iOS · Android)"]');
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-
-    await click('button[aria-label="명령 복사"]');
-    expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    await click('button[aria-label="명령 복사"]');
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.querySelector('button[aria-label="명령 복사"]')?.textContent).toBe("복사됨");
-
-    await click('button[aria-label="명령 복사"]');
-    expect(container.querySelector('button[aria-label="명령 복사"]')?.textContent).toBe("복사됨");
-    await click('button[aria-label="명령 복사"]');
-    expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="명령 복사"]')?.textContent).toBe("명령 복사");
+    await click('button[aria-label="서버 주소 복사"]');
+    expect(writeText).toHaveBeenCalledWith(window.location.origin);
+    expect(container.querySelector('button[aria-label="서버 주소 복사"]')?.textContent).toBe("복사됨");
+    await click('button[aria-label="서버 주소 복사"]');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("클립보드를 사용할 수 없습니다");
   });
 });
