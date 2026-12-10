@@ -27,6 +27,8 @@ export interface WorkflowRunHarnessSummary {
   totalSteps: number;
   completedSteps: number;
   failedSteps: number;
+  skippedSteps?: number;
+  resolvedSteps?: number;
   stalledSteps: number;
   /** ISO timestamp of the server-side evaluation. */
   evaluatedAt: string;
@@ -72,6 +74,8 @@ export function isWorkflowRunHarnessSummary(value: unknown): value is WorkflowRu
   if (!isNonNegativeFinite(value.totalSteps)) return false;
   if (!isNonNegativeFinite(value.completedSteps)) return false;
   if (!isNonNegativeFinite(value.failedSteps)) return false;
+  if (value.skippedSteps !== undefined && !isNonNegativeFinite(value.skippedSteps)) return false;
+  if (value.resolvedSteps !== undefined && !isNonNegativeFinite(value.resolvedSteps)) return false;
   if (!isNonNegativeFinite(value.stalledSteps)) return false;
   return typeof value.evaluatedAt === "string" && !Number.isNaN(Date.parse(value.evaluatedAt));
 }
