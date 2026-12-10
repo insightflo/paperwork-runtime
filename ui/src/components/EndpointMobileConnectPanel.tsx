@@ -5,15 +5,18 @@ export interface EndpointMobileConnectPanelProps {
   origin: string;
 }
 
+function isLocalOrigin(origin: string): boolean {
+  try { const { hostname } = new URL(origin); return hostname === "localhost" || hostname === "127.0.0.1"; }
+  catch { return false; }
+}
+
 export function EndpointMobileConnectPanel({ origin }: EndpointMobileConnectPanelProps) {
   const [copied, setCopied] = useState<{ text: string; version: number } | null>(null);
   const [copyError, setCopyError] = useState<{ text: string; version: number } | null>(null);
   const revision = useRef({ text: "", version: 0 });
   const attempt = useRef(0);
 
-  if (revision.current.text !== origin) {
-    revision.current = { text: origin, version: revision.current.version + 1 };
-  }
+  if (revision.current.text !== origin) revision.current = { text: origin, version: revision.current.version + 1 };
 
   const qr = useMemo(() => {
     try {
@@ -105,6 +108,7 @@ export function EndpointMobileConnectPanel({ origin }: EndpointMobileConnectPane
                 {isCopied ? "복사됨" : "서버 주소 복사"}
               </button>
             </div>
+            {isLocalOrigin(origin) && <p className="text-xs text-muted-foreground">현재 로컬 주소입니다. 모바일에서 스캔하려면 같은 네트워크의 IP 또는 공개 HTTPS 주소로 접속하세요.</p>}
             {hasCopyError && (
               <p role="alert" className="text-xs text-destructive">
                 클립보드를 사용할 수 없습니다. 서버 주소를 직접 선택해 복사해 주세요.

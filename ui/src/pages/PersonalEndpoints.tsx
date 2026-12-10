@@ -89,7 +89,7 @@ export function PersonalEndpoints({ companyId: companyIdProp, embedded = false }
     queryKey: ["endpoint-bots", companyId],
     queryFn: () => endpointBotsApi.list(companyId!),
     enabled: !!companyId,
-    refetchInterval: pairingMutation.data && pairingMutation.data.expiresAtMs > Date.now() ? 5_000 : false,
+    refetchInterval: () => (pairingMutation.data && pairingMutation.data.expiresAtMs > Date.now() ? 5_000 : false),
   });
 
   const auditQueryKey = ["endpoint-bot-audit", companyId] as const;

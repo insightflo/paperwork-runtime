@@ -43,7 +43,7 @@ const LINK_CLASS =
   "inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted";
 
 function quoteBash(value: string) {
-  return /^[A-Za-z0-9_./:~+-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+  return /^[A-Za-z0-9_./:+-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function quoteBashFolder(value: string) {
@@ -51,7 +51,7 @@ function quoteBashFolder(value: string) {
 }
 
 function quotePowerShell(value: string) {
-  return `'${value.replace(/'/g, "''")}'`;
+  return `'${value.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
 }
 
 function buildUnixCommand(origin: string, name: string, folderArg: string, code: string | null) {

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EndpointBotPairingCard, type EndpointBotPairingCardProps } from "./EndpointBotPairingCard";
+import { EndpointMobileConnectPanel } from "./EndpointMobileConnectPanel";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const container = document.createElement("div");
@@ -184,5 +185,23 @@ describe("EndpointBotPairingCard", () => {
     expect(container.querySelector('button[aria-label="서버 주소 복사"]')?.textContent).toBe("복사됨");
     await click('button[aria-label="서버 주소 복사"]');
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("클립보드를 사용할 수 없습니다");
+  });
+
+  it("doubles PowerShell curly single quotes and quotes leading bash tilde in bot names", async () => {
+    await renderCard();
+    await input("단말 이름", "~my-mac");
+    expect(command()).toContain("--name '~my-mac' --folder ~/Projects");
+
+    await input("단말 이름", "dev\u2019s\u2018mac\u201a\u201b");
+    await click('button[aria-label="Windows"]');
+    expect(command()).toContain("$env:PAPERWORK_BOT_NAME='dev\u2019\u2019s\u2018\u2018mac\u201a\u201a\u201b\u201b'");
+  });
+
+  it("shows localhost helper note on mobile panel only for localhost or 127.0.0.1 origins", async () => {
+    await renderCard(<EndpointMobileConnectPanel origin="http://localhost:3100" />);
+    expect(container.textContent).toContain("현재 로컬 주소입니다. 모바일에서 스캔하려면 같은 네트워크의 IP 또는 공개 HTTPS 주소로 접속하세요.");
+
+    await act(async () => root!.render(<EndpointMobileConnectPanel origin="https://example.invalid" />));
+    expect(container.textContent).not.toContain("현재 로컬 주소입니다");
   });
 });
