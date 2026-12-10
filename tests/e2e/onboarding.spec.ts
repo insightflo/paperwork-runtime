@@ -3,11 +3,11 @@ import { test, expect } from "@playwright/test";
 /**
  * E2E: Onboarding wizard flow (skip_llm mode).
  *
- * Walks through the 4-step OnboardingWizard:
- *   Step 1 — Name your company
- *   Step 2 — Create your first agent (adapter selection + config)
- *   Step 3 — Give it something to do (task creation)
- *   Step 4 — Ready to launch (summary + open issue)
+ * Walks through the 4-step OnboardingWizard (Round 6-7 Korean UI):
+ *   Step 1 — 회사 이름 설정
+ *   Step 2 — 첫 에이전트 만들기 (adapter selection + env probe / probe-fail gate)
+ *   Step 3 — 첫 작업 지정
+ *   Step 4 — 실행 준비 완료 (summary + auto handoff to issue)
  *
  * By default this runs in skip_llm mode: we do NOT assert that an LLM
  * heartbeat fires. Set PAPERCLIP_E2E_SKIP_LLM=false to enable LLM-dependent
@@ -24,64 +24,73 @@ test.describe("Onboarding wizard", () => {
   test("completes full wizard flow", async ({ page }) => {
     await page.goto("/");
 
-    const wizardHeading = page.locator("h3", { hasText: "Name your company" });
+    const wizardHeading = page.getByRole("heading", { name: "회사 이름 설정" });
     const newCompanyBtn = page.getByRole("button", { name: "New Company" });
 
-    await expect(
-      wizardHeading.or(newCompanyBtn)
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(wizardHeading.or(newCompanyBtn)).toBeVisible({
+      timeout: 15_000,
+    });
 
-    if (await newCompanyBtn.isVisible()) {
+    if (!(await wizardHeading.isVisible()) && (await newCompanyBtn.isVisible())) {
       await newCompanyBtn.click();
     }
 
     await expect(wizardHeading).toBeVisible({ timeout: 5_000 });
 
-    const companyNameInput = page.locator('input[placeholder="Acme Corp"]');
+    const companyNameInput = page.getByLabel("회사 이름");
     await companyNameInput.fill(COMPANY_NAME);
 
-    const nextButton = page.getByRole("button", { name: "Next" });
-    await nextButton.click();
+    await page.getByRole("button", { name: "다음", exact: true }).click();
 
     await expect(
-      page.locator("h3", { hasText: "Create your first agent" })
+      page.getByRole("heading", { name: "첫 에이전트 만들기" })
     ).toBeVisible({ timeout: 10_000 });
 
-    const agentNameInput = page.locator('input[placeholder="CEO"]');
+    const agentNameInput = page.getByLabel("에이전트 이름");
     await expect(agentNameInput).toHaveValue(AGENT_NAME);
 
     await expect(
-      page.locator("button", { hasText: "Claude Code" }).locator("..")
+      page.locator("button", { hasText: "Claude Code" })
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "More Agent Adapter Types" }).click();
+    await page.getByRole("button", { name: "추가 어댑터 보기" }).click();
     await expect(page.getByRole("button", { name: "Process" })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "다음", exact: true }).click();
 
-    await expect(
-      page.locator("h3", { hasText: "Give it something to do" })
-    ).toBeVisible({ timeout: 10_000 });
+    // In CI without local `claude` CLI installed, Step 2 probe returns status="fail"
+    // and surfaces the Round 6 probe-failure confirmation gate ("무시하고 계속").
+    const step3Heading = page.getByRole("heading", { name: "첫 작업 지정" });
+    const proceedAnywayBtn = page.getByRole("button", { name: "무시하고 계속" });
 
-    const taskTitleInput = page.locator(
-      'input[placeholder="e.g. Research competitor pricing"]'
-    );
+    await expect(step3Heading.or(proceedAnywayBtn)).toBeVisible({
+      timeout: 20_000,
+    });
+
+    if (await proceedAnywayBtn.isVisible()) {
+      await proceedAnywayBtn.click();
+    }
+
+    await expect(step3Heading).toBeVisible({ timeout: 10_000 });
+
+    const taskTitleInput = page.getByLabel("작업 제목");
     await taskTitleInput.clear();
     await taskTitleInput.fill(TASK_TITLE);
 
-    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "다음", exact: true }).click();
 
     await expect(
-      page.locator("h3", { hasText: "Ready to launch" })
+      page.getByRole("heading", { name: "실행 준비 완료" })
     ).toBeVisible({ timeout: 10_000 });
 
-    await expect(page.locator("text=" + COMPANY_NAME)).toBeVisible();
-    await expect(page.locator("text=" + AGENT_NAME)).toBeVisible();
-    await expect(page.locator("text=" + TASK_TITLE)).toBeVisible();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(COMPANY_NAME, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(AGENT_NAME, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(TASK_TITLE, { exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Create & Open Work Item" }).click();
+    await page.getByRole("button", { name: "작업 생성 및 시작" }).click();
 
-    await expect(page).toHaveURL(/\/issues\//, { timeout: 10_000 });
+    await expect(page).toHaveURL(/\/issues\//, { timeout: 15_000 });
 
     const baseUrl = page.url().split("/").slice(0, 3).join("/");
 
