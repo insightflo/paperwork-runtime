@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Activity, Bot, KeyRound, Lock, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
-import type { BotCapabilityMatrixEntry, HealthSample, PingBotResponse } from "../../api/enterprise-bots";
+import type { BotCapabilityMatrixEntry, EnterpriseBotCallableBy, HealthSample, PingBotResponse } from "../../api/enterprise-bots";
 import { BotHealthSparkline } from "./BotHealthSparkline";
 import { CapabilityMatrix } from "./CapabilityMatrix";
 import {
   ACTION_BTN_CLASS, DANGER_BTN_CLASS, FIELD_GRID_CLASS, PRIMARY_BTN_CLASS,
-  STATUS_DOT_CLASS, statusTone, toCapabilityRules,
+  STATUS_DOT_CLASS, deriveBotDataScope, statusTone, toCapabilityRules,
   type CallableBy, type DataScope, type EnterpriseBot,
 } from "./enterprise-bots-view-types";
 
@@ -66,7 +66,7 @@ export function DetailSectionTitle({ children }: { children: ReactNode }) {
 }
 
 export interface BotDetailPanelProps {
-  bot?: EnterpriseBot & { tokenSecretId?: string | null; agentId?: string | null };
+  bot?: EnterpriseBot;
   canAdmin: boolean;
   pingResult?: PingBotResponse;
   extraSamples?: HealthSample[];
@@ -99,11 +99,13 @@ export function BotDetailPanel({
   const isPaused = bot.status === "paused";
   const isRevoked = bot.status === "revoked";
   const combinedSamples = [...(bot.healthHistory ?? []), ...(extraSamples ?? [])].slice(-20);
+  const effectiveDataScope = deriveBotDataScope(capabilityRules, bot.dataScope);
+  const botCallableBy: EnterpriseBotCallableBy = bot.callableBy === "owner" ? "self_only" : bot.callableBy;
   const tokenSecretId = bot.tokenSecretId ?? bot.apiSecretId ?? null;
   const rows: [string, ReactNode][] = [
     ["Kind", <KindTag>{bot.kind}</KindTag>],
     ["Owner", bot.ownerName],
-    ["Security", <SecurityBadge callableBy={bot.callableBy} dataScope={bot.dataScope} />],
+    ["Security", <SecurityBadge callableBy={bot.callableBy} dataScope={effectiveDataScope} />],
   ];
   if (bot.webhookUrl) rows.push(["Webhook", <span className="font-mono text-[11px]">{bot.webhookUrl}</span>]);
   if (bot.agentId) rows.push(["Agent", <span data-agent-id className="font-mono text-[11px]">{bot.agentId}</span>]);
@@ -127,7 +129,7 @@ export function BotDetailPanel({
       <DetailFields rows={rows} />
       <p className="rounded-lg border border-border/80 bg-muted/40 px-3 py-2 text-[11px] leading-4 text-muted-foreground">
         Callable by <span className="font-medium text-primary">{bot.callableBy}</span>; reads and writes{" "}
-        <span className="font-medium text-primary">{bot.dataScope}</span> data only.
+        <span className="font-medium text-primary">{effectiveDataScope}</span> data only.
       </p>
       <div className="flex flex-wrap items-center gap-2" aria-label="Bot actions">
         <button type="button" disabled={!onPing || isRevoked || busyAction !== null} onClick={() => onPing?.(bot.id)} className={ACTION_BTN_CLASS}>
@@ -199,6 +201,7 @@ export function BotDetailPanel({
       )}
       <CapabilityMatrix
         capabilities={capabilityRules}
+        botCallableBy={botCallableBy}
         canAdmin={canAdmin && !isRevoked}
         saving={busyAction === `caps:${bot.id}`}
         onSave={(next) => onSaveCapabilities?.(bot.id, next)}
