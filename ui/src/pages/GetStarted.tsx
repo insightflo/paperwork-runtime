@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, BellRing, Bot, Cpu, HardDrive, KeyRound, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 import { authApi } from "@/api/auth";
+import { CliQuickstartSnippet } from "@/components/onboarding/CliQuickstartSnippet";
+import { OnboardingDiagnosticsPanel } from "@/components/onboarding/OnboardingDiagnosticsPanel";
+import { OnboardingTermHint } from "@/components/onboarding/OnboardingTermHint";
 import { SetupCompleteCard } from "@/components/onboarding/SetupCompleteCard";
 import { SetupQuickResources } from "@/components/onboarding/SetupQuickResources";
 import { SetupReadinessStrip } from "@/components/onboarding/SetupReadinessStrip";
@@ -100,6 +103,7 @@ export function GetStarted() {
       await saveSetupChecklistFlag(patch, progress.canManageInstanceSettings);
       await queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
       setManualStepId(null);
+      setBannerNotice(`${step.title} 단계를 건너뛰었습니다.`);
     } finally {
       setSkipPendingStepId(null);
     }
@@ -113,6 +117,7 @@ export function GetStarted() {
       await saveSetupChecklistFlag(patch, progress.canManageInstanceSettings);
       await queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
       setManualStepId(stepId);
+      setBannerNotice("건너뛴 설정 단계를 다시 활성화했습니다.");
     } finally {
       setSkipPendingStepId(null);
     }
@@ -155,13 +160,14 @@ export function GetStarted() {
         </p>
       )}
 
-      <header className="space-y-1.5">
-        <h1 className="text-balance text-2xl font-semibold text-foreground sm:text-3xl">
+      <header aria-labelledby="get-started-heading" className="space-y-2">
+        <h1 id="get-started-heading" className="text-balance text-2xl font-semibold text-foreground sm:text-3xl">
           {userName ? `Paperwork에 오신 것을 환영합니다, ${userName}님` : "Paperwork에 오신 것을 환영합니다"}
         </h1>
         <p className="text-pretty text-sm text-muted-foreground">
           단계별 안내를 따라 워크스페이스 · 인증/이메일 · 에이전트 · 첫 작업 · 팀 초대를 몇 분 만에 설정하세요.
         </p>
+        <OnboardingTermHint className="pt-0.5" />
       </header>
 
       <SetupReadinessStrip />
@@ -196,6 +202,10 @@ export function GetStarted() {
           />
         )}
       </div>
+
+      <CliQuickstartSnippet />
+
+      <OnboardingDiagnosticsPanel />
 
       <SetupQuickResources />
 
