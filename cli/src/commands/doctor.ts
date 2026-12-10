@@ -15,6 +15,9 @@ import {
   type CheckResult,
 } from "../checks/index.js";
 import { hostRuntimeCheck } from "../checks/host-runtime-check.js";
+import { adapterCliCheck } from "../checks/adapter-cli-check.js";
+import { publicUrlCheck } from "../checks/public-url-check.js";
+import { smtpConfigCheck } from "../checks/smtp-config-check.js";
 import { loadPaperclipEnvFile } from "../config/env.js";
 import { printPaperclipCliBanner } from "../utils/banner.js";
 
@@ -23,6 +26,12 @@ const STATUS_ICON = {
   warn: pc.yellow("!"),
   fail: pc.red("✗"),
 } as const;
+
+type DoctorCheckResult = CheckResult & { advisory?: boolean };
+
+function asAdvisory(result: CheckResult): DoctorCheckResult {
+  return { ...result, advisory: true };
+}
 
 export interface DoctorJsonReport {
   ok: boolean;
@@ -54,7 +63,7 @@ export async function doctor(opts: {
 
   const configPath = resolveConfigPath(opts.config);
   loadPaperclipEnvFile(configPath);
-  const results: CheckResult[] = [];
+  const results: DoctorCheckResult[] = [];
 
   // 0. Host runtime check (Node >=24, pnpm >=9.15, writable data dir, disk)
   const hostResult = hostRuntimeCheck(configPath);
@@ -146,6 +155,15 @@ export async function doctor(opts: {
   results.push(portResult);
   if (!jsonMode) printResult(portResult);
 
+  // 10. Adapter CLI, SMTP, and public URL readiness (non-blocking diagnostics)
+  for (const result of [adapterCliCheck(), smtpConfigCheck()].map(asAdvisory)) {
+    results.push(result);
+    if (!jsonMode) printResult(result);
+  }
+  const publicUrlResult = publicUrlCheck(process.env, config);
+  results.push(publicUrlResult);
+  if (!jsonMode) printResult(publicUrlResult);
+
   // Summary
   return finishDoctor(results, jsonMode);
 }
@@ -209,11 +227,11 @@ async function runRepairableCheck(input: {
 }
 
 function finishDoctor(
-  results: CheckResult[],
+  results: DoctorCheckResult[],
   jsonMode: boolean,
 ): { passed: number; warned: number; failed: number } {
   const passed = results.filter((r) => r.status === "pass").length;
-  const warned = results.filter((r) => r.status === "warn").length;
+  const warned = results.filter((r) => r.status === "warn" && !r.advisory).length;
   const failed = results.filter((r) => r.status === "fail").length;
 
   if (jsonMode) {
@@ -240,15 +258,17 @@ function finishDoctor(
 }
 
 function printSummary(
-  _results: CheckResult[],
+  results: DoctorCheckResult[],
   counts: { passed: number; warned: number; failed: number },
 ): { passed: number; warned: number; failed: number } {
   const { passed, warned, failed } = counts;
+  const advisoryWarnings = results.filter((r) => r.status === "warn" && r.advisory).length;
 
   const parts: string[] = [];
   parts.push(pc.green(`${passed} passed`));
   if (warned) parts.push(pc.yellow(`${warned} warnings`));
   if (failed) parts.push(pc.red(`${failed} failed`));
+  if (advisoryWarnings) parts.push(pc.cyan(`${advisoryWarnings} optional setup notices`));
 
   p.note(parts.join(", "), "Summary");
 
@@ -256,6 +276,8 @@ function printSummary(
     p.outro(pc.red("Some checks failed. Fix the issues above and re-run doctor."));
   } else if (warned > 0) {
     p.outro(pc.yellow("All critical checks passed with some warnings."));
+  } else if (advisoryWarnings > 0) {
+    p.outro(pc.yellow("All critical checks passed with optional setup notices."));
   } else {
     p.outro(pc.green("All checks passed!"));
   }
