@@ -76,6 +76,44 @@ export const logger = pino({
   ],
 }));
 
+export function buildHttpErrorLogProps(req: unknown, res: unknown): Record<string, unknown> {
+  const statusCode = (res as { statusCode?: number }).statusCode ?? 0;
+  if (statusCode < 400) return {};
+
+  const ctx = (res as any).__errorContext;
+  const method = (req as { method?: string }).method;
+  const originalUrl = (req as { originalUrl?: unknown }).originalUrl;
+  const url = (req as { url?: unknown }).url;
+  const accessUrl = typeof originalUrl === "string" ? originalUrl : typeof url === "string" ? url : undefined;
+  if (isOwnerHumanCardDecisionAccess(method, accessUrl, statusCode)) {
+    return ownerHumanCardAccessLogProps(req, res, ctx);
+  }
+  if (ctx) {
+    return {
+      errorContext: ctx.error,
+      reqBody: redactSensitiveQueryValue(ctx.reqBody),
+      reqParams: ctx.reqParams,
+      reqQuery: redactSensitiveQueryValue(ctx.reqQuery),
+    };
+  }
+
+  const props: Record<string, unknown> = {};
+  const { body, params, query } = req as any;
+  if (body && typeof body === "object" && Object.keys(body).length > 0) {
+    props.reqBody = redactSensitiveQueryValue(body);
+  }
+  if (params && typeof params === "object" && Object.keys(params).length > 0) {
+    props.reqParams = params;
+  }
+  if (query && typeof query === "object" && Object.keys(query).length > 0) {
+    props.reqQuery = redactSensitiveQueryValue(query);
+  }
+  if ((req as any).route?.path) {
+    props.routePath = (req as any).route.path;
+  }
+  return props;
+}
+
 export const httpLogger = pinoHttp({
   logger,
   quietReqLogger: true,
@@ -108,35 +146,6 @@ export const httpLogger = pinoHttp({
     return `${req.method} ${accessLogUrl(req.url)} ${res.statusCode} — ${errMsg}`;
   },
   customProps(req, res) {
-    if (res.statusCode >= 400) {
-      const ctx = (res as any).__errorContext;
-      if (isOwnerHumanCardDecisionAccess(req.method, (req as any).originalUrl ?? req.url, res.statusCode)) {
-        return ownerHumanCardAccessLogProps(req, res, ctx);
-      }
-      if (ctx) {
-        return {
-          errorContext: ctx.error,
-          reqBody: ctx.reqBody,
-          reqParams: ctx.reqParams,
-          reqQuery: redactSensitiveQueryValue(ctx.reqQuery),
-        };
-      }
-      const props: Record<string, unknown> = {};
-      const { body, params, query } = req as any;
-      if (body && typeof body === "object" && Object.keys(body).length > 0) {
-        props.reqBody = body;
-      }
-      if (params && typeof params === "object" && Object.keys(params).length > 0) {
-        props.reqParams = params;
-      }
-      if (query && typeof query === "object" && Object.keys(query).length > 0) {
-        props.reqQuery = redactSensitiveQueryValue(query);
-      }
-      if ((req as any).route?.path) {
-        props.routePath = (req as any).route.path;
-      }
-      return props;
-    }
-    return {};
+    return buildHttpErrorLogProps(req, res);
   },
 });

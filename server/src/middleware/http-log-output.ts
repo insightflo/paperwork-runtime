@@ -45,6 +45,16 @@ const SENSITIVE_QUERY_KEYS = new Set([
   "session",
   "sig",
   "signature",
+  "otp",
+  "clientsecret",
+  "client_secret",
+  "recipientemail",
+  "recipient_email",
+  "newpassword",
+  "currentpassword",
+  "confirmpassword",
+  "passwordencrypted",
+  "password_encrypted",
 ]);
 
 function decodeQueryKey(key: string): string {

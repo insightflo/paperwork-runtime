@@ -7,12 +7,14 @@ type CreateEmailOtpGuardOptions = {
 
 const SEND_PATH = "/api/auth/email-otp/send-verification-otp";
 const SIGN_IN_PATH = "/api/auth/sign-in/email-otp";
-const MAX_TRACKED_KEYS = 10_000;
+const MAX_BUCKETS = 10_000;
 
 type BucketKey = "send" | "sign-in";
 
 function requestPath(req: Request): string {
-  return (req.originalUrl || req.url).split("?", 1)[0] ?? "";
+  const rawPath = (req.originalUrl || req.url).split("?", 1)[0] ?? "";
+  const normalized = rawPath.replace(/\/+/g, "/").toLowerCase();
+  return normalized.length > 1 && normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
 }
 
 function invalid(res: Response, message: string): void {
@@ -41,13 +43,37 @@ export function createEmailOtpGuardMiddleware({
     const active = (buckets.get(key) ?? []).filter((timestamp) => timestamp > cutoff);
     if (active.length > 0) buckets.set(key, active);
     else buckets.delete(key);
-    if (buckets.size > MAX_TRACKED_KEYS) {
-      for (const [candidate, timestamps] of buckets) {
-        if (!timestamps.length || timestamps[timestamps.length - 1]! <= cutoff) buckets.delete(candidate);
-        if (buckets.size <= MAX_TRACKED_KEYS) break;
+    return active;
+  }
+
+  function pruneExpiredBuckets(now: number): void {
+    const cutoff = now - windowMs;
+    for (const [candidate, timestamps] of buckets) {
+      if (!timestamps.length || timestamps[timestamps.length - 1]! <= cutoff) buckets.delete(candidate);
+    }
+  }
+
+  function evictOldestBucket(): boolean {
+    let oldestKey: string | null = null;
+    let oldestSeen = Number.POSITIVE_INFINITY;
+    for (const [candidate, timestamps] of buckets) {
+      const latest = timestamps[timestamps.length - 1] ?? 0;
+      if (latest < oldestSeen) {
+        oldestKey = candidate;
+        oldestSeen = latest;
       }
     }
-    return active;
+    if (oldestKey === null) return false;
+    buckets.delete(oldestKey);
+    return true;
+  }
+
+  function makeRoomForNewBucket(now: number): void {
+    if (buckets.size < MAX_BUCKETS) return;
+    pruneExpiredBuckets(now);
+    while (buckets.size >= MAX_BUCKETS) {
+      if (!evictOldestBucket()) break;
+    }
   }
 
   return (req, res, next) => {
@@ -83,6 +109,7 @@ export function createEmailOtpGuardMiddleware({
       return;
     }
 
+    if (!buckets.has(key)) makeRoomForNewBucket(now);
     active.push(now);
     buckets.set(key, active);
     next();
