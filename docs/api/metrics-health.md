@@ -21,6 +21,12 @@ Alias with trailing slash.
 
 ## Metrics
 
+Both metrics endpoints require an authenticated **instance-admin** board user (or the `local_trusted` implicit admin in local single-operator deployments):
+
+- `401 Unauthorized`: returned when the request is unauthenticated.
+- `403 Forbidden`: returned for non-admin board users and agent actors.
+- External scrapers (such as Prometheus) should authenticate with an instance-admin board API key.
+
 ```
 GET /api/metrics
 ```
