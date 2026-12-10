@@ -1,8 +1,18 @@
 # Contributing Guide
 
-Thanks for wanting to contribute!
+Thanks for wanting to contribute! This project is dual-licensed (**AGPL-3.0** for the open-source community, with a separate [Commercial License](./LICENSE-COMMERCIAL.md) available from InsightFlo), so contributions need a Contributor License Agreement before they can be merged.
 
 We really appreciate both small fixes and thoughtful larger changes.
+
+## Contributor License Agreement (required)
+
+Read [CLA.md](./CLA.md) (v1.0). After opening your first pull request, **post the following exact line as a comment on the pull request** (do not prefill it in the PR description):
+
+```text
+I have read the CLA Document and I hereby sign the CLA.
+```
+
+A pull request from an unsigned contributor cannot be merged. The CLA keeps copyright with you while granting InsightFlo the right to distribute your work under AGPL-3.0 **and** under a commercial license — without it, the dual-license model would not be possible. Once signed, your signature covers subsequent pull requests to this repository. For corporate/entity contributions (CCLA), contact [inflo@insightflo.si](mailto:inflo@insightflo.si).
 
 ## Two Paths to Get Your Pull Request Accepted
 
@@ -36,7 +46,9 @@ PRs that follow this path are **much** more likely to be accepted, even when the
 - Write clear commit messages
 - Keep PR title + description meaningful
 - One PR = one logical change (unless it's a small related group)
-- Run tests locally first
+- Run tests locally first (see [doc/DEVELOPING.md](./doc/DEVELOPING.md) for local setup and verification commands)
+- Respect licensing: third-party code or assets must be compatible with AGPL-3.0 and recorded in [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) with their original notice (and [NOTICE](./NOTICE) where applicable)
+- Report security issues privately to [inflo@insightflo.si](mailto:inflo@insightflo.si) instead of opening a public issue
 - Be kind in discussions 😄
 
 ## Writing a Good PR message

@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 License" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 License" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/commercial_license-available-f59e0b" alt="Commercial license available from InsightFlo" /></a>
   <a href="https://github.com/insightflo/paperwork-runtime"><img src="https://img.shields.io/badge/repo-paperwork--runtime-18181b" alt="paperwork-runtime" /></a>
   <a href="https://discord.gg/m4HZY7xNG3"><img src="https://img.shields.io/discord/000000000?label=discord" alt="Discord" /></a>
   <a href="README.ko.md"><img src="https://img.shields.io/badge/lang-한국어-important" alt="한국어" /></a>
@@ -280,7 +281,7 @@ See [doc/DEVELOPING.md](doc/DEVELOPING.md) for the full development guide.
 
 ## Contributing
 
-We welcome contributions. See [doc/DEVELOPING.md](doc/DEVELOPING.md) for local setup, repository policy, and verification commands.
+We welcome contributions. Because this project is dual-licensed (AGPL-3.0 + commercial), pull requests require signing [CLA.md](CLA.md) by posting the sign-off comment on your first PR — see [CONTRIBUTING.md](CONTRIBUTING.md) for the CLA sign-off instructions and PR workflow, and [doc/DEVELOPING.md](doc/DEVELOPING.md) for local setup, repository policy, and verification commands.
 
 <br/>
 
@@ -294,7 +295,13 @@ We welcome contributions. See [doc/DEVELOPING.md](doc/DEVELOPING.md) for local s
 
 ## License
 
-AGPL-3.0-only. See [LICENSE](LICENSE). Portions of this repository derive from Paperclip base ([paperclipai/paperclip](https://github.com/paperclipai/paperclip)), copyright 2025 Paperclip AI, and remain available under the MIT License — see [NOTICE](NOTICE).
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`) — free to use, modify, and self-host, including commercially, provided you comply with the AGPL. In practice that means **if you run a modified version as a network service, you must offer its complete source to those users**.
+
+**Commercial license available.** If AGPL copyleft does not fit your product — closed-source redistribution, embedded distribution, or hosted use without publishing your modifications — InsightFlo offers a separate [Commercial License](LICENSE-COMMERCIAL.md). Contact [inflo@insightflo.si](mailto:inflo@insightflo.si).
+
+Copyright 2026 InsightFlo (https://github.com/insightflo/paperwork-runtime)
+
+Portions of this repository derive from Paperclip base ([paperclipai/paperclip](https://github.com/paperclipai/paperclip)), copyright 2025 Paperclip AI, and remain available under the MIT License — see [NOTICE](NOTICE). Additional third-party attributions are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Upstream
 
@@ -303,5 +310,5 @@ Paperwork keeps explicit compatibility with the upstream Paperclip base ecosyste
 <br/>
 
 <p align="center">
-  <sub>Open source under AGPL-3.0. Built for people who want to run companies, not babysit agents.</sub>
+  <sub>Open source under AGPL-3.0 (commercial license available). Built for people who want to run companies, not babysit agents.</sub>
 </p>
