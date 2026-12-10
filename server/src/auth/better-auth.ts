@@ -14,6 +14,8 @@ import type { Config } from "../config.js";
 import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import { buildBetterAuthSocialProviders } from "./social-providers.js";
 import { createPasswordResetSender, PASSWORD_RESET_EXPIRES_IN_SECONDS } from "./password-reset.js";
+import { createEmailOtpPlugin, EMAIL_OTP_DISABLED_PATHS } from "./email-otp.js";
+import type { SmtpConfig } from "./smtp-mailer.js";
 
 export type BetterAuthSessionUser = {
   id: string;
@@ -27,6 +29,11 @@ export type BetterAuthSessionResult = {
 };
 
 type BetterAuthInstance = ReturnType<typeof betterAuth>;
+
+export type CreateBetterAuthInstanceOptions = {
+  emailDelivery?: { smtpConfig?: SmtpConfig | null };
+  authMethods?: { emailPasswordEnabled?: boolean; emailOtpEnabled?: boolean };
+};
 
 function headersFromNodeHeaders(rawHeaders: IncomingHttpHeaders): Headers {
   const headers = new Headers();
@@ -68,7 +75,12 @@ export function deriveAuthTrustedOrigins(config: Config): string[] {
   return Array.from(trustedOrigins);
 }
 
-export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins?: string[]): BetterAuthInstance {
+export function createBetterAuthInstance(
+  db: Db,
+  config: Config,
+  trustedOrigins?: string[],
+  options: CreateBetterAuthInstanceOptions = {},
+): BetterAuthInstance {
   const baseUrl = config.authBaseUrlMode === "explicit" ? config.authPublicBaseUrl : undefined;
   const configuredSecret =
     process.env.BETTER_AUTH_SECRET?.trim() || readPaperworkEnv("PAPERWORK_AGENT_JWT_SECRET")?.trim() || "";
@@ -83,11 +95,15 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins?
   const publicUrl = readPaperworkEnv("PAPERWORK_PUBLIC_URL") ?? baseUrl;
   const isHttpOnly = publicUrl ? publicUrl.startsWith("http://") : false;
   const socialProviders = buildBetterAuthSocialProviders(config.authSocialProviders, config.authDisableSignUp);
+  const smtpConfig = options.emailDelivery?.smtpConfig;
+  const emailPasswordEnabled = options.authMethods?.emailPasswordEnabled ?? true;
+  const emailOtpEnabled = options.authMethods?.emailOtpEnabled ?? false;
 
   const authConfig = {
     baseURL: baseUrl,
     secret,
     trustedOrigins: effectiveTrustedOrigins,
+    disabledPaths: [...EMAIL_OTP_DISABLED_PATHS],
     database: drizzleAdapter(db, {
       provider: "pg",
       schema: {
@@ -102,14 +118,17 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins?
       updateAge: 60 * 60 * 24,
     },
     emailAndPassword: {
-      enabled: true,
+      enabled: emailPasswordEnabled,
       minPasswordLength: 10,
       requireEmailVerification: false,
       disableSignUp: config.authDisableSignUp,
-      sendResetPassword: createPasswordResetSender(),
+      sendResetPassword: createPasswordResetSender({ smtpConfig }),
       resetPasswordTokenExpiresIn: PASSWORD_RESET_EXPIRES_IN_SECONDS,
     },
     account: { encryptOAuthTokens: true },
+    plugins: emailOtpEnabled && smtpConfig
+      ? [createEmailOtpPlugin({ smtpConfig, disableSignUp: config.authDisableSignUp })]
+      : [],
     ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
     ...(isHttpOnly ? { advanced: { useSecureCookies: false } } : {}),
   };
