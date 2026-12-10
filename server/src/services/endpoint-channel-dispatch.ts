@@ -2,6 +2,7 @@ import type { Db } from "@paperwork/db";
 import { ensurePersonalEndpointTables, listEndpointsDb, enqueueLocalTaskDb } from "./endpoint-bot-db-store.js";
 import type { EndpointBotPairingService, LocalTask, LocalTaskKind } from "./endpoint-bot-pairing.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
+import { triggerEndpointWakeWebhook } from "./endpoint-wake-webhook.js";
 
 type EndpointStore = Pick<EndpointBotPairingService, "listEndpoints" | "enqueueLocalTask">;
 type AsyncTaskStore = Omit<EndpointStore, "enqueueLocalTask"> & {
@@ -81,7 +82,8 @@ export function dispatchChannelMessageToEndpoint(input: DispatchInput<EndpointSt
 export async function dispatchChannelMessageToEndpointDb(
   db: Db, input: Omit<DispatchInput<EndpointStore>, "store">,
 ): Promise<EndpointChannelDispatchResult> {
-  if (!parseEndpointMentionCommand(input.messageText)) return { matched: false };
+  const parsed = parseEndpointMentionCommand(input.messageText);
+  if (!parsed) return { matched: false };
   let ready = endpointTablesReady.get(db);
   if (!ready) {
     ready = ensurePersonalEndpointTables(db);
@@ -98,6 +100,12 @@ export async function dispatchChannelMessageToEndpointDb(
   });
   if (result.matched && result.ok) {
     globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(input.companyId, result.deviceId, result.taskId);
+  }
+  if (result.matched && !result.ok && result.reason === "endpoint_offline") {
+    const target = endpoints.find((e) => e.botName.toLowerCase() === parsed.botName.toLowerCase());
+    if (target) void triggerEndpointWakeWebhook(db, {
+      companyId: input.companyId, deviceId: target.deviceId, reason: "channel_mention_offline", actorId: null,
+    }).catch(() => {});
   }
   return result;
 }
