@@ -9,6 +9,7 @@ import { issueService } from "./issues.js";
 import { secretService } from "./secrets.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 import { sanitizeAuditDetails } from "./bot-audit-sanitize.js";
+import { projectSnapshotApprovals } from "./bot-snapshot-helpers.js";
 export { sanitizeAuditDetails };
 import {
   evaluateCapabilityDataScope,
@@ -141,8 +142,7 @@ export interface EnterpriseBotTeamSummary { id: string; name: string }
 export const HEARTBEAT_ONLINE_WINDOW_MS = 45_000;
 
 export interface BotPendingApprovalRecord {
-  id: string; companyId: string; type: string; status: string;
-  payload: Record<string, unknown>;
+  id: string; companyId: string; type: string; status: string; payload: Record<string, unknown>;
   requestedByUserId: string | null; requestedByAgentId: string | null;
   decidedByUserId: string | null; decisionNote: string | null;
   decidedAt: Date | null; createdAt: Date;
@@ -606,7 +606,7 @@ export function createBotTerminalChannelService(
       bots: botRows.map((bot) => ({ ...bot, capabilities: capsByBot.get(bot.id) ?? [] })),
       terminals: terminals.map((t) => ({ ...t, status: deriveDisplayStatus(t, now()) })),
       channels: channelRows,
-      pendingApprovals,
+      pendingApprovals: projectSnapshotApprovals(pendingApprovals, botRows),
     };
   }
 
