@@ -71,14 +71,24 @@ export async function syncStepRunsFromIssueState(
     });
   }
   const latestValidationVerdictByIssueId = await loadLatestValidationVerdicts(db, validationBindings);
+  const recheckExcludedIssueIds = new Set(correctionIssueIds);
+  for (const stepRun of stepRuns) {
+    if (stepRun.status !== "completed" || !stepRun.issueId) continue;
+    const issue = issueById.get(stepRun.issueId);
+    if (issue?.status !== "done") continue;
+    const verdict = latestValidationVerdictByIssueId.get(issue.id)?.verdict;
+    if (verdict !== "request_changes" || matchesCurrentCapAcceptedProducer(stepRun, stepRuns)) {
+      recheckExcludedIssueIds.add(issue.id);
+    }
+  }
   await recheckValidationStepIssues({
     db,
     stepRuns,
     stepById,
     issueById,
-    validationCandidateIssueIds: validationCandidateIssueIds.filter(id => !correctionIssueIds.has(id)),
+    validationCandidateIssueIds: validationCandidateIssueIds.filter(id => !recheckExcludedIssueIds.has(id)),
     // The callee iterates stepRuns; its private verdict view is the actual wake fence.
-    latestValidationVerdictByIssueId: new Map([...latestValidationVerdictByIssueId].filter(([id]) => !correctionIssueIds.has(id))),
+    latestValidationVerdictByIssueId: new Map([...latestValidationVerdictByIssueId].filter(([id]) => !recheckExcludedIssueIds.has(id))),
     context,
   }, { isValidationGateCandidate, collectGateValidatedProducerStepIds });
 
@@ -116,6 +126,13 @@ export async function syncStepRunsFromIssueState(
       status: ungatedStatus,
       gate: workProductDependencyGate,
     });
+    // [CP2-B2 monotonicity guard] Once a step is completed while its linked issue remains done
+    // in the same executionGeneration, never regress status back to running. Explicit
+    // completed -> failed (request_changes) and genuine rework (step reset to pending /
+    // incremented executionGeneration, or issue reopened to todo/in_progress) stay allowed.
+    if (stepRun.status === "completed" && desiredStatus === "running" && issue.status === "done") {
+      continue;
+    }
     const patch: Partial<typeof workflowStepRuns.$inferInsert> = {};
     const now = new Date();
     // [rework startedAt 타이밍] rework 리셋 후 stepRun.startedAt 이 null 이면 startedAt 이 완료

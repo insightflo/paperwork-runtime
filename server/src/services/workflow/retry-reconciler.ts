@@ -109,44 +109,62 @@ async function hasLiveRetryExecutionSignal(db: Db, input: {
   return Boolean(liveWake);
 }
 
+function clearOrphanedDispatchingRetryMetadata(metadata: unknown): Record<string, unknown> | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return null;
+  const next = { ...(metadata as Record<string, unknown>) };
+  delete next.workflowRetry;
+  delete next.workflowRetryDispatchingAt;
+  return next;
+}
+
 async function revertOneOrphanedDispatchingRetry(
   db: Db, candidate: OrphanDispatchingRow, now: Date,
-): Promise<boolean> {
+): Promise<"reverted" | "cleared" | null> {
   return db.transaction(async (rootTx) => {
     const tx = rootTx as unknown as Db;
     const [run] = await tx.select({ id: workflowRuns.id, status: workflowRuns.status }).from(workflowRuns)
       .where(and(eq(workflowRuns.id, candidate.workflowRunId), eq(workflowRuns.companyId, candidate.companyId)))
       .for("update").limit(1);
-    if (!run || run.status !== "running") return false;
+    if (!run || run.status !== "running") return null;
     const [stepRun] = await tx.select().from(workflowStepRuns)
       .where(eq(workflowStepRuns.id, candidate.stepRunId)).for("update").limit(1);
-    if (!stepRun || stepRun.workflowRunId !== candidate.workflowRunId || stepRun.status !== "pending") return false;
+    if (!stepRun || stepRun.workflowRunId !== candidate.workflowRunId
+      || (stepRun.status !== "pending" && stepRun.status !== "running")) return null;
     const retryMeta = readWorkflowRetryMetadata((stepRun.metadata as Record<string, unknown> | null)?.workflowRetry);
     if (!retryMeta || retryMeta.state !== "dispatching"
-      || !isOrphanedDispatchingRetry(await orphanAgeInput(tx, stepRun, candidate.companyId, stepRun.id), now)) return false;
+      || !isOrphanedDispatchingRetry(await orphanAgeInput(tx, stepRun, candidate.companyId, stepRun.id), now)) return null;
     if (await hasLiveRetryExecutionSignal(tx, {
       companyId: candidate.companyId, stepRunId: stepRun.id, issueId: stepRun.issueId, now,
-    })) return false;
-    const reverted = revertDispatchingRetryToWaiting(stepRun.metadata, now);
-    if (!reverted) return false;
-    const updated = await tx.update(workflowStepRuns).set({ metadata: reverted }).where(and(
+    })) return null;
+    const isRunning = stepRun.status === "running";
+    const nextMetadata = isRunning
+      ? clearOrphanedDispatchingRetryMetadata(stepRun.metadata)
+      : revertDispatchingRetryToWaiting(stepRun.metadata, now);
+    if (!nextMetadata) return null;
+    const updated = await tx.update(workflowStepRuns).set({ metadata: nextMetadata }).where(and(
       eq(workflowStepRuns.id, stepRun.id),
-      eq(workflowStepRuns.status, "pending"),
+      eq(workflowStepRuns.status, stepRun.status),
       eq(workflowStepRuns.retryCount, stepRun.retryCount),
       eq(workflowStepRuns.executionGeneration, stepRun.executionGeneration),
       sql`${workflowStepRuns.metadata} = ${JSON.stringify(stepRun.metadata)}::jsonb`,
     )).returning({ id: workflowStepRuns.id });
-    if (updated.length === 0) return false;
+    if (updated.length === 0) return null;
+    const eventType = isRunning ? "workflow_retry_dispatching_orphan_cleared" : "workflow_retry_dispatching_orphan_reverted";
     await tx.insert(workflowTransitionEvents).values({
       companyId: candidate.companyId, workflowRunId: stepRun.workflowRunId, workflowStepRunId: stepRun.id,
       issueId: stepRun.issueId, executionGeneration: stepRun.executionGeneration,
-      eventType: "workflow_retry_dispatching_orphan_reverted", layer: "workflow_retry",
-      fromStatus: "pending", toStatus: "pending", decision: "retry",
-      reason: "orphaned_dispatching_retry_reverted", reasonCode: "workflow_retry_dispatching_orphan_reverted",
-      idempotencyKey: `workflow-retry-dispatching-orphan:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}`,
-      payload: { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, revertedAt: now.toISOString() },
+      eventType, layer: "workflow_retry",
+      fromStatus: stepRun.status, toStatus: stepRun.status, decision: isRunning ? "clear" : "retry",
+      reason: isRunning ? "orphaned_dispatching_retry_cleared" : "orphaned_dispatching_retry_reverted",
+      reasonCode: eventType,
+      idempotencyKey: isRunning
+        ? `workflow-retry-dispatching-orphan-cleared:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}`
+        : `workflow-retry-dispatching-orphan:${stepRun.id}:${retryMeta.retryNumber}:${stepRun.executionGeneration}`,
+      payload: isRunning
+        ? { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, clearedAt: now.toISOString() }
+        : { retryNumber: retryMeta.retryNumber, maxRetries: retryMeta.maxRetries, revertedAt: now.toISOString() },
     }).onConflictDoNothing();
-    return true;
+    return isRunning ? "cleared" : "reverted";
   });
 }
 
@@ -159,7 +177,7 @@ async function revertOrphanedDispatchingRetries(db: Db, now: Date): Promise<Reco
   }).from(workflowStepRuns)
     .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
     .where(and(
-      eq(workflowStepRuns.status, "pending"),
+      inArray(workflowStepRuns.status, ["pending", "running"]),
       eq(workflowRuns.status, "running"),
       sql`${workflowStepRuns.metadata}->'workflowRetry'->>'state' = 'dispatching'`,
     ));
@@ -167,8 +185,14 @@ async function revertOrphanedDispatchingRetries(db: Db, now: Date): Promise<Reco
   for (const row of rows) {
     if (!isOrphanedDispatchingRetry(await orphanAgeInput(db, row, row.companyId, row.stepRunId), now)) continue;
     try {
-      if (await revertOneOrphanedDispatchingRetry(db, row, now)) {
-        results.push({ runId: row.workflowRunId, action: "recovered", reason: "orphaned dispatching workflow retry reverted to waiting" });
+      const outcome = await revertOneOrphanedDispatchingRetry(db, row, now);
+      if (outcome) {
+        results.push({
+          runId: row.workflowRunId, action: "recovered",
+          reason: outcome === "cleared"
+            ? "orphaned dispatching workflow retry cleared on running step"
+            : "orphaned dispatching workflow retry reverted to waiting",
+        });
       }
     } catch (err) {
       results.push({ runId: row.workflowRunId, action: "failed", reason: `orphan retry revert error: ${sanitizeErrorSummary(String(err)) ?? "error"}` });

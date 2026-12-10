@@ -1,15 +1,16 @@
-import { and, asc, eq, gt, like, sql } from "drizzle-orm";
+import { and, asc, eq, gt, like, or, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { operatorDecisions, workflowRuns, workflowTransitionEvents } from "@paperwork/db";
+import { heartbeatRuns, operatorDecisions, workflowRuns, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import { cancelMissionHumanCard } from "./operator-decision-cancel-human-card.js";
 import { MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "./operator-decision-currentness.js";
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-type Card = Pick<typeof operatorDecisions.$inferSelect, "id" | "companyId" | "requestKey" | "sourceId" | "sourceContext">;
-type Event = Pick<typeof workflowTransitionEvents.$inferSelect, "id" | "companyId" | "missionId" | "workflowRunId" | "eventType" | "payload">;
+type Card = Pick<typeof operatorDecisions.$inferSelect, "id" | "companyId" | "requestKey" | "sourceId" | "sourceContext" | "createdAt">;
+type Event = Pick<typeof workflowTransitionEvents.$inferSelect, "id" | "companyId" | "missionId" | "workflowRunId" | "eventType" | "payload" | "createdAt">;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEAD_TARGET_EVENT = "mission_owner_dead_target_escalation";
 const TERMINAL_REPORT_EVENT = "terminal_mission_human_operator_report";
 const TERMINAL_REPORT_OPEN_STATUSES = new Set(["failed", "timed_out"]);
+const ACTIVE_RUN_STATUSES = new Set(["pending", "running"]);
 const DEFAULT_BATCH_LIMIT = 100;
 export const RUN_RESUME_CANCEL_ACTOR_ID = "system:workflow-run-resume-cancel";
 export interface ResumeCancellationInput {
@@ -24,6 +25,7 @@ export interface ResumeCancellationResult {
 type Candidate = {
   card: Card; workflowRunId: string; loopKey: string | null;
   sourceEventType: typeof DEAD_TARGET_EVENT | typeof TERMINAL_REPORT_EVENT;
+  sourceEventCreatedAt: Date | null;
 };
 function emptyResult(): ResumeCancellationResult {
   return { checked: 0, cancelled: 0, cancelledIds: [], cancellations: [], errors: 0 };
@@ -78,11 +80,11 @@ function validateEvent(event: Event | null, missionId: string, runId: string): O
   if (event.eventType === DEAD_TARGET_EVENT) {
     const loopKey = typeof payload.loopKey === "string" && payload.loopKey.trim().length > 0 ? payload.loopKey : null;
     return payload.kind === DEAD_TARGET_EVENT && loopKey
-      ? { workflowRunId: runId, sourceEventType: DEAD_TARGET_EVENT, loopKey }
+      ? { workflowRunId: runId, sourceEventType: DEAD_TARGET_EVENT, loopKey, sourceEventCreatedAt: event.createdAt ?? null }
       : null;
   }
   if (event.eventType === TERMINAL_REPORT_EVENT && terminalCorroborates(event, payload, runId)) {
-    return { workflowRunId: runId, sourceEventType: TERMINAL_REPORT_EVENT, loopKey: null };
+    return { workflowRunId: runId, sourceEventType: TERMINAL_REPORT_EVENT, loopKey: null, sourceEventCreatedAt: event.createdAt ?? null };
   }
   return null;
 }
@@ -100,6 +102,7 @@ async function evaluateCard(db: Db, card: Card, input: {
     workflowRunId: workflowTransitionEvents.workflowRunId,
     eventType: workflowTransitionEvents.eventType,
     payload: workflowTransitionEvents.payload,
+    createdAt: workflowTransitionEvents.createdAt,
   }).from(workflowTransitionEvents).where(and(
     eq(workflowTransitionEvents.companyId, input.companyId),
     eq(workflowTransitionEvents.id, card.sourceId),
@@ -128,6 +131,7 @@ async function loadPendingCards(db: Db, input: { companyId?: string; missionId?:
     requestKey: operatorDecisions.requestKey,
     sourceId: operatorDecisions.sourceId,
     sourceContext: operatorDecisions.sourceContext,
+    createdAt: operatorDecisions.createdAt,
   }).from(operatorDecisions).where(pendingCardsWhere(input))
     .orderBy(asc(operatorDecisions.id)).limit(input.batchLimit);
 }
@@ -180,6 +184,26 @@ function sweepEligible(sourceEventType: Candidate["sourceEventType"], runStatus:
     ? runStatus !== "failed"
     : !TERMINAL_REPORT_OPEN_STATUSES.has(runStatus);
 }
+function progressReferenceTime(card: Card, sourceEventCreatedAt: Date | null): Date {
+  return sourceEventCreatedAt && sourceEventCreatedAt.getTime() > card.createdAt.getTime()
+    ? sourceEventCreatedAt
+    : card.createdAt;
+}
+async function hasPostCardRunProgress(db: Db, companyId: string, runId: string, referenceTime: Date): Promise<boolean> {
+  const [stepProgress] = await db.select({ id: workflowStepRuns.id }).from(workflowStepRuns).where(and(
+    eq(workflowStepRuns.workflowRunId, runId),
+    or(gt(workflowStepRuns.lastDispatchAcceptedAt, referenceTime), gt(workflowStepRuns.completedAt, referenceTime)),
+  )).limit(1);
+  if (stepProgress) return true;
+  const [hbProgress] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+    .innerJoin(workflowStepRuns, eq(heartbeatRuns.workflowStepRunId, workflowStepRuns.id))
+    .where(and(
+      eq(heartbeatRuns.companyId, companyId),
+      eq(workflowStepRuns.workflowRunId, runId),
+      gt(heartbeatRuns.startedAt, referenceTime),
+    )).limit(1);
+  return Boolean(hbProgress);
+}
 /** Periodic fail-closed backfill for legacy direct resume writers. Reads event/run facts before card CAS. */
 export async function sweepRunFailureEscalationCardsAfterResume(
   db: Db,
@@ -205,9 +229,10 @@ export async function sweepRunFailureEscalationCardsAfterResume(
         if (!candidate) continue;
         result.checked += 1;
         const applied = await db.transaction(async (tx) => {
-          const revalidated = await evaluateCard(tx as unknown as Db, card, { companyId: card.companyId, missionId });
+          const txDb = tx as unknown as Db;
+          const revalidated = await evaluateCard(txDb, card, { companyId: card.companyId, missionId });
           if (!revalidated) return false;
-          const [run] = await (tx as unknown as Db).select({
+          const [run] = await txDb.select({
             status: workflowRuns.status,
             missionId: workflowRuns.missionId,
           }).from(workflowRuns).where(and(
@@ -215,6 +240,10 @@ export async function sweepRunFailureEscalationCardsAfterResume(
             eq(workflowRuns.id, revalidated.workflowRunId),
           )).limit(1);
           if (!run || run.missionId !== missionId || !sweepEligible(revalidated.sourceEventType, run.status)) return false;
+          if (ACTIVE_RUN_STATUSES.has(run.status)) {
+            const referenceTime = progressReferenceTime(revalidated.card, revalidated.sourceEventCreatedAt);
+            if (!(await hasPostCardRunProgress(txDb, card.companyId, revalidated.workflowRunId, referenceTime))) return false;
+          }
           return await cancelCandidate(tx, revalidated, {
             workflowRunId: revalidated.workflowRunId,
             trigger: input.trigger ?? "dead_card_sweep",

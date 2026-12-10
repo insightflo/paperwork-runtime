@@ -15,34 +15,18 @@ import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { withTxTimeout } from "@paperwork/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperwork/db";
-import {
-  TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY,
-  type TurnBudgetContinuationCheckpoint,
-} from "@paperwork/adapter-utils";
-import {
-  TURN_BUDGET_CONTINUATION_COUNT_KEY,
-  TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY,
-  retryContext, stripTurnBudgetContinuationContext,
-  turnBudgetContinuationCount,
-} from "./heartbeat-retry-context.js";
+import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY, type TurnBudgetContinuationCheckpoint } from "@paperwork/adapter-utils";
+import { TURN_BUDGET_CONTINUATION_COUNT_KEY, TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY, retryContext, stripTurnBudgetContinuationContext, turnBudgetContinuationCount } from "./heartbeat-retry-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
-import {
-  lockContinuationAdmissionScope,
-  readTurnBudgetContinuationDisposition,
-  writeAdmittedContinuationDisposition,
-} from "./heartbeat-turn-budget-replay.js";
+import { lockContinuationAdmissionScope, readTurnBudgetContinuationDisposition, writeAdmittedContinuationDisposition } from "./heartbeat-turn-budget-replay.js";
+import { shouldSkipRetryForTerminalIssueInTx, type RetryEnqueueKind } from "./heartbeat-retry-terminal-guard.js";
 import { insertWorkflowWakeRequest } from "./heartbeat-workflow-wake.js";
 import { readProviderBackoffContract, type ProviderBackoffContract } from "./heartbeat-overload-backoff.js";
 import { parseObject } from "../adapters/utils.js";
 import { publishLiveEvent } from "./live-events.js";
 import { resolveNextDispatchGeneration } from "./effect-envelope.js";
 import { maybeTransferHeartbeatAuthorityToChild } from "./heartbeat-finalization/authority-transfer.js";
-import {
-  deriveTaskKey,
-  normalizeAgentNameKey,
-  readNonEmptyString,
-  resolveAdapterFallbackAttempt,
-} from "./heartbeat-run-context.js";
+import { deriveTaskKey, normalizeAgentNameKey, readNonEmptyString } from "./heartbeat-run-context.js";
 
 type HeartbeatRunRow = typeof heartbeatRuns.$inferSelect;
 type AgentRow = typeof agents.$inferSelect;
@@ -74,7 +58,7 @@ export async function enqueueProcessLossRetry(
   agent: AgentRow,
   now: Date,
   opts?: {
-    kind?: "process_lost" | "adapter_failed_transient" | "turn_budget_continuation";
+    kind?: RetryEnqueueKind;
     checkpoint?: TurnBudgetContinuationCheckpoint | null;
     providerBackoff?: ProviderBackoffContract;
   },
@@ -146,6 +130,14 @@ export async function enqueueProcessLossRetry(
         missionId: retryMissionId,
         issueId,
       });
+    }
+    if (await shouldSkipRetryForTerminalIssueInTx(tx as unknown as Db, {
+      kind, companyId: run.companyId, issueId, missionId: retryMissionId ?? null,
+      workflowRunId: retryWorkflowRunId ?? null,
+      workflowStepRunId: readNonEmptyString("workflowStepRunId" in retryIdentity ? retryIdentity.workflowStepRunId : null),
+      retryOfRunId: run.id, missionAlreadyFenced: kind === "turn_budget_continuation",
+    })) {
+      return { row: null, fresh: false };
     }
     const wakeupRequest = await insertWorkflowWakeRequest(tx as unknown as Db, {
         companyId: run.companyId,

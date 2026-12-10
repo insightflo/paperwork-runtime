@@ -88,6 +88,10 @@ async function cardRow(id: string) {
   const [row] = await db.select().from(operatorDecisions).where(eq(operatorDecisions.id, id));
   return row!;
 }
+async function markPostCardProgress(stepRunId: string, cardId: string) {
+  const afterCard = new Date((await cardRow(cardId)).createdAt.getTime() + 1_000);
+  await db.update(workflowStepRuns).set({ lastDispatchAcceptedAt: afterCard }).where(eq(workflowStepRuns.id, stepRunId));
+}
 async function audits(id: string) {
   return await db.select().from(activityLog).where(and(eq(activityLog.entityType, "operator_decision"), eq(activityLog.entityId, id)));
 }
@@ -153,6 +157,7 @@ describeEP("operator decision run-resume failure escalation cancellation", () =>
     const cardId = await addCard(world, await addEvent(world));
     await markRunStatus(db, world.runId, "running");
     await db.update(workflowRuns).set({ completedAt: null }).where(eq(workflowRuns.id, world.runId));
+    await markPostCardProgress(world.stepRunId, cardId);
     await expect(sweepTerminalAnchorDeadCards(db, now())).resolves.toEqual({ checked: 1, cancelled: 1 });
     await expectCancelled(cardId, world.runId, "dead_card_sweep");
   });
@@ -177,6 +182,7 @@ describeEP("operator decision run-resume failure escalation cancellation", () =>
     const staleId = await addCard(world, await addEvent(world), { id: "ffffffff-ffff-4fff-bfff-ffffffffffff" });
     await markRunStatus(db, world.runId, "running");
     await db.update(workflowRuns).set({ completedAt: null }).where(eq(workflowRuns.id, world.runId));
+    await markPostCardProgress(world.stepRunId, staleId);
     const result = await sweepRunFailureEscalationCardsAfterResume(db, { now: now(), batchLimit: 25 });
     expect(result).toMatchObject({ checked: 1, cancelled: 1, cancelledIds: [staleId], errors: 0 });
     for (const id of preserved) expect((await cardRow(id)).status).toBe("pending");
@@ -286,6 +292,7 @@ describeEP("operator decision run-resume failure escalation cancellation", () =>
     await expect(sweepTerminalAnchorDeadCards(db, now())).resolves.toEqual({ checked: 1, cancelled: 0 });
     expect((await cardRow(cardId)).status).toBe("pending");
     await markRunStatus(db, world.runId, "running");
+    await markPostCardProgress(world.stepRunId, cardId);
     await expect(sweepTerminalAnchorDeadCards(db, now())).resolves.toEqual({ checked: 1, cancelled: 1 });
     await expectCancelled(cardId, world.runId, "dead_card_sweep");
   });

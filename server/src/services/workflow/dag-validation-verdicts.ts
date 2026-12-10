@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { heartbeatRuns, issues, workflowTransitionEvents } from "@paperwork/db";
+import { heartbeatRuns, issues, workflowStepRuns, workflowTransitionEvents } from "@paperwork/db";
 import type { ValidationVerdict, ValidationVerdictObservation } from "./dag-readiness-facts.js";
 import { desiredStepRunStatusFromIssueStatus } from "./workflow-step-issue-records.js";
 
@@ -39,6 +39,22 @@ function setLatestValidationVerdict(
   }
 }
 
+function readFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readVerdictExecutionGeneration(event: {
+  executionGeneration: number | null;
+  payload: Record<string, unknown> | null;
+}): number | null {
+  const columnGen = readFiniteNumber(event.executionGeneration);
+  if (columnGen !== null) return columnGen;
+  const payload = event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
+    ? event.payload
+    : null;
+  return payload ? readFiniteNumber(payload.executionGeneration) : null;
+}
+
 /**
  * [목적] 주어진 issue 들에 대해 최신 validation verdict(pass|request_changes|null) 를 durable
  *   workflow_validation_verdict event 에서만 읽어 issueId→observation 맵으로 반환.
@@ -65,14 +81,41 @@ export async function loadLatestValidationVerdicts(
     .select({
       id: issues.id,
       startedAt: issues.startedAt,
+      checkoutRunId: issues.checkoutRunId,
     })
     .from(issues)
     .where(inArray(issues.id, issueIds));
-  const minObservedAtByIssueId = new Map(issueRows.map((issue) => [issue.id, issue.startedAt ?? null]));
-  const isWithinCurrentExecutionWindow = (issueId: string | null, observedAt: Date | null): boolean => {
-    if (!issueId || !observedAt) return true;
-    const minObservedAt = minObservedAtByIssueId.get(issueId);
-    return !minObservedAt || observedAt.getTime() >= minObservedAt.getTime();
+  const issueWindowByIssueId = new Map(
+    issueRows.map((issue) => [issue.id, { startedAt: issue.startedAt ?? null, checkoutRunId: issue.checkoutRunId ?? null }]),
+  );
+  const stepRunRows = await db
+    .select({
+      id: workflowStepRuns.id,
+      executionGeneration: workflowStepRuns.executionGeneration,
+    })
+    .from(workflowStepRuns)
+    .where(inArray(workflowStepRuns.id, workflowStepRunIds));
+  const stepGenerationByStepRunId = new Map(
+    stepRunRows.map((stepRun) => [stepRun.id, readFiniteNumber(stepRun.executionGeneration)]),
+  );
+  const isWithinCurrentExecutionWindow = (input: {
+    issueId: string | null;
+    observedAt: Date | null;
+    verdictGeneration: number | null;
+    currentStepGeneration: number | null;
+    heartbeatRunId: string | null;
+  }): boolean => {
+    if (!input.issueId) return true;
+    if (input.verdictGeneration !== null && input.currentStepGeneration !== null) {
+      return input.verdictGeneration === input.currentStepGeneration;
+    }
+    const issueWindow = issueWindowByIssueId.get(input.issueId);
+    if (input.heartbeatRunId && issueWindow?.checkoutRunId && input.heartbeatRunId === issueWindow.checkoutRunId) {
+      return true;
+    }
+    if (!input.observedAt) return true;
+    const minObservedAt = issueWindow?.startedAt ?? null;
+    return !minObservedAt || input.observedAt.getTime() >= minObservedAt.getTime();
   };
 
   const eventRows = await db
@@ -84,6 +127,8 @@ export async function loadLatestValidationVerdicts(
       workflowRunId: workflowTransitionEvents.workflowRunId,
       workflowStepRunId: workflowTransitionEvents.workflowStepRunId,
       heartbeatRunId: workflowTransitionEvents.heartbeatRunId,
+      executionGeneration: workflowTransitionEvents.executionGeneration,
+      payload: workflowTransitionEvents.payload,
     })
     .from(workflowTransitionEvents)
     .where(and(
@@ -111,7 +156,16 @@ export async function loadLatestValidationVerdicts(
   }
   for (const event of eventRows) {
     const observedAt = event.createdAt ?? null;
-    if (!isWithinCurrentExecutionWindow(event.issueId, observedAt)) continue;
+    const currentStepGeneration = event.workflowStepRunId
+      ? (stepGenerationByStepRunId.get(event.workflowStepRunId) ?? null)
+      : null;
+    if (!isWithinCurrentExecutionWindow({
+      issueId: event.issueId,
+      observedAt,
+      verdictGeneration: readVerdictExecutionGeneration(event),
+      currentStepGeneration,
+      heartbeatRunId: event.heartbeatRunId ?? null,
+    })) continue;
     if (event.verdict !== "pass" && event.verdict !== "request_changes") continue;
     // [scope fail-closed] exact binding to the issue's current workflow run + step run + company.
     //   a reused issue's prior-run verdict must never drive the current DAG verdict.
