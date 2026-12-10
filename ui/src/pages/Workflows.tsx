@@ -145,8 +145,8 @@ function WorkflowControlBar({ runningCount, workflowCount, runCount, showHelp, o
 
 export function WorkflowPage(props: PluginPageProps): JSX.Element {
   const companyCtx = useContext(CompanyContext);
-  const canWrite = companyCtx?.canWrite ?? true;
-  const canAdmin = companyCtx?.canAdmin ?? true;
+  const canWrite = companyCtx?.canWrite ?? false;
+  const canAdmin = companyCtx?.canAdmin ?? false;
   const currentRole = companyCtx?.currentRole;
   const hostContext = useHostContext();
   const companyId = hostContext.companyId ?? props.context?.companyId ?? "";

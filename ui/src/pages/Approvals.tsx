@@ -52,7 +52,7 @@ const newestFirst = (a: Pick<Approval, "createdAt">, b: Pick<Approval, "createdA
 
 export function Approvals() {
   const lang = useCompanyLanguage();
-  const { selectedCompanyId, canWrite = true, canAdmin = true, currentRole } = useCompany();
+  const { selectedCompanyId, canWrite = false, canAdmin = false, currentRole } = useCompany();
   const canDecide = canAdmin && canWrite !== false;
   const { setBreadcrumbs } = useBreadcrumbs();
   const toast = useOptionalToast();
