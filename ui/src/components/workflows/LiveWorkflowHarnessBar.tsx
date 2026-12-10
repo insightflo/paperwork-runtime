@@ -63,6 +63,8 @@ function formatEvaluatedAt(iso: string): string {
 
 /** Pure adapter: server summary → display strings. */
 export function toHarnessBarModel(s: WorkflowRunHarnessSummary): HarnessBarModel {
+  const resolvedSteps = s.resolvedSteps ?? s.completedSteps;
+  const countedSkipped = Math.max(0, resolvedSteps - s.completedSteps);
   return {
     stallLabel: STALL[s.stallStatus].label,
     stallTone: STALL[s.stallStatus].tone,
@@ -70,7 +72,7 @@ export function toHarnessBarModel(s: WorkflowRunHarnessSummary): HarnessBarModel
     route: s.route,
     gateLabel: GATE[s.advisorGate],
     successLabel: s.successRatePct === null ? "집계 전" : `${s.successRatePct.toFixed(1)}%`,
-    stepsLabel: `${s.completedSteps}/${s.totalSteps} 완료 · 실패 ${s.failedSteps} · 지연 ${s.stalledSteps}`,
+    stepsLabel: `${resolvedSteps}/${s.totalSteps} 완료${countedSkipped > 0 ? ` (건너뜀 ${countedSkipped})` : ""} · 실패 ${s.failedSteps} · 지연 ${s.stalledSteps}`,
     evaluatedAtLabel: formatEvaluatedAt(s.evaluatedAt),
   };
 }
