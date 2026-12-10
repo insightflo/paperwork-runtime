@@ -1,3 +1,8 @@
+# Full local Docker deployment: PostgreSQL 17 plus the Paperwork server.
+# The server publishes host port 3100 to container port 3100. On first run,
+# open http://localhost:3100/get-started after the database healthcheck passes.
+# When using a reverse proxy or TLS, set PAPERWORK_PUBLIC_URL in .env to the
+# external origin users open in the browser (for example https://paperwork.example.com).
 services:
   db:
     image: postgres:17-alpine
@@ -6,6 +11,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paperclip}
       POSTGRES_DB: ${POSTGRES_DB:-paperclip}
     healthcheck:
+      # Paperwork waits for this readiness probe before starting migrations.
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-paperclip} -d ${POSTGRES_DB:-paperclip}"]
       interval: 2s
       timeout: 5s
@@ -25,8 +31,9 @@ services:
       SERVE_UI: "true"
       PAPERWORK_DEPLOYMENT_MODE: "authenticated"
       PAPERWORK_DEPLOYMENT_EXPOSURE: "private"
+      # Must be the external reverse-proxy/TLS origin when localhost is not enough.
       PAPERWORK_PUBLIC_URL: "${PAPERWORK_PUBLIC_URL:-${PAPERCLIP_PUBLIC_URL:-http://localhost:3100}}"
-      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}"
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET is required; run node scripts/generate-env.mjs --yes}"
     volumes:
       - paperclip-data:/paperclip
     depends_on:

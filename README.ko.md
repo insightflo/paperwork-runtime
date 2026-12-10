@@ -205,12 +205,35 @@ Paperwork는 어려운 오케스트레이션 세부사항을 올바르게 처리
 오픈소스. 셀프 호스팅. Paperwork 계정 불필요.
 
 ```bash
-npx paperclipai onboard --yes
+npx @paperwork/cli onboard --yes
 ```
 
-공개 CLI 패키지는 업스트림 Paperclip 배포와의 호환성을 위해 여전히 `paperclipai`라는 이름을 사용합니다.
+첫 명령은 Quickstart 기본값을 사용하고 Paperwork를 바로 시작합니다. 같은 인스턴스를 나중에 다시 시작하려면:
 
-또는 수동으로:
+```bash
+npx @paperwork/cli run
+```
+
+공개된 `@paperwork/cli` 패키지는 `paperwork` 명령을 제공하며, 하위 호환을 위해 `paperclipai` 레거시 별칭도 유지합니다.
+
+> **요구사항:** Node.js 24.x. 클론한 저장소에서 실행할 때는 pnpm 9.15+도 필요합니다.
+
+### Docker 셀프 호스팅 퀵스타트
+
+PostgreSQL과 Paperwork 서버를 컨테이너로 실행하려면 저장소에 포함된 Compose 배포를 사용하세요:
+
+```bash
+git clone https://github.com/insightflo/paperwork-runtime.git
+cd paperwork-runtime
+node scripts/generate-env.mjs --yes
+docker compose up -d
+```
+
+`docker-compose.yml`은 PostgreSQL 17과 Paperwork 서버를 시작하고, `3100` 포트를 공개하며, 데이터베이스 헬스체크를 통과한 뒤 `http://localhost:3100/get-started`에서 UI를 제공합니다. 생성 스크립트는 필수 `BETTER_AUTH_SECRET`이 들어 있는 비공개 `.env`를 만듭니다. 이 파일은 절대 커밋하지 마세요.
+
+새 배포에는 표준 `PAPERWORK_*` 환경 변수를 우선 사용하세요. 일부 레거시 `PAPERCLIP_*` 변수는 호환 입력으로 계속 fallback 동작을 하며, 둘 다 설정되어 있으면 비어 있지 않은 표준 값이 우선합니다. 정확한 매트릭스는 [환경 변수](docs/deploy/environment-variables.md)를 참고하세요.
+
+로컬 개발을 수동으로 하려면:
 
 ```bash
 git clone https://github.com/insightflo/paperwork-runtime.git
@@ -219,9 +242,7 @@ pnpm install
 pnpm dev
 ```
 
-이렇게 하면 `http://localhost:3200`에서 API 서버가 시작됩니다. 임베디드 PostgreSQL 데이터베이스가 자동 생성됩니다 — 설정 불필요.
-
-> **요구사항:** Node.js 24.x, pnpm 9.15+
+이렇게 하면 `http://localhost:3200`에서 API 서버가 시작되고, 개발 미들웨어 모드에서는 같은 포트에서 보드 UI도 제공됩니다. 임베디드 PostgreSQL 데이터베이스가 자동 생성됩니다 — 설정 불필요.
 
 <br/>
 

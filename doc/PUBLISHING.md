@@ -2,7 +2,7 @@
 
 Low-level reference for how papercompany packages are prepared and published to npm.
 
-Compatibility note: the public CLI and workspace package namespace still use `paperclipai` / `@paperclipai/*`. Those package names are retained for install compatibility while the product documentation uses papercompany.
+The public CLI package is `@paperwork/cli`. It exposes the canonical `paperwork` command and keeps `paperclipai` as a legacy compatibility alias for the same entrypoint. The CLI runtime requires Node.js 24 or newer.
 
 For the maintainer workflow, use [doc/RELEASING.md](RELEASING.md). This document focuses on packaging internals.
 
@@ -17,9 +17,31 @@ Use these scripts:
 
 papercompany no longer uses release branches or Changesets for publishing.
 
+## User-facing install and run commands
+
+The documented first-run path is:
+
+```bash
+npx @paperwork/cli onboard --yes
+```
+
+Later starts use:
+
+```bash
+npx @paperwork/cli run
+```
+
+Diagnostics use:
+
+```bash
+npx @paperwork/cli doctor --json
+```
+
+All of these commands require Node.js 24 or newer on the host. Do not document the legacy unscoped `npx` install path as the primary install path; `paperclipai` exists only as a compatibility binary alias inside `@paperwork/cli`.
+
 ## Why the CLI needs special packaging
 
-The CLI package, `paperclipai`, imports code from workspace packages such as:
+The CLI package, `@paperwork/cli`, imports code from workspace packages such as:
 
 - `@paperwork/server`
 - `@paperwork/db`
@@ -85,23 +107,23 @@ Examples:
 
 Canaries publish under the npm dist-tag `canary`.
 
-Example:
+Example package reference:
 
-- `paperclipai@2026.318.1-canary.2`
+- `@paperwork/cli@2026.318.1-canary.2`
 
 This keeps the default install path unchanged while allowing explicit installs with:
 
 ```bash
-npx paperclipai@canary onboard
+npx @paperwork/cli@canary onboard --yes
 ```
 
 ### Stable
 
 Stable publishes use the npm dist-tag `latest`.
 
-Example:
+Example package reference:
 
-- `paperclipai@2026.318.0`
+- `@paperwork/cli@2026.318.0`
 
 Stable publishes do not create a release commit. Instead:
 

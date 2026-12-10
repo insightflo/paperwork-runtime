@@ -5,6 +5,73 @@ summary: Full environment variable reference
 
 All environment variables that Paperwork uses for server configuration.
 
+## Canonical `PAPERWORK_*` vs legacy `PAPERCLIP_*`
+
+Paperwork is migrating configuration to canonical `PAPERWORK_*` names. Server settings that use the compatibility resolver are read in this order:
+
+1. non-empty `PAPERWORK_*` value
+2. non-empty legacy `PAPERCLIP_*` fallback
+3. config-file/default value
+
+A blank canonical value is treated as unset and falls back cleanly. When both names are set, the canonical `PAPERWORK_*` value wins; do not set them to different values. CLI and older operational examples may still show `PAPERCLIP_*` because those names remain compatibility inputs.
+
+| Canonical | Legacy fallback | Purpose |
+|-----------|-----------------|---------|
+| `PAPERWORK_HOME` | `PAPERCLIP_HOME` | Base directory for application data |
+| `PAPERWORK_INSTANCE_ID` | `PAPERCLIP_INSTANCE_ID` | Instance identifier |
+| `PAPERWORK_CONFIG` | `PAPERCLIP_CONFIG` | Config file path |
+| `PAPERWORK_DEPLOYMENT_MODE` | `PAPERCLIP_DEPLOYMENT_MODE` | Runtime deployment mode |
+| `PAPERWORK_DEPLOYMENT_EXPOSURE` | `PAPERCLIP_DEPLOYMENT_EXPOSURE` | `private` or `public` exposure |
+| `PAPERWORK_PUBLIC_URL` | `PAPERCLIP_PUBLIC_URL` | External origin used for auth links/callbacks |
+| `PAPERWORK_ALLOWED_HOSTNAMES` | `PAPERCLIP_ALLOWED_HOSTNAMES` | Extra private-network hostnames |
+| `PAPERWORK_AUTH_PUBLIC_BASE_URL` | `PAPERCLIP_AUTH_PUBLIC_BASE_URL` | Explicit public auth base URL |
+| `PAPERWORK_AUTH_DISABLE_SIGN_UP` | `PAPERCLIP_AUTH_DISABLE_SIGN_UP` | Disable public sign-up |
+| `PAPERWORK_AUTH_GOOGLE_CLIENT_ID` | `PAPERCLIP_AUTH_GOOGLE_CLIENT_ID` | Google OAuth client ID |
+| `PAPERWORK_AUTH_GOOGLE_CLIENT_SECRET` | `PAPERCLIP_AUTH_GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
+| `PAPERWORK_AGENT_JWT_SECRET` | `PAPERCLIP_AGENT_JWT_SECRET` | Agent JWT/session secret fallback |
+| `PAPERWORK_SECRETS_MASTER_KEY` | `PAPERCLIP_SECRETS_MASTER_KEY` | Local secrets encryption key material |
+| `PAPERWORK_SECRETS_MASTER_KEY_FILE` | `PAPERCLIP_SECRETS_MASTER_KEY_FILE` | Local secrets key file path |
+| `PAPERWORK_STORAGE_PROVIDER` | `PAPERCLIP_STORAGE_PROVIDER` | Storage provider selection |
+| `PAPERWORK_DB_BACKUP_ENABLED` | `PAPERCLIP_DB_BACKUP_ENABLED` | Scheduled backup enablement |
+
+The detailed reference below keeps the legacy names because they are still accepted. Prefer the canonical form for new Docker and server deployments. Migration is not yet universal: CLI-only overrides such as `PAPERCLIP_CONTEXT` and runtime listener internals such as `PAPERCLIP_LISTEN_HOST`/`PAPERCLIP_LISTEN_PORT` remain legacy-only unless a section explicitly documents a canonical replacement.
+
+## Docker Compose requirements
+
+Both `docker-compose.yml` and `docker-compose.quickstart.yml` are fail-closed: they do not start until `BETTER_AUTH_SECRET` is present in the shell environment or the repository-root `.env`. Generate one with:
+
+```sh
+node scripts/generate-env.mjs --yes
+```
+
+The generated value is 32 bytes encoded as 64 hex characters. `BETTER_AUTH_SECRET` is intentionally unprefixed because Better Auth reads it directly. In non-Compose authenticated deployments, `PAPERWORK_AGENT_JWT_SECRET` (or legacy `PAPERCLIP_AGENT_JWT_SECRET`) can also satisfy the server secret check, but Compose specifically requires `BETTER_AUTH_SECRET`.
+
+Compose-only variables:
+
+| Variable | Meaning |
+|----------|---------|
+| `PAPERWORK_PORT` | Host port for `docker-compose.quickstart.yml`; container port remains `3100` |
+| `PAPERWORK_DATA_DIR` | Host bind-mount directory for quickstart data |
+| `PAPERWORK_PUBLIC_URL` | External origin users open; required for correct non-local auth links |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Full-Compose PostgreSQL container credentials and database name |
+
+`docker-compose.yml` injects its internal PostgreSQL `DATABASE_URL` for the server. Leave `DATABASE_URL` empty in `.env` unless you intentionally use an external PostgreSQL instance; local `pnpm dev` uses embedded PostgreSQL when no URL is set.
+
+## Password reset SMTP
+
+Password reset mail uses canonical-only SMTP variables. There is currently no `PAPERCLIP_SMTP_*` fallback.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAPERWORK_SMTP_HOST` | — | SMTP server hostname; required with `PAPERWORK_SMTP_FROM` to enable SMTP |
+| `PAPERWORK_SMTP_PORT` | `587` (`465` when secure) | SMTP server port |
+| `PAPERWORK_SMTP_SECURE` | `false` | `true`/`1` uses implicit TLS; otherwise STARTTLS is required |
+| `PAPERWORK_SMTP_FROM` | — | Sender address; required with `PAPERWORK_SMTP_HOST` |
+| `PAPERWORK_SMTP_USER` | — | Optional SMTP auth username |
+| `PAPERWORK_SMTP_PASS` | — | Optional SMTP auth password |
+
+`PAPERWORK_AUTH_RESET_WEBHOOK_URL` (legacy fallback `PAPERCLIP_AUTH_RESET_WEBHOOK_URL`) is an alternative webhook delivery path when SMTP is not configured.
+
 ## Server Configuration
 
 | Variable | Default | Description |
@@ -35,7 +102,7 @@ All environment variables that Paperwork uses for server configuration.
 | `PAPERCLIP_AGENT_JWT_TTL_SECONDS` | `3600` | Agent JWT time-to-live |
 | `PAPERCLIP_AGENT_JWT_ISSUER` | — | Agent JWT issuer claim |
 | `PAPERCLIP_AGENT_JWT_AUDIENCE` | — | Agent JWT audience claim |
-| `BETTER_AUTH_SECRET` | (auto-generated) | Better Auth session secret |
+| `BETTER_AUTH_SECRET` | (auto-generated locally; required in Compose) | Better Auth session secret |
 | `BETTER_AUTH_URL` | — | Better Auth base URL |
 | `BETTER_AUTH_BASE_URL` | — | Alias for `BETTER_AUTH_URL` |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | — | Comma-separated trusted origins for auth |

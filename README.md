@@ -209,12 +209,35 @@ Paperwork handles the hard orchestration details correctly.
 Open source. Self-hosted. No Paperwork account required.
 
 ```bash
-npx paperwork onboard --yes
+npx @paperwork/cli onboard --yes
 ```
 
-The `paperwork` CLI also supports the legacy `paperclipai` command alias for backward compatibility.
+The first command uses Quickstart defaults and starts Paperwork immediately. To start the same instance again later:
 
-Or manually:
+```bash
+npx @paperwork/cli run
+```
+
+The published `@paperwork/cli` package provides the `paperwork` command and keeps `paperclipai` as a legacy alias for backward compatibility.
+
+> **Requirements:** Node.js 24.x. Use pnpm 9.15+ when running from a cloned repository.
+
+### Docker Self-Hosting Quickstart
+
+Use the checked-in Compose deployment when you want PostgreSQL and the Paperwork server in containers:
+
+```bash
+git clone https://github.com/insightflo/paperwork-runtime.git
+cd paperwork-runtime
+node scripts/generate-env.mjs --yes
+docker compose up -d
+```
+
+`docker-compose.yml` starts PostgreSQL 17 plus the Paperwork server, publishes port `3100`, and serves the UI at `http://localhost:3100/get-started` after the database healthcheck passes. The generator creates a private `.env` with the required `BETTER_AUTH_SECRET`; never commit that file.
+
+Prefer canonical `PAPERWORK_*` environment variables for new deployments. Selected legacy `PAPERCLIP_*` variables remain fallback inputs for compatibility, and a non-empty canonical value wins when both are set. See [Environment Variables](docs/deploy/environment-variables.md) for the exact matrix.
+
+Or manually for local development:
 
 ```bash
 git clone https://github.com/insightflo/paperwork-runtime.git
@@ -224,8 +247,6 @@ pnpm dev
 ```
 
 This starts the API server at `http://localhost:3200`; the board UI is served from the same port in dev middleware mode. An embedded PostgreSQL database is created automatically - no setup required.
-
-> **Requirements:** Node.js 24.x, pnpm 9.15+
 
 <br/>
 

@@ -33,6 +33,7 @@ import {
 } from "../config/home.js";
 import { bootstrapCeoInvite } from "./auth-bootstrap-ceo.js";
 import { printPaperclipCliBanner } from "../utils/banner.js";
+import { formatOnboardConfigSummary, formatOnboardDryRun, formatOnboardSummary } from "./onboard-summary.js";
 
 type SetupMode = "quickstart" | "advanced";
 
@@ -40,6 +41,7 @@ type OnboardOptions = {
   config?: string;
   run?: boolean;
   yes?: boolean;
+  dryRun?: boolean;
   invokedByRun?: boolean;
 };
 
@@ -396,16 +398,6 @@ export async function onboard(opts: OnboardOptions): Promise<void> {
     }
   }
 
-  const jwtSecret = ensureAgentJwtSecret(configPath);
-  const envFilePath = resolveAgentJwtEnvFile(configPath);
-  if (jwtSecret.created) {
-    p.log.success(`Created ${pc.cyan("PAPERCLIP_AGENT_JWT_SECRET")} in ${pc.dim(envFilePath)}`);
-  } else if (process.env.PAPERCLIP_AGENT_JWT_SECRET?.trim()) {
-    p.log.info(`Using existing ${pc.cyan("PAPERCLIP_AGENT_JWT_SECRET")} from environment`);
-  } else {
-    p.log.info(`Using existing ${pc.cyan("PAPERCLIP_AGENT_JWT_SECRET")} in ${pc.dim(envFilePath)}`);
-  }
-
   const config: PaperclipConfig = {
     $meta: {
       version: 1,
@@ -421,6 +413,22 @@ export async function onboard(opts: OnboardOptions): Promise<void> {
     secrets,
   };
 
+  if (opts.dryRun) {
+    p.note(formatOnboardDryRun(config, configPath), "Dry run: planned configuration");
+    p.outro("Dry run complete — no files written.");
+    return;
+  }
+
+  const jwtSecret = ensureAgentJwtSecret(configPath);
+  const envFilePath = resolveAgentJwtEnvFile(configPath);
+  if (jwtSecret.created) {
+    p.log.success(`Created ${pc.cyan("PAPERCLIP_AGENT_JWT_SECRET")} in ${pc.dim(envFilePath)}`);
+  } else if (process.env.PAPERCLIP_AGENT_JWT_SECRET?.trim()) {
+    p.log.info(`Using existing ${pc.cyan("PAPERCLIP_AGENT_JWT_SECRET")} from environment`);
+  } else {
+    p.log.info(`Using existing ${pc.cyan("PAPERCLIP_AGENT_JWT_SECRET")} in ${pc.dim(envFilePath)}`);
+  }
+
   const keyResult = ensureLocalSecretsKeyFile(config, configPath);
   if (keyResult.status === "created") {
     p.log.success(`Created local secrets key file at ${pc.dim(keyResult.path)}`);
@@ -430,28 +438,16 @@ export async function onboard(opts: OnboardOptions): Promise<void> {
 
   writeConfig(config, opts.config);
 
+  p.note(formatOnboardConfigSummary(config), "Configuration saved");
+  const hostForUrl = server.host === "0.0.0.0" || server.host === "::" ? "127.0.0.1" : server.host;
   p.note(
-    [
-      `Database: ${database.mode}`,
-      llm ? `LLM: ${llm.provider}` : "LLM: not configured",
-      `Logging: ${logging.mode} -> ${logging.logDir}`,
-      `Server: ${server.deploymentMode}/${server.exposure} @ ${server.host}:${server.port}`,
-      `Allowed hosts: ${server.allowedHostnames.length > 0 ? server.allowedHostnames.join(", ") : "(loopback only)"}`,
-      `Auth URL mode: ${auth.baseUrlMode}${auth.publicBaseUrl ? ` (${auth.publicBaseUrl})` : ""}`,
-      `Storage: ${storage.provider}`,
-      `Secrets: ${secrets.provider} (strict mode ${secrets.strictMode ? "on" : "off"})`,
-      "Agent auth: PAPERCLIP_AGENT_JWT_SECRET configured",
-    ].join("\n"),
-    "Configuration saved",
-  );
-
-  p.note(
-    [
-      `Run: ${pc.cyan("paperwork run")}`,
-      `Reconfigure later: ${pc.cyan("paperwork configure")}`,
-      `Diagnose setup: ${pc.cyan("paperwork doctor")}`,
-    ].join("\n"),
-    "Next commands",
+    formatOnboardSummary({
+      baseUrl: `http://${hostForUrl}:${server.port}`,
+      deploymentMode: server.deploymentMode,
+      exposure: server.exposure,
+      configPath,
+    }),
+    "Next steps",
   );
 
   if (canCreateBootstrapInviteImmediately({ database, server })) {
