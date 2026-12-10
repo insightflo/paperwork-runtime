@@ -2,6 +2,7 @@ import type { Db } from "@paperwork/db";
 import { createAuditLogCleanupJob } from "./audit-log-cleanup.js";
 import { createDiskPressureWatcherJob } from "./disk-retention/disk-pressure.js";
 import { createDiskRetentionJob } from "./disk-retention/index.js";
+import { createHeartbeatRunArchiveJob } from "./heartbeat-run-archive.js";
 import { createHeartbeatRunOutputRetentionJob } from "./heartbeat-run-output-retention.js";
 import { createDeliveryRetryWorker } from "./srb/delivery-retry-worker.js";
 import { createNonceCleanupJob } from "./srb/nonce-cleanup.js";
@@ -23,6 +24,7 @@ export function registerMaintenanceJobs(
     ["srb-nonce-cleanup", createNonceCleanupJob(db)],
     ["audit-log-cleanup", createAuditLogCleanupJob(db)],
     ["heartbeat-run-output-retention", createHeartbeatRunOutputRetentionJob(db)],
+    ["heartbeat-run-archive", createHeartbeatRunArchiveJob(db)],
     ["disk-retention", createDiskRetentionJob(db)],
     ["disk-pressure-watcher", createDiskPressureWatcherJob(db)],
   ];
