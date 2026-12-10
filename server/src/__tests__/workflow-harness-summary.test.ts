@@ -241,6 +241,8 @@ describe("buildWorkflowRunHarnessSummary", () => {
       totalSteps: 0,
       completedSteps: 0,
       failedSteps: 0,
+      skippedSteps: 0,
+      resolvedSteps: 0,
       stalledSteps: 0,
       evaluatedAt: NOW.toISOString(),
     });
