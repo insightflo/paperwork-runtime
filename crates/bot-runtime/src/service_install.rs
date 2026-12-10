@@ -1,11 +1,12 @@
 //! Deterministic config and OS service-unit generators for personal endpoint
-//! installation. Pure logic plus one file write; standalone so tests can
+//! installation. Pure logic plus owner-only file writes; standalone so tests can
 //! include this file by path without wiring it into lib.rs.
-
 use serde_json::json;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Command;
 
 /// Everything needed to install one personal endpoint bot.
 pub struct EndpointInitConfig {
@@ -20,21 +21,14 @@ pub struct EndpointInitConfig {
 /// except plain `http://` on loopback hosts (`127.0.0.1` / `localhost`) for
 /// local development. Rejects empty strings, whitespace, and control chars.
 pub fn validate_server_url(url: &str) -> Result<String, String> {
-    if url.is_empty() {
-        return Err("server url is empty".to_string());
-    }
+    if url.is_empty() { return Err("server url is empty".to_string()); }
     for ch in url.chars() {
         if ch.is_whitespace() || ch.is_control() {
-            return Err(format!(
-                "server url contains whitespace or control character: {ch:?}"
-            ));
+            return Err(format!("server url contains whitespace or control character: {ch:?}"));
         }
     }
-    if url.starts_with("https://") || is_local_http(url) {
-        Ok(url.to_string())
-    } else {
-        Err("server url must use https:// (or http://127.0.0.1 / http://localhost for local dev)"
-            .to_string())
+    if url.starts_with("https://") || is_local_http(url) { Ok(url.to_string()) } else {
+        Err("server url must use https:// (or http://127.0.0.1 / http://localhost for local dev)".to_string())
     }
 }
 
@@ -42,49 +36,41 @@ pub fn validate_server_url(url: &str) -> Result<String, String> {
 /// the prefix must be followed by end-of-string, `:port`, or `/path`.
 fn is_local_http(url: &str) -> bool {
     ["http://127.0.0.1", "http://localhost"].iter().any(|host| {
-        url.strip_prefix(host).is_some_and(|rest| {
-            rest.is_empty() || rest.starts_with(':') || rest.starts_with('/')
-        })
+        url.strip_prefix(host).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
     })
 }
 
-/// Write the endpoint JSON config atomically-safe: create missing parent dirs
-/// as owner-only (`0700` on Unix), then write the file with `0600` on Unix
-/// before any content is placed in it.
-pub fn write_endpoint_config(
-    path: &Path,
-    server_url: &str,
-    endpoint_name: &str,
-    allowed_folders: &[String],
-) -> Result<(), String> {
+/// Write the endpoint JSON config with owner-only permissions/ACL.
+pub fn write_endpoint_config(path: &Path, server_url: &str, endpoint_name: &str, allowed_folders: &[String]) -> Result<(), String> {
     let server_url = validate_server_url(server_url)?;
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            create_private_dir(parent)?;
-        }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { create_private_dir(parent)?; }
+    let value = json!({ "server_url": server_url, "endpoint_name": endpoint_name, "allowed_folders": allowed_folders });
+    let body = serde_json::to_string_pretty(&value).map_err(|e| format!("serialize endpoint config: {e}"))? + "\n";
+    write_private_file(path, body.as_bytes()).map_err(|e| format!("write endpoint config {}: {e}", path.display()))
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    let value = json!({
-        "server_url": server_url,
-        "endpoint_name": endpoint_name,
-        "allowed_folders": allowed_folders,
-    });
-    let body = serde_json::to_string_pretty(&value)
-        .map_err(|e| format!("serialize endpoint config: {e}"))?;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|e| format!("open endpoint config {}: {e}", path.display()))?;
+    let mut file = options.open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("restrict endpoint config {}: {e}", path.display()))?;
+        file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| format!("restrict {}: {e}", path.display()))?;
     }
-    file.write_all(body.as_bytes())
-        .and_then(|_| file.write_all(b"\n"))
-        .map_err(|e| format!("write endpoint config {}: {e}", path.display()))?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    result.map_err(|e| format!("write {}: {e}", path.display()))?;
+    #[cfg(windows)]
+    if let Err(error) = restrict_windows_acl(path, false) {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -104,17 +90,28 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
         }
     }
     for component in missing.iter().rev() {
-        fs::create_dir(component)
-            .map_err(|e| format!("create dir {}: {e}", component.display()))?;
-        fs::set_permissions(component, fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("restrict dir {}: {e}", component.display()))?;
+        fs::create_dir(component).map_err(|e| format!("create dir {}: {e}", component.display()))?;
+        fs::set_permissions(component, fs::Permissions::from_mode(0o700)).map_err(|e| format!("restrict dir {}: {e}", component.display()))?;
     }
     Ok(())
 }
 
 #[cfg(not(unix))]
 fn create_private_dir(dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("create dir {}: {e}", dir.display()))
+    fs::create_dir_all(dir).map_err(|e| format!("create dir {}: {e}", dir.display()))?;
+    #[cfg(windows)]
+    restrict_windows_acl(dir, true)?;
+    Ok(())
+}
+
+/// Restrict a Windows file/directory to its owner using icacls. This is
+/// fail-closed: any icacls failure is returned instead of leaving loose ACLs.
+#[cfg(windows)]
+pub fn restrict_windows_acl(path: &Path, is_dir: bool) -> Result<(), String> {
+    let grant = if is_dir { "*S-1-3-4:(OI)(CI)F" } else { "*S-1-3-4:F" };
+    let output = Command::new("icacls").arg(path).arg("/inheritance:r").arg("/grant:r").arg(grant).arg("/Q").output()
+        .map_err(|e| format!("icacls could not start for {}: {e}", path.display()))?;
+    if output.status.success() { Ok(()) } else { Err(format!("icacls failed for {} with {}", path.display(), output.status)) }
 }
 
 /// Escape a string for embedding inside XML text/attribute values.
@@ -122,19 +119,14 @@ fn xml_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
+            '&' => out.push_str("&amp;"), '<' => out.push_str("&lt;"), '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"), '\'' => out.push_str("&apos;"), _ => out.push(ch),
         }
     }
     out
 }
 
-/// Render the macOS LaunchAgent plist that starts the bot at login and keeps
-/// it alive. All user-provided paths are XML-escaped.
+/// Render the macOS LaunchAgent plist that starts endpoint-run at login.
 pub fn render_macos_launch_agent_plist(cfg: &EndpointInitConfig) -> String {
     let binary = xml_escape(&cfg.binary_path.to_string_lossy());
     let config = xml_escape(&cfg.config_path.to_string_lossy());
@@ -146,6 +138,7 @@ pub fn render_macos_launch_agent_plist(cfg: &EndpointInitConfig) -> String {
     plist.push_str("  <key>Label</key>\n  <string>si.insightflo.paperwork-bot</string>\n");
     plist.push_str("  <key>ProgramArguments</key>\n  <array>\n");
     plist.push_str(&format!("    <string>{binary}</string>\n"));
+    plist.push_str("    <string>endpoint-run</string>\n");
     plist.push_str("    <string>--config</string>\n");
     plist.push_str(&format!("    <string>{config}</string>\n"));
     plist.push_str("  </array>\n");
@@ -155,33 +148,79 @@ pub fn render_macos_launch_agent_plist(cfg: &EndpointInitConfig) -> String {
     plist
 }
 
-/// Render the `systemd --user` unit that restarts the bot on failure.
+/// Render the `systemd --user` unit that restarts endpoint-run on failure.
 pub fn render_linux_systemd_user_unit(cfg: &EndpointInitConfig) -> String {
     let binary = cfg.binary_path.to_string_lossy();
     let config = cfg.config_path.to_string_lossy();
     let name = &cfg.endpoint_name;
     format!(
         "[Unit]\nDescription=Paperwork personal endpoint bot ({name})\nAfter=network-online.target\n\n\
-         [Service]\nExecStart=\"{binary}\" --config \"{config}\"\nRestart=on-failure\nRestartSec=5\n\n\
+         [Service]\nExecStart=\"{binary}\" endpoint-run --config \"{config}\"\nRestart=on-failure\nRestartSec=5\n\n\
          [Install]\nWantedBy=default.target\n"
     )
 }
 
 /// Escape `'` for embedding inside a single-quoted PowerShell string.
-fn powershell_quote(value: &str) -> String {
-    value.replace('\'', "''")
-}
+fn powershell_quote(value: &str) -> String { value.replace('\'', "''") }
 
-/// Render the PowerShell snippet that registers a Windows scheduled task
-/// starting the bot at user logon.
+/// Render the PowerShell script that registers a Windows scheduled task
+/// starting endpoint-run at user logon. Paths with spaces remain quoted.
 pub fn render_windows_task_script(cfg: &EndpointInitConfig) -> String {
     let binary = powershell_quote(&cfg.binary_path.to_string_lossy());
     let config = powershell_quote(&cfg.config_path.to_string_lossy());
     let name = powershell_quote(&cfg.endpoint_name);
     format!(
-        "$action = New-ScheduledTaskAction -Execute '{binary}' -Argument '--config ''{config}'''\n\
+        "$ErrorActionPreference = 'Stop'\n\
+         $action = New-ScheduledTaskAction -Execute '{binary}' -Argument 'endpoint-run --config \"{config}\"'\n\
          $trigger = New-ScheduledTaskTrigger -AtLogOn\n\
-         Register-ScheduledTask -TaskName 'PaperworkBot' -Action $action -Trigger $trigger \
+         Register-ScheduledTask -TaskName 'PaperworkBot' -Action $action -Trigger $trigger -Force \
          -Description 'Paperwork personal endpoint bot ({name})' | Out-Null\n"
     )
+}
+
+fn validate_service_input(os: &str, cfg: &EndpointInitConfig) -> Result<(), String> {
+    if !matches!(os, "macos" | "linux" | "windows") { return Err(format!("invalid --os {os:?}; expected macos|linux|windows")); }
+    validate_server_url(&cfg.server_url)?;
+    if cfg.endpoint_name.trim().is_empty() { return Err("endpoint name must not be empty".into()); }
+    for path in [&cfg.binary_path, &cfg.config_path] {
+        if path.to_string_lossy().chars().any(|c| c == '"' || c.is_control()) {
+            return Err("service binary/config paths must not contain double quotes or control characters".into());
+        }
+    }
+    Ok(())
+}
+
+fn service_file_name(os: &str) -> &'static str {
+    match os {
+        "macos" => "si.insightflo.paperwork-bot.plist",
+        "linux" => "paperwork-bot.service",
+        _ => "install-paperwork-bot-task.ps1",
+    }
+}
+fn default_service_dir(os: &str) -> Result<PathBuf, String> {
+    let home_key = if os == "windows" { "LOCALAPPDATA" } else { "HOME" };
+    let home = std::env::var_os(home_key).or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or_else(|| "cannot determine home directory; pass --service-dir".to_string())?;
+    let home = PathBuf::from(home);
+    Ok(match os {
+        "macos" => home.join("Library").join("LaunchAgents"),
+        "linux" => home.join(".config").join("systemd").join("user"),
+        _ => home.join("Paperwork"),
+    })
+}
+
+/// Render and install one owner-only OS service file, creating the target
+/// directory when needed. Loading/registering it with the OS is separate.
+pub fn install_service_file(os: &str, cfg: &EndpointInitConfig, service_dir: Option<&Path>) -> Result<(PathBuf, String), String> {
+    validate_service_input(os, cfg)?;
+    let dir = service_dir.map(PathBuf::from).map(Ok).unwrap_or_else(|| default_service_dir(os))?;
+    create_private_dir(&dir)?;
+    let body = match os {
+        "macos" => render_macos_launch_agent_plist(cfg),
+        "linux" => render_linux_systemd_user_unit(cfg),
+        _ => render_windows_task_script(cfg),
+    };
+    let path = dir.join(service_file_name(os));
+    write_private_file(&path, body.as_bytes())?;
+    Ok((path, body))
 }
