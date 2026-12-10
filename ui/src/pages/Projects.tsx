@@ -9,6 +9,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { StatusBadge } from "../components/StatusBadge";
 import { EmptyState } from "../components/EmptyState";
+import { EMPTY_STATE_PRESETS } from "../components/onboarding/empty-state-presets";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { Link } from "@/lib/router";
 import { formatDate, projectUrl, cn } from "../lib/utils";
@@ -228,8 +229,8 @@ export function Projects() {
       {!isLoading && projects.length === 0 && (
         <EmptyState
           icon={Hexagon}
-          message="No work contexts yet."
-          action={canWrite ? "Add Work Context" : undefined}
+          {...EMPTY_STATE_PRESETS.projectsDefault}
+          action={canWrite ? EMPTY_STATE_PRESETS.projectsDefault.action : undefined}
           onAction={canWrite ? openNewProject : undefined}
         />
       )}

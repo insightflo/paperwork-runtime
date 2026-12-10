@@ -16,6 +16,7 @@ import { formatTokens } from "../lib/utils";
 import { timeAgo } from "../lib/timeAgo";
 import { usePersistedCollapsible, usePersistedCompanyValue } from "../hooks/usePersistedCollapsible";
 import { EmptyState } from "../components/EmptyState";
+import { EMPTY_STATE_PRESETS } from "../components/onboarding/empty-state-presets";
 import { StatusIcon } from "../components/StatusIcon";
 import { PriorityIcon } from "../components/PriorityIcon";
 import { StatusBadge } from "../components/StatusBadge";
@@ -144,10 +145,9 @@ export function Dashboard() {
   };
 
   if (!selectedCompanyId) {
-    if (companies.length === 0) {
-      return <EmptyState icon={LayoutDashboard} message="Welcome to Paperwork. Set up your first company and agent to get started." action="Get Started" onAction={openOnboarding} />;
-    }
-    return <EmptyState icon={LayoutDashboard} message="Create or select a company to view the dashboard." />;
+    return companies.length === 0
+      ? <EmptyState icon={LayoutDashboard} {...EMPTY_STATE_PRESETS.dashboardNoCompany} actionIcon={Rocket} onAction={openOnboarding} />
+      : <EmptyState icon={LayoutDashboard} {...EMPTY_STATE_PRESETS.dashboardSelectCompany} />;
   }
 
   if (isLoading) return <PageSkeleton variant="dashboard" />;

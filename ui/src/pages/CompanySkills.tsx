@@ -2,14 +2,8 @@ import { useEffect, useMemo, useState, type SVGProps } from "react";
 import { Link, useNavigate, useParams } from "@/lib/router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  CompanySkillCreateRequest,
-  CompanySkillDetail,
-  CompanySkillFileDetail,
-  CompanySkillFileInventoryEntry,
-  CompanySkillListItem,
-  CompanySkillProjectScanResult,
-  CompanySkillSourceBadge,
-  CompanySkillUpdateStatus,
+  CompanySkillCreateRequest, CompanySkillDetail, CompanySkillFileDetail, CompanySkillFileInventoryEntry,
+  CompanySkillListItem, CompanySkillProjectScanResult, CompanySkillSourceBadge, CompanySkillUpdateStatus,
 } from "@paperwork/shared";
 import { companySkillsApi } from "../api/companySkills";
 import { useCompany } from "../context/CompanyContext";
@@ -17,6 +11,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { useToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { EmptyState } from "../components/EmptyState";
+import { EMPTY_STATE_PRESETS } from "../components/onboarding/empty-state-presets";
 import { MarkdownBody } from "../components/MarkdownBody";
 import { MarkdownEditor } from "../components/MarkdownEditor";
 import { PageSkeleton } from "../components/PageSkeleton";
@@ -1203,17 +1198,19 @@ export function CompanySkills() {
             <PageSkeleton variant="list" />
           ) : skillsQuery.error ? (
             <div role="alert" className="px-4 py-6 text-sm text-destructive">{skillsQuery.error.message}</div>
+          ) : skillList.length === 0 ? (
+            <div className="p-3">
+              <EmptyState icon={Boxes} {...EMPTY_STATE_PRESETS.companySkillsDefault} action={canWrite ? EMPTY_STATE_PRESETS.companySkillsDefault.action : undefined} onAction={canWrite ? () => setCreateOpen(true) : undefined} />
+            </div>
           ) : (
             <SkillList
-              skills={skillsQuery.data ?? []}
+              skills={skillList}
               selectedSkillId={selectedSkillId}
               skillFilter={skillFilter}
               expandedSkillId={expandedSkillId}
               expandedDirs={expandedDirs}
               selectedPaths={selectedSkillId ? { [selectedSkillId]: selectedPath } : {}}
-              onToggleSkill={(currentSkillId) =>
-                setExpandedSkillId((current) => current === currentSkillId ? null : currentSkillId)
-              }
+              onToggleSkill={(currentSkillId) => setExpandedSkillId((current) => current === currentSkillId ? null : currentSkillId)}
               onToggleDir={(currentSkillId, path) => {
                 setExpandedDirs((current) => {
                   const next = new Set(current[currentSkillId] ?? []);
