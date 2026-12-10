@@ -44,6 +44,7 @@ members = [
   "crates/verdict-core",
   "crates/workflow-core",
 ]
+exclude = ["apps/paperwork-bot-desktop", "apps/paperwork-bot-desktop/src-tauri"]
 
 [workspace.package]
 license = "AGPL-3.0-only"

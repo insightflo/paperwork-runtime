@@ -157,7 +157,7 @@ describe("NavComponentsA11y", () => {
     expect(current!.textContent).toContain("Missions");
   });
 
-  it("Sidebar labels collaboration threads separately from channel configuration", async () => {
+  it("Sidebar labels collaboration threads separately from bots control plane and omits legacy channel-config link", async () => {
     await renderWith(
       <QueryClientProvider client={makeQueryClient()}>
         <Sidebar />
@@ -174,10 +174,11 @@ describe("NavComponentsA11y", () => {
       toggle!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
-    const channelConfig = host.querySelector<HTMLAnchorElement>('a[href="/channel-config"]');
-    expect(channelConfig).not.toBeNull();
-    expect(channelConfig!.textContent).toBe("Telegram");
-    expect(threads!.textContent).not.toBe(channelConfig!.textContent);
+    const bots = host.querySelector<HTMLAnchorElement>('a[href="/bots"]');
+    expect(bots).not.toBeNull();
+    expect(bots!.textContent).toBe("Bots");
+    expect(threads!.textContent).not.toBe(bots!.textContent);
+    expect(host.querySelector<HTMLAnchorElement>('a[href="/channel-config"]')).toBeNull();
   });
 
   it("CommandPalette dialog has an accessible name and a labelled search input", async () => {

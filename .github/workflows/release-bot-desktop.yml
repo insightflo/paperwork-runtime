@@ -1,0 +1,187 @@
+name: Release paperwork-bot-desktop
+
+on:
+  push:
+    tags:
+      - "bot-desktop/v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Desktop release tag to publish, for example bot-desktop/v0.1.0
+        required: true
+        type: string
+      dry_run:
+        description: Build, test, and package without publishing a GitHub Release
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-bot-desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+          - os: macos-14
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Mandatory pre-package Rust test gate
+        run: cargo test --manifest-path apps/paperwork-bot-desktop/src-tauri/Cargo.toml
+
+      - name: Install Tauri v2 CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build macOS desktop bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: apps/paperwork-bot-desktop/src-tauri
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE:-}" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "Apple signing secrets unset; proceeding with unsigned macOS bundle."
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          extra=()
+          [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || extra+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          cargo tauri build --features tauri-app --target "${{ matrix.target }}" --bundles dmg "${extra[@]}"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          find "target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 |
+            while IFS= read -r -d '' f; do cp "$f" "$GITHUB_WORKSPACE/dist/paperwork-bot-desktop-${{ matrix.target }}-$(basename "$f")"; done
+
+      - name: Build Windows desktop installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: apps/paperwork-bot-desktop/src-tauri
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINDOWS_CERTIFICATE) { Write-Host "Windows signing secrets unset; proceeding with unsigned Windows installers." }
+          $extra = if ($env:TAURI_SIGNING_PRIVATE_KEY) { @() } else { @('--config', '{"bundle":{"createUpdaterArtifacts":false}}') }
+          cargo tauri build --features tauri-app --target "${{ matrix.target }}" --bundles nsis,msi @extra
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\dist" | Out-Null
+          Get-ChildItem -Path "target\${{ matrix.target }}\release\bundle" -Recurse -File |
+            Where-Object { $_.Name -match '\.(exe|msi|sig)$' } |
+            ForEach-Object { Copy-Item $_.FullName "$env:GITHUB_WORKSPACE\dist\paperwork-bot-desktop-${{ matrix.target }}-$($_.Name)" }
+
+      - name: Upload target desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-desktop-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Verify checksums, manifest, and publish release
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all desktop target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bot-desktop-*
+          path: dist
+          merge-multiple: true
+
+      - name: Resolve and validate release tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+            dry_run="${{ inputs.dry_run }}"
+          else
+            tag="$GITHUB_REF_NAME"
+            dry_run="false"
+          fi
+          printf '%s' "$tag" | grep -Eq '^bot-desktop/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || {
+            echo "release tag must match bot-desktop/v<major>.<minor>.<patch>[-prerelease]: $tag" >&2; exit 1
+          }
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "DRY_RUN=$dry_run" >> "$GITHUB_ENV"
+
+      - name: Generate latest.json updater manifest and SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.RELEASE_TAG;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const files = fs.readdirSync("dist").filter((f) => f !== "SHA256SUMS.txt" && f !== "latest.json" && !f.endsWith(".sig"));
+            const map = [
+              ["darwin-aarch64", "aarch64-apple-darwin"],
+              ["darwin-x86_64", "x86_64-apple-darwin"],
+              ["windows-x86_64", "x86_64-pc-windows-msvc"],
+              ["windows-aarch64", "aarch64-pc-windows-msvc"],
+            ];
+            const platforms = {};
+            for (const [key, triple] of map) {
+              const asset = files.find((f) => f.includes(triple) && f.endsWith(".app.tar.gz")) || files.find((f) => f.includes(triple));
+              if (!asset) continue;
+              const sig = fs.existsSync(`dist/${asset}.sig`) ? fs.readFileSync(`dist/${asset}.sig`, "utf8").trim() : "";
+              platforms[key] = { signature: sig, url: `https://github.com/${repo}/releases/download/${tag}/${asset}` };
+            }
+            const manifest = { version: tag.replace(/^bot-desktop\/v/, ""), notes: `Paperwork Bot desktop release ${tag}`, pub_date: new Date().toISOString(), platforms };
+            fs.writeFileSync("dist/latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          (cd dist && rm -f SHA256SUMS.txt && sha256sum -- * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry run: would publish $RELEASE_TAG with:"
+            ls -1 dist
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$RELEASE_TAG" \
+            --notes "Paperwork Bot desktop release $RELEASE_TAG. Verify installers with SHA256SUMS.txt before installation."

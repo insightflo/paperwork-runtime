@@ -43,7 +43,7 @@
 //!   script) as raw text on stdout for direct redirection into the service file.
 
 mod cli_daemon;
-mod endpoint_setup;
+use paperwork_bot_runtime::endpoint_setup;
 
 use cli_daemon::{cmd_daemon, cmd_heartbeat, cmd_inbound, DaemonTransportMode};
 use paperwork_bot_runtime::client::{

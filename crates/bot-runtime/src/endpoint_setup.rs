@@ -14,13 +14,13 @@ fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 fn home_text() -> Option<String> { home_dir().map(|p| p.to_string_lossy().into_owned()).filter(|v| !v.is_empty()) }
-fn default_config_path() -> Result<PathBuf, String> {
+pub fn default_config_path() -> Result<PathBuf, String> {
     home_dir().map(|h| h.join(".paperwork").join("endpoint.json")).ok_or_else(|| "cannot determine home directory; pass --config <path>".into())
 }
-fn default_cred_path() -> Result<PathBuf, String> {
+pub fn default_cred_path() -> Result<PathBuf, String> {
     home_dir().map(|h| h.join(".paperwork").join("credentials.json")).ok_or_else(|| "cannot determine home directory; pass --cred <path>".into())
 }
-fn default_name() -> String {
+pub fn default_name() -> String {
     env::var("HOSTNAME").or_else(|_| env::var("COMPUTERNAME")).unwrap_or_else(|_| "my-device".into())
         .split('.').next().filter(|s| !s.trim().is_empty()).unwrap_or("my-device").to_string()
 }
@@ -28,11 +28,11 @@ fn find_flag(args: &[String], name: &str) -> Option<String> { args.windows(2).fi
 fn require_flag(args: &[String], name: &str) -> Result<String, String> { find_flag(args, name).ok_or_else(|| format!("missing required flag {name}")) }
 fn collect_flags(args: &[String], name: &str) -> Vec<String> { args.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect() }
 /// Validate and expand one `path[:ro|rw]` grant before any storage or use.
-pub(crate) fn parse_and_expand_folder_grant(raw: &str) -> Result<String, String> {
+pub fn parse_and_expand_folder_grant(raw: &str) -> Result<String, String> {
     parse_and_expand_folder_grant_with_home(raw, home_text().as_deref())
 }
 /// Pure implementation of folder-grant parsing, home expansion, and rejection.
-pub(crate) fn parse_and_expand_folder_grant_with_home(raw: &str, home: Option<&str>) -> Result<String, String> {
+pub fn parse_and_expand_folder_grant_with_home(raw: &str, home: Option<&str>) -> Result<String, String> {
     let (path, mode) = split_folder_mode(raw)?;
     let expanded = expand_home_prefix(path, home)?;
     validate_expanded_folder(&expanded)?;
@@ -76,9 +76,9 @@ fn validate_expanded_folder(path: &str) -> Result<(), String> {
     if path.split(['/', '\\']).any(|segment| segment == "..") { return Err("folder path must not contain .. traversal segments".into()); }
     Ok(())
 }
-pub(crate) fn is_valid_sha256_hex(value: &str) -> bool { value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) }
+pub fn is_valid_sha256_hex(value: &str) -> bool { value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) }
 /// Publish secret-bearing bytes only after private temp-file creation and fsync.
-pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     paperwork_bot_runtime::service_install::create_private_dir(parent)?;
@@ -99,7 +99,7 @@ pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), Stri
     if let Err(error) = paperwork_bot_runtime::service_install::restrict_windows_acl(path, false) { let _ = std::fs::remove_file(path); return Err(error); }
     Ok(())
 }
-fn execute_pair(server: &str, code: String, cred_path: &Path, token_path: &Path, allowed_folders: Vec<String>) -> Result<Value, String> {
+pub fn execute_pair(server: &str, code: String, cred_path: &Path, token_path: &Path, allowed_folders: Vec<String>) -> Result<Value, String> {
     let server = validate_server_url(server)?;
     if endpoint_file_path(token_path)? == endpoint_file_path(cred_path)? { return Err("token and credential paths must differ".into()); }
     let pair_url = EndpointUrls::new(&server)?.pair_url();
@@ -136,7 +136,7 @@ fn validate_pair_flags(args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
-pub(crate) fn cmd_endpoint_pair(args: &[String]) -> Result<Value, String> {
+pub fn cmd_endpoint_pair(args: &[String]) -> Result<Value, String> {
     validate_pair_flags(args)?;
     let server = require_flag(args, "--server")?;
     let code = normalize_pairing_code(&require_flag(args, "--code")?)?;
@@ -179,7 +179,7 @@ fn run_loader(command: &mut Command, label: &str) -> Result<(), String> {
     let output = command.output().map_err(|e| format!("{label} could not start: {e}"))?;
     if output.status.success() { Ok(()) } else { Err(format!("{label} exited with {}", output.status)) }
 }
-fn load_service(os: &str, service_path: &Path) -> Result<(), String> {
+pub fn load_service(os: &str, service_path: &Path) -> Result<(), String> {
     match os {
         "macos" => {
             let uid = Command::new("id").arg("-u").output().map_err(|e| format!("id -u could not start: {e}"))?;
@@ -202,7 +202,7 @@ fn service_load_state(os: &str, service_path: &Path, skipped: bool) -> (bool, Op
     if skipped { return (false, Some("service load skipped by --no-load or --service-dir".into())); }
     match load_service(os, service_path) { Ok(()) => (true, None), Err(error) => (false, Some(error)) }
 }
-pub(crate) fn cmd_setup(args: &[String]) -> Result<Value, String> {
+pub fn cmd_setup(args: &[String]) -> Result<Value, String> {
     let opts = parse_setup_args(args)?;
     let server = validate_server_url(&opts.server.expect("required server"))?;
     let code = normalize_pairing_code(&opts.code.expect("required code"))?;
@@ -237,7 +237,7 @@ pub(crate) fn cmd_setup(args: &[String]) -> Result<Value, String> {
     if let Some(warning) = service_warning { summary["serviceLoadWarning"] = json!(warning); }
     Ok(summary)
 }
-pub(crate) fn cmd_install_service(args: &[String]) -> Result<Value, String> {
+pub fn cmd_install_service(args: &[String]) -> Result<Value, String> {
     let os = require_flag(args, "--os")?;
     if !matches!(os.as_str(), "macos" | "linux" | "windows") { return Err(format!("invalid --os {os:?}; expected macos|linux|windows")); }
     let server = validate_server_url(&require_flag(args, "--server")?)?;

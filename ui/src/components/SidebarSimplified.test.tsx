@@ -106,13 +106,11 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     expect(link("/RES/quality")).not.toBeNull();
   });
 
-  it("keeps personal endpoints and telegram inside the expanded tools section and hides stub menus", async () => {
+  it("hides duplicate personal-endpoints and channel-config links even when expanded", async () => {
     await renderSidebar();
-    const destinations = [
-      ["/RES/personal-endpoints", "개인 단말 봇"],
-      ["/channel-config", "Telegram"],
-    ] as const;
-    for (const [href] of destinations) expect(link(href)).toBeNull();
+    const hiddenLegacy = ["/RES/personal-endpoints", "/channel-config"] as const;
+    for (const href of hiddenLegacy) expect(link(href)).toBeNull();
+    expect(link("/RES/bots")).toBeNull();
     expect(link("/channels")?.textContent).toBe("Threads");
     expect(Array.from(host.querySelectorAll('nav[aria-label="워크스페이스"] a'), (item) => item.textContent))
       .toEqual(["Threads", "Missions", "Agents", "Settings"]);
@@ -121,15 +119,14 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
       toolsToggle().dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     const contentId = toolsToggle().getAttribute("aria-controls")!;
-    for (const [href, label] of destinations) {
-      expect(link(href)?.textContent).toBe(label);
-      expect(document.getElementById(contentId)?.contains(link(href))).toBe(true);
-    }
+    expect(link("/RES/bots")?.textContent).toBe("Bots");
+    expect(document.getElementById(contentId)?.contains(link("/RES/bots"))).toBe(true);
+    for (const href of hiddenLegacy) expect(link(href)).toBeNull();
     expect(link("/RES/learning-review")).toBeNull();
     expect(link("/RES/workspace-primitives")).toBeNull();
   });
 
-  it.each(["/RES/personal-endpoints"])(
+  it.each(["/RES/bots"])(
     "shows the active dot on %s only while tools are collapsed",
     async (pathname) => {
       window.history.replaceState({}, "", pathname);
@@ -181,6 +178,6 @@ describe("SidebarSimplified (Stage 31B W2)", () => {
     });
     expect(link("/RES/dashboard")).not.toBeNull();
     expect(link("/CHANNEL-CONFIG/dashboard")).toBeNull();
-    expect(link("/channel-config")?.getAttribute("aria-current")).toBe("page");
+    expect(link("/channel-config")).toBeNull();
   });
 });
