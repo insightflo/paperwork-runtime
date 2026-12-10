@@ -33,6 +33,9 @@ A blank canonical value is treated as unset and falls back cleanly. When both na
 | `PAPERWORK_SECRETS_MASTER_KEY_FILE` | `PAPERCLIP_SECRETS_MASTER_KEY_FILE` | Local secrets key file path |
 | `PAPERWORK_STORAGE_PROVIDER` | `PAPERCLIP_STORAGE_PROVIDER` | Storage provider selection |
 | `PAPERWORK_DB_BACKUP_ENABLED` | `PAPERCLIP_DB_BACKUP_ENABLED` | Scheduled backup enablement |
+| `PAPERWORK_LOG_DIR` | `PAPERCLIP_LOG_DIR` | Server log directory (`server.log` and rotated segments) |
+| `PAPERWORK_RUN_LOG_BASE_PATH` | `PAPERCLIP_RUN_LOG_BASE_PATH` / `RUN_LOG_BASE_PATH` | Base directory for heartbeat run logs |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_DAYS` | `PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS` | Heartbeat run output truncation retention window |
 
 The detailed reference below keeps the legacy names because they are still accepted. Prefer the canonical form for new Docker and server deployments. Migration is not yet universal: CLI-only overrides such as `PAPERCLIP_CONTEXT` and runtime listener internals such as `PAPERCLIP_LISTEN_HOST`/`PAPERCLIP_LISTEN_PORT` remain legacy-only unless a section explicitly documents a canonical replacement.
 
@@ -161,7 +164,9 @@ Truncates the `result_json` stdout/stderr of terminal heartbeat runs older than 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS` | `7` | Age (days) after which terminal run outputs are truncated. `0` or `off` disables the job. Non-numeric or below 1 (other than 0) falls back to the default with a warning. |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_DAYS` | `7` | Age (days) after which terminal run outputs are truncated (legacy fallback: `PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS`). `0`, `off`, or `false` disables the job. Non-numeric or below 1 (other than 0) falls back to the default with a warning. |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_INTERVAL_MS` | `86400000` (24h) | Run output truncation sweep interval (clamped to `60000`..`2592000000`, i.e. 1m..30d). |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_INITIAL_DELAY_MS` | `300000` (5m) | Startup delay before the first truncation sweep (clamped to `0`..`86400000`, i.e. 0..24h). |
 
 ## Heartbeat Scheduler
 
@@ -190,12 +195,76 @@ Truncates the `result_json` stdout/stderr of terminal heartbeat runs older than 
 | `CLAUDE_CONFIG_DIR` | — | Claude Code config directory |
 | `CODEX_HOME` | — | Codex home directory |
 
-## Logging & Run Records
+## Logging & Log Archive
+
+All log-archiving switches are **opt-in (`false` by default)** and **fail-closed**: archive files are written atomically (mode `0600`, `fsync` + rename, plus a `.sha256` checksum sidecar), and if an archive write fails, source rows or log files are kept intact instead of deleted/quarantined. Domain-specific `PAPERWORK_<DOMAIN>_ARCHIVE_*` settings override the unified `PAPERWORK_LOG_ARCHIVE_*` defaults. Already-compressed `.ndjson.gz` run logs are archived losslessly without double-gzipping.
+
+### Log Levels & Directories
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `RUN_LOG_BASE_PATH` | — | Base path for heartbeat run logs |
-| `WORKSPACE_OPERATION_LOG_BASE_PATH` | — | Base path for workspace operation logs |
+| `PAPERWORK_LOG_LEVEL` | `debug` | Root Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`; fallback: `LOG_LEVEL`). When set, applies to both console and file outputs unless overridden. |
+| `PAPERWORK_LOG_CONSOLE_LEVEL` | `info` (or `PAPERWORK_LOG_LEVEL`) | Console output Pino log level. |
+| `PAPERWORK_LOG_FILE_LEVEL` | `debug` (or `PAPERWORK_LOG_LEVEL`) | File (`server.log`) Pino log level. |
+| `PAPERWORK_LOG_DIR` | `<instanceRoot>/logs` | Log output directory (legacy fallback: `PAPERCLIP_LOG_DIR`, then config `logging.logDir`). |
+| `PAPERWORK_RUN_LOG_BASE_PATH` | `<instanceRoot>/data/run-logs` | Base path for heartbeat run logs (legacy fallbacks: `PAPERCLIP_RUN_LOG_BASE_PATH`, `RUN_LOG_BASE_PATH`). |
+| `WORKSPACE_OPERATION_LOG_BASE_PATH` | — | Base path for workspace operation logs. |
+
+### Unified Archive Defaults
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAPERWORK_LOG_ARCHIVE_ENABLED` | `false` | Master opt-in switch for log archiving across audit, heartbeat, service-log, and run-log domains. |
+| `PAPERWORK_LOG_ARCHIVE_DIR` | `<instanceRoot>/data/archives` | Base directory for archives; domains default to `<dir>/<domain>` (`audit-logs`, `heartbeat-runs`, `service-logs`, `run-logs`). |
+| `PAPERWORK_LOG_ARCHIVE_COMPRESS` | `true` | Gzip-compress newly archived files (`.ndjson.gz` / `.log.gz` + `.sha256`). |
+| `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` | `0` | Days to retain archive files before pruning (`0` = keep forever, clamped to `0..3650`). |
+
+### Heartbeat Run Archive
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAPERWORK_HEARTBEAT_ARCHIVE_ENABLED` | inherits `PAPERWORK_LOG_ARCHIVE_ENABLED` (`false`) | Opt-in archive-before-delete for terminal `heartbeat_runs` older than the retention window (skips while DB backup is active). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_DIR` | `<archiveDir>/heartbeat-runs` | Output directory override for heartbeat run archives. |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_COMPRESS` | inherits `PAPERWORK_LOG_ARCHIVE_COMPRESS` (`true`) | Gzip-compress heartbeat run archives. |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_RETENTION_DAYS` | inherits `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` (`0`) | Days before pruning expired heartbeat run archives (`0` = keep forever, max `3650`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_DAYS` | `90` | Age (days, min `30`) before terminal heartbeat runs become eligible for archive-and-delete. |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_BATCH_SIZE` | `100` | Runs archived per batch (`1..500`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_MAX_BATCHES` | `10` | Maximum batches per archive cycle (`1..100`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_INTERVAL_MS` | `21600000` (6h) | Archive cycle interval (clamped to `1m..7d`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_INITIAL_DELAY_MS` | `600000` (10m) | Startup delay before the first archive cycle (clamped to `0..24h`). |
+
+### Audit Log Cleanup & Archive
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAPERWORK_AUDIT_LOG_CLEANUP_ENABLED` | `true` | Enable periodic TTL cleanup of audit log tables. |
+| `PAPERWORK_AUDIT_LOG_CLEANUP_INTERVAL_MS` | `3600000` (1h) | Audit cleanup sweep interval (clamped to `1m..7d`). |
+| `PAPERWORK_AUDIT_LOG_WORKTREE_TTL_DAYS` | `90` | Retention days for `worktree_audit_log` (`1..3650`). |
+| `PAPERWORK_AUDIT_LOG_TOOL_TTL_DAYS` | `90` | Retention days for `tool_audit_log` (`1..3650`). |
+| `PAPERWORK_AUDIT_LOG_SRB_TTL_DAYS` | `30` | Retention days for `srb_delivery_log` (`1..3650`). |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_ENABLED` | inherits `PAPERWORK_LOG_ARCHIVE_ENABLED` (`false`) | Opt-in NDJSON archive of expired audit rows before deletion (fail-closed on write error). |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_DIR` | `<archiveDir>/audit-logs` | Output directory override for audit log archives. |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_COMPRESS` | inherits `PAPERWORK_LOG_ARCHIVE_COMPRESS` (`true`) | Gzip-compress audit log archives. |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_RETENTION_DAYS` | inherits `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` (`0`) | Days before pruning expired audit log archives (`0` = keep forever, max `3650`). |
+
+### Service Log, Run Log & Disk Retention Controls
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_ENABLED` | inherits `PAPERWORK_LOG_ARCHIVE_ENABLED` (`false`) | Opt-in atomic archive of expired rotated `server.log.*` files before quarantine/deletion (fail-closed on write error). |
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_DIR` | `<archiveDir>/service-logs` | Output directory override for service log archives. |
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_COMPRESS` | inherits `PAPERWORK_LOG_ARCHIVE_COMPRESS` (`true`) | Gzip-compress archived service logs as `.log.gz`. |
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_RETENTION_DAYS` | inherits `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` (`0`) | Days before pruning expired service log archives (`0` = keep forever, max `3650`). |
+| `PAPERWORK_RUN_LOG_ARCHIVE_ENABLED` | inherits `PAPERWORK_LOG_ARCHIVE_ENABLED` (`false`) | Opt-in atomic archive of expired `.ndjson` / `.ndjson.gz` run logs before unlink (never double-gzips `.gz`; fail-closed on write error). |
+| `PAPERWORK_RUN_LOG_ARCHIVE_DIR` | `<archiveDir>/run-logs` | Output directory override for run log archives. |
+| `PAPERWORK_RUN_LOG_ARCHIVE_COMPRESS` | inherits `PAPERWORK_LOG_ARCHIVE_COMPRESS` (`true`) | Gzip-compress archived `.ndjson` run logs (`.ndjson.gz` files are written verbatim with `.sha256`). |
+| `PAPERWORK_RUN_LOG_ARCHIVE_RETENTION_DAYS` | inherits `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` (`0`) | Days before pruning expired run log archives (`0` = keep forever, max `3650`). |
+| `PAPERWORK_DISK_RETENTION_ENABLED` | `true` | Enable scheduled disk retention sweeps (legacy fallback: `PAPERCLIP_DISK_RETENTION_ENABLED`). |
+| `PAPERWORK_DISK_RETENTION_INTERVAL_MS` | `86400000` (24h) | Scheduled disk retention sweep interval (clamped to `1m..30d`). |
+| `PAPERWORK_DISK_RETENTION_INITIAL_DELAY_MS` | `600000` (10m) | Startup delay before the first disk retention sweep (clamped to `0..24h`). |
+| `PAPERWORK_DISK_RETENTION_SERVICE_LOG_DAYS` | `14` | Retention days for rotated `server.log.*` segments (`0` disables; legacy: `PAPERCLIP_DISK_RETENTION_SERVICE_LOG_DAYS`). |
+| `PAPERWORK_DISK_RETENTION_SERVICE_LOG_MAX_MB` | `256` | Active `server.log` rotation threshold in MiB (`0` disables; legacy: `PAPERCLIP_DISK_RETENTION_SERVICE_LOG_MAX_MB`). |
+| `PAPERWORK_DISK_RETENTION_QUARANTINE_GRACE_DAYS` | `7` | Quarantine grace period before permanent deletion (`0..90`; legacy: `PAPERCLIP_DISK_RETENTION_QUARANTINE_GRACE_DAYS`). |
 
 ## Worktrees
 

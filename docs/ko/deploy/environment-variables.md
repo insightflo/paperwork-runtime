@@ -33,6 +33,9 @@ Paperwork는 설정을 표준 `PAPERWORK_*` 이름으로 이전하고 있습니�
 | `PAPERWORK_SECRETS_MASTER_KEY_FILE` | `PAPERCLIP_SECRETS_MASTER_KEY_FILE` | 로컬 시크릿 키 파일 경로 |
 | `PAPERWORK_STORAGE_PROVIDER` | `PAPERCLIP_STORAGE_PROVIDER` | 스토리지 제공자 선택 |
 | `PAPERWORK_DB_BACKUP_ENABLED` | `PAPERCLIP_DB_BACKUP_ENABLED` | 예약 백업 활성화 |
+| `PAPERWORK_LOG_DIR` | `PAPERCLIP_LOG_DIR` | 서버 로그 디렉터리(`server.log` 및 로테이션 파일) |
+| `PAPERWORK_RUN_LOG_BASE_PATH` | `PAPERCLIP_RUN_LOG_BASE_PATH` / `RUN_LOG_BASE_PATH` | 하트비트 런 로그 기본 디렉터리 |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_DAYS` | `PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS` | 하트비트 실행 출력 절단 보존 기간 |
 
 아래 상세 참조는 레거시 이름이 아직 허용되므로 레거시 이름을 유지합니다. 새 Docker와 서버 배포에는 표준 형태를 우선 사용하세요. 마이그레이션은 아직 전체에 적용되지 않았습니다. `PAPERCLIP_CONTEXT` 같은 CLI 전용 재정의와 `PAPERCLIP_LISTEN_HOST`/`PAPERCLIP_LISTEN_PORT` 같은 런타임 listener 내부 값은 해당 섹션에 표준 대체가 명시되지 않는 한 레거시 전용으로 남아 있습니다.
 
@@ -161,7 +164,9 @@ Compose 전용 변수:
 
 | 변수 | 기본값 | 설명 |
 |----------|---------|-------------|
-| `PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS` | `7` | 종결 실행 출력을 절단하기까지의 보존 일수. `0` 또는 `off` 면 비활성화. 숫자가 아니거나 1 미만(0 제외)이면 경고와 함께 기본값으로 돌아간다. |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_DAYS` | `7` | 종결 실행 출력을 절단하기까지의 보존 일수(레거시 fallback: `PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS`). `0`, `off`, `false`이면 비활성화. 숫자가 아니거나 1 미만(0 제외)이면 경고와 함께 기본값으로 돌아간다. |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_INTERVAL_MS` | `86400000` (24시간) | 실행 출력 절단 작업 주기(`60000`..`2592000000`, 즉 1분..30일 범위로 클램핑). |
+| `PAPERWORK_RUN_OUTPUT_RETENTION_INITIAL_DELAY_MS` | `300000` (5분) | 기동 후 첫 절단 작업까지의 초기 지연(`0`..`86400000`, 즉 0..24시간 범위로 클램핑). |
 
 ## 하트비트 스케줄러
 
@@ -189,12 +194,76 @@ Compose 전용 변수:
 | `CLAUDE_CONFIG_DIR` | — | Claude Code 설정 디렉터리 |
 | `CODEX_HOME` | — | Codex 홈 디렉터리 |
 
-## 로깅 및 런 레코드
+## 로깅 및 로그 아카이브
+
+모든 로그 아카이브 스위치는 **옵트인(기본값 `false`)** 이며 **fail-closed** 로 동작합니다. 아카이브 파일은 원자적으로 기록되며(`0600` 권한, `fsync` + rename, `.sha256` 체크섬 사이드카 포함), 아카이브 쓰기에 실패하면 원본 레코드나 로그 파일을 삭제·격리하지 않고 보존합니다. 도메인별 `PAPERWORK_<DOMAIN>_ARCHIVE_*` 변수는 통합 `PAPERWORK_LOG_ARCHIVE_*` 기본값을 재정의합니다. 이미 압축된 `.ndjson.gz` 런 로그는 이중 gzip 없이 무손실로 아카이브됩니다.
+
+### 로그 레벨 및 디렉터리
 
 | 변수 | 기본값 | 설명 |
 |----------|---------|-------------|
-| `RUN_LOG_BASE_PATH` | — | 하트비트 런 로그의 기본 경로 |
-| `WORKSPACE_OPERATION_LOG_BASE_PATH` | — | 워크스페이스 운영 로그의 기본 경로 |
+| `PAPERWORK_LOG_LEVEL` | `debug` | 루트 Pino 로그 레벨(`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`; fallback: `LOG_LEVEL`). 설정 시 별도 재정의가 없으면 콘솔·파일 출력 모두의 기본 레벨로 적용됩니다. |
+| `PAPERWORK_LOG_CONSOLE_LEVEL` | `info` (또는 `PAPERWORK_LOG_LEVEL`) | 콘솔 출력 Pino 로그 레벨. |
+| `PAPERWORK_LOG_FILE_LEVEL` | `debug` (또는 `PAPERWORK_LOG_LEVEL`) | 파일(`server.log`) Pino 로그 레벨. |
+| `PAPERWORK_LOG_DIR` | `<instanceRoot>/logs` | 로그 출력 디렉터리(레거시 fallback: `PAPERCLIP_LOG_DIR`, 이후 설정 파일 `logging.logDir`). |
+| `PAPERWORK_RUN_LOG_BASE_PATH` | `<instanceRoot>/data/run-logs` | 하트비트 런 로그의 기본 경로(레거시 fallback: `PAPERCLIP_RUN_LOG_BASE_PATH`, `RUN_LOG_BASE_PATH`). |
+| `WORKSPACE_OPERATION_LOG_BASE_PATH` | — | 워크스페이스 운영 로그의 기본 경로. |
+
+### 통합 아카이브 기본 설정
+
+| 변수 | 기본값 | 설명 |
+|----------|---------|-------------|
+| `PAPERWORK_LOG_ARCHIVE_ENABLED` | `false` | 감사·하트비트·서비스 로그·런 로그 도메인 전반의 마스터 옵트인 아카이브 스위치. |
+| `PAPERWORK_LOG_ARCHIVE_DIR` | `<instanceRoot>/data/archives` | 아카이브 기본 디렉터리. 각 도메인은 기본적으로 `<dir>/<domain>`(`audit-logs`, `heartbeat-runs`, `service-logs`, `run-logs`) 하위를 사용합니다. |
+| `PAPERWORK_LOG_ARCHIVE_COMPRESS` | `true` | 새로 작성하는 아카이브 파일을 gzip 압축(`.ndjson.gz` / `.log.gz` + `.sha256`). |
+| `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` | `0` | 만료된 아카이브 파일을 정리하기까지의 보존 일수(`0` = 영구 보존, `0..3650` 클램핑). |
+
+### 하트비트 런 아카이브
+
+| 변수 | 기본값 | 설명 |
+|----------|---------|-------------|
+| `PAPERWORK_HEARTBEAT_ARCHIVE_ENABLED` | `PAPERWORK_LOG_ARCHIVE_ENABLED` 상속 (`false`) | 보존 기간을 넘은 종결 `heartbeat_runs` 를 삭제 전 아카이브하는 옵트인 스위치(DB 백업 중에는 건너뜀). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_DIR` | `<archiveDir>/heartbeat-runs` | 하트비트 런 아카이브 출력 디렉터리 재정의. |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_COMPRESS` | `PAPERWORK_LOG_ARCHIVE_COMPRESS` 상속 (`true`) | 하트비트 런 아카이브 gzip 압축 여부. |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_RETENTION_DAYS` | `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` 상속 (`0`) | 만료된 하트비트 런 아카이브 정리 일수(`0` = 영구 보존, 최대 `3650`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_DAYS` | `90` | 종결 하트비트 런을 아카이브 후 삭제할 기준 일수(최소 `30`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_BATCH_SIZE` | `100` | 배치당 아카이브할 실행 수(`1..500`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_MAX_BATCHES` | `10` | 사이클당 최대 배치 수(`1..100`). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_INTERVAL_MS` | `21600000` (6시간) | 아카이브 사이클 실행 간격(`1m..7d` 클램핑). |
+| `PAPERWORK_HEARTBEAT_ARCHIVE_INITIAL_DELAY_MS` | `600000` (10분) | 기동 후 첫 아카이브 사이클까지의 초기 지연(`0..24h` 클램핑). |
+
+### 감사 로그 정리 및 아카이브
+
+| 변수 | 기본값 | 설명 |
+|----------|---------|-------------|
+| `PAPERWORK_AUDIT_LOG_CLEANUP_ENABLED` | `true` | 감사 로그 테이블의 주기적 TTL 정리 활성화. |
+| `PAPERWORK_AUDIT_LOG_CLEANUP_INTERVAL_MS` | `3600000` (1시간) | 감사 로그 정리 실행 간격(`1m..7d` 클램핑). |
+| `PAPERWORK_AUDIT_LOG_WORKTREE_TTL_DAYS` | `90` | `worktree_audit_log` 보존 일수(`1..3650`). |
+| `PAPERWORK_AUDIT_LOG_TOOL_TTL_DAYS` | `90` | `tool_audit_log` 보존 일수(`1..3650`). |
+| `PAPERWORK_AUDIT_LOG_SRB_TTL_DAYS` | `30` | `srb_delivery_log` 보존 일수(`1..3650`). |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_ENABLED` | `PAPERWORK_LOG_ARCHIVE_ENABLED` 상속 (`false`) | 만료된 감사 로그 행을 삭제 전 NDJSON으로 아카이브하는 옵트인 스위치(쓰기 실패 시 fail-closed). |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_DIR` | `<archiveDir>/audit-logs` | 감사 로그 아카이브 출력 디렉터리 재정의. |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_COMPRESS` | `PAPERWORK_LOG_ARCHIVE_COMPRESS` 상속 (`true`) | 감사 로그 아카이브 gzip 압축 여부. |
+| `PAPERWORK_AUDIT_LOG_ARCHIVE_RETENTION_DAYS` | `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` 상속 (`0`) | 만료된 감사 로그 아카이브 정리 일수(`0` = 영구 보존, 최대 `3650`). |
+
+### 서비스 로그·런 로그 및 디스크 보존 제어
+
+| 변수 | 기본값 | 설명 |
+|----------|---------|-------------|
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_ENABLED` | `PAPERWORK_LOG_ARCHIVE_ENABLED` 상속 (`false`) | 만료된 로테이션 `server.log.*` 파일을 격리·삭제 전 원자적으로 아카이브하는 옵트인 스위치(쓰기 실패 시 fail-closed). |
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_DIR` | `<archiveDir>/service-logs` | 서비스 로그 아카이브 출력 디렉터리 재정의. |
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_COMPRESS` | `PAPERWORK_LOG_ARCHIVE_COMPRESS` 상속 (`true`) | 서비스 로그 아카이브를 `.log.gz` 로 압축. |
+| `PAPERWORK_SERVICE_LOG_ARCHIVE_RETENTION_DAYS` | `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` 상속 (`0`) | 만료된 서비스 로그 아카이브 정리 일수(`0` = 영구 보존, 최대 `3650`). |
+| `PAPERWORK_RUN_LOG_ARCHIVE_ENABLED` | `PAPERWORK_LOG_ARCHIVE_ENABLED` 상속 (`false`) | 만료된 `.ndjson` / `.ndjson.gz` 런 로그를 삭제 전 원자적으로 아카이브하는 옵트인 스위치(`.gz` 이중 압축 금지, 쓰기 실패 시 fail-closed). |
+| `PAPERWORK_RUN_LOG_ARCHIVE_DIR` | `<archiveDir>/run-logs` | 런 로그 아카이브 출력 디렉터리 재정의. |
+| `PAPERWORK_RUN_LOG_ARCHIVE_COMPRESS` | `PAPERWORK_LOG_ARCHIVE_COMPRESS` 상속 (`true`) | `.ndjson` 런 로그 아카이브 gzip 압축 여부(`.ndjson.gz` 파일은 원본 그대로 + `.sha256` 기록). |
+| `PAPERWORK_RUN_LOG_ARCHIVE_RETENTION_DAYS` | `PAPERWORK_LOG_ARCHIVE_RETENTION_DAYS` 상속 (`0`) | 만료된 런 로그 아카이브 정리 일수(`0` = 영구 보존, 최대 `3650`). |
+| `PAPERWORK_DISK_RETENTION_ENABLED` | `true` | 예약 디스크 보존 스윕 활성화(레거시 fallback: `PAPERCLIP_DISK_RETENTION_ENABLED`). |
+| `PAPERWORK_DISK_RETENTION_INTERVAL_MS` | `86400000` (24시간) | 예약 디스크 보존 스윕 간격(`1m..30d` 클램핑). |
+| `PAPERWORK_DISK_RETENTION_INITIAL_DELAY_MS` | `600000` (10분) | 기동 후 첫 디스크 보존 스윕까지의 초기 지연(`0..24h` 클램핑). |
+| `PAPERWORK_DISK_RETENTION_SERVICE_LOG_DAYS` | `14` | 로테이션 `server.log.*` 보존 일수(`0`이면 비활성화; 레거시: `PAPERCLIP_DISK_RETENTION_SERVICE_LOG_DAYS`). |
+| `PAPERWORK_DISK_RETENTION_SERVICE_LOG_MAX_MB` | `256` | 활성 `server.log` 로테이션 임계 크기 MiB(`0`이면 비활성화; 레거시: `PAPERCLIP_DISK_RETENTION_SERVICE_LOG_MAX_MB`). |
+| `PAPERWORK_DISK_RETENTION_QUARANTINE_GRACE_DAYS` | `7` | 영구 삭제 전 격리 유예 일수(`0..90`; 레거시: `PAPERCLIP_DISK_RETENTION_QUARANTINE_GRACE_DAYS`). |
 
 ## 워크트리
 
