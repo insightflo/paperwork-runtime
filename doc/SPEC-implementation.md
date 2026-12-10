@@ -703,6 +703,20 @@ Side effects:
 - Permission-management routes require `users:manage_permissions`, except for local trusted board context and instance-admin bypass.
 - Mutating direct user grants, permission groups, group membership, and group grants writes to `activity_log`.
 
+### 9.1.1.1 Scoped Permission Grants (RBAC Phase 2)
+
+- `principal_permission_grants` persists `scope` (`jsonb`, nullable) and `scope_key` (`text NOT NULL DEFAULT 'company'`) with a 5-column unique index `(company_id, principal_type, principal_id, permission_key, scope_key)` so a principal can hold multiple distinct scoped grants on the same `permission_key` without Postgres NULL-uniqueness collisions.
+- Supported canonical `PermissionScope` kinds:
+  - `company`: stored atomically as `scope = null`, `scope_key = 'company'` (covers all targets in the company).
+  - `project`: `{ kind: "project", projectId: <uuid> }`, `scope_key = 'project:<uuid>'`.
+  - `agent_subtree`: `{ kind: "agent_subtree", rootAgentId: <uuid> }`, `scope_key = 'agent_subtree:<uuid>'`.
+- Migration backfill and write validation are fail-closed: unrecognized or malformed persisted JSONB `scope` values backfill to `'invalid:' || id::text` (never granting company-wide access and never colliding on the unique index), malformed write inputs fail with `400`, and duplicate `(permissionKey, scopeKey)` entries in one write payload fail with `400`.
+- Scoped evaluation uses `canUserInScope` (board users, combining direct + active group grants) and `hasPermissionInScope` (agents):
+  - Company-wide checks (`canUser` / `hasPermission`, or `canUserInScope` with an empty target `{}`) only match `scope_key = 'company'` (zero scope-leak from project/subtree grants).
+  - Task assignment routes accept either `tasks:assign` or `tasks:assign_scope` against `{ projectId, agentId }`; agent display state (`canAssignTasks`) only reports `true` for company-wide `tasks:assign`.
+  - `agent_subtree` resolution runs a company-scoped PostgreSQL `WITH RECURSIVE` CTE with cycle guard (`NOT (a.id = ANY(tree.path))`) and depth cap `32`.
+- Scoped delegate non-escalation: non-admin delegates holding `users:manage_permissions` can only grant permissions or add users to groups whose every `(permissionKey, scopeKey)` is covered by the delegate's own effective scopes (`company` covers all; `project:P` covers `project:P`; `agent_subtree:R` covers `agent_subtree:D` only when `D ∈ subtree(R)`). `users:manage_permissions` remains non-delegable and non-group-inheritable.
+
 ## 9.2 Agent Auth
 
 - Bearer API key mapped to one agent and company
