@@ -290,7 +290,7 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
     : undefined;
 
   return (
-    <div data-testid="enterprise-bots-page" className="space-y-3 tabular-nums">
+    <div data-testid="enterprise-bots-page" className="min-w-0 max-w-full overflow-x-clip space-y-3 tabular-nums">
       {inRouter && !initialTab && <RouterSearchSync onChange={syncFromSearch} />}
       <div className="cockpit-strip grid h-auto w-full grid-cols-2 gap-0 overflow-hidden rounded-xl border border-border bg-card px-0 shadow-xs sm:flex sm:h-10" role="group" aria-label="Enterprise bot telemetry">
         {strip.map((cell) => {
@@ -327,7 +327,7 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
           <button type="button" data-team-filter="all" aria-pressed={activeTeamId === "all"} onClick={() => { setTeamFilter("all"); setConfirmDeleteTeamId(null); }} className={TAB_CLASS}>전체 팀</button>
           {mergedTeams.map((t) => <button key={t.id} type="button" data-team-filter={t.id} aria-pressed={activeTeamId === t.id} onClick={() => { setTeamFilter(t.id); setConfirmDeleteTeamId(null); }} className={TAB_CLASS}>{t.name}</button>)}
           {canAdmin && activeTeam && (confirmDeleteTeamId === activeTeam.id ? (
-            <span data-delete-team-confirm className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-destructive">
+            <span data-delete-team-confirm className="ml-auto inline-flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-destructive">
               <span>"{activeTeam.name}" 삭제할까요?</span>
               <button type="button" onClick={() => setConfirmDeleteTeamId(null)} className={ACTION_BTN_CLASS}>취소</button>
               <button type="button" data-confirm-delete-team disabled={busyAction !== null} onClick={() => void handleDeleteTeamAction(activeTeam.id)} className={DANGER_BTN_CLASS}>삭제 확인</button>
@@ -354,7 +354,7 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
         </div>
       )}
       {loadError && (
-        <div role="alert" className={`${PANEL_CLASS} flex items-center justify-between gap-3 px-4 py-3 text-xs text-destructive`}>
+        <div role="alert" className={`${PANEL_CLASS} flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-destructive`}>
           <span>엔터프라이즈 봇 로드 실패: {loadError}</span>
           {onRetry && <button type="button" onClick={onRetry} className={ACTION_BTN_CLASS}><RefreshCw className="h-3.5 w-3.5" aria-hidden />다시 시도</button>}
         </div>
@@ -365,14 +365,14 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
         {activeTab === "external-channels" && <BotControlPlaneExternalChannelsTab companyId={companyId} />}
         {isCockpitTab(activeTab) && (
           <div className="space-y-3">
-            <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,58%)_minmax(0,42%)] xl:items-start">
+            <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,58%)_minmax(0,42%)] xl:items-start">
               <div data-testid="enterprise-bots-list" aria-live="polite" className={`${PANEL_CLASS} min-w-0 p-3`}>
                 {isLoading ? (
                   <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">엔터프라이즈 봇 로드 중...</div>
                 ) : list.length === 0 ? (
                   <EmptyState icon={meta.icon} message={q ? "검색 결과가 없습니다." : meta.empty} />
                 ) : (
-                  <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
+                  <div className="grid gap-2.5 grid-cols-1 min-w-0 sm:grid-cols-2 2xl:grid-cols-3">
                     {list.map((item) => {
                       const active = item.id === currentId;
                       const chPending = "members" in item ? data.pendingApprovals.filter((p) => p.channelId === item.id).length : 0;

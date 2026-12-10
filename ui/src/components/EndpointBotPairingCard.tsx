@@ -64,6 +64,10 @@ function buildWindowsCommand(origin: string, name: string, folderArg: string, co
   return `$env:PAPERWORK_SERVER_URL=${quotePowerShell(origin)}; $env:PAPERWORK_BOT_NAME=${quotePowerShell(name)}; $env:PAPERWORK_BOT_FOLDER=${quotePowerShell(folderArg)}${codePart}; irm ${PS1_INSTALLER_URL} | iex`;
 }
 
+function buildDesktopDeepLink(origin: string, code: string): string {
+  return `paperwork-bot://pair?server=${encodeURIComponent(origin)}&code=${encodeURIComponent(code)}`;
+}
+
 function formatRemaining(expiresAtMs: number, nowMs: number) {
   const diffSec = Math.floor((expiresAtMs - nowMs) / 1000);
   if (diffSec <= 0) return "만료됨";
@@ -125,6 +129,7 @@ export function EndpointBotPairingCard({
   const nameValue = controlledName ? botName : localName;
   const folderValue = controlledFolder ? folderPath : localFolder;
   const trimmedCode = pairingCode?.trim() || null;
+  const isCodeExpired = pairingExpiresAtMs !== null && pairingExpiresAtMs <= nowMs;
   const latestInputs = useRef({ name: "", folder: "" });
   latestInputs.current = { name: nameValue.trim(), folder: folderValue.trim() };
 
@@ -230,6 +235,19 @@ export function EndpointBotPairingCard({
               ) : (
                 <span className="text-xs text-muted-foreground">2단계 · 코드를 발급하면 아래 설치 명령에 자동으로 포함됩니다.</span>
               )}
+            </div>
+          )}
+
+          {trimmedCode && !isCodeExpired && (
+            <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs">
+              <a
+                href={buildDesktopDeepLink(origin, trimmedCode)}
+                data-desktop-deep-link
+                className="inline-flex h-8 shrink-0 items-center rounded-md bg-primary px-3 font-medium text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                데스크톱 앱으로 연결
+              </a>
+              <span className="text-muted-foreground">연결 전 데스크톱 앱에서 허용 폴더 접근 권한을 확인합니다.</span>
             </div>
           )}
 
