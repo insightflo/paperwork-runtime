@@ -260,4 +260,29 @@ describe("PersonalEndpoints", () => {
     expect(container.textContent).toContain("정책 차단");
     expect(container.textContent).toContain("policy denied");
   });
+
+  it("syncs install card fields with pairing form and auto-injects issued pairing code into install command", async () => {
+    listMock.mockResolvedValue([]);
+    codeMock.mockResolvedValue({ code: "ABCD23", expiresAtMs: Date.now() + 600_000 });
+    await renderPage();
+    const cardName = container.querySelector<HTMLInputElement>('input[aria-label="단말 이름"]')!;
+    const cardFolder = container.querySelector<HTMLInputElement>('input[aria-label="허용 작업 폴더"]')!;
+    const formName = container.querySelector<HTMLInputElement>('input[aria-label="페어링 봇 이름"]')!;
+    const formFolder = container.querySelector<HTMLInputElement>('input[aria-label="페어링 허용 폴더"]')!;
+
+    await setInput(cardName, "studio-book");
+    await setInput(cardFolder, "/Users/me/Studio");
+    expect(formName.value).toBe("studio-book");
+    expect(formFolder.value).toBe("/Users/me/Studio");
+
+    await click(issueButton());
+    expect(codeMock).toHaveBeenCalledWith("company-1", {
+      botName: "studio-book",
+      requestedFolders: [{ path: "/Users/me/Studio", mode: "ro" }],
+    });
+    expect(container.querySelectorAll("[data-pairing-code]")).toHaveLength(1);
+    const cmd = container.querySelector("[aria-label='설치 명령']")!.textContent!;
+    expect(cmd).toContain("--name studio-book --folder /Users/me/Studio --code ABCD23");
+    expect(cmd).not.toContain("bash scripts/install-paperwork-bot.sh");
+  });
 });
