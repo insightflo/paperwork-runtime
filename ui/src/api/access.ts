@@ -139,6 +139,21 @@ export type PermissionGroupDetail = PermissionGroup & {
   grants: PrincipalPermissionGrant[];
 };
 
+export type AccessMeState = {
+  signupStatus: "active" | "pending" | "suspended";
+  isInstanceAdmin: boolean;
+  companyIds: string[];
+  rolesByCompany: Record<string, string>;
+};
+export type AdminUserMembership = { companyId: string; companyName: string; membershipRole: string | null; status: string };
+export type AdminUserSummary = {
+  id: string; email: string | null; name: string | null; createdAt: string;
+  isInstanceAdmin: boolean; signupStatus: "active" | "pending" | "suspended"; memberships: AdminUserMembership[];
+};
+export type AdminUsersListResponse = {
+  users: AdminUserSummary[]; total: number; counts: { all: number; pending: number; suspended: number; active: number };
+};
+
 export const accessApi = {
   createCompanyInvite: (
     companyId: string,
@@ -252,4 +267,23 @@ export const accessApi = {
 
   cancelCliAuthChallenge: (id: string, token: string) =>
     api.post<{ cancelled: boolean; status: string }>(`/cli-auth/challenges/${id}/cancel`, { token }),
+
+  getMe: () => api.get<AccessMeState>("/access/me"),
+  listAdminUsers: (params?: { status?: "all" | "pending" | "suspended" | "active"; search?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.search) qs.set("search", params.search);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString();
+    return api.get<AdminUsersListResponse>(`/admin/users${suffix ? `?${suffix}` : ""}`);
+  },
+  approveAdminUser: (userId: string, body: { companyId: string; role: "viewer" | "member" | "admin" | "owner"; reactivateSuspended?: boolean }) =>
+    api.post<CompanyMembership>(`/admin/users/${encodeURIComponent(userId)}/approve`, body),
+  promoteInstanceAdmin: (userId: string) =>
+    api.post<{ id: string; userId: string; role: string }>(`/admin/users/${encodeURIComponent(userId)}/promote-instance-admin`, {}),
+  demoteInstanceAdmin: (userId: string) =>
+    api.post<{ id: string; userId: string; role: string }>(`/admin/users/${encodeURIComponent(userId)}/demote-instance-admin`, {}),
+  updateUserCompanyAccess: (userId: string, companyIds: string[]) =>
+    api.put<CompanyMembership[]>(`/admin/users/${encodeURIComponent(userId)}/company-access`, { companyIds }),
 };
