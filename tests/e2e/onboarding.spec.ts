@@ -24,10 +24,18 @@ test.describe("Onboarding wizard", () => {
   test("completes full wizard flow", async ({ page }) => {
     await page.goto("/");
 
-    const wizardHeading = page.getByRole("heading", { name: "회사 이름 설정" });
-    const newCompanyBtn = page.getByRole("button", { name: "New Company" });
+    const wizardDialog = page.locator(
+      '[role="dialog"][aria-labelledby="onboarding-wizard-title"]'
+    );
+    const wizardHeading = wizardDialog.getByRole("heading", {
+      name: "회사 이름 설정",
+      exact: true,
+    });
+    const newCompanyBtn = page
+      .getByRole("button", { name: "New Company", exact: true })
+      .first();
 
-    await expect(wizardHeading.or(newCompanyBtn)).toBeVisible({
+    await expect(wizardHeading.or(newCompanyBtn).first()).toBeVisible({
       timeout: 15_000,
     });
 
@@ -37,33 +45,55 @@ test.describe("Onboarding wizard", () => {
 
     await expect(wizardHeading).toBeVisible({ timeout: 5_000 });
 
-    const companyNameInput = page.getByLabel("회사 이름");
+    const companyNameInput = page.getByRole("textbox", {
+      name: "회사 이름",
+      exact: true,
+    });
     await companyNameInput.fill(COMPANY_NAME);
 
-    await page.getByRole("button", { name: "다음", exact: true }).click();
+    await wizardDialog.getByRole("button", { name: "다음", exact: true }).click();
 
     await expect(
-      page.getByRole("heading", { name: "첫 에이전트 만들기" })
+      wizardDialog.getByRole("heading", {
+        name: "첫 에이전트 만들기",
+        exact: true,
+      })
     ).toBeVisible({ timeout: 10_000 });
 
-    const agentNameInput = page.getByLabel("에이전트 이름");
+    const agentNameInput = page.getByRole("textbox", {
+      name: "에이전트 이름",
+      exact: true,
+    });
     await expect(agentNameInput).toHaveValue(AGENT_NAME);
 
     await expect(
-      page.locator("button", { hasText: "Claude Code" })
+      wizardDialog
+        .getByRole("group", { name: "어댑터 유형", exact: true })
+        .getByRole("button", { name: /Claude Code/ })
+        .first()
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "추가 어댑터 보기" }).click();
-    await expect(page.getByRole("button", { name: "Process" })).toHaveCount(0);
+    await wizardDialog
+      .getByRole("button", { name: "추가 어댑터 보기", exact: true })
+      .click();
+    await expect(
+      wizardDialog.getByRole("button", { name: "Process" })
+    ).toHaveCount(0);
 
-    await page.getByRole("button", { name: "다음", exact: true }).click();
+    await wizardDialog.getByRole("button", { name: "다음", exact: true }).click();
 
     // In CI without local `claude` CLI installed, Step 2 probe returns status="fail"
     // and surfaces the Round 6 probe-failure confirmation gate ("무시하고 계속").
-    const step3Heading = page.getByRole("heading", { name: "첫 작업 지정" });
-    const proceedAnywayBtn = page.getByRole("button", { name: "무시하고 계속" });
+    const step3Heading = wizardDialog.getByRole("heading", {
+      name: "첫 작업 지정",
+      exact: true,
+    });
+    const proceedAnywayBtn = wizardDialog.getByRole("button", {
+      name: "무시하고 계속",
+      exact: true,
+    });
 
-    await expect(step3Heading.or(proceedAnywayBtn)).toBeVisible({
+    await expect(step3Heading.or(proceedAnywayBtn).first()).toBeVisible({
       timeout: 20_000,
     });
 
@@ -73,22 +103,33 @@ test.describe("Onboarding wizard", () => {
 
     await expect(step3Heading).toBeVisible({ timeout: 10_000 });
 
-    const taskTitleInput = page.getByLabel("작업 제목");
+    const taskTitleInput = page.getByRole("textbox", {
+      name: "작업 제목",
+      exact: true,
+    });
     await taskTitleInput.clear();
     await taskTitleInput.fill(TASK_TITLE);
 
-    await page.getByRole("button", { name: "다음", exact: true }).click();
+    await wizardDialog.getByRole("button", { name: "다음", exact: true }).click();
 
     await expect(
-      page.getByRole("heading", { name: "실행 준비 완료" })
+      wizardDialog.getByRole("heading", { name: "실행 준비 완료", exact: true })
     ).toBeVisible({ timeout: 10_000 });
 
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText(COMPANY_NAME, { exact: true })).toBeVisible();
-    await expect(dialog.getByText(AGENT_NAME, { exact: true })).toBeVisible();
-    await expect(dialog.getByText(TASK_TITLE, { exact: true })).toBeVisible();
+    const summaryPanel = wizardDialog.getByRole("tabpanel");
+    await expect(
+      summaryPanel.getByText(COMPANY_NAME, { exact: true }).first()
+    ).toBeVisible();
+    await expect(
+      summaryPanel.getByText(AGENT_NAME, { exact: true }).first()
+    ).toBeVisible();
+    await expect(
+      summaryPanel.getByText(TASK_TITLE, { exact: true }).first()
+    ).toBeVisible();
 
-    await page.getByRole("button", { name: "작업 생성 및 시작" }).click();
+    await wizardDialog
+      .getByRole("button", { name: "작업 생성 및 시작", exact: true })
+      .click();
 
     await expect(page).toHaveURL(/\/issues\//, { timeout: 15_000 });
 
