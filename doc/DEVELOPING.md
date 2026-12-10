@@ -50,6 +50,29 @@ If Node was changed after dependencies were installed, rebuild `re2` under the a
 npm run rebuild --prefix node_modules/.pnpm/re2@1.24.0/node_modules/re2
 ```
 
+## Rust Workspace Build
+
+Rust helper binaries are built from the workspace and staged back into each crate's `target/release` directory:
+
+```sh
+bash scripts/build-rust-workspace.sh
+```
+
+The script uses the shared Cargo target cache from `scripts/resolve-shared-cargo-target.sh`, runs `cargo build --release --workspace --locked`, and fails if any expected release artifact is missing. CI uses the same script before test shards download the staged binaries.
+
+## CI Verification Commands
+
+The real CI checks are script-backed rather than ad hoc commands:
+
+```sh
+node scripts/ci-typecheck.mjs
+node scripts/ci-vitest-shard.mjs --list-shard 1/8
+PAPERCLIP_CI_EXCLUDE_SERIAL_SUITES=1 node scripts/ci-vitest-shard.mjs --run-shard 1/8 --manifest-out /tmp/paperwork-shard-1.json
+pnpm check:onboarding-isolation
+```
+
+`ci-typecheck.mjs` runs workspace typechecks in dependency-topology order with incremental cache files. `ci-vitest-shard.mjs` uses deterministic LPT-weighted sharding; CI runs shards `1/8` through `8/8` and verifies their manifests. `check:onboarding-isolation` is the install/onboarding isolation gate (`scripts/check-onboarding-isolation-gate.mjs`) and defaults to `--mode onboarding --base origin/main`.
+
 ## Dependency Lockfile Policy
 
 GitHub Actions owns `pnpm-lock.yaml`.
@@ -112,27 +135,42 @@ pnpm paperclipai run
 2. `paperclipai doctor` with repair enabled
 3. starts the server when checks pass
 
-## Docker Quickstart (No local Node install)
+## Docker Quickstart (No local install)
 
-Build and run papercompany in Docker:
+Create a Compose `.env` first. Both Compose files require `BETTER_AUTH_SECRET` and fail closed when it is missing:
 
 ```sh
-docker build -t paperclip-local .
-docker run --name paperclip \
-  -p 3200:3200 \
-  -e HOST=0.0.0.0 \
-  -e PAPERCLIP_HOME=/paperclip \
-  -v "$(pwd)/data/docker-paperclip:/paperclip" \
-  paperclip-local
+node scripts/generate-env.mjs --yes
 ```
 
-Or use Compose:
+Run the recommended full Compose stack (PostgreSQL 17 plus the papercompany server on `3100:3100`):
+
+```sh
+docker compose up --build
+```
+
+Open `http://localhost:3100/get-started` after the database healthcheck passes and the server starts.
+
+For a single-container embedded-PostgreSQL deployment, use quickstart Compose:
 
 ```sh
 docker compose -f docker-compose.quickstart.yml up --build
 ```
 
-See `doc/DOCKER.md` for API key wiring (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) and persistence details.
+Manual build/run also uses container port `3100`:
+
+```sh
+docker build -t paperwork-local .
+docker run --name paperwork \
+  -p 3100:3100 \
+  -e HOST=0.0.0.0 \
+  -e PAPERWORK_HOME=/paperclip \
+  -e BETTER_AUTH_SECRET=<64-hex-secret> \
+  -v "$(pwd)/data/docker-paperclip:/paperclip" \
+  paperwork-local
+```
+
+See `doc/DOCKER.md` for public URL, API key wiring (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`), and persistence details.
 
 ## Docker For Untrusted PR Review
 
