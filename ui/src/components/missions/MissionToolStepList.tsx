@@ -96,7 +96,15 @@ export function MissionToolStepList({ workflowRuns, selectedToolStepKey, onSelec
   if (!activeRun) return null;
 
   const toolSteps = activeRun.steps.filter((step) => step.type === "tool");
-  const completedCount = toolSteps.filter((step) => resolveToolStepPhase(step) === "completed").length;
+  const hasFailure =
+    activeRun.status === "failed" ||
+    activeRun.status === "cancelled" ||
+    (activeRun.progress?.failedSteps ?? 0) > 0 ||
+    toolSteps.some((step) => resolveToolStepPhase(step) === "failed");
+  const completedCount = toolSteps.filter((step) => {
+    const phase = resolveToolStepPhase(step);
+    return phase === "completed" || (!hasFailure && phase === "skipped");
+  }).length;
   const activeCount = toolSteps.filter((step) => ACTIVE_PHASES.has(resolveToolStepPhase(step))).length;
 
   return (

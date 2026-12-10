@@ -38,6 +38,7 @@ import {
   splitMissionSort,
   useMissionsUrlSync,
 } from "../lib/missions-url-sync";
+import { formatStepProgressLabel, resolveMissionProgress } from "../lib/mission-progress";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { normalizeQueueItems, queueItemLabel } from "../components/QueuePanel";
@@ -406,10 +407,8 @@ export function Missions() {
   });
 
   const previewRun = useMemo(() => pickPreviewRun(previewRuns), [previewRuns]);
-  const totalSteps = previewRun?.progress.totalSteps ?? 0;
-  const completedSteps = previewRun?.progress.completedSteps ?? 0;
+  const runProgress = resolveMissionProgress(previewRun?.progress, previewRun?.status);
   const steps = previewRun?.steps ?? [];
-  const progressPct = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
   const linkedIssues = Array.isArray(previewIssues) ? previewIssues : [];
 
   const currentSortValue = sortValue;
@@ -1016,7 +1015,7 @@ export function Missions() {
                         Step progress
                       </dt>
                       <dd className="font-mono font-semibold text-foreground tabular-nums">
-                        {completedSteps}/{totalSteps} · {progressPct}%
+                        {formatStepProgressLabel(runProgress)}
                       </dd>
                     </div>
                     <div className="rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 dark:border-white/[0.06] dark:bg-white/[0.03]">
@@ -1081,17 +1080,17 @@ export function Missions() {
                         {previewRun?.workflowName ? `Workflow · ${previewRun.workflowName}` : "Step progress"}
                       </span>
                       <span className="font-mono text-[11px] font-bold tabular-nums">
-                        {completedSteps}/{totalSteps} · {progressPct}%
+                        {formatStepProgressLabel(runProgress)}
                       </span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                       <div
                         className={`h-full rounded-full transition-[width] ${
-                          totalSteps > 0 && completedSteps === totalSteps
+                          runProgress.isFullyResolved
                             ? PROGRESS_BAR_CLASS.complete
                             : PROGRESS_BAR_CLASS.active
                         }`}
-                        style={{ width: `${progressPct}%` }}
+                        style={{ width: `${runProgress.progressPct}%` }}
                       />
                     </div>
                     {previewLoading ? (

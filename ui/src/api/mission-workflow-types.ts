@@ -100,6 +100,8 @@ export interface MissionWorkflowRunProgress {
   completedSteps: number;
   failedSteps: number;
   skippedSteps: number;
+  resolvedSteps?: number;
+  progressPct?: number;
 }
 
 export interface MissionWorkflowRun {

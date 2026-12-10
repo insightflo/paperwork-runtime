@@ -938,7 +938,7 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
         workflowName: workflowName ?? null,
         stepRuns: rawStepRuns,
         steps,
-        progress: buildWorkflowRunProgress(steps),
+        progress: buildWorkflowRunProgress(steps, { runStatus: run.status, stepRuns: rawStepRuns }),
       };
     });
 
@@ -1096,7 +1096,7 @@ export function missionService(db: Db, deps: MissionServiceDeps = {}) {
         workflowName: asTrimmedString(runData.workflowName) ?? asTrimmedString(definitionData.name),
         stepRuns: rawStepRunRows,
         steps,
-        progress: buildWorkflowRunProgress(steps),
+        progress: buildWorkflowRunProgress(steps, { runStatus: run.status }),
       };
     });
 
