@@ -43,16 +43,16 @@ const feedback = {
   InviteLanding: ["Invalid invite token.", "Loading invite...", "Invite not available",
     "The first instance admin is now configured.", "Your request is pending admin approval.",
     "Sign in or create an account before submitting", "error", "acceptMutation.isPending"],
-  BoardClaim: ["Invalid board claim URL.", "Loading claim challenge...", "statusQuery.error instanceof Error",
+  BoardClaim: ["Invalid board claim URL.", "Loading claim challenge...", 'getSafeBoardClaimError(statusQuery.error, "status")',
     "Claim challenge unavailable.", "This instance is now linked", "Sign in or create an account, then return",
-    "claimMutation.error instanceof Error", "claimMutation.isPending"],
+    'getSafeBoardClaimError(claimMutation.error, "claim")', "claimMutation.isPending"],
 };
 
 describe.each(Object.entries(feedback))("%s accessibility", (page, messages) => {
   const elements = parse(page);
   it("explicitly names every form control", () => {
     const controls = elements.filter((node) => ["input", "select", "textarea"].includes(opening(node).tagName.getText()));
-    expect(controls).toHaveLength(page === "MyIssues" ? 1 : page === "InviteLanding" ? 3 : 0);
+    expect(controls).toHaveLength(page === "InviteLanding" ? 3 : 1);
     for (const control of controls) {
       const id = value(control, "id");
       const labels = elements.filter((node) => opening(node).tagName.getText() === "label"
