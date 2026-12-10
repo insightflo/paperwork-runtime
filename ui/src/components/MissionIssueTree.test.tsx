@@ -50,12 +50,26 @@ const missionIssues = [
     createdAt: new Date("2026-06-17T02:00:00.000Z"),
   }),
   issue({
+    id: "child-late",
+    parentId: "old-parent",
+    title: "Later child sub-issue",
+    identifier: "PAP-4",
+    createdAt: new Date("2026-06-17T04:00:00.000Z"),
+  }),
+  issue({
     id: "child-running",
     parentId: "old-parent",
     title: "Todo child with live run",
     identifier: "PAP-3",
     status: "todo",
     createdAt: new Date("2026-06-17T03:00:00.000Z"),
+  }),
+  issue({
+    id: "child-early",
+    parentId: "old-parent",
+    title: "Earlier child sub-issue",
+    identifier: "PAP-5",
+    createdAt: new Date("2026-06-17T02:30:00.000Z"),
   }),
   issue({
     id: "old-parent",
@@ -127,5 +141,17 @@ describe("MissionIssueTree", () => {
     expect(html.indexOf("Todo child with live run")).toBeGreaterThan(html.indexOf("Old parent"));
     expect(html).toContain("Run running");
     expect(html).toContain("Run running by Executor");
+  });
+
+  it("sorts nested child sub-issues deterministically by createdAt ascending", () => {
+    const html = renderToStaticMarkup(<MissionIssueTree missionId="mission-1" />);
+
+    const earlyIdx = html.indexOf("Earlier child sub-issue");
+    const midIdx = html.indexOf("Todo child with live run");
+    const lateIdx = html.indexOf("Later child sub-issue");
+    expect(earlyIdx).toBeGreaterThan(html.indexOf("Old parent"));
+    expect(earlyIdx).toBeLessThan(midIdx);
+    expect(midIdx).toBeLessThan(lateIdx);
+    expect(lateIdx).toBeLessThan(html.indexOf("New parent"));
   });
 });

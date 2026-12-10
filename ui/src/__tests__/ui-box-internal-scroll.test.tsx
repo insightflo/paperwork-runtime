@@ -88,6 +88,16 @@ const SCROLL_TARGETS: ScrollTargetContract[] = [
     requiredPatterns: [/max-h-\[min\(24rem,42dvh\)\]\s+overflow-auto/],
   },
   {
+    relPath: "components/missions/MissionWorkTab.tsx",
+    minFocusableRegions: 1,
+    requiredPatterns: [
+      /max-h-\[min\(28rem,44dvh\)\]\s+overflow-y-auto/,
+      /overscroll-contain/,
+      /tabIndex=\{0\}/,
+      /aria-label="Mission work items list"/,
+    ],
+  },
+  {
     relPath: "components/missions/MissionToolStepList.tsx",
     minFocusableRegions: 1,
     requiredPatterns: [
