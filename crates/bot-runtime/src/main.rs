@@ -28,6 +28,10 @@
 //!   Prints a sorted workspace snapshot as JSON, using the default watch limits unless overridden.
 //! - `endpoint-audit --log <path> [--limit <n>]`:
 //!   Prints the latest redacted audit entries as a JSON array (default 20, oldest first).
+//! - `setup --server <url> --code <6char> [--name <endpoint>] [--folder <path[:ro|rw]>]`:
+//!   Writes the unified endpoint config, pairs the device, runs doctor, and optionally installs service.
+//! - `install-service --os <macos|linux|windows> --server <url> --name <endpoint> [--binary <path>] [--config <path>]`:
+//!   Writes the OS service file and optionally registers/loads it.
 //! - `endpoint-pair --server <url> --code <6char> [--cred <path>] [--token-file <path>] [--folder <path[:ro|rw]>]`:
 //!   Exchanges a pairing code for a device credential via `POST /api/endpoints/pair`, stores
 //!   the hashed credential atomically with `0600`, and prints a JSON summary. The raw device
@@ -39,6 +43,7 @@
 //!   script) as raw text on stdout for direct redirection into the service file.
 
 mod cli_daemon;
+mod endpoint_setup;
 
 use cli_daemon::{cmd_daemon, cmd_heartbeat, cmd_inbound, DaemonTransportMode};
 use paperwork_bot_runtime::client::{
@@ -51,15 +56,8 @@ use paperwork_bot_runtime::control_sock::{
 };
 use paperwork_bot_runtime::endpoint_audit::{redact_sensitive, AuditLogger};
 use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput, DoctorReport};
-use paperwork_bot_runtime::endpoint_http::{post_json, HttpTransportConfig};
-use paperwork_bot_runtime::endpoint_pairing::{
-    normalize_pairing_code, DeviceCredential,
-};
-use paperwork_bot_runtime::endpoint_protocol::{
-    DetectedCli as WireDetectedCli, EndpointUrls, PairRequest, PairResponse,
-};
 use paperwork_bot_runtime::endpoint_runner::{
-    endpoint_file_path, run_endpoint_loop, EndpointRunOptions, EndpointTransportMode,
+    run_endpoint_loop, EndpointRunOptions, EndpointTransportMode,
 };
 use paperwork_bot_runtime::endpoint_watch::{scan_workspace, WatchLimits};
 #[cfg(unix)]
@@ -71,7 +69,7 @@ use paperwork_bot_runtime::service_install::{
     validate_server_url, write_endpoint_config, EndpointInitConfig,
 };
 use paperwork_bot_runtime::token::{
-    redact_secrets, sha256_hex, validate_token_prefix, verify_token_sha256,
+    redact_secrets, validate_token_prefix, verify_token_sha256,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -299,59 +297,12 @@ fn cmd_endpoint_audit(args: &[String]) -> Result<Value, String> {
     serde_json::to_value(entries).map_err(|e| format!("failed to serialize audit entries: {e}"))
 }
 
-/// Client-side re-pairing horizon: the issued device token is long-lived, so this default
-/// only drives `DeviceCredential::is_expired` refresh checks, not server-side revocation.
-const DEFAULT_CREDENTIAL_TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
-
 /// Default pairing credential location under the user home (`$HOME` / `$USERPROFILE`).
 fn default_pairing_credentials_path() -> Result<PathBuf, String> {
     let home = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
         .ok_or_else(|| "cannot determine home directory; pass --cred <path>".to_string())?;
     Ok(PathBuf::from(home).join(".paperwork").join("credentials.json"))
-}
-
-/// Validates one `--folder path[:ro|rw]` value. The verbatim string is stored in the
-/// credential's `allowedFolders`; a lone `X:` prefix (Windows drive) is a plain path.
-fn parse_folder_grant(raw: &str) -> Result<String, String> {
-    match raw.rsplit_once(':') {
-        Some((path, mode)) if (mode == "ro" || mode == "rw") && !path.is_empty() => {
-            Ok(raw.to_string())
-        }
-        Some((drive, _)) if drive.len() == 1 && raw.as_bytes().get(1) == Some(&b':') => {
-            Ok(raw.to_string())
-        }
-        Some(_) => Err(format!("invalid --folder {raw:?}; expected path[:ro|rw]")),
-        None => Ok(raw.to_string()),
-    }
-}
-
-/// Publish secret-bearing bytes only after private temp-file creation and fsync.
-fn write_private_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    let mut dirs = std::fs::DirBuilder::new();
-    dirs.recursive(true);
-    #[cfg(unix)] {
-        use std::os::unix::fs::DirBuilderExt;
-        dirs.mode(0o700);
-    }
-    dirs.create(parent).map_err(|_| "cannot create private credential directory")?;
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "system clock unavailable")?.as_nanos();
-    let temporary = parent.join(format!(".endpoint-{}-{nonce}.tmp", process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)] {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary).map_err(|_| "cannot create private credential file")?;
-    let result = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    let result = result.and_then(|_| std::fs::rename(&temporary, path));
-    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
-    result.map_err(|_| "cannot publish private credential file".into())
 }
 
 fn cmd_endpoint_run(args: &[String]) -> Result<Value, String> {
@@ -378,85 +329,6 @@ fn cmd_endpoint_run(args: &[String]) -> Result<Value, String> {
     serde_json::to_value(summary).map_err(|_| "cannot serialize endpoint summary".into())
 }
 
-fn cmd_endpoint_pair(args: &[String]) -> Result<Value, String> {
-    let server = require_flag(args, "--server")?;
-    // Validate the human-entered code first: invalid codes fail closed before any URL
-    // construction, CLI probing, or network I/O.
-    let code = normalize_pairing_code(&require_flag(args, "--code")?)?;
-    let cred_path = match find_flag(args, "--cred") {
-        Some(path) if !path.trim().is_empty() => PathBuf::from(path),
-        Some(_) => return Err("--cred requires a path".to_string()),
-        None => default_pairing_credentials_path()?,
-    };
-    let token_path = match find_flag(args, "--token-file") {
-        Some(path) if !path.is_empty() && !path.starts_with("--") => PathBuf::from(path),
-        Some(_) => return Err("--token-file requires a path".into()),
-        None if args.iter().any(|a| a == "--token-file") => return Err("--token-file requires a path".into()),
-        None => cred_path.with_file_name("device.token"),
-    };
-    if endpoint_file_path(&token_path)? == endpoint_file_path(&cred_path)? { return Err("token and credential paths must differ".into()); }
-    let allowed_folders = collect_flags(args, "--folder")
-        .into_iter()
-        .map(|raw| parse_folder_grant(&raw))
-        .collect::<Result<Vec<_>, _>>()?;
-    let pair_url = EndpointUrls::new(&server)?.pair_url();
-    let detected_clis = detect_local_clis()
-        .into_iter()
-        .map(|cli| WireDetectedCli::Details {
-            id: cli.id.to_string(),
-            binary: cli.binary.to_string(),
-            path: cli.path.map(|p| p.to_string_lossy().into_owned()),
-            available: cli.available,
-        })
-        .collect();
-    let request = PairRequest {
-        code,
-        os: env::consts::OS.to_string(),
-        arch: env::consts::ARCH.to_string(),
-        detected_clis,
-    };
-    let body = serde_json::to_string(&request)
-        .map_err(|e| format!("failed to serialize pair request: {e}"))?;
-    let transport = HttpTransportConfig {
-        server_url: server,
-        timeout_secs: 15,
-        company_id: None,
-        device_token: None,
-    };
-    let response = post_json(&transport, &pair_url, &body)?;
-    // Never echo untrusted response bodies: even an error can contain the raw token.
-    if !(200..300).contains(&response.status) { return Err(format!("pairing HTTP {}", response.status)); }
-    let pair: PairResponse = serde_json::from_str(&response.body).map_err(|_| "invalid pairing response")?;
-    paperwork_bot_runtime::endpoint_protocol::build_auth_headers(&pair.device_token, &pair.company_id)?;
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let credential = DeviceCredential {
-        device_id: pair.device_id.clone(),
-        bot_name: pair.bot_name.clone(),
-        server_url: transport.server_url.clone(),
-        token_hash: sha256_hex(&pair.device_token),
-        issued_at_ms: now_ms,
-        expires_at_ms: now_ms + DEFAULT_CREDENTIAL_TTL_MS,
-        allowed_folders,
-    };
-    let mut stored = serde_json::to_value(&credential).map_err(|_| "cannot serialize credential")?;
-    stored["companyId"] = json!(pair.company_id);
-    write_private_atomic(&cred_path, stored.to_string().as_bytes())?;
-    write_private_atomic(&token_path, pair.device_token.as_bytes())?;
-    let summary = json!({
-        "ok": true,
-        "deviceId": pair.device_id,
-        "botName": pair.bot_name,
-        "companyId": pair.company_id,
-        "tokenPreview": pair.token_preview,
-        "credPath": cred_path.to_string_lossy().into_owned(),
-    });
-    serde_json::from_str(&summary.to_string().replace(&pair.device_token, "[REDACTED]"))
-        .map_err(|_| "cannot serialize pairing summary".into())
-}
-
 fn cmd_endpoint_doctor(args: &[String]) -> Result<DoctorReport, String> {
     #[derive(serde::Deserialize)]
     struct Config {
@@ -479,22 +351,30 @@ fn cmd_endpoint_doctor(args: &[String]) -> Result<DoctorReport, String> {
         }
     }
     let config_path = config_path.map(Ok).unwrap_or_else(default_endpoint_config_path)?;
-    let bytes = std::fs::read(&config_path).map_err(|e| format!("read endpoint config: {e}"))?;
-    let config: Config = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("invalid endpoint config: {e}"))?;
-    if config.endpoint_name.trim().is_empty() {
-        return Err("endpoint name must not be empty".into());
+    let mut server_url = String::new();
+    let mut allowed_folders = Vec::new();
+    match std::fs::read(&config_path) {
+        Ok(bytes) => {
+            let config: Config = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("invalid endpoint config: {e}"))?;
+            if config.endpoint_name.trim().is_empty() {
+                return Err("endpoint name must not be empty".into());
+            }
+            server_url = config.server_url;
+            // The installer stores plain paths without grant modes; check directory access only.
+            allowed_folders = config.allowed_folders.into_iter().map(|p| (p.into(), "ro".into())).collect();
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("read endpoint config: {e}")),
     }
     let outbox_dir = config_path.parent()
         .unwrap_or(std::path::Path::new(".")).join("outbox");
     let detected_clis = detect_local_clis().into_iter()
         .filter(|cli| cli.available).map(|cli| cli.id.to_string()).collect();
     Ok(run_endpoint_doctor(&DoctorInput {
-        server_url: config.server_url,
+        server_url,
         config_path,
-        // The installer stores plain paths without grant modes; check directory access only.
-        allowed_folders: config.allowed_folders.into_iter()
-            .map(|p| (p.into(), "ro".into())).collect(),
+        allowed_folders,
         outbox_dir,
         detected_clis,
     }))
@@ -546,20 +426,15 @@ fn cmd_render_service(args: &[String]) -> Result<String, String> {
         allowed_folders: Vec::new(),
     };
     Ok(match os.as_str() {
-        "macos" => render_macos_launch_agent_plist(&cfg).replacen(
-            "    <string>--config</string>", "    <string>endpoint-run</string>\n    <string>--config</string>", 1),
-        "linux" => render_linux_systemd_user_unit(&cfg).replacen(" --config ", " endpoint-run --config ", 1),
-        "windows" => render_windows_task_script(&cfg).replacen("-Argument '--config ", "-Argument 'endpoint-run --config ", 1),
-        other => {
-            return Err(format!(
-                "invalid --os {other:?}; expected macos|linux|windows"
-            ))
-        }
+        "macos" => render_macos_launch_agent_plist(&cfg),
+        "linux" => render_linux_systemd_user_unit(&cfg),
+        "windows" => render_windows_task_script(&cfg),
+        other => return Err(format!("invalid --os {other:?}; expected macos|linux|windows")),
     })
 }
 
 fn usage() -> &'static str {
-    "usage: paperwork-bot <eval-policy|verify-token|heartbeat|daemon|inbound|ctl|doctor|init|detect-clis|render-service|endpoint-doctor|endpoint-scan|endpoint-audit|endpoint-pair|endpoint-run> [flags]"
+    "usage: paperwork-bot <eval-policy|verify-token|heartbeat|daemon|inbound|ctl|doctor|init|setup|install-service|detect-clis|render-service|endpoint-doctor|endpoint-scan|endpoint-audit|endpoint-pair|endpoint-run> [flags]"
 }
 
 fn run(args: &[String]) -> Result<Value, String> {
@@ -579,7 +454,9 @@ fn run(args: &[String]) -> Result<Value, String> {
         "detect-clis" => cmd_detect_clis(),
         "endpoint-scan" => cmd_endpoint_scan(rest),
         "endpoint-audit" => cmd_endpoint_audit(rest),
-        "endpoint-pair" => cmd_endpoint_pair(rest),
+        "setup" => endpoint_setup::cmd_setup(rest),
+        "install-service" => endpoint_setup::cmd_install_service(rest),
+        "endpoint-pair" => endpoint_setup::cmd_endpoint_pair(rest),
         "endpoint-run" => cmd_endpoint_run(rest),
         "-h" | "--help" | "help" => Ok(json!({ "usage": usage() })),
         other => Err(format!("unknown subcommand {other:?}; {}", usage())),

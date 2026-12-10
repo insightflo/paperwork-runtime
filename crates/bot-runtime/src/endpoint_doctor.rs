@@ -32,7 +32,7 @@ pub fn build_device_guide() -> DeviceGuide {
         protocol_version: PROTOCOL_SCHEMA_VERSION.into(),
         schema_epoch: PROTOCOL_SCHEMA_EPOCH,
         schema_fingerprint: PROTOCOL_SCHEMA_FINGERPRINT.into(),
-        commands: vec!["doctor".into(), "pair".into(), "run".into(), "sync".into()],
+        commands: vec!["setup".into(), "endpoint-pair".into(), "endpoint-doctor".into(), "endpoint-run".into(), "install-service".into()],
         capabilities: vec![
             "endpoint.wss_wake.v1".into(), "endpoint.task_cancel.v1".into(),
             "endpoint.schema_handshake.v1".into(), "endpoint.link_error_report.v1".into(),
@@ -148,12 +148,33 @@ pub fn run_endpoint_doctor(input: &DoctorInput) -> DoctorReport {
             format!("{} CLI(s) detected", input.detected_clis.len())
         },
     });
+    if let Some(detail) = legacy_config_warning(&input.config_path) {
+        checks.push(DoctorCheck {
+            id: "legacy_config".into(),
+            label: "Legacy config".into(),
+            status: CheckStatus::Warn,
+            detail,
+        });
+    }
     let count = |status| checks.iter().filter(|c| c.status == status).count();
     let pass_count = count(CheckStatus::Pass);
     let warn_count = count(CheckStatus::Warn);
     let fail_count = checks.len() - pass_count - warn_count;
     DoctorReport { ready: fail_count == 0, checks, pass_count, warn_count, fail_count, device_guide: build_device_guide() }
 }
+fn legacy_config_warning(config_path: &Path) -> Option<String> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let home = PathBuf::from(home);
+    let primary = home.join(".paperwork").join("endpoint.json");
+    let legacy = home.join(".paperwork-bot").join("config.json");
+    if config_path != primary || primary.exists() || !legacy.exists() { return None; }
+    Some(format!(
+        "Legacy {} exists but is never trusted; run paperwork-bot setup again or copy its settings into {}",
+        legacy.display(),
+        primary.display()
+    ))
+}
+
 fn config_check(path: &Path) -> Result<String, String> {
     let meta = fs::metadata(path).map_err(|e| format!("Cannot access {}: {e}", path.display()))?;
     if !meta.is_file() {
@@ -259,7 +280,7 @@ mod tests {
         assert_eq!(guide.schema_epoch, PROTOCOL_SCHEMA_EPOCH);
         assert_eq!(guide.schema_fingerprint, PROTOCOL_SCHEMA_FINGERPRINT);
         assert_eq!(guide.max_error_report_bytes, MAX_LINK_ERROR_REPORT_BYTES);
-        assert_eq!(guide.commands, vec!["doctor", "pair", "run", "sync"]);
+        assert_eq!(guide.commands, vec!["setup", "endpoint-pair", "endpoint-doctor", "endpoint-run", "install-service"]);
         assert!(guide.capabilities.contains(&"endpoint.schema_handshake.v1".to_string()));
         assert!(guide.capabilities.contains(&"endpoint.link_error_report.v1".to_string()));
         let report = DoctorReport { ready: true, checks: vec![], pass_count: 0, warn_count: 0, fail_count: 0, device_guide: guide };

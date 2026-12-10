@@ -5,7 +5,7 @@
 #[path = "../src/service_install.rs"]
 mod service_install;
 
-use service_install::{validate_server_url, write_endpoint_config, EndpointInitConfig};
+use service_install::{install_service_file, validate_server_url, write_endpoint_config, EndpointInitConfig};
 use std::path::PathBuf;
 
 fn sample_cfg() -> EndpointInitConfig {
@@ -128,6 +128,7 @@ fn macos_plist_escapes_xml_and_sets_keepalive() {
     assert!(plist.contains("<key>KeepAlive</key>"));
     assert!(plist.contains("<true/>"));
     assert!(plist.contains("with space &amp; &lt;angle&gt;/config.json"));
+    assert!(plist.contains("<string>endpoint-run</string>\n    <string>--config</string>"));
     assert!(plist.contains("&amp; &lt;go&gt;"));
     assert!(!plist.contains("& <go>"), "raw unescaped ampersand must not leak");
 }
@@ -139,7 +140,7 @@ fn linux_systemd_user_unit_restarts_on_failure() {
     assert!(unit.contains("[Service]"));
     assert!(unit.contains("[Install]"));
     assert!(unit.contains("ExecStart="));
-    assert!(unit.contains("--config"));
+    assert!(unit.contains("endpoint-run --config"));
     assert!(unit.contains("Restart=on-failure"));
     assert!(unit.contains("RestartSec=5"));
     assert!(unit.contains("WantedBy=default.target"));
@@ -154,6 +155,32 @@ fn windows_script_registers_logon_task() {
     assert!(script.contains("-AtLogOn"));
     assert!(script.contains("New-ScheduledTaskAction"));
     assert!(script.contains(&cfg.binary_path.to_string_lossy().to_string()));
-    assert!(script.contains("--config"));
+    assert!(script.contains("-Argument 'endpoint-run --config"));
     assert!(script.contains("/tmp/with space & <angle>/config.json"));
+}
+
+#[test]
+fn windows_space_paths_are_quoted_and_installed_in_override_dir() {
+    let dir = temp_dir("windows-space-install");
+    remove_dir_all_lossy(&dir);
+    let cfg = EndpointInitConfig {
+        server_url: "https://paperwork.example.com".to_string(),
+        endpoint_name: "windows-laptop".to_string(),
+        binary_path: PathBuf::from(r"C:\Program Files\Paperwork\paperwork-bot.exe"),
+        config_path: PathBuf::from(r"C:\Users\First Last\.paperwork\endpoint.json"),
+        allowed_folders: Vec::new(),
+    };
+    let expected = r#"-Argument 'endpoint-run --config "C:\Users\First Last\.paperwork\endpoint.json"'"#;
+    assert!(service_install::render_windows_task_script(&cfg).contains(expected));
+
+    let (path, body) = install_service_file("windows", &cfg, Some(&dir)).expect("install windows service file");
+    assert_eq!(path, dir.join("install-paperwork-bot-task.ps1"));
+    assert!(body.contains(expected));
+    assert_eq!(std::fs::read_to_string(&path).expect("read installed service"), body);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    remove_dir_all_lossy(&dir);
 }
