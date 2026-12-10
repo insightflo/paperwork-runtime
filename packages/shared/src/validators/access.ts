@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PermissionScope } from "../types/access.js";
 import {
   AGENT_ADAPTER_TYPES,
   INVITE_JOIN_TYPES,
@@ -6,6 +7,69 @@ import {
   JOIN_REQUEST_TYPES,
   PERMISSION_KEYS,
 } from "../constants.js";
+
+export const permissionScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("company") }).strict(),
+  z.object({ kind: z.literal("project"), projectId: z.string().uuid() }).strict(),
+  z.object({ kind: z.literal("agent_subtree"), rootAgentId: z.string().uuid() }).strict(),
+]);
+
+export const COMPANY_PERMISSION_SCOPE_KEY = "company" as const;
+
+export function toPermissionScopeKey(scope: PermissionScope | null | undefined): string {
+  if (!scope || scope.kind === "company") return COMPANY_PERMISSION_SCOPE_KEY;
+  if (scope.kind === "project") return `project:${scope.projectId}`;
+  return `agent_subtree:${scope.rootAgentId}`;
+}
+
+export function normalizePermissionScope(raw: unknown): { scope: PermissionScope | null; scopeKey: string } {
+  if (raw === null || raw === undefined) {
+    return { scope: null, scopeKey: COMPANY_PERMISSION_SCOPE_KEY };
+  }
+  const parsed = permissionScopeSchema.parse(raw);
+  if (parsed.kind === "company") {
+    return { scope: null, scopeKey: COMPANY_PERMISSION_SCOPE_KEY };
+  }
+  return { scope: parsed, scopeKey: toPermissionScopeKey(parsed) };
+}
+
+function validUuid(value: string): boolean {
+  return z.string().uuid().safeParse(value).success;
+}
+
+export function parsePermissionScopeKey(scopeKey: string): PermissionScope | null | "invalid" {
+  if (scopeKey === COMPANY_PERMISSION_SCOPE_KEY) return null;
+  if (scopeKey.startsWith("project:")) {
+    const projectId = scopeKey.slice("project:".length);
+    return validUuid(projectId) ? { kind: "project", projectId } : "invalid";
+  }
+  if (scopeKey.startsWith("agent_subtree:")) {
+    const rootAgentId = scopeKey.slice("agent_subtree:".length);
+    return validUuid(rootAgentId) ? { kind: "agent_subtree", rootAgentId } : "invalid";
+  }
+  return "invalid";
+}
+
+type PermissionGrantsInput = {
+  grants: Array<{ permissionKey: string; scope?: PermissionScope | null }>;
+};
+
+function rejectDuplicateGrantScopes(data: PermissionGrantsInput, ctx: z.RefinementCtx): void {
+  const seen = new Set<string>();
+  data.grants.forEach((grant, index) => {
+    const scopeKey = toPermissionScopeKey(grant.scope);
+    const dedupeKey = `${grant.permissionKey}\u0000${scopeKey}`;
+    if (!seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      return;
+    }
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["grants", index, "scope"],
+      message: `duplicate grant for permissionKey/scopeKey: ${grant.permissionKey}/${scopeKey}`,
+    });
+  });
+}
 
 export const createCompanyInviteSchema = z.object({
   allowedJoinTypes: z.enum(INVITE_JOIN_TYPES).default("both"),
@@ -74,10 +138,10 @@ export const updateMemberPermissionsSchema = z.object({
   grants: z.array(
     z.object({
       permissionKey: z.enum(PERMISSION_KEYS),
-      scope: z.record(z.string(), z.unknown()).optional().nullable(),
+      scope: permissionScopeSchema.nullable().optional(),
     }),
   ),
-});
+}).superRefine(rejectDuplicateGrantScopes);
 
 export type UpdateMemberPermissions = z.infer<typeof updateMemberPermissionsSchema>;
 
@@ -144,8 +208,8 @@ export const updatePermissionGroupGrantsSchema = z.object({
   grants: z.array(
     z.object({
       permissionKey: z.enum(PERMISSION_KEYS),
-      scope: z.record(z.string(), z.unknown()).optional().nullable(),
+      scope: permissionScopeSchema.nullable().optional(),
     }),
   ),
-});
+}).superRefine(rejectDuplicateGrantScopes);
 export type UpdatePermissionGroupGrants = z.infer<typeof updatePermissionGroupGrantsSchema>;

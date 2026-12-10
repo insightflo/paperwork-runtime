@@ -10,6 +10,13 @@ import type {
   PrincipalType,
 } from "../constants.js";
 
+export type PermissionScopeKind = "company" | "project" | "agent_subtree";
+
+export type PermissionScope =
+  | { kind: "company" }
+  | { kind: "project"; projectId: string }
+  | { kind: "agent_subtree"; rootAgentId: string };
+
 export interface CompanyMembership {
   id: string;
   companyId: string;
@@ -33,11 +40,18 @@ export interface PrincipalPermissionGrant {
   principalType: PrincipalType;
   principalId: string;
   permissionKey: PermissionKey;
-  scope: Record<string, unknown> | null;
+  scope: PermissionScope | null;
+  scopeKey?: string;
   grantedByUserId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export type ScopedGrantDescriptor = {
+  permissionKey: PermissionKey;
+  scope?: PermissionScope | null;
+  scopeKey?: string;
+};
 
 export interface PermissionGroup {
   id: string;
