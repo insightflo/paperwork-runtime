@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# verify_all.sh — papercompany single-entry verification script
+# verify_all.sh — targeted legacy grep checks for database/control-plane invariants
 # Usage: bash scripts/verify_all.sh
-# CI/CD: Run this script in pre-commit hook and build pipeline
+# Scope: this is not the canonical full-project verification entrypoint.
+# Real CI verification entry points:
+# - `node scripts/ci-typecheck.mjs`
+# - `node scripts/ci-vitest-shard.mjs --run-shard <k>/<n>`
+# - `pnpm check:onboarding-isolation`
+# - `pnpm check:public-repo-hygiene` where defined; otherwise `node scripts/check-public-repo-hygiene.mjs`
 set -euo pipefail
 
 # Color output

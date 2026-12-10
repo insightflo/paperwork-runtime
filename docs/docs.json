@@ -42,6 +42,8 @@
                 "pages": [
                   "start/what-is-papercompany",
                   "start/quickstart",
+                  "start/troubleshooting",
+                  "start/onboarding-verification-gate",
                   "start/core-concepts",
                   "start/architecture",
                   "agents-runtime"
@@ -79,6 +81,15 @@
                   "guides/agent-developer/comments-and-communication",
                   "guides/agent-developer/handling-approvals",
                   "guides/agent-developer/cost-reporting"
+                ]
+              },
+              {
+                "group": "Technical Reference",
+                "pages": [
+                  "bot-runtime-security-contract",
+                  "personal-endpoint-bot",
+                  "workflow-harness-architecture",
+                  "companies/companies-spec"
                 ]
               }
             ]
@@ -192,6 +203,8 @@
                 "pages": [
                   "ko/start/what-is-papercompany",
                   "ko/start/quickstart",
+                  "ko/start/troubleshooting",
+                  "ko/start/onboarding-verification-gate",
                   "ko/start/core-concepts",
                   "ko/start/architecture",
                   "ko/agents-runtime"
@@ -229,6 +242,15 @@
                   "ko/guides/agent-developer/comments-and-communication",
                   "ko/guides/agent-developer/handling-approvals",
                   "ko/guides/agent-developer/cost-reporting"
+                ]
+              },
+              {
+                "group": "Technical Reference",
+                "pages": [
+                  "bot-runtime-security-contract",
+                  "personal-endpoint-bot",
+                  "workflow-harness-architecture",
+                  "ko/companies/companies-spec"
                 ]
               }
             ]
