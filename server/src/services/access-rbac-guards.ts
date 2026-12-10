@@ -125,7 +125,9 @@ export async function assertActorCanGrantPermissions(
       ? await access.canCoverGrant(companyId, userId, grant.permissionKey, grant.scopeKey)
       : grant.scopeKey === COMPANY_PERMISSION_SCOPE_KEY
         && await access.hasPermission(companyId, "user", userId, grant.permissionKey);
-    if (!covered) throw forbidden("Cannot grant permissions outside your held scope");
+    if (!covered) {
+      throw forbidden(`Cannot grant permissions outside the scopes you personally hold: ${grant.permissionKey}`);
+    }
   }
 }
 

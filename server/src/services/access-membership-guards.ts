@@ -2,7 +2,6 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { companyMemberships, permissionGroupMembers, principalPermissionGrants } from "@paperwork/db";
 import {
-  COMPANY_PERMISSION_SCOPE_KEY,
   normalizePermissionScope,
   PERMISSION_KEYS,
   type PermissionKey,
@@ -70,14 +69,14 @@ export function mergeInviteDefaults(
 export function grantsFromDefaults(
   defaultsPayload: Record<string, unknown> | null | undefined,
   key: "human" | "agent",
-): Array<{ permissionKey: PermissionKey; scope: PermissionScope | null; scopeKey: string }> {
+): Array<{ permissionKey: PermissionKey; scope: PermissionScope | null }> {
   if (!defaultsPayload || typeof defaultsPayload !== "object") return [];
   const scoped = defaultsPayload[key];
   if (!scoped || typeof scoped !== "object") return [];
   const grants = (scoped as Record<string, unknown>).grants;
   if (!Array.isArray(grants)) return [];
   const validPermissionKeys = new Set<string>(PERMISSION_KEYS);
-  const result: Array<{ permissionKey: PermissionKey; scope: PermissionScope | null; scopeKey: string }> = [];
+  const result: Array<{ permissionKey: PermissionKey; scope: PermissionScope | null }> = [];
   for (const item of grants) {
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
@@ -89,7 +88,7 @@ export function grantsFromDefaults(
     } catch {
       throw badRequest("Invalid permission grant scope");
     }
-    result.push({ permissionKey: record.permissionKey as PermissionKey, ...normalized });
+    result.push({ permissionKey: record.permissionKey as PermissionKey, scope: normalized.scope });
   }
   return result;
 }
@@ -98,7 +97,7 @@ export function agentJoinGrantsFromDefaults(defaultsPayload: Record<string, unkn
   const grants = grantsFromDefaults(defaultsPayload, "agent");
   return grants.some((grant) => grant.permissionKey === "tasks:assign")
     ? grants
-    : [...grants, { permissionKey: "tasks:assign" as PermissionKey, scope: null, scopeKey: COMPANY_PERMISSION_SCOPE_KEY }];
+    : [...grants, { permissionKey: "tasks:assign" as PermissionKey, scope: null }];
 }
 
 // Preserve mock-DB compatibility (auth-hardening-s18) when db.transaction/tx.execute are absent.

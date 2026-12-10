@@ -18,8 +18,8 @@ export const COMPANY_PERMISSION_SCOPE_KEY = "company" as const;
 
 export function toPermissionScopeKey(scope: PermissionScope | null | undefined): string {
   if (!scope || scope.kind === "company") return COMPANY_PERMISSION_SCOPE_KEY;
-  if (scope.kind === "project") return `project:${scope.projectId}`;
-  return `agent_subtree:${scope.rootAgentId}`;
+  if (scope.kind === "project") return `project:${scope.projectId.toLowerCase()}`;
+  return `agent_subtree:${scope.rootAgentId.toLowerCase()}`;
 }
 
 export function normalizePermissionScope(raw: unknown): { scope: PermissionScope | null; scopeKey: string } {
@@ -30,7 +30,10 @@ export function normalizePermissionScope(raw: unknown): { scope: PermissionScope
   if (parsed.kind === "company") {
     return { scope: null, scopeKey: COMPANY_PERMISSION_SCOPE_KEY };
   }
-  return { scope: parsed, scopeKey: toPermissionScopeKey(parsed) };
+  const scope: PermissionScope = parsed.kind === "project"
+    ? { kind: "project", projectId: parsed.projectId.toLowerCase() }
+    : { kind: "agent_subtree", rootAgentId: parsed.rootAgentId.toLowerCase() };
+  return { scope, scopeKey: toPermissionScopeKey(scope) };
 }
 
 function validUuid(value: string): boolean {
@@ -41,11 +44,11 @@ export function parsePermissionScopeKey(scopeKey: string): PermissionScope | nul
   if (scopeKey === COMPANY_PERMISSION_SCOPE_KEY) return null;
   if (scopeKey.startsWith("project:")) {
     const projectId = scopeKey.slice("project:".length);
-    return validUuid(projectId) ? { kind: "project", projectId } : "invalid";
+    return validUuid(projectId) ? { kind: "project", projectId: projectId.toLowerCase() } : "invalid";
   }
   if (scopeKey.startsWith("agent_subtree:")) {
     const rootAgentId = scopeKey.slice("agent_subtree:".length);
-    return validUuid(rootAgentId) ? { kind: "agent_subtree", rootAgentId } : "invalid";
+    return validUuid(rootAgentId) ? { kind: "agent_subtree", rootAgentId: rootAgentId.toLowerCase() } : "invalid";
   }
   return "invalid";
 }
