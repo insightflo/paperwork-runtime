@@ -38,15 +38,20 @@ const NAV_ITEM_CLASS =
 
 export function MobileBottomNav({ visible }: MobileBottomNavProps) {
   const location = useLocation();
-  const { selectedCompanyId } = useCompany();
+  const { selectedCompanyId, canWrite } = useCompany();
   const { openNewIssue } = useDialog();
   const inboxBadge = useInboxBadge(selectedCompanyId);
+  const canCreate = canWrite === true;
 
-  const items = useMemo<MobileNavItem[]>(
-    () => [
+  const items = useMemo<MobileNavItem[]>(() => {
+    const base: MobileNavItem[] = [
       { type: "link", to: "/missions", label: "Missions", icon: Rocket },
       { type: "link", to: "/issues", label: "Work", icon: CircleDot },
-      { type: "action", label: "Create", icon: SquarePen, onClick: () => openNewIssue() },
+    ];
+    if (canCreate) {
+      base.push({ type: "action", label: "Create", icon: SquarePen, onClick: () => openNewIssue() });
+    }
+    base.push(
       { type: "link", to: "/agents/all", label: "Agents", icon: Users },
       {
         type: "link",
@@ -55,9 +60,9 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
         icon: Inbox,
         badge: inboxBadge.inbox,
       },
-    ],
-    [openNewIssue, inboxBadge.inbox],
-  );
+    );
+    return base;
+  }, [canCreate, openNewIssue, inboxBadge.inbox]);
 
   return (
     <nav
@@ -68,7 +73,7 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
       aria-label="Mobile navigation"
       inert={!visible || undefined}
     >
-      <div className="grid min-h-16 grid-cols-5 items-stretch gap-0.5 px-1 py-1">
+      <div className={cn("grid min-h-16 items-stretch gap-0.5 px-1 py-1", canCreate ? "grid-cols-5" : "grid-cols-4")}>
         {items.map((item) => {
           if (item.type === "action") {
             const Icon = item.icon;

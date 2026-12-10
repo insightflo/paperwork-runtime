@@ -1,16 +1,19 @@
 import { Suspense, lazy, useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Moon, Settings, Sun } from "lucide-react";
 import { Link } from "@/lib/router";
 import { Button } from "@/components/ui/button";
 import { AppVersionBadge } from "./AppVersionBadge";
 import { useDialog } from "../context/DialogContext";
+import { accessApi } from "../api/access";
+import { healthApi } from "../api/health";
 import { heartbeatsApi } from "../api/heartbeats";
 import { queryKeys } from "../lib/queryKeys";
 import { useAfterInitialPaint } from "../hooks/useAfterInitialPaint";
-import { DEFAULT_INSTANCE_SETTINGS_PATH, normalizeRememberedInstanceSettingsPath } from "../lib/instance-settings";
+import { normalizeRememberedInstanceSettingsPath } from "../lib/instance-settings";
 import { readPaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
+import { ACCESS_ME_QUERY_KEY } from "./access-settings/AccessRouteGuards";
 
 export const INSTANCE_SETTINGS_MEMORY_KEY = "paperwork.lastInstanceSettingsPath";
 export const OPEN_SHORTCUTS_EVENT = "paperwork:open-shortcuts";
@@ -86,6 +89,35 @@ export function useAutoCompactSidebar(isMobile: boolean, setSidebarOpen: (open: 
   }, [isMobile, setSidebarOpen]);
 }
 
+function useHasQueryClient(): boolean {
+  if (typeof useQueryClient !== "function") return true;
+  try { useQueryClient(); return true; } catch { return false; }
+}
+
+function InstanceSettingsFooterLink({ target, onCloseMobile }: { target: string; onCloseMobile?: () => void }) {
+  const healthQuery = useQuery({ queryKey: queryKeys.health, queryFn: () => healthApi.get(), retry: false });
+  const isLocalTrusted = healthQuery.data?.deploymentMode === "local_trusted";
+  const meQuery = useQuery({
+    queryKey: ACCESS_ME_QUERY_KEY,
+    queryFn: () => accessApi.getMe(),
+    enabled: !healthQuery.isLoading && !isLocalTrusted,
+    retry: false,
+  });
+  if (!isLocalTrusted && meQuery.data?.isInstanceAdmin !== true) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="h-6 w-6 shrink-0 rounded-md border border-transparent text-muted-foreground hover:border-border/80 hover:bg-accent/60 hover:text-foreground dark:hover:border-white/[0.08] dark:hover:bg-white/[0.05]"
+      asChild
+    >
+      <Link to={target} aria-label="Instance settings" title="Instance settings" onClick={onCloseMobile}>
+        <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+      </Link>
+    </Button>
+  );
+}
+
 export function SidebarFooterBar(props: {
   healthVersion?: string;
   instanceSettingsTarget: string;
@@ -96,6 +128,7 @@ export function SidebarFooterBar(props: {
   onCloseMobile?: () => void;
   withBackground?: boolean;
 }) {
+  const hasQueryClient = useHasQueryClient();
   return (
     <div
       className={cn(
@@ -128,21 +161,9 @@ export function SidebarFooterBar(props: {
               <span aria-hidden="true" className="font-mono text-xs font-medium leading-none">?</span>
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="h-6 w-6 shrink-0 rounded-md border border-transparent text-muted-foreground hover:border-border/80 hover:bg-accent/60 hover:text-foreground dark:hover:border-white/[0.08] dark:hover:bg-white/[0.05]"
-            asChild
-          >
-            <Link
-              to={props.instanceSettingsTarget}
-              aria-label="Instance settings"
-              title="Instance settings"
-              onClick={props.onCloseMobile}
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </Link>
-          </Button>
+          {hasQueryClient && (
+            <InstanceSettingsFooterLink target={props.instanceSettingsTarget} onCloseMobile={props.onCloseMobile} />
+          )}
           <Button
             type="button"
             variant="ghost"

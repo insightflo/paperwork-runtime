@@ -10,6 +10,7 @@ import { ACTIVE_ISSUE_STATUS_FILTER, issuesApi } from "../api/issues";
 import { agentsApi } from "../api/agents";
 import { missionsApi } from "../api/missions";
 import { projectsApi } from "../api/projects";
+import { useWorkspaceCapabilities } from "../hooks/useWorkspaceCapabilities";
 import { queryKeys } from "../lib/queryKeys";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Identity } from "./Identity";
@@ -29,7 +30,7 @@ const SHORTCUT_KBD_CLASS =
   "ml-auto rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground tabular-nums dark:border-white/10 dark:text-primary";
 
 const DIALOG_CLASS =
-  "tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-white/95 text-slate-900 shadow-lg backdrop-blur-md dark:border-white/10 dark:bg-card dark:bg-none dark:text-slate-100 [&>div:first-child]:bg-transparent [&_[data-slot=command-input-wrapper]]:h-12 [&_[data-slot=command-input-wrapper]]:border-[var(--pw-hairline)] [&_[data-slot=command-input-wrapper]]:bg-slate-50/75 dark:[&_[data-slot=command-input-wrapper]]:bg-background [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:text-slate-500 dark:[&_[cmdk-group-heading]]:text-slate-400 [&_[data-slot=command-item]]:rounded-[10px] [&_[data-slot=command-item]]:tabular-nums [&_[data-slot=command-item][data-selected=true]]:bg-[var(--pw-cobalt-soft)] [&_[data-slot=command-item][data-selected=true]]:text-slate-950 dark:[&_[data-slot=command-item][data-selected=true]]:text-slate-50";
+  "tactile-card rounded-[12px] border-[var(--pw-hairline)] bg-card/95 text-card-foreground shadow-lg backdrop-blur-md dark:border-white/10 dark:bg-card dark:bg-none [&>div:first-child]:bg-transparent [&_[data-slot=command-input-wrapper]]:h-12 [&_[data-slot=command-input-wrapper]]:border-[var(--pw-hairline)] [&_[data-slot=command-input-wrapper]]:bg-muted/60 dark:[&_[data-slot=command-input-wrapper]]:bg-background [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:text-muted-foreground [&_[data-slot=command-item]]:rounded-[10px] [&_[data-slot=command-item]]:tabular-nums [&_[data-slot=command-item][data-selected=true]]:bg-[var(--pw-cobalt-soft)] [&_[data-slot=command-item][data-selected=true]]:text-foreground";
 
 function ShortcutHint({ shortcut }: { shortcut?: string }) {
   return shortcut ? <kbd aria-hidden="true" className={SHORTCUT_KBD_CLASS}>{shortcut}</kbd> : null;
@@ -48,11 +49,21 @@ export function CommandPalette() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const navigate = useNavigate();
-  const { companies = [], selectedCompanyId, canWrite, setSelectedCompanyId } = useCompany();
+  const { companies = [], selectedCompanyId, canWrite, canAdmin, setSelectedCompanyId } = useCompany();
   const { openNewMission, openNewIssue, openNewAgent, openNewProject } = useDialog();
   const { isMobile, setSidebarOpen, toggleSidebar } = useSidebar();
+  const { can } = useWorkspaceCapabilities(open ? selectedCompanyId : null);
   const themeCtx = useSafeTheme();
   const searchQuery = query.trim();
+  const allowWrite = canWrite === true;
+  const allowCreateAgent = canAdmin === true || can("agent:create");
+  const visibleCreateActions = useMemo(
+    () =>
+      COMMAND_PALETTE_CREATE_ACTIONS.filter((action) =>
+        action.id === "agent" ? allowCreateAgent : allowWrite,
+      ),
+    [allowWrite, allowCreateAgent],
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -96,6 +107,7 @@ export function CommandPalette() {
 
   const go = (path: string) => { setOpen(false); navigate(path); };
   const runCreateAction = (id: CreateActionId) => {
+    if (id === "agent" ? !allowCreateAgent : !allowWrite) return;
     setOpen(false);
     if (id === "mission") openNewMission();
     else if (id === "issue") openNewIssue();
@@ -125,7 +137,7 @@ export function CommandPalette() {
         aria-label="Search missions, work, agents, work contexts"
         value={query}
         onValueChange={setQuery}
-        className="tabular-nums text-slate-900 placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+        className="tabular-nums text-foreground placeholder:text-muted-foreground"
       />
       <CommandList className="scrollbar-auto-hide max-h-[360px] pb-1">
         {isSearching ? (
@@ -137,10 +149,10 @@ export function CommandPalette() {
           <CommandEmpty>No results found.</CommandEmpty>
         )}
 
-        {canWrite !== false && (
+        {visibleCreateActions.length > 0 && (
           <>
             <CommandGroup heading="Actions">
-              {COMMAND_PALETTE_CREATE_ACTIONS.map(({ id, label, icon: Icon, iconClassName, shortcut, keywords }) => (
+              {visibleCreateActions.map(({ id, label, icon: Icon, iconClassName, shortcut, keywords }) => (
                 <CommandItem key={id} value={[label, ...(keywords ?? [])].join(" ")} onSelect={() => runCreateAction(id)}>
                   <Icon className={cn("mr-2 size-4", iconClassName)} aria-hidden="true" />
                   <span>{label}</span>
