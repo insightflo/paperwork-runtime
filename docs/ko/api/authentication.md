@@ -57,7 +57,70 @@ GET /api/auth/providers
 ALL /api/auth/*
 ```
 
-`GET /api/auth/get-session`은 현재 세션을 반환합니다(인증되지 않은 경우 `null`). `GET /api/auth/providers`는 구성된 OAuth 제공자를 나열합니다. 나머지 `/api/auth/*` 라우트는 Better Auth가 처리합니다(로그인, 가입, 로그아웃, OAuth 콜백).
+`GET /api/auth/get-session`은 현재 세션을 반환합니다(인증되지 않은 경우 `null`). 나머지 `/api/auth/*` 라우트는 Better Auth가 처리합니다(로그인, 가입, 로그아웃, OAuth 콜백).
+
+`GET /api/auth/providers`는 구성된 OAuth 제공자와 인스턴스에서 현재 사용 가능한 로그인 방법을 함께 반환합니다:
+
+```json
+{
+  "providers": [{ "id": "google", "label": "Google" }],
+  "methods": {
+    "emailPassword": true,
+    "emailOtp": false,
+    "passwordResetAvailable": false
+  }
+}
+```
+
+`methods` 필드의 의미는 다음과 같습니다:
+
+- `emailPassword`: 이메일/비밀번호 로그인이 활성화되어 있습니다. 구성된 모든 로그인 방법이 사용 불가능해지면 서버는 계정 잠금을 막기 위해 이 방법을 비상 폴백으로 일시 활성화하고 여기에 반영합니다.
+- `emailOtp`: 이메일 일회용 코드(OTP) 로그인이 활성화되어 실제 사용 가능합니다. 정상 동작하는 SMTP 이메일 발송 설정이 필요합니다.
+- `passwordResetAvailable`: 구성된 SMTP 또는 비밀번호 재설정 웹훅을 통해 비밀번호 재설정 메일을 발송할 수 있습니다.
+
+로컬 신뢰 모드의 기본 capability 응답은 `providers: []`이고 `emailPassword: true`, `emailOtp: false`, `passwordResetAvailable: false`입니다.
+
+## 이메일 OTP 로그인
+
+인증 모드에서 `methods.emailOtp`가 `true`이면 보드 운영자는 비밀번호 대신 6자리 이메일 코드로 로그인할 수 있습니다.
+
+코드 요청:
+
+```
+POST /api/auth/email-otp/send-verification-otp
+Content-Type: application/json
+
+{
+  "email": "operator@example.com",
+  "type": "sign-in"
+}
+```
+
+`type: "sign-in"`만 허용됩니다. 다른 OTP 타입은 Better Auth가 실행되기 전에 `400`을 반환합니다. 코드는 6자리이며 5분 후 만료되고 서버 로그에 절대 기록되지 않습니다. 발송은 클라이언트 IP와 무관하게 이메일 주소당 15분에 5회로 제한되며, 초과 요청은 `Retry-After` 헤더와 함께 `429`를 반환합니다.
+
+로그인 완료:
+
+```
+POST /api/auth/sign-in/email-otp
+Content-Type: application/json
+
+{
+  "email": "operator@example.com",
+  "otp": "123456"
+}
+```
+
+유효한 코드는 일반 Better Auth 세션 쿠키를 생성하고 세션 토큰과 사용자 페이로드를 반환합니다. 잘못되었거나 만료된 코드는 오류를 반환하며, 코드 확인 시도도 이메일 주소당 15분에 5회로 별도 제한됩니다.
+
+이메일 OTP는 비밀번호 재설정 또는 이메일 인증 API가 아닙니다. 다음 Better Auth OTP 변형 엔드포인트는 비활성화되어 `404`를 반환합니다:
+
+```
+/api/auth/email-otp/request-password-reset
+/api/auth/email-otp/reset-password
+/api/auth/forget-password/email-otp
+/api/auth/email-otp/verify-email
+/api/auth/email-otp/check-verification-otp
+```
 
 ## 회사 범위(Company Scoping)
 
