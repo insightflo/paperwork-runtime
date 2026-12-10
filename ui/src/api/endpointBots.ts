@@ -89,6 +89,27 @@ export interface EndpointAuditResponse {
   stats: { total: number; enqueued: number; completed: number; failed: number; denied: number };
 }
 
+export interface EndpointWakeWebhookConfig {
+  configured: boolean;
+  enabled: boolean;
+  url: string | null;
+  secretId: string | null;
+  hasSecret: boolean;
+  cooldownSec: number;
+  lastTriggeredAtMs: number | null;
+}
+export interface UpsertEndpointWakeWebhookInput {
+  enabled: boolean;
+  url: string;
+  secretId?: string | null;
+  cooldownSec?: number;
+}
+export interface TriggerEndpointWakeResult {
+  triggered: boolean;
+  status?: number;
+  reason?: string;
+}
+
 export const endpointBotsApi = {
   list: (companyId: string) =>
     api.get<EndpointBotRecord[]>(`/companies/${encodeURIComponent(companyId)}/endpoints`),
@@ -122,5 +143,23 @@ export const endpointBotsApi = {
     api.patch<EndpointBotRecord>(
       `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/folders`,
       { allowedFolders },
+    ),
+  getWakeWebhook: (companyId: string, deviceId: string) =>
+    api.get<EndpointWakeWebhookConfig>(
+      `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/wake-webhook`,
+    ),
+  upsertWakeWebhook: (companyId: string, deviceId: string, body: UpsertEndpointWakeWebhookInput) =>
+    api.put<EndpointWakeWebhookConfig>(
+      `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/wake-webhook`,
+      body,
+    ),
+  deleteWakeWebhook: (companyId: string, deviceId: string) =>
+    api.delete<{ deleted: boolean }>(
+      `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/wake-webhook`,
+    ),
+  triggerWake: (companyId: string, deviceId: string, force = true) =>
+    api.post<TriggerEndpointWakeResult>(
+      `/companies/${encodeURIComponent(companyId)}/endpoints/${encodeURIComponent(deviceId)}/wake`,
+      force ? { force: true } : {},
     ),
 };
