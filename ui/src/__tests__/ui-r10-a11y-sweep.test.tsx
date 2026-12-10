@@ -157,12 +157,18 @@ describe("UI Round 10 Track 4: semantic controls, keyboard dialogs & WCAG AA swe
     expect(link.innerHTML).toContain("tabular-nums");
   });
 
-  it("keeps all 4 target files free of raw hex, slate-* classes, clickable divs, and within line caps", () => {
+  it("keeps all target files (including EnterpriseBots & extracted panels) free of raw hex, slate-* classes, clickable divs, and within line caps", () => {
     const targets = [
       { relPath: "pages/workflows/step-editor.tsx", maxLines: 707 },
       { relPath: "pages/workflows/graph-editor/GraphDetailsDialog.tsx", maxLines: 144 },
       { relPath: "pages/workflows/workflow-restore-dialog.tsx", maxLines: 124 },
       { relPath: "components/MetricCard.tsx", maxLines: 89 },
+      { relPath: "pages/EnterpriseBots.tsx", maxLines: 450 },
+      { relPath: "components/enterprise-bots/BotDetailPanel.tsx", maxLines: 250 },
+      { relPath: "components/enterprise-bots/TerminalDetailPanel.tsx", maxLines: 185 },
+      { relPath: "components/enterprise-bots/ChannelDetailPanel.tsx", maxLines: 150 },
+      { relPath: "components/enterprise-bots/EnterpriseBotModals.tsx", maxLines: 285 },
+      { relPath: "components/enterprise-bots/BotAuditAndTelemetryBar.tsx", maxLines: 195 },
     ];
     for (const { relPath, maxLines } of targets) {
       const source = readFileSync(resolve(UI_SRC, relPath), "utf8");
