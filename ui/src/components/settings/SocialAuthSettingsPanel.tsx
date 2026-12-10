@@ -58,9 +58,9 @@ function CopyableCodeRow({ label, value, copiedKey, copyId, onCopy }: {
   );
 }
 
-export interface SocialAuthSettingsPanelProps { settings?: UsageLimitGateGeneralSettings | null; onSaved?: () => void; origin?: string }
+export interface SocialAuthSettingsPanelProps { settings?: UsageLimitGateGeneralSettings | null; onSaved?: () => void; origin?: string; embedded?: boolean }
 
-export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAuthSettingsPanelProps) {
+export function SocialAuthSettingsPanel({ settings, onSaved, origin, embedded = false }: SocialAuthSettingsPanelProps) {
   const queryClient = useQueryClient();
   const resolvedOrigin = (origin ?? (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
   const initialGoogle = settings?.socialAuth?.google;
@@ -97,6 +97,7 @@ export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAut
       setFeedback((prev) => ({ ...prev, [id]: { kind: "status", message } }));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.auth.providers }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.auth.capabilities }),
         queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings }),
         queryClient.invalidateQueries({ queryKey: ["instance-settings", "general"] }),
       ]);
@@ -184,7 +185,7 @@ export function SocialAuthSettingsPanel({ settings, onSaved, origin }: SocialAut
   const googleBadge = getStatusBadge(getConfig("google"));
 
   return (
-    <div role="tabpanel" id="panel-auth" aria-labelledby="tab-auth" tabIndex={0} className="space-y-3 tabular-nums">
+    <div {...(embedded ? {} : { role: "tabpanel", id: "panel-auth", "aria-labelledby": "tab-auth", tabIndex: 0 })} className="space-y-3 tabular-nums">
       <section className="rounded-xl border border-border bg-card p-4 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">

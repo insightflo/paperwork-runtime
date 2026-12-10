@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { CliRuntimesTab } from "./instance-general/CliRuntimesTab";
 import { ProvidersTab } from "./instance-general/ProvidersTab";
 import { RetentionTab } from "./instance-general/RetentionTab";
-import { SocialAuthSettingsPanel } from "@/components/settings/SocialAuthSettingsPanel";
+import { AuthSettingsTabContainer } from "@/components/settings/AuthSettingsTabContainer";
 import {
   chip, chipPrimary, cockpitPanel, cockpitSectionHeader, INPUT, PILL_OK, PILL_WARN,
   toGeneralPatch, toJudgmentDraft, useLlmStructuredProviders,
@@ -266,13 +266,11 @@ export function InstanceGeneralSettings() {
       {activeTab === "retention" && <RetentionTab />}
 
       {activeTab === "auth" && (
-        <SocialAuthSettingsPanel
-          settings={generalQuery.data}
-          onSaved={() => {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.auth.providers });
-          }}
-        />
+        <AuthSettingsTabContainer settings={generalQuery.data} onSaved={() => {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.auth.providers });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.auth.capabilities });
+        }} />
       )}
     </div>
   );
