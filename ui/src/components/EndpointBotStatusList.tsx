@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { EndpointFolderGrant } from "../api/endpointBots";
 import { EndpointFolderGrantsEditor } from "./EndpointFolderGrantsEditor";
+import { EndpointWakeWebhookPanel } from "./EndpointWakeWebhookPanel";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
@@ -18,6 +19,7 @@ export interface EndpointBotSummary {
 
 interface EndpointBotStatusListProps {
   endpoints: EndpointBotSummary[];
+  companyId?: string;
   onRevoke?: (deviceId: string) => void | Promise<void>;
   revokingId?: string | null;
   onUpdateFolders?: (deviceId: string, folders: EndpointFolderGrant[]) => void | Promise<unknown>;
@@ -36,10 +38,11 @@ function parseLastSeen(value: string) {
 }
 
 export function EndpointBotStatusList({
-  endpoints, onRevoke, revokingId, onUpdateFolders, confirmRevoke = false, showControls,
+  endpoints, companyId, onRevoke, revokingId, onUpdateFolders, confirmRevoke = false, showControls,
 }: EndpointBotStatusListProps) {
   const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(null);
   const [folderEditorId, setFolderEditorId] = useState<string | null>(null);
+  const [wakePanelId, setWakePanelId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [copiedDoctorId, setCopiedDoctorId] = useState<string | null>(null);
   const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
@@ -101,6 +104,8 @@ export function EndpointBotStatusList({
         const confirmingRevoke = confirmingRevokeId === endpoint.deviceId;
         const editorOpen = folderEditorId === endpoint.deviceId;
         const editorId = `folder-editor-${encodeURIComponent(endpoint.deviceId)}`;
+        const wakeOpen = wakePanelId === endpoint.deviceId;
+        const wakeId = `wake-webhook-${encodeURIComponent(endpoint.deviceId)}`;
         const lastSeen = parseLastSeen(endpoint.lastSeenAt);
         const startRevoke = () => {
           if (!onRevoke || revoking) return;
@@ -130,6 +135,13 @@ export function EndpointBotStatusList({
                 </div>
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
+                {companyId && (
+                  <Button type="button" variant="outline" size="sm"
+                    aria-label={`${endpoint.botName} Wake Webhook`} aria-expanded={wakeOpen} aria-controls={wakeId}
+                    onClick={() => setWakePanelId(wakeOpen ? null : endpoint.deviceId)}>
+                    Wake Webhook
+                  </Button>
+                )}
                 {onUpdateFolders && (
                   <Button type="button" variant="outline" size="sm"
                     aria-label={`${endpoint.botName} 폴더 편집`} aria-expanded={editorOpen} aria-controls={editorId}
@@ -196,6 +208,11 @@ export function EndpointBotStatusList({
               <div id={editorId}>
                 <EndpointFolderGrantsEditor botName={endpoint.botName} initialFolders={endpoint.allowedFolders}
                   onCancel={() => setFolderEditorId(null)} onSave={saveFolders} />
+              </div>
+            )}
+            {wakeOpen && companyId && (
+              <div id={wakeId}>
+                <EndpointWakeWebhookPanel companyId={companyId} deviceId={endpoint.deviceId} deviceName={endpoint.botName} />
               </div>
             )}
 

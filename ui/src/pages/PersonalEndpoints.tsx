@@ -233,6 +233,7 @@ export function PersonalEndpoints({ companyId: companyIdProp, embedded = false }
         {endpointsQuery.data && (
           <EndpointBotStatusList
             endpoints={endpointsQuery.data.map(toSummary)}
+            companyId={companyId ?? undefined}
             onRevoke={(deviceId) => revokeMutation.mutate(deviceId)}
             revokingId={revokeMutation.isPending ? (revokeMutation.variables ?? null) : null}
             onUpdateFolders={(deviceId, allowedFolders) => updateFoldersMutation.mutateAsync({ deviceId, allowedFolders })}
