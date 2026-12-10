@@ -34,7 +34,7 @@ export interface VoiceRealtimeTestResult {
 }
 export interface MintLiveKitAccessTokenInput {
   apiKey: string; apiSecret: string; identity: string; name?: string;
-  roomName: string; ttlSec?: number; nowSec?: number;
+  roomName: string; ttlSec?: number; nowSec?: number; metadata?: string | null;
 }
 type SecretActor = { userId?: string | null; agentId?: string | null };
 
@@ -186,10 +186,15 @@ export function mintLiveKitAccessToken(input: MintLiveKitAccessTokenInput): stri
   if (!Number.isInteger(ttlSec) || ttlSec <= 0) throw new Error("livekit_token_invalid_ttl");
   const iat = input.nowSec ?? Math.floor(Date.now() / 1000);
   const headerB64 = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const metadata = typeof input.metadata === "string" ? input.metadata.trim() : "";
   const payload = {
     iss: apiKey, sub: identity, iat, nbf: iat, exp: iat + ttlSec, jti: randomUUID(),
     ...(input.name?.trim() ? { name: input.name.trim() } : {}),
-    video: { roomJoin: true, room: roomName, canPublish: true, canSubscribe: true, canPublishData: true },
+    ...(metadata ? { metadata } : {}),
+    video: {
+      roomJoin: true, room: roomName, canPublish: true, canSubscribe: true,
+      canPublishData: true, canUpdateOwnMetadata: false,
+    },
   };
   const signingInput = `${headerB64}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;
   return `${signingInput}.${createHmac("sha256", apiSecret).update(signingInput).digest("base64url")}`;
