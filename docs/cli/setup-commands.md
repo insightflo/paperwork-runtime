@@ -5,45 +5,48 @@ summary: Onboard, run, doctor, and configure
 
 Instance setup and diagnostics commands.
 
-## `paperclipai run`
+The examples use the repo-local `pnpm paperwork` form. With the published CLI, replace `pnpm paperwork` with `npx @paperwork/cli`.
+
+## `paperwork run`
 
 One-command bootstrap and start:
 
 ```sh
-pnpm paperclipai run
+pnpm paperwork run
 ```
 
 Does:
 
-1. Auto-onboards if config is missing
-2. Runs `paperclipai doctor` with repair enabled
-3. Starts the server when checks pass
+1. Creates the local instance directories if needed
+2. Starts onboarding when config is missing and the terminal is interactive; in a non-interactive terminal it stops and asks you to run `paperwork onboard` first
+3. Runs `paperwork doctor` with automatic repair enabled
+4. Starts the server when no doctor check fails
 
 Choose a specific instance:
 
 ```sh
-pnpm paperclipai run --instance dev
+pnpm paperwork run --instance dev
 ```
 
 Repair control:
 
 ```sh
-pnpm paperclipai run --repair     # run doctor with auto-repair before start
-pnpm paperclipai run --no-repair  # skip repair
+pnpm paperwork run --repair     # default: run doctor with auto-repair before start
+pnpm paperwork run --no-repair  # skip repair
 ```
 
 Config and data-dir flags (setup commands use `-c/--config`, `-d/--data-dir` instead of the client options):
 
 ```sh
-pnpm paperclipai run -c ./config.json -d ./data
+pnpm paperwork run -c ./config.json -d ./data
 ```
 
-## `paperclipai onboard`
+## `paperwork onboard`
 
 Interactive first-time setup:
 
 ```sh
-pnpm paperclipai onboard
+pnpm paperwork onboard
 ```
 
 First prompt:
@@ -54,78 +57,114 @@ First prompt:
 Start immediately after onboarding:
 
 ```sh
-pnpm paperclipai onboard --run
+pnpm paperwork onboard --run
 ```
 
 Non-interactive defaults + immediate start (opens browser on server listen):
 
 ```sh
-pnpm paperclipai onboard --yes
+pnpm paperwork onboard --yes
 ```
+
+`--yes` is stronger than `--run`: it accepts Quickstart defaults non-interactively and then starts Paperwork. Without `--yes`, the wizard can still ask setup questions; without `--run`, it asks whether to start when the terminal is interactive.
 
 Custom config and data dir:
 
 ```sh
-pnpm paperclipai onboard --config ./config.json --data-dir ./data
+pnpm paperwork onboard --config ./config.json --data-dir ./data
 ```
 
-## `paperclipai doctor`
+## `paperwork doctor`
 
 Health checks with optional auto-repair:
 
 ```sh
-pnpm paperclipai doctor
-pnpm paperclipai doctor --repair
-pnpm paperclipai doctor --fix      # alias for --repair
-pnpm paperclipai doctor -y --repair # non-interactive repair
-pnpm paperclipai doctor --config ./config.json --data-dir ./data
+pnpm paperwork doctor
+pnpm paperwork doctor --repair
+pnpm paperwork doctor --fix       # alias for --repair
+pnpm paperwork doctor -y --repair # non-interactive repair
+pnpm paperwork doctor --json
+pnpm paperwork doctor --config ./config.json --data-dir ./data
 ```
+
+Repair behavior:
+
+- `--repair` enables repair prompts for checks that support repair.
+- `--fix` is exactly an alias for `--repair`; combining both is harmless but unnecessary.
+- `-y/--yes` answers yes to repair prompts. It does not enable repair by itself.
+- `--json` prints a machine-readable report with `ok`, `checks`, and `remediationHints`. JSON mode does not prompt, so use `-y --repair --json` when non-interactive repair is intended.
 
 Validates:
 
-- Server configuration
-- Database connectivity
+- Host runtime (Node.js 24+, pnpm 9.15+, writable data dir, free disk)
+- Server configuration file
+- Deployment/auth mode
+- Agent JWT secret configuration
 - Secrets adapter configuration
 - Storage configuration
-- Missing key files
+- Database connectivity
+- LLM provider configuration
+- Log directory
+- Configured server port
 
-## `paperclipai configure`
+## Quickstart preflight
+
+A dedicated `paperwork preflight` subcommand is **not registered in the current CLI** (`paperwork --help` does not list it yet). The shipped preflight implementation is the zero-side-effect repository script:
+
+```sh
+node scripts/quickstart-preflight.mjs
+node scripts/quickstart-preflight.mjs --json
+node scripts/quickstart-preflight.mjs --docker
+node scripts/quickstart-preflight.mjs --cwd /path/to/repo
+```
+
+Flags:
+
+| Flag | Description |
+|------|-------------|
+| `--json` | Print a machine-readable report |
+| `--docker` | Also verify that the Docker daemon and Compose plugin are reachable |
+| `--cwd <path>` | Check the `.env` database trap in a specific repository checkout |
+
+The script checks Node.js 24.x, pnpm 9.15+, ports `3100`/`3200`, and the local `.env` `DATABASE_URL` trap without changing files or starting services.
+
+## `paperwork configure`
 
 Update configuration sections:
 
 ```sh
-pnpm paperclipai configure --section server
-pnpm paperclipai configure --section secrets
-pnpm paperclipai configure --section storage
-pnpm paperclipai configure --section llm
-pnpm paperclipai configure --section database
-pnpm paperclipai configure --section logging
+pnpm paperwork configure --section server
+pnpm paperwork configure --section secrets
+pnpm paperwork configure --section storage
+pnpm paperwork configure --section llm
+pnpm paperwork configure --section database
+pnpm paperwork configure --section logging
 ```
 
-Available sections: `llm`, `database`, `logging`, `server`, `storage`, `secrets`.
+Available sections: `llm`, `database`, `logging`, `server`, `storage`, `secrets`. If `--section` is omitted, the command opens an interactive section picker.
 
-## `paperclipai env`
+## `paperwork env`
 
 Show resolved environment configuration:
 
 ```sh
-pnpm paperclipai env
+pnpm paperwork env
 ```
 
-## `paperclipai allowed-hostname`
+## `paperwork allowed-hostname`
 
 Allow a private hostname for authenticated/private mode:
 
 ```sh
-pnpm paperclipai allowed-hostname my-tailscale-host
+pnpm paperwork allowed-hostname my-tailscale-host
 ```
 
-## `paperclipai db:backup`
+## `paperwork db:backup`
 
 Create a database backup:
 
 ```sh
-pnpm paperclipai db:backup
+pnpm paperwork db:backup
 ```
 
 Options:
@@ -147,15 +186,15 @@ Options:
 | Storage | `~/.paperclip/instances/default/data/storage` |
 | Secrets key | `~/.paperclip/instances/default/secrets/master.key` |
 
-Override with:
+These defaults keep the legacy `.paperclip` compatibility location. Use `PAPERWORK_HOME` for a canonical override, or the legacy `PAPERCLIP_HOME` fallback when maintaining older scripts:
 
 ```sh
-PAPERCLIP_HOME=/custom/home PAPERCLIP_INSTANCE_ID=dev pnpm paperclipai run
+PAPERWORK_HOME=/custom/home PAPERWORK_INSTANCE_ID=dev pnpm paperwork run
 ```
 
 Or pass `--data-dir` directly on any command:
 
 ```sh
-pnpm paperclipai run --data-dir ./tmp/paperclip-dev
-pnpm paperclipai doctor --data-dir ./tmp/paperclip-dev
+pnpm paperwork run --data-dir ./tmp/paperwork-dev
+pnpm paperwork doctor --data-dir ./tmp/paperwork-dev
 ```
