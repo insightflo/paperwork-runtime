@@ -1,5 +1,6 @@
 import { ChannelConfig } from "../../pages/ChannelConfig";
 import { PersonalEndpoints } from "../../pages/PersonalEndpoints";
+import { VoiceRealtimeConfigCard } from "../VoiceRealtimeConfigCard";
 
 function buildEndpointSteps(origin: string) {
   return [
@@ -70,9 +71,10 @@ export function BotControlPlaneExternalChannelsTab({ companyId }: { companyId?: 
   return (
     <section
       data-testid="bot-control-plane-external-channels"
-      className="rounded-xl border border-border bg-card p-3 text-foreground shadow-sm sm:p-4"
+      className="space-y-4 rounded-xl border border-border bg-card p-3 text-foreground shadow-sm sm:p-4"
     >
       <ChannelConfig companyId={companyId} embedded />
+      {companyId && <VoiceRealtimeConfigCard companyId={companyId} />}
     </section>
   );
 }
