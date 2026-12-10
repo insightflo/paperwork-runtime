@@ -14,10 +14,10 @@ async function makeTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-async function writeAgedFile(filePath: string, content: string, ageDays: number): Promise<void> {
+async function writeAgedFile(filePath: string, content: string, ageDays: number, anchorNow: Date): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, content, "utf8");
-  const mtime = new Date(Date.now() - ageDays * 86_400_000);
+  const mtime = new Date(anchorNow.getTime() - ageDays * 86_400_000);
   await fs.utimes(filePath, mtime, mtime);
 }
 
@@ -41,15 +41,15 @@ describe("2-stage quarantine and codex config.toml preservation (Defect 8)", () 
     const companyId = "company-archived-1";
     const codexHome = path.join(instanceRoot, "companies", companyId, "codex-home");
     const configTomlContent = 'model = "gpt-5.4"\napproval_policy = "never"\n';
-    await writeAgedFile(path.join(codexHome, "config.toml"), configTomlContent, 45);
-    await writeAgedFile(path.join(codexHome, "sessions", "old-sess.jsonl"), '{"type":"session"}\n', 45);
+    const t0 = new Date("2026-12-04T00:00:00.000Z");
+    await writeAgedFile(path.join(codexHome, "config.toml"), configTomlContent, 45, t0);
+    await writeAgedFile(path.join(codexHome, "sessions", "old-sess.jsonl"), '{"type":"session"}\n', 45, t0);
     await fs.mkdir(path.join(codexHome, "plugins", "paperclip-plugin"), { recursive: true });
     await fs.writeFile(path.join(codexHome, "plugins", "paperclip-plugin", "manifest.json"), '{"name":"p"}', "utf8");
-    const oldMtime = new Date(Date.now() - 45 * 86_400_000);
+    const oldMtime = new Date(t0.getTime() - 45 * 86_400_000);
     await fs.utimes(codexHome, oldMtime, oldMtime);
 
     const db = makeMockDb((q) => (q.includes("FROM companies") ? [{ id: companyId, status: "archived" }] : []));
-    const t0 = new Date("2026-12-04T00:00:00.000Z");
     const policy = resolveEffectiveDiskRetentionPolicyFromSettings({
       agentWorkspaceRetentionDays: 30,
       quarantineGraceDays: 7,
@@ -106,18 +106,19 @@ describe("2-stage quarantine and codex config.toml preservation (Defect 8)", () 
     const instanceRoot = await makeTempDir("pw-quarantine-fc-");
     const companyId = "company-archived-2";
     const codexHome = path.join(instanceRoot, "companies", companyId, "codex-home");
-    await writeAgedFile(path.join(codexHome, "config.toml"), 'model = "gpt-5.4"\n', 45);
-    const oldMtime = new Date(Date.now() - 45 * 86_400_000);
+    const now = new Date("2026-12-04T00:00:00.000Z");
+    await writeAgedFile(path.join(codexHome, "config.toml"), 'model = "gpt-5.4"\n', 45, now);
+    const oldMtime = new Date(now.getTime() - 45 * 86_400_000);
     await fs.utimes(codexHome, oldMtime, oldMtime);
 
     const corruptItem = path.join(instanceRoot, "data", "quarantine", "2026-11-01", "agent_workspaces", "corrupt-entry");
-    await writeAgedFile(path.join(corruptItem, "keep.txt"), "keep", 60);
+    await writeAgedFile(path.join(corruptItem, "keep.txt"), "keep", 60, now);
     await fs.writeFile(`${corruptItem}.quarantine.json`, "{invalid-json", "utf8");
 
     const db = makeMockDb((q) => (q.includes("FROM companies") ? [{ id: companyId, status: "archived" }] : []));
     const res = await runDiskRetentionSweep(db, {
       dryRun: false,
-      now: new Date("2026-12-04T00:00:00.000Z"),
+      now,
       policy: resolveEffectiveDiskRetentionPolicyFromSettings({ agentWorkspaceRetentionDays: 30, quarantineGraceDays: 0 }),
       policies: ["agent_workspaces"],
       agentWorkspacesOpts: { instanceRoot },
@@ -139,7 +140,8 @@ describe("service_log rotation & retention (Defect 5)", () => {
     const activeLog = path.join(logsDir, "server.log");
     await fs.writeFile(activeLog, Buffer.alloc(1024 * 1024 + 4096, "x"));
     const expiredRotated = path.join(logsDir, "server.log.20261101T000000Z.log");
-    await writeAgedFile(expiredRotated, "old-rotated-log\n", 20);
+    const now = new Date("2026-12-04T05:00:00.000Z");
+    await writeAgedFile(expiredRotated, "old-rotated-log\n", 20, now);
 
     const db = makeMockDb();
     const policy = resolveEffectiveDiskRetentionPolicyFromSettings({
@@ -147,7 +149,6 @@ describe("service_log rotation & retention (Defect 5)", () => {
       serviceLogRetentionDays: 14,
       quarantineGraceDays: 7,
     });
-    const now = new Date("2026-12-04T05:00:00.000Z");
     const report = await runServiceLogsRetention(db, policy, { dryRun: false, now, instanceRoot, logsDir });
 
     expect(report.candidateFiles).toBeGreaterThanOrEqual(2);
