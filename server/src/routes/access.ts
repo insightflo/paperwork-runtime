@@ -65,6 +65,13 @@ import {
 import { requestBaseUrl, toInviteSummaryResponse, buildInviteOnboardingManifest, type JoinDiagnostic } from "./access-onboarding-manifest.js";
 import { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
 export { buildInviteOnboardingTextDocument } from "./access-onboarding-text.js";
+import { accessAdminUserRoutes } from "./access-admin-users.js";
+import { acceptHumanCompanyInvite } from "../services/access-auto-join.js";
+import {
+  assertActorCanGrantPermissions,
+  assertUsersManagePermissionsNotRequested,
+  permissionKeysFromDefaultsPayload,
+} from "../services/access-rbac-guards.js";
 import {
   agentJoinGrantsFromDefaults,
   assertInviteTargetEmailMatch,
@@ -398,6 +405,8 @@ export function accessRoutes(
   const boardAuth = boardAuthService(db);
   const agents = agentService(db);
 
+  router.use(accessAdminUserRoutes(db));
+
   async function assertInstanceAdmin(req: Request) {
     if (req.actor.type !== "board") throw unauthorized();
     if (isLocalImplicit(req)) return;
@@ -659,9 +668,12 @@ export function accessRoutes(
       humanRole: input.humanRole,
       defaultsPayload: input.defaultsPayload ?? null,
     });
-    if (requestedRole.role === "admin") {
-      await assertCanManageTargetMemberRole(input.req, input.companyId, "admin");
+    if (requestedRole.explicit) {
+      await assertCanManageTargetMemberRole(input.req, input.companyId, requestedRole.role);
     }
+    const humanGrantKeys = permissionKeysFromDefaultsPayload(input.defaultsPayload ?? null, "human");
+    assertUsersManagePermissionsNotRequested(humanGrantKeys);
+    await assertActorCanGrantPermissions(access, input.companyId, input.req.actor, humanGrantKeys);
     const normalizedTargetEmail = normalizeInviteTargetEmail(
       input.targetEmail,
       input.allowedJoinTypes,
@@ -912,27 +924,20 @@ export function accessRoutes(
         .from(invites)
         .where(eq(invites.tokenHash, hashToken(token)))
         .then((rows) => rows[0] ?? null);
-      if (!invite || invite.revokedAt || invite.acceptedAt || inviteExpired(invite)) {
+      if (!invite) throw notFound("Invite not found");
+      const requestType = req.body.requestType as "human" | "agent";
+      const atomicHumanJoin = invite.inviteType === "company_join" && requestType === "human";
+      if (!atomicHumanJoin && (invite.revokedAt || invite.acceptedAt || inviteExpired(invite))) {
         throw notFound("Invite not found");
       }
 
       if (invite.inviteType === "bootstrap_ceo") {
-        if (req.body.requestType !== "human") {
-          throw badRequest("Bootstrap invite requires human request type");
-        }
-        if (
-          req.actor.type !== "board" ||
-          (!req.actor.userId && !isLocalImplicit(req))
-        ) {
-          throw unauthorized(
-            "Authenticated user required for bootstrap acceptance"
-          );
+        if (requestType !== "human") throw badRequest("Bootstrap invite requires human request type");
+        if (req.actor.type !== "board" || (!req.actor.userId && !isLocalImplicit(req))) {
+          throw unauthorized("Authenticated user required for bootstrap acceptance");
         }
         const userId = req.actor.userId ?? "local-board";
-        const existingAdmin = await access.isInstanceAdmin(userId);
-        if (!existingAdmin) {
-          await access.promoteInstanceAdmin(userId);
-        }
+        if (!(await access.isInstanceAdmin(userId))) await access.promoteInstanceAdmin(userId);
         const updatedInvite = await db
           .update(invites)
           .set({ acceptedAt: new Date(), updatedAt: new Date() })
@@ -948,75 +953,55 @@ export function accessRoutes(
         return;
       }
 
-      const requestType = req.body.requestType as "human" | "agent";
       const companyId = invite.companyId;
       if (!companyId) throw conflict("Invite is missing company scope");
-      if (
-        invite.allowedJoinTypes !== "both" &&
-        invite.allowedJoinTypes !== requestType
-      ) {
+      if (invite.allowedJoinTypes !== "both" && invite.allowedJoinTypes !== requestType) {
         throw badRequest(`Invite does not allow ${requestType} joins`);
       }
-
       if (requestType === "human" && req.actor.type !== "board") {
-        throw unauthorized(
-          "Human invite acceptance requires authenticated user"
-        );
+        throw unauthorized("Human invite acceptance requires authenticated user");
       }
-      if (
-        requestType === "human" &&
-        !req.actor.userId &&
-        !isLocalImplicit(req)
-      ) {
+      if (requestType === "human" && !req.actor.userId && !isLocalImplicit(req)) {
         throw unauthorized("Authenticated user is required");
       }
       if (requestType === "agent" && !req.body.agentName) {
         throw badRequest("agentName is required for agent join requests");
       }
 
-      const adapterType = req.body.adapterType ?? null;
-      const joinDefaults =
-        requestType === "agent"
-          ? normalizeAgentDefaultsForJoin({
-              adapterType,
-              defaultsPayload: req.body.agentDefaultsPayload ?? null,
-              deploymentMode: opts.deploymentMode,
-              deploymentExposure: opts.deploymentExposure,
-              bindHost: opts.bindHost,
-              allowedHostnames: opts.allowedHostnames
-            })
-          : {
-              normalized: null as Record<string, unknown> | null,
-              diagnostics: [] as JoinDiagnostic[],
-              fatalErrors: [] as string[]
-            };
-
-      if (requestType === "agent" && joinDefaults.fatalErrors.length > 0) {
-        throw badRequest(joinDefaults.fatalErrors.join("; "));
+      if (requestType === "human") {
+        const actorEmail = await resolveActorEmail(db, req);
+        assertInviteTargetEmailMatch(invite.targetEmail, requestType, actorEmail);
+        const accepted = await acceptHumanCompanyInvite(db, {
+          invite,
+          userId: req.actor.userId ?? "local-board",
+          requestEmailSnapshot: actorEmail,
+          requestIp: requestIp(req),
+        });
+        res.status(202).json({ ...toJoinRequestResponse(accepted.joinRequest), autoApproved: true });
+        return;
       }
 
-      const claimSecret = requestType === "agent" ? createClaimSecret() : null;
-      const claimSecretHash = claimSecret ? hashToken(claimSecret) : null;
-      const claimSecretExpiresAt = claimSecret
-        ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-        : null;
+      const adapterType = req.body.adapterType ?? null;
+      const joinDefaults = normalizeAgentDefaultsForJoin({
+        adapterType,
+        defaultsPayload: req.body.agentDefaultsPayload ?? null,
+        deploymentMode: opts.deploymentMode,
+        deploymentExposure: opts.deploymentExposure,
+        bindHost: opts.bindHost,
+        allowedHostnames: opts.allowedHostnames
+      });
+      if (joinDefaults.fatalErrors.length > 0) throw badRequest(joinDefaults.fatalErrors.join("; "));
 
-      const actorEmail =
-        requestType === "human" ? await resolveActorEmail(db, req) : null;
-      assertInviteTargetEmailMatch(invite.targetEmail, requestType, actorEmail);
+      const claimSecret = createClaimSecret();
+      const claimSecretHash = hashToken(claimSecret);
+      const claimSecretExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      assertInviteTargetEmailMatch(invite.targetEmail, "agent", null);
       const created = await db.transaction(async (tx) => {
         await tx
           .update(invites)
           .set({ acceptedAt: new Date(), updatedAt: new Date() })
-          .where(
-            and(
-              eq(invites.id, invite.id),
-              isNull(invites.acceptedAt),
-              isNull(invites.revokedAt)
-            )
-          );
-
-        const row = await tx
+          .where(and(eq(invites.id, invite.id), isNull(invites.acceptedAt), isNull(invites.revokedAt)));
+        return tx
           .insert(joinRequests)
           .values({
             inviteId: invite.id,
@@ -1024,31 +1009,19 @@ export function accessRoutes(
             requestType,
             status: "pending_approval",
             requestIp: requestIp(req),
-            requestingUserId:
-              requestType === "human"
-                ? req.actor.userId ?? "local-board"
-                : null,
-            requestEmailSnapshot:
-              requestType === "human" ? actorEmail : null,
-            agentName: requestType === "agent" ? req.body.agentName : null,
-            adapterType: requestType === "agent" ? adapterType : null,
-            capabilities:
-              requestType === "agent"
-                ? req.body.capabilities ?? null
-                : null,
-            agentDefaultsPayload:
-              requestType === "agent" ? joinDefaults.normalized : null,
+            requestingUserId: null,
+            requestEmailSnapshot: null,
+            agentName: req.body.agentName,
+            adapterType,
+            capabilities: req.body.capabilities ?? null,
+            agentDefaultsPayload: joinDefaults.normalized,
             claimSecretHash,
             claimSecretExpiresAt
           })
           .returning()
           .then((rows) => rows[0]);
-        return row;
       });
-
-      if (!created) {
-        throw conflict("Join request not found");
-      }
+      if (!created) throw conflict("Join request not found");
 
       await logActivity(db, {
         companyId,
@@ -1056,39 +1029,20 @@ export function accessRoutes(
         actorId:
           req.actor.type === "agent"
             ? req.actor.agentId ?? "invite-agent"
-            : req.actor.userId ??
-              (requestType === "agent" ? "invite-anon" : "board"),
+            : req.actor.userId ?? "invite-anon",
         action: "join.requested",
         entityType: "join_request",
         entityId: created.id,
-        details: {
-          requestType,
-          requestIp: created.requestIp
-        }
+        details: { requestType, requestIp: created.requestIp }
       });
 
-      const response = toJoinRequestResponse(created);
-      if (claimSecret) {
-        const onboardingManifest = buildInviteOnboardingManifest(
-          req,
-          token,
-          invite,
-          opts
-        );
-        res.status(202).json({
-          ...response,
-          claimSecret,
-          claimApiKeyPath: `/api/join-requests/${created.id}/claim-api-key`,
-          onboarding: onboardingManifest.onboarding,
-          diagnostics: joinDefaults.diagnostics
-        });
-        return;
-      }
+      const onboardingManifest = buildInviteOnboardingManifest(req, token, invite, opts);
       res.status(202).json({
-        ...response,
-        ...(joinDefaults.diagnostics.length > 0
-          ? { diagnostics: joinDefaults.diagnostics }
-          : {})
+        ...toJoinRequestResponse(created),
+        claimSecret,
+        claimApiKeyPath: `/api/join-requests/${created.id}/claim-api-key`,
+        onboarding: onboardingManifest.onboarding,
+        diagnostics: joinDefaults.diagnostics
       });
     }
   );
@@ -1500,7 +1454,12 @@ export function accessRoutes(
     const companyId = req.params.companyId as string;
     await assertCompanyPermission(req, companyId, "users:manage_permissions");
     const query = searchCompanyUsersQuerySchema.parse(req.query);
-    res.json(await access.searchAvailableUsers(companyId, query.q, query.limit));
+    res.json(await access.searchAvailableUsers(
+      companyId,
+      query.q,
+      query.limit,
+      !req.actor.isInstanceAdmin && req.actor.source !== "local_implicit",
+    ));
   });
 
   router.post(
@@ -1545,6 +1504,25 @@ export function accessRoutes(
     if (targetNextRole !== undefined && targetNextRole !== null && !canManageTeamRole(actorRole, targetNextRole)) {
       throw forbidden("Insufficient role to assign target role");
     }
+  }
+
+  async function assertCanManagePermissionGrantTarget(
+    req: Request,
+    companyId: string,
+    targetCurrentRole: string | null | undefined,
+  ) {
+    if (isLocalImplicit(req) || req.actor.isInstanceAdmin) return;
+    if (req.actor.type !== "board" || !req.actor.userId) {
+      throw forbidden("Insufficient role to manage this member");
+    }
+    const actorMembership = await access.getMembership(companyId, "user", req.actor.userId);
+    const actorRole = actorMembership?.status === "active" ? actorMembership.membershipRole : null;
+    const currentRole = targetCurrentRole ?? "member";
+    if (canManageTeamRole(actorRole, currentRole)) return;
+    const delegatedManager = actorRole !== "owner" && actorRole !== "admin"
+      && (currentRole === "member" || currentRole === "viewer")
+      && await access.hasPermission(companyId, "user", req.actor.userId, "users:manage_permissions");
+    if (!delegatedManager) throw forbidden("Insufficient role to manage this member");
   }
 
   router.patch(
@@ -1621,7 +1599,13 @@ export function accessRoutes(
       await assertCompanyPermission(req, companyId, "users:manage_permissions");
       const target = await access.getMemberById(companyId, memberId);
       if (!target) throw notFound("Member not found");
-      await assertCanManageTargetMemberRole(req, companyId, target.membershipRole);
+      await assertCanManagePermissionGrantTarget(req, companyId, target.membershipRole);
+      await assertActorCanGrantPermissions(
+        access,
+        companyId,
+        req.actor,
+        (req.body.grants ?? []).map((grant: { permissionKey: string }) => grant.permissionKey),
+      );
       const updated = await access.setMemberPermissions(
         companyId,
         memberId,
@@ -1853,6 +1837,9 @@ export function accessRoutes(
       const groupId = req.params.groupId as string;
       await assertCompanyPermission(req, companyId, "users:manage_permissions");
       if (!(await access.getGroup(companyId, groupId))) throw notFound("Permission group not found");
+      const grantKeys = (req.body.grants ?? []).map((grant: { permissionKey: string }) => grant.permissionKey);
+      assertUsersManagePermissionsNotRequested(grantKeys);
+      await assertActorCanGrantPermissions(access, companyId, req.actor, grantKeys);
       await access.setPrincipalGrants(companyId, "group", groupId, req.body.grants ?? [], req.actor.userId ?? null);
       await logActivity(db, {
         companyId,

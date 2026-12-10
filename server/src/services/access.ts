@@ -137,11 +137,10 @@ export function accessService(db: Db) {
     const membership = await getMembership(companyId, "user", userId);
     if (!membership || membership.status !== "active") return false;
     if (roleSatisfiesPermissionKey(membership.membershipRole, permissionKey)) return true;
-    // direct user grant OR inherited active-group grant
-    return (
-      (await hasPrincipalGrant(companyId, "user", userId, permissionKey)) ||
-      hasInheritedGroupGrant(companyId, userId, permissionKey)
-    );
+    const directGrant = await hasPrincipalGrant(companyId, "user", userId, permissionKey);
+    if (permissionKey === "users:manage_permissions") return directGrant;
+    // direct user grant OR inherited active-group grant (group inheritance never confers users:manage_permissions).
+    return directGrant || hasInheritedGroupGrant(companyId, userId, permissionKey);
   }
 
   async function listMembers(companyId: string) {
@@ -187,8 +186,10 @@ export function accessService(db: Db) {
       .orderBy(sql`${companyMemberships.createdAt} asc`);
   }
 
-  async function searchAvailableUsers(companyId: string, query: string, limit: number) {
+  async function searchAvailableUsers(companyId: string, query: string, limit: number, exactEmailOnly = false) {
     const trimmed = query.trim();
+    if (exactEmailOnly && !trimmed) return [];
+    const normalizedEmail = trimmed.toLowerCase();
     const pattern = `%${trimmed}%`;
     const activeMembershipExists = sql`not exists (
       select 1 from company_memberships active_membership
@@ -197,25 +198,13 @@ export function accessService(db: Db) {
         and active_membership.principal_id = ${authUsers.id}
         and active_membership.status = 'active'
     )`;
+    const queryMatches = exactEmailOnly
+      ? sql`lower(${authUsers.email}) = ${normalizedEmail}`
+      : or(ilike(authUsers.name, pattern), ilike(authUsers.email, pattern), eq(authUsers.id, trimmed));
     return db
-      .select({
-        id: authUsers.id,
-        name: authUsers.name,
-        email: authUsers.email,
-      })
+      .select({ id: authUsers.id, name: authUsers.name, email: authUsers.email })
       .from(authUsers)
-      .where(
-        and(
-          activeMembershipExists,
-          trimmed
-            ? or(
-                ilike(authUsers.name, pattern),
-                ilike(authUsers.email, pattern),
-                eq(authUsers.id, trimmed),
-              )
-            : undefined,
-        ),
-      )
+      .where(and(activeMembershipExists, trimmed ? queryMatches : undefined))
       .orderBy(asc(authUsers.name), asc(authUsers.email))
       .limit(limit);
   }
