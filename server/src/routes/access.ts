@@ -69,6 +69,8 @@ import { accessAdminUserRoutes } from "./access-admin-users.js";
 import { acceptHumanCompanyInvite } from "../services/access-auto-join.js";
 import {
   assertActorCanGrantPermissions,
+  assertActorCanModifyGroupMembers,
+  assertCanManagePermissionGrantTarget,
   assertUsersManagePermissionsNotRequested,
   permissionKeysFromDefaultsPayload,
 } from "../services/access-rbac-guards.js";
@@ -1506,25 +1508,6 @@ export function accessRoutes(
     }
   }
 
-  async function assertCanManagePermissionGrantTarget(
-    req: Request,
-    companyId: string,
-    targetCurrentRole: string | null | undefined,
-  ) {
-    if (isLocalImplicit(req) || req.actor.isInstanceAdmin) return;
-    if (req.actor.type !== "board" || !req.actor.userId) {
-      throw forbidden("Insufficient role to manage this member");
-    }
-    const actorMembership = await access.getMembership(companyId, "user", req.actor.userId);
-    const actorRole = actorMembership?.status === "active" ? actorMembership.membershipRole : null;
-    const currentRole = targetCurrentRole ?? "member";
-    if (canManageTeamRole(actorRole, currentRole)) return;
-    const delegatedManager = actorRole !== "owner" && actorRole !== "admin"
-      && (currentRole === "member" || currentRole === "viewer")
-      && await access.hasPermission(companyId, "user", req.actor.userId, "users:manage_permissions");
-    if (!delegatedManager) throw forbidden("Insufficient role to manage this member");
-  }
-
   router.patch(
     "/companies/:companyId/members/:memberId",
     validate(updateCompanyMemberSchema),
@@ -1599,7 +1582,12 @@ export function accessRoutes(
       await assertCompanyPermission(req, companyId, "users:manage_permissions");
       const target = await access.getMemberById(companyId, memberId);
       if (!target) throw notFound("Member not found");
-      await assertCanManagePermissionGrantTarget(req, companyId, target.membershipRole);
+      await assertCanManagePermissionGrantTarget({
+        access,
+        companyId,
+        actor: req.actor,
+        targetCurrentRole: target.membershipRole,
+      });
       await assertActorCanGrantPermissions(
         access,
         companyId,
@@ -1808,6 +1796,15 @@ export function accessRoutes(
       const companyId = req.params.companyId as string;
       const groupId = req.params.groupId as string;
       await assertCompanyPermission(req, companyId, "users:manage_permissions");
+      await assertActorCanModifyGroupMembers({
+        db,
+        access,
+        companyId,
+        actor: req.actor,
+        groupId,
+        addUserIds: req.body.addUserIds ?? [],
+        removeUserIds: req.body.removeUserIds ?? [],
+      });
       if (!(await access.getGroup(companyId, groupId))) throw notFound("Permission group not found");
       await access.updateGroupMembers(companyId, groupId, {
         addUserIds: req.body.addUserIds,

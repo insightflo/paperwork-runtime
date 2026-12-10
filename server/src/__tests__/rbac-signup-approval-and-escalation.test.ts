@@ -174,6 +174,26 @@ describe("Wave 10B signup approval, atomic invite auto-join, and grant escalatio
     expect(await access.canUser(companyId, inheritor.id, "users:manage_permissions")).toBe(false);
   });
 
+  it("blocks delegated member escalation into privileged permission groups", async () => {
+    const companyId = await seedCompany();
+    const delegate = await seedUser(`delegate-${randomUUID()}@example.com`);
+    const owner = await seedUser(`owner-${randomUUID()}@example.com`);
+    const admin = await seedUser(`admin-${randomUUID()}@example.com`);
+    const target = await seedUser(`target-${randomUUID()}@example.com`);
+    await seedMembership(companyId, delegate.id, "member");
+    await seedMembership(companyId, owner.id, "owner");
+    await seedMembership(companyId, admin.id, "admin");
+    await seedMembership(companyId, target.id, "viewer");
+    await seedGrants(companyId, "user", delegate.id, ["users:manage_permissions"]);
+    const [group] = await db.insert(permissionGroups).values({ companyId, name: `g-${randomUUID()}` }).returning();
+    await seedGrants(companyId, "group", group.id, ["agents:create"]);
+    const put = (userId: string, addUserId: string) => request(appForActor(boardUser(userId, companyId)))
+      .put(`/api/companies/${companyId}/permission-groups/${group.id}/members`).send({ addUserIds: [addUserId] });
+    expect((await put(delegate.id, delegate.id)).status).toBe(403);
+    expect((await put(owner.id, target.id)).status).toBe(200);
+    expect((await put(admin.id, admin.id)).status).toBe(200);
+  });
+
   it("derives pending, suspended, active, local, and instance-admin access states", async () => {
     const companyId = await seedCompany();
     const pending = await seedUser(`pending-${randomUUID()}@example.com`);

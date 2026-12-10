@@ -41,6 +41,14 @@ function emptyCounts() {
   return { all: 0, pending: 0, suspended: 0, active: 0 };
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  const candidates = [error, (error as { cause?: unknown } | null)?.cause ?? null];
+  return candidates.some((candidate) => Boolean(
+    candidate && typeof candidate === "object" && "code" in candidate
+      && (candidate as { code?: unknown }).code === "23505",
+  ));
+}
+
 export function accessAdminUserRoutes(db: Db) {
   const router = Router();
 
@@ -139,33 +147,43 @@ export function accessAdminUserRoutes(db: Db) {
       if (!user) throw notFound("User not found");
       if (!company) throw notFound("Company not found");
 
-      const existing = await db
-        .select()
-        .from(companyMemberships)
-        .where(and(
-          eq(companyMemberships.companyId, companyId),
-          eq(companyMemberships.principalType, "user"),
-          eq(companyMemberships.principalId, userId),
-        ))
-        .then((rows) => rows[0] ?? null);
-      if (existing?.status === "suspended" && reactivateSuspended !== true) {
-        throw conflict("Membership is suspended; explicit reactivateSuspended=true is required");
-      }
-
-      const membership = existing
-        ? await updateCompanyMemberWithOwnerLock(db, companyId, existing.id, { membershipRole: role, status: "active" })
-        : await db
-            .insert(companyMemberships)
-            .values({
-              companyId,
-              principalType: "user",
-              principalId: userId,
-              membershipRole: role,
-              status: "active",
-            })
-            .returning()
-            .then((rows) => rows[0] ?? null);
-      if (!membership) throw notFound("Membership not found");
+      const approval = await (async () => {
+        try {
+          return await db.transaction(async (tx) => {
+            const existing = await tx
+              .select()
+              .from(companyMemberships)
+              .where(and(
+                eq(companyMemberships.companyId, companyId),
+                eq(companyMemberships.principalType, "user"),
+                eq(companyMemberships.principalId, userId),
+              ))
+              .then((rows) => rows[0] ?? null);
+            if (existing?.status === "suspended" && reactivateSuspended !== true) {
+              throw conflict("Membership is suspended; explicit reactivateSuspended=true is required");
+            }
+            const membership = existing
+              ? await updateCompanyMemberWithOwnerLock(tx as unknown as Db, companyId, existing.id, { membershipRole: role, status: "active" })
+              : await tx
+                  .insert(companyMemberships)
+                  .values({
+                    companyId,
+                    principalType: "user",
+                    principalId: userId,
+                    membershipRole: role,
+                    status: "active",
+                  })
+                  .returning()
+                  .then((rows) => rows[0] ?? null);
+            if (!membership) throw notFound("Membership not found");
+            return { membership, reactivatedSuspended: existing?.status === "suspended" };
+          });
+        } catch (error) {
+          if (isUniqueViolation(error)) throw conflict("Membership already exists");
+          throw error;
+        }
+      })();
+      const { membership, reactivatedSuspended: wasSuspended } = approval;
 
       await insertActivityRecord(db, {
         companyId,
@@ -177,7 +195,7 @@ export function accessAdminUserRoutes(db: Db) {
         details: {
           targetUserId: userId,
           membershipRole: role,
-          reactivatedSuspended: existing?.status === "suspended",
+          reactivatedSuspended: wasSuspended,
         },
       });
       res.json(membership);

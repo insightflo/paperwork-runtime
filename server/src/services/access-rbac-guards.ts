@@ -1,8 +1,9 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { companyMemberships, instanceUserRoles } from "@paperwork/db";
+import { companyMemberships, instanceUserRoles, principalPermissionGrants } from "@paperwork/db";
 import { PERMISSION_KEYS, type PermissionKey, type PrincipalType } from "@paperwork/shared";
 import { badRequest, forbidden } from "../errors.js";
+import { canManageTeamRole } from "../routes/authz.js";
 
 type AccessPermissionReader = {
   isInstanceAdmin: (userId: string | null | undefined) => Promise<boolean>;
@@ -79,6 +80,108 @@ export async function assertActorCanGrantPermissions(
   for (const key of keys) {
     const heldDirectly = await access.hasPermission(companyId, "user", userId, key);
     if (!heldDirectly) throw forbidden("Cannot grant permissions you do not personally hold");
+  }
+}
+
+export type PermissionGrantActorContext = {
+  validBoardActor: boolean;
+  systemPrivileged: boolean;
+  grantPrivileged: boolean;
+  actorRole: string | null;
+  canManagePermissions: boolean;
+};
+
+async function resolvePermissionGrantActor(
+  access: AccessPermissionReader,
+  companyId: string,
+  actor: AccessActorLike,
+): Promise<PermissionGrantActorContext> {
+  const systemContext = { validBoardActor: true, systemPrivileged: true, grantPrivileged: true, actorRole: null, canManagePermissions: false };
+  const invalidContext = { validBoardActor: false, systemPrivileged: false, grantPrivileged: false, actorRole: null, canManagePermissions: false };
+  if (actor.source === "local_implicit" || actor.isInstanceAdmin) return systemContext;
+  if (actor.type !== "board" || !actor.userId) return invalidContext;
+  if (await access.isInstanceAdmin(actor.userId)) return systemContext;
+  const membership = await access.getMembership(companyId, "user", actor.userId);
+  const actorRole = membership?.status === "active" ? membership.membershipRole : null;
+  return {
+    validBoardActor: true,
+    systemPrivileged: false,
+    grantPrivileged: GRANT_ALL_ROLES.has(actorRole ?? ""),
+    actorRole,
+    canManagePermissions: await access.hasPermission(companyId, "user", actor.userId, "users:manage_permissions"),
+  };
+}
+
+export async function assertCanManagePermissionGrantTarget(input: {
+  access: AccessPermissionReader;
+  companyId: string;
+  actor: AccessActorLike;
+  targetCurrentRole: string | null | undefined;
+  actorContext?: PermissionGrantActorContext;
+}): Promise<void> {
+  const context = input.actorContext
+    ?? await resolvePermissionGrantActor(input.access, input.companyId, input.actor);
+  if (context.systemPrivileged) return;
+  if (!context.validBoardActor) throw forbidden("Insufficient role to manage this member");
+  const currentRole = input.targetCurrentRole ?? "member";
+  if (canManageTeamRole(context.actorRole, currentRole)) return;
+  const delegatedManager = context.actorRole !== "owner" && context.actorRole !== "admin"
+    && (currentRole === "member" || currentRole === "viewer")
+    && context.canManagePermissions;
+  if (!delegatedManager) throw forbidden("Insufficient role to manage this member");
+}
+
+export type AccessGroupReader = AccessPermissionReader & {
+  getGroup: (companyId: string, groupId: string) => Promise<{ id: string } | null>;
+};
+
+export async function assertActorCanModifyGroupMembers(input: {
+  db: Db;
+  access: AccessGroupReader;
+  companyId: string;
+  actor: AccessActorLike;
+  groupId: string;
+  addUserIds?: string[];
+  removeUserIds?: string[];
+}): Promise<void> {
+  const group = await input.access.getGroup(input.companyId, input.groupId);
+  if (!group) return;
+  const actorContext = await resolvePermissionGrantActor(input.access, input.companyId, input.actor);
+  if (actorContext.grantPrivileged) return;
+  const addUserIds = Array.from(new Set(input.addUserIds ?? []));
+  if (addUserIds.length > 0) {
+    const grantRows = await input.db
+      .select({ permissionKey: principalPermissionGrants.permissionKey })
+      .from(principalPermissionGrants)
+      .where(and(
+        eq(principalPermissionGrants.companyId, input.companyId),
+        eq(principalPermissionGrants.principalType, "group"),
+        eq(principalPermissionGrants.principalId, input.groupId),
+      ));
+    const groupKeys = grantRows.map((row) => row.permissionKey);
+    assertUsersManagePermissionsNotRequested(groupKeys);
+    await assertActorCanGrantPermissions(input.access, input.companyId, input.actor, groupKeys);
+  }
+  const targetUserIds = Array.from(new Set([...addUserIds, ...(input.removeUserIds ?? [])]));
+  if (targetUserIds.length === 0) return;
+  if (!actorContext.validBoardActor) throw forbidden("Insufficient role to manage this member");
+  const targetMemberships = await input.db
+    .select({ userId: companyMemberships.principalId, membershipRole: companyMemberships.membershipRole })
+    .from(companyMemberships)
+    .where(and(
+      eq(companyMemberships.companyId, input.companyId),
+      eq(companyMemberships.principalType, "user"),
+      inArray(companyMemberships.principalId, targetUserIds),
+    ));
+  const rolesByUserId = new Map(targetMemberships.map((row) => [row.userId, row.membershipRole]));
+  for (const userId of targetUserIds) {
+    await assertCanManagePermissionGrantTarget({
+      access: input.access,
+      companyId: input.companyId,
+      actor: input.actor,
+      targetCurrentRole: rolesByUserId.get(userId) ?? null,
+      actorContext,
+    });
   }
 }
 
