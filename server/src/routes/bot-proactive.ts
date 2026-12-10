@@ -18,6 +18,7 @@ import {
   assertCompanyWriteAccess,
   getActorInfo,
 } from "./authz.js";
+import { voiceRealtimeRoutes } from "./voice-realtime.js";
 
 const uuidSchema = z.string().uuid();
 const executeIdeaSchema = z.object({
@@ -140,6 +141,7 @@ export function botProactiveRoutes(db: Db) {
   };
   router.post("/companies/:companyId/enterprise-bots/bots/:botId/restore", handleRestoreBot);
   router.post("/companies/:companyId/bots/:botId/restore", handleRestoreBot);
+  router.use(voiceRealtimeRoutes(db));
 
   return router;
 }
