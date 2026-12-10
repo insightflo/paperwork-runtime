@@ -4,6 +4,7 @@ import pino from "pino";
 import { pinoHttp } from "pino-http";
 import { readConfigFile } from "../config-file.js";
 import { resolveDefaultLogsDir, resolveHomeAwarePath } from "../home-paths.js";
+import { mostVerbosePinoLevel, resolveLogLevelConfig } from "../services/log-archive-config.js";
 import { httpLogIgnore } from "./http-log-fields.js";
 import {
   omitResponseAccessLogField,
@@ -14,20 +15,15 @@ import {
   serializeAccessLogResponse,
 } from "./http-log-output.js";
 
-function resolveServerLogDir(): string {
-  const envOverride = process.env.PAPERCLIP_LOG_DIR?.trim();
-  if (envOverride) return resolveHomeAwarePath(envOverride);
+export function resolveServerLogDir(env: NodeJS.ProcessEnv = process.env): string {
+  const envLogDir = resolveLogLevelConfig(env).logDir;
+  if (envLogDir) return envLogDir;
 
   const fileLogDir = readConfigFile()?.logging.logDir?.trim();
   if (fileLogDir) return resolveHomeAwarePath(fileLogDir);
 
   return resolveDefaultLogsDir();
 }
-
-const logDir = resolveServerLogDir();
-fs.mkdirSync(logDir, { recursive: true });
-
-const logFile = path.join(logDir, "server.log");
 
 export function isOwnerHumanCardDecisionAccess(method: string | undefined, url: string | undefined, statusCode: number): boolean {
   return method === "POST" && statusCode === 422 && typeof url === "string"
@@ -59,22 +55,39 @@ const sharedOpts = {
   singleLine: true,
 };
 
-export const logger = pino({
-  level: "debug",
-}, pino.transport({
-  targets: [
+export function buildLoggerConfig(env: NodeJS.ProcessEnv = process.env) {
+  const resolved = resolveLogLevelConfig(env);
+  const logDir = resolveServerLogDir(env);
+  const logFile = path.join(logDir, "server.log");
+  const targets: pino.TransportTargetOptions[] = [
     {
       target: "pino-pretty",
       options: { ...sharedOpts, ignore: httpLogIgnore, colorize: true, destination: 1 },
-      level: "info",
+      level: resolved.consoleLevel,
     },
     {
       target: "pino-pretty",
       options: { ...sharedOpts, ignore: httpLogIgnore, colorize: false, destination: logFile, mkdir: true },
-      level: "debug",
+      level: resolved.fileLevel,
     },
-  ],
-}));
+  ];
+  return {
+    logDir,
+    logFile,
+    level: mostVerbosePinoLevel(resolved.level, resolved.consoleLevel, resolved.fileLevel),
+    consoleLevel: resolved.consoleLevel,
+    fileLevel: resolved.fileLevel,
+    targets,
+  };
+}
+
+const activeLoggerConfig = buildLoggerConfig(process.env);
+fs.mkdirSync(activeLoggerConfig.logDir, { recursive: true });
+
+export const logger = pino(
+  { level: activeLoggerConfig.level },
+  pino.transport({ targets: activeLoggerConfig.targets }),
+);
 
 export function buildHttpErrorLogProps(req: unknown, res: unknown): Record<string, unknown> {
   const statusCode = (res as { statusCode?: number }).statusCode ?? 0;

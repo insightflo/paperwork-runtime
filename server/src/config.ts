@@ -24,6 +24,7 @@ import {
 } from "./home-paths.js";
 import { loadSocialAuthProviders, type SocialAuthProvider } from "./auth/social-providers.js";
 import { readPaperworkEnv } from "@paperwork/shared/env-compat";
+import { resolveLogArchiveConfig, resolveLogLevelConfig, type LogArchiveConfig, type LogLevelConfig } from "./services/log-archive-config.js";
 
 const PAPERCLIP_ENV_FILE_PATH = resolvePaperclipEnvPath();
 if (existsSync(PAPERCLIP_ENV_FILE_PATH)) {
@@ -78,6 +79,8 @@ export interface Config {
   qaFileOwnerPython?: string;
   shutdownFlushTimeoutMs: number;
   companyDeletionEnabled: boolean;
+  logLevel: Pick<LogLevelConfig, "level" | "consoleLevel" | "fileLevel">;
+  logArchive: LogArchiveConfig;
 }
 
 export function loadConfig(): Config {
@@ -221,6 +224,9 @@ export function loadConfig(): Config {
       resolveDefaultBackupDir(),
   );
 
+  const { level, consoleLevel, fileLevel } = resolveLogLevelConfig(process.env);
+  const logArchive = resolveLogArchiveConfig(process.env);
+
   return {
     deploymentMode,
     deploymentExposure,
@@ -274,5 +280,7 @@ export function loadConfig(): Config {
       return Math.max(0, Math.min(60000, Number(raw)));
     })(),
     companyDeletionEnabled,
+    logLevel: { level, consoleLevel, fileLevel },
+    logArchive,
   };
 }
