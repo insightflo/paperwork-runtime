@@ -5,22 +5,18 @@ import type { Db } from "@paperwork/db";
 import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
 import { accessService } from "../services/access.js";
 import { assertBoard, assertCompanyAccess, assertCompanyWriteAccess } from "./authz.js";
-import {
-  canonicalizeFolderGrants, createEndpointBotPairingService, globalEndpointBotPairingStore,
-  type EndpointBotPairingService, type EndpointBotPairingStore,
-} from "../services/endpoint-bot-pairing.js";
+import { canonicalizeFolderGrants, createEndpointBotPairingService, globalEndpointBotPairingStore, type EndpointBotPairingService, type EndpointBotPairingStore } from "../services/endpoint-bot-pairing.js";
 import { createEndpointAuditStore, type EndpointAuditOutcome } from "../services/endpoint-task-audit.js";
+import { createEndpointAuditDbStore, recordEndpointAdminActivity, type EndpointAuditStoreLike } from "../services/endpoint-audit-db-store.js";
 import {
-  createEndpointAuditDbStore, recordEndpointAdminActivity, type EndpointAuditStoreLike,
-} from "../services/endpoint-audit-db-store.js";
-import {
-  ensurePersonalEndpointTables, listEndpointsDb, issuePairingCodeDb, completePairingByCodeDb,
-  verifyDeviceTokenDb, recordHeartbeatDb, enqueueLocalTaskDb, pollPendingTasksDb, ackTaskResultDb,
-  revokeEndpointDb, updateEndpointFoldersDb,
+  ensurePersonalEndpointTables, listEndpointsDb, issuePairingCodeDb, completePairingByCodeDb, verifyDeviceTokenDb,
+  recordHeartbeatDb, enqueueLocalTaskDb, pollPendingTasksDb, ackTaskResultDb, revokeEndpointDb, updateEndpointFoldersDb,
 } from "../services/endpoint-bot-db-store.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
 import { publishLiveEvent } from "../services/live-events.js";
 import { postEndpointTaskThreadReply } from "../services/endpoint-task-thread-reply.js";
+import { endpointWakeRoutes } from "./endpoint-wake-routes.js";
+import { triggerEndpointWakeWebhook } from "../services/endpoint-wake-webhook.js";
 
 const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string, extra?: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: { deviceId, action, ...(taskId ? { taskId } : {}), ...(extra ?? {}) } });
@@ -219,7 +215,8 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
       const task = await serviceCall(() => service.enqueueLocalTask({
         companyId, deviceId, kind: body.kind, targetPath: body.targetPath, command: body.command, args: body.args,
       }));
-      globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(companyId, deviceId, task.taskId);
+      const notified = globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(companyId, deviceId, task.taskId);
+      if (!notified && db) void triggerEndpointWakeWebhook(db, { companyId, deviceId, reason: "task_enqueued", actorId: auditActorId(req) ?? null }).catch(() => {});
       await auditTask(companyId, deviceId, "enqueued", task,
         `enqueued ${body.kind} ${body.targetPath}${body.command ? ` via ${body.command}` : ""}`, auditActorId(req));
       emitEndpoint(companyId, deviceId, "task_queued", task.taskId);
@@ -292,5 +289,6 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const stats = await audit.stats(companyId);
     res.json({ items, stats });
   }));
+  if (db) router.use(endpointWakeRoutes(db));
   return router;
 }
