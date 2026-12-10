@@ -11,6 +11,12 @@ interface EndpointFolderGrantsEditorProps {
 
 const absolutePathPattern = /^\/|^[A-Za-z]:[\\/]/;
 
+function normalizeFolderPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "/" || /^[A-Za-z]:[\\/]$/.test(trimmed)) return trimmed;
+  return trimmed.replace(/[\\/]+$/, "");
+}
+
 function pathProblem(path: string): string | null {
   if (!path) return "폴더 경로를 입력하세요.";
   if (path.startsWith("~")) return "`~` 대신 절대 경로를 입력하세요.";
@@ -38,9 +44,9 @@ export function EndpointFolderGrantsEditor({
   const [saving, setSaving] = useState(false);
 
   const addFolder = () => {
-    const path = newPath.trim();
+    const path = normalizeFolderPath(newPath);
     const problem = pathProblem(path)
-      ?? (folders.some((folder) => folder.path === path) ? "이미 추가된 폴더입니다." : null);
+      ?? (folders.some((folder) => normalizeFolderPath(folder.path) === path) ? "이미 추가된 폴더입니다." : null);
     if (problem) {
       setHint(problem);
       return;
@@ -50,6 +56,8 @@ export function EndpointFolderGrantsEditor({
     setNewMode("ro");
     setHint(null);
   };
+
+  const hasWriteGrant = newMode === "rw" || folders.some((folder) => folder.mode === "rw");
 
   const save = async () => {
     setSaving(true);
@@ -67,7 +75,7 @@ export function EndpointFolderGrantsEditor({
     <section aria-label={`${botName} 허용 폴더 편집`} className="space-y-3 rounded-lg border bg-background p-3">
       <div className="space-y-1">
         <h4 className="text-sm font-semibold">허용 폴더 편집</h4>
-        <p className="text-xs text-muted-foreground">`~` 또는 `..` 없이 절대 경로만 추가할 수 있습니다.</p>
+        <p className="text-xs text-muted-foreground">`~` 또는 `..` 없이 절대 경로(`/Users/me/...` 또는 `C:\...`)만 추가할 수 있습니다.</p>
       </div>
 
       {folders.length > 0 ? (
@@ -75,6 +83,11 @@ export function EndpointFolderGrantsEditor({
           {folders.map((folder, index) => (
             <li key={folder.path} className="flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 break-all text-xs">{folder.path}</code>
+              <span className={folder.mode === "rw"
+                ? "rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+                : "rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"}>
+                {folder.mode === "rw" ? "읽기·쓰기 주의" : "읽기 전용"}
+              </span>
               <select
                 aria-label={`${folder.path} 권한`}
                 value={folder.mode}
@@ -129,6 +142,11 @@ export function EndpointFolderGrantsEditor({
         </Button>
       </div>
       {hint && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">{hint}</p>}
+      {hasWriteGrant && (
+        <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          읽기·쓰기(rw) 권한이 켜진 폴더는 로컬 파일이 수정·삭제될 수 있습니다. 꼭 필요한 작업 폴더에만 허용하세요.
+        </p>
+      )}
 
       <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
         <Button type="button" variant="outline" aria-label="폴더 편집 취소" disabled={saving} onClick={onCancel}>
