@@ -21,6 +21,12 @@ GET /api/health/
 
 ## 메트릭
 
+두 메트릭 엔드포인트 모두 인증된 **인스턴스 관리자(instance-admin)** 보드 사용자(또는 로컬 단일 운영자 배포의 `local_trusted` 암묵적 관리자) 권한이 필요합니다:
+
+- `401 Unauthorized`: 인증되지 않은 요청일 때 반환됩니다.
+- `403 Forbidden`: 비관리자 보드 사용자나 에이전트 액터일 때 반환됩니다.
+- 외부 스크래퍼(예: Prometheus)는 인스턴스 관리자 보드 API 키를 사용해 인증해야 합니다.
+
 ```
 GET /api/metrics
 ```

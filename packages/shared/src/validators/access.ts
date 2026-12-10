@@ -100,6 +100,21 @@ export const updateUserCompanyAccessSchema = z.object({
 
 export type UpdateUserCompanyAccess = z.infer<typeof updateUserCompanyAccessSchema>;
 
+export const adminApproveUserSchema = z.object({
+  companyId: z.string().uuid(),
+  role: z.enum(["viewer", "member", "admin", "owner"]).default("viewer"),
+  reactivateSuspended: z.boolean().optional(),
+});
+export type AdminApproveUser = z.infer<typeof adminApproveUserSchema>;
+
+export const adminListUsersQuerySchema = z.object({
+  status: z.enum(["all", "pending", "suspended", "active"]).optional(),
+  search: z.string().trim().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+export type AdminListUsersQuery = z.infer<typeof adminListUsersQuerySchema>;
+
 // --- Permission groups (Phase 1: shared shapes consumed by Phase 2 routes) ---
 
 // Group/member status is intentionally active|suspended (no pending); canUser only honors active.

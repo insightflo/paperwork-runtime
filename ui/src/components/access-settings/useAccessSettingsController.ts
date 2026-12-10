@@ -4,10 +4,12 @@ import type { PermissionKey } from "@paperwork/shared";
 import { useToast } from "../../context/ToastContext";
 import { accessApi, type AccessGrantInput, type CompanyAccessMember } from "../../api/access";
 import { api } from "../../api/client";
+import { useWorkspaceCapabilities } from "../../hooks/useWorkspaceCapabilities";
 import { queryKeys } from "../../lib/queryKeys";
 import { getErrorMessage, memberDisplayName, toggleGrant } from "./utils";
 import { useMemberPicker } from "./useMemberPicker";
 
+export type AccessSettingsTab = "users" | "groups" | "invites" | "security";
 export type CompanyMemberRole = "owner" | "admin" | "member" | "viewer";
 export type HumanInviteRole = "member" | "viewer" | "admin";
 export type CreatedHumanInvite = {
@@ -58,6 +60,10 @@ async function listCompanyInvites(companyId: string) {
 export function useAccessSettingsController(selectedCompanyId: string | null) {
   const { pushToast } = useToast();
   const queryClient = useQueryClient();
+  const capabilities = useWorkspaceCapabilities(selectedCompanyId);
+  const canManageMembers = capabilities.can("members:manage");
+  const adminQueriesEnabled = Boolean(selectedCompanyId) && canManageMembers;
+  const [selectedTab, setSelectedTab] = useState<AccessSettingsTab | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupDescription, setNewGroupDescription] = useState("");
@@ -69,15 +75,15 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
 
   const accessMembersQuery = useQuery({
     queryKey: selectedCompanyId ? queryKeys.access.members(selectedCompanyId) : ["access", "members", "__no-company__"],
-    queryFn: () => accessApi.listMembers(selectedCompanyId!), enabled: !!selectedCompanyId,
+    queryFn: () => accessApi.listMembers(selectedCompanyId!), enabled: adminQueriesEnabled,
   });
   const permissionGroupsQuery = useQuery({
     queryKey: selectedCompanyId ? queryKeys.access.permissionGroups(selectedCompanyId) : ["access", "permission-groups", "__no-company__"],
-    queryFn: () => accessApi.listPermissionGroups(selectedCompanyId!), enabled: !!selectedCompanyId,
+    queryFn: () => accessApi.listPermissionGroups(selectedCompanyId!), enabled: adminQueriesEnabled,
   });
   const companyInvitesQuery = useQuery({
     queryKey: selectedCompanyId ? invitesKey(selectedCompanyId) : ["access", "invites", "__no-company__"],
-    queryFn: () => listCompanyInvites(selectedCompanyId!), enabled: !!selectedCompanyId, retry: false,
+    queryFn: () => listCompanyInvites(selectedCompanyId!), enabled: adminQueriesEnabled, retry: false,
   });
 
   const permissionGroups = useMemo(() => permissionGroupsQuery.data ?? [], [permissionGroupsQuery.data]);
@@ -90,7 +96,7 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
   const selectedGroupDetailQuery = useQuery({
     queryKey: selectedCompanyId && selectedGroupId ? queryKeys.access.permissionGroup(selectedCompanyId, selectedGroupId) : ["access", "permission-groups", "__no-company__", "__no-group__"],
     queryFn: () => accessApi.getPermissionGroup(selectedCompanyId!, selectedGroupId!),
-    enabled: !!selectedCompanyId && !!selectedGroupId,
+    enabled: adminQueriesEnabled && !!selectedGroupId,
   });
   const selectedGroupDetail = selectedGroupDetailQuery.data ?? null;
 
@@ -112,7 +118,7 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
         ? queryKeys.access.permissionGroup(selectedCompanyId, groupId)
         : ["access", "permission-groups", "__no-company__", groupId],
       queryFn: () => accessApi.getPermissionGroup(selectedCompanyId!, groupId),
-      enabled: !!selectedCompanyId,
+      enabled: adminQueriesEnabled,
     })),
   });
 
@@ -163,9 +169,7 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     setEditingGroupDescription(selectedGroup?.description ?? "");
   }, [selectedGroup?.id, selectedGroup?.name, selectedGroup?.description]);
   useEffect(() => {
-    setNewGroupName("");
-    setNewGroupDescription("");
-    setCreatedHumanInvite(null);
+    setNewGroupName(""); setNewGroupDescription(""); setCreatedHumanInvite(null); setSelectedTab(null);
   }, [selectedCompanyId]);
 
   function invalidateAccessQueries(groupId?: string | null) {
@@ -280,49 +284,31 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     onError: notifyError("Group permission update failed", "Unable to update group permissions."),
   });
 
+  const activeTab: AccessSettingsTab = canManageMembers ? (selectedTab ?? "users") : "security";
   const groupMutationPending =
     updateGroupMutation.isPending || deleteGroupMutation.isPending || updateGroupMembersMutation.isPending || updateGroupPermissionsMutation.isPending;
-  const accessLoading = accessMembersQuery.isLoading || permissionGroupsQuery.isLoading;
-  const accessError = accessMembersQuery.error ?? permissionGroupsQuery.error;
-  const retryAccess = () => {
-    void accessMembersQuery.refetch();
-    void permissionGroupsQuery.refetch();
-  };
+  const accessLoading = canManageMembers && (accessMembersQuery.isLoading || permissionGroupsQuery.isLoading);
+  const accessError = canManageMembers ? (accessMembersQuery.error ?? permissionGroupsQuery.error) : null;
+  const retryAccess = () => { void accessMembersQuery.refetch(); void permissionGroupsQuery.refetch(); };
 
   const inheritedPermissionKeys = useMemo(() => {
     if (!memberPicker.selectedUserId) return new Set<string>();
     const selectedMember = userMembers.find(
       (member) => member.id === memberPicker.selectedUserId || member.principalId === memberPicker.selectedUserId,
     );
-    return selectedMember
-      ? new Set(inheritedPermissionKeysByMemberId.get(selectedMember.id) ?? [])
-      : new Set<string>();
+    return selectedMember ? new Set(inheritedPermissionKeysByMemberId.get(selectedMember.id) ?? []) : new Set<string>();
   }, [memberPicker.selectedUserId, userMembers, inheritedPermissionKeysByMemberId]);
 
   return {
-    accessError,
-    accessLoading,
-    companyInvites,
-    createdHumanInvite,
-    groupById,
-    groupMutationPending,
-    inheritedPermissionKeys,
-    inheritedPermissionKeysByMemberId,
-    permissionGroups,
-    selectedGroup,
-    selectedGroupDetail,
-    selectedGroupDetailQuery,
-    userMembers,
-    editingGroupDescription,
-    editingGroupName,
-    newGroupDescription,
-    newGroupName,
+    activeTab, canManageMembers, accessError, accessLoading, companyInvites, createdHumanInvite,
+    groupById, groupMutationPending, inheritedPermissionKeys, inheritedPermissionKeysByMemberId,
+    permissionGroups, selectedGroup, selectedGroupDetail, selectedGroupDetailQuery, userMembers,
+    editingGroupDescription, editingGroupName, newGroupDescription, newGroupName, selectedGroupId,
     memberSearchQuery: memberPicker.memberSearchQuery,
     memberSearchResults: memberPicker.memberSearchResults,
     memberSearchLoading: memberPicker.memberSearchLoading,
     memberSearchError: memberPicker.memberSearchError,
     selectedUserId: memberPicker.selectedUserId,
-    selectedGroupId,
     addMemberPending: memberPicker.addMemberPending,
     createGroupPending: createGroupMutation.isPending,
     createHumanInvitePending: createHumanInviteMutation.isPending,
@@ -331,13 +317,9 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     memberLifecyclePending: updateMemberLifecycleMutation.isPending || removeMemberMutation.isPending,
     revokeInvitePending: revokeInviteMutation.isPending,
     updateMemberPermissionsPending: updateMemberPermissionsMutation.isPending,
-    setEditingGroupDescription,
-    setEditingGroupName,
-    setNewGroupDescription,
-    setNewGroupName,
-    setMemberSearchQuery: memberPicker.setMemberSearchQuery,
-    setSelectedUserId: memberPicker.setSelectedUserId,
-    setSelectedGroupId,
+    setActiveTab: (tab: AccessSettingsTab) => setSelectedTab(tab),
+    setEditingGroupDescription, setEditingGroupName, setNewGroupDescription, setNewGroupName, setSelectedGroupId,
+    setMemberSearchQuery: memberPicker.setMemberSearchQuery, setSelectedUserId: memberPicker.setSelectedUserId,
     retryAccess,
     retryInvites: () => void companyInvitesQuery.refetch(),
     createGroup: () => createGroupMutation.mutate(),
@@ -352,8 +334,7 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     },
     toggleMemberStatus: (member: CompanyAccessMember) => {
       updateMemberLifecycleMutation.mutate({
-        memberId: member.id,
-        input: { status: member.status === "active" ? "suspended" : "active" },
+        memberId: member.id, input: { status: member.status === "active" ? "suspended" : "active" },
       });
     },
     removeMember: (member: CompanyAccessMember) => {
@@ -367,35 +348,21 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     },
     saveSelectedGroup: () => {
       if (!selectedGroup) return;
-      updateGroupMutation.mutate({
-        groupId: selectedGroup.id,
-        name: editingGroupName.trim(),
-        description: editingGroupDescription.trim() || null,
-      });
+      updateGroupMutation.mutate({ groupId: selectedGroup.id, name: editingGroupName.trim(), description: editingGroupDescription.trim() || null });
     },
     toggleGroupGrant: (permissionKey: PermissionKey, checked: boolean) => {
       if (!selectedGroupDetail) return;
-      updateGroupPermissionsMutation.mutate({
-        groupId: selectedGroupDetail.id,
-        grants: toggleGrant(selectedGroupDetail.grants, permissionKey, checked),
-      });
+      updateGroupPermissionsMutation.mutate({ groupId: selectedGroupDetail.id, grants: toggleGrant(selectedGroupDetail.grants, permissionKey, checked) });
     },
     toggleGroupMember: (userId: string, checked: boolean) => {
       if (!selectedGroup) return;
-      updateGroupMembersMutation.mutate({
-        groupId: selectedGroup.id,
-        addUserIds: checked ? [userId] : [],
-        removeUserIds: checked ? [] : [userId],
-      });
+      updateGroupMembersMutation.mutate({ groupId: selectedGroup.id, addUserIds: checked ? [userId] : [], removeUserIds: checked ? [] : [userId] });
     },
     toggleGroupStatus: (status: "active" | "suspended") => {
       if (!selectedGroup) return;
       updateGroupMutation.mutate({ groupId: selectedGroup.id, status });
     },
     toggleUserGrant: (member: CompanyAccessMember, permissionKey: PermissionKey, checked: boolean) =>
-      updateMemberPermissionsMutation.mutate({
-        memberId: member.id,
-        grants: toggleGrant(member.grants, permissionKey, checked),
-      }),
+      updateMemberPermissionsMutation.mutate({ memberId: member.id, grants: toggleGrant(member.grants, permissionKey, checked) }),
   };
 }

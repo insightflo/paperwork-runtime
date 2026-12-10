@@ -8,6 +8,7 @@ import { useSidebar } from "../context/SidebarContext";
 import { agentsApi } from "../api/agents";
 import { heartbeatsApi } from "../api/heartbeats";
 import { operatorDecisionsApi } from "../api/operator-decisions";
+import { useWorkspaceCapabilities } from "../hooks/useWorkspaceCapabilities";
 import { queryKeys } from "../lib/queryKeys";
 import { useSidebarDensity } from "../lib/sidebar-slide-physics";
 import { cn, agentRouteRef, agentUrl } from "../lib/utils";
@@ -18,13 +19,15 @@ import type { Agent } from "@paperwork/shared";
 import type { OperatorDecisionView } from "@paperwork/shared/types/operator-decision";
 
 const IDLE_TOGGLE =
-  "mt-1 flex w-full items-center rounded-[7px] font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-slate-200/50 hover:text-foreground dark:hover:bg-white/[0.04] dark:hover:text-foreground";
+  "mt-1 flex w-full items-center rounded-[7px] font-mono text-[10.5px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground dark:hover:bg-white/[0.04] dark:hover:text-foreground";
 
 export function SidebarAgents() {
   const [open, setOpen] = useState(true);
   // Idle agents stay collapsed by default behind a 1-line `대기 (N)` toggle.
   const [idleOpen, setIdleOpen] = useState(false);
-  const { selectedCompanyId, canWrite } = useCompany();
+  const { selectedCompanyId, canAdmin } = useCompany();
+  const { can } = useWorkspaceCapabilities(selectedCompanyId);
+  const canCreateAgent = canAdmin === true || can("agent:create");
   const { openNewAgent } = useDialog();
   const { isMobile, setSidebarOpen } = useSidebar();
   const location = useLocation();
@@ -115,7 +118,7 @@ export function SidebarAgents() {
     <Collapsible open={compact ? true : open} onOpenChange={setOpen} className="flex min-h-0 flex-1 flex-col">
       {compact ? (
         <div className="mb-1 flex justify-center border-t border-sidebar-border pt-1.5">
-          {canWrite !== false && (
+          {canCreateAgent && (
             <button
               type="button"
               onClick={(e) => {
@@ -155,7 +158,7 @@ export function SidebarAgents() {
             >
               전체 →
             </NavLink>
-            {canWrite !== false && (
+            {canCreateAgent && (
               <button
                 type="button"
                 onClick={(e) => {

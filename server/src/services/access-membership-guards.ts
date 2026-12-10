@@ -12,7 +12,6 @@ export const MAX_INVITE_TTL_HOURS = 168;
 
 type MembershipRow = typeof companyMemberships.$inferSelect;
 type DbExecutor = Pick<Db, "select" | "update" | "delete"> & Partial<Pick<Db, "transaction" | "execute">>;
-
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -31,10 +30,7 @@ export function companyInviteExpiresAt(
   if (typeof hours === "number" && Number.isInteger(hours) && hours >= 1 && hours <= MAX_INVITE_TTL_HOURS) {
     return new Date(nowMs + hours * 3_600_000);
   }
-  if (opts?.allowedJoinTypes === "human") {
-    return new Date(nowMs + HUMAN_INVITE_DEFAULT_TTL_HOURS * 3_600_000);
-  }
-  return new Date(nowMs + COMPANY_INVITE_TTL_MS);
+  return new Date(nowMs + (opts?.allowedJoinTypes === "human" ? HUMAN_INVITE_DEFAULT_TTL_HOURS * 3_600_000 : COMPANY_INVITE_TTL_MS));
 }
 
 export function extractRequestedHumanInviteRole(input: {
@@ -42,13 +38,12 @@ export function extractRequestedHumanInviteRole(input: {
   defaultsPayload?: Record<string, unknown> | null;
 }): { role: InviteHumanRole; explicit: boolean } {
   const humanDefaults = isPlainObject(input.defaultsPayload?.human) ? input.defaultsPayload.human : null;
-  const raw =
-    input.humanRole !== undefined
-      ? input.humanRole
-      : humanDefaults?.membershipRole !== undefined
-        ? humanDefaults.membershipRole
-        : input.defaultsPayload?.membershipRole;
-  if (raw === undefined) return { role: "member", explicit: false };
+  const raw = input.humanRole !== undefined
+    ? input.humanRole
+    : humanDefaults?.membershipRole !== undefined
+      ? humanDefaults.membershipRole
+      : input.defaultsPayload?.membershipRole;
+  if (raw === undefined) return { role: "viewer", explicit: false };
   if (typeof raw !== "string" || !(INVITE_HUMAN_ROLES as readonly string[]).includes(raw)) {
     throw badRequest("Invalid human invite role; must be admin, member, or viewer");
   }
@@ -60,12 +55,9 @@ export function mergeInviteDefaults(
   agentMessage: string | null,
   humanRole?: InviteHumanRole,
 ): Record<string, unknown> | null {
-  const merged: Record<string, unknown> =
-    defaultsPayload && typeof defaultsPayload === "object" ? { ...defaultsPayload } : {};
+  const merged: Record<string, unknown> = defaultsPayload && typeof defaultsPayload === "object" ? { ...defaultsPayload } : {};
   if (agentMessage) merged.agentMessage = agentMessage;
-  if (humanRole) {
-    merged.human = { ...(isPlainObject(merged.human) ? merged.human : {}), membershipRole: humanRole };
-  }
+  if (humanRole) merged.human = { ...(isPlainObject(merged.human) ? merged.human : {}), membershipRole: humanRole };
   return Object.keys(merged).length ? merged : null;
 }
 
@@ -84,61 +76,40 @@ export function grantsFromDefaults(
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
     if (typeof record.permissionKey !== "string" || !validPermissionKeys.has(record.permissionKey)) continue;
-    result.push({
-      permissionKey: record.permissionKey as PermissionKey,
-      scope: isPlainObject(record.scope) ? record.scope : null,
-    });
+    if (record.permissionKey === "users:manage_permissions") continue;
+    result.push({ permissionKey: record.permissionKey as PermissionKey, scope: isPlainObject(record.scope) ? record.scope : null });
   }
   return result;
 }
 
 export function agentJoinGrantsFromDefaults(defaultsPayload: Record<string, unknown> | null | undefined) {
   const grants = grantsFromDefaults(defaultsPayload, "agent");
-  if (grants.some((grant) => grant.permissionKey === "tasks:assign")) return grants;
-  return [...grants, { permissionKey: "tasks:assign" as PermissionKey, scope: null }];
+  return grants.some((grant) => grant.permissionKey === "tasks:assign")
+    ? grants
+    : [...grants, { permissionKey: "tasks:assign" as PermissionKey, scope: null }];
 }
 
 // Preserve mock-DB compatibility (auth-hardening-s18) when db.transaction/tx.execute are absent.
 async function runInOptionalTx<T>(db: Db, fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
   const maybeDb = db as unknown as { transaction?: (cb: (tx: DbExecutor) => Promise<T>) => Promise<T> };
-  return typeof maybeDb.transaction === "function"
-    ? maybeDb.transaction((tx) => fn(tx))
-    : fn(db as unknown as DbExecutor);
+  return typeof maybeDb.transaction === "function" ? maybeDb.transaction((tx) => fn(tx)) : fn(db as unknown as DbExecutor);
 }
 
-async function lockCompanyAndLoadMember(
-  tx: DbExecutor,
-  companyId: string,
-  memberId: string,
-): Promise<MembershipRow | null> {
-  if (typeof tx.execute === "function") {
-    await tx.execute(sql`select id from companies where id = ${companyId} for update`);
-  }
-  return tx
-    .select()
-    .from(companyMemberships)
+async function lockCompanyAndLoadMember(tx: DbExecutor, companyId: string, memberId: string): Promise<MembershipRow | null> {
+  if (typeof tx.execute === "function") await tx.execute(sql`select id from companies where id = ${companyId} for update`);
+  return tx.select().from(companyMemberships)
     .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId)))
     .then((rows) => rows[0] ?? null);
 }
 
-async function assertNotLastActiveOwner(
-  tx: DbExecutor,
-  companyId: string,
-  member: MembershipRow,
-  errorMessage: string,
-) {
+async function assertNotLastActiveOwner(tx: DbExecutor, companyId: string, member: MembershipRow, errorMessage: string) {
   if (member.principalType !== "user" || member.status !== "active" || member.membershipRole !== "owner") return;
-  const activeOwners = await tx
-    .select({ id: companyMemberships.id })
-    .from(companyMemberships)
-    .where(
-      and(
-        eq(companyMemberships.companyId, companyId),
-        eq(companyMemberships.principalType, "user"),
-        eq(companyMemberships.status, "active"),
-        eq(companyMemberships.membershipRole, "owner"),
-      ),
-    );
+  const activeOwners = await tx.select({ id: companyMemberships.id }).from(companyMemberships).where(and(
+    eq(companyMemberships.companyId, companyId),
+    eq(companyMemberships.principalType, "user"),
+    eq(companyMemberships.status, "active"),
+    eq(companyMemberships.membershipRole, "owner"),
+  ));
   if (activeOwners.length <= 1) throw conflict(errorMessage);
 }
 
@@ -159,55 +130,38 @@ export async function updateCompanyMemberWithOwnerLock(
     const changes: Record<string, unknown> = { updatedAt: new Date() };
     if (patch.membershipRole !== undefined) changes.membershipRole = patch.membershipRole;
     if (patch.status !== undefined) changes.status = patch.status;
-    const [updated] = await tx
-      .update(companyMemberships)
-      .set(changes)
-      .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId)))
-      .returning();
+    const [updated] = await tx.update(companyMemberships).set(changes)
+      .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId))).returning();
     return updated ?? null;
   });
 }
 
-export async function removeCompanyMemberWithOwnerLock(
-  db: Db,
-  companyId: string,
-  memberId: string,
-): Promise<MembershipRow | null> {
+export async function removeCompanyMemberWithOwnerLock(db: Db, companyId: string, memberId: string): Promise<MembershipRow | null> {
   return runInOptionalTx(db, async (tx) => {
     const member = await lockCompanyAndLoadMember(tx, companyId, memberId);
     if (!member) return null;
     await assertNotLastActiveOwner(tx, companyId, member, "Cannot remove the last active company owner");
-    await tx
-      .delete(principalPermissionGrants)
-      .where(
-        and(
-          eq(principalPermissionGrants.companyId, companyId),
-          eq(principalPermissionGrants.principalType, member.principalType),
-          eq(principalPermissionGrants.principalId, member.principalId),
-        ),
-      );
+    await tx.delete(principalPermissionGrants).where(and(
+      eq(principalPermissionGrants.companyId, companyId),
+      eq(principalPermissionGrants.principalType, member.principalType),
+      eq(principalPermissionGrants.principalId, member.principalId),
+    ));
     if (member.principalType === "user") {
-      await tx
-        .delete(permissionGroupMembers)
-        .where(and(eq(permissionGroupMembers.companyId, companyId), eq(permissionGroupMembers.userId, member.principalId)));
+      await tx.delete(permissionGroupMembers).where(and(
+        eq(permissionGroupMembers.companyId, companyId),
+        eq(permissionGroupMembers.userId, member.principalId),
+      ));
     }
-    await tx
-      .delete(companyMemberships)
-      .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId)));
+    await tx.delete(companyMemberships).where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId)));
     return member;
   });
 }
 
-export function normalizeInviteTargetEmail(
-  targetEmail: string | null | undefined,
-  allowedJoinTypes: "human" | "agent" | "both",
-): string | null {
+export function normalizeInviteTargetEmail(targetEmail: string | null | undefined, allowedJoinTypes: "human" | "agent" | "both"): string | null {
   if (targetEmail == null) return null;
   const normalized = targetEmail.trim().toLowerCase();
   if (!normalized) return null;
-  if (allowedJoinTypes === "agent") {
-    throw badRequest("targetEmail is only supported for human invites");
-  }
+  if (allowedJoinTypes === "agent") throw badRequest("targetEmail is only supported for human invites");
   return normalized;
 }
 
@@ -217,38 +171,20 @@ export function assertInviteTargetEmailMatch(
   actorEmail: string | null | undefined,
 ): void {
   if (!inviteTargetEmail) return;
-  if (requestType !== "human") {
-    throw forbidden("Email-targeted invite only allows human joins");
-  }
+  if (requestType !== "human") throw forbidden("Email-targeted invite only allows human joins");
   const expected = inviteTargetEmail.trim().toLowerCase();
   const actual = (actorEmail ?? "").trim().toLowerCase();
-  if (!actual || actual !== expected) {
-    throw forbidden("Invite is restricted to a different email address");
-  }
+  if (!actual || actual !== expected) throw forbidden("Invite is restricted to a different email address");
 }
 
 export function isInviteTokenHashCollisionError(error: unknown): boolean {
-  const candidates = [
-    error,
-    (error as { cause?: unknown } | null)?.cause ?? null,
-  ];
+  const candidates = [error, (error as { cause?: unknown } | null)?.cause ?? null];
   for (const candidate of candidates) {
     if (!candidate || typeof candidate !== "object") continue;
-    const code =
-      "code" in candidate && typeof candidate.code === "string"
-        ? candidate.code
-        : null;
-    const message =
-      "message" in candidate && typeof candidate.message === "string"
-        ? candidate.message
-        : "";
-    const constraint =
-      "constraint" in candidate && typeof candidate.constraint === "string"
-        ? candidate.constraint
-        : null;
-    if (code !== "23505") continue;
-    if (constraint === "invites_token_hash_unique_idx") return true;
-    if (message.includes("invites_token_hash_unique_idx")) return true;
+    const code = "code" in candidate && typeof candidate.code === "string" ? candidate.code : null;
+    const message = "message" in candidate && typeof candidate.message === "string" ? candidate.message : "";
+    const constraint = "constraint" in candidate && typeof candidate.constraint === "string" ? candidate.constraint : null;
+    if (code === "23505" && (constraint === "invites_token_hash_unique_idx" || message.includes("invites_token_hash_unique_idx"))) return true;
   }
   return false;
 }

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { useInRouterContext } from "react-router-dom";
 import { useNavigate } from "@/lib/router";
 import { useQuery } from "@tanstack/react-query";
 import { agentsApi, type OrgNode } from "../api/agents";
-import { useCompany } from "../context/CompanyContext";
+import { CompanyContext, useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { agentUrl, cn } from "../lib/utils";
@@ -10,27 +11,19 @@ import { agentStatusDot, agentStatusDotDefault } from "../lib/status-colors";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { AgentIcon } from "../components/AgentIconPicker";
+import { OrgHumanMembersPanel } from "../components/org/OrgHumanMembersPanel";
 import { Network } from "lucide-react";
 import { AGENT_ROLE_LABELS, type Agent } from "@paperwork/shared";
 
-// Layout constants
 const CARD_W = 200;
 const CARD_H = 100;
 const GAP_X = 32;
 const GAP_Y = 80;
 const PADDING = 60;
 
-// ── Tree layout types ───────────────────────────────────────────────────
-
 interface LayoutNode {
-  id: string;
-  name: string;
-  role: string;
-  status: string;
-  x: number;
-  y: number;
-  depth: number;
-  children: LayoutNode[];
+  id: string; name: string; role: string; status: string;
+  x: number; y: number; depth: number; children: LayoutNode[];
 }
 
 // ── Layout algorithm ────────────────────────────────────────────────────
@@ -96,22 +89,14 @@ function collectEdges(nodes: LayoutNode[]): Array<{ parent: LayoutNode; child: L
 }
 
 const adapterLabels: Record<string, string> = {
-  claude_local: "Claude",
-  codex_local: "Codex",
-  antigravity_local: "Antigravity",
-  gemini_local: "Gemini",
-  opencode_local: "OpenCode",
-  commandcode_local: "Command Code",
-  pi_local: "Pi",
-  cursor: "Cursor",
-  process: "Process",
-  http: "HTTP",
+  claude_local: "Claude", codex_local: "Codex", antigravity_local: "Antigravity",
+  gemini_local: "Gemini", opencode_local: "OpenCode", commandcode_local: "Command Code",
+  pi_local: "Pi", cursor: "Cursor", process: "Process", http: "HTTP",
 };
 
-// ── Main component ──────────────────────────────────────────────────────
-
 export function OrgChart() {
-  const { selectedCompanyId } = useCompany();
+  const { selectedCompanyId, selectedCompany } = useCompany();
+  const inRouter = useInRouterContext();
   const { setBreadcrumbs } = useBreadcrumbs();
   const navigate = useNavigate();
 
@@ -236,8 +221,17 @@ export function OrgChart() {
     return <PageSkeleton variant="org-chart" />;
   }
 
+  const humanPanel = inRouter && Boolean(CompanyContext) && (
+    <OrgHumanMembersPanel companyId={selectedCompanyId} companyPrefix={selectedCompany?.issuePrefix ?? ""} />
+  );
+
   if (orgTree && orgTree.length === 0) {
-    return <EmptyState icon={Network} message="No organizational hierarchy defined." />;
+    return (
+      <div className="space-y-4">
+        {humanPanel}
+        <EmptyState icon={Network} message="No organizational hierarchy defined." />
+      </div>
+    );
   }
 
   return (
@@ -254,6 +248,7 @@ export function OrgChart() {
         <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Deepest reporting level">Depth <b className="ml-1 font-mono">{depth}</b></span>
         <span className="cockpit-cell min-w-0 flex-1 justify-center" title="Current canvas zoom">Zoom <b className="ml-1 font-mono text-[var(--pw-cobalt)]">{Math.round(zoom * 100)}%</b></span>
       </div>
+      {humanPanel}
       <div
         ref={containerRef}
         className="tactile-card relative min-h-[420px] w-full flex-1 overflow-hidden rounded-[12px] border-border bg-card"

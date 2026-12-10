@@ -7,6 +7,7 @@ import {
   activityLog,
   agents,
   companies,
+  companyMemberships,
   createDb,
   missions,
   operatorDecisions,
@@ -44,6 +45,9 @@ describe("operator correction for false-completed workflow runs", () => {
     const ownerAgentId = randomUUID();
     const prefix = randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
     await db.insert(companies).values({ id: companyId, name: "Operator correction", issuePrefix: prefix });
+    await db.insert(companyMemberships).values({
+      companyId, principalType: "user", principalId: "operator-1", status: "active", membershipRole: "admin",
+    });
     await db.insert(agents).values({ id: ownerAgentId, companyId, name: "Mission owner", role: "operator" });
     await db.insert(missions).values({
       id: missionId, companyId, ownerAgentId, title: "False completed mission", status: missionStatus,

@@ -7,6 +7,10 @@ import { metricsRoutes } from "../routes/metrics.js";
 describe("runtime HTTP metrics scrape", () => {
   it("exports bounded labels and durations for successful, rejected, failed and missing requests", async () => {
     const app = express();
+    app.use((req, _res, next) => {
+      req.actor = { type: "board", source: "session", userId: "admin-1", isInstanceAdmin: true };
+      next();
+    });
     app.use(runtimeHttpMetrics());
     app.get("/api/metrics-probe/:id", (_req, res) => res.sendStatus(200));
     app.get("/api/metrics-denied", (_req, res) => res.sendStatus(403));

@@ -78,10 +78,19 @@ describe("member picker routes", () => {
       `/api/companies/${COMPANY}/users/search?q=candidate&limit=99`,
     );
     expect(res.status).toBe(200);
-    expect(mockAccessService.searchAvailableUsers).toHaveBeenCalledWith(COMPANY, "candidate", 25);
+    expect(mockAccessService.searchAvailableUsers).toHaveBeenCalledWith(COMPANY, "candidate", 25, true);
     expect(res.body).toEqual([
       { id: "user-2", name: "Candidate Cora", email: "candidate@example.com" },
     ]);
+  });
+
+  it("uses broad available user search for local implicit operators", async () => {
+    mockAccessService.searchAvailableUsers.mockResolvedValue([]);
+    const res = await request(await createApp(localImplicitActor())).get(
+      `/api/companies/${COMPANY}/users/search?q=candidate&limit=99`,
+    );
+    expect(res.status).toBe(200);
+    expect(mockAccessService.searchAvailableUsers).toHaveBeenCalledWith(COMPANY, "candidate", 25, false);
   });
 
   it("rejects available user search without users:manage_permissions", async () => {

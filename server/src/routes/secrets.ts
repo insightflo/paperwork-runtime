@@ -8,7 +8,7 @@ import {
   updateSecretSchema,
 } from "@paperwork/shared";
 import { validate } from "../middleware/validate.js";
-import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess } from "./authz.js";
+import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess } from "./authz.js";
 import { companyWorkProductStorageRoutes } from "./company-work-product-storage.js";
 import { logActivity, secretService } from "../services/index.js";
 import { accessService } from "../services/access.js";
@@ -62,7 +62,7 @@ export function secretRoutes(db: Db) {
   router.get("/companies/:companyId/secrets", async (req, res) => {
     assertBoard(req);
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCompanyWriteAccess(access, req, companyId);
     const [secrets, usage] = await Promise.all([
       svc.list(companyId),
       loadToolUsageBySecretId(db, companyId),

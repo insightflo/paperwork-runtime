@@ -190,11 +190,12 @@ describeDb("P1-11 Phase 4: invites.target_email HTTP creation & acceptance enfor
     expect(accepted.status).toBe(202);
     expect(accepted.body.requestEmailSnapshot).toBe("local@paperclip.local");
 
-    const localTargeted = await request(appForActor(localImplicitActor(companyId), "local_trusted"))
-      .post(`/api/companies/${companyId}/invites`)
+    const { companyId: targetedCompanyId } = await seedCompanyWithAdmin();
+    const localTargeted = await request(appForActor(localImplicitActor(targetedCompanyId), "local_trusted"))
+      .post(`/api/companies/${targetedCompanyId}/invites`)
       .send({ allowedJoinTypes: "human", targetEmail: "local@paperclip.local" });
     expect(localTargeted.status).toBe(201);
-    const localAccepted = await request(appForActor(localImplicitActor(companyId), "local_trusted"))
+    const localAccepted = await request(appForActor(localImplicitActor(targetedCompanyId), "local_trusted"))
       .post(`/api/invites/${localTargeted.body.token}/accept`)
       .send({ requestType: "human" });
     expect(localAccepted.status).toBe(202);

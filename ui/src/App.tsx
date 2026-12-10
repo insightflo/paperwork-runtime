@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Layout } from "./components/Layout";
 import { ErrorBoundaryWithNavigation } from "./components/ErrorBoundary";
 import { PageSkeleton } from "./components/PageSkeleton";
+import { accessApi } from "./api/access";
 import { authApi } from "./api/auth";
 import { healthApi } from "./api/health";
+import { ACCESS_ME_QUERY_KEY, AccountPendingPage, InstanceAdminGuard } from "./components/access-settings/AccessRouteGuards";
 import { NotFoundPage } from "./pages/NotFound";
 import { queryKeys } from "./lib/queryKeys";
 import { useCompany } from "./context/CompanyContext";
@@ -56,6 +58,7 @@ const CompanyInstructions = lazy(async () => ({ default: (await import("./pages/
 const HumanOperator = lazy(async () => ({ default: (await import("./pages/HumanOperator")).HumanOperator }));
 const InstanceGeneralSettings = lazy(async () => ({ default: (await import("./pages/InstanceGeneralSettings")).InstanceGeneralSettings }));
 const InstanceSettings = lazy(async () => ({ default: (await import("./pages/InstanceSettings")).InstanceSettings }));
+const InstanceUsers = lazy(async () => ({ default: (await import("./pages/InstanceUsers")).InstanceUsers }));
 const InstanceExperimentalSettings = lazy(async () => ({ default: (await import("./pages/InstanceExperimentalSettings")).InstanceExperimentalSettings }));
 
 /**
@@ -145,15 +148,8 @@ function lazyRoute(element: ReactNode) {
 function OnboardingWizardMount() {
   const { onboardingOpen } = useDialog();
   const location = useLocation();
-  const shouldMount = onboardingOpen || /(^|\/)onboarding$/.test(location.pathname);
-
-  if (!shouldMount) return null;
-
-  return (
-    <Suspense fallback={null}>
-      <OnboardingWizard />
-    </Suspense>
-  );
+  if (!onboardingOpen && !/(^|\/)onboarding$/.test(location.pathname)) return null;
+  return <Suspense fallback={null}><OnboardingWizard /></Suspense>;
 }
 
 function BootstrapPendingPage({ hasActiveInvite = false }: { hasActiveInvite?: boolean }) {
@@ -184,24 +180,25 @@ function CloudAccessGate() {
       const data = query.state.data as
         | { deploymentMode?: "local_trusted" | "authenticated"; bootstrapStatus?: "ready" | "bootstrap_pending" }
         | undefined;
-      return data?.deploymentMode === "authenticated" && data.bootstrapStatus === "bootstrap_pending"
-        ? 2000
-        : false;
+      return data?.deploymentMode === "authenticated" && data.bootstrapStatus === "bootstrap_pending" ? 2000 : false;
     },
   });
-
   const isAuthenticatedMode = healthQuery.data?.deploymentMode === "authenticated";
+  const isBootstrapPending = isAuthenticatedMode && healthQuery.data?.bootstrapStatus === "bootstrap_pending";
   const sessionQuery = useQuery({
     queryKey: queryKeys.auth.session,
     queryFn: () => authApi.getSession(),
-    enabled: isAuthenticatedMode,
+    enabled: isAuthenticatedMode && !isBootstrapPending,
     retry: false,
   });
-
-  if (healthQuery.isLoading || (isAuthenticatedMode && sessionQuery.isLoading)) {
-    return PAGE_LOADER;
-  }
-
+  const hasSession = Boolean(sessionQuery.data);
+  const meQuery = useQuery({
+    queryKey: ACCESS_ME_QUERY_KEY,
+    queryFn: () => accessApi.getMe(),
+    enabled: isAuthenticatedMode && !isBootstrapPending && hasSession,
+    retry: false,
+  });
+  if (healthQuery.isLoading) return PAGE_LOADER;
   if (healthQuery.error) {
     return (
       <div className="mx-auto max-w-xl py-10 text-sm text-destructive">
@@ -209,16 +206,14 @@ function CloudAccessGate() {
       </div>
     );
   }
-
-  if (isAuthenticatedMode && healthQuery.data?.bootstrapStatus === "bootstrap_pending") {
-    return <BootstrapPendingPage hasActiveInvite={healthQuery.data.bootstrapInviteActive} />;
+  if (isBootstrapPending) return <BootstrapPendingPage hasActiveInvite={healthQuery.data?.bootstrapInviteActive} />;
+  if (isAuthenticatedMode && (sessionQuery.isLoading || (hasSession && meQuery.isLoading))) return PAGE_LOADER;
+  if (isAuthenticatedMode && !hasSession) {
+    return <Navigate to={`/auth?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`} replace />;
   }
-
-  if (isAuthenticatedMode && !sessionQuery.data) {
-    const next = encodeURIComponent(`${location.pathname}${location.search}`);
-    return <Navigate to={`/auth?next=${next}`} replace />;
+  if (isAuthenticatedMode && (meQuery.data?.signupStatus === "pending" || meQuery.data?.signupStatus === "suspended")) {
+    return <AccountPendingPage status={meQuery.data.signupStatus} userEmail={sessionQuery.data?.user.email} />;
   }
-
   return <Outlet />;
 }
 
@@ -345,19 +340,13 @@ function OnboardingRoutePage() {
 function CompanyRootRedirect() {
   const { companies, selectedCompany, loading } = useCompany();
   const location = useLocation();
-
-  if (loading) {
-    return PAGE_LOADER;
-  }
-
+  if (loading) return PAGE_LOADER;
   const targetCompany = selectedCompany ?? companies[0] ?? null;
   if (!targetCompany) {
-    if (shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })) {
-      return <Navigate to="/onboarding" replace />;
-    }
-    return <NoCompaniesStartPage />;
+    return shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })
+      ? <Navigate to="/onboarding" replace />
+      : <NoCompaniesStartPage />;
   }
-
   return <Navigate to={`/${targetCompany.issuePrefix}/missions`} replace />;
 }
 
@@ -375,40 +364,24 @@ const UNPREFIXED_BOARD_REDIRECT_PATHS = [
 function UnprefixedBoardRedirect() {
   const location = useLocation();
   const { companies, selectedCompany, loading } = useCompany();
-
-  if (loading) {
-    return PAGE_LOADER;
-  }
-
+  if (loading) return PAGE_LOADER;
   const targetCompany = selectedCompany ?? companies[0] ?? null;
   if (!targetCompany) {
-    if (shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })) {
-      return <Navigate to="/onboarding" replace />;
-    }
-    return <NoCompaniesStartPage />;
+    return shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })
+      ? <Navigate to="/onboarding" replace />
+      : <NoCompaniesStartPage />;
   }
-
-  return (
-    <Navigate
-      to={`/${targetCompany.issuePrefix}${location.pathname}${location.search}${location.hash}`}
-      replace
-    />
-  );
+  return <Navigate to={`/${targetCompany.issuePrefix}${location.pathname}${location.search}${location.hash}`} replace />;
 }
 
 function NoCompaniesStartPage() {
   const { openOnboarding } = useDialog();
-
   return (
     <div className="mx-auto max-w-xl py-10">
       <div className="rounded-lg border border-border bg-card p-6">
         <h1 className="text-xl font-semibold">Create your first company</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Get started by creating a company.
-        </p>
-        <div className="mt-4">
-          <Button onClick={() => openOnboarding()}>New Company</Button>
-        </div>
+        <p className="mt-2 text-sm text-muted-foreground">Get started by creating a company.</p>
+        <div className="mt-4"><Button onClick={() => openOnboarding()}>New Company</Button></div>
       </div>
     </div>
   );
@@ -435,10 +408,11 @@ export function App() {
           <Route path="onboarding" element={<OnboardingRoutePage />} />
           <Route path="get-started" element={lazyRoute(<GetStarted />)} />
           <Route path="instance" element={<Navigate to="/instance/settings/general" replace />} />
-          <Route path="instance/settings" element={<Layout />}>
+          <Route path="instance/settings" element={<InstanceAdminGuard><Layout /></InstanceAdminGuard>}>
             <Route index element={<Navigate to="general" replace />} />
             <Route path="general" element={lazyRoute(<InstanceGeneralSettings />)} />
             <Route path="heartbeats" element={lazyRoute(<InstanceSettings />)} />
+            <Route path="users" element={lazyRoute(<InstanceUsers />)} />
             <Route path="experimental" element={lazyRoute(<InstanceExperimentalSettings />)} />
           </Route>
           <Route path="channel-config" element={<Layout />}>

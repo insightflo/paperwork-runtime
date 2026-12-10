@@ -26,12 +26,12 @@ type CompanyWithRole = Company & {
   myRole?: CompanyRole | null;
 };
 
-function resolveCompanyRole(company: Company | null): CompanyRole {
+export function resolveCompanyRole(company: Company | null): CompanyRole {
   const raw = (company as CompanyWithRole | null)?.myRole;
   if (raw === "owner" || raw === "admin" || raw === "member" || raw === "viewer") {
     return raw;
   }
-  return "owner";
+  return "viewer";
 }
 
 interface CompanyContextValue {

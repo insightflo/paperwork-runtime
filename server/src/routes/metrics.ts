@@ -5,7 +5,7 @@
  * Uses prom-client library for Node.js metrics collection.
  */
 
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import client from "prom-client";
 import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
@@ -183,11 +183,24 @@ export function metricsRoutes(db?: Db, options?: { sendAlert?: MonitorAlertSende
   }
   const router = Router();
 
+  function requireMetricsAccess(req: Request, res: Response): boolean {
+    if (!req.actor || req.actor.type === "none") {
+      res.status(401).json({ error: "Authentication required" });
+      return false;
+    }
+    if (!(req.actor.type === "board" && (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin))) {
+      res.status(403).json({ error: "Instance admin access required" });
+      return false;
+    }
+    return true;
+  }
+
   /**
    * GET /metrics
    * Returns Prometheus-formatted metrics.
    */
-  router.get("/", async (_req, res) => {
+  router.get("/", async (req, res) => {
+    if (!requireMetricsAccess(req, res)) return;
     try {
       res.set("Content-Type", register.contentType);
       res.end(await register.metrics());
@@ -200,7 +213,8 @@ export function metricsRoutes(db?: Db, options?: { sendAlert?: MonitorAlertSende
    * GET /metrics/json
    * Returns metrics as JSON (for debugging).
    */
-  router.get("/json", async (_req, res) => {
+  router.get("/json", async (req, res) => {
+    if (!requireMetricsAccess(req, res)) return;
     try {
       res.json(await register.getMetricsAsJSON());
     } catch (error) {

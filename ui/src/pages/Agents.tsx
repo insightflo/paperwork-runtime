@@ -117,7 +117,7 @@ function FleetCell({
 }
 
 export function Agents() {
-  const { selectedCompanyId, canWrite = true, canAdmin = true } = useCompany();
+  const { selectedCompanyId, canWrite = false, canAdmin = false } = useCompany();
   const { openNewAgent } = useDialog();
   const { setBreadcrumbs } = useBreadcrumbs();
   const toast = useOptionalToast();
