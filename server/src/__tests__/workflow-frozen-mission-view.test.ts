@@ -167,6 +167,8 @@ describeEP("workflow frozen mission run view (listWorkflowRuns renders the captu
       completedSteps: 1,
       failedSteps: 0,
       skippedSteps: 0,
+      resolvedSteps: 1,
+      progressPct: 33,
     });
 
     const frozen = (rows: typeof first) =>

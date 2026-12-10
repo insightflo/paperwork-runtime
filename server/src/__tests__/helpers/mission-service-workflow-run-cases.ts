@@ -156,6 +156,8 @@ export function registerMissionWorkflowRunCases(getDb: () => ReturnType<typeof c
       completedSteps: 0,
       failedSteps: 0,
       skippedSteps: 0,
+      resolvedSteps: 0,
+      progressPct: 0,
     });
   });
 }
