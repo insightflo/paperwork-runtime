@@ -79,7 +79,14 @@ export async function runCommand(opts: RunOptions): Promise<void> {
   }
 
   p.log.step("Starting Paperwork server...");
-  const startedServer = await importServerEntry();
+  let startedServer: StartedServer;
+  try {
+    startedServer = await importServerEntry();
+  } catch (err) {
+    const hints = startupErrorHints(err, config).map((hint) => `Hint: ${hint}`);
+    throw new Error([formatError(err), ...hints].join("\n"));
+  }
+  printStartupLinks(startedServer);
 
   if (shouldGenerateBootstrapInviteAfterStart(config)) {
     p.log.step("Generating bootstrap CEO invite");
@@ -120,6 +127,33 @@ function formatError(err: unknown): string {
   } catch {
     return String(err);
   }
+}
+
+export function startupErrorHints(err: unknown, config: { server: { port: number } }): string[] {
+  const message = formatError(err);
+  const hints: string[] = [];
+  if (/EADDRINUSE|address already in use/i.test(message)) {
+    const nextPort = Math.min(config.server.port + 1, 65535);
+    hints.push(`Port ${config.server.port} is busy; retry with PORT=${nextPort} or another free port.`);
+  }
+  if (/database|postgres|ECONNREFUSED|password authentication|connection terminated/i.test(message)) {
+    hints.push("Database startup or connectivity failed; verify DATABASE_URL or the embedded database path, then run `paperwork doctor`.");
+  }
+  if (hints.length === 0) {
+    hints.push("Run `paperwork doctor` to diagnose the local setup before retrying.");
+  }
+  return hints;
+}
+
+function printStartupLinks(startedServer: StartedServer): void {
+  const baseUrl = startedServer.apiUrl.replace(/\/api$/, "");
+  p.note(
+    [
+      `Main URL: ${pc.cyan(baseUrl)}`,
+      `First-run setup: ${pc.cyan(`${baseUrl}/get-started`)}`,
+    ].join("\n"),
+    "Paperwork startup",
+  );
 }
 
 function isModuleNotFoundError(err: unknown): boolean {

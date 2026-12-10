@@ -12,6 +12,7 @@ import {
   resolveDefaultStorageDir,
   resolvePaperclipInstanceId,
 } from "../config/home.js";
+import { maskEnvValue, quoteShellValue } from "./env-mask.js";
 
 type EnvSource = "env" | "config" | "file" | "default" | "missing";
 
@@ -36,7 +37,7 @@ function defaultStorageBaseDir(): string {
   return resolveDefaultStorageDir(resolvePaperclipInstanceId());
 }
 
-export async function envCommand(opts: { config?: string }): Promise<void> {
+export async function envCommand(opts: { config?: string; showSecrets?: boolean }): Promise<void> {
   p.intro(pc.bgCyan(pc.black(" paperwork env ")));
 
   const configPath = resolveConfigPath(opts.config);
@@ -56,8 +57,10 @@ export async function envCommand(opts: { config?: string }): Promise<void> {
   }
 
   const rows = collectDeploymentEnvRows(config, configPath);
-  const missingRequired = rows.filter((row) => row.required && row.source === "missing");
-  const sortedRows = rows.sort((a, b) => Number(b.required) - Number(a.required) || a.key.localeCompare(b.key));
+  const maskedRows = rows.map((row) => ({ ...row, value: maskEnvValue(row.key, row.value, opts.showSecrets) }));
+  const anyMasked = maskedRows.some((row, index) => row.value !== rows[index]?.value);
+  const missingRequired = maskedRows.filter((row) => row.required && row.source === "missing");
+  const sortedRows = maskedRows.sort((a, b) => Number(b.required) - Number(a.required) || a.key.localeCompare(b.key));
 
   const requiredRows = sortedRows.filter((row) => row.required);
   const optionalRows = sortedRows.filter((row) => !row.required);
@@ -68,13 +71,7 @@ export async function envCommand(opts: { config?: string }): Promise<void> {
     p.log.message(pc.bold(title));
     for (const entry of entries) {
       const status = entry.source === "missing" ? pc.red("missing") : entry.source === "default" ? pc.yellow("default") : pc.green("set");
-      const sourceNote = {
-        env: "environment",
-        config: "config",
-        file: "file",
-        default: "default",
-        missing: "missing",
-      }[entry.source];
+      const sourceNote = { env: "environment", config: "config", file: "file", default: "default", missing: "missing" }[entry.source];
       p.log.message(
         `${pc.cyan(entry.key)} ${status.padEnd(7)} ${pc.dim(`[${sourceNote}] ${entry.note}`)}${entry.source === "missing" ? "" : ` ${pc.dim("=>")} ${pc.white(quoteShellValue(entry.value))}`}`,
       );
@@ -83,8 +80,11 @@ export async function envCommand(opts: { config?: string }): Promise<void> {
 
   formatSection("Required environment variables", requiredRows);
   formatSection("Optional environment variables", optionalRows);
+  if (anyMasked) {
+    p.log.message(pc.dim("# Sensitive values masked — pass --show-secrets to reveal"));
+  }
 
-  const exportRows = rows.map((row) => (row.source === "missing" ? { ...row, value: "<set-this-value>" } : row));
+  const exportRows = maskedRows.map((row) => (row.source === "missing" ? { ...row, value: "<set-this-value>" } : row));
   const uniqueRows = uniqueByKey(exportRows);
   const exportBlock = uniqueRows.map((row) => `export ${row.key}=${quoteShellValue(row.value)}`).join("\n");
 
@@ -403,9 +403,4 @@ function uniqueByKey(rows: EnvVarRow[]): EnvVarRow[] {
     result.push(row);
   }
   return result;
-}
-
-function quoteShellValue(value: string): string {
-  if (value === "") return "\"\"";
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
