@@ -81,17 +81,15 @@ pub(crate) fn is_valid_sha256_hex(value: &str) -> bool { value.len() == 64 && va
 pub(crate) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut dirs = std::fs::DirBuilder::new();
-    dirs.recursive(true);
-    #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt; dirs.mode(0o700); }
-    dirs.create(parent).map_err(|_| "cannot create private credential directory")?;
-    #[cfg(windows)] paperwork_bot_runtime::service_install::restrict_windows_acl(parent, true)?;
+    paperwork_bot_runtime::service_install::create_private_dir(parent)?;
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "system clock unavailable")?.as_nanos();
     let temporary = parent.join(format!(".endpoint-{}-{nonce}.tmp", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
     let mut file = options.open(&temporary).map_err(|_| "cannot create private credential file")?;
+    #[cfg(windows)]
+    if let Err(error) = paperwork_bot_runtime::service_install::restrict_windows_acl(&temporary, false) { drop(file); let _ = std::fs::remove_file(&temporary); return Err(error); }
     let result = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     let result = result.and_then(|_| std::fs::rename(&temporary, path));
@@ -187,11 +185,14 @@ fn load_service(os: &str, service_path: &Path) -> Result<(), String> {
             let uid = Command::new("id").arg("-u").output().map_err(|e| format!("id -u could not start: {e}"))?;
             let uid = String::from_utf8_lossy(&uid.stdout).trim().to_string();
             if !uid.bytes().all(|b| b.is_ascii_digit()) { return Err("id -u returned an invalid uid".into()); }
+            let bootout_target = format!("gui/{uid}/si.insightflo.paperwork-bot");
+            let _ = Command::new("launchctl").args(["bootout", bootout_target.as_str()]).output();
             run_loader(Command::new("launchctl").arg("bootstrap").arg(format!("gui/{uid}")).arg(service_path), "launchctl bootstrap")
         }
         "linux" => {
             run_loader(Command::new("systemctl").args(["--user", "daemon-reload"]), "systemctl daemon-reload")?;
-            run_loader(Command::new("systemctl").args(["--user", "enable", "--now", "paperwork-bot.service"]), "systemctl enable")
+            run_loader(Command::new("systemctl").args(["--user", "enable", "--now", "paperwork-bot.service"]), "systemctl enable")?;
+            run_loader(Command::new("systemctl").args(["--user", "restart", "paperwork-bot.service"]), "systemctl restart")
         }
         "windows" => run_loader(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(service_path), "scheduled task registration"),
         _ => Err(format!("invalid --os {os:?}; expected macos|linux|windows")),
@@ -206,7 +207,7 @@ pub(crate) fn cmd_setup(args: &[String]) -> Result<Value, String> {
     let server = validate_server_url(&opts.server.expect("required server"))?;
     let code = normalize_pairing_code(&opts.code.expect("required code"))?;
     let name = opts.name.unwrap_or_else(default_name);
-    if name.trim().is_empty() { return Err("endpoint name must not be empty".into()); }
+    if name.trim().is_empty() || name.chars().any(char::is_control) { return Err("endpoint name must be non-empty and contain no control characters".into()); }
     let raw_folders = if opts.folders.is_empty() { vec!["~/Projects:ro".to_string()] } else { opts.folders };
     let folders = raw_folders.iter().map(|raw| parse_and_expand_folder_grant(raw)).collect::<Result<Vec<_>, _>>()?;
     let config_path = opts.config.map(Ok).unwrap_or_else(default_config_path)?;
@@ -241,7 +242,7 @@ pub(crate) fn cmd_install_service(args: &[String]) -> Result<Value, String> {
     if !matches!(os.as_str(), "macos" | "linux" | "windows") { return Err(format!("invalid --os {os:?}; expected macos|linux|windows")); }
     let server = validate_server_url(&require_flag(args, "--server")?)?;
     let name = require_flag(args, "--name")?;
-    if name.trim().is_empty() { return Err("endpoint name must not be empty".into()); }
+    if name.trim().is_empty() || name.chars().any(char::is_control) { return Err("endpoint name must be non-empty and contain no control characters".into()); }
     let binary_path = find_flag(args, "--binary").map(PathBuf::from).map(Ok).unwrap_or_else(|| env::current_exe().map_err(|e| format!("cannot determine binary path; pass --binary: {e}")))?;
     let config_path = find_flag(args, "--config").map(PathBuf::from).map(Ok).unwrap_or_else(default_config_path)?;
     let service_dir = find_flag(args, "--service-dir").map(PathBuf::from);

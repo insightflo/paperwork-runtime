@@ -108,10 +108,19 @@ jobs:
 
       - name: Resolve release inputs
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "RELEASE_TAG=${{ inputs.tag }}" >> "$GITHUB_ENV"
+            case "$INPUT_TAG" in
+              *[!0-9A-Za-z./_-]*) echo "release tag contains unsupported characters" >&2; exit 1 ;;
+            esac
+            printf '%s' "$INPUT_TAG" | grep -Eq '^bot/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || {
+              echo "release tag must match bot/v<major>.<minor>.<patch>[-prerelease]: $INPUT_TAG" >&2
+              exit 1
+            }
+            echo "RELEASE_TAG=$INPUT_TAG" >> "$GITHUB_ENV"
             echo "DRY_RUN=${{ inputs.dry_run }}" >> "$GITHUB_ENV"
           else
             echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"

@@ -43,12 +43,17 @@ if (-not $BaseUrl) {
   }
 }
 $BaseUrl = $BaseUrl.TrimEnd('/')
+$isLocalHttpBase = $BaseUrl -match '^http://(127\.0\.0\.1|localhost)(:\d+)?(/.*)?$'
+if (-not ($BaseUrl -match '^https://' -or $BaseUrl -match '^file://' -or $isLocalHttpBase)) {
+  throw 'base url must use https:// (or file://, http://127.0.0.1, or http://localhost for local dev)'
+}
 
 if (-not $BinDir) {
   if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not set; pass -BinDir' }
   $BinDir = Join-Path $env:LOCALAPPDATA 'Paperwork\bin'
 }
 
+$tmpBin = $null
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('paperwork-bot-install-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
@@ -69,7 +74,7 @@ function Add-UserPathIfMissing {
   if ($userPath) { $parts = @($userPath -split ';' | Where-Object { $_ -ne '' }) }
   if ($parts -notcontains $Directory) {
     $newPath = if ($userPath) { "$userPath;$Directory" } else { $Directory }
-    [Environment]::SetEnvironmentVariable('Path', 'User', $newPath)
+    [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
   }
   $sessionParts = @($env:Path -split ';' | Where-Object { $_ -ne '' })
   if ($sessionParts -notcontains $Directory) { $env:Path = "$env:Path;$Directory" }
@@ -101,7 +106,9 @@ try {
 
   New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
   $binPath = Join-Path $BinDir 'paperwork-bot.exe'
-  Copy-Item -LiteralPath $extracted -Destination $binPath -Force
+  $tmpBin = Join-Path $BinDir ".paperwork-bot.$PID.tmp.exe"
+  Copy-Item -LiteralPath $extracted -Destination $tmpBin -Force
+  Move-Item -Force $tmpBin $binPath
   Add-UserPathIfMissing -Directory $BinDir
   Write-Host "==> installed $binPath"
 
@@ -129,5 +136,6 @@ try {
     Write-Host ('Next step: ' + ($hint -join ' '))
   }
 } finally {
+  if ($tmpBin -and (Test-Path -LiteralPath $tmpBin)) { Remove-Item -LiteralPath $tmpBin -Force }
   if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

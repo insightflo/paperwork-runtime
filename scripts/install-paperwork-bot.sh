@@ -47,6 +47,7 @@ $1"
   fi
 }
 
+main() {
 SERVER_URL=${PAPERWORK_SERVER_URL:-}
 BOT_NAME=${PAPERWORK_BOT_NAME:-}
 PAIR_CODE=${PAPERWORK_PAIR_CODE:-}
@@ -78,15 +79,19 @@ if [ -z "$BIN_DIR" ]; then
   BIN_DIR=$HOME/.local/bin
 fi
 
-case "$(uname -s)" in
+UNAME_S=$(uname -s)
+UNAME_M=$(uname -m)
+case "$UNAME_S" in
   Darwin) OS_PART=apple-darwin ;;
   Linux) OS_PART=unknown-linux-gnu ;;
-  *) die "unsupported operating system: $(uname -s)" ;;
+  *) die "unsupported operating system: $UNAME_S" ;;
 esac
-case "$(uname -m)" in
-  arm64|aarch64) ARCH_PART=aarch64 ;;
+case "$UNAME_M" in
+  arm64|aarch64)
+    if [ "$UNAME_S" = Linux ]; then die "unsupported target: Linux ARM64 prebuilt binary is not published yet"; fi
+    ARCH_PART=aarch64 ;;
   x86_64|amd64) ARCH_PART=x86_64 ;;
-  *) die "unsupported architecture: $(uname -m)" ;;
+  *) die "unsupported architecture: $UNAME_M" ;;
 esac
 TARGET="$ARCH_PART-$OS_PART"
 ARCHIVE="paperwork-bot-$TARGET.tar.gz"
@@ -101,9 +106,16 @@ fi
 while [ "${BASE_URL%/}" != "$BASE_URL" ]; do
   BASE_URL=${BASE_URL%/}
 done
+case "$BASE_URL" in
+  https://*|file://*|http://127.0.0.1|http://127.0.0.1:*|http://127.0.0.1/*|http://localhost|http://localhost:*|http://localhost/*) ;;
+  *) die "base url must use https:// (or file://, http://127.0.0.1, or http://localhost for local dev)" ;;
+esac
 
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/paperwork-bot-install.XXXXXX")
 cleanup() {
+  if [ -n "${TMP_BIN:-}" ] && [ -e "$TMP_BIN" ]; then
+    rm -f "$TMP_BIN"
+  fi
   if [ -n "${TMP_DIR:-}" ] && [ -d "$TMP_DIR" ]; then
     rm -rf "$TMP_DIR"
   fi
@@ -138,8 +150,10 @@ tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR/extract" || die "could not extract ver
 [ -f "$TMP_DIR/extract/paperwork-bot" ] || die "verified archive does not contain paperwork-bot"
 
 mkdir -p "$BIN_DIR" || die "cannot create install directory $BIN_DIR"
-cp "$TMP_DIR/extract/paperwork-bot" "$BIN_DIR/paperwork-bot" || die "cannot install paperwork-bot into $BIN_DIR"
-chmod 0755 "$BIN_DIR/paperwork-bot" || die "cannot make paperwork-bot executable"
+TMP_BIN="$BIN_DIR/.paperwork-bot.tmp.$$"
+cp "$TMP_DIR/extract/paperwork-bot" "$TMP_BIN" || die "cannot stage paperwork-bot into $BIN_DIR"
+chmod 0755 "$TMP_BIN" || die "cannot make staged paperwork-bot executable"
+mv -f "$TMP_BIN" "$BIN_DIR/paperwork-bot" || die "cannot install paperwork-bot into $BIN_DIR"
 echo "==> installed $BIN_DIR/paperwork-bot"
 
 print_quoted() {
@@ -189,3 +203,5 @@ if [ -n "$SERVER_URL" ] && [ -n "$PAIR_CODE" ]; then
 else
   print_next_step
 fi
+}
+main "$@"

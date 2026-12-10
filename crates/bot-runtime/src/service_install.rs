@@ -41,8 +41,15 @@ fn is_local_http(url: &str) -> bool {
 }
 
 /// Write the endpoint JSON config with owner-only permissions/ACL.
+fn validate_endpoint_name(endpoint_name: &str) -> Result<(), String> {
+    if endpoint_name.trim().is_empty() { return Err("endpoint name must not be empty".into()); }
+    if endpoint_name.chars().any(|ch| ch.is_control()) { return Err("endpoint name must not contain control characters".into()); }
+    Ok(())
+}
+
 pub fn write_endpoint_config(path: &Path, server_url: &str, endpoint_name: &str, allowed_folders: &[String]) -> Result<(), String> {
     let server_url = validate_server_url(server_url)?;
+    validate_endpoint_name(endpoint_name)?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) { create_private_dir(parent)?; }
     let value = json!({ "server_url": server_url, "endpoint_name": endpoint_name, "allowed_folders": allowed_folders });
     let body = serde_json::to_string_pretty(&value).map_err(|e| format!("serialize endpoint config: {e}"))? + "\n";
@@ -78,7 +85,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// directory is owner-only (`0700` on Unix). Existing directories keep their
 /// current permissions.
 #[cfg(unix)]
-fn create_private_dir(dir: &Path) -> Result<(), String> {
+pub fn create_private_dir(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let mut missing: Vec<&Path> = Vec::new();
     let mut cursor = dir;
@@ -97,10 +104,21 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn create_private_dir(dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("create dir {}: {e}", dir.display()))?;
-    #[cfg(windows)]
-    restrict_windows_acl(dir, true)?;
+pub fn create_private_dir(dir: &Path) -> Result<(), String> {
+    let mut missing: Vec<&Path> = Vec::new();
+    let mut cursor = dir;
+    while !cursor.as_os_str().is_empty() && !cursor.exists() {
+        missing.push(cursor);
+        match cursor.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => cursor = parent,
+            _ => break,
+        }
+    }
+    for component in missing.iter().rev() {
+        fs::create_dir(component).map_err(|e| format!("create dir {}: {e}", component.display()))?;
+        #[cfg(windows)]
+        restrict_windows_acl(component, true)?;
+    }
     Ok(())
 }
 
@@ -173,7 +191,8 @@ pub fn render_windows_task_script(cfg: &EndpointInitConfig) -> String {
         "$ErrorActionPreference = 'Stop'\n\
          $action = New-ScheduledTaskAction -Execute '{binary}' -Argument 'endpoint-run --config \"{config}\"'\n\
          $trigger = New-ScheduledTaskTrigger -AtLogOn\n\
-         Register-ScheduledTask -TaskName 'PaperworkBot' -Action $action -Trigger $trigger -Force \
+         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries\n\
+         Register-ScheduledTask -TaskName 'PaperworkBot' -Action $action -Trigger $trigger -Settings $settings -Force \
          -Description 'Paperwork personal endpoint bot ({name})' | Out-Null\n"
     )
 }
@@ -181,7 +200,7 @@ pub fn render_windows_task_script(cfg: &EndpointInitConfig) -> String {
 fn validate_service_input(os: &str, cfg: &EndpointInitConfig) -> Result<(), String> {
     if !matches!(os, "macos" | "linux" | "windows") { return Err(format!("invalid --os {os:?}; expected macos|linux|windows")); }
     validate_server_url(&cfg.server_url)?;
-    if cfg.endpoint_name.trim().is_empty() { return Err("endpoint name must not be empty".into()); }
+    validate_endpoint_name(&cfg.endpoint_name)?;
     for path in [&cfg.binary_path, &cfg.config_path] {
         if path.to_string_lossy().chars().any(|c| c == '"' || c.is_control()) {
             return Err("service binary/config paths must not contain double quotes or control characters".into());
@@ -215,11 +234,12 @@ pub fn install_service_file(os: &str, cfg: &EndpointInitConfig, service_dir: Opt
     validate_service_input(os, cfg)?;
     let dir = service_dir.map(PathBuf::from).map(Ok).unwrap_or_else(|| default_service_dir(os))?;
     create_private_dir(&dir)?;
-    let body = match os {
+    let rendered = match os {
         "macos" => render_macos_launch_agent_plist(cfg),
         "linux" => render_linux_systemd_user_unit(cfg),
         _ => render_windows_task_script(cfg),
     };
+    let body = if os == "windows" { format!("\u{feff}{rendered}") } else { rendered };
     let path = dir.join(service_file_name(os));
     write_private_file(&path, body.as_bytes())?;
     Ok((path, body))
