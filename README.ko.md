@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 License" /></a>
+  <a href="#라이선스"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 License" /></a>
+  <a href="#라이선스"><img src="https://img.shields.io/badge/commercial_license-available-f59e0b" alt="InsightFlo 상용 라이선스 별도 제공" /></a>
   <a href="https://github.com/insightflo/paperwork-runtime"><img src="https://img.shields.io/badge/repo-paperwork--runtime-18181b" alt="paperwork-runtime" /></a>
   <a href="https://discord.gg/m4HZY7xNG3"><img src="https://img.shields.io/discord/000000000?label=discord" alt="Discord" /></a>
 </p>
@@ -276,7 +277,7 @@ pnpm db:migrate       # 마이그레이션 적용
 
 ## 기여
 
-기여를 환영합니다. 로컬 설정, 저장소 정책, 검증 명령은 [doc/DEVELOPING.md](doc/DEVELOPING.md)를 참조하세요.
+기여를 환영합니다. 이 프로젝트는 듀얼 라이선스(AGPL-3.0 + 상용 라이선스)로 제공되므로 첫 PR 코멘트로 [CLA.md](CLA.md)에 직접 서명해야 합니다. 서명 방법과 PR 절차는 [CONTRIBUTING.md](CONTRIBUTING.md)를, 로컬 설정·저장소 정책·검증 명령은 [doc/DEVELOPING.md](doc/DEVELOPING.md)를 참조하세요.
 
 <br/>
 
@@ -290,7 +291,13 @@ pnpm db:migrate       # 마이그레이션 적용
 
 ## 라이선스
 
-AGPL-3.0-only. 전문은 [LICENSE](LICENSE)를 참고하세요. 이 저장소의 일부는 Paperclip base([paperclipai/paperclip](https://github.com/paperclipai/paperclip))에서 파생되었으며 2025 Paperclip AI 저작권으로 MIT 라이선스가 계속 적용됩니다 — [NOTICE](NOTICE) 참고.
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`) — 상업적 사용을 포함해 자유롭게 사용·수정·셀프 호스팅할 수 있습니다(AGPL 조건 준수 시). 핵심은 **수정한 버전을 네트워크 서비스로 운영한다면 그 이용자에게 전체 소스를 제공해야 한다**는 점입니다.
+
+**상용 라이선스 별도 제공.** AGPL의 카피레프트 조건이 맞지 않는 경우 — 폐쇄소스 재배포, 제품 내장 배포, 수정분 비공개 호스팅 — InsightFlo가 별도 [상용 라이선스](LICENSE-COMMERCIAL.md)를 제공합니다. [inflo@insightflo.si](mailto:inflo@insightflo.si)으로 문의하세요.
+
+Copyright 2026 InsightFlo (https://github.com/insightflo/paperwork-runtime)
+
+이 저장소의 일부는 Paperclip base([paperclipai/paperclip](https://github.com/paperclipai/paperclip))에서 파생되었으며 2025 Paperclip AI 저작권으로 MIT 라이선스가 계속 적용됩니다 — [NOTICE](NOTICE) 참고. 그 외 제3자 라이선스 및 저작권 고지는 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 수록되어 있습니다.
 
 ## 업스트림
 
@@ -299,5 +306,5 @@ Paperwork는 업스트림 Paperclip base 생태계와의 명시적 호환성을 
 <br/>
 
 <p align="center">
-  <sub>AGPL-3.0 오픈소스. 에이전트를 돌보는 대신 회사를 운영하고 싶은 사람들을 위해.</sub>
+  <sub>AGPL-3.0 오픈소스 (상용 라이선스 별도 제공). 에이전트를 돌보는 대신 회사를 운영하고 싶은 사람들을 위해.</sub>
 </p>
