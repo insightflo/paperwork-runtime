@@ -111,7 +111,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  vi.spyOn(authApi, "getSession").mockResolvedValue({ user: { id: "u-1", name: "Kwak", email: "k@example.com" } } as never);
+  vi.spyOn(authApi, "getSession").mockResolvedValue({ user: { id: "u-1", name: "Alex", email: "k@example.com" } } as never);
   vi.spyOn(accessApi, "getBoardClaimStatus").mockResolvedValue({ status: "pending" } as never);
   vi.spyOn(accessApi, "claimBoard").mockResolvedValue({ ok: true } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => SAMPLE_READINESS }));
@@ -131,7 +131,7 @@ describe("Install & Onboarding 10-Round Cross-Round Smoke (#98)", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await mount(<GetStarted />);
 
-    expect(host.querySelector("h1#get-started-heading")?.textContent).toContain("Kwak님");
+    expect(host.querySelector("h1#get-started-heading")?.textContent).toContain("Alex님");
     expect(host.textContent).toContain("핵심 용어:");
     expect(host.textContent).toContain("빠른 실행 명령어");
 

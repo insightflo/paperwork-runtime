@@ -98,7 +98,7 @@ beforeEach(() => {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   mocks.progress = makeProgress({ allDone: true });
   mocks.saveSetupChecklistFlag.mockResolvedValue({});
-  vi.spyOn(authApi, "getSession").mockResolvedValue({ user: { id: "u1", name: "Kwak", email: "k@example.com" }, session: { id: "s1", userId: "u1" } } as never);
+  vi.spyOn(authApi, "getSession").mockResolvedValue({ user: { id: "u1", name: "Alex", email: "k@example.com" }, session: { id: "s1", userId: "u1" } } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
 });
 
