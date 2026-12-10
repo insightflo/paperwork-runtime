@@ -17,8 +17,8 @@ function buildEndpointSteps(origin: string) {
     },
     {
       title: "4. 준비 상태 점검",
-      body: "단말에서 endpoint-doctor를 실행해 서버 연결, 토큰, 폴더 권한을 확인합니다.",
-      command: `paperwork-bot endpoint-doctor --server ${origin}`,
+      body: `단말에서 endpoint-doctor를 실행해 현재 서버(${origin}) 연결, 토큰, 폴더 권한을 확인합니다.`,
+      command: "paperwork-bot endpoint-doctor",
     },
   ] as const;
 }

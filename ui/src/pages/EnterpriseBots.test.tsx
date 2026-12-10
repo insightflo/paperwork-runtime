@@ -566,7 +566,7 @@ describe("EnterpriseBots cockpit", () => {
     await flush();
     expect(container.querySelector('[data-testid="bot-control-plane-endpoints"]')).toBeTruthy();
     expect(container.textContent).toContain("device.guide"); expect(container.textContent).not.toContain("paperwork.example.com");
-    expect(container.textContent).toContain(`paperwork-bot endpoint-doctor --server ${window.location.origin}`);
+    expect(container.textContent).toContain("paperwork-bot endpoint-doctor"); expect(container.textContent).toContain(window.location.origin); expect(container.textContent).not.toContain("endpoint-doctor --server");
     expect(container.querySelector('[aria-label="페어링 코드 발급"]')).toBeTruthy();
     expect(container.querySelector("h1")).toBeNull();
   });
