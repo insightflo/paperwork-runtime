@@ -8,6 +8,23 @@ export type SocialAuthProvider = {
   label: string;
 };
 
+export type AuthMethodsCapabilities = {
+  emailPassword: boolean;
+  emailOtp: boolean;
+  passwordResetAvailable: boolean;
+};
+
+export type AuthCapabilities = {
+  providers: SocialAuthProvider[];
+  methods: AuthMethodsCapabilities;
+};
+
+export const DEFAULT_AUTH_METHODS: AuthMethodsCapabilities = {
+  emailPassword: true,
+  emailOtp: false,
+  passwordResetAvailable: false,
+};
+
 export type AuthSessionInfo = {
   id: string;
   userId: string | null;
@@ -96,6 +113,17 @@ function toSocialAuthProviders(value: unknown): SocialAuthProvider[] {
   return parsed;
 }
 
+function toAuthMethodsCapabilities(value: unknown): AuthMethodsCapabilities {
+  if (!isRecord(value) || !isRecord(value.methods)) return { ...DEFAULT_AUTH_METHODS };
+  const m = value.methods;
+  return {
+    emailPassword: typeof m.emailPassword === "boolean" ? m.emailPassword : DEFAULT_AUTH_METHODS.emailPassword,
+    emailOtp: typeof m.emailOtp === "boolean" ? m.emailOtp : DEFAULT_AUTH_METHODS.emailOtp,
+    passwordResetAvailable:
+      typeof m.passwordResetAvailable === "boolean" ? m.passwordResetAvailable : DEFAULT_AUTH_METHODS.passwordResetAvailable,
+  };
+}
+
 function toSessionInfo(value: unknown): AuthSessionInfo | null {
   if (!isRecord(value) || typeof value.id !== "string") return null;
   return {
@@ -161,6 +189,25 @@ export const authApi = {
     });
     if (!res.ok) return [];
     return toSocialAuthProviders(await res.json().catch(() => null));
+  },
+
+  getAuthCapabilities: async (): Promise<AuthCapabilities> => {
+    try {
+      const res = await fetch("/api/auth/providers", { credentials: "include", headers: { Accept: "application/json" } });
+      if (!res.ok) return { providers: [], methods: { ...DEFAULT_AUTH_METHODS } };
+      const payload = await res.json().catch(() => null);
+      return { providers: toSocialAuthProviders(payload), methods: toAuthMethodsCapabilities(payload) };
+    } catch {
+      return { providers: [], methods: { ...DEFAULT_AUTH_METHODS } };
+    }
+  },
+
+  sendEmailOtp: async (email: string): Promise<void> => {
+    await authPost("/email-otp/send-verification-otp", { email: email.trim(), type: "sign-in" });
+  },
+
+  signInEmailOtp: async (email: string, otp: string): Promise<void> => {
+    await authPost("/sign-in/email-otp", { email: email.trim(), otp: otp.trim() });
   },
 
   listSessions: async (): Promise<AuthSessionInfo[]> => {
