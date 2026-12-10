@@ -25,46 +25,49 @@ All required variables are validated **fail-closed** on startup by `voice_worker
 | `LIVEKIT_API_KEY` | Yes | — | LiveKit server API key |
 | `LIVEKIT_API_SECRET` | Yes | — | LiveKit server API secret |
 | `OPENAI_API_KEY` | Yes | — | OpenAI API key with Realtime (`gpt-realtime`) access |
-| `VOICE_DEFAULT_MODEL` | No | `gpt-realtime` | Default OpenAI Realtime model when room metadata omits `model` |
+| `VOICE_DEFAULT_MODEL` | No | `gpt-realtime` | Default OpenAI Realtime model when metadata omits `model` |
 | `VOICE_BARGE_IN_MIN_INTERRUPTION_MS` | No | `20` | Minimum barge-in interruption window in ms (`10..2000`) |
 | `VOICE_HTTP_TIMEOUT_SEC` | No | `15` | HTTP client timeout in seconds (`1..120`) |
 
-## Key Alignment with Paperwork UI
+## Signed Room-Bound Metadata Contract (`v: 1`)
 
-Configure the matching LiveKit and OpenAI Realtime credentials for each company in the Paperwork
-admin console at **`/bots?tab=external-channels`**:
+Paperwork mints short-lived (15 min) participant JWTs via `POST /api/companies/:companyId/voice-realtime/sessions`
+with `canUpdateOwnMetadata: false` and a `v: 1` JSON metadata payload containing **public-to-participant routing IDs only**
+(`companyId`, `sessionId`, `roomName`, optional `channelId`/`threadId`/`agentId`, and `model` — never API keys or secrets).
 
-1. Enter **LiveKit URL**, **LiveKit API Key**, **LiveKit API Secret**, **OpenAI Realtime API Key**,
-   and **Default Model** (`gpt-realtime`).
-2. Paperwork encrypts the three secret keys in `company_secrets` (`voice_livekit_api_key`,
-   `voice_livekit_api_secret`, `voice_openai_realtime_api_key`) and mints short-lived (15 min)
-   participant tokens for browsers via `POST /api/companies/:companyId/voice-realtime/sessions`.
-3. Provide the same LiveKit server credentials and OpenAI Realtime API key to this worker process,
-   along with a company-scoped `PAPERWORK_WORKER_TOKEN`.
+- **Extraction Priority**: `voice_worker.session_metadata.extract_session_metadata()` resolves `job` → `room` → `participant` metadata in order, falling back to signed participant JWT metadata when dispatch/room metadata is empty.
+- **Anti-Spoofing Binding**: The parser rejects unsupported `v` values, invalid UUIDs, rooms whose prefix does not match `pw-voice-{companyId[:8]}-`, and any mismatch between `roomName` and the live room name.
 
-## Paperwork API Integration
+## Key Alignment & Paperwork APIs
 
-- **MCP Collab JSON-RPC 2.0**: `POST {PAPERWORK_API_BASE_URL}/api/companies/{companyId}/mcp/collab`
-  exposes `list_peers`, `send_message`, `list_tasks`, and `create_task` as voice agent tools.
-- **Session Finalization**: `POST {PAPERWORK_API_BASE_URL}/api/companies/{companyId}/voice-realtime/sessions/{sessionId}/complete`
-  records duration, audio/text token counts, cost (`costCents`), and a redacted markdown summary on
-  disconnect.
+1. Configure **LiveKit URL**, **LiveKit API Key**, **LiveKit API Secret**, **OpenAI Realtime API Key**, and **Default Model** in Paperwork at **`/bots?tab=external-channels`** (stored encrypted in `company_secrets`).
+2. Supply the matching LiveKit/OpenAI credentials and a company-scoped `PAPERWORK_WORKER_TOKEN` to this worker.
+3. **MCP Collab JSON-RPC 2.0**: `POST {PAPERWORK_API_BASE_URL}/api/companies/{companyId}/mcp/collab` exposes `list_peers`, `send_message`, `list_tasks`, and `create_task`.
+4. **Session Finalization**: `POST {PAPERWORK_API_BASE_URL}/api/companies/{companyId}/voice-realtime/sessions/{sessionId}/complete` records duration, token counts, cost, and a redacted markdown summary.
 
 ## Security Invariants
 
-- **Bearer-Only Authentication**: Every HTTP request sends `Authorization: Bearer <token>`. Tokens
-  are never placed in URL query strings (`?token=` is forbidden). Redirects are disabled so headers
-  cannot leak across origins.
-- **Zero Secret Logging**: `PAPERWORK_WORKER_TOKEN`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and
-  `OPENAI_API_KEY` are wrapped in Pydantic `SecretStr` and omitted from `safe_summary()` and logs.
-- **Company Isolation**: `companyId`, `sessionId`, `channelId`, and `threadId` are strictly UUID-validated
-  before constructing request URLs or executing collaboration tools.
+- **Bearer-Only Auth**: Every HTTP request sends `Authorization: Bearer <token>`; query tokens (`?token=`) and redirects are forbidden.
+- **Zero Secret Logging**: All secret fields use Pydantic `SecretStr` and are omitted from `safe_summary()` and logs.
+- **Company Isolation**: `companyId`, `sessionId`, `channelId`, and `threadId` are strictly UUID-validated before requests.
 
-## Syntax Verification
+## Local Verification
 
 ```bash
-python3 -m py_compile \
-  src/voice_worker/config.py \
-  src/voice_worker/mcp_collab_client.py \
-  src/voice_worker/agent.py
+cd services/voice-realtime-worker
+python3 -m unittest discover -s tests -v
+python3 -m py_compile src/voice_worker/config.py src/voice_worker/mcp_collab_client.py src/voice_worker/session_metadata.py src/voice_worker/agent.py
+```
+
+The metadata contract tests use Python's stdlib only; config and HTTP client tests automatically run when `pydantic` and `httpx` are installed in the active venv.
+
+## Linux systemd Activation (2 Steps)
+
+1. Create `/etc/papercompany/voice-worker.env` owned by `root:root` with mode `0600` (`sudo install -m 0600 -o root -g root /dev/null /etc/papercompany/voice-worker.env`) and populate the required variable names from the table above (`PAPERWORK_API_BASE_URL`, `PAPERWORK_WORKER_TOKEN`, `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `OPENAI_API_KEY`).
+2. Copy the hardened template, adjust host paths if needed, and start the unit:
+
+```bash
+sudo cp deploy/papercompany-voice-worker.service.example /etc/systemd/system/papercompany-voice-worker.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now papercompany-voice-worker
 ```

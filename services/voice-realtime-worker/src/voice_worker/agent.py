@@ -6,10 +6,10 @@ import asyncio, json, logging, os, time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from uuid import UUID
 
 from voice_worker.config import load_config
 from voice_worker.mcp_collab_client import PaperworkCollabClient, TerminalSessionStatus
+from .session_metadata import SessionMetadata, extract_session_metadata, parse_session_metadata
 
 try:
     from livekit.agents import Agent, AgentSession, AutoSubscribe, WorkerOptions, cli, function_tool
@@ -28,15 +28,6 @@ _SYSTEM_INSTRUCTIONS = (
     "You are a Paperwork realtime voice assistant. Keep replies concise and natural for voice. "
     "Use the provided collaboration tools within the caller's company only. Never repeat or invent secrets."
 )
-
-
-@dataclass(frozen=True)
-class SessionMetadata:
-    company_id: str
-    session_id: str
-    channel_id: str | None = None
-    thread_id: str | None = None
-    model: str | None = None
 
 
 @dataclass
@@ -68,20 +59,6 @@ class SessionUsage:
         header = f"### Voice Session Summary (`{model}`, room `{room_name}`, {self.duration_sec()}s)"
         lines = self.summary_lines or ["- Session completed with no captured transcript notes."]
         return "\n".join([header, *lines])
-
-
-def parse_session_metadata(raw_metadata: str | None) -> SessionMetadata:
-    data = json.loads(raw_metadata or "{}")
-    if not isinstance(data, dict):
-        raise ValueError("LiveKit session metadata must be a JSON object")
-    company_id = str(UUID(str(data.get("companyId") or data.get("company_id") or "")))
-    session_id = str(UUID(str(data.get("sessionId") or data.get("session_id") or "")))
-    ch, th, mdl = data.get("channelId") or data.get("channel_id"), data.get("threadId") or data.get("thread_id"), data.get("model")
-    return SessionMetadata(
-        company_id=company_id, session_id=session_id,
-        channel_id=str(UUID(str(ch))) if ch else None, thread_id=str(UUID(str(th))) if th else None,
-        model=mdl.strip() if isinstance(mdl, str) and mdl.strip() else None,
-    )
 
 
 def build_collab_tools(client: PaperworkCollabClient, meta: SessionMetadata) -> list[Any]:
@@ -119,12 +96,25 @@ async def entrypoint(ctx: Any) -> None:
         raise RuntimeError("livekit-agents and livekit-plugins-openai must be installed to run")
     config = load_config()
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
-    raw_meta = getattr(getattr(ctx, "job", None), "metadata", None) or getattr(ctx.room, "metadata", None)
-    meta = parse_session_metadata(raw_meta)
+    room = getattr(ctx, "room", None)
+    room_name = getattr(room, "name", None) or ""
+    job_meta = getattr(getattr(ctx, "job", None), "metadata", None)
+    room_meta = getattr(room, "metadata", None)
+    participant_metas: list[str | None] = []
+    if not (isinstance(job_meta, str) and job_meta.strip()) and not (isinstance(room_meta, str) and room_meta.strip()):
+        remote = getattr(room, "remote_participants", None) or {}
+        participants = remote.values() if hasattr(remote, "values") else remote
+        participant_metas = [
+            m for p in participants if isinstance((m := getattr(p, "metadata", None)), str) and m.strip()
+        ]
+        if not participant_metas and hasattr(ctx, "wait_for_participant"):
+            p = await ctx.wait_for_participant()
+            participant_metas = [getattr(p, "metadata", None)]
+    meta = extract_session_metadata(job_meta, room_meta, participant_metas, expected_room_name=room_name or None)
     model_name, usage, disconnected = meta.model or config.voice_default_model, SessionUsage(), asyncio.Event()
     status: TerminalSessionStatus = "completed"
-    if hasattr(ctx.room, "on"):
-        ctx.room.on("disconnected", lambda *_: disconnected.set())
+    if room is not None and hasattr(room, "on"):
+        room.on("disconnected", lambda *_: disconnected.set())
 
     async with PaperworkCollabClient(
         api_base_url=config.paperwork_api_base_url,

@@ -40,6 +40,22 @@ function nonNegativeInt(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
 }
 
+export function serializeVoiceSessionMetadata(input: {
+  companyId: string; sessionId: string; roomName: string;
+  channelId?: string | null; threadId?: string | null; agentId?: string | null; model: string;
+}): string {
+  return JSON.stringify({
+    v: 1,
+    companyId: input.companyId,
+    sessionId: input.sessionId,
+    roomName: input.roomName,
+    ...(input.channelId ? { channelId: input.channelId } : {}),
+    ...(input.threadId ? { threadId: input.threadId } : {}),
+    ...(input.agentId ? { agentId: input.agentId } : {}),
+    model: input.model,
+  });
+}
+
 export function sanitizeVoiceSummaryMarkdown(raw: string | null | undefined): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
@@ -100,15 +116,20 @@ export async function createVoiceSession(
     secrets.resolveSecretValue(companyId, stored.livekitApiKeySecretId, "latest"),
     secrets.resolveSecretValue(companyId, stored.livekitApiSecretId, "latest"),
   ]);
+  const sessionId = randomUUID();
   const roomName = `pw-voice-${companyId.slice(0, 8)}-${randomUUID().slice(0, 12)}`;
   const model = input.model?.trim() || stored.defaultModel || DEFAULT_VOICE_REALTIME_MODEL;
+  const metadata = serializeVoiceSessionMetadata({
+    companyId, sessionId, roomName, channelId, threadId, agentId, model,
+  });
   const participantToken = mintLiveKitAccessToken({
     apiKey: livekitApiKey, apiSecret: livekitApiSecret, identity: actorUserId,
-    name: input.participantName?.trim() || undefined, roomName, ttlSec: PARTICIPANT_TOKEN_TTL_SEC,
+    name: input.participantName?.trim() || undefined, roomName, ttlSec: PARTICIPANT_TOKEN_TTL_SEC, metadata,
   });
 
   const [session] = await db.insert(voiceSessions).values({
-    companyId, channelId, threadId, agentId, initiatedByUserId: actorUserId, roomName, model, status: "active",
+    id: sessionId, companyId, channelId, threadId, agentId, initiatedByUserId: actorUserId,
+    roomName, model, status: "active",
   }).returning();
 
   await logActivity(db, {

@@ -1,0 +1,26 @@
+# Example hardened systemd unit for Paperwork Voice Realtime Worker (BOT-3a).
+# Copy to /etc/systemd/system/papercompany-voice-worker.service and adjust paths
+# and User= for your host before enabling. Never place credentials in this file.
+
+[Unit]
+Description=Paperwork Voice Realtime Worker (LiveKit + OpenAI gpt-realtime)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=opc
+WorkingDirectory=/opt/paperwork/paperwork-runtime/services/voice-realtime-worker
+EnvironmentFile=/etc/papercompany/voice-worker.env
+ExecStart=/opt/paperwork/voice-worker-venv/bin/paperwork-voice-worker start
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=/opt/paperwork/paperwork-runtime
+
+[Install]
+WantedBy=multi-user.target

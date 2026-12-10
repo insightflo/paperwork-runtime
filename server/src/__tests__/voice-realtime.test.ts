@@ -10,6 +10,7 @@ import {
 import { errorHandler } from "../middleware/error-handler.js";
 import { botProactiveRoutes } from "../routes/bot-proactive.js";
 import { VOICE_REALTIME_SECRET_NAMES, testVoiceRealtimeConfig } from "../services/voice-realtime-config.js";
+import { serializeVoiceSessionMetadata } from "../services/voice-realtime-sessions.js";
 import * as webPushCrypto from "../services/web-push-crypto.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
@@ -192,8 +193,16 @@ describe("voice realtime config, HS256 JWT & session routes (BOT-3a S3B)", () =>
     expect(payload.sub).toBe("member-a");
     expect(Number(payload.exp) - Number(payload.iat)).toBe(900);
     expect(payload.video).toEqual({
-      roomJoin: true, room: session.roomName, canPublish: true, canSubscribe: true, canPublishData: true,
+      roomJoin: true, room: session.roomName, canPublish: true, canSubscribe: true,
+      canPublishData: true, canUpdateOwnMetadata: false,
     });
+    expect(typeof payload.metadata).toBe("string");
+    expect(JSON.parse(payload.metadata as string)).toEqual({
+      v: 1, companyId: companyA, sessionId: session.id, roomName: session.roomName,
+      channelId, threadId, agentId, model: "gpt-realtime",
+    });
+    for (const secret of [LIVEKIT_SECRET, OPENAI_KEY]) expect(JSON.stringify(payload)).not.toContain(secret);
+    expect(payload.metadata as string).not.toContain(LIVEKIT_KEY);
 
     const listed = await client(memberA).get(sessPath(companyA)).expect(200);
     expect(listed.body).toHaveLength(1);
@@ -233,5 +242,34 @@ describe("voice realtime config, HS256 JWT & session routes (BOT-3a S3B)", () =>
     const logs = await db.execute(sql`SELECT action, details FROM activity_log WHERE company_id = ${companyA}`);
     expect(JSON.stringify(logs)).not.toContain(LIVEKIT_SECRET);
     expect(JSON.stringify(logs)).not.toContain(OPENAI_KEY);
+  });
+
+  it("serializes canonical v:1 metadata fixture and enforces atomic CAS for cancelled and failed terminals", async () => {
+    expect(serializeVoiceSessionMetadata({
+      companyId: "11111111-1111-4111-8111-111111111111", sessionId: "22222222-2222-4222-8222-222222222222",
+      roomName: "pw-voice-11111111-abcdef123456", channelId: "33333333-3333-4333-8333-333333333333",
+      threadId: "44444444-4444-4444-8444-444444444444", agentId: "55555555-5555-4555-8555-555555555555",
+      model: "gpt-realtime",
+    })).toBe(
+      "{\"v\":1,\"companyId\":\"11111111-1111-4111-8111-111111111111\",\"sessionId\":\"22222222-2222-4222-8222-222222222222\",\"roomName\":\"pw-voice-11111111-abcdef123456\",\"channelId\":\"33333333-3333-4333-8333-333333333333\",\"threadId\":\"44444444-4444-4444-8444-444444444444\",\"agentId\":\"55555555-5555-4555-8555-555555555555\",\"model\":\"gpt-realtime\"}",
+    );
+
+    const companyId = await seedCompany([["member-cas", "member"]]);
+    const member: Request["actor"] = { type: "board", source: "session", userId: "member-cas", companyIds: [companyId] };
+    await client().put(cfgPath(companyId)).send({
+      enabled: true, livekitUrl: "wss://livekit.example.com", defaultModel: "gpt-realtime",
+      livekitApiKey: LIVEKIT_KEY, livekitApiSecret: LIVEKIT_SECRET, openaiApiKey: OPENAI_KEY,
+    }).expect(200);
+
+    for (const terminal of ["cancelled", "failed"] as const) {
+      const created = await client(member).post(sessPath(companyId)).send({}).expect(201);
+      const sessionId = (created.body as { session: { id: string } }).session.id;
+      const first = await client(member).post(completePath(companyId, sessionId))
+        .send({ status: terminal, durationSec: 12 }).expect(200);
+      expect(first.body).toMatchObject({ alreadyFinalized: false, session: { status: terminal, durationSec: 12 } });
+      const second = await client(member).post(completePath(companyId, sessionId))
+        .send({ status: "completed", durationSec: 99 }).expect(200);
+      expect(second.body).toMatchObject({ alreadyFinalized: true, session: { status: terminal, durationSec: 12 } });
+    }
   });
 });
