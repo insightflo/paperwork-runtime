@@ -7,8 +7,10 @@ import { readPersistedDevServerStatus, toDevServerHealthStatus } from "../dev-se
 import { buildRuntimeCompatibility } from "../services/compatibility.js";
 import { getHealthDiskPressureSummary } from "../services/disk-retention/disk-pressure.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { getOnboardingHints } from "../services/onboarding-readiness.js";
 import { getRustCoreCutoverStatus } from "../services/rust-cutover-registry.js";
 import { serverVersion } from "../version.js";
+import { onboardingPreflightRoutes } from "./onboarding-preflight.js";
 
 export function healthRoutes(
   db?: Db,
@@ -26,11 +28,14 @@ export function healthRoutes(
 ) {
   const router = Router();
 
+  router.use(onboardingPreflightRoutes(db, opts));
+
   router.get("/", async (_req, res) => {
     if (!db) {
       res.json({ status: "ok", version: serverVersion });
       return;
     }
+    const onboardingHintsPromise = getOnboardingHints(db);
 
     let bootstrapStatus: "ready" | "bootstrap_pending" = "ready";
     let bootstrapInviteActive = false;
@@ -82,6 +87,7 @@ export function healthRoutes(
 
     const rustCoreCutoverStatus = getRustCoreCutoverStatus();
     const diskPressure = getHealthDiskPressureSummary();
+    const onboardingHints = await onboardingHintsPromise;
 
     res.json({
       status: "ok",
@@ -95,6 +101,7 @@ export function healthRoutes(
         companyDeletionEnabled: opts.companyDeletionEnabled,
       },
       compatibility: buildRuntimeCompatibility({ serverVersion }),
+      onboardingHints,
       rustCoreCutover: {
         masterEnabled: rustCoreCutoverStatus.masterEnabled,
         enabledCount: rustCoreCutoverStatus.enabled.length,
