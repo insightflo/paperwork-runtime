@@ -33,7 +33,7 @@ const QUICK_SHORTCUTS: ReadonlyArray<QuickShortcutItem> = [
 ];
 
 function readDashboardBannerDismissed(): boolean {
-  try { return Boolean(window.localStorage.getItem(DASHBOARD_BANNER_DISMISSED_KEY)); } catch { return false; }
+  try { return window.localStorage.getItem(DASHBOARD_BANNER_DISMISSED_KEY) === "true"; } catch { return false; }
 }
 
 export function GetStarted() {

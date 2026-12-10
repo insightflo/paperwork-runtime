@@ -295,10 +295,18 @@ export function OnboardingWizard() {
   }
 
   async function handleStep1Next() {
+    const trimmedName = companyName.trim();
+    if (createdCompanyId) {
+      if (!trimmedName && !resolvedCompanyName) return;
+      setError(null);
+      setStep(2);
+      return;
+    }
+    if (!trimmedName) return;
     setLoading(true);
     setError(null);
     try {
-      const company = await companiesApi.create({ name: companyName.trim() });
+      const company = await companiesApi.create({ name: trimmedName });
       setCreatedCompanyId(company.id);
       setCreatedCompanyPrefix(company.issuePrefix);
       setSelectedCompanyId(company.id);
@@ -435,7 +443,7 @@ export function OnboardingWizard() {
   function handleKeyDown(e: ReactKeyboardEvent) {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      if (step === 1 && companyName.trim()) void handleStep1Next();
+      if (step === 1 && (createdCompanyId || companyName.trim())) void handleStep1Next();
       else if (step === 2 && agentName.trim() && !probingEnv && !adapterEnvLoading) void handleStep2Next();
       else if (step === 3 && taskTitle.trim()) handleStep3Next();
       else if (step === 4 && !launchBlockReason && !handoffTarget) void handleLaunch();
@@ -447,7 +455,7 @@ export function OnboardingWizard() {
   const showProbeFailGate = probeFailPending || adapterEnvResult?.status === "fail";
   const footerAction =
     step === 1
-      ? { label: loading ? "생성 중..." : "다음", disabled: !companyName.trim() || loading, busy: loading, onClick: () => void handleStep1Next() }
+      ? { label: loading ? "생성 중..." : "다음", disabled: (!createdCompanyId && !companyName.trim()) || loading, busy: loading, onClick: () => void handleStep1Next() }
       : step === 2
         ? { label: probingEnv ? "환경 점검 중..." : loading ? "에이전트 생성 중..." : "다음", disabled: !agentName.trim() || loading || probingEnv || adapterEnvLoading, busy: loading || probingEnv, onClick: () => void handleStep2Next() }
         : step === 3
@@ -537,12 +545,21 @@ export function OnboardingWizard() {
                       </label>
                       <input
                         id="onboarding-company-name"
-                        className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/50"
+                        readOnly={Boolean(createdCompanyId)}
+                        className={cn(
+                          "w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring placeholder:text-muted-foreground/50",
+                          createdCompanyId && "cursor-not-allowed bg-muted/40 text-muted-foreground",
+                        )}
                         placeholder="예: 에크미 랩스"
-                        value={companyName}
-                        onChange={(e) => { setCompanyName(e.target.value); setError(null); }}
-                        autoFocus
+                        value={createdCompanyId ? (companyName || resolvedCompanyName) : companyName}
+                        onChange={(e) => { if (createdCompanyId) return; setCompanyName(e.target.value); setError(null); }}
+                        autoFocus={!createdCompanyId}
                       />
+                      {createdCompanyId && (
+                        <p role="status" aria-live="polite" className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                          이미 생성된 회사({resolvedCompanyName})가 선택되어 있습니다. 다음을 누르면 중복 생성 없이 에이전트 단계로 이동합니다.
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}

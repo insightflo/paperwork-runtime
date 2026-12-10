@@ -38,7 +38,7 @@ export function buildSafeDiagnosticsPayload(readiness: OnboardingReadinessSnapsh
     inviteSummary: readiness.inviteSummary
       ? { active: Number(readiness.inviteSummary.active) || 0, accepted: Number(readiness.inviteSummary.accepted) || 0, expired: Number(readiness.inviteSummary.expired) || 0, revoked: Number(readiness.inviteSummary.revoked) || 0 }
       : null,
-    checks: (readiness.checks ?? []).map((c) => ({ code: String(c.code), level: c.level, message: String(c.message), ...(c.hint ? { hint: String(c.hint) } : {}) })),
+    checks: (readiness.checks ?? []).map((c) => ({ code: String(c.code), level: c.level })),
   };
 }
 

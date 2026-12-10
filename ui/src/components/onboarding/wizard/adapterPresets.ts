@@ -63,7 +63,7 @@ export const WIZARD_ADAPTER_PRESETS: Record<WizardAdapterType, WizardAdapterPres
     dangerouslySkipPermissions: false,
     dangerouslyBypassSandbox: DEFAULT_CODEX_LOCAL_BYPASS_APPROVALS_AND_SANDBOX,
     buildDebugCommand: (cmd) => `${cmd} exec --json -`,
-    authHint: { prefix: "If auth fails, set ", primaryCmd: "OPENAI_API_KEY", middle: " in env or run ", secondaryCmd: "codex login", suffix: "." },
+    authHint: { prefix: "If auth fails, run ", primaryCmd: "codex login", suffix: " (or set OPENAI_API_KEY in env)." },
   },
   pi_local: {
     type: "pi_local",

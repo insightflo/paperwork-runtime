@@ -234,11 +234,41 @@ describe("OnboardingWizard Round 6 flows", () => {
     expect(loadWizardDraft()).toBeNull();
   });
 
+  it("keeps Step 1 Back -> Next idempotent without creating duplicate companies", async () => {
+    await act(async () => root.render(<OnboardingWizard />));
+    const nameInput = host.querySelector<HTMLInputElement>("#onboarding-company-name")!;
+    await act(async () => setFieldValue(nameInput, "Acme Labs"));
+
+    await act(async () => {
+      findButton(host, "다음")?.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mocks.createCompany).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("첫 에이전트 만들기");
+
+    await act(async () => {
+      Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "이전")?.click();
+    });
+    expect(host.textContent).toContain("회사 이름 설정");
+    expect(host.querySelector<HTMLInputElement>("#onboarding-company-name")?.readOnly).toBe(true);
+    expect(host.textContent).toContain("이미 생성된 회사(Acme Labs)");
+
+    await act(async () => {
+      findButton(host, "다음")?.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mocks.createCompany).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("첫 에이전트 만들기");
+  });
+
   it("resolves unified adapter presets, commandcode CLI debug hint, and starter templates", () => {
     expect(STARTER_TASK_TEMPLATES).toHaveLength(3);
     expect(getDefaultModelForAdapter("devin_local")).toBe(DEFAULT_DEVIN_LOCAL_MODEL);
     expect(getDefaultModelForAdapter("codex_local").length).toBeGreaterThan(0);
     expect(resolveEffectiveAdapterCommand("commandcode_local", "")).toBe("cmd");
+    const codexPreset = getAdapterPreset("codex_local");
+    expect(codexPreset.authHint.primaryCmd).toBe("codex login");
+    expect(codexPreset.authHint.secondaryCmd).toBeUndefined();
     const cmdPreset = getAdapterPreset("commandcode_local");
     expect(cmdPreset.buildDebugCommand("cmd")).toBe('cmd -p "Respond with hello." --output-format json');
     expect(cmdPreset.authHint.primaryCmd).toBe("cmd login");
