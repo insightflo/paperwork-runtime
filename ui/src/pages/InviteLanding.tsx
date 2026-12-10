@@ -62,16 +62,8 @@ export function InviteLandingPage() {
   const [result, setResult] = useState<{ kind: "bootstrap" | "join"; payload: unknown } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const healthQuery = useQuery({
-    queryKey: queryKeys.health,
-    queryFn: () => healthApi.get(),
-    retry: false,
-  });
-  const sessionQuery = useQuery({
-    queryKey: queryKeys.auth.session,
-    queryFn: () => authApi.getSession(),
-    retry: false,
-  });
+  const healthQuery = useQuery({ queryKey: queryKeys.health, queryFn: () => healthApi.get(), retry: false });
+  const sessionQuery = useQuery({ queryKey: queryKeys.auth.session, queryFn: () => authApi.getSession(), retry: false });
   const inviteQuery = useQuery({
     queryKey: queryKeys.access.invite(token),
     queryFn: () => accessApi.getInvite(token),
@@ -101,10 +93,7 @@ export function InviteLandingPage() {
   const acceptMutation = useMutation({
     mutationFn: async () => {
       if (!invite) throw new Error("Invite not found");
-      if (invite.inviteType === "bootstrap_ceo") {
-        return accessApi.acceptInvite(token, { requestType: "human" });
-      }
-      if (joinType === "human") {
+      if (invite.inviteType === "bootstrap_ceo" || joinType === "human") {
         return accessApi.acceptInvite(token, { requestType: "human" });
       }
       return accessApi.acceptInvite(token, {
@@ -116,24 +105,22 @@ export function InviteLandingPage() {
     },
     onSuccess: async (payload) => {
       setError(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
-      const asBootstrap =
-        payload && typeof payload === "object" && "bootstrapAccepted" in (payload as Record<string, unknown>);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.auth.session }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.companies.all }),
+        queryClient.invalidateQueries({ queryKey: ["access", "me"] }),
+      ]);
+      const asBootstrap = payload && typeof payload === "object" && "bootstrapAccepted" in (payload as Record<string, unknown>);
       setResult({ kind: asBootstrap ? "bootstrap" : "join", payload });
     },
-    onError: (err) => {
-      setError(err instanceof Error ? err.message : "Failed to accept invite");
-    },
+    onError: (err) => setError(err instanceof Error ? err.message : "Failed to accept invite"),
   });
 
   if (!token) {
     return (
       <div className="mx-auto max-w-xl px-4 py-10 tabular-nums">
         <div className={cardClass}>
-          <span className={`${pillBase} ${dangerTone}`}>
-            Invite access
-          </span>
+          <span className={`${pillBase} ${dangerTone}`}>Invite access</span>
           <p role="alert" className="mt-3 text-sm text-[var(--pw-token-danger-text)]">Invalid invite token.</p>
         </div>
       </div>
@@ -155,13 +142,9 @@ export function InviteLandingPage() {
     return (
       <div className="mx-auto max-w-xl px-4 py-10 tabular-nums">
         <div role="alert" className={cardClass}>
-          <span className={`${pillBase} ${dangerTone}`}>
-            Invite access
-          </span>
+          <span className={`${pillBase} ${dangerTone}`}>Invite access</span>
           <h1 className="mt-3 text-lg font-semibold tracking-tight text-balance text-foreground">Invite not available</h1>
-          <p className="mt-2 text-sm text-pretty text-muted-foreground">
-            This invite may be expired, revoked, or already used.
-          </p>
+          <p className="mt-2 text-sm text-pretty text-muted-foreground">This invite may be expired, revoked, or already used.</p>
         </div>
       </div>
     );
@@ -189,16 +172,32 @@ export function InviteLandingPage() {
 
   if (result?.kind === "join") {
     const payload = result.payload as JoinRequest & {
+      autoApproved?: boolean;
       claimSecret?: string;
       claimApiKeyPath?: string;
       onboarding?: Record<string, unknown>;
-      diagnostics?: Array<{
-        code: string;
-        level: "info" | "warn";
-        message: string;
-        hint?: string;
-      }>;
+      diagnostics?: Array<{ code: string; level: "info" | "warn"; message: string; hint?: string }>;
     };
+    const isAutoApproved = payload.status === "approved" || payload.autoApproved === true;
+    if (isAutoApproved) {
+      return (
+        <div className="mx-auto max-w-xl px-4 py-10 tabular-nums">
+          <div className={cardClass}>
+            <span className={`${pillBase} ${successTone}`}>
+              <span aria-hidden className="size-1.5 rounded-full bg-[var(--pw-token-success)]" />
+              워크스페이스 합류 완료
+            </span>
+            <h1 className="mt-3 text-lg font-semibold tracking-tight text-balance text-foreground">초대가 승인되었습니다</h1>
+            <p role="status" aria-live="polite" className="mt-2 text-sm text-pretty text-muted-foreground">
+              초대가 즉시 승인되어 워크스페이스에 합류했습니다!
+            </p>
+            <Button asChild className="mt-5 rounded-lg bg-primary text-primary-foreground shadow-xs hover:bg-primary/90">
+              <Link to="/">워크스페이스로 이동</Link>
+            </Button>
+          </div>
+        </div>
+      );
+    }
     const claimSecret = typeof payload.claimSecret === "string" ? payload.claimSecret : null;
     const claimApiKeyPath = typeof payload.claimApiKeyPath === "string" ? payload.claimApiKeyPath : null;
     const onboardingSkillUrl = readNestedString(payload.onboarding, ["skill", "url"]);
@@ -224,9 +223,7 @@ export function InviteLandingPage() {
           </div>
           {claimSecret && claimApiKeyPath && (
             <div className={`mt-3 space-y-1 rounded-lg border p-3.5 text-xs ${warningTone}`}>
-              <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em]">
-                One-time claim secret (save now)
-              </p>
+              <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em]">One-time claim secret (save now)</p>
               <p className="break-all font-mono text-foreground">{claimSecret}</p>
               <p className="break-all font-mono text-muted-foreground">POST {claimApiKeyPath}</p>
             </div>
