@@ -2,9 +2,9 @@ import type { CompanyUserSearchResult, PermissionKey } from "@paperwork/shared";
 import { UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { CompanyAccessMember } from "../../api/access";
+import type { AccessGrantInput, CompanyAccessMember } from "../../api/access";
 import { PermissionChecklist } from "./PermissionChecklist";
-import { getErrorMessage, memberDisplayName, shortId } from "./utils";
+import { getErrorMessage, memberDisplayName, shortId, type ScopeOptionItem } from "./utils";
 import type { CompanyMemberRole } from "./useAccessSettingsController";
 
 const MEMBER_ROLES: CompanyMemberRole[] = ["owner", "admin", "member", "viewer"];
@@ -22,6 +22,9 @@ type AccessUsersViewProps = {
   inheritedPermissionKeys?: ReadonlySet<string>;
   disabled: boolean;
   onToggleGrant: (member: CompanyAccessMember, permissionKey: PermissionKey, checked: boolean) => void;
+  onUpdateUserGrants?: (member: CompanyAccessMember, nextGrants: AccessGrantInput[]) => void;
+  projects?: readonly ScopeOptionItem[];
+  agents?: readonly ScopeOptionItem[];
   memberSearchQuery: string;
   onMemberSearchQueryChange: (value: string) => void;
   searchResults: CompanyUserSearchResult[];
@@ -44,6 +47,9 @@ export function AccessUsersView({
   inheritedPermissionKeys,
   disabled,
   onToggleGrant,
+  onUpdateUserGrants,
+  projects,
+  agents,
   memberSearchQuery,
   onMemberSearchQueryChange,
   searchResults,
@@ -166,6 +172,9 @@ export function AccessUsersView({
                   inheritedKeys={inheritedPermissionKeysByMemberId?.get(member.id) ?? inheritedPermissionKeys}
                   disabled={disabled}
                   onToggle={(permissionKey, checked) => onToggleGrant(member, permissionKey, checked)}
+                  onChangeGrants={onUpdateUserGrants ? (next) => onUpdateUserGrants(member, next) : undefined}
+                  projects={projects}
+                  agents={agents}
                 />
               </div>
             );

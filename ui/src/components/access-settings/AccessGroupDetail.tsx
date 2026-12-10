@@ -1,16 +1,24 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { PermissionKey } from "@paperwork/shared";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { CompanyAccessMember, PermissionGroup, PermissionGroupDetail } from "../../api/access";
+import type { AccessGrantInput, CompanyAccessMember, PermissionGroup, PermissionGroupDetail } from "../../api/access";
 import { PermissionChecklist } from "./PermissionChecklist";
-import { getErrorMessage, memberDisplayName, shortId } from "./utils";
+import { getErrorMessage, memberDisplayName, shortId, type ScopeOptionItem } from "./utils";
+
+export type AccessGroupScopeContextValue = {
+  onUpdateGroupGrants?: (group: PermissionGroup, nextGrants: AccessGrantInput[]) => void;
+  projects?: readonly ScopeOptionItem[];
+  agents?: readonly ScopeOptionItem[];
+};
+
+export const AccessGroupScopeContext = createContext<AccessGroupScopeContextValue>({});
 
 const TACTILE_INPUT =
-  "min-w-0 rounded-lg border border-slate-200/90 bg-slate-50/80 px-2.5 py-1.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-500/20 dark:border-white/[0.09] dark:bg-[#090c12] dark:text-[#edf2fb] dark:focus:border-[#60a5fa] dark:focus:ring-[#60a5fa]/25";
+  "min-w-0 rounded-lg border border-input bg-card px-2.5 py-1.5 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/25";
 
 const TACTILE_CHECKBOX =
-  "h-4 w-4 shrink-0 rounded border-slate-300 accent-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/35 focus-visible:ring-offset-1 dark:border-white/20 dark:accent-[#3b82f6] dark:focus-visible:ring-[#60a5fa]/40";
+  "size-4 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:ring-offset-1";
 
 export function AccessGroupDetail({
   group,
@@ -28,6 +36,9 @@ export function AccessGroupDetail({
   onDeleteGroup,
   onToggleMember,
   onToggleGrant,
+  onUpdateGroupGrants,
+  projects,
+  agents,
 }: {
   group: PermissionGroup | null;
   detail: PermissionGroupDetail | null;
@@ -44,8 +55,15 @@ export function AccessGroupDetail({
   onDeleteGroup: () => void;
   onToggleMember: (userId: string, checked: boolean) => void;
   onToggleGrant: (permissionKey: PermissionKey, checked: boolean) => void;
+  onUpdateGroupGrants?: (group: PermissionGroup, nextGrants: AccessGrantInput[]) => void;
+  projects?: readonly ScopeOptionItem[];
+  agents?: readonly ScopeOptionItem[];
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const scopeCtx = useContext(AccessGroupScopeContext);
+  const handleUpdateGroupGrants = onUpdateGroupGrants ?? scopeCtx.onUpdateGroupGrants;
+  const resolvedProjects = projects ?? scopeCtx.projects;
+  const resolvedAgents = agents ?? scopeCtx.agents;
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -88,7 +106,7 @@ export function AccessGroupDetail({
           size="sm"
           onClick={onSaveGroup}
           disabled={disabled || !editingName.trim() || !groupDirty}
-          className="bg-blue-600 text-[#f8fafc] hover:bg-blue-500 dark:bg-[#2563eb] dark:hover:bg-[#3b82f6]"
+          className="bg-primary text-primary-foreground hover:bg-primary/90"
         >
           Save
         </Button>
@@ -100,8 +118,8 @@ export function AccessGroupDetail({
             disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
           } ${
             isActive
-              ? "border-lime-500/35 bg-lime-500/[0.07] text-slate-900 dark:border-[#a3e635]/30 dark:bg-[#a3e635]/10 dark:text-[#edf2fb]"
-              : "border-slate-200/85 bg-slate-50/70 text-slate-600 dark:border-white/[0.08] dark:bg-[#090c12] dark:text-[#8b97ad]"
+              ? "border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] text-foreground"
+              : "border-border bg-muted/60 text-muted-foreground"
           }`}
         >
           <input
@@ -115,8 +133,8 @@ export function AccessGroupDetail({
           <span
             className={`rounded-full px-1.5 py-px font-mono text-[10px] font-semibold uppercase ${
               isActive
-                ? "bg-lime-500/15 text-lime-700 dark:bg-[#a3e635]/15 dark:text-[#a3e635]"
-                : "bg-slate-200/80 text-slate-600 dark:bg-white/[0.06] dark:text-[#8b97ad]"
+                ? "bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]"
+                : "bg-muted text-muted-foreground"
             }`}
           >
             {isActive ? "Active" : "Suspended"}
@@ -174,7 +192,7 @@ export function AccessGroupDetail({
               <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Members
               </div>
-              <span className="rounded-full border border-slate-200/90 bg-slate-100/80 px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#8b97ad]">
+              <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-muted-foreground">
                 {memberIds.size}/{members.length}
               </span>
             </div>
@@ -191,15 +209,15 @@ export function AccessGroupDetail({
                         disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
                       } ${
                         checked
-                          ? "border-blue-500/40 bg-blue-500/[0.06] dark:border-[#60a5fa]/40 dark:bg-[#2563eb]/12"
-                          : "border-slate-200/80 bg-slate-50/40 hover:border-slate-300 hover:bg-white dark:border-white/[0.07] dark:bg-[#090c12]/75 dark:hover:border-white/[0.14] dark:hover:bg-[#111724]"
+                          ? "border-[var(--pw-token-accent)]/40 bg-[var(--pw-token-accent-soft)]"
+                          : "border-border bg-card hover:bg-accent/40"
                       }`}
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-medium text-slate-900 dark:text-[#edf2fb]">
+                        <span className="block truncate font-medium text-foreground">
                           {memberDisplayName(member)}
                         </span>
-                        <span className="block truncate text-xs text-slate-500 dark:text-[#8b97ad]">
+                        <span className="block truncate text-xs text-muted-foreground">
                           {member.user?.email ?? shortId(member.principalId)}
                         </span>
                       </span>
@@ -224,6 +242,11 @@ export function AccessGroupDetail({
               grants={detail?.grants ?? []}
               disabled={disabled || !detail}
               onToggle={onToggleGrant}
+              onChangeGrants={
+                handleUpdateGroupGrants ? (next) => handleUpdateGroupGrants(group, next) : undefined
+              }
+              projects={resolvedProjects}
+              agents={resolvedAgents}
             />
           </div>
         </div>

@@ -2,17 +2,22 @@ import { useContext, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Lock, ShieldCheck, Users } from "lucide-react";
+import type { PermissionScope } from "@paperwork/shared";
 import { accessApi, type CompanyAccessMember } from "../../api/access";
+import { agentsApi } from "../../api/agents";
+import { projectsApi } from "../../api/projects";
 import { CompanyContext, type CompanyRole } from "../../context/CompanyContext";
 import { useWorkspaceCapabilities } from "../../hooks/useWorkspaceCapabilities";
 import { queryKeys } from "../../lib/queryKeys";
 import { cn } from "../../lib/utils";
-import { memberDisplayName } from "../access-settings/utils";
+import { formatScopeBadge, grantScopeKey, memberDisplayName, type ScopeOptionItem } from "../access-settings/utils";
 
 export interface OrgHumanMembersPanelProps {
   companyId: string;
   companyPrefix?: string | null;
   defaultExpanded?: boolean;
+  projects?: readonly ScopeOptionItem[];
+  agents?: readonly ScopeOptionItem[];
 }
 
 const ACCENT_TONE = "border-[var(--pw-token-accent)]/35 bg-[var(--pw-token-accent-soft)] text-[var(--pw-token-accent-text)]";
@@ -37,7 +42,28 @@ function statusMeta(status: CompanyAccessMember["status"]) {
   return { label: "대기", tone: "border-[var(--pw-token-warning)]/35 bg-[var(--pw-token-warning-soft)] text-[var(--pw-token-warning-text)]" };
 }
 
-export function OrgHumanMembersPanel({ companyId, companyPrefix, defaultExpanded = true }: OrgHumanMembersPanelProps) {
+function scopeChipTone(scope: PermissionScope | null | undefined) {
+  if (!scope || scope.kind === "company") return "border-border bg-muted text-foreground";
+  if (scope.kind === "project") return ACCENT_TONE;
+  return "border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] text-[var(--pw-token-success-text)]";
+}
+
+function summarizeMemberScopes(
+  member: CompanyAccessMember,
+  opts: { projects: readonly ScopeOptionItem[]; agents: readonly ScopeOptionItem[] },
+) {
+  const seen = new Set<string>();
+  const chips: Array<{ scopeKey: string; scope: PermissionScope | null; label: string }> = [];
+  for (const grant of member.grants ?? []) {
+    const scopeKey = grantScopeKey(grant);
+    if (seen.has(scopeKey)) continue;
+    seen.add(scopeKey);
+    chips.push({ scopeKey, scope: grant.scope ?? null, label: formatScopeBadge(grant.scope, opts) });
+  }
+  return chips;
+}
+
+export function OrgHumanMembersPanel({ companyId, companyPrefix, defaultExpanded = true, projects: projectsProp, agents: agentsProp }: OrgHumanMembersPanelProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const headingId = useId();
   const contentId = useId();
@@ -62,6 +88,20 @@ export function OrgHumanMembersPanel({ companyId, companyPrefix, defaultExpanded
     () => (membersQuery.data ?? []).filter((member) => member.principalType === "user"),
     [membersQuery.data],
   );
+  const needsProjects = !projectsProp && humanMembers.some((m) => m.grants?.some((g) => g.scope?.kind === "project"));
+  const needsAgents = !agentsProp && humanMembers.some((m) => m.grants?.some((g) => g.scope?.kind === "agent_subtree"));
+  const projectsQuery = useQuery({
+    queryKey: queryKeys.projects.list(companyId), queryFn: () => projectsApi.list(companyId),
+    enabled: Boolean(companyId) && canManageMembers && needsProjects, retry: false,
+  });
+  const agentsQuery = useQuery({
+    queryKey: queryKeys.agents.list(companyId), queryFn: () => agentsApi.list(companyId),
+    enabled: Boolean(companyId) && canManageMembers && needsAgents, retry: false,
+  });
+  const scopeOptions = useMemo(() => ({
+    projects: projectsProp ?? (projectsQuery.data ?? []).map((p) => ({ id: p.id, name: p.name })),
+    agents: agentsProp ?? (agentsQuery.data ?? []).map((a) => ({ id: a.id, name: a.name })),
+  }), [projectsProp, agentsProp, projectsQuery.data, agentsQuery.data]);
 
   return (
     <section
@@ -122,22 +162,30 @@ export function OrgHumanMembersPanel({ companyId, companyPrefix, defaultExpanded
                   {humanMembers.map((member) => {
                     const roleInfo = ROLE_META[normalizeRole(member.membershipRole)];
                     const status = statusMeta(member.status);
+                    const scopeChips = summarizeMemberScopes(member, scopeOptions);
                     return (
-                      <li key={member.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-foreground">{memberDisplayName(member)}</div>
-                          {member.user?.name && member.user?.email && (
-                            <div className="truncate font-mono text-[11px] text-muted-foreground">{member.user.email}</div>
-                          )}
+                      <li key={member.id} className="flex flex-col gap-1.5 rounded-lg border border-border bg-background px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-foreground">{memberDisplayName(member)}</div>
+                            {member.user?.name && member.user?.email && (
+                              <div className="truncate font-mono text-[11px] text-muted-foreground">{member.user.email}</div>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold", roleInfo.tone)}>{roleInfo.label}</span>
+                            <span className={cn("inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium", status.tone)}>{status.label}</span>
+                          </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold", roleInfo.tone)}>
-                            {roleInfo.label}
-                          </span>
-                          <span className={cn("inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium", status.tone)}>
-                            {status.label}
-                          </span>
-                        </div>
+                        {scopeChips.length > 0 && (
+                          <div className="flex flex-wrap gap-1" aria-label="권한 범위">
+                            {scopeChips.map(({ scopeKey, scope, label }) => (
+                              <span key={scopeKey} data-testid={`org-member-scope-${member.id}-${scopeKey}`} className={cn("inline-flex max-w-full items-center truncate rounded-full border px-2 py-0.5 text-[10px] font-medium", scopeChipTone(scope))}>
+                                {label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </li>
                     );
                   })}

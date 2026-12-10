@@ -4,14 +4,12 @@ import { Check, Copy, KeyRound, Link2, Mail, MonitorSmartphone, ShieldCheck, Use
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authApi, authErrorMessage } from "../../api/auth";
+import { AccessGroupScopeContext } from "./AccessGroupDetail";
 import { AccessGroupsView } from "./AccessGroupsView";
 import { AccessUsersView } from "./AccessUsersView";
 import { MyPermissionsCard } from "./MyPermissionsCard";
 import { getErrorMessage, shortId } from "./utils";
-import {
-  useAccessSettingsController, type AccessSettingsTab, type CompanyInvite,
-  type CreatedHumanInvite, type HumanInviteRole,
-} from "./useAccessSettingsController";
+import { useAccessSettingsController, type AccessSettingsTab, type CompanyInvite, type CreatedHumanInvite, type HumanInviteRole } from "./useAccessSettingsController";
 
 const tabTriggerClass =
   "flex-none gap-1.5 px-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground data-[state=active]:text-foreground data-[state=active]:after:bg-[var(--pw-token-accent)]";
@@ -305,25 +303,26 @@ export function AccessSettingsSection({ selectedCompanyId }: { selectedCompanyId
                 {adminStatusBanner ?? (
                   <AccessUsersView
                     members={access.userMembers} groupById={access.groupById} inheritedPermissionKeysByMemberId={access.inheritedPermissionKeysByMemberId}
-                    disabled={access.updateMemberPermissionsPending || access.addMemberPending}
-                    onToggleGrant={access.toggleUserGrant} memberSearchQuery={access.memberSearchQuery} onMemberSearchQueryChange={access.setMemberSearchQuery}
-                    searchResults={access.memberSearchResults} searchLoading={access.memberSearchLoading} searchError={access.memberSearchError}
-                    selectedUserId={access.selectedUserId} onSelectUser={access.setSelectedUserId} addUserPending={access.addMemberPending} onAddSelectedUser={access.addSelectedMember}
-                    memberLifecyclePending={access.memberLifecyclePending} onMemberRoleChange={access.setMemberRole} onMemberStatusToggle={access.toggleMemberStatus} onRemoveMember={access.removeMember}
+                    disabled={access.updateMemberPermissionsPending || access.addMemberPending} projects={access.projects} agents={access.agents}
+                    onToggleGrant={access.toggleUserGrant} onUpdateUserGrants={access.updateUserGrants} memberSearchQuery={access.memberSearchQuery} onMemberSearchQueryChange={access.setMemberSearchQuery}
+                    searchResults={access.memberSearchResults} searchLoading={access.memberSearchLoading} searchError={access.memberSearchError} selectedUserId={access.selectedUserId}
+                    onSelectUser={access.setSelectedUserId} addUserPending={access.addMemberPending} onAddSelectedUser={access.addSelectedMember} memberLifecyclePending={access.memberLifecyclePending}
+                    onMemberRoleChange={access.setMemberRole} onMemberStatusToggle={access.toggleMemberStatus} onRemoveMember={access.removeMember}
                   />
                 )}
               </TabsContent>
               <TabsContent value="groups" className="mt-4">
                 {adminStatusBanner ?? (
-                  <AccessGroupsView
-                    permissionGroups={access.permissionGroups} userMembers={access.userMembers} selectedGroupId={access.selectedGroupId} selectedGroup={access.selectedGroup}
-                    selectedGroupDetail={access.selectedGroupDetail} selectedGroupDetailLoading={access.selectedGroupDetailQuery.isLoading} selectedGroupDetailError={access.selectedGroupDetailQuery.error}
-                    newGroupName={access.newGroupName} newGroupDescription={access.newGroupDescription} editingGroupName={access.editingGroupName} editingGroupDescription={access.editingGroupDescription}
-                    creating={access.createGroupPending} disabled={access.groupMutationPending} onSelectGroup={access.setSelectedGroupId} onNewGroupNameChange={access.setNewGroupName}
-                    onNewGroupDescriptionChange={access.setNewGroupDescription} onEditingGroupNameChange={access.setEditingGroupName} onEditingGroupDescriptionChange={access.setEditingGroupDescription}
-                    onCreateGroup={access.createGroup} onSaveGroup={access.saveSelectedGroup} onToggleStatus={access.toggleGroupStatus} onDeleteGroup={access.deleteSelectedGroup}
-                    onToggleMember={access.toggleGroupMember} onToggleGrant={access.toggleGroupGrant}
-                  />
+                  <AccessGroupScopeContext.Provider value={{ onUpdateGroupGrants: access.updateGroupGrants, projects: access.projects, agents: access.agents }}>
+                    <AccessGroupsView
+                      permissionGroups={access.permissionGroups} userMembers={access.userMembers} selectedGroupId={access.selectedGroupId} selectedGroup={access.selectedGroup}
+                      selectedGroupDetail={access.selectedGroupDetail} selectedGroupDetailLoading={access.selectedGroupDetailQuery.isLoading} selectedGroupDetailError={access.selectedGroupDetailQuery.error}
+                      newGroupName={access.newGroupName} newGroupDescription={access.newGroupDescription} editingGroupName={access.editingGroupName} editingGroupDescription={access.editingGroupDescription}
+                      creating={access.createGroupPending} disabled={access.groupMutationPending} onSelectGroup={access.setSelectedGroupId} onNewGroupNameChange={access.setNewGroupName}
+                      onNewGroupDescriptionChange={access.setNewGroupDescription} onEditingGroupNameChange={access.setEditingGroupName} onEditingGroupDescriptionChange={access.setEditingGroupDescription}
+                      onCreateGroup={access.createGroup} onSaveGroup={access.saveSelectedGroup} onToggleStatus={access.toggleGroupStatus} onDeleteGroup={access.deleteSelectedGroup} onToggleMember={access.toggleGroupMember} onToggleGrant={access.toggleGroupGrant}
+                    />
+                  </AccessGroupScopeContext.Provider>
                 )}
               </TabsContent>
               <TabsContent value="invites" className="mt-4">
