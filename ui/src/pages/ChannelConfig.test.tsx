@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import type { ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -151,5 +153,48 @@ describe("ChannelConfig Telegram connection controls", () => {
     await click(buttonByText("Confirm Disconnect"));
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("disconnect failed");
+  });
+
+  it("renders external IM adapter overview with live Telegram status and honest planned badges", async () => {
+    await render();
+    const strip = container.querySelector('[data-testid="external-im-adapters"]');
+    expect(strip).not.toBeNull();
+    expect(strip?.textContent).toContain("Telegram");
+    expect(strip?.textContent).toContain("활성");
+    for (const planned of ["Slack", "Discord", "KakaoTalk"]) {
+      expect(strip?.textContent).toContain(planned);
+    }
+    expect(strip?.textContent?.match(/준비 중/g)?.length).toBe(3);
+    expect(strip?.querySelectorAll("input, button, [role='switch']").length).toBe(0);
+  });
+
+  it("updates connection test badge and confirms masked token without exposing raw secret in DOM", async () => {
+    vi.mocked(secretsApi.list).mockResolvedValueOnce([
+      { id: "secret-1", name: "telegram_bot_token" } as never,
+    ]);
+    await render();
+
+    const tokenInput = container.querySelector<HTMLInputElement>("#channel-bot-token");
+    expect(tokenInput?.type).toBe("password");
+    expect(tokenInput?.value).toBe("");
+    const maskedBox = container.querySelector('[data-testid="telegram-token-masked"]');
+    expect(maskedBox?.textContent).toContain("telegram_bot_token");
+    expect(maskedBox?.textContent).toContain("원본 미노출");
+
+    const badge = container.querySelector('[data-testid="telegram-connection-badge"]');
+    expect(badge?.textContent).toBe("Not tested");
+    await click(buttonByText("Test Connection"));
+    expect(channelApi.test).toHaveBeenCalledWith(COMPANY_ID);
+    expect(container.querySelector('[data-testid="telegram-connection-badge"]')?.textContent).toBe("Connected");
+  });
+
+  it("enforces Warm Paper token hygiene and <=420L line cap on ChannelConfig.tsx", () => {
+    const src = readFileSync(resolve(import.meta.dirname, "./ChannelConfig.tsx"), "utf8");
+    const lines = src.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
+    expect(lines).toBeLessThanOrEqual(420);
+    expect(src).not.toMatch(/\bslate-\d+/);
+    expect(src).not.toMatch(/\bcyan-\d+/);
+    expect(src).not.toMatch(/(?<![\w-])#[0-9a-fA-F]{3,8}\b/);
+    expect(src).not.toMatch(new RegExp(`\\bh-${"screen"}\\b`));
   });
 });
