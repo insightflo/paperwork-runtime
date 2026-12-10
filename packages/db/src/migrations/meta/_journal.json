@@ -1086,6 +1086,13 @@
       "when": 1797100000000,
       "tag": "0155_scoped_permission_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "7",
+      "when": 1797200000000,
+      "tag": "0156_voice_sessions",
+      "breakpoints": true
     }
   ]
 }

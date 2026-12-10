@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CornerDownRight, MessageSquare, Pause, Plus, Search, Send, X } from "lucide-react";
+import { CornerDownRight, MessageSquare, Pause, PhoneCall, Plus, Search, Send, X } from "lucide-react";
 import { agentsApi } from "../api/agents";
 import { collabChannelsApi, type CollabActionKind, type CollabCreateChannelInput, type CollabChoiceOption, type CollabCreateThreadInput, type CollabMessage, type CollabPostMessageInput, type CollabThread } from "../api/collabChannels";
 import { decideExceptionHuddle, getExceptionHuddle, type ExceptionHuddleRecord } from "../api/exceptionHuddles";
@@ -10,6 +10,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { EmptyState } from "../components/EmptyState";
 import { ExceptionHuddleCard, type ExceptionHuddle as ExceptionHuddleCardModel, type ExceptionHuddleDecisionInput } from "../components/ExceptionHuddleCard";
+import { VoiceCallDrawer } from "../components/VoiceCallDrawer";
 import { Button } from "@/components/ui/button";
 import { readPaperworkStorageItem, removePaperworkStorageItem, writePaperworkStorageItem } from "../lib/storage-keys";
 import { cn } from "../lib/utils";
@@ -142,6 +143,7 @@ export function CollabChannels() {
   const [messageQuery, setMessageQuery] = useState("");
   const [showChannelForm, setShowChannelForm] = useState(false);
   const [showThreadForm, setShowThreadForm] = useState(false);
+  const [showVoiceDrawer, setShowVoiceDrawer] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const agentsQuery = useQuery({ queryKey: queryKeys.agents.list(companyId ?? ""), queryFn: () => agentsApi.list(companyId!), enabled: !!companyId });
   const channelsQuery = useQuery({ queryKey: ["collab-channels", companyId], queryFn: () => collabChannelsApi.listChannels(companyId!), enabled: !!companyId });
@@ -166,7 +168,7 @@ export function CollabChannels() {
     if (threads.length === 0) { if (selectedThreadId) setSelectedThreadId(null); return; }
     if (!threads.some((t) => t.id === selectedThreadId)) setSelectedThreadId(threads[0]!.id);
   }, [threads, selectedThreadId]);
-  useEffect(() => { setMessageQuery(""); }, [selectedThreadId]);
+  useEffect(() => { setMessageQuery(""); setShowVoiceDrawer(false); }, [selectedThreadId]);
 
   const trimmedMessageQuery = messageQuery.trim().toLowerCase();
   const filteredMessages = useMemo(() => {
@@ -251,6 +253,7 @@ export function CollabChannels() {
             <div className="flex min-w-0 items-center gap-2"><h2 className="min-w-0 truncate text-[13px] font-semibold tracking-tight text-foreground">{selectedThread.title}</h2><StatusPill status={selectedThread.status} /></div>
             <span className="flex items-center gap-2">
               <span className="text-[10.5px] text-muted-foreground">담당 {selectedThread.ownerAgentId ? agentLabel(selectedThread.ownerAgentId) : "미지정"} · 할당 {selectedThread.assignmentCount}/{ASSIGNMENT_CAP}</span>
+              <Button type="button" data-testid="open-voice-call" size="sm" variant="outline" className="h-7 rounded-lg px-2 text-xs" onClick={() => setShowVoiceDrawer(true)}><PhoneCall className="size-3.5" aria-hidden="true" />음성 통화</Button>
               {(selectedThread.status === "open" || selectedThread.status === "waiting") && <Button type="button" data-testid="interrupt-thread" size="sm" variant="outline" className="h-7 rounded-lg px-2 text-xs" disabled={interruptThreadMutation.isPending} title="대기 중인 호출을 취소하고 스레드를 일시 중지합니다 (실행 중 작업은 유지)" onClick={() => void runMutation(() => interruptThreadMutation.mutateAsync({ channelId: selectedChannel!.id, threadId: selectedThread.id }))}>중단</Button>}
             </span>
           </header>
@@ -284,6 +287,7 @@ export function CollabChannels() {
         </>}
       </section>
     </div>
+    {selectedChannel && selectedThread && <VoiceCallDrawer open={showVoiceDrawer} onOpenChange={setShowVoiceDrawer} companyId={companyId} channelId={selectedChannel.id} threadId={selectedThread.id} agentId={selectedThread.ownerAgentId} threadTitle={selectedThread.title} onSessionCompleted={invalidateThread} />}
   </main>;
 }
 
