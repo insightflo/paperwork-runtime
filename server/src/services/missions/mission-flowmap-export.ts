@@ -40,7 +40,7 @@ export interface MissionFlowmapRunInput {
   id: string;
   workflowName: string | null;
   status: string;
-  progress: { totalSteps: number; completedSteps: number };
+  progress: { totalSteps: number; completedSteps: number; skippedSteps?: number; resolvedSteps?: number };
   steps: MissionFlowmapStepInput[];
 }
 
@@ -187,18 +187,15 @@ export function buildMissionRunFlowmap(
 ): FlowmapDocument {
   const levels = computeStepLevels(run.steps);
   const maxLevel = run.steps.reduce((max, step) => Math.max(max, levels.get(step.stepId) ?? 0), 0);
-
   const layers: FlowmapLayer[] = Array.from({ length: maxLevel + 1 }, (_, level) => ({
     id: `l${level}`,
     label: `Stage ${level + 1}`,
   }));
-
   // 표시 순서: 레벨 오름차순, 같은 레벨은 정의 순서.
   const orderedSteps = [...run.steps].sort((left, right) => {
     const levelDelta = (levels.get(left.stepId) ?? 0) - (levels.get(right.stepId) ?? 0);
     return levelDelta || run.steps.indexOf(left) - run.steps.indexOf(right);
   });
-
   const nodeIdByStepId = new Map<string, string>();
   const usedNodeIds = new Set<string>();
   const nodes: FlowmapNode[] = orderedSteps.map((step) => {
@@ -241,6 +238,9 @@ export function buildMissionRunFlowmap(
     }
   }
 
+  const resolved = run.progress.resolvedSteps ?? run.progress.completedSteps;
+  const countedSkipped = Math.max(0, resolved - run.progress.completedSteps);
+
   const flowmap: FlowmapDocument = {
     meta: {
       project: "papercompany",
@@ -256,7 +256,7 @@ export function buildMissionRunFlowmap(
       {
         id: `run-${slugifyFlowmapId(run.id)}`,
         title: run.workflowName ?? "Workflow run",
-        summary: `${run.status} · ${run.progress.completedSteps}/${run.progress.totalSteps} steps completed`,
+        summary: `${run.status} · ${resolved}/${run.progress.totalSteps} steps completed${countedSkipped > 0 ? ` (${countedSkipped} skipped)` : ""}`,
         steps: flowSteps,
       },
     ],

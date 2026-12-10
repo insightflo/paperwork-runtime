@@ -38,6 +38,8 @@ export type MissionWorkflowRunProgress = {
   completedSteps: number;
   failedSteps: number;
   skippedSteps: number;
+  resolvedSteps: number;
+  progressPct: number;
 };
 
 export type MissionWorkflowToolStepPhase =
@@ -115,8 +117,36 @@ export type MissionWorkflowRunDetail = typeof workflowRuns.$inferSelect & {
   progress: MissionWorkflowRunProgress;
 };
 
-export function buildWorkflowRunProgress(steps: MissionWorkflowRunStep[]): MissionWorkflowRunProgress {
-  return steps.reduce<MissionWorkflowRunProgress>(
+type MissionWorkflowProgressStepRun = {
+  id?: string | null;
+  stepId: string;
+  metadata?: unknown;
+};
+
+export function isStepFailureCascadeSkipped(metadata: unknown): boolean {
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return false;
+  return (metadata as Record<string, unknown>).failureCascadeSkipped === true;
+}
+
+export function isRunStatusEligibleForSkippedProgress(runStatus: string | null | undefined): boolean {
+  return runStatus == null || runStatus === "pending" || runStatus === "running" || runStatus === "completed";
+}
+
+function progressStepRunForStep(
+  step: MissionWorkflowRunStep,
+  stepRuns: ReadonlyArray<MissionWorkflowProgressStepRun>,
+): MissionWorkflowProgressStepRun | undefined {
+  if (step.stepRunId != null && step.stepRunId !== "") {
+    return stepRuns.find((stepRun) => stepRun.id === step.stepRunId);
+  }
+  return stepRuns.find((stepRun) => stepRun.stepId === step.stepId);
+}
+
+export function buildWorkflowRunProgress(
+  steps: MissionWorkflowRunStep[],
+  options: { runStatus?: string | null; stepRuns?: ReadonlyArray<MissionWorkflowProgressStepRun> } = {},
+): MissionWorkflowRunProgress {
+  const progress = steps.reduce<MissionWorkflowRunProgress>(
     (acc, step) => {
       acc.totalSteps += 1;
       switch (step.status) {
@@ -145,6 +175,18 @@ export function buildWorkflowRunProgress(steps: MissionWorkflowRunStep[]): Missi
       completedSteps: 0,
       failedSteps: 0,
       skippedSteps: 0,
+      resolvedSteps: 0,
+      progressPct: 0,
     },
   );
+  progress.resolvedSteps = progress.completedSteps;
+  if (progress.failedSteps === 0 && isRunStatusEligibleForSkippedProgress(options.runStatus)) {
+    for (const step of steps) {
+      if (step.status !== "skipped") continue;
+      const stepRun = options.stepRuns ? progressStepRunForStep(step, options.stepRuns) : undefined;
+      if (!isStepFailureCascadeSkipped(stepRun?.metadata)) progress.resolvedSteps += 1;
+    }
+  }
+  progress.progressPct = progress.totalSteps > 0 ? Math.round((progress.resolvedSteps / progress.totalSteps) * 100) : 0;
+  return progress;
 }

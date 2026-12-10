@@ -6,6 +6,7 @@
 // stall state, backprop route, and the next advisor gate without touching
 // execution control.
 
+import { isRunStatusEligibleForSkippedProgress, isStepFailureCascadeSkipped } from "../missions/workflow-progress.js";
 import {
   computeBackpropReliability,
   evaluateAdvisorGateRequirement,
@@ -32,6 +33,8 @@ export interface WorkflowRunHarnessSummary {
   totalSteps: number;
   completedSteps: number;
   failedSteps: number;
+  skippedSteps: number;
+  resolvedSteps: number;
   /** Running steps whose watchdog fired (stalled or timed out). */
   stalledSteps: number;
   evaluatedAt: string;
@@ -53,7 +56,7 @@ export const DEFAULT_HARNESS_THRESHOLDS: WorkflowHarnessThresholds = {
 export type HarnessSummaryRun = Pick<WorkflowRun, "id" | "status" | "startedAt" | "createdAt">;
 export type HarnessSummaryStepRun = Pick<
   WorkflowStepRun,
-  "id" | "status" | "startedAt" | "completedAt" | "retryCount" | "lastDispatchErrorAt" | "lastDispatchAcceptedAt" | "lastDispatchAttemptAt"
+  "id" | "status" | "startedAt" | "completedAt" | "retryCount" | "lastDispatchErrorAt" | "lastDispatchAcceptedAt" | "lastDispatchAttemptAt" | "metadata"
 >;
 
 const ADVISOR_GATE_LABEL: Record<WorkflowAdvisorGate, Exclude<WorkflowRunHarnessAdvisorGate, "none">> = {
@@ -177,6 +180,12 @@ export function buildWorkflowRunHarnessSummary(
 
   const completedSteps = stepRuns.filter((step) => step.status === "completed").length;
   const failedSteps = stepRuns.filter((step) => step.status === "failed").length;
+  const skippedSteps = stepRuns.filter((step) => step.status === "skipped").length;
+  const skippedRunEligible = failedSteps === 0 && isRunStatusEligibleForSkippedProgress(run.status);
+  const eligibleSkippedSteps = skippedRunEligible
+    ? stepRuns.filter((step) => step.status === "skipped" && !isStepFailureCascadeSkipped(step.metadata)).length
+    : 0;
+  const resolvedSteps = completedSteps + eligibleSkippedSteps;
   const latest = latestTerminalStep(stepRuns);
   const latestVerdictPass = latest?.status === "completed";
   const priorSuccesses = completedSteps - (latestVerdictPass ? 1 : 0);
@@ -194,6 +203,8 @@ export function buildWorkflowRunHarnessSummary(
     totalSteps: stepRuns.length,
     completedSteps,
     failedSteps,
+    skippedSteps,
+    resolvedSteps,
     stalledSteps: evaluations.filter((evaluation) => evaluation.status !== "healthy").length,
     evaluatedAt: now.toISOString(),
   };
