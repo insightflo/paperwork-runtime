@@ -37,9 +37,10 @@ import {
   workProductService,
 } from "../services/index.js";
 import { logger } from "../middleware/logger.js";
-import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
+import { badRequest, HttpError, notFound } from "../errors.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { assertCompanyWriteAccess } from "./authz-write.js";
+import { assertCanAssignTaskInScope, type TaskAssignScopeTarget } from "./access-scope-route-helpers.js";
 import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
 import { isAllowedContentType, MAX_ATTACHMENT_BYTES } from "../attachment-types.js";
 import { queueIssueAssignmentWakeup } from "../services/issue-assignment-wakeup.js";
@@ -206,23 +207,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     return Boolean((agent.permissions as Record<string, unknown>).canCreateAgents);
   }
 
-  async function assertCanAssignTasks(req: Request, companyId: string) {
-    assertCompanyAccess(req, companyId);
-    if (req.actor.type === "board") {
-      if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return;
-      const allowed = await access.canUser(companyId, req.actor.userId, "tasks:assign");
-      if (!allowed) throw forbidden("Missing permission: tasks:assign");
-      return;
-    }
-    if (req.actor.type === "agent") {
-      if (!req.actor.agentId) throw forbidden("Agent authentication required");
-      const allowedByGrant = await access.hasPermission(companyId, "agent", req.actor.agentId, "tasks:assign");
-      if (allowedByGrant) return;
-      const actorAgent = await agentsSvc.getById(req.actor.agentId);
-      if (actorAgent && actorAgent.companyId === companyId && canCreateAgentsLegacy(actorAgent)) return;
-      throw forbidden("Missing permission: tasks:assign");
-    }
-    throw unauthorized();
+  async function assertCanAssignTasks(req: Request, companyId: string, scopeTarget?: TaskAssignScopeTarget) {
+    return assertCanAssignTaskInScope(req, companyId, { access, agentsSvc, canCreateAgentsLegacy }, scopeTarget);
   }
 
   function requireAgentRunId(req: Request, res: Response) {
@@ -1242,7 +1228,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
     const companyId = req.params.companyId as string;
     await assertCompanyWriteAccess(access, req, companyId);
     if (req.body.assigneeAgentId || req.body.assigneeUserId) {
-      await assertCanAssignTasks(req, companyId);
+      await assertCanAssignTasks(req, companyId, { projectId: req.body.projectId ?? null, agentId: req.body.assigneeAgentId ?? null });
     }
 
     const actor = getActorInfo(req);
@@ -1274,7 +1260,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
     const companyId = req.params.companyId as string;
     await assertCompanyWriteAccess(access, req, companyId);
     if (req.body.assigneeAgentId || req.body.assigneeUserId) {
-      await assertCanAssignTasks(req, companyId);
+      await assertCanAssignTasks(req, companyId, { projectId: req.body.projectId ?? null, agentId: req.body.assigneeAgentId ?? null });
     }
     const actor = getActorInfo(req);
     const issue = await svc.create(companyId, {
@@ -1315,7 +1301,10 @@ export function issueRoutes(db: Db, storage: StorageService) {
 
     if (assigneeWillChange) {
       if (!isAgentReturningIssueToCreator) {
-        await assertCanAssignTasks(req, existing.companyId);
+        await assertCanAssignTasks(req, existing.companyId, {
+          projectId: req.body.projectId !== undefined ? req.body.projectId : existing.projectId,
+          agentId: req.body.assigneeAgentId !== undefined ? req.body.assigneeAgentId : existing.assigneeAgentId,
+        });
       }
     }
     if (req.body.assigneeAgentId !== undefined && req.body.assigneeAgentId !== existing.assigneeAgentId) {

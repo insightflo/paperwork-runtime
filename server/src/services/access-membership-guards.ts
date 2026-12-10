@@ -1,7 +1,12 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { companyMemberships, permissionGroupMembers, principalPermissionGrants } from "@paperwork/db";
-import { PERMISSION_KEYS, type PermissionKey } from "@paperwork/shared";
+import {
+  normalizePermissionScope,
+  PERMISSION_KEYS,
+  type PermissionKey,
+  type PermissionScope,
+} from "@paperwork/shared";
 import { badRequest, conflict, forbidden } from "../errors.js";
 
 export const INVITE_HUMAN_ROLES = ["admin", "member", "viewer"] as const;
@@ -64,20 +69,26 @@ export function mergeInviteDefaults(
 export function grantsFromDefaults(
   defaultsPayload: Record<string, unknown> | null | undefined,
   key: "human" | "agent",
-): Array<{ permissionKey: PermissionKey; scope: Record<string, unknown> | null }> {
+): Array<{ permissionKey: PermissionKey; scope: PermissionScope | null }> {
   if (!defaultsPayload || typeof defaultsPayload !== "object") return [];
   const scoped = defaultsPayload[key];
   if (!scoped || typeof scoped !== "object") return [];
   const grants = (scoped as Record<string, unknown>).grants;
   if (!Array.isArray(grants)) return [];
   const validPermissionKeys = new Set<string>(PERMISSION_KEYS);
-  const result: Array<{ permissionKey: PermissionKey; scope: Record<string, unknown> | null }> = [];
+  const result: Array<{ permissionKey: PermissionKey; scope: PermissionScope | null }> = [];
   for (const item of grants) {
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
     if (typeof record.permissionKey !== "string" || !validPermissionKeys.has(record.permissionKey)) continue;
     if (record.permissionKey === "users:manage_permissions") continue;
-    result.push({ permissionKey: record.permissionKey as PermissionKey, scope: isPlainObject(record.scope) ? record.scope : null });
+    let normalized: { scope: PermissionScope | null; scopeKey: string };
+    try {
+      normalized = normalizePermissionScope(record.scope);
+    } catch {
+      throw badRequest("Invalid permission grant scope");
+    }
+    result.push({ permissionKey: record.permissionKey as PermissionKey, scope: normalized.scope });
   }
   return result;
 }

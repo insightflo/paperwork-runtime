@@ -10,6 +10,7 @@ export const principalPermissionGrants = pgTable(
     principalId: text("principal_id").notNull(),
     permissionKey: text("permission_key").notNull(),
     scope: jsonb("scope").$type<Record<string, unknown> | null>(),
+    scopeKey: text("scope_key").notNull().default("company"),
     grantedByUserId: text("granted_by_user_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -20,6 +21,7 @@ export const principalPermissionGrants = pgTable(
       table.principalType,
       table.principalId,
       table.permissionKey,
+      table.scopeKey,
     ),
     companyPermissionIdx: index("principal_permission_grants_company_permission_idx").on(
       table.companyId,

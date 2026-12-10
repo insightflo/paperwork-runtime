@@ -3,10 +3,15 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import type { PermissionKey } from "@paperwork/shared";
 import { useToast } from "../../context/ToastContext";
 import { accessApi, type AccessGrantInput, type CompanyAccessMember } from "../../api/access";
+import { agentsApi } from "../../api/agents";
 import { api } from "../../api/client";
+import { projectsApi } from "../../api/projects";
 import { useWorkspaceCapabilities } from "../../hooks/useWorkspaceCapabilities";
 import { queryKeys } from "../../lib/queryKeys";
-import { getErrorMessage, memberDisplayName, toggleGrant } from "./utils";
+import {
+  collectInheritedPermissionKeys, getErrorMessage, memberDisplayName,
+  serializeGrantsForUpdate, toggleGrant, type GrantLike, type ScopeOptionItem,
+} from "./utils";
 import { useMemberPicker } from "./useMemberPicker";
 
 export type AccessSettingsTab = "users" | "groups" | "invites" | "security";
@@ -85,10 +90,20 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     queryKey: selectedCompanyId ? invitesKey(selectedCompanyId) : ["access", "invites", "__no-company__"],
     queryFn: () => listCompanyInvites(selectedCompanyId!), enabled: adminQueriesEnabled, retry: false,
   });
+  const projectsQuery = useQuery({
+    queryKey: selectedCompanyId ? queryKeys.projects.list(selectedCompanyId) : ["projects", "__no-company__"],
+    queryFn: () => projectsApi.list(selectedCompanyId!), enabled: adminQueriesEnabled,
+  });
+  const agentsQuery = useQuery({
+    queryKey: selectedCompanyId ? queryKeys.agents.list(selectedCompanyId) : ["agents", "__no-company__"],
+    queryFn: () => agentsApi.list(selectedCompanyId!), enabled: adminQueriesEnabled,
+  });
 
   const permissionGroups = useMemo(() => permissionGroupsQuery.data ?? [], [permissionGroupsQuery.data]);
   const accessMembers = useMemo(() => accessMembersQuery.data ?? [], [accessMembersQuery.data]);
   const companyInvites = useMemo(() => companyInvitesQuery.data ?? [], [companyInvitesQuery.data]);
+  const projects = useMemo<ScopeOptionItem[]>(() => (projectsQuery.data ?? []).map((p) => ({ id: p.id, name: p.name })), [projectsQuery.data]);
+  const agents = useMemo<ScopeOptionItem[]>(() => (agentsQuery.data ?? []).map((a) => ({ id: a.id, name: a.name })), [agentsQuery.data]);
   const userMembers = useMemo(() => accessMembers.filter((member) => member.principalType === "user"), [accessMembers]);
   const groupById = useMemo(() => new Map(permissionGroups.map((group) => [group.id, group])), [permissionGroups]);
   const selectedGroup = selectedGroupId ? permissionGroups.find((group) => group.id === selectedGroupId) ?? null : null;
@@ -122,36 +137,10 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     })),
   });
 
-  const groupGrantsById = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    assignedActiveGroupIds.forEach((groupId, index) => {
-      const detail = assignedGroupDetailQueries[index]?.data;
-      if (!detail) return;
-      const keys = new Set<string>();
-      for (const grant of detail.grants) {
-        if (grant.permissionKey) keys.add(grant.permissionKey);
-      }
-      map.set(groupId, keys);
-    });
-    return map;
-  }, [assignedActiveGroupIds, assignedGroupDetailQueries]);
-
-  const inheritedPermissionKeysByMemberId = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const member of userMembers) {
-      const keys = new Set<string>();
-      for (const membership of member.groupMemberships) {
-        if (membership.status !== "active") continue;
-        const group = groupById.get(membership.groupId);
-        if (!group || group.status !== "active") continue;
-        const groupKeys = groupGrantsById.get(membership.groupId);
-        if (!groupKeys) continue;
-        for (const key of groupKeys) keys.add(key);
-      }
-      map.set(member.id, keys);
-    }
-    return map;
-  }, [userMembers, groupById, groupGrantsById]);
+  const inheritedPermissionKeysByMemberId = useMemo(
+    () => collectInheritedPermissionKeys(userMembers, groupById, assignedActiveGroupIds, assignedGroupDetailQueries.map((q) => q.data)),
+    [userMembers, groupById, assignedActiveGroupIds, assignedGroupDetailQueries],
+  );
 
   useEffect(() => {
     if (!selectedCompanyId) {
@@ -300,9 +289,9 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
   }, [memberPicker.selectedUserId, userMembers, inheritedPermissionKeysByMemberId]);
 
   return {
-    activeTab, canManageMembers, accessError, accessLoading, companyInvites, createdHumanInvite,
+    activeTab, agents, canManageMembers, accessError, accessLoading, companyInvites, createdHumanInvite,
     groupById, groupMutationPending, inheritedPermissionKeys, inheritedPermissionKeysByMemberId,
-    permissionGroups, selectedGroup, selectedGroupDetail, selectedGroupDetailQuery, userMembers,
+    permissionGroups, projects, selectedGroup, selectedGroupDetail, selectedGroupDetailQuery, userMembers,
     editingGroupDescription, editingGroupName, newGroupDescription, newGroupName, selectedGroupId,
     memberSearchQuery: memberPicker.memberSearchQuery,
     memberSearchResults: memberPicker.memberSearchResults,
@@ -364,5 +353,9 @@ export function useAccessSettingsController(selectedCompanyId: string | null) {
     },
     toggleUserGrant: (member: CompanyAccessMember, permissionKey: PermissionKey, checked: boolean) =>
       updateMemberPermissionsMutation.mutate({ memberId: member.id, grants: toggleGrant(member.grants, permissionKey, checked) }),
+    updateUserGrants: (member: CompanyAccessMember, nextGrants: readonly GrantLike[]) =>
+      updateMemberPermissionsMutation.mutate({ memberId: member.id, grants: serializeGrantsForUpdate(nextGrants) }),
+    updateGroupGrants: (group: { id: string }, nextGrants: readonly GrantLike[]) =>
+      updateGroupPermissionsMutation.mutate({ groupId: group.id, grants: serializeGrantsForUpdate(nextGrants) }),
   };
 }

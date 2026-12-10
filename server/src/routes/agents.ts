@@ -52,6 +52,7 @@ import {
 } from "../services/index.js";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";
+import { assertCanManageAgentInScope, hasCompanyWideTaskAssignGrant } from "./access-scope-route-helpers.js";
 import { findServerAdapter, listAdapterModels, listAdapterModelEfforts } from "../adapters/index.js";
 import type { AgentApiKeyResponsibilityContext } from "../services/agent-api-key-policy.js";
 import { logger } from "../middleware/logger.js";
@@ -144,7 +145,7 @@ export function agentRoutes(db: Db) {
     const grants = membership
       ? await access.listPrincipalGrants(agent.companyId, "agent", agent.id)
       : [];
-    const hasExplicitTaskAssignGrant = grants.some((grant) => grant.permissionKey === "tasks:assign");
+    const hasExplicitTaskAssignGrant = hasCompanyWideTaskAssignGrant(grants);
 
     if (agent.role === "ceo") {
       return {
@@ -213,26 +214,8 @@ export function agentRoutes(db: Db) {
     );
   }
 
-  async function assertCanCreateAgentsForCompany(req: Request, companyId: string) {
-    assertCompanyAccess(req, companyId);
-    if (req.actor.type === "board") {
-      if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return null;
-      const allowed = await access.canUser(companyId, req.actor.userId, "agents:create");
-      if (!allowed) {
-        throw forbidden("Missing permission: agents:create");
-      }
-      return null;
-    }
-    if (!req.actor.agentId) throw forbidden("Agent authentication required");
-    const actorAgent = await svc.getById(req.actor.agentId);
-    if (!actorAgent || actorAgent.companyId !== companyId) {
-      throw forbidden("Agent key cannot access another company");
-    }
-    const allowedByGrant = await access.hasPermission(companyId, "agent", actorAgent.id, "agents:create");
-    if (!allowedByGrant && !canCreateAgents(actorAgent)) {
-      throw forbidden("Missing permission: can create agents");
-    }
-    return actorAgent;
+  async function assertCanCreateAgentsForCompany(req: Request, companyId: string, targetAgentId?: string | null) {
+    await assertCanManageAgentInScope(req, companyId, { access, agentsSvc: svc, canCreateAgents }, targetAgentId);
   }
 
   async function assertCanReadConfigurations(req: Request, companyId: string) {
@@ -254,27 +237,17 @@ export function agentRoutes(db: Db) {
 
   async function assertCanUpdateAgent(req: Request, targetAgent: { id: string; companyId: string }) {
     if (req.actor.type === "board") {
-      await assertCompanyAdminAccess(access, req, targetAgent.companyId);
+      await assertCanCreateAgentsForCompany(req, targetAgent.companyId, targetAgent.id);
       return;
     }
     assertCompanyAccess(req, targetAgent.companyId);
     if (!req.actor.agentId) throw forbidden("Agent authentication required");
-
     const actorAgent = await svc.getById(req.actor.agentId);
     if (!actorAgent || actorAgent.companyId !== targetAgent.companyId) {
       throw forbidden("Agent key cannot access another company");
     }
-
-    if (actorAgent.id === targetAgent.id) return;
-    if (actorAgent.role === "ceo") return;
-    const allowedByGrant = await access.hasPermission(
-      targetAgent.companyId,
-      "agent",
-      actorAgent.id,
-      "agents:create",
-    );
-    if (allowedByGrant || canCreateAgents(actorAgent)) return;
-    throw forbidden("Only CEO or agent creators can modify other agents");
+    if (actorAgent.id === targetAgent.id || actorAgent.role === "ceo") return;
+    await assertCanCreateAgentsForCompany(req, targetAgent.companyId, targetAgent.id);
   }
 
   async function assertCanReadAgent(req: Request, targetAgent: { companyId: string }) {
@@ -1179,7 +1152,7 @@ export function agentRoutes(db: Db) {
 
   router.post("/companies/:companyId/agent-hires", validate(createAgentHireSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    await assertCanCreateAgentsForCompany(req, companyId);
+    await assertCanCreateAgentsForCompany(req, companyId, req.body.reportsTo ?? null);
     const sourceIssueIds = parseSourceIssueIds(req.body);
     const {
       desiredSkills: requestedDesiredSkills,
@@ -1347,8 +1320,9 @@ export function agentRoutes(db: Db) {
   });
 
   router.post("/companies/:companyId/agents", validate(createAgentSchema), async (req, res) => {
+    assertBoard(req);
     const companyId = req.params.companyId as string;
-    await assertCompanyAdminAccess(access, req, companyId);
+    await assertCanCreateAgentsForCompany(req, companyId, req.body.reportsTo ?? null);
 
     const normalizedBody = mergeDefaultParentIssueIdIntoMetadata(req.body as Record<string, unknown>);
     const {
@@ -1742,6 +1716,9 @@ export function agentRoutes(db: Db) {
       return;
     }
     await assertCanUpdateAgent(req, existing);
+    if (req.actor.type === "board" && req.body.reportsTo !== undefined && req.body.reportsTo !== existing.reportsTo) {
+      await assertCanCreateAgentsForCompany(req, existing.companyId, req.body.reportsTo ?? null);
+    }
 
     if (Object.prototype.hasOwnProperty.call(req.body, "permissions")) {
       res.status(422).json({ error: "Use /api/agents/:id/permissions for permission changes" });
@@ -1856,7 +1833,7 @@ export function agentRoutes(db: Db) {
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertCompanyAdminAccess(access, req, existing.companyId);
+    await assertCanCreateAgentsForCompany(req, existing.companyId, existing.id);
     const agent = await heartbeat.pauseAgent(id);
     if (!agent) {
       res.status(404).json({ error: "Agent not found" });
@@ -1883,7 +1860,7 @@ export function agentRoutes(db: Db) {
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertCompanyAdminAccess(access, req, existing.companyId);
+    await assertCanCreateAgentsForCompany(req, existing.companyId, existing.id);
     const agent = await heartbeat.resumeAgent(id);
     if (!agent) {
       res.status(404).json({ error: "Agent not found" });
@@ -1912,7 +1889,7 @@ export function agentRoutes(db: Db) {
       res.status(404).json({ error: "Agent not found" });
       return;
     }
-    await assertCompanyAdminAccess(access, req, existing.companyId);
+    await assertCanCreateAgentsForCompany(req, existing.companyId, existing.id);
     const agent = await heartbeat.terminateAgent(id);
     if (!agent) {
       res.status(404).json({ error: "Agent not found" });

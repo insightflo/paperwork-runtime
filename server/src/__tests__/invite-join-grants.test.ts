@@ -36,13 +36,17 @@ describe("agentJoinGrantsFromDefaults", () => {
   });
 
   it("does not duplicate tasks:assign when invite defaults already include it", () => {
+    const projectScope = {
+      kind: "project" as const,
+      projectId: "11111111-1111-4111-8111-111111111111",
+    };
     expect(
       agentJoinGrantsFromDefaults({
         agent: {
           grants: [
             {
               permissionKey: "tasks:assign",
-              scope: { projectId: "project-1" },
+              scope: projectScope,
             },
           ],
         },
@@ -50,8 +54,22 @@ describe("agentJoinGrantsFromDefaults", () => {
     ).toEqual([
       {
         permissionKey: "tasks:assign",
-        scope: { projectId: "project-1" },
+        scope: projectScope,
       },
     ]);
+  });
+
+  it("rejects malformed legacy scope objects fail-closed with 400", () => {
+    let caught: unknown;
+    try {
+      agentJoinGrantsFromDefaults({
+        agent: {
+          grants: [{ permissionKey: "tasks:assign", scope: { projectId: "project-1" } }],
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ status: 400, message: "Invalid permission grant scope" });
   });
 });
