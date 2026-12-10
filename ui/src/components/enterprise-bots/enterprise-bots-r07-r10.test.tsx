@@ -6,6 +6,7 @@ import { EnterpriseBots, type EnterpriseBotsData } from "../../pages/EnterpriseB
 import { ApprovalQueueDrawer, canDecideOwnerApproval, type ApprovalQueueItem } from "./ApprovalQueueDrawer";
 import { BotAuditDrilldownBar, EnterpriseTabErrorBoundary, buildSafeAuditExport } from "./BotAuditAndTelemetryBar";
 import { BotDetailPanel } from "./BotDetailPanel";
+import { CapabilityMatrix } from "./CapabilityMatrix";
 import { ChannelInvokePreview, type ChannelAuditEntry } from "./ChannelInvokePreview";
 import { AttachConnectorModal, RegisterTerminalModal } from "./EnterpriseBotModals";
 import { TerminalDetailPanel, WORKER_NODE_EXEC_OWNER_ONLY_REASON, canExecTerminal } from "./TerminalDetailPanel";
@@ -193,5 +194,25 @@ describe("Bot-10R Track B R07–R10: RBAC, Approvals, Telemetry/Audit, and A11y"
     const cardEls = [...host.querySelectorAll('[data-testid="enterprise-bots-list"] [role="button"]')];
     expect(cardEls.length).toBeGreaterThan(0);
     expect(cardEls.every((el) => el.tagName === "BUTTON" && el.getAttribute("type") === "button")).toBe(true);
+  });
+
+  it("contains CapabilityMatrix sr-only header inside relative overflow-x-auto scroll wrapper (390px mobile overflow guard)", async () => {
+    await render(
+      <CapabilityMatrix
+        capabilities={[{ capabilityKey: "web.search", callableBy: "team", dataScope: "team", requiresApproval: false }]}
+        botCallableBy="team"
+        canAdmin={true}
+        onSave={vi.fn()}
+      />,
+    );
+    const table = host.querySelector("table");
+    expect(table).toBeTruthy();
+    const scrollWrapper = table!.parentElement;
+    expect(scrollWrapper).toBeTruthy();
+    expect(scrollWrapper!.classList.contains("relative")).toBe(true);
+    expect(scrollWrapper!.classList.contains("overflow-x-auto")).toBe(true);
+    const srOnly = table!.querySelector("th .sr-only");
+    expect(srOnly?.textContent).toBe("Remove");
+    expect(srOnly!.closest("th")!.classList.contains("relative")).toBe(true);
   });
 });

@@ -147,7 +147,7 @@ export function CapabilityMatrix({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full border-collapse text-left text-[11px]">
           <thead>
             <tr className="border-b border-border text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
@@ -155,7 +155,7 @@ export function CapabilityMatrix({
               <th className="py-1.5 pr-2">Callable By</th>
               <th className="py-1.5 pr-2">Data Scope</th>
               <th className="py-1.5 pr-2 text-center">Approval</th>
-              <th className="w-7 py-1.5 text-right"><span className="sr-only">Remove</span></th>
+              <th className="relative w-7 py-1.5 text-right"><span className="sr-only">Remove</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">

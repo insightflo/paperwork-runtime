@@ -15,8 +15,6 @@ name = "paperwork-bot"
 path = "src/main.rs"
 
 [dependencies]
-paperwork-ops-control = { path = "../ops-control" }
-paperwork-process-supervisor = { path = "../process-supervisor" }
 paperwork-redactor-core = { path = "../redactor-core" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -26,6 +24,10 @@ serde_json = "1"
 sha2 = "0.10"
 tungstenite = { version = "0.24", default-features = false, features = ["handshake", "rustls-tls-native-roots"] }
 webpki-roots = "0.26"
+
+[target.'cfg(unix)'.dependencies]
+paperwork-ops-control = { path = "../ops-control" }
+paperwork-process-supervisor = { path = "../process-supervisor" }
 
 [dev-dependencies]
 rcgen = "0.13"

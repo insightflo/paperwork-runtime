@@ -1,6 +1,6 @@
 mod deep_link;
 
-use deep_link::{parse_pair_deep_link, PairingSessionGate};
+use deep_link::PairingSessionGate;
 use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput};
 use paperwork_bot_runtime::endpoint_setup::{default_config_path, default_cred_path, execute_pair};
 use paperwork_bot_runtime::service_install::write_endpoint_config;
@@ -118,7 +118,7 @@ mod tauri_app {
     use std::time::{SystemTime, UNIX_EPOCH};
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
     use tauri_plugin_deep_link::DeepLinkExt;
 
     type SharedController = Arc<Mutex<DesktopController>>;
@@ -127,7 +127,7 @@ mod tauri_app {
         SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis() as u64).unwrap_or(0)
     }
 
-    fn lock_controller(state: &tauri::State<'_, SharedController>) -> Result<std::sync::MutexGuard<'_, DesktopController>, String> {
+    fn lock_controller<'a>(state: &'a tauri::State<'_, SharedController>) -> Result<std::sync::MutexGuard<'a, DesktopController>, String> {
         state.lock().map_err(|_| "desktop controller lock poisoned".to_string())
     }
 
@@ -249,7 +249,7 @@ fn smoke_cli() -> Result<(), String> {
         }
         Some("--validate-link") => {
             let raw = args.get(1).ok_or_else(|| "--validate-link requires a URL".to_string())?;
-            println!("{}", serde_json::to_string_pretty(&parse_pair_deep_link(raw)?).map_err(|error| error.to_string())?);
+            println!("{}", serde_json::to_string_pretty(&deep_link::parse_pair_deep_link(raw)?).map_err(|error| error.to_string())?);
             Ok(())
         }
         Some(other) => Err(format!("unknown smoke command {other:?}")),
