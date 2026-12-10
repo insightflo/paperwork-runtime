@@ -4,8 +4,7 @@ import { z } from "zod";
 import type { Db } from "@paperwork/db";
 import { badRequest, forbidden, HttpError, notFound, unauthorized } from "../errors.js";
 import { accessService } from "../services/access.js";
-import { assertBoard, assertCompanyAccess } from "./authz.js";
-import { assertCompanyWriteAccess } from "./authz-write.js";
+import { assertBoard, assertCompanyAccess, assertCompanyWriteAccess } from "./authz.js";
 import {
   canonicalizeFolderGrants, createEndpointBotPairingService, globalEndpointBotPairingStore,
   type EndpointBotPairingService, type EndpointBotPairingStore,
@@ -155,6 +154,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   const service = store ? createEndpointBotPairingService(store) : db ? dbService(db) : globalEndpointBotPairingStore;
   const audit = !store && !auditStore && db ? createEndpointAuditDbStore(db) : auditStore ?? createEndpointAuditStore();
   const writeAccess = db ? accessService(db) : { getMembership: async () => null };
+  async function requireBoardWrite(req: Request, companyId: string) {
+    requireCompanyActor(req, companyId);
+    assertBoard(req);
+    await assertCompanyWriteAccess(writeAccess, req, companyId);
+  }
 
   // 감사 이벤트를 마스킹 스토어에 기록한다. botName은 페어링 레코드에서 표시용으로만 조회한다.
   async function auditTask(companyId: string, deviceId: string, outcome: EndpointAuditOutcome,
@@ -175,7 +179,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.post("/companies/:companyId/endpoints/pairing-codes", run(async (req, res) => {
     const companyId = param(req, "companyId");
-    requireCompanyActor(req, companyId);
+    await requireBoardWrite(req, companyId);
     const body = parse(pairingInput, req.body);
     res.status(201).json(await serviceCall(() => service.issuePairingCode({
       companyId, botName: body.botName, requestedFolders: body.requestedFolders,
@@ -183,9 +187,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.delete("/companies/:companyId/endpoints/:deviceId", run(async (req, res) => {
     const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
-    requireCompanyActor(req, companyId);
-    assertBoard(req);
-    await assertCompanyWriteAccess(writeAccess, req, companyId);
+    await requireBoardWrite(req, companyId);
     const revoked = await serviceCall(() => service.revokeEndpoint(companyId, deviceId));
     if (!revoked) throw notFound("Endpoint or task not found");
     globalBotTerminalWsRegistry.revokeEndpointSocket(companyId, deviceId, "endpoint_revoked");
@@ -197,9 +199,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.patch("/companies/:companyId/endpoints/:deviceId/folders", run(async (req, res) => {
     const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
-    requireCompanyActor(req, companyId);
-    assertBoard(req);
-    await assertCompanyWriteAccess(writeAccess, req, companyId);
+    await requireBoardWrite(req, companyId);
     const body = parse(folderUpdateInput, req.body);
     const allowedFolders = canonicalizeFolderGrants(body.allowedFolders);
     const updated = await serviceCall(() => service.updateEndpointFolders(companyId, deviceId, allowedFolders));
@@ -213,7 +213,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.post("/companies/:companyId/endpoints/:deviceId/tasks", run(async (req, res) => {
     const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
-    requireCompanyActor(req, companyId);
+    await requireBoardWrite(req, companyId);
     const body = parse(taskInput, req.body);
     try {
       const task = await serviceCall(() => service.enqueueLocalTask({
@@ -234,9 +234,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.post("/companies/:companyId/endpoints/:deviceId/tasks/:taskId/cancel", run(async (req, res) => {
     const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
-    requireCompanyActor(req, companyId);
-    assertBoard(req);
-    await assertCompanyWriteAccess(writeAccess, req, companyId);
+    await requireBoardWrite(req, companyId);
     const taskId = parse(taskIdParam, param(req, "taskId"));
     const exists = (await serviceCall(() => service.listEndpoints(companyId))).some((e) => e.deviceId === deviceId);
     if (!exists) throw notFound("Endpoint or task not found");
