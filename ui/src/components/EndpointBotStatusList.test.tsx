@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EndpointBotStatusList, type EndpointBotSummary } from "./EndpointBotStatusList";
+import { EndpointLocalTaskCard } from "./EndpointLocalTaskCard";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -24,6 +25,15 @@ function button(name: string) {
   expect(el).not.toBeNull();
   return el!;
 }
+function setInputValue(input: HTMLInputElement | HTMLSelectElement, value: string) {
+  const proto = input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   host = document.createElement("div");
@@ -33,6 +43,11 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  if (originalClipboard) {
+    Object.defineProperty(navigator, "clipboard", originalClipboard);
+  } else {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 describe("EndpointBotStatusList", () => {
@@ -92,5 +107,79 @@ describe("EndpointBotStatusList", () => {
     await render(<EndpointBotStatusList endpoints={[mac]} onRevoke={onRevoke} />);
     await act(async () => { button(mac.botName).click(); });
     expect(onRevoke.mock.calls).toEqual([[mac.deviceId]]);
+  });
+
+  it("filters endpoints with 전체/온라인/오프라인 chips and shows empty state when none match", async () => {
+    await render(<EndpointBotStatusList endpoints={[mac, windows]} onRevoke={vi.fn()} />);
+    const chips = () => Array.from(host.querySelectorAll<HTMLButtonElement>('div[aria-label="단말 상태 필터"] button'));
+    expect(chips().map((chip) => chip.textContent)).toEqual(["전체2", "온라인1", "오프라인1"]);
+    expect(chips()[0].getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => { chips()[1].click(); });
+    expect(chips()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelectorAll('ul[aria-label="개인 단말 봇"] > li')).toHaveLength(1);
+    expect(host.textContent).toContain("작업용 Mac");
+    expect(host.textContent).not.toContain("개인 PC");
+
+    await act(async () => { chips()[2].click(); });
+    expect(chips()[2].getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelectorAll('ul[aria-label="개인 단말 봇"] > li')).toHaveLength(1);
+    expect(host.textContent).toContain("개인 PC");
+    expect(host.textContent).not.toContain("작업용 Mac");
+
+    await render(<EndpointBotStatusList endpoints={[mac]} onRevoke={vi.fn()} />);
+    expect(host.textContent).toContain("선택한 상태의 단말 봇이 없습니다");
+  });
+
+  it("shows a visible role=alert error when endpoint-doctor clipboard copy fails and clears on retry", async () => {
+    const writeText = vi.fn()
+      .mockRejectedValueOnce(new Error("permission denied"))
+      .mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    await render(<EndpointBotStatusList endpoints={[mac]} onRevoke={vi.fn()} />);
+    const copyBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${mac.botName} 진단 명령 복사"]`)!;
+    await act(async () => { copyBtn.click(); });
+    expect(writeText).toHaveBeenCalledWith("paperwork-bot endpoint-doctor");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("클립보드 복사에 실패했습니다");
+    expect(copyBtn.textContent).toBe("진단 복사");
+
+    await act(async () => { copyBtn.click(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(copyBtn.textContent).toBe("복사됨");
+  });
+
+  it("dedupes Windows drive folder paths case-insensitively in the folder editor", async () => {
+    const winWithGrant: EndpointBotSummary = { ...windows, allowedFolders: [{ path: "C:\\Foo", mode: "ro" }] };
+    await render(<EndpointBotStatusList endpoints={[winWithGrant]} onUpdateFolders={vi.fn()} />);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${windows.botName} 폴더 편집"]`)!.click();
+    });
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="추가할 폴더 절대 경로"]')!;
+    const addBtn = host.querySelector<HTMLButtonElement>('button[aria-label="폴더 추가"]')!;
+    await act(async () => { setInputValue(input, "c:\\foo"); });
+    await act(async () => { addBtn.click(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("이미 추가된 폴더입니다.");
+  });
+
+  it("blocks form submit (Enter key) on EndpointLocalTaskCard when an offline endpoint is selected", async () => {
+    const onDispatch = vi.fn();
+    await render(
+      <EndpointLocalTaskCard
+        endpoints={[
+          { deviceId: mac.deviceId, botName: mac.botName, online: true },
+          { deviceId: windows.deviceId, botName: windows.botName, online: false },
+        ]}
+        onDispatch={onDispatch}
+      />,
+    );
+    await act(async () => {
+      setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="대상 경로"]')!, "~/Projects");
+      setInputValue(host.querySelector<HTMLSelectElement>('select[aria-label="작업을 보낼 봇"]')!, windows.deviceId);
+    });
+    await act(async () => {
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(onDispatch).not.toHaveBeenCalled();
   });
 });

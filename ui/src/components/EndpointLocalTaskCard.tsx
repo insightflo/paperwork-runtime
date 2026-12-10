@@ -93,6 +93,7 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!selectedEndpoint || !selectedEndpoint.online) return;
     if (!canSubmit) return;
     const error = validate(kind, targetPath, command);
     setValidationError(error);
@@ -103,7 +104,7 @@ export function EndpointLocalTaskCard({ endpoints, onDispatch, submitting }: End
     try {
       const input: EndpointLocalTaskInput = { kind, targetPath: targetPath.trim() };
       if (kind === "shell_exec") input.command = command.trim();
-      const result = await onDispatch(deviceId, input);
+      const result = await onDispatch(selectedEndpoint.deviceId, input);
       setTaskId(result && typeof result === "object" && "taskId" in result ? result.taskId : null);
     } catch (error) {
       setDispatchError(errorMessage(error));

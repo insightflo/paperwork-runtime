@@ -10,11 +10,17 @@ interface EndpointFolderGrantsEditorProps {
 }
 
 const absolutePathPattern = /^\/|^[A-Za-z]:[\\/]/;
+const windowsDrivePattern = /^[A-Za-z]:[\\/]/;
 
-function normalizeFolderPath(raw: string): string {
+function normalizeFolderPath(raw: string, forComparison = false): string {
   const trimmed = raw.trim();
-  if (trimmed === "/" || /^[A-Za-z]:[\\/]$/.test(trimmed)) return trimmed;
-  return trimmed.replace(/[\\/]+$/, "");
+  const normalized = trimmed === "/" || /^[A-Za-z]:[\\/]$/.test(trimmed)
+    ? trimmed
+    : trimmed.replace(/[\\/]+$/, "");
+  if (forComparison && windowsDrivePattern.test(normalized)) {
+    return normalized.replace(/\\/g, "/").toLowerCase();
+  }
+  return normalized;
 }
 
 function pathProblem(path: string): string | null {
@@ -45,8 +51,9 @@ export function EndpointFolderGrantsEditor({
 
   const addFolder = () => {
     const path = normalizeFolderPath(newPath);
+    const compareKey = normalizeFolderPath(path, true);
     const problem = pathProblem(path)
-      ?? (folders.some((folder) => normalizeFolderPath(folder.path) === path) ? "이미 추가된 폴더입니다." : null);
+      ?? (folders.some((folder) => normalizeFolderPath(folder.path, true) === compareKey) ? "이미 추가된 폴더입니다." : null);
     if (problem) {
       setHint(problem);
       return;

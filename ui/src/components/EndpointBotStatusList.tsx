@@ -42,6 +42,7 @@ export function EndpointBotStatusList({
   const [folderEditorId, setFolderEditorId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [copiedDoctorId, setCopiedDoctorId] = useState<string | null>(null);
+  const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
 
   if (endpoints.length === 0) {
     return (
@@ -56,7 +57,19 @@ export function EndpointBotStatusList({
   const onlineCount = endpoints.filter((endpoint) => endpoint.online).length;
   const visibleEndpoints = statusFilter === "all" ? endpoints : endpoints.filter((e) => (statusFilter === "online" ? e.online : !e.online));
   const copyDoctor = async (deviceId: string) => {
-    try { if (!navigator.clipboard?.writeText) return; await navigator.clipboard.writeText(DOCTOR_COMMAND); setCopiedDoctorId(deviceId); } catch {}
+    setCopyErrorId(null);
+    if (!navigator.clipboard?.writeText) {
+      setCopiedDoctorId(null);
+      setCopyErrorId(deviceId);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(DOCTOR_COMMAND);
+      setCopiedDoctorId(deviceId);
+    } catch {
+      setCopiedDoctorId(null);
+      setCopyErrorId(deviceId);
+    }
   };
   const filterChips: ReadonlyArray<{ id: StatusFilter; label: string; count: number }> = [
     { id: "all", label: "전체", count: endpoints.length },
@@ -195,6 +208,11 @@ export function EndpointBotStatusList({
                 </Button>
               )}
             </div>
+            {copyErrorId === endpoint.deviceId && (
+              <p role="alert" className="text-xs text-destructive">
+                클립보드 복사에 실패했습니다. 위 명령을 직접 선택해 복사해 주세요.
+              </p>
+            )}
 
             <p className="text-xs text-muted-foreground">
               마지막 연결: {lastSeen ? <time dateTime={lastSeen.dateTime}>{lastSeen.label}</time> : "—"}
