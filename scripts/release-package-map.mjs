@@ -118,16 +118,17 @@ function setVersion(version) {
 
   const cliEntryPath = join(repoRoot, "cli/src/index.ts");
   const cliEntry = readFileSync(cliEntryPath, "utf8");
-  const nextCliEntry = cliEntry.replace(
-    /\.version\("([^"]+)"\)/,
-    `.version("${version}")`,
-  );
+  const hardcodedVersionPattern = /\.version\("([^"]+)"\)/;
+  const dynamicVersionPattern = /\.version\(\s*readCliVersion\(\)\s*\)/;
 
-  if (cliEntry === nextCliEntry) {
+  if (hardcodedVersionPattern.test(cliEntry)) {
+    writeFileSync(
+      cliEntryPath,
+      cliEntry.replace(hardcodedVersionPattern, `.version("${version}")`),
+    );
+  } else if (!dynamicVersionPattern.test(cliEntry)) {
     throw new Error("failed to rewrite CLI version string in cli/src/index.ts");
   }
-
-  writeFileSync(cliEntryPath, nextCliEntry);
 }
 
 function listPackages() {
