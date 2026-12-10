@@ -7,6 +7,7 @@ import { logger } from "../middleware/logger.js";
 import { validate } from "../middleware/validate.js";
 import { instanceSettingsService, logActivity } from "../services/index.js";
 import { redactSocialAuthPatchForAudit } from "../services/instance-social-auth.js";
+import { redactGeneralForCrossTenantActivityLog } from "../services/instance-email-auth.js";
 import { getPiCliStatus, isValidCliRuntimeId, logoutPiCliProvider, runCliRuntimeUpdate, syncInstanceProvidersWithPiCli } from "../services/pi-cli-manager.js";
 import { isValidProviderAuthId, planProviderLogin, probeAllProviders, ProviderAuthClientError } from "../services/provider-auth-core-client.js";
 import { checkProviderRuntimeBlocklist, ProviderRuntimeEngineError } from "../services/provider-runtime-engine-client.js";
@@ -14,6 +15,7 @@ import { routeQuotaWithEngine } from "../services/quota-router-engine-client.js"
 import { globalUsageLimitGate } from "../services/usage-limit-gate.js";
 import { getActorInfo } from "./authz.js";
 import { instanceSettingsRetentionRoutes } from "./instance-settings-retention.js";
+import { instanceSettingsEmailRoutes } from "./instance-settings-email.js";
 
 function assertCanManageInstanceSettings(req: Request) {
   if (req.actor.type !== "board") {
@@ -94,29 +96,31 @@ export function instanceSettingsRoutes(
       const auditPatch = redactSocialAuthPatchForAudit(parsed);
       const actor = getActorInfo(req);
       const companyIds = await svc.listCompanyIds();
-      await Promise.all(
-        companyIds.map((companyId) =>
-          logActivity(db, {
-            companyId,
-            actorType: actor.actorType,
-            actorId: actor.actorId,
-            agentId: actor.agentId,
-            runId: actor.runId,
-            action: "instance.settings.general_updated",
-            entityType: "instance_settings",
-            entityId: updated.id,
-            details: {
-              general: updated.general,
-              changedKeys: Object.keys(auditPatch).sort(),
-              ...(auditPatch.socialAuth !== undefined ? { socialAuthPatch: auditPatch.socialAuth } : {}),
-            },
-          }),
-        ),
-      );
-      if (parsed.socialAuth !== undefined) {
-        await opts?.onSocialAuthChanged?.();
+      await Promise.all(companyIds.map((companyId) => logActivity(db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        action: "instance.settings.general_updated",
+        entityType: "instance_settings",
+        entityId: updated.id,
+        details: {
+          general: redactGeneralForCrossTenantActivityLog(updated.general),
+          changedKeys: Object.keys(auditPatch).sort(),
+          ...(auditPatch.socialAuth !== undefined ? { socialAuthPatch: auditPatch.socialAuth } : {}),
+        },
+      })));
+      let reloadWarning: string | undefined;
+      if (parsed.socialAuth !== undefined || parsed.emailDelivery !== undefined || parsed.authMethods !== undefined) {
+        try {
+          await opts?.onSocialAuthChanged?.();
+        } catch (err) {
+          reloadWarning = "Authentication settings were saved, but the authentication runtime could not be reloaded";
+          logger.error({ err }, "Better Auth runtime reload failed after instance settings update");
+        }
       }
-      res.json(updated.general);
+      res.json(reloadWarning ? { ...updated.general, reloadWarning } : updated.general);
     },
   );
 
@@ -288,6 +292,7 @@ export function instanceSettingsRoutes(
     },
   );
 
+  router.use(instanceSettingsEmailRoutes(db));
   router.use(instanceSettingsRetentionRoutes(db));
   return router;
 }

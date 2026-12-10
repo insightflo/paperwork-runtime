@@ -6,6 +6,8 @@ import { issues, type Db } from "@paperwork/db";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { DeploymentExposure, DeploymentMode } from "@paperwork/shared";
 import type { PublicSocialAuthProvider } from "./auth/social-providers.js";
+import type { PublicAuthCapabilities } from "./auth/mutable-better-auth.js";
+import { createEmailOtpGuardMiddleware } from "./auth/email-otp-guard.js";
 import type { StorageService } from "./storage/types.js";
 import { httpLogger, errorHandler } from "./middleware/index.js";
 import { runtimeHttpMetrics } from "./middleware/runtime-http-metrics.js";
@@ -311,6 +313,7 @@ export async function createApp(
     resolveSession?: (req: ExpressRequest) => Promise<BetterAuthSessionResult | null>;
     socialAuthProviders?: readonly PublicSocialAuthProvider[];
     getSocialAuthProviders?: () => readonly PublicSocialAuthProvider[];
+    getAuthCapabilities?: () => PublicAuthCapabilities;
     onSocialAuthChanged?: () => Promise<void> | void;
     onRuntimeShutdown?: (controller: AppRuntimeShutdown) => void;
     drainAdditionalProducers?: () => Promise<void>;
@@ -504,35 +507,19 @@ export async function createApp(
     });
   });
   app.get("/api/auth/providers", (_req, res) => {
-    res.json({ providers: opts.getSocialAuthProviders?.() ?? opts.socialAuthProviders ?? [] });
+    const providers = opts.getSocialAuthProviders?.() ?? opts.socialAuthProviders ?? [];
+    res.json(opts.getAuthCapabilities?.() ?? { providers, methods: { emailPassword: true, emailOtp: false, passwordResetAvailable: false } });
   });
+  app.use("/api/auth", createEmailOtpGuardMiddleware());
   app.use("/api/auth", authAccountRoutes(db));
 
-  const authSignInLimiter = createAuthRateLimiter({
-    bucketName: "auth-sign-in",
-    windowMs: 15 * 60 * 1000,
-    maxRequests: 15,
-  });
-  const authSignUpLimiter = createAuthRateLimiter({
-    bucketName: "auth-sign-up",
-    windowMs: 15 * 60 * 1000,
-    maxRequests: 10,
-  });
-  const authPasswordResetLimiter = createAuthRateLimiter({
-    bucketName: "auth-password-reset",
-    windowMs: 15 * 60 * 1000,
-    maxRequests: 5,
-  });
-  const authInviteAcceptLimiter = createAuthRateLimiter({
-    bucketName: "auth-invite-accept",
-    windowMs: 15 * 60 * 1000,
-    maxRequests: 15,
-  });
-  const authBoardClaimLimiter = createAuthRateLimiter({
-    bucketName: "auth-board-claim",
-    windowMs: 15 * 60 * 1000,
-    maxRequests: 10,
-  });
+  const authRateLimit = (bucketName: string, maxRequests: number) =>
+    createAuthRateLimiter({ bucketName, windowMs: 15 * 60 * 1000, maxRequests });
+  const authSignInLimiter = authRateLimit("auth-sign-in", 15);
+  const authSignUpLimiter = authRateLimit("auth-sign-up", 10);
+  const authPasswordResetLimiter = authRateLimit("auth-password-reset", 5);
+  const authInviteAcceptLimiter = authRateLimit("auth-invite-accept", 15);
+  const authBoardClaimLimiter = authRateLimit("auth-board-claim", 10);
 
   app.use("/api/auth/sign-in", authSignInLimiter);
   app.use("/api/auth/sign-up", authSignUpLimiter);

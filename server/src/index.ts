@@ -25,7 +25,7 @@ import { readPaperworkEnv } from "@paperwork/shared/env-compat";
 import detectPort from "detect-port";
 import { createApp, createRuntimeShutdownFlight, type AppRuntimeShutdown, type RuntimeShutdownSignal } from "./app.js";
 import { configureHttpServerTransport, finishHttpServerShutdownAfterDrain, startHttpServerShutdown } from "./http-transport.js";
-import type { PublicSocialAuthProvider } from "./auth/social-providers.js";
+import type { PublicAuthCapabilities } from "./auth/mutable-better-auth.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
 import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
@@ -594,7 +594,7 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
   let betterAuthHandler: RequestHandler | undefined;
   let resolveSession: ((req: ExpressRequest) => Promise<BetterAuthSessionResult | null>) | undefined;
   let resolveSessionFromHeaders: ((headers: Headers) => Promise<BetterAuthSessionResult | null>) | undefined;
-  let getSocialAuthProviders: (() => readonly PublicSocialAuthProvider[]) | undefined;
+  let getAuthCapabilities: (() => PublicAuthCapabilities) | undefined;
   let onSocialAuthChanged: (() => Promise<void>) | undefined;
   if (config.deploymentMode === "local_trusted") {
     await ensureLocalTrustedBoardPrincipal(db as any);
@@ -610,10 +610,7 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       );
     }
     const derivedTrustedOrigins = deriveAuthTrustedOrigins(config);
-    const envTrustedOrigins = (process.env.BETTER_AUTH_TRUSTED_ORIGINS ?? "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter((value) => value.length > 0);
+    const envTrustedOrigins = (process.env.BETTER_AUTH_TRUSTED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter((value) => value.length > 0);
     const effectiveTrustedOrigins = Array.from(new Set([...derivedTrustedOrigins, ...envTrustedOrigins]));
     logger.info(
       {
@@ -631,13 +628,13 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
       db: db as any,
       config,
       trustedOrigins: effectiveTrustedOrigins,
-      loadEffectiveSocialProviders: () => instanceSettingsService(db).resolveEffectiveSocialAuthProviders(),
+      loadEffectiveAuthConfig: () => instanceSettingsService(db).resolveEffectiveAuthConfig(),
     });
     await authRuntime.init();
     betterAuthHandler = authRuntime.handler;
     resolveSession = authRuntime.resolveSession;
     resolveSessionFromHeaders = authRuntime.resolveSessionFromHeaders;
-    getSocialAuthProviders = authRuntime.getPublicSocialProviders;
+    getAuthCapabilities = authRuntime.getPublicAuthCapabilities;
     onSocialAuthChanged = async () => { await authRuntime.reloadSocialProviders(); };
     await initializeBoardClaimChallenge(db as any, { deploymentMode: config.deploymentMode });
     authReady = true;
@@ -658,7 +655,7 @@ async function startServerWithRuntime(context: ServerShutdownContext): Promise<S
     companyDeletionEnabled: config.companyDeletionEnabled,
     betterAuthHandler,
     resolveSession,
-    getSocialAuthProviders,
+    getAuthCapabilities,
     onSocialAuthChanged,
     onRuntimeShutdown(controller) {
       context.appShutdown = controller;
