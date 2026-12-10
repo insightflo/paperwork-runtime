@@ -5,14 +5,14 @@ import { normalizeCompanyPrefix } from "@/lib/company-routes";
 import { cn } from "@/lib/utils";
 import { useWorkspaceSetupProgress } from "@/lib/workspace-setup-steps";
 
-const BANNER_DISMISSED_KEY = "paperwork.setup.dashboardBannerDismissed.v1";
+export const DASHBOARD_BANNER_DISMISSED_KEY = "paperwork.setup.dashboardBannerDismissed.v1";
 
 function readBannerDismissed(): boolean {
-  try { return window.localStorage.getItem(BANNER_DISMISSED_KEY) === "true"; } catch { return false; }
+  try { return window.localStorage.getItem(DASHBOARD_BANNER_DISMISSED_KEY) === "true"; } catch { return false; }
 }
 
 function writeBannerDismissed(): void {
-  try { window.localStorage.setItem(BANNER_DISMISSED_KEY, "true"); } catch { /* ignore */ }
+  try { window.localStorage.setItem(DASHBOARD_BANNER_DISMISSED_KEY, "true"); } catch { /* ignore */ }
 }
 
 function buildGetStartedPath(issuePrefix: string | null | undefined): string {
