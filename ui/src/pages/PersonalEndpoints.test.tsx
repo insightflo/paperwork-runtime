@@ -28,20 +28,12 @@ beforeEach(() => {
 
 const LAST_SEEN_AT = "2026-01-01T09:00:00.000Z";
 const EXPIRES_AT_MS = Date.parse("2026-01-01T09:30:00.000Z");
-const RECORDS: EndpointBotRecord[] = [
-  {
-    companyId: "company-1",
-    deviceId: "dev-1",
-    botName: "my-mac",
-    os: "macOS",
-    arch: "arm64",
-    detectedClis: ["claude", { id: "codex", binary: "codex", path: null, available: true }],
-    allowedFolders: [{ path: "/Users/me/Projects", mode: "ro" }],
-    lastSeenAt: LAST_SEEN_AT,
-    pendingOutboxCount: 2,
-    online: true,
-  },
-];
+const RECORDS: EndpointBotRecord[] = [{
+  companyId: "company-1", deviceId: "dev-1", botName: "my-mac", os: "macOS", arch: "arm64",
+  detectedClis: ["claude", { id: "codex", binary: "codex", path: null, available: true }],
+  allowedFolders: [{ path: "/Users/me/Projects", mode: "ro" }],
+  lastSeenAt: LAST_SEEN_AT, pendingOutboxCount: 2, online: true,
+}];
 const AUDIT_EVENT: EndpointAuditEventRecord = {
   id: "audit-1", companyId: "company-1", deviceId: "dev-1", botName: "my-mac", taskId: "task-1",
   kind: "list_dir", targetPath: "~/Projects/paperclip", outcome: "denied", summary: "폴더 정책으로 차단됨",
@@ -281,8 +273,21 @@ describe("PersonalEndpoints", () => {
       requestedFolders: [{ path: "/Users/me/Studio", mode: "ro" }],
     });
     expect(container.querySelectorAll("[data-pairing-code]")).toHaveLength(1);
+    expect(container.textContent).toContain("5초 자동 갱신 중");
     const cmd = container.querySelector("[aria-label='설치 명령']")!.textContent!;
     expect(cmd).toContain("--name studio-book --folder /Users/me/Studio --code ABCD23");
     expect(cmd).not.toContain("bash scripts/install-paperwork-bot.sh");
+  });
+
+  it("refetches endpoints on manual refresh and filters devices with doctor snippet", async () => {
+    listMock.mockResolvedValue([RECORDS[0], { ...RECORDS[0], deviceId: "dev-2", botName: "off-win", os: "Windows", online: false }]);
+    await renderPage();
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("paperwork-bot endpoint-doctor");
+    await click(buttonByText("새로고침"));
+    expect(listMock).toHaveBeenCalledTimes(2);
+    await click(buttonByText("오프라인"));
+    expect(container.querySelector('[aria-label="개인 단말 봇"]')?.textContent).toContain("off-win");
+    expect(container.querySelector('[aria-label="개인 단말 봇"]')?.textContent).not.toContain("my-mac");
   });
 });

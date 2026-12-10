@@ -204,4 +204,23 @@ describe("EndpointBotPairingCard", () => {
     await act(async () => root!.render(<EndpointMobileConnectPanel origin="https://example.invalid" />));
     expect(container.textContent).not.toContain("현재 로컬 주소입니다");
   });
+
+  it("warns when botName or folderPath drifts after pairing code issuance and shows per-OS folder placeholders", async () => {
+    const onIssuePairingCode = vi.fn();
+    const expiresAtMs = Date.now() + 300_000;
+    await renderCard(
+      <EndpointBotPairingCard botName="studio-mac" folderPath="/Users/me/Work" pairingCode="ABCD23" pairingExpiresAtMs={expiresAtMs} onIssuePairingCode={onIssuePairingCode} />,
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="허용 작업 폴더"]')?.placeholder).toBe("~/Projects");
+    expect(container.textContent).not.toContain("입력값이 바뀌어 기존 코드와 다릅니다");
+
+    await act(async () => root!.render(
+      <EndpointBotPairingCard botName="renamed-mac" folderPath="/Users/me/Work" pairingCode="ABCD23" pairingExpiresAtMs={expiresAtMs} onIssuePairingCode={onIssuePairingCode} />,
+    ));
+    expect(container.textContent).toContain("입력값이 바뀌어 기존 코드와 다릅니다 — 새 코드를 발급해 주세요");
+    await click('div[role="status"] button');
+    expect(onIssuePairingCode).toHaveBeenCalledTimes(1);
+    await click('button[aria-label="Windows"]');
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="허용 작업 폴더"]')?.placeholder).toBe("C:\\Users\\me\\Projects");
+  });
 });

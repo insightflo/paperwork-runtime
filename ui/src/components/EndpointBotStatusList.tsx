@@ -22,7 +22,11 @@ interface EndpointBotStatusListProps {
   revokingId?: string | null;
   onUpdateFolders?: (deviceId: string, folders: EndpointFolderGrant[]) => void | Promise<unknown>;
   confirmRevoke?: boolean;
+  showControls?: boolean;
 }
+
+type StatusFilter = "all" | "online" | "offline";
+const DOCTOR_COMMAND = "paperwork-bot endpoint-doctor";
 
 function parseLastSeen(value: string) {
   const trimmed = value.trim();
@@ -32,26 +36,54 @@ function parseLastSeen(value: string) {
 }
 
 export function EndpointBotStatusList({
-  endpoints,
-  onRevoke,
-  revokingId,
-  onUpdateFolders,
-  confirmRevoke = false,
+  endpoints, onRevoke, revokingId, onUpdateFolders, confirmRevoke = false, showControls,
 }: EndpointBotStatusListProps) {
   const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(null);
   const [folderEditorId, setFolderEditorId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [copiedDoctorId, setCopiedDoctorId] = useState<string | null>(null);
 
   if (endpoints.length === 0) {
     return (
-      <p role="status" className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-        연결된 개인 단말 봇이 아직 없습니다
-      </p>
+      <div role="status" className="space-y-1.5 rounded-xl border border-dashed border-border bg-card/60 p-6 text-center">
+        <p className="text-sm font-medium text-foreground">연결된 개인 단말 봇이 아직 없습니다</p>
+        <p className="text-xs leading-5 text-muted-foreground">위 macOS · Windows · 모바일 설치 카드에서 페어링 코드를 발급하고 설치 명령을 실행하면 여기에 표시됩니다.</p>
+      </div>
     );
   }
 
+  const interactive = showControls ?? Boolean(onRevoke || onUpdateFolders);
+  const onlineCount = endpoints.filter((endpoint) => endpoint.online).length;
+  const visibleEndpoints = statusFilter === "all" ? endpoints : endpoints.filter((e) => (statusFilter === "online" ? e.online : !e.online));
+  const copyDoctor = async (deviceId: string) => {
+    try { if (!navigator.clipboard?.writeText) return; await navigator.clipboard.writeText(DOCTOR_COMMAND); setCopiedDoctorId(deviceId); } catch {}
+  };
+  const filterChips: ReadonlyArray<{ id: StatusFilter; label: string; count: number }> = [
+    { id: "all", label: "전체", count: endpoints.length },
+    { id: "online", label: "온라인", count: onlineCount },
+    { id: "offline", label: "오프라인", count: endpoints.length - onlineCount },
+  ];
+
   return (
-    <ul aria-label="개인 단말 봇" className="space-y-3">
-      {endpoints.map((endpoint) => {
+    <div className="space-y-3">
+      {interactive && (
+        <div role="group" aria-label="단말 상태 필터" className="flex flex-wrap items-center gap-1.5">
+          {filterChips.map((chip) => (
+            <button key={chip.id} type="button" aria-pressed={statusFilter === chip.id} onClick={() => setStatusFilter(chip.id)}
+              className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${statusFilter === chip.id ? "border-primary/40 bg-primary/10 text-foreground" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}>
+              <span>{chip.label}</span>
+              <span className="font-mono text-[11px] tabular-nums">{chip.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {visibleEndpoints.length === 0 ? (
+        <p role="status" className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+          선택한 상태의 단말 봇이 없습니다
+        </p>
+      ) : (
+        <ul aria-label="개인 단말 봇" className="space-y-3">
+          {visibleEndpoints.map((endpoint) => {
         const revoking = revokingId === endpoint.deviceId;
         const confirmingRevoke = confirmingRevokeId === endpoint.deviceId;
         const editorOpen = folderEditorId === endpoint.deviceId;
@@ -127,7 +159,7 @@ export function EndpointBotStatusList({
               {endpoint.detectedClis.length > 0 ? (
                 <ul aria-label="감지된 CLI" className="flex flex-wrap gap-1.5">
                   {endpoint.detectedClis.map((cli, index) => (
-                    <li key={`${cli}-${index}`}><Badge variant="secondary">{cli}</Badge></li>
+                    <li key={`${cli}-${index}`}><Badge variant="secondary" className="font-mono text-[11px]">{cli}</Badge></li>
                   ))}
                 </ul>
               ) : <p className="text-sm text-muted-foreground">감지된 CLI가 없습니다</p>}
@@ -149,14 +181,20 @@ export function EndpointBotStatusList({
 
             {editorOpen && onUpdateFolders && (
               <div id={editorId}>
-                <EndpointFolderGrantsEditor
-                  botName={endpoint.botName}
-                  initialFolders={endpoint.allowedFolders}
-                  onCancel={() => setFolderEditorId(null)}
-                  onSave={saveFolders}
-                />
+                <EndpointFolderGrantsEditor botName={endpoint.botName} initialFolders={endpoint.allowedFolders}
+                  onCancel={() => setFolderEditorId(null)} onSave={saveFolders} />
               </div>
             )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5">
+              <code className="min-w-0 break-all font-mono text-[11px] text-foreground">{DOCTOR_COMMAND}</code>
+              {interactive && (
+                <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
+                  aria-label={`${endpoint.botName} 진단 명령 복사`} onClick={() => void copyDoctor(endpoint.deviceId)}>
+                  {copiedDoctorId === endpoint.deviceId ? "복사됨" : "진단 복사"}
+                </Button>
+              )}
+            </div>
 
             <p className="text-xs text-muted-foreground">
               마지막 연결: {lastSeen ? <time dateTime={lastSeen.dateTime}>{lastSeen.label}</time> : "—"}
@@ -164,6 +202,8 @@ export function EndpointBotStatusList({
           </li>
         );
       })}
-    </ul>
+        </ul>
+      )}
+    </div>
   );
 }
