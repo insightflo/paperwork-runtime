@@ -1,104 +1,191 @@
-#!/usr/bin/env bash
-# Install the Paperwork personal endpoint bot: build/fetch the binary, write
-# ~/.paperwork-bot/config.json (0600), and print the exact service-registration
-# next steps for macOS LaunchAgent or Linux systemd --user.
-#
-# Usage: scripts/install-paperwork-bot.sh [--server URL] [--name NAME]
-#                                         [--folder PATH] [--pair-code CODE]
-set -euo pipefail
-
-SERVER_URL="${PAPERWORK_SERVER_URL:-}"
-ENDPOINT_NAME="$(hostname -s)"
-PAIR_CODE=""
-FOLDERS=()
+#!/bin/sh
+# Download the prebuilt Paperwork personal endpoint bot, verify its SHA-256,
+# install it, and optionally run the one-command pairing setup.
+set -eu
+set -f
 
 usage() {
   cat <<'EOF'
 Usage: install-paperwork-bot.sh [options]
-  --server URL       Paperwork server URL (or set PAPERWORK_SERVER_URL, e.g. https://paperwork.example.com)
-  --name NAME        Endpoint name (default: short hostname)
-  --folder PATH      Allowed folder, repeatable
-  --pair-code CODE   Pairing code shown on the Paperwork board (optional)
+
+Download and install the prebuilt paperwork-bot binary.
+
+Options:
+  --server URL       Paperwork server URL (env: PAPERWORK_SERVER_URL)
+  --name NAME        Endpoint display name (env: PAPERWORK_BOT_NAME)
+  --folder PATH      Allowed folder, repeatable; optional :ro or :rw suffix
+                     (env fallback for one folder: PAPERWORK_BOT_FOLDER)
+  --code CODE        Six-character pairing code (env: PAPERWORK_PAIR_CODE)
+  --pair-code CODE   Legacy alias for --code
+  --version TAG      Download release TAG instead of the latest release
+  --base-url URL     Release download base URL (env: PAPERWORK_BOT_BASE_URL)
+  --bin-dir DIR      Installation directory (default: $HOME/.local/bin)
+  --no-service       Pass --no-service to paperwork-bot setup
+  --no-load          Write but do not load/register the OS service
+  -h, --help         Show this help
 EOF
 }
 
-while [ $# -gt 0 ]; do
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+need_value() {
+  if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+    echo "error: $1 requires a value" >&2
+    exit 2
+  fi
+}
+
+add_folder() {
+  if [ -z "$FOLDERS" ]; then
+    FOLDERS=$1
+  else
+    FOLDERS="$FOLDERS
+$1"
+  fi
+}
+
+SERVER_URL=${PAPERWORK_SERVER_URL:-}
+BOT_NAME=${PAPERWORK_BOT_NAME:-}
+PAIR_CODE=${PAPERWORK_PAIR_CODE:-}
+VERSION=${PAPERWORK_BOT_VERSION:-}
+BASE_URL=${PAPERWORK_BOT_BASE_URL:-}
+BIN_DIR=${PAPERWORK_BOT_BIN_DIR:-}
+FOLDERS=${PAPERWORK_BOT_FOLDER:-}
+NO_SERVICE=0
+NO_LOAD=0
+
+while [ "$#" -gt 0 ]; do
   case "$1" in
-    --server) SERVER_URL="${2:?--server requires a value}"; shift 2 ;;
-    --name) ENDPOINT_NAME="${2:?--name requires a value}"; shift 2 ;;
-    --folder) FOLDERS+=("${2:?--folder requires a value}"); shift 2 ;;
-    --pair-code) PAIR_CODE="${2:?--pair-code requires a value}"; shift 2 ;;
+    --server) need_value "$@"; SERVER_URL=$2; shift 2 ;;
+    --name) need_value "$@"; BOT_NAME=$2; shift 2 ;;
+    --folder) need_value "$@"; add_folder "$2"; shift 2 ;;
+    --code|--pair-code) need_value "$@"; PAIR_CODE=$2; shift 2 ;;
+    --version) need_value "$@"; VERSION=$2; shift 2 ;;
+    --base-url) need_value "$@"; BASE_URL=$2; shift 2 ;;
+    --bin-dir) need_value "$@"; BIN_DIR=$2; shift 2 ;;
+    --no-service) NO_SERVICE=1; shift ;;
+    --no-load) NO_LOAD=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
 
-if [ -z "$SERVER_URL" ]; then
-  echo "error: --server URL or PAPERWORK_SERVER_URL is required (e.g. https://paperwork.example.com)" >&2
-  usage >&2
-  exit 2
+if [ -z "$BIN_DIR" ]; then
+  [ -n "${HOME:-}" ] || die "HOME is unset; pass --bin-dir"
+  BIN_DIR=$HOME/.local/bin
 fi
 
-OS="$(uname -s)"
-case "$(uname -m)" in
-  arm64|aarch64) ARCH="arm64" ;;
-  x86_64) ARCH="x86_64" ;;
-  *) echo "error: unsupported architecture: $(uname -m)" >&2; exit 2 ;;
+case "$(uname -s)" in
+  Darwin) OS_PART=apple-darwin ;;
+  Linux) OS_PART=unknown-linux-gnu ;;
+  *) die "unsupported operating system: $(uname -s)" ;;
 esac
+case "$(uname -m)" in
+  arm64|aarch64) ARCH_PART=aarch64 ;;
+  x86_64|amd64) ARCH_PART=x86_64 ;;
+  *) die "unsupported architecture: $(uname -m)" ;;
+esac
+TARGET="$ARCH_PART-$OS_PART"
+ARCHIVE="paperwork-bot-$TARGET.tar.gz"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/../crates/bot-runtime/Cargo.toml" ]; then
-  echo "==> building paperwork-bot ($OS/$ARCH) from crates/bot-runtime"
-  cargo build --release --manifest-path "$SCRIPT_DIR/../crates/bot-runtime/Cargo.toml"
-  BOT_BIN="$SCRIPT_DIR/../target/release/paperwork-bot"
-elif command -v paperwork-bot >/dev/null 2>&1; then
-  BOT_BIN="$(command -v paperwork-bot)"
-else
-  echo "error: paperwork-bot not found; run inside the repo or install the binary first" >&2
-  exit 1
+if [ -z "$BASE_URL" ]; then
+  if [ -n "$VERSION" ]; then
+    BASE_URL="https://github.com/insightflo/paperwork-runtime/releases/download/$VERSION"
+  else
+    BASE_URL="https://github.com/insightflo/paperwork-runtime/releases/latest/download"
+  fi
 fi
-
-CONFIG_DIR="$HOME/.paperwork-bot"
-CONFIG_FILE="$CONFIG_DIR/config.json"
-mkdir -p "$CONFIG_DIR"
-chmod 700 "$CONFIG_DIR"
-
-json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
-
-FOLDERS_JSON=""
-SEP=""
-for f in ${FOLDERS[@]+"${FOLDERS[@]}"}; do
-  FOLDERS_JSON="$FOLDERS_JSON$SEP\"$(json_escape "$f")\""
-  SEP=", "
+while [ "${BASE_URL%/}" != "$BASE_URL" ]; do
+  BASE_URL=${BASE_URL%/}
 done
 
-{
-  printf '{\n'
-  printf '  "server_url": "%s",\n' "$(json_escape "$SERVER_URL")"
-  printf '  "endpoint_name": "%s",\n' "$(json_escape "$ENDPOINT_NAME")"
-  printf '  "allowed_folders": [%s]\n' "$FOLDERS_JSON"
-  printf '}\n'
-} > "$CONFIG_FILE"
-chmod 600 "$CONFIG_FILE"
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/paperwork-bot-install.XXXXXX")
+cleanup() {
+  if [ -n "${TMP_DIR:-}" ] && [ -d "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup 0
+trap 'exit 129' 1
+trap 'exit 130' 2
+trap 'exit 143' 15
 
-echo "==> binary: $BOT_BIN"
-echo "==> config: $CONFIG_FILE (0600)"
-echo
-echo "Next steps:"
-echo "  1) $BOT_BIN doctor"
-case "$OS" in
-  Darwin)
-    echo "  2) $BOT_BIN install-service"
-    echo "     (writes ~/Library/LaunchAgents/si.insightflo.paperwork-bot.plist and runs:"
-    echo "      launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/si.insightflo.paperwork-bot.plist)"
-    ;;
-  Linux)
-    echo "  2) $BOT_BIN install-service"
-    echo "     (writes ~/.config/systemd/user/paperwork-bot.service and runs:"
-    echo "      systemctl --user daemon-reload && systemctl --user enable --now paperwork-bot.service)"
-    ;;
-  *) echo "error: unsupported OS: $OS" >&2; exit 2 ;;
+echo "==> downloading $ARCHIVE"
+curl -fsSL "$BASE_URL/$ARCHIVE" -o "$TMP_DIR/$ARCHIVE" || die "download failed for $ARCHIVE"
+curl -fsSL "$BASE_URL/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt" || die "SHA256SUMS.txt is required but could not be downloaded"
+
+EXPECTED=$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name { print $1; exit }' "$TMP_DIR/SHA256SUMS.txt")
+[ -n "$EXPECTED" ] || die "SHA256SUMS.txt has no entry for $ARCHIVE"
+[ "${#EXPECTED}" -eq 64 ] || die "checksum entry for $ARCHIVE is not SHA-256"
+case "$EXPECTED" in
+  *[!0-9a-fA-F]*) die "checksum entry for $ARCHIVE is not hexadecimal" ;;
 esac
-if [ -n "$PAIR_CODE" ]; then
-  echo "  3) $BOT_BIN init --pair-code $PAIR_CODE"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL=$(sha256sum "$TMP_DIR/$ARCHIVE" | awk '{print $1}')
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL=$(shasum -a 256 "$TMP_DIR/$ARCHIVE" | awk '{print $1}')
+else
+  die "neither sha256sum nor shasum is available; cannot verify download"
+fi
+[ "$ACTUAL" = "$EXPECTED" ] || die "SHA-256 mismatch for $ARCHIVE; refusing to extract"
+
+mkdir "$TMP_DIR/extract"
+tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR/extract" || die "could not extract verified archive"
+[ -f "$TMP_DIR/extract/paperwork-bot" ] || die "verified archive does not contain paperwork-bot"
+
+mkdir -p "$BIN_DIR" || die "cannot create install directory $BIN_DIR"
+cp "$TMP_DIR/extract/paperwork-bot" "$BIN_DIR/paperwork-bot" || die "cannot install paperwork-bot into $BIN_DIR"
+chmod 0755 "$BIN_DIR/paperwork-bot" || die "cannot make paperwork-bot executable"
+echo "==> installed $BIN_DIR/paperwork-bot"
+
+print_quoted() {
+  printf "'"
+  printf '%s' "$1" | sed "s/'/'\"'\"'/g"
+  printf "'"
+}
+
+print_next_step() {
+  printf 'Next step:\n  '
+  print_quoted "$BIN_DIR/paperwork-bot"
+  printf ' setup --server '
+  if [ -n "$SERVER_URL" ]; then print_quoted "$SERVER_URL"; else printf '<paperwork-server-url>'; fi
+  printf ' --code '
+  if [ -n "$PAIR_CODE" ]; then print_quoted "$PAIR_CODE"; else printf '<6-character-pairing-code>'; fi
+  if [ -n "$BOT_NAME" ]; then printf ' --name '; print_quoted "$BOT_NAME"; fi
+  if [ -n "$FOLDERS" ]; then
+    OLD_IFS=$IFS
+    NL='
+'
+    IFS=$NL
+    for folder in $FOLDERS; do
+      if [ -n "$folder" ]; then printf ' --folder '; print_quoted "$folder"; fi
+    done
+    IFS=$OLD_IFS
+  fi
+  if [ "$NO_SERVICE" -eq 1 ]; then printf ' --no-service'; fi
+  if [ "$NO_LOAD" -eq 1 ]; then printf ' --no-load'; fi
+  printf '\n'
+}
+
+if [ -n "$SERVER_URL" ] && [ -n "$PAIR_CODE" ]; then
+  set -- setup --server "$SERVER_URL" --code "$PAIR_CODE"
+  if [ -n "$BOT_NAME" ]; then set -- "$@" --name "$BOT_NAME"; fi
+  OLD_IFS=$IFS
+  NL='
+'
+  IFS=$NL
+  for folder in $FOLDERS; do
+    if [ -n "$folder" ]; then set -- "$@" --folder "$folder"; fi
+  done
+  IFS=$OLD_IFS
+  if [ "$NO_SERVICE" -eq 1 ]; then set -- "$@" --no-service; fi
+  if [ "$NO_LOAD" -eq 1 ]; then set -- "$@" --no-load; fi
+  echo "==> pairing and configuring endpoint"
+  "$BIN_DIR/paperwork-bot" "$@"
+else
+  print_next_step
 fi
