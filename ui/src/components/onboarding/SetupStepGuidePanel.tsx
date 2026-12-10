@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Bot, Building2, Check, CheckCircle2, Copy, ExternalLink, KeyRound, Rocket, ShieldCheck, Users } from "lucide-react";
 import type { SocialAuthProvider } from "@/api/auth";
+import { SetupEmailSmtpCard } from "@/components/onboarding/SetupEmailSmtpCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOptionalDialog } from "@/context/DialogContext";
@@ -64,6 +65,7 @@ function CopyableRow({ label, value, copied, onCopy }: { label: string; value: s
 export function SetupStepGuidePanel({ step, canManageInstanceSettings, socialProviders, selectedCompanyId, onAdvanceNext }: SetupStepGuidePanelProps) {
   const queryClient = useQueryClient();
   const dialog = useOptionalDialog();
+  const [authTab, setAuthTab] = useState<"google" | "email">("google");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [copiedField, setCopiedField] = useState<"origin" | "callback" | null>(null);
@@ -77,6 +79,7 @@ export function SetupStepGuidePanel({ step, canManageInstanceSettings, socialPro
   async function invalidateCaches() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.auth.providers }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.auth.capabilities }),
       queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings }),
       queryClient.invalidateQueries({ queryKey: ["instance-settings", "general"] }),
     ]);
@@ -140,22 +143,34 @@ export function SetupStepGuidePanel({ step, canManageInstanceSettings, socialPro
   ) : null;
 
   if (step.id === "auth") {
+    const tabCls = (active: boolean) => `rounded-md px-3 py-1.5 text-xs transition-colors ${active ? "bg-card font-semibold text-foreground shadow-xs" : "font-medium text-muted-foreground hover:text-foreground"}`;
     return (
       <section aria-labelledby="setup-guide-heading" className="rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xs">
         <div className="flex items-start justify-between gap-3">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pw-token-accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--pw-token-accent-text)]">
-              <KeyRound aria-hidden="true" className="size-3.5" />2단계 · Google 소셜 로그인
+              <KeyRound aria-hidden="true" className="size-3.5" />2단계 · 로그인 · 이메일 설정
             </span>
-            <h2 id="setup-guide-heading" className="mt-2 text-balance text-base font-semibold text-foreground">3단계로 Google OAuth 빠르게 연결하기</h2>
+            <h2 id="setup-guide-heading" className="mt-2 text-balance text-base font-semibold text-foreground">
+              {authTab === "email" ? "SMTP 메일 서버와 이메일 코드 로그인(OTP) 연결" : "3단계로 Google OAuth 빠르게 연결하기"}
+            </h2>
             <p className="mt-1 text-pretty text-xs text-muted-foreground">
-              {hasGoogle ? "Google 소셜 로그인이 활성화되어 있습니다. 필요 시 자격 증명을 갱신할 수 있습니다." : "키를 저장하면 서버를 재시작하지 않고 로그인 화면에 즉시 반영됩니다."}
+              {authTab === "email"
+                ? "SMTP를 연결하면 비밀번호 재설정 메일과 6자리 이메일 인증 코드 로그인을 바로 사용할 수 있습니다."
+                : hasGoogle ? "Google 소셜 로그인이 활성화되어 있습니다. 필요 시 자격 증명을 갱신할 수 있습니다." : "키를 저장하면 서버를 재시작하지 않고 로그인 화면에 즉시 반영됩니다."}
             </p>
           </div>
           {doneBadge}
         </div>
+        <div role="group" aria-label="인증 가이드 전환" className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/50 p-1">
+          <button type="button" aria-pressed={authTab === "email"} onClick={() => setAuthTab("email")} className={tabCls(authTab === "email")}>이메일 서버 · 코드 로그인</button>
+          <button type="button" aria-pressed={authTab === "google"} onClick={() => setAuthTab("google")} className={tabCls(authTab === "google")}>Google 소셜 로그인</button>
+        </div>
 
-        <ol className="mt-4 space-y-3 text-xs">
+        {authTab === "email" ? (
+          <SetupEmailSmtpCard canManageInstanceSettings={canManageInstanceSettings} />
+        ) : (
+          <ol className="mt-4 space-y-3 text-xs">
           <li className="space-y-2 rounded-lg border border-border bg-background/60 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-foreground">① Google Cloud Console OAuth 클라이언트 생성</span>
@@ -196,8 +211,9 @@ export function SetupStepGuidePanel({ step, canManageInstanceSettings, socialPro
             )}
           </li>
         </ol>
+        )}
 
-        {feedbackBanner}
+        {authTab === "google" && feedbackBanner}
 
         <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs">
           <span className="text-muted-foreground">GitHub · Microsoft · OIDC도 함께 설정할 수 있습니다.</span>
