@@ -4,6 +4,7 @@ import { accessApi } from "@/api/access";
 import { agentsApi } from "@/api/agents";
 import { authApi, type SocialAuthProvider } from "@/api/auth";
 import { api } from "@/api/client";
+import type { InstanceAuthMethodsSettings, InstanceEmailDeliveryStatus } from "@/api/instanceSettings";
 import { issuesApi } from "@/api/issues";
 import { missionsApi } from "@/api/missions";
 import { useCompany } from "@/context/CompanyContext";
@@ -20,14 +21,25 @@ export interface WorkspaceSetupStep {
 }
 export interface WorkspaceSetupProgressInput {
   hasCompany: boolean; companyName?: string | null; socialProviders: ReadonlyArray<SocialAuthProvider>;
-  skipSocialAuth?: boolean; agentCount: number; firstAgentName?: string | null;
+  skipSocialAuth?: boolean; emailDeliveryReady?: boolean; emailOtpEnabled?: boolean;
+  agentCount: number; firstAgentName?: string | null;
   workItemCount: number; memberCount: number; skipTeamInvite?: boolean;
 }
 export interface WorkspaceSetupProgress {
   steps: WorkspaceSetupStep[]; completedCount: number; totalCount: 5;
   progressPercent: number; isComplete: boolean; nextActiveStepId: WorkspaceSetupStepId | null;
 }
-interface SetupGeneralSettingsSnapshot { setupChecklist?: SetupChecklistFlags | null; }
+interface SetupGeneralSettingsSnapshot {
+  setupChecklist?: SetupChecklistFlags | null;
+  emailDelivery?: InstanceEmailDeliveryStatus | null;
+  authMethods?: InstanceAuthMethodsSettings | null;
+}
+
+function isEmailDeliveryReady(cfg?: InstanceEmailDeliveryStatus | null): boolean {
+  if (!cfg || cfg.decryptFailed) return false;
+  if (cfg.source === "env") return true;
+  return cfg.source === "saved" && Boolean(cfg.enabled && cfg.host && cfg.from && (!cfg.user || cfg.passwordConfigured));
+}
 
 export const SETUP_CHECKLIST_STORAGE_KEY = "paperwork.setup.checklist.v1";
 const EMPTY_JSON = "{}";
@@ -69,14 +81,25 @@ function subscribeLocalChecklist(listener: () => void): () => void {
 
 export function computeWorkspaceSetupSteps(input: WorkspaceSetupProgressInput): WorkspaceSetupProgress {
   const hasSocial = input.socialProviders.length > 0;
+  const hasEmailDelivery = Boolean(input.emailDeliveryReady);
+  const hasEmailOtp = Boolean(input.emailOtpEnabled);
   const labels = input.socialProviders.map((p) => p.label).filter(Boolean);
+  const socialSubtitle = input.socialProviders.length === 1 && input.socialProviders[0]?.id === "google"
+    ? "Google 소셜 로그인 활성"
+    : `${labels.join(", ")} 소셜 로그인 활성`;
   const authSubtitle = hasSocial
-    ? input.socialProviders.length === 1 && input.socialProviders[0]?.id === "google"
-      ? "Google 소셜 로그인 활성"
-      : `${labels.join(", ")} 소셜 로그인 활성`
-    : input.skipSocialAuth
-      ? "이메일 로그인만 사용 확인됨"
-      : "현재 이메일 로그인만 사용 중 · Google OAuth 연결 가능";
+    ? hasEmailDelivery
+      ? `${socialSubtitle} · ${hasEmailOtp ? "SMTP/OTP 활성" : "SMTP 활성"}`
+      : socialSubtitle
+    : hasEmailDelivery && hasEmailOtp
+      ? "SMTP 메일 서버 · 이메일 인증 코드(OTP) 활성"
+      : hasEmailDelivery
+        ? "SMTP 메일 서버 활성 · Google OAuth 추가 가능"
+        : hasEmailOtp
+          ? "이메일 인증 코드(OTP) 활성"
+          : input.skipSocialAuth
+            ? "이메일 로그인만 사용 확인됨"
+            : "현재 이메일 로그인만 사용 중 · SMTP / Google OAuth 연결 가능";
   const agentSubtitle = input.agentCount > 0
     ? input.firstAgentName
       ? input.agentCount > 1 ? `${input.firstAgentName} 외 ${input.agentCount - 1}명 준비됨` : `${input.firstAgentName} 1명 준비됨`
@@ -93,8 +116,9 @@ export function computeWorkspaceSetupSteps(input: WorkspaceSetupProgressInput): 
       subtitle: input.hasCompany ? `${input.companyName ?? "기본"} 워크스페이스 활성` : "첫 회사를 만들어 작업 공간을 시작하세요",
     },
     {
-      id: "auth", title: "Google 소셜 로그인 설정", ctaLabel: "Google 로그인 설정", completed: hasSocial || Boolean(input.skipSocialAuth),
-      description: "Google OAuth를 연결해 팀원이 재시작 없이 바로 로그인하게 합니다.", subtitle: authSubtitle,
+      id: "auth", title: "Google 소셜 로그인 설정", ctaLabel: "Google 로그인 설정",
+      completed: hasSocial || hasEmailDelivery || hasEmailOtp || Boolean(input.skipSocialAuth),
+      description: "SMTP 이메일 서버(OTP·비밀번호 복구) 또는 Google OAuth를 연결해 로그인을 구성합니다.", subtitle: authSubtitle,
     },
     {
       id: "agent", title: "첫 AI 에이전트 연결", ctaLabel: "에이전트 연결", completed: input.agentCount > 0,
@@ -159,16 +183,19 @@ export function useWorkspaceSetupProgress() {
     dismissedAt: serverFlags?.dismissedAt ?? localFlags.dismissedAt ?? null,
   }), [serverFlags, localFlags]);
   const socialProviders = providersQ.data ?? [];
+  const emailDeliveryReady = isEmailDeliveryReady(generalQ.data?.emailDelivery);
+  const emailOtpEnabled = Boolean(generalQ.data?.authMethods?.emailOtp?.enabled);
   const activeAgents = useMemo(() => (agentsQ.data ?? []).filter((a) => a.status !== "terminated"), [agentsQ.data]);
   const progress = useMemo(() => computeWorkspaceSetupSteps({
     hasCompany: companies.length > 0 || Boolean(selectedCompany),
     companyName: selectedCompany?.name ?? companies[0]?.name ?? null,
     socialProviders, skipSocialAuth: checklistFlags.skipSocialAuth,
+    emailDeliveryReady, emailOtpEnabled,
     agentCount: activeAgents.length, firstAgentName: activeAgents[0]?.name ?? null,
     workItemCount: (missionsQ.data?.length ?? 0) + (issuesQ.data?.length ?? 0),
     memberCount: membersQ.data?.length ?? (selectedCompany ? 1 : 0),
     skipTeamInvite: checklistFlags.skipTeamInvite,
-  }), [companies, selectedCompany, socialProviders, checklistFlags, activeAgents, missionsQ.data, issuesQ.data, membersQ.data]);
+  }), [companies, selectedCompany, socialProviders, checklistFlags, emailDeliveryReady, emailOtpEnabled, activeAgents, missionsQ.data, issuesQ.data, membersQ.data]);
 
   return { ...progress, isLoading: providersQ.isLoading || agentsQ.isLoading, canManageInstanceSettings, canManageMembers, socialProviders, checklistFlags, selectedCompanyId, selectedCompany };
 }

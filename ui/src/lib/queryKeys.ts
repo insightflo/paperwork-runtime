@@ -132,6 +132,7 @@ export const queryKeys = {
   auth: {
     session: ["auth", "session"] as const,
     providers: ["auth", "providers"] as const,
+    capabilities: ["auth", "capabilities"] as const,
   },
   instance: {
     generalSettings: ["instance", "general-settings"] as const,

@@ -13,6 +13,7 @@ const routerMock = vi.hoisted(() => ({
 const apiMock = vi.hoisted(() => ({
   getSession: vi.fn(),
   getSocialProviders: vi.fn(),
+  getAuthCapabilities: vi.fn(),
   signInEmail: vi.fn(),
   signUpEmail: vi.fn(),
   requestPasswordReset: vi.fn(),
@@ -67,12 +68,17 @@ describe("AuthPage OAuth provider buttons", () => {
     root = createRoot(host);
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     vi.mocked(authApi.getSession).mockResolvedValue(null);
-    vi.mocked(authApi.getSocialProviders).mockResolvedValue([
+    const defaultProviders = [
       { id: "google", label: "Google" },
       { id: "github", label: "GitHub" },
       { id: "microsoft", label: "Microsoft" },
       { id: "oidc", label: "SSO (OIDC)" },
-    ]);
+    ];
+    vi.mocked(authApi.getSocialProviders).mockResolvedValue(defaultProviders);
+    vi.mocked(authApi.getAuthCapabilities).mockResolvedValue({
+      providers: defaultProviders,
+      methods: { emailPassword: true, emailOtp: false, passwordResetAvailable: false },
+    });
     apiMock.signInSocial.mockReturnValue(new Promise<{ url: string }>(() => {}));
     vi.mocked(authApi.startSocialSignIn).mockReturnValue(new Promise<{ url: string }>(() => {}));
   });
@@ -117,11 +123,16 @@ describe("AuthPage OAuth provider buttons", () => {
   });
 
   it("renders dedicated Kakao and Naver SVG badges while keeping custom OIDC provider IDs renderable", async () => {
-    vi.mocked(authApi.getSocialProviders).mockResolvedValue([
+    const customProviders = [
       { id: "kakao", label: "Kakao" },
       { id: "naver", label: "Naver" },
       { id: "acme-oidc", label: "Acme SSO" },
-    ]);
+    ];
+    vi.mocked(authApi.getSocialProviders).mockResolvedValue(customProviders);
+    vi.mocked(authApi.getAuthCapabilities).mockResolvedValue({
+      providers: customProviders,
+      methods: { emailPassword: true, emailOtp: false, passwordResetAvailable: false },
+    });
 
     await renderPage();
 

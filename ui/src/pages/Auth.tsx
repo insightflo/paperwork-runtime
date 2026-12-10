@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "@/lib/router";
-import { authApi, authErrorMessage } from "../api/auth";
+import { authApi, authErrorMessage, type AuthCapabilities } from "../api/auth";
 import { queryKeys } from "../lib/queryKeys";
 import { resolveAuthRedirectPath } from "../lib/auth-redirect";
+import { AuthMethodNotice, AuthMethodSwitcher, FALLBACK_AUTH_METHODS, type ActiveEmailAuthMethod } from "@/components/auth/AuthMethodSwitcher";
+import { EmailOtpSignInForm } from "@/components/auth/EmailOtpSignInForm";
 import { Button } from "@/components/ui/button";
 import { Fingerprint, Github, LogIn } from "lucide-react";
 import { PapercompanyLogoIcon } from "@/components/PapercompanyLogoIcon";
@@ -64,6 +66,7 @@ export function AuthPage() {
   const [searchParams] = useSearchParams();
   const resetToken = searchParams.get("token")?.trim() ?? "";
   const [mode, setMode] = useState<AuthMode>(resetToken ? "reset_password" : "sign_in");
+  const [selectedMethod, setSelectedMethod] = useState<ActiveEmailAuthMethod | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -77,18 +80,28 @@ export function AuthPage() {
     queryFn: () => authApi.getSession(),
     retry: false,
   });
-  const socialProvidersQuery = useQuery({
-    queryKey: queryKeys.auth.providers,
-    queryFn: () => authApi.getSocialProviders(),
+  const capabilitiesQuery = useQuery({
+    queryKey: queryKeys.auth.capabilities,
+    queryFn: async (): Promise<AuthCapabilities> => {
+      if (typeof authApi.getAuthCapabilities === "function") {
+        const caps = await authApi.getAuthCapabilities();
+        if (caps) return caps;
+      }
+      const providers = typeof authApi.getSocialProviders === "function" ? await authApi.getSocialProviders() : [];
+      return { providers, methods: FALLBACK_AUTH_METHODS };
+    },
     retry: false,
   });
 
-  useEffect(() => {
-    if (resetToken) setMode("reset_password");
-  }, [resetToken]);
-  useEffect(() => {
-    if (session) navigate(nextPath, { replace: true });
-  }, [session, navigate, nextPath]);
+  useEffect(() => { if (resetToken) setMode("reset_password"); }, [resetToken]);
+  useEffect(() => { if (session) navigate(nextPath, { replace: true }); }, [session, navigate, nextPath]);
+
+  const completeSignIn = async () => {
+    setNotice(null);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
+    await queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
+    navigate(nextPath, { replace: true });
+  };
 
   const mutation = useMutation({
     mutationFn: async (submittedMode: AuthMode) => {
@@ -99,10 +112,7 @@ export function AuthPage() {
     },
     onSuccess: async (_data, submittedMode) => {
       setError(null);
-      if (submittedMode === "forgot_password") {
-        setNotice("If an account exists for that email, a password reset link has been sent.");
-        return;
-      }
+      if (submittedMode === "forgot_password") { setNotice("If an account exists for that email, a password reset link has been sent."); return; }
       if (submittedMode === "reset_password") {
         setNotice("Password updated. Sign in with your new password.");
         setMode("sign_in");
@@ -110,15 +120,9 @@ export function AuthPage() {
         setConfirmPassword("");
         return;
       }
-      setNotice(null);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.auth.session });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
-      navigate(nextPath, { replace: true });
+      await completeSignIn();
     },
-    onError: (err) => {
-      setNotice(null);
-      setError(authErrorMessage(err, "Authentication failed"));
-    },
+    onError: (err) => { setNotice(null); setError(authErrorMessage(err, "Authentication failed")); },
   });
   const socialMutation = useMutation({
     mutationFn: (provider: string) => signInSocial({ provider, callbackURL: nextPath }),
@@ -143,15 +147,21 @@ export function AuthPage() {
     }
     return null;
   };
-  const switchMode = (nextMode: AuthMode) => {
-    setError(null);
-    setInvalidFields([]);
-    setNotice(null);
-    setMode(nextMode);
-  };
-  const socialProviders = socialProvidersQuery.data ?? [];
+  const clearFeedback = () => { setError(null); setInvalidFields([]); setNotice(null); };
+  const switchMode = (nextMode: AuthMode) => { clearFeedback(); setMode(nextMode); };
+  const methods = capabilitiesQuery.data?.methods ?? FALLBACK_AUTH_METHODS;
+  const socialProviders = capabilitiesQuery.data?.providers ?? [];
+  const defaultMethod = methods.emailPassword ? "password" : methods.emailOtp ? "otp" : "social";
+  const activeMethod = selectedMethod === "otp" && methods.emailOtp ? "otp" : selectedMethod === "password" && methods.emailPassword ? "password" : defaultMethod;
+  const showPasswordForm = methods.emailPassword && (mode !== "sign_in" || activeMethod === "password");
+  const showOtpForm = mode === "sign_in" && activeMethod === "otp";
   const showSocial = (mode === "sign_in" || mode === "sign_up") && socialProviders.length > 0;
   const isNewPasswordMode = mode === "sign_up" || mode === "reset_password";
+  const bodyText = mode === "sign_in" && activeMethod === "otp"
+    ? "이메일로 6자리 인증 코드를 받아 로그인하세요."
+    : mode === "sign_in" && activeMethod === "social"
+      ? "연결된 소셜 계정으로 로그인하세요."
+      : copy[mode].body;
 
   if (isSessionLoading) {
     return (
@@ -180,62 +190,52 @@ export function AuthPage() {
               </span>
             </div>
             <h1 className="text-xl font-semibold tracking-tight text-balance text-foreground">{copy[mode].title}</h1>
-            <p className="mt-1.5 text-sm text-pretty text-muted-foreground">{copy[mode].body}</p>
-            <form
-              className="mt-6 space-y-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (mutation.isPending) return;
-                const validationError = validate();
-                if (validationError) {
-                  setNotice(null);
-                  setError(validationError.message);
-                  setInvalidFields(validationError.fields);
-                  return;
-                }
-                setInvalidFields([]);
-                mutation.mutate(mode);
-              }}
-            >
-              {mode === "sign_up" && <Field id="auth-name" label="Name" value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" invalid={invalidFields.includes("auth-name")} />}
-              {mode !== "reset_password" && <Field id="auth-email" label="Email" type="email" inputMode="email" spellCheck={false} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete={mode === "sign_in" ? "username" : "email"} invalid={invalidFields.includes("auth-email")} />}
-              {mode !== "forgot_password" && (
-                <Field
-                  id="auth-password"
-                  label={mode === "reset_password" ? "New Password" : "Password"}
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete={mode === "sign_in" ? "current-password" : "new-password"}
-                  minLength={isNewPasswordMode ? PASSWORD_MIN_LENGTH : undefined}
-                  hint={isNewPasswordMode ? PASSWORD_HINT : undefined}
-                  invalid={invalidFields.includes("auth-password")}
-                />
-              )}
-              {mode === "reset_password" && (
-                <Field id="auth-confirm-password" label="Confirm Password" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} invalid={invalidFields.includes("auth-confirm-password")} />
-              )}
-              {mode === "sign_in" && (
-                <div className="text-right">
-                  <button type="button" className="text-xs font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode("forgot_password")}>Forgot password?</button>
-                </div>
-              )}
-              {error && <p id="auth-error" role="alert" className="rounded-lg border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 py-2 text-xs text-[var(--pw-token-danger-text)]">{error}</p>}
-              {notice && <p role="status" aria-live="polite" className="rounded-lg border border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] px-3 py-2 text-xs text-[var(--pw-token-success-text)]">{notice}</p>}
-              <Button
-                type="submit"
-                disabled={mutation.isPending}
-                aria-disabled={!hasRequiredFields || mutation.isPending}
-                className={`h-10 w-full rounded-lg bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 ${!hasRequiredFields && !mutation.isPending ? "opacity-50" : ""}`}
+            <p className="mt-1.5 text-sm text-pretty text-muted-foreground">{bodyText}</p>
+            <AuthMethodNotice methods={methods} mode={mode} hasSocialProviders={socialProviders.length > 0} />
+            {mode === "sign_in" && (
+              <AuthMethodSwitcher methods={methods} activeMethod={activeMethod === "otp" ? "otp" : "password"} onSelect={(next) => { clearFeedback(); setSelectedMethod(next); }} />
+            )}
+            {showPasswordForm && (
+              <form
+                className="mt-6 space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (mutation.isPending) return;
+                  const validationError = validate();
+                  if (validationError) { setNotice(null); setError(validationError.message); setInvalidFields(validationError.fields); return; }
+                  setInvalidFields([]);
+                  mutation.mutate(mode);
+                }}
               >
-                {mutation.isPending ? "Working…" : copy[mode].submit}
-              </Button>
-            </form>
+                {mode === "sign_up" && <Field id="auth-name" label="Name" value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" invalid={invalidFields.includes("auth-name")} />}
+                {mode !== "reset_password" && <Field id="auth-email" label="Email" type="email" inputMode="email" spellCheck={false} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete={mode === "sign_in" ? "username" : "email"} invalid={invalidFields.includes("auth-email")} />}
+                {mode !== "forgot_password" && (
+                  <Field id="auth-password" label={mode === "reset_password" ? "New Password" : "Password"} type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "sign_in" ? "current-password" : "new-password"} minLength={isNewPasswordMode ? PASSWORD_MIN_LENGTH : undefined} hint={isNewPasswordMode ? PASSWORD_HINT : undefined} invalid={invalidFields.includes("auth-password")} />
+                )}
+                {mode === "reset_password" && <Field id="auth-confirm-password" label="Confirm Password" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} invalid={invalidFields.includes("auth-confirm-password")} />}
+                {mode === "sign_in" && (
+                  <div className="text-right">
+                    <button type="button" className="text-xs font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode("forgot_password")}>Forgot password?</button>
+                  </div>
+                )}
+                {error && <p id="auth-error" role="alert" className="rounded-lg border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 py-2 text-xs text-[var(--pw-token-danger-text)]">{error}</p>}
+                {notice && <p role="status" aria-live="polite" className="rounded-lg border border-[var(--pw-token-success)]/35 bg-[var(--pw-token-success-soft)] px-3 py-2 text-xs text-[var(--pw-token-success-text)]">{notice}</p>}
+                <Button type="submit" disabled={mutation.isPending} aria-disabled={!hasRequiredFields || mutation.isPending} className={`h-10 w-full rounded-lg bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 ${!hasRequiredFields && !mutation.isPending ? "opacity-50" : ""}`}>
+                  {mutation.isPending ? "Working…" : copy[mode].submit}
+                </Button>
+              </form>
+            )}
+            {showOtpForm && <EmailOtpSignInForm onSuccess={completeSignIn} />}
+            {!showPasswordForm && error && (
+              <p id="auth-error" role="alert" className="mt-4 rounded-lg border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 py-2 text-xs text-[var(--pw-token-danger-text)]">{error}</p>
+            )}
             {showSocial && (
               <div className="mt-6">
-                <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-                  <span className="h-px flex-1 bg-border" /><span>or continue with</span><span className="h-px flex-1 bg-border" />
-                </div>
+                {(methods.emailPassword || methods.emailOtp) && (
+                  <div className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+                    <span className="h-px flex-1 bg-border" /><span>or continue with</span><span className="h-px flex-1 bg-border" />
+                  </div>
+                )}
                 <div className="mt-4 space-y-2">
                   {socialProviders.map((provider) => (
                     <Button key={provider.id} type="button" variant="outline" data-auth-provider={provider.id} className="h-10 w-full justify-start rounded-lg border-border/80 bg-card/70 px-3 shadow-none transition-colors hover:border-primary/50 hover:bg-accent/60" disabled={socialMutation.isPending} onClick={() => socialMutation.mutate(provider.id)}>
@@ -245,16 +245,18 @@ export function AuthPage() {
                 </div>
               </div>
             )}
-            <div className="mt-6 border-t border-border pt-5 text-sm text-muted-foreground">
-              {mode === "sign_in" || mode === "sign_up" ? (
-                <>
-                  {mode === "sign_in" ? "Need an account?" : "Already have an account?"}{" "}
-                  <button type="button" className="font-medium text-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode(mode === "sign_in" ? "sign_up" : "sign_in")}>{mode === "sign_in" ? "Create one" : "Sign in"}</button>
-                </>
-              ) : (
-                <button type="button" className="font-medium text-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode("sign_in")}>Back to sign in</button>
-              )}
-            </div>
+            {methods.emailPassword && (
+              <div className="mt-6 border-t border-border pt-5 text-sm text-muted-foreground">
+                {mode === "sign_in" || mode === "sign_up" ? (
+                  <>
+                    {mode === "sign_in" ? "Need an account?" : "Already have an account?"}{" "}
+                    <button type="button" className="font-medium text-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode(mode === "sign_in" ? "sign_up" : "sign_in")}>{mode === "sign_in" ? "Create one" : "Sign in"}</button>
+                  </>
+                ) : (
+                  <button type="button" className="font-medium text-foreground underline underline-offset-2 transition-colors hover:text-primary" onClick={() => switchMode("sign_in")}>Back to sign in</button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

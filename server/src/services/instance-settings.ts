@@ -4,33 +4,34 @@ import {
   type InstanceGeneralSettings, type InstanceExperimentalSettings, instanceExperimentalSettingsSchema, judgmentBaseUrlSchema,
   judgmentModelIdSchema, type PatchInstanceGeneralSettings, type PatchInstanceExperimentalSettings, type InstanceSettings,
 } from "@paperwork/shared";
-import type { LlmStructuredConnectionTestResult } from "@paperwork/shared/types/instance";
+import type { InstanceAuthMethodsSettings, InstanceEmailDeliveryPatch, LlmStructuredConnectionTestResult } from "@paperwork/shared/types/instance";
 import { hiddenModelsSchema, llmStructuredProviderFieldsSchema, promptCacheTtlSchema, providerAccountPoolStrategySchema, recoveryAnalystProviderIdSchema, recoveryOverrideStringSchema, type LlmStructuredTestConnectionInput } from "@paperwork/shared/validators/instance";
 import { eq } from "drizzle-orm";
 import { localEncryptedProvider } from "../secrets/local-encrypted-provider.js";
-import type { StoredSecretVersionMaterial } from "../secrets/types.js";
 import { mergeDiskRetentionPatch, normalizeDiskRetentionSettings, runLlmStructuredConnectionTest } from "./instance-settings-llm-test.js";
 import type { SocialAuthProvider } from "../auth/social-providers.js";
 import {
-  applySocialAuthPatch, normalizeSetupChecklist, normalizeStoredSocialAuth, projectPublicSocialAuth,
+  applyInstanceEmailAuthPatches, normalizeStoredAuthMethods, normalizeStoredEmailDelivery,
+  projectPublicAuthMethods, projectPublicEmailDelivery, resolveDraftSmtpConfigForTest,
+  resolveEffectiveAuthConfigFromGeneral, type EffectiveInstanceAuthConfig, type StoredEmailDeliverySettings,
+} from "./instance-email-auth.js";
+import {
+  applySocialAuthPatch, hasEncryptedMaterial, normalizeSetupChecklist, normalizeStoredSocialAuth, projectPublicSocialAuth,
   resolveEffectiveSocialAuthProviders as resolveStoredEffectiveSocialAuthProviders, type StoredSocialAuthSettings,
 } from "./instance-social-auth.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
-type StoredGeneralSettings = Omit<InstanceGeneralSettings, "socialAuth"> & { socialAuth?: StoredSocialAuthSettings };
+type StoredGeneralSettings = Omit<InstanceGeneralSettings, "socialAuth" | "emailDelivery" | "authMethods"> & {
+  socialAuth?: StoredSocialAuthSettings; emailDelivery?: StoredEmailDeliverySettings; authMethods?: InstanceAuthMethodsSettings;
+};
 
 function projectPublicGeneralSettings(general: StoredGeneralSettings): InstanceGeneralSettings {
-  return { ...general, socialAuth: projectPublicSocialAuth(general.socialAuth) };
-}
-
-function hasEncryptedMaterial(value: unknown): value is { material: StoredSecretVersionMaterial } {
-  if (value === null || typeof value !== "object" || !("material" in value)) return false;
-  const { material } = value;
-  return material !== null && typeof material === "object" &&
-    "scheme" in material && material.scheme === "local_encrypted_v1" &&
-    "iv" in material && typeof material.iv === "string" &&
-    "tag" in material && typeof material.tag === "string" &&
-    "ciphertext" in material && typeof material.ciphertext === "string";
+  return {
+    ...general,
+    socialAuth: projectPublicSocialAuth(general.socialAuth),
+    emailDelivery: projectPublicEmailDelivery(general.emailDelivery),
+    authMethods: projectPublicAuthMethods(general.authMethods),
+  };
 }
 
 function readProviders(raw: unknown) {
@@ -61,6 +62,8 @@ function normalizeGeneralSettings(raw: unknown): StoredGeneralSettings {
   const poolStrategy = providerAccountPoolStrategySchema.safeParse(source.providerAccountPoolStrategy);
   const diskRetention = normalizeDiskRetentionSettings(source.diskRetention);
   const socialAuth = normalizeStoredSocialAuth(source.socialAuth);
+  const emailDelivery = normalizeStoredEmailDelivery(source.emailDelivery);
+  const authMethods = normalizeStoredAuthMethods(source.authMethods);
   const setupChecklist = normalizeSetupChecklist(source.setupChecklist);
   const analystProviderId = recoveryAnalystProviderIdSchema.safeParse(source.recoveryAnalystProviderId);
   const analystModel = recoveryOverrideStringSchema.safeParse(source.recoveryAnalystModel);
@@ -90,6 +93,8 @@ function normalizeGeneralSettings(raw: unknown): StoredGeneralSettings {
     ...(poolStrategy.success && poolStrategy.data ? { providerAccountPoolStrategy: poolStrategy.data } : {}),
     ...(diskRetention ? { diskRetention } : {}),
     ...(socialAuth ? { socialAuth } : {}),
+    ...(emailDelivery ? { emailDelivery } : {}),
+    ...(authMethods ? { authMethods } : {}),
     ...(setupChecklist ? { setupChecklist } : {}),
   };
 }
@@ -122,31 +127,14 @@ function toInstanceSettings(row: typeof instanceSettings.$inferSelect): Instance
 
 export function instanceSettingsService(db: Db) {
   async function getOrCreateRow() {
-    const existing = await db
-      .select()
-      .from(instanceSettings)
-      .where(eq(instanceSettings.singletonKey, DEFAULT_SINGLETON_KEY))
-      .then((rows) => rows[0] ?? null);
+    const existing = await db.select().from(instanceSettings)
+      .where(eq(instanceSettings.singletonKey, DEFAULT_SINGLETON_KEY)).then((rows) => rows[0] ?? null);
     if (existing) return existing;
-
     const now = new Date();
-    const [created] = await db
-      .insert(instanceSettings)
-      .values({
-        singletonKey: DEFAULT_SINGLETON_KEY,
-        general: {},
-        experimental: {},
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [instanceSettings.singletonKey],
-        set: {
-          updatedAt: now,
-        },
-      })
+    const [created] = await db.insert(instanceSettings)
+      .values({ singletonKey: DEFAULT_SINGLETON_KEY, general: {}, experimental: {}, createdAt: now, updatedAt: now })
+      .onConflictDoUpdate({ target: [instanceSettings.singletonKey], set: { updatedAt: now } })
       .returning();
-
     return created;
   }
 
@@ -166,6 +154,12 @@ export function instanceSettingsService(db: Db) {
 
     resolveEffectiveSocialAuthProviders: async (environment?: Readonly<Record<string, string | undefined>>): Promise<SocialAuthProvider[]> =>
       resolveStoredEffectiveSocialAuthProviders((await getOrCreateRow()).general.socialAuth, environment),
+
+    resolveEffectiveAuthConfig: async (environment?: Readonly<Record<string, string | undefined>>): Promise<EffectiveInstanceAuthConfig> =>
+      resolveEffectiveAuthConfigFromGeneral((await getOrCreateRow()).general, environment),
+
+    resolveDraftSmtpConfigForTest: async (draft?: InstanceEmailDeliveryPatch, environment?: Readonly<Record<string, string | undefined>>) =>
+      resolveDraftSmtpConfigForTest((await getOrCreateRow()).general.emailDelivery, draft, environment),
 
     getRecoveryAnalystRuntimeConfig: async (): Promise<{ baseUrl?: string; model?: string; apiKey?: string }> => {
       const { general } = await getOrCreateRow();
@@ -204,7 +198,11 @@ export function instanceSettingsService(db: Db) {
     updateGeneral: async (patch: PatchInstanceGeneralSettings): Promise<InstanceSettings> => {
       const current = await getOrCreateRow();
       const currentGeneral = normalizeGeneralSettings(current.general);
-      const { diskRetention: patchDiskRetention, socialAuth: patchSocialAuth, setupChecklist: patchSetupChecklist, ...scalarPatch } = patch;
+      const {
+        diskRetention: patchDiskRetention, socialAuth: patchSocialAuth,
+        emailDelivery: patchEmailDelivery, authMethods: patchAuthMethods,
+        setupChecklist: patchSetupChecklist, ...scalarPatch
+      } = patch;
       const nextGeneral: Record<string, unknown> = {
         ...normalizeGeneralSettings({ ...currentGeneral, ...scalarPatch }),
       };
@@ -216,6 +214,9 @@ export function instanceSettingsService(db: Db) {
         if (nextSocialAuth) nextGeneral.socialAuth = nextSocialAuth;
         else delete nextGeneral.socialAuth;
       }
+      await applyInstanceEmailAuthPatches({
+        currentGeneralRaw: current.general, nextGeneral, patchSocialAuth, patchEmailDelivery, patchAuthMethods,
+      });
       if (patchSetupChecklist !== undefined) {
         const nextChecklist = normalizeSetupChecklist({ ...currentGeneral.setupChecklist, ...patchSetupChecklist });
         if (nextChecklist) nextGeneral.setupChecklist = nextChecklist;
@@ -244,40 +245,22 @@ export function instanceSettingsService(db: Db) {
       } else if (existing) {
         nextGeneral.llmStructuredProviders = existing;
       }
-      const now = new Date();
-      const [updated] = await db
-        .update(instanceSettings)
-        .set({
-          general: nextGeneral,
-          updatedAt: now,
-        })
-        .where(eq(instanceSettings.id, current.id))
-        .returning();
+      const [updated] = await db.update(instanceSettings)
+        .set({ general: nextGeneral, updatedAt: new Date() })
+        .where(eq(instanceSettings.id, current.id)).returning();
       return toInstanceSettings(updated ?? current);
     },
 
     updateExperimental: async (patch: PatchInstanceExperimentalSettings): Promise<InstanceSettings> => {
       const current = await getOrCreateRow();
-      const nextExperimental = normalizeExperimentalSettings({
-        ...normalizeExperimentalSettings(current.experimental),
-        ...patch,
-      });
-      const now = new Date();
-      const [updated] = await db
-        .update(instanceSettings)
-        .set({
-          experimental: { ...nextExperimental },
-          updatedAt: now,
-        })
-        .where(eq(instanceSettings.id, current.id))
-        .returning();
+      const nextExperimental = normalizeExperimentalSettings({ ...normalizeExperimentalSettings(current.experimental), ...patch });
+      const [updated] = await db.update(instanceSettings)
+        .set({ experimental: { ...nextExperimental }, updatedAt: new Date() })
+        .where(eq(instanceSettings.id, current.id)).returning();
       return toInstanceSettings(updated ?? current);
     },
 
     listCompanyIds: async (): Promise<string[]> =>
-      db
-        .select({ id: companies.id })
-        .from(companies)
-        .then((rows) => rows.map((row) => row.id)),
+      db.select({ id: companies.id }).from(companies).then((rows) => rows.map((row) => row.id)),
   };
 }

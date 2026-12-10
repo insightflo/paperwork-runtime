@@ -67,9 +67,10 @@ describe("authApi", () => {
     });
   });
 
-  it("loads the configured social providers", async () => {
+  it("loads the configured social providers as an array even when methods are included", async () => {
     const fetchMock = vi.fn(async () => mockResponse(200, {
       providers: [{ id: "google", label: "Google" }],
+      methods: { emailPassword: true, emailOtp: true, passwordResetAvailable: true },
     }));
     setFetchMock(fetchMock);
 
@@ -77,6 +78,46 @@ describe("authApi", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/auth/providers", {
       credentials: "include",
       headers: { Accept: "application/json" },
+    });
+  });
+
+  it("loads auth capabilities with providers and methods, falling back safely on non-OK responses", async () => {
+    const fetchMock = vi.fn(async () => mockResponse(200, {
+      providers: [{ id: "google", label: "Google" }],
+      methods: { emailPassword: false, emailOtp: true, passwordResetAvailable: true },
+    }));
+    setFetchMock(fetchMock);
+
+    await expect(authApi.getAuthCapabilities()).resolves.toEqual({
+      providers: [{ id: "google", label: "Google" }],
+      methods: { emailPassword: false, emailOtp: true, passwordResetAvailable: true },
+    });
+
+    setFetchMock(vi.fn(async () => mockResponse(503, null)));
+    await expect(authApi.getAuthCapabilities()).resolves.toEqual({
+      providers: [],
+      methods: { emailPassword: true, emailOtp: false, passwordResetAvailable: false },
+    });
+  });
+
+  it("posts trimmed sign-in email OTP requests and verification codes", async () => {
+    const fetchMock = vi.fn(async () => mockResponse(200, { ok: true }));
+    setFetchMock(fetchMock);
+
+    await expect(authApi.sendEmailOtp("  u@example.com  ")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/auth/email-otp/send-verification-otp", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ email: "u@example.com", type: "sign-in" }),
+    });
+
+    await expect(authApi.signInEmailOtp("  u@example.com  ", " 123456 ")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/auth/sign-in/email-otp", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ email: "u@example.com", otp: "123456" }),
     });
   });
 

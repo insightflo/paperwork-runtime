@@ -11,7 +11,17 @@ import type {
   InstanceDiskRetentionStatusResponse,
   PatchInstanceDiskRetentionSettings,
 } from "@paperwork/shared/types/disk-retention";
-import type { CliRuntimeId, PiCliActionResult, PiCliStatusSnapshot } from "@paperwork/shared/types/instance";
+import type {
+  CliRuntimeId,
+  InstanceAuthMethodsPatch,
+  InstanceAuthMethodsSettings,
+  InstanceEmailDeliveryConfig,
+  InstanceEmailDeliveryPatch,
+  InstanceEmailDeliverySource,
+  PiCliActionResult,
+  PiCliStatusSnapshot,
+  TestEmailDeliveryInput,
+} from "@paperwork/shared/types/instance";
 import type { LoginActionPlan, ProviderAuthId, ProviderAuthStatus } from "../components/ProviderAuthPanel";
 import { api } from "./client";
 
@@ -65,6 +75,19 @@ export interface SocialAuthProviderPatch {
 
 export type InstanceSocialAuthPatch = Partial<Record<SocialAuthProviderId, SocialAuthProviderPatch | null>>;
 
+export type {
+  InstanceAuthMethodsPatch,
+  InstanceAuthMethodsSettings,
+  InstanceEmailDeliveryConfig,
+  InstanceEmailDeliveryPatch,
+  InstanceEmailDeliverySource,
+  TestEmailDeliveryInput,
+};
+
+export type InstanceEmailDeliveryStatus = InstanceEmailDeliveryConfig & {
+  decryptFailed?: boolean;
+};
+
 export interface InstanceSetupChecklistSettings {
   skipSocialAuth?: boolean;
   skipTeamInvite?: boolean;
@@ -91,13 +114,18 @@ export type UsageLimitGateGeneralSettings = InstanceGeneralSettings & {
   promptCacheTtl?: PromptCacheTtl;
   providerAccountPoolStrategy?: ProviderAccountPoolStrategy;
   socialAuth?: InstanceSocialAuthSettings;
+  emailDelivery?: InstanceEmailDeliveryStatus;
+  authMethods?: InstanceAuthMethodsSettings;
   setupChecklist?: InstanceSetupChecklistSettings;
+  reloadWarning?: string;
 };
 export type UsageLimitGateGeneralSettingsPatch = PatchInstanceGeneralSettings & {
   hiddenModels?: string[];
   promptCacheTtl?: PromptCacheTtl;
   providerAccountPoolStrategy?: ProviderAccountPoolStrategy;
   socialAuth?: InstanceSocialAuthPatch;
+  emailDelivery?: InstanceEmailDeliveryPatch | null;
+  authMethods?: InstanceAuthMethodsPatch;
   setupChecklist?: InstanceSetupChecklistSettings;
 };
 
@@ -109,6 +137,8 @@ export const instanceSettingsApi = {
   getUsageLimitGate: () => api.get<UsageLimitGateSnapshot>("/instance/settings/usage-limit-gate"),
   testLlmStructuredConnection: (input: { providerId?: string; baseUrl: string; apiKey?: string }) =>
     api.post<LlmStructuredConnectionTestResult>("/instance/settings/general/llm-structured/test", input),
+  testEmailDelivery: (payload: TestEmailDeliveryInput) =>
+    api.post<{ ok: boolean }>("/instance/settings/general/email/test", payload),
   getPiCliStatus: () =>
     api.get<PiCliStatusSnapshot>("/instance/settings/general/pi-cli/status"),
   syncPiCli: (input?: { direction?: "both" | "to_pi" | "from_pi" }) =>

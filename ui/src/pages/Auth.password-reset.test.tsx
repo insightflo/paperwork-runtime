@@ -13,6 +13,7 @@ const routerMock = vi.hoisted(() => ({
 const apiMock = vi.hoisted(() => ({
   getSession: vi.fn(),
   getSocialProviders: vi.fn(),
+  getAuthCapabilities: vi.fn(),
   signInEmail: vi.fn(),
   signUpEmail: vi.fn(),
   requestPasswordReset: vi.fn(),
@@ -77,6 +78,10 @@ describe("AuthPage password reset flow", () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     vi.mocked(authApi.getSession).mockResolvedValue(null);
     vi.mocked(authApi.getSocialProviders).mockResolvedValue([{ id: "google", label: "Google" }]);
+    vi.mocked(authApi.getAuthCapabilities).mockResolvedValue({
+      providers: [{ id: "google", label: "Google" }],
+      methods: { emailPassword: true, emailOtp: false, passwordResetAvailable: true },
+    });
     vi.mocked(authApi.signInEmail).mockResolvedValue(undefined);
     vi.mocked(authApi.signUpEmail).mockResolvedValue(undefined);
     vi.mocked(authApi.requestPasswordReset).mockResolvedValue(undefined);
@@ -151,5 +156,15 @@ describe("AuthPage password reset flow", () => {
       email: "user@example.com",
       password: "new-secret-1",
     });
+  });
+
+  it("shows an SMTP unavailable notice in forgot-password mode when passwordResetAvailable is false", async () => {
+    vi.mocked(authApi.getAuthCapabilities).mockResolvedValue({
+      providers: [{ id: "google", label: "Google" }],
+      methods: { emailPassword: true, emailOtp: false, passwordResetAvailable: false },
+    });
+    await renderPage();
+    await clickButton("Forgot password?");
+    expect(host.textContent).toContain("이메일 발송 서버(SMTP)가 설정되지 않아");
   });
 });
