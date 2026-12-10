@@ -142,4 +142,87 @@ describe("VoiceCallDrawer", () => {
     expect(notice?.textContent).toContain("외부 채널 설정에서 LiveKit · OpenAI Realtime 키를 먼저 입력해 주세요");
     expect(container.querySelector<HTMLAnchorElement>('[data-testid="voice-call-config-cta"]')?.getAttribute("href")).toBe("/bots?tab=external-channels");
   });
+
+  it("cancels active session, disconnects transport, and notifies onSessionCompleted when closed via Escape", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(voiceRealtimeApi, "createSession").mockResolvedValue(CREATED);
+    const completeSpy = vi.spyOn(voiceRealtimeApi, "completeSession").mockResolvedValue({
+      session: { ...SESSION, status: "cancelled", durationSec: 3 },
+      alreadyFinalized: false, summaryMessageId: null, costEventId: null,
+    });
+    const onSessionCompleted = vi.fn();
+    const onOpenChange = vi.fn();
+    const transport = makeMockTransport();
+
+    await renderDrawer(
+      <VoiceCallDrawer open onOpenChange={onOpenChange} companyId="company-1" channelId="ch-1" threadId="th-1" onSessionCompleted={onSessionCompleted} transport={transport} />,
+    );
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="voice-call-start"]')!.click(); });
+    await act(async () => { vi.advanceTimersByTime(3_000); });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(transport.disconnect).toHaveBeenCalledTimes(1);
+    expect(completeSpy).toHaveBeenCalledWith("company-1", "vs-1", { status: "cancelled", durationSec: 3 });
+    expect(onSessionCompleted).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("marks session failed and renders role=alert when transport.connect throws after createSession", async () => {
+    vi.spyOn(voiceRealtimeApi, "createSession").mockResolvedValue(CREATED);
+    const completeSpy = vi.spyOn(voiceRealtimeApi, "completeSession").mockResolvedValue({
+      session: { ...SESSION, status: "failed", durationSec: 0 },
+      alreadyFinalized: false, summaryMessageId: null, costEventId: null,
+    });
+    const transport = makeMockTransport();
+    (transport.connect as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("LiveKit room unreachable"));
+
+    await renderDrawer(
+      <VoiceCallDrawer open onOpenChange={vi.fn()} companyId="company-1" channelId="ch-1" threadId="th-1" transport={transport} />,
+    );
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="voice-call-start"]')!.click(); });
+
+    expect(completeSpy).toHaveBeenCalledWith("company-1", "vs-1", { status: "failed", durationSec: 0 });
+    expect(transport.disconnect).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="voice-call-unconfigured"]')).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("LiveKit room unreachable");
+  });
+
+  it("renders standard role=alert instead of unconfigured CTA on unrelated HTTP 400 validation errors", async () => {
+    vi.spyOn(voiceRealtimeApi, "createSession").mockRejectedValue(new ApiError("Invalid agentId", 400, null));
+
+    await renderDrawer(
+      <VoiceCallDrawer open onOpenChange={vi.fn()} companyId="company-1" channelId="ch-1" threadId="th-1" transport={makeMockTransport()} />,
+    );
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="voice-call-start"]')!.click(); });
+
+    expect(container.querySelector('[data-testid="voice-call-unconfigured"]')).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Invalid agentId");
+  });
+
+  it("does not steal focus back to Close button when busy or session state updates", async () => {
+    vi.spyOn(voiceRealtimeApi, "createSession").mockResolvedValue(CREATED);
+    vi.spyOn(voiceRealtimeApi, "completeSession").mockResolvedValue({
+      session: { ...SESSION, status: "cancelled", durationSec: 0 },
+      alreadyFinalized: false, summaryMessageId: null, costEventId: null,
+    });
+    const transport = makeMockTransport();
+
+    await renderDrawer(
+      <VoiceCallDrawer open onOpenChange={vi.fn()} companyId="company-1" channelId="ch-1" threadId="th-1" transport={transport} />,
+    );
+    const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="음성 통화 창 닫기"]')!;
+    expect(document.activeElement).toBe(closeBtn);
+
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="voice-call-start"]')!.click(); });
+    const muteBtn = container.querySelector<HTMLButtonElement>('[data-testid="voice-call-mute"]')!;
+    muteBtn.focus();
+    expect(document.activeElement).toBe(muteBtn);
+
+    await act(async () => { muteBtn.click(); });
+    expect(document.activeElement).toBe(muteBtn);
+    expect(document.activeElement).not.toBe(closeBtn);
+  });
 });
