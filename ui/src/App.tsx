@@ -264,8 +264,8 @@ function boardRoutes() {
       <Route path="missions" element={lazyRoute(<Missions />)} />
       <Route path="missions/:missionId" element={lazyRoute(<MissionDetail />)} />
       <Route path="scheduler" element={lazyRoute(<SchedulerConfig />)} />
-      {/* Legacy prefixed channel-config URL → 전역(프리픽스 없는) /channel-config 로 유도한다. */}
-      <Route path="channels" element={<Navigate to="/channel-config" replace />} />
+      <Route path="channels" element={lazyRoute(<CollabChannels />)} />
+      <Route path="channels/:channelId" element={lazyRoute(<CollabChannels />)} />
       <Route path="channel-config" element={<Navigate to="/channel-config" replace />} />
       <Route path="bots" element={lazyRoute(<EnterpriseBots />)} />
       <Route path="worktree/rules" element={lazyRoute(<WorktreeRules />)} />
