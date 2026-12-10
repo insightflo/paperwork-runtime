@@ -58,9 +58,8 @@ export function canDecideOwnerApproval(
   opts: { canAdmin?: boolean; viewerId?: string; viewerName?: string },
 ): boolean {
   if (opts.canAdmin) return true;
-  if (opts.viewerId && item.toOwnerUserId && item.toOwnerUserId === opts.viewerId) return true;
-  if (opts.viewerName && item.toOwnerName && item.toOwnerName === opts.viewerName) return true;
-  return false;
+  if (item.toOwnerUserId) return Boolean(opts.viewerId) && item.toOwnerUserId === opts.viewerId;
+  return Boolean(opts.viewerName && item.toOwnerName && item.toOwnerName === opts.viewerName);
 }
 
 export function ApprovalQueueDrawer({
@@ -90,7 +89,8 @@ export function ApprovalQueueDrawer({
     if (!onDecision || busyApprovalId !== null) return;
     if (!canDecideOwnerApproval(item, { canAdmin, viewerId, viewerName })) return;
     const trimmed = notes[item.id]?.trim();
-    void onDecision(item.id, decision, trimmed || undefined);
+    if (trimmed) void onDecision(item.id, decision, trimmed);
+    else void onDecision(item.id, decision);
   };
 
   useEffect(() => {

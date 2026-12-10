@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Bot, Monitor, Plus, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { Bot, Monitor, Plus, RefreshCw, X } from "lucide-react";
 import type { CompanySecret } from "@paperwork/shared";
 import type { BotTerminalTransport, EnterpriseBotCallableBy, EnterpriseBotTeam } from "../../api/enterprise-bots";
 import { CreateTeamInline } from "./CreateTeamInline";
@@ -11,7 +11,32 @@ import {
 
 const BACKDROP_CLASS = "fixed inset-0 z-50 flex items-center justify-center bg-foreground/45 p-4 backdrop-blur-[2px]";
 const FIELD_LABEL_CLASS = "font-medium text-foreground/85";
+const FOCUSABLE_SEL = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 export const ATTACH_BOT_DRAFT_KEY = "pw_attach_bot_draft";
+
+function useModalFocusTrap(ref: RefObject<HTMLDivElement | null>, onClose: () => void) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const prev = document.activeElement instanceof HTMLElement && !el.contains(document.activeElement) ? document.activeElement : null;
+    const list = () => Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SEL)).filter((n) => !n.hasAttribute("disabled") && !n.closest("[hidden],[inert]"));
+    (list()[0] ?? el).focus?.();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") { e.preventDefault(); closeRef.current(); return; }
+      if (e.key !== "Tab") return;
+      const items = list();
+      if (!items.length) { e.preventDefault(); return; }
+      const first = items[0]!, last = items[items.length - 1]!, cur = document.activeElement;
+      if (e.shiftKey && (cur === first || !el.contains(cur))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (cur === last || !el.contains(cur))) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); if (prev?.isConnected) prev.focus(); };
+  }, [ref]);
+}
 
 interface AttachConnectorDraft {
   name: string; kind: BotKind; callableBy: EnterpriseBotCallableBy; dataScope: DataScope;
@@ -38,9 +63,7 @@ export interface AttachConnectorModalProps {
   onClose: () => void; onSubmit: (payload: AttachBotSubmitPayload) => Promise<void>; onTeamCreated: (team: EnterpriseBotTeam) => void;
 }
 
-export function AttachConnectorModal({
-  secrets, teams, companyId, busy, onClose, onSubmit, onTeamCreated,
-}: AttachConnectorModalProps) {
+export function AttachConnectorModal({ secrets, teams, companyId, busy, onClose, onSubmit, onTeamCreated }: AttachConnectorModalProps) {
   const [initial] = useState<AttachConnectorDraft>(() => readAttachDraft());
   const [name, setName] = useState(initial.name);
   const [kind, setKind] = useState<BotKind>(initial.kind);
@@ -55,23 +78,17 @@ export function AttachConnectorModal({
   const [capabilitiesText, setCapabilitiesText] = useState(initial.capabilitiesText);
   const [teamId, setTeamId] = useState(initial.teamId);
   const [confirmClose, setConfirmClose] = useState(false);
-  const requiresTeam = kind === "team";
-  const teamMissing = requiresTeam && !teamId;
-  const isDirty = Boolean(
-    name.trim() || webhookUrl.trim() || agentId.trim() || capabilitiesText.trim() || teamId ||
-    newSecretName.trim() || newSecretValue || apiSecretId || secretMode !== "none" ||
-    kind !== "company" || callableBy !== "team" || dataScope !== "team",
-  );
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const requiresTeam = kind === "team", teamMissing = requiresTeam && !teamId;
+  const isDirty = Boolean(name.trim() || webhookUrl.trim() || agentId.trim() || capabilitiesText.trim() || teamId || newSecretName.trim() || newSecretValue || apiSecretId || secretMode !== "none" || kind !== "company" || callableBy !== "team" || dataScope !== "team");
 
   useEffect(() => {
     if (!isDirty) { clearAttachDraft(); return; }
     writeAttachDraft({ name, kind, callableBy, dataScope, webhookUrl, agentId, secretMode, apiSecretId, newSecretName, capabilitiesText, teamId });
   }, [isDirty, name, kind, callableBy, dataScope, webhookUrl, agentId, secretMode, apiSecretId, newSecretName, capabilitiesText, teamId]);
 
-  const requestClose = () => {
-    if (isDirty && !confirmClose) { setConfirmClose(true); return; }
-    onClose();
-  };
+  const requestClose = () => { if (isDirty && !confirmClose) { setConfirmClose(true); return; } onClose(); };
+  useModalFocusTrap(dialogRef, requestClose);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -92,7 +109,7 @@ export function AttachConnectorModal({
 
   return (
     <div className={BACKDROP_CLASS}>
-      <div role="dialog" aria-modal="true" aria-label="커넥터 연결" data-testid="attach-connector-modal" className={`${PANEL_CLASS} w-full max-w-lg space-y-4 p-5`}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="커넥터 연결" data-testid="attach-connector-modal" className={`${PANEL_CLASS} w-full max-w-lg space-y-4 p-5`}>
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2"><Bot className="h-4 w-4 text-primary" aria-hidden /><h2 className="text-sm font-semibold text-foreground">커넥터 연결</h2></div>
           <button type="button" aria-label="커넥터 연결 대화상자 닫기" onClick={requestClose} className={ACTION_BTN_CLASS}><X className="h-3.5 w-3.5" aria-hidden /></button>
@@ -109,48 +126,30 @@ export function AttachConnectorModal({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
-          <label className="block space-y-1">
-            <span className={FIELD_LABEL_CLASS}>봇 이름</span>
+          <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>봇 이름</span>
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="예: Research Copilot" aria-label="봇 이름" className={INPUT_CLASS} />
           </label>
-
           <div className="grid grid-cols-3 gap-2.5">
-            <label className="block space-y-1">
-              <span className={FIELD_LABEL_CLASS}>종류</span>
-              <select aria-label="봇 종류" value={kind} onChange={(e) => setKind(e.target.value as BotKind)} className={INPUT_CLASS}>
-                <option value="personal">personal</option><option value="team">team</option><option value="company">company</option>
-              </select>
+            <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>종류</span>
+              <select aria-label="봇 종류" value={kind} onChange={(e) => setKind(e.target.value as BotKind)} className={INPUT_CLASS}><option value="personal">personal</option><option value="team">team</option><option value="company">company</option></select>
             </label>
-            <label className="block space-y-1">
-              <span className={FIELD_LABEL_CLASS}>호출 권한</span>
-              <select aria-label="호출 권한" value={callableBy} onChange={(e) => setCallableBy(e.target.value as EnterpriseBotCallableBy)} className={INPUT_CLASS}>
-                <option value="self_only">self_only</option><option value="team">team</option><option value="company">company</option>
-              </select>
+            <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>호출 권한</span>
+              <select aria-label="호출 권한" value={callableBy} onChange={(e) => setCallableBy(e.target.value as EnterpriseBotCallableBy)} className={INPUT_CLASS}><option value="self_only">self_only</option><option value="team">team</option><option value="company">company</option></select>
             </label>
-            <label className="block space-y-1">
-              <span className={FIELD_LABEL_CLASS}>데이터 범위</span>
-              <select aria-label="데이터 범위" value={dataScope} onChange={(e) => setDataScope(e.target.value as DataScope)} className={INPUT_CLASS}>
-                <option value="self">self</option><option value="team">team</option><option value="company">company</option>
-              </select>
+            <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>데이터 범위</span>
+              <select aria-label="데이터 범위" value={dataScope} onChange={(e) => setDataScope(e.target.value as DataScope)} className={INPUT_CLASS}><option value="self">self</option><option value="team">team</option><option value="company">company</option></select>
             </label>
           </div>
-
           {requiresTeam && (
-            <label className="block space-y-1">
-              <span className={FIELD_LABEL_CLASS}>팀</span>
-              <select aria-label="봇 팀" value={teamId} onChange={(e) => setTeamId(e.target.value)} className={INPUT_CLASS}>
-                <option value="">팀 선택...</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
+            <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>팀</span>
+              <select aria-label="봇 팀" value={teamId} onChange={(e) => setTeamId(e.target.value)} className={INPUT_CLASS}><option value="">팀 선택...</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
             </label>
           )}
-
           <div className="grid grid-cols-2 gap-2.5">
-            <label className="block space-y-1">
-              <span className={FIELD_LABEL_CLASS}>웹훅 URL (선택)</span>
+            <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>웹훅 URL (선택)</span>
               <input type="url" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://bot.example.com/webhook" aria-label="웹훅 URL" className={INPUT_CLASS} />
             </label>
-            <label className="block space-y-1">
-              <span className={FIELD_LABEL_CLASS}>연결 에이전트 ID (선택)</span>
+            <label className="block space-y-1"><span className={FIELD_LABEL_CLASS}>연결 에이전트 ID (선택)</span>
               <input value={agentId} onChange={(e) => setAgentId(e.target.value)} placeholder="에이전트 UUID (선택)" aria-label="연결 에이전트 ID" className={INPUT_CLASS} />
             </label>
           </div>
@@ -198,18 +197,20 @@ export function AttachConnectorModal({
 export interface RegisterTerminalModalProps {
   busy: boolean; companyId: string; teams: EnterpriseBotTeam[]; teamsLoadError: string | null;
   onClose: () => void; onSubmit: (payload: RegisterTerminalSubmitPayload) => Promise<void>;
-  onTeamCreated: (team: EnterpriseBotTeam) => void;
+  onTeamCreated: (team: EnterpriseBotTeam) => void; onRetryTeams?: () => void;
 }
 
 export function RegisterTerminalModal({
-  busy, companyId, teams, teamsLoadError, onClose, onSubmit, onTeamCreated,
+  busy, companyId, teams, teamsLoadError, onClose, onSubmit, onTeamCreated, onRetryTeams,
 }: RegisterTerminalModalProps) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<TerminalKind>("personal_terminal");
   const [transport, setTransport] = useState<BotTerminalTransport>("outbound_wss");
   const [teamId, setTeamId] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
   const requiresTeam = kind === "worker_node";
   const teamMissing = requiresTeam && !teamId;
+  useModalFocusTrap(dialogRef, onClose);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -219,7 +220,7 @@ export function RegisterTerminalModal({
 
   return (
     <div className={BACKDROP_CLASS}>
-      <div role="dialog" aria-modal="true" aria-label="Register Terminal" data-testid="register-terminal-modal" className={`${PANEL_CLASS} w-full max-w-md space-y-4 p-5`}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Register Terminal" data-testid="register-terminal-modal" className={`${PANEL_CLASS} w-full max-w-md space-y-4 p-5`}>
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2"><Monitor className="h-4 w-4 text-primary" aria-hidden /><h2 className="text-sm font-semibold text-foreground">Register Terminal</h2></div>
           <button type="button" aria-label="Close Register Terminal dialog" onClick={onClose} className={ACTION_BTN_CLASS}><X className="h-3.5 w-3.5" aria-hidden /></button>
@@ -251,7 +252,12 @@ export function RegisterTerminalModal({
                 <option value="">Select a team...</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
               {teamsLoadError ? (
-                <span role="note" aria-live="polite" data-teams-error="true" className="text-[11px] text-destructive">Failed to load teams: {teamsLoadError}</span>
+                <div role="note" aria-live="polite" data-teams-error="true" className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-destructive">
+                  <span>Failed to load teams: {teamsLoadError}</span>
+                  <button type="button" data-retry-teams onClick={() => onRetryTeams?.()} className={ACTION_BTN_CLASS}>
+                    <RefreshCw className="h-3 w-3" aria-hidden />다시 시도
+                  </button>
+                </div>
               ) : teams.length === 0 ? (
                 <span role="note" aria-live="polite" data-teams-empty="true" className="text-[11px] text-amber-700 dark:text-amber-400">No teams found for this company. Create a team first.</span>
               ) : null}
