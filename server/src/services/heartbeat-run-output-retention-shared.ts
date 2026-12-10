@@ -12,6 +12,7 @@ import { logger } from "../middleware/logger.js";
 import { STORED_OUTPUT_TRUNCATE_THRESHOLD } from "./heartbeat-run-summary.js";
 import { TERMINAL_HEARTBEAT_RUN_STATUS_VALUES } from "./heartbeat-run-status.js";
 import { isDatabaseBackupFlightActive } from "./database-backup-flight-state.js";
+import { resolveRunOutputRetentionOverrides } from "./log-archive-config.js";
 
 export const DEFAULT_RUN_OUTPUT_RETENTION_DAYS = 7;
 
@@ -20,8 +21,14 @@ export type RunOutputRetentionSetting = {
   days: number;
 };
 
+export type RunOutputRetentionJobConfig = {
+  setting: RunOutputRetentionSetting;
+  intervalMs: number;
+  initialDelayMs: number;
+};
+
 /**
- * PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS 해석.
+ * PAPERWORK_RUN_OUTPUT_RETENTION_DAYS (> PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS) 해석.
  * - 미설정 → 기본 7일(활성).
  * - '0'·'off'·'false'(대소문자 무관) → 비활성.
  * - 숫자 1 이상 → 정수로 절사해 사용.
@@ -43,12 +50,25 @@ export function resolveRunOutputRetentionDays(
   }
   if (!Number.isFinite(parsed) || parsed < 1) {
     onInvalid?.(
-      `Invalid PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS '${text}'; ` +
+      `Invalid PAPERWORK_RUN_OUTPUT_RETENTION_DAYS '${text}'; ` +
         `falling back to default ${DEFAULT_RUN_OUTPUT_RETENTION_DAYS} days`,
     );
     return { enabled: true, days: DEFAULT_RUN_OUTPUT_RETENTION_DAYS };
   }
   return { enabled: true, days: Math.trunc(parsed) };
+}
+
+export function resolveRunOutputRetentionJobConfig(
+  opts: { env?: NodeJS.ProcessEnv; envRaw?: string; intervalMs?: number; initialDelayMs?: number } = {},
+  onInvalid?: (reason: string) => void,
+): RunOutputRetentionJobConfig {
+  const overrides = resolveRunOutputRetentionOverrides(opts.env);
+  const raw = opts.envRaw !== undefined ? opts.envRaw : overrides.retentionDaysRaw;
+  return {
+    setting: resolveRunOutputRetentionDays(raw, onInvalid),
+    intervalMs: opts.intervalMs ?? overrides.intervalMs,
+    initialDelayMs: opts.initialDelayMs ?? overrides.initialDelayMs,
+  };
 }
 
 export function extractRows(result: unknown): Record<string, unknown>[] {
