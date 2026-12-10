@@ -223,4 +223,44 @@ describe("EndpointBotPairingCard", () => {
     await click('button[aria-label="Windows"]');
     expect(container.querySelector<HTMLInputElement>('input[aria-label="허용 작업 폴더"]')?.placeholder).toBe("C:\\Users\\me\\Projects");
   });
+
+  it("renders desktop deep-link on macOS and Windows only when pairing code is active and unexpired", async () => {
+    const origin = window.location.origin;
+    const expectedHref = `paperwork-bot://pair?server=${encodeURIComponent(origin)}&code=ABCD23`;
+    const expiresAtMs = Date.now() + 300_000;
+
+    await renderCard(
+      <EndpointBotPairingCard pairingCode="ABCD23" pairingExpiresAtMs={expiresAtMs} onIssuePairingCode={vi.fn()} />,
+    );
+    const macLink = container.querySelector<HTMLAnchorElement>("a[data-desktop-deep-link]");
+    expect(macLink?.getAttribute("href")).toBe(expectedHref);
+    expect(macLink?.textContent).toContain("데스크톱 앱으로 연결");
+    expect(macLink?.getAttribute("href")).not.toContain("token=");
+    expect(macLink?.getAttribute("href")).not.toContain("secret=");
+
+    await click('button[aria-label="Windows"]');
+    const winLink = container.querySelector<HTMLAnchorElement>("a[data-desktop-deep-link]");
+    expect(winLink?.getAttribute("href")).toBe(expectedHref);
+    expect(winLink?.getAttribute("href")).not.toContain("token=");
+    expect(winLink?.getAttribute("href")).not.toContain("secret=");
+
+    await click('button[aria-label="모바일 (iOS · Android)"]');
+    expect(container.querySelector("a[data-desktop-deep-link]")).toBeNull();
+
+    await click('button[aria-label="macOS"]');
+    await act(async () => root!.render(
+      <EndpointBotPairingCard pairingCode="ABCD23" pairingExpiresAtMs={Date.now() - 1_000} onIssuePairingCode={vi.fn()} />,
+    ));
+    expect(container.querySelector("a[data-desktop-deep-link]")).toBeNull();
+
+    await act(async () => root!.render(
+      <EndpointBotPairingCard pairingCode="   " pairingExpiresAtMs={expiresAtMs} onIssuePairingCode={vi.fn()} />,
+    ));
+    expect(container.querySelector("a[data-desktop-deep-link]")).toBeNull();
+
+    await act(async () => root!.render(
+      <EndpointBotPairingCard pairingCode={null} pairingExpiresAtMs={expiresAtMs} onIssuePairingCode={vi.fn()} />,
+    ));
+    expect(container.querySelector("a[data-desktop-deep-link]")).toBeNull();
+  });
 });

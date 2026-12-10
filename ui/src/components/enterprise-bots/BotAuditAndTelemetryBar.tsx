@@ -120,7 +120,7 @@ export function BotAuditDrilldownBar({ entries, bots, terminals, onExport }: Bot
       aria-label="감사 로그 드릴다운 및 사용량 안내"
       className={`${PANEL_CLASS} flex flex-wrap items-center justify-between gap-2.5 bg-card px-3 py-2 text-xs text-foreground`}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
           <Activity className="h-3.5 w-3.5 text-primary" aria-hidden />
           감사 드릴다운
@@ -130,7 +130,7 @@ export function BotAuditDrilldownBar({ entries, bots, terminals, onExport }: Bot
           data-audit-target-filter
           value={targetFilter}
           onChange={(e) => { setTargetFilter(e.target.value); setExportStatus(null); }}
-          className="h-7 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-7 min-w-0 max-w-full rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <option value="">전체 대상 ({entries.length})</option>
           {bots.length > 0 && (
@@ -149,7 +149,7 @@ export function BotAuditDrilldownBar({ entries, bots, terminals, onExport }: Bot
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
         <span
           data-usage-pending
           className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground"
