@@ -72,7 +72,7 @@ import {
   assertActorCanModifyGroupMembers,
   assertCanManagePermissionGrantTarget,
   assertUsersManagePermissionsNotRequested,
-  permissionKeysFromDefaultsPayload,
+  grantsFromDefaultsPayload,
 } from "../services/access-rbac-guards.js";
 import {
   agentJoinGrantsFromDefaults,
@@ -673,9 +673,9 @@ export function accessRoutes(
     if (requestedRole.explicit) {
       await assertCanManageTargetMemberRole(input.req, input.companyId, requestedRole.role);
     }
-    const humanGrantKeys = permissionKeysFromDefaultsPayload(input.defaultsPayload ?? null, "human");
-    assertUsersManagePermissionsNotRequested(humanGrantKeys);
-    await assertActorCanGrantPermissions(access, input.companyId, input.req.actor, humanGrantKeys);
+    const humanGrants = grantsFromDefaultsPayload(input.defaultsPayload ?? null, "human");
+    assertUsersManagePermissionsNotRequested(humanGrants.map((grant) => grant.permissionKey));
+    await assertActorCanGrantPermissions(access, input.companyId, input.req.actor, humanGrants);
     const normalizedTargetEmail = normalizeInviteTargetEmail(
       input.targetEmail,
       input.allowedJoinTypes,
@@ -1588,12 +1588,7 @@ export function accessRoutes(
         actor: req.actor,
         targetCurrentRole: target.membershipRole,
       });
-      await assertActorCanGrantPermissions(
-        access,
-        companyId,
-        req.actor,
-        (req.body.grants ?? []).map((grant: { permissionKey: string }) => grant.permissionKey),
-      );
+      await assertActorCanGrantPermissions(access, companyId, req.actor, req.body.grants ?? []);
       const updated = await access.setMemberPermissions(
         companyId,
         memberId,
@@ -1834,9 +1829,9 @@ export function accessRoutes(
       const groupId = req.params.groupId as string;
       await assertCompanyPermission(req, companyId, "users:manage_permissions");
       if (!(await access.getGroup(companyId, groupId))) throw notFound("Permission group not found");
-      const grantKeys = (req.body.grants ?? []).map((grant: { permissionKey: string }) => grant.permissionKey);
-      assertUsersManagePermissionsNotRequested(grantKeys);
-      await assertActorCanGrantPermissions(access, companyId, req.actor, grantKeys);
+      const grants = req.body.grants ?? [];
+      assertUsersManagePermissionsNotRequested(grants.map((grant: { permissionKey: string }) => grant.permissionKey));
+      await assertActorCanGrantPermissions(access, companyId, req.actor, grants);
       await access.setPrincipalGrants(companyId, "group", groupId, req.body.grants ?? [], req.actor.userId ?? null);
       await logActivity(db, {
         companyId,

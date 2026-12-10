@@ -645,8 +645,8 @@ export function accessService(db: Db) {
 
   return {
     isInstanceAdmin,
-    canUser,
-    hasPermission,
+    canUser, canUserInScope, canCoverGrant,
+    hasPermission, hasPermissionInScope,
     getMembership,
     getMemberById,
     ensureMembership,
