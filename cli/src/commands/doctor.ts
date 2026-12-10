@@ -14,6 +14,7 @@ import {
   storageCheck,
   type CheckResult,
 } from "../checks/index.js";
+import { hostRuntimeCheck } from "../checks/host-runtime-check.js";
 import { loadPaperclipEnvFile } from "../config/env.js";
 import { printPaperclipCliBanner } from "../utils/banner.js";
 
@@ -23,25 +24,50 @@ const STATUS_ICON = {
   fail: pc.red("✗"),
 } as const;
 
+export interface DoctorJsonReport {
+  ok: boolean;
+  checks: Array<{
+    name: string;
+    status: CheckResult["status"];
+    message: string;
+    canRepair: boolean;
+    repairHint?: string;
+  }>;
+  remediationHints: Array<{
+    check: string;
+    status: "warn" | "fail";
+    hint: string;
+  }>;
+}
+
 export async function doctor(opts: {
   config?: string;
   repair?: boolean;
   yes?: boolean;
+  json?: boolean;
 }): Promise<{ passed: number; warned: number; failed: number }> {
-  printPaperclipCliBanner();
-  p.intro(pc.bgCyan(pc.black(" paperwork doctor ")));
+  const jsonMode = Boolean(opts.json);
+  if (!jsonMode) {
+    printPaperclipCliBanner();
+    p.intro(pc.bgCyan(pc.black(" paperwork doctor ")));
+  }
 
   const configPath = resolveConfigPath(opts.config);
   loadPaperclipEnvFile(configPath);
   const results: CheckResult[] = [];
 
+  // 0. Host runtime check (Node >=24, pnpm >=9.15, writable data dir, disk)
+  const hostResult = hostRuntimeCheck(configPath);
+  results.push(hostResult);
+  if (!jsonMode) printResult(hostResult);
+
   // 1. Config check (must pass before others)
   const cfgResult = configCheck(opts.config);
   results.push(cfgResult);
-  printResult(cfgResult);
+  if (!jsonMode) printResult(cfgResult);
 
   if (cfgResult.status === "fail") {
-    return printSummary(results);
+    return finishDoctor(results, jsonMode);
   }
 
   let config: PaperclipConfig;
@@ -56,14 +82,14 @@ export async function doctor(opts: {
       repairHint: "Run `paperwork configure --section database` or `paperwork onboard`",
     };
     results.push(readResult);
-    printResult(readResult);
-    return printSummary(results);
+    if (!jsonMode) printResult(readResult);
+    return finishDoctor(results, jsonMode);
   }
 
   // 2. Deployment/auth mode check
   const deploymentAuthResult = deploymentAuthCheck(config);
   results.push(deploymentAuthResult);
-  printResult(deploymentAuthResult);
+  if (!jsonMode) printResult(deploymentAuthResult);
 
   // 3. Agent JWT check
   results.push(
@@ -104,7 +130,7 @@ export async function doctor(opts: {
   // 7. LLM check
   const llmResult = await llmCheck(config);
   results.push(llmResult);
-  printResult(llmResult);
+  if (!jsonMode) printResult(llmResult);
 
   // 8. Log directory check
   results.push(
@@ -118,10 +144,10 @@ export async function doctor(opts: {
   // 9. Port check
   const portResult = await portCheck(config);
   results.push(portResult);
-  printResult(portResult);
+  if (!jsonMode) printResult(portResult);
 
   // Summary
-  return printSummary(results);
+  return finishDoctor(results, jsonMode);
 }
 
 function printResult(result: CheckResult): void {
@@ -134,13 +160,14 @@ function printResult(result: CheckResult): void {
 
 async function maybeRepair(
   result: CheckResult,
-  opts: { repair?: boolean; yes?: boolean },
+  opts: { repair?: boolean; yes?: boolean; json?: boolean },
 ): Promise<boolean> {
   if (result.status === "pass" || !result.canRepair || !result.repair) return false;
   if (!opts.repair) return false;
 
-  let shouldRepair = opts.yes;
+  let shouldRepair = Boolean(opts.yes);
   if (!shouldRepair) {
+    if (opts.json) return false;
     const answer = await p.confirm({
       message: `Repair "${result.name}"?`,
       initialValue: true,
@@ -152,10 +179,12 @@ async function maybeRepair(
   if (shouldRepair) {
     try {
       await result.repair();
-      p.log.success(`Repaired: ${result.name}`);
+      if (!opts.json) p.log.success(`Repaired: ${result.name}`);
       return true;
     } catch (err) {
-      p.log.error(`Repair failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (!opts.json) {
+        p.log.error(`Repair failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
   return false;
@@ -164,10 +193,10 @@ async function maybeRepair(
 async function runRepairableCheck(input: {
   run: () => CheckResult | Promise<CheckResult>;
   configPath: string;
-  opts: { repair?: boolean; yes?: boolean };
+  opts: { repair?: boolean; yes?: boolean; json?: boolean };
 }): Promise<CheckResult> {
   let result = await input.run();
-  printResult(result);
+  if (!input.opts.json) printResult(result);
 
   const repaired = await maybeRepair(result, input.opts);
   if (!repaired) return result;
@@ -175,14 +204,46 @@ async function runRepairableCheck(input: {
   // Repairs may create/update the adjacent .env file or other local resources.
   loadPaperclipEnvFile(input.configPath);
   result = await input.run();
-  printResult(result);
+  if (!input.opts.json) printResult(result);
   return result;
 }
 
-function printSummary(results: CheckResult[]): { passed: number; warned: number; failed: number } {
+function finishDoctor(
+  results: CheckResult[],
+  jsonMode: boolean,
+): { passed: number; warned: number; failed: number } {
   const passed = results.filter((r) => r.status === "pass").length;
   const warned = results.filter((r) => r.status === "warn").length;
   const failed = results.filter((r) => r.status === "fail").length;
+
+  if (jsonMode) {
+    const report: DoctorJsonReport = {
+      ok: failed === 0,
+      checks: results.map((r) => ({
+        name: r.name,
+        status: r.status,
+        message: r.message,
+        canRepair: Boolean(r.canRepair),
+        ...(r.repairHint ? { repairHint: r.repairHint } : {}),
+      })),
+      remediationHints: results
+        .filter((r): r is CheckResult & { status: "warn" | "fail"; repairHint: string } =>
+          r.status !== "pass" && Boolean(r.repairHint),
+        )
+        .map((r) => ({ check: r.name, status: r.status, hint: r.repairHint })),
+    };
+    console.log(JSON.stringify(report, null, 2));
+    return { passed, warned, failed };
+  }
+
+  return printSummary(results, { passed, warned, failed });
+}
+
+function printSummary(
+  _results: CheckResult[],
+  counts: { passed: number; warned: number; failed: number },
+): { passed: number; warned: number; failed: number } {
+  const { passed, warned, failed } = counts;
 
   const parts: string[] = [];
   parts.push(pc.green(`${passed} passed`));

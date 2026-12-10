@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import { Command } from "commander";
+import { assertSupportedNodeVersion } from "./checks/node-version-check.js";
 import { onboard } from "./commands/onboard.js";
 import { doctor } from "./commands/doctor.js";
 import { envCommand } from "./commands/env.js";
@@ -20,6 +22,21 @@ import { loadPaperclipEnvFile } from "./config/env.js";
 import { registerWorktreeCommands } from "./commands/worktree.js";
 import { registerClientAuthCommands } from "./commands/client/auth.js";
 
+function readCliVersion(): string {
+  try {
+    const pkgRaw = fs.readFileSync(new URL("../package.json", import.meta.url), "utf8");
+    const parsed = JSON.parse(pkgRaw) as { version?: unknown };
+    if (typeof parsed.version === "string" && parsed.version.trim().length > 0) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fallback if package.json cannot be read
+  }
+  return "0.0.0";
+}
+
+assertSupportedNodeVersion();
+
 const program = new Command();
 const DATA_DIR_OPTION_HELP =
   "Paperwork data directory root (isolates state from ~/.paperclip)";
@@ -27,7 +44,7 @@ const DATA_DIR_OPTION_HELP =
 program
   .name("paperwork")
   .description("Paperwork CLI — setup, diagnose, and configure your instance")
-  .version("0.2.7");
+  .version(readCliVersion());
 
 program.hook("preAction", (_thisCommand, actionCommand) => {
   const options = actionCommand.optsWithGlobals() as DataDirOptionLike;
@@ -54,10 +71,16 @@ program
   .option("-c, --config <path>", "Path to config file")
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("--repair", "Attempt to repair issues automatically")
-  .alias("--fix")
+  .option("--fix", "Alias for --repair")
+  .option("--json", "Output diagnostic report as JSON")
   .option("-y, --yes", "Skip repair confirmation prompts")
   .action(async (opts) => {
-    await doctor(opts);
+    await doctor({
+      config: opts.config,
+      repair: Boolean(opts.repair || opts.fix),
+      yes: Boolean(opts.yes),
+      json: Boolean(opts.json),
+    });
   });
 
 program
