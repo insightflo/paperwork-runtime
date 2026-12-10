@@ -3,6 +3,7 @@ import type {
   CompanyMembership,
   JoinRequest,
   PermissionKey,
+  PermissionScope,
   PrincipalPermissionGrant,
 } from "@paperwork/shared";
 import type { CompanyUserSearchResult } from "@paperwork/shared";
@@ -101,7 +102,8 @@ type CompanyInviteCreated = {
 
 export type AccessGrantInput = {
   permissionKey: PermissionKey;
-  scope?: Record<string, unknown> | null;
+  scope?: PermissionScope | null;
+  scopeKey?: string;
 };
 
 export type PermissionGroup = {
