@@ -1,4 +1,5 @@
 import { api, request } from "./client";
+import { buildCreateBotPayload } from "./enterprise-bots-admin";
 
 /**
  * Typed client for `server/src/routes/enterprise-bots.ts` (enterprise bot terminals + channel relay).
@@ -73,25 +74,13 @@ export interface EnterpriseBotAuditEvent {
 export interface EnterpriseBotAuditResponse { events: EnterpriseBotAuditEvent[] }
 
 export interface EnterpriseBotRecord {
-  id: string;
-  companyId?: string;
-  name: string;
-  kind: EnterpriseBotKind;
-  status: EnterpriseBotStatus;
-  callableBy: EnterpriseBotCallableBy | "owner";
-  dataScope?: BotCapabilityDataScope;
-  capabilities?: string[];
-  ownerUserId?: string | null;
-  ownerName?: string | null;
-  teamId?: string | null;
-  webhookUrl?: string | null;
-  apiSecretId?: string | null;
-  lastPingAt?: string | null;
-  lastPingStatus?: string | null;
-  lastPingLatencyMs?: number | null;
-  healthHistory?: HealthSample[] | null;
-  createdAt?: string;
-  updatedAt?: string;
+  id: string; companyId?: string; name: string; kind: EnterpriseBotKind; status: EnterpriseBotStatus;
+  callableBy: EnterpriseBotCallableBy | "owner"; dataScope?: BotCapabilityDataScope;
+  capabilities?: Array<string | BotCapabilityMatrixEntry>;
+  ownerUserId?: string | null; ownerName?: string | null; teamId?: string | null; agentId?: string | null;
+  webhookUrl?: string | null; tokenSecretId?: string | null; apiSecretId?: string | null; hasInboundToken?: boolean;
+  lastPingAt?: string | null; lastPingStatus?: string | null; lastPingLatencyMs?: number | null;
+  healthHistory?: HealthSample[] | null; createdAt?: string; updatedAt?: string;
 }
 
 export interface EnterpriseBotSnapshotTerminal extends BotTerminal {
@@ -128,15 +117,11 @@ export interface EnterpriseBotsSnapshot {
 }
 
 export interface CreateBotInput {
-  name: string;
-  kind: EnterpriseBotKind;
-  callableBy: EnterpriseBotCallableBy;
-  dataScope: BotCapabilityDataScope;
-  webhookUrl?: string | null;
-  apiSecretId?: string | null;
-  capabilities?: string[];
-  teamId?: string | null;
-  ownerUserId?: string | null;
+  name: string; kind: EnterpriseBotKind; callableBy: EnterpriseBotCallableBy;
+  dataScope?: BotCapabilityDataScope; webhookUrl?: string | null;
+  tokenSecretId?: string | null; apiSecretId?: string | null; agentId?: string | null;
+  mintInboundToken?: boolean; capabilities?: Array<string | BotCapabilityMatrixEntry>;
+  teamId?: string | null; ownerUserId?: string | null;
 }
 
 export interface CreateBotResponse {
@@ -146,14 +131,10 @@ export interface CreateBotResponse {
 }
 
 export interface UpdateBotInput {
-  name?: string;
-  kind?: EnterpriseBotKind;
-  status?: EnterpriseBotStatus;
-  callableBy?: EnterpriseBotCallableBy;
-  dataScope?: BotCapabilityDataScope;
-  webhookUrl?: string | null;
-  apiSecretId?: string | null;
-  capabilities?: string[];
+  name?: string; kind?: EnterpriseBotKind; status?: EnterpriseBotStatus; callableBy?: EnterpriseBotCallableBy;
+  dataScope?: BotCapabilityDataScope; webhookUrl?: string | null;
+  tokenSecretId?: string | null; apiSecretId?: string | null; agentId?: string | null;
+  rotateInboundToken?: boolean; capabilities?: Array<string | BotCapabilityMatrixEntry>;
 }
 
 export interface PingBotResponse {
@@ -314,9 +295,9 @@ export const enterpriseBotsApi = {
     );
   },
 
-  /** `POST /companies/:companyId/bots` → 201 `{ bot, inboundToken? }`. */
+  /** `POST /companies/:companyId/bots` → 201 `{ bot, inboundToken? }` (strict server payload). */
   createBot: (companyId: string, body: CreateBotInput) =>
-    api.post<CreateBotResponse>(`${BASE}/companies/${encodeURIComponent(companyId)}/bots`, body),
+    api.post<CreateBotResponse>(`${BASE}/companies/${encodeURIComponent(companyId)}/bots`, buildCreateBotPayload(body)),
 
   /** `PATCH /companies/:companyId/bots/:botId` → 200 `{ bot }`. */
   updateBot: (companyId: string, botId: string, patch: UpdateBotInput) =>

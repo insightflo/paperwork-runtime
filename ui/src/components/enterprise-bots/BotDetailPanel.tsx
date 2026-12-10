@@ -1,29 +1,17 @@
-import { useMemo, type ReactNode } from "react";
-import { Activity, Bot, Lock, Pause, Play, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Activity, Bot, KeyRound, Lock, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
 import type { BotCapabilityMatrixEntry, HealthSample, PingBotResponse } from "../../api/enterprise-bots";
 import { BotHealthSparkline } from "./BotHealthSparkline";
 import { CapabilityMatrix } from "./CapabilityMatrix";
 import {
-  ACTION_BTN_CLASS,
-  DANGER_BTN_CLASS,
-  FIELD_GRID_CLASS,
-  STATUS_DOT_CLASS,
-  statusTone,
-  toCapabilityRules,
-  type CallableBy,
-  type DataScope,
-  type EnterpriseBot,
+  ACTION_BTN_CLASS, DANGER_BTN_CLASS, FIELD_GRID_CLASS, PRIMARY_BTN_CLASS,
+  STATUS_DOT_CLASS, statusTone, toCapabilityRules,
+  type CallableBy, type DataScope, type EnterpriseBot,
 } from "./enterprise-bots-view-types";
 
 export function StatusPill({
-  children,
-  dot,
-  tone = "neutral",
-}: {
-  children: ReactNode;
-  dot: string;
-  tone?: "live" | "warn" | "neutral";
-}) {
+  children, dot, tone = "neutral",
+}: { children: ReactNode; dot: string; tone?: "live" | "warn" | "neutral" }) {
   const toneClass =
     tone === "live"
       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300"
@@ -78,7 +66,7 @@ export function DetailSectionTitle({ children }: { children: ReactNode }) {
 }
 
 export interface BotDetailPanelProps {
-  bot?: EnterpriseBot;
+  bot?: EnterpriseBot & { tokenSecretId?: string | null; agentId?: string | null };
   canAdmin: boolean;
   pingResult?: PingBotResponse;
   extraSamples?: HealthSample[];
@@ -87,20 +75,19 @@ export interface BotDetailPanelProps {
   onToggleStatus?: (bot: EnterpriseBot) => void;
   onSaveCapabilities?: (botId: string, capabilities: BotCapabilityMatrixEntry[]) => void;
   onRevoke?: (botId: string) => void;
+  onRotateToken?: (botId: string) => void;
+  onRestoreBot?: (botId: string) => void;
 }
 
 export function BotDetailPanel({
-  bot,
-  canAdmin,
-  pingResult,
-  extraSamples,
-  busyAction,
-  onPing,
-  onToggleStatus,
-  onSaveCapabilities,
-  onRevoke,
+  bot, canAdmin, pingResult, extraSamples, busyAction,
+  onPing, onToggleStatus, onSaveCapabilities, onRevoke, onRotateToken, onRestoreBot,
 }: BotDetailPanelProps) {
+  const [confirmRotate, setConfirmRotate] = useState(false);
   const capabilityRules = useMemo(() => (bot ? toCapabilityRules(bot) : []), [bot]);
+
+  useEffect(() => { setConfirmRotate(false); }, [bot?.id]);
+
   if (!bot) {
     return (
       <div data-testid="enterprise-bot-detail">
@@ -108,17 +95,28 @@ export function BotDetailPanel({
       </div>
     );
   }
+
   const isPaused = bot.status === "paused";
   const isRevoked = bot.status === "revoked";
   const combinedSamples = [...(bot.healthHistory ?? []), ...(extraSamples ?? [])].slice(-20);
+  const tokenSecretId = bot.tokenSecretId ?? bot.apiSecretId ?? null;
   const rows: [string, ReactNode][] = [
     ["Kind", <KindTag>{bot.kind}</KindTag>],
     ["Owner", bot.ownerName],
     ["Security", <SecurityBadge callableBy={bot.callableBy} dataScope={bot.dataScope} />],
   ];
-  if (bot.webhookUrl) {
-    rows.push(["Webhook", <span className="font-mono text-[11px]">{bot.webhookUrl}</span>]);
+  if (bot.webhookUrl) rows.push(["Webhook", <span className="font-mono text-[11px]">{bot.webhookUrl}</span>]);
+  if (bot.agentId) rows.push(["Agent", <span data-agent-id className="font-mono text-[11px]">{bot.agentId}</span>]);
+  if (tokenSecretId) rows.push(["Token Secret", <span data-token-secret className="font-mono text-[11px]">{tokenSecretId}</span>]);
+  if (bot.lastPingStatus) {
+    rows.push([
+      "Last Ping",
+      <span data-last-ping-status className="font-mono text-[11px]">
+        {bot.lastPingStatus}{bot.lastPingLatencyMs != null ? ` · ${bot.lastPingLatencyMs}ms` : ""}
+      </span>,
+    ]);
   }
+
   return (
     <div data-testid="enterprise-bot-detail" className="space-y-3.5">
       <div className="flex items-start gap-2.5 border-b border-border pb-3">
@@ -132,35 +130,58 @@ export function BotDetailPanel({
         <span className="font-medium text-primary">{bot.dataScope}</span> data only.
       </p>
       <div className="flex flex-wrap items-center gap-2" aria-label="Bot actions">
-        <button
-          type="button"
-          disabled={!onPing || isRevoked || busyAction !== null}
-          onClick={() => onPing?.(bot.id)}
-          className={ACTION_BTN_CLASS}
-        >
-          <Activity className="h-3.5 w-3.5" aria-hidden />
-          Test Ping
+        <button type="button" disabled={!onPing || isRevoked || busyAction !== null} onClick={() => onPing?.(bot.id)} className={ACTION_BTN_CLASS}>
+          <Activity className="h-3.5 w-3.5" aria-hidden />Test Ping
         </button>
         <BotHealthSparkline samples={combinedSamples} slots={20} width={112} height={24} />
-        <button
-          type="button"
-          disabled={!onToggleStatus || isRevoked || busyAction !== null}
-          onClick={() => onToggleStatus?.(bot)}
-          className={ACTION_BTN_CLASS}
-        >
+        <button type="button" disabled={!onToggleStatus || isRevoked || busyAction !== null} onClick={() => onToggleStatus?.(bot)} className={ACTION_BTN_CLASS}>
           {isPaused ? <Play className="h-3.5 w-3.5" aria-hidden /> : <Pause className="h-3.5 w-3.5" aria-hidden />}
           {isPaused ? "Resume" : "Pause"}
         </button>
-        <button
-          type="button"
-          disabled={!onRevoke || isRevoked || busyAction !== null}
-          onClick={() => onRevoke?.(bot.id)}
-          className={DANGER_BTN_CLASS}
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          Revoke
-        </button>
+        {!isRevoked && (
+          <button
+            type="button"
+            data-rotate-token
+            disabled={!onRotateToken || busyAction !== null}
+            onClick={() => setConfirmRotate((v) => !v)}
+            className={ACTION_BTN_CLASS}
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden />인바운드 토큰 재발급
+          </button>
+        )}
+        {isRevoked ? (
+          <button
+            type="button"
+            data-restore-bot
+            disabled={!onRestoreBot || busyAction !== null}
+            onClick={() => onRestoreBot?.(bot.id)}
+            className={PRIMARY_BTN_CLASS}
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden />봇 복구
+          </button>
+        ) : (
+          <button type="button" disabled={!onRevoke || busyAction !== null} onClick={() => onRevoke?.(bot.id)} className={DANGER_BTN_CLASS}>
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />Revoke
+          </button>
+        )}
       </div>
+      {confirmRotate && !isRevoked && (
+        <div data-rotate-confirm role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-300">
+          <span>새 토큰을 발급하면 기존 인바운드 토큰은 즉시 무효화됩니다.</span>
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => setConfirmRotate(false)} className={ACTION_BTN_CLASS}>취소</button>
+            <button
+              type="button"
+              data-confirm-rotate-token
+              disabled={busyAction !== null}
+              onClick={() => { setConfirmRotate(false); onRotateToken?.(bot.id); }}
+              className={PRIMARY_BTN_CLASS}
+            >
+              재발급 확인
+            </button>
+          </div>
+        </div>
+      )}
       {pingResult && (
         <div
           data-ping-result

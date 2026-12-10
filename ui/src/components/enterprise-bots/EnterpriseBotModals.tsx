@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Bot, Monitor, Plus, X } from "lucide-react";
 import type { CompanySecret } from "@paperwork/shared";
 import type { BotTerminalTransport, EnterpriseBotCallableBy, EnterpriseBotTeam } from "../../api/enterprise-bots";
@@ -11,33 +11,67 @@ import {
 
 const BACKDROP_CLASS = "fixed inset-0 z-50 flex items-center justify-center bg-foreground/45 p-4 backdrop-blur-[2px]";
 const FIELD_LABEL_CLASS = "font-medium text-foreground/85";
+export const ATTACH_BOT_DRAFT_KEY = "pw_attach_bot_draft";
+
+interface AttachConnectorDraft {
+  name: string; kind: BotKind; callableBy: EnterpriseBotCallableBy; dataScope: DataScope;
+  webhookUrl: string; agentId: string; secretMode: "none" | "existing" | "new";
+  apiSecretId: string; newSecretName: string; capabilitiesText: string; teamId: string;
+}
+
+const DEFAULT_DRAFT: AttachConnectorDraft = {
+  name: "", kind: "company", callableBy: "team", dataScope: "team", webhookUrl: "", agentId: "",
+  secretMode: "none", apiSecretId: "", newSecretName: "", capabilitiesText: "", teamId: "",
+};
+
+function readAttachDraft(): AttachConnectorDraft {
+  try {
+    const raw = typeof window !== "undefined" ? window.sessionStorage.getItem(ATTACH_BOT_DRAFT_KEY) : null;
+    return raw ? { ...DEFAULT_DRAFT, ...(JSON.parse(raw) as Partial<AttachConnectorDraft>) } : DEFAULT_DRAFT;
+  } catch { return DEFAULT_DRAFT; }
+}
+const writeAttachDraft = (d: AttachConnectorDraft) => { try { window.sessionStorage.setItem(ATTACH_BOT_DRAFT_KEY, JSON.stringify(d)); } catch { /* ignore */ } };
+const clearAttachDraft = () => { try { window.sessionStorage.removeItem(ATTACH_BOT_DRAFT_KEY); } catch { /* ignore */ } };
 
 export interface AttachConnectorModalProps {
-  secrets: CompanySecret[];
-  teams: EnterpriseBotTeam[];
-  companyId: string;
-  busy: boolean;
-  onClose: () => void;
-  onSubmit: (payload: AttachBotSubmitPayload) => Promise<void>;
-  onTeamCreated: (team: EnterpriseBotTeam) => void;
+  secrets: CompanySecret[]; teams: EnterpriseBotTeam[]; companyId: string; busy: boolean;
+  onClose: () => void; onSubmit: (payload: AttachBotSubmitPayload) => Promise<void>; onTeamCreated: (team: EnterpriseBotTeam) => void;
 }
 
 export function AttachConnectorModal({
   secrets, teams, companyId, busy, onClose, onSubmit, onTeamCreated,
 }: AttachConnectorModalProps) {
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<BotKind>("company");
-  const [callableBy, setCallableBy] = useState<EnterpriseBotCallableBy>("team");
-  const [dataScope, setDataScope] = useState<DataScope>("team");
-  const [webhookUrl, setWebhookUrl] = useState("");
-  const [secretMode, setSecretMode] = useState<"none" | "existing" | "new">("none");
-  const [apiSecretId, setApiSecretId] = useState("");
-  const [newSecretName, setNewSecretName] = useState("");
+  const [initial] = useState<AttachConnectorDraft>(() => readAttachDraft());
+  const [name, setName] = useState(initial.name);
+  const [kind, setKind] = useState<BotKind>(initial.kind);
+  const [callableBy, setCallableBy] = useState<EnterpriseBotCallableBy>(initial.callableBy);
+  const [dataScope, setDataScope] = useState<DataScope>(initial.dataScope);
+  const [webhookUrl, setWebhookUrl] = useState(initial.webhookUrl);
+  const [agentId, setAgentId] = useState(initial.agentId);
+  const [secretMode, setSecretMode] = useState<"none" | "existing" | "new">(initial.secretMode);
+  const [apiSecretId, setApiSecretId] = useState(initial.apiSecretId);
+  const [newSecretName, setNewSecretName] = useState(initial.newSecretName);
   const [newSecretValue, setNewSecretValue] = useState("");
-  const [capabilitiesText, setCapabilitiesText] = useState("");
-  const [teamId, setTeamId] = useState("");
+  const [capabilitiesText, setCapabilitiesText] = useState(initial.capabilitiesText);
+  const [teamId, setTeamId] = useState(initial.teamId);
+  const [confirmClose, setConfirmClose] = useState(false);
   const requiresTeam = kind === "team";
   const teamMissing = requiresTeam && !teamId;
+  const isDirty = Boolean(
+    name.trim() || webhookUrl.trim() || agentId.trim() || capabilitiesText.trim() || teamId ||
+    newSecretName.trim() || newSecretValue || apiSecretId || secretMode !== "none" ||
+    kind !== "company" || callableBy !== "team" || dataScope !== "team",
+  );
+
+  useEffect(() => {
+    if (!isDirty) { clearAttachDraft(); return; }
+    writeAttachDraft({ name, kind, callableBy, dataScope, webhookUrl, agentId, secretMode, apiSecretId, newSecretName, capabilitiesText, teamId });
+  }, [isDirty, name, kind, callableBy, dataScope, webhookUrl, agentId, secretMode, apiSecretId, newSecretName, capabilitiesText, teamId]);
+
+  const requestClose = () => {
+    if (isDirty && !confirmClose) { setConfirmClose(true); return; }
+    onClose();
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -46,26 +80,33 @@ export function AttachConnectorModal({
     await onSubmit({
       name: name.trim(), kind, callableBy, dataScope,
       ...(requiresTeam && teamId ? { teamId } : {}),
+      ...(agentId.trim() ? { agentId: agentId.trim() } : {}),
       webhookUrl: webhookUrl.trim() || null,
       apiSecretId: secretMode === "existing" && apiSecretId ? apiSecretId : null,
       newSecretName: secretMode === "new" ? newSecretName.trim() : undefined,
       newSecretValue: secretMode === "new" ? newSecretValue : undefined,
       capabilities,
     });
+    clearAttachDraft();
   };
 
   return (
     <div className={BACKDROP_CLASS}>
       <div role="dialog" aria-modal="true" aria-label="커넥터 연결" data-testid="attach-connector-modal" className={`${PANEL_CLASS} w-full max-w-lg space-y-4 p-5`}>
         <div className="flex items-center justify-between border-b border-border pb-3">
-          <div className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-primary" aria-hidden />
-            <h2 className="text-sm font-semibold text-foreground">커넥터 연결</h2>
-          </div>
-          <button type="button" aria-label="커넥터 연결 대화상자 닫기" onClick={onClose} className={ACTION_BTN_CLASS}>
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          <div className="flex items-center gap-2"><Bot className="h-4 w-4 text-primary" aria-hidden /><h2 className="text-sm font-semibold text-foreground">커넥터 연결</h2></div>
+          <button type="button" aria-label="커넥터 연결 대화상자 닫기" onClick={requestClose} className={ACTION_BTN_CLASS}><X className="h-3.5 w-3.5" aria-hidden /></button>
         </div>
+
+        {confirmClose && (
+          <div data-unsaved-confirm role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-300">
+            <span>작성 중인 내용이 있습니다. 초안을 유지하고 닫을까요?</span>
+            <div className="flex items-center gap-1.5">
+              <button type="button" onClick={() => setConfirmClose(false)} className={ACTION_BTN_CLASS}>계속 작성</button>
+              <button type="button" data-confirm-discard-close onClick={onClose} className={PRIMARY_BTN_CLASS}>닫기</button>
+            </div>
+          </div>
+        )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
           <label className="block space-y-1">
@@ -103,10 +144,16 @@ export function AttachConnectorModal({
             </label>
           )}
 
-          <label className="block space-y-1">
-            <span className={FIELD_LABEL_CLASS}>웹훅 URL (선택)</span>
-            <input type="url" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://bot.example.com/webhook" aria-label="웹훅 URL" className={INPUT_CLASS} />
-          </label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="block space-y-1">
+              <span className={FIELD_LABEL_CLASS}>웹훅 URL (선택)</span>
+              <input type="url" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://bot.example.com/webhook" aria-label="웹훅 URL" className={INPUT_CLASS} />
+            </label>
+            <label className="block space-y-1">
+              <span className={FIELD_LABEL_CLASS}>연결 에이전트 ID (선택)</span>
+              <input value={agentId} onChange={(e) => setAgentId(e.target.value)} placeholder="에이전트 UUID (선택)" aria-label="연결 에이전트 ID" className={INPUT_CLASS} />
+            </label>
+          </div>
 
           <div className="space-y-2 rounded-lg border border-border/80 bg-muted/40 p-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -134,7 +181,7 @@ export function AttachConnectorModal({
           </label>
 
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <button type="button" onClick={onClose} className={ACTION_BTN_CLASS}>취소</button>
+            <button type="button" onClick={requestClose} className={ACTION_BTN_CLASS}>취소</button>
             <button type="submit" disabled={busy || !name.trim() || teamMissing} className={PRIMARY_BTN_CLASS}>
               <Plus className="h-3.5 w-3.5" aria-hidden />{busy ? "연결 중..." : "연결"}
             </button>
@@ -149,12 +196,8 @@ export function AttachConnectorModal({
 }
 
 export interface RegisterTerminalModalProps {
-  busy: boolean;
-  companyId: string;
-  teams: EnterpriseBotTeam[];
-  teamsLoadError: string | null;
-  onClose: () => void;
-  onSubmit: (payload: RegisterTerminalSubmitPayload) => Promise<void>;
+  busy: boolean; companyId: string; teams: EnterpriseBotTeam[]; teamsLoadError: string | null;
+  onClose: () => void; onSubmit: (payload: RegisterTerminalSubmitPayload) => Promise<void>;
   onTeamCreated: (team: EnterpriseBotTeam) => void;
 }
 
@@ -178,13 +221,8 @@ export function RegisterTerminalModal({
     <div className={BACKDROP_CLASS}>
       <div role="dialog" aria-modal="true" aria-label="Register Terminal" data-testid="register-terminal-modal" className={`${PANEL_CLASS} w-full max-w-md space-y-4 p-5`}>
         <div className="flex items-center justify-between border-b border-border pb-3">
-          <div className="flex items-center gap-2">
-            <Monitor className="h-4 w-4 text-primary" aria-hidden />
-            <h2 className="text-sm font-semibold text-foreground">Register Terminal</h2>
-          </div>
-          <button type="button" aria-label="Close Register Terminal dialog" onClick={onClose} className={ACTION_BTN_CLASS}>
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          <div className="flex items-center gap-2"><Monitor className="h-4 w-4 text-primary" aria-hidden /><h2 className="text-sm font-semibold text-foreground">Register Terminal</h2></div>
+          <button type="button" aria-label="Close Register Terminal dialog" onClick={onClose} className={ACTION_BTN_CLASS}><X className="h-3.5 w-3.5" aria-hidden /></button>
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
@@ -192,7 +230,6 @@ export function RegisterTerminalModal({
             <span className={FIELD_LABEL_CLASS}>Terminal Name</span>
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. maya-macbook" aria-label="Terminal Name" className={INPUT_CLASS} />
           </label>
-
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block space-y-1">
               <span className={FIELD_LABEL_CLASS}>Kind</span>
@@ -207,7 +244,6 @@ export function RegisterTerminalModal({
               </select>
             </label>
           </div>
-
           {requiresTeam && (
             <label className="block space-y-1">
               <span className={FIELD_LABEL_CLASS}>Team</span>
@@ -215,17 +251,12 @@ export function RegisterTerminalModal({
                 <option value="">Select a team...</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
               {teamsLoadError ? (
-                <span role="note" aria-live="polite" data-teams-error="true" className="text-[11px] text-destructive">
-                  Failed to load teams: {teamsLoadError}
-                </span>
+                <span role="note" aria-live="polite" data-teams-error="true" className="text-[11px] text-destructive">Failed to load teams: {teamsLoadError}</span>
               ) : teams.length === 0 ? (
-                <span role="note" aria-live="polite" data-teams-empty="true" className="text-[11px] text-amber-700 dark:text-amber-400">
-                  No teams found for this company. Create a team first.
-                </span>
+                <span role="note" aria-live="polite" data-teams-empty="true" className="text-[11px] text-amber-700 dark:text-amber-400">No teams found for this company. Create a team first.</span>
               ) : null}
             </label>
           )}
-
           <div className="flex justify-end gap-2 border-t border-border pt-3">
             <button type="button" onClick={onClose} className={ACTION_BTN_CLASS}>Cancel</button>
             <button type="submit" disabled={busy || !name.trim() || teamMissing} className={PRIMARY_BTN_CLASS}>
@@ -233,9 +264,7 @@ export function RegisterTerminalModal({
             </button>
           </div>
         </form>
-        {requiresTeam && (
-          <CreateTeamInline companyId={companyId} onCreated={(team) => { onTeamCreated(team); setTeamId(team.id); }} />
-        )}
+        {requiresTeam && <CreateTeamInline companyId={companyId} onCreated={(team) => { onTeamCreated(team); setTeamId(team.id); }} />}
       </div>
     </div>
   );

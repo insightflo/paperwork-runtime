@@ -7,6 +7,7 @@ import {
   enterpriseBotsApi, type BotCapabilityMatrixEntry, type BotTerminalAction, type CreateBotResponse,
   type EnterpriseBotTeam, type HealthSample, type PingBotResponse, type RegisterTerminalResponse, type UpdateBotInput,
 } from "../api/enterprise-bots";
+import { restoreBot, rotateBotInboundToken, type RotateBotInboundTokenResponse } from "../api/enterprise-bots-admin";
 import { secretsApi } from "../api/secrets";
 import { EmptyState } from "../components/EmptyState";
 import { ApprovalQueueDrawer } from "../components/enterprise-bots/ApprovalQueueDrawer";
@@ -40,6 +41,8 @@ export interface EnterpriseBotsProps {
   onUpdateBot?: (botId: string, patch: UpdateBotInput) => Promise<unknown> | void;
   onUpdateBotCapabilities?: (botId: string, capabilities: BotCapabilityMatrixEntry[]) => Promise<unknown> | void;
   onDeleteBot?: (botId: string) => Promise<unknown> | void;
+  onRotateBotToken?: (botId: string) => Promise<RotateBotInboundTokenResponse | void> | RotateBotInboundTokenResponse | void;
+  onRestoreBot?: (botId: string) => Promise<unknown> | void;
   onCommandTerminal?: (terminalId: string, action: BotTerminalAction) => Promise<unknown> | void;
   onPreviewChannelInvoke?: (request: ChannelInvokePreviewRequest) => Promise<ChannelInvokePreviewResult | void> | ChannelInvokePreviewResult | void;
   auditEntries?: ChannelAuditEntry[]; teams?: EnterpriseBotTeam[]; teamsLoadError?: string | null;
@@ -106,13 +109,13 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
 
   const handleCreateBot = async (input: AttachBotSubmitPayload) => {
     if (props.onCreateBot) return props.onCreateBot(input);
-    let apiSecretId = input.apiSecretId ?? null;
+    let tokenSecretId = input.tokenSecretId ?? input.apiSecretId ?? null;
     if (input.newSecretName && input.newSecretValue) {
-      apiSecretId = (await secretsApi.create(companyId, { name: input.newSecretName, value: input.newSecretValue })).id;
+      tokenSecretId = (await secretsApi.create(companyId, { name: input.newSecretName, value: input.newSecretValue })).id;
       void queryClient.invalidateQueries({ queryKey: queryKeys.secrets.list(companyId) });
     }
     const { newSecretName: _n, newSecretValue: _v, ...botBody } = input;
-    const res = await enterpriseBotsApi.createBot(companyId, { ...botBody, apiSecretId });
+    const res = await enterpriseBotsApi.createBot(companyId, { ...botBody, tokenSecretId, apiSecretId: null });
     await invalidateSnapshot();
     pushToast({ title: `커넥터 "${res.bot.name}" 연결됨`, body: res.inboundToken ? "Copy the one-time inbound token now." : undefined, tone: "success" });
     return res;
@@ -136,7 +139,6 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
     pushToast({ title: res.ok ? "Bot ping succeeded" : "Bot ping failed", body: res.ok ? okBody : res.error ?? `Status ${res.status ?? "error"}`, tone: res.ok ? "success" : "error" });
     return res;
   };
-
   const handleUpdateBot = async (botId: string, patch: UpdateBotInput) => {
     if (props.onUpdateBot) return props.onUpdateBot(botId, patch);
     const res = await enterpriseBotsApi.updateBot(companyId, botId, patch);
@@ -144,7 +146,6 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
     pushToast({ title: patch.status === "paused" ? "Bot paused" : patch.status === "active" ? "Bot resumed" : "Bot updated", body: res.bot.name, tone: "success" });
     return res;
   };
-
   const handleUpdateBotCapabilities = async (botId: string, capabilities: BotCapabilityMatrixEntry[]) => {
     if (props.onUpdateBotCapabilities) return props.onUpdateBotCapabilities(botId, capabilities);
     const res = await enterpriseBotsApi.updateBotCapabilities(companyId, botId, capabilities);
@@ -152,7 +153,6 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
     pushToast({ title: "Bot capabilities saved", body: `${res.bot.name} (${res.capabilities.length})`, tone: "success" });
     return res;
   };
-
   const handlePreviewChannelInvoke = async (req: ChannelInvokePreviewRequest): Promise<ChannelInvokePreviewResult | void> => {
     if (props.onPreviewChannelInvoke) return props.onPreviewChannelInvoke(req);
     const res = await enterpriseBotsApi.previewChannelInvoke(req.channelId, {
@@ -165,11 +165,20 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
   const handleDeleteBot = async (botId: string) => {
     if (props.onDeleteBot) return props.onDeleteBot(botId);
     const res = await enterpriseBotsApi.deleteBot(companyId, botId);
+    await invalidateSnapshot(); pushToast({ title: "Bot revoked", tone: "warn" }); return res;
+  };
+  const handleRotateBotToken = async (botId: string) => {
+    if (props.onRotateBotToken) return props.onRotateBotToken(botId);
+    const res = await rotateBotInboundToken(companyId, botId);
     await invalidateSnapshot();
-    pushToast({ title: "Bot revoked", tone: "warn" });
+    pushToast({ title: "인바운드 토큰 재발급됨", body: res.inboundToken ? "새 1회용 토큰을 안전한 곳에 저장하세요." : res.bot.name, tone: "success" });
     return res;
   };
-
+  const handleRestoreBot = async (botId: string) => {
+    if (props.onRestoreBot) return props.onRestoreBot(botId);
+    const res = await restoreBot(companyId, botId);
+    await invalidateSnapshot(); pushToast({ title: "봇이 복구되었습니다", body: res.name, tone: "success" }); return res;
+  };
   const handleCommandTerminal = async (terminalId: string, action: BotTerminalAction) => {
     if (props.onCommandTerminal) return props.onCommandTerminal(terminalId, action);
     const res = await enterpriseBotsApi.commandTerminal(terminalId, { companyId, action });
@@ -177,7 +186,6 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
     pushToast({ title: `Terminal ${action} ${res.decision.allowed ? "sent" : "blocked"}`, body: res.decision.reason || res.terminal.name, tone: res.decision.allowed ? "success" : "warn" });
     return res;
   };
-
   const handleApprovalDecision = async (approvalId: string, decision: "approve" | "deny") => {
     if (props.onApprovalDecision) { props.onApprovalDecision(approvalId, decision); return; }
     await enterpriseBotsApi.decideApproval(companyId, approvalId, decision === "approve" ? "approved" : "rejected");
@@ -196,6 +204,7 @@ function LiveEnterpriseBots(props: EnterpriseBotsProps & { companyId: string; se
       onCreateBot={handleCreateBot} onRegisterTerminalSubmit={handleRegisterTerminalSubmit}
       onPingBot={handlePingBot} onUpdateBot={handleUpdateBot}
       onUpdateBotCapabilities={handleUpdateBotCapabilities} onDeleteBot={handleDeleteBot}
+      onRotateBotToken={handleRotateBotToken} onRestoreBot={handleRestoreBot}
       onCommandTerminal={handleCommandTerminal} onPreviewChannelInvoke={handlePreviewChannelInvoke}
       auditEntries={resolvedAuditEntries} teams={props.teams ?? teamsQuery.data ?? []}
       teamsLoadError={props.teamsLoadError ?? (props.teams !== undefined ? null : teamsQuery.error instanceof Error ? teamsQuery.error.message : null)}
@@ -411,6 +420,11 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
                 onToggleStatus={props.onUpdateBot ? (bot) => void runAction(`status:${bot.id}`, "Failed to update bot", () => props.onUpdateBot!(bot.id, { status: bot.status === "paused" ? "active" : "paused" })) : undefined}
                 onSaveCapabilities={props.onUpdateBotCapabilities ? (botId, next) => void runAction(`caps:${botId}`, "Failed to save capabilities", () => props.onUpdateBotCapabilities!(botId, next)) : undefined}
                 onRevoke={props.onDeleteBot ? (botId) => void runAction(`delete:${botId}`, "Failed to revoke bot", () => props.onDeleteBot!(botId)) : undefined}
+                onRotateToken={props.onRotateBotToken ? (botId) => void runAction(`rotate:${botId}`, "토큰 재발급 실패", async () => {
+                  const res = await props.onRotateBotToken!(botId);
+                  if (res?.inboundToken) { setIssuedToken({ label: `Rotated inbound token for ${res.bot?.name ?? botId}`, token: res.inboundToken, hint: "Store this pcp_bot_ token securely now. It will not be shown again." }); setTokenCopied(false); }
+                }) : undefined}
+                onRestoreBot={props.onRestoreBot ? (botId) => void runAction(`restore:${botId}`, "봇 복구 실패", () => props.onRestoreBot!(botId)) : undefined}
               />
             )}
             {activeTab === "terminals" && <TerminalDetailPanel terminal={data.terminals.find((t) => t.id === currentId)} viewerId={viewerId} viewerRole={viewerRole} now={now} busyAction={busyAction} onCommand={props.onCommandTerminal ? (id, action) => void runAction(`term:${id}:${action}`, `Terminal ${action} failed`, () => props.onCommandTerminal!(id, action)) : undefined} />}
