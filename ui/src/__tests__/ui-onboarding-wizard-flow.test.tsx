@@ -119,16 +119,16 @@ describe("OnboardingWizard Round 6 flows", () => {
 
   it("disables unreachable step tabs and blocks Step 4 launch with an explicit reason", async () => {
     await act(async () => root.render(<OnboardingWizard />));
-    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Go to step 1: Company"]')?.disabled).toBe(false);
-    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Go to step 2: Agent"]')?.disabled).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Go to step 3: Work"]')?.disabled).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Go to step 4: Launch"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="1단계: 회사"]')?.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="2단계: 에이전트"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="3단계: 작업"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="4단계: 실행"]')?.disabled).toBe(true);
 
     mocks.dialogState = { onboardingOpen: true, onboardingOptions: { initialStep: 4, companyId: "comp-1" } };
     await act(async () => root.render(<OnboardingWizard />));
-    const launchBtn = findButton(host, "Create & Open Work Item");
+    const launchBtn = findButton(host, "작업 생성 및 시작");
     expect(launchBtn?.disabled).toBe(true);
-    expect(host.textContent).toContain("Create an agent in Step 2 before launching.");
+    expect(host.textContent).toContain("실행하기 전에 2단계에서 에이전트를 생성하세요.");
   });
 
   it("locks Back at effectiveInitialStep on route-opened existing company and renders non-blank Step 4 summary", async () => {
@@ -137,16 +137,16 @@ describe("OnboardingWizard Round 6 flows", () => {
     mocks.companies = [{ id: "comp-1", name: "Acme Robotics", issuePrefix: "ACM" }];
     await act(async () => root.render(<OnboardingWizard />));
 
-    expect(host.textContent).toContain("Create your first agent");
-    expect(findButton(host, "Back")).toBeNull();
-    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Go to step 1: Company"]')?.disabled).toBe(true);
+    expect(host.textContent).toContain("첫 에이전트 만들기");
+    expect(Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "이전")).toBeUndefined();
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="1단계: 회사"]')?.disabled).toBe(true);
 
     await act(async () => {
-      findButton(host, "Next")?.click();
+      findButton(host, "다음")?.click();
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(host.textContent).toContain("Give it something to do");
-    expect(findButton(host, "Back")).not.toBeNull();
+    expect(host.textContent).toContain("첫 작업 지정");
+    expect(Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "이전")).toBeDefined();
 
     // Select a starter template on Step 3 and verify editable prefill
     await act(async () => {
@@ -156,9 +156,9 @@ describe("OnboardingWizard Round 6 flows", () => {
     expect(titleInput.value).toBe(STARTER_TASK_TEMPLATES[0]!.title);
 
     await act(async () => {
-      findButton(host, "Next")?.click();
+      findButton(host, "다음")?.click();
     });
-    expect(host.textContent).toContain("Ready to launch");
+    expect(host.textContent).toContain("실행 준비 완료");
     expect(host.textContent).toContain("Acme Robotics");
     expect(mocks.createCompany).not.toHaveBeenCalled();
   });
@@ -171,8 +171,8 @@ describe("OnboardingWizard Round 6 flows", () => {
     );
     await act(async () => root.render(<OnboardingWizard />));
 
-    act(() => { findButton(host, "Next")?.click(); });
-    expect(host.textContent).toContain("Testing environment...");
+    act(() => { findButton(host, "다음")?.click(); });
+    expect(host.textContent).toContain("환경 점검 중...");
 
     await act(async () => {
       resolveProbe({
@@ -184,12 +184,12 @@ describe("OnboardingWizard Round 6 flows", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(mocks.createAgent).not.toHaveBeenCalled();
-    expect(findButton(host, "Retry test")).not.toBeNull();
-    expect(findButton(host, "Proceed anyway")).not.toBeNull();
+    expect(findButton(host, "다시 테스트")).not.toBeNull();
+    expect(findButton(host, "무시하고 계속")).not.toBeNull();
 
     mocks.createAgent.mockRejectedValueOnce(new Error("Agent failed"));
     await act(async () => {
-      findButton(host, "Proceed anyway")?.click();
+      findButton(host, "무시하고 계속")?.click();
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(host.textContent).toContain("Agent failed");
@@ -199,11 +199,11 @@ describe("OnboardingWizard Round 6 flows", () => {
     expect(host.textContent).not.toContain("Agent failed");
 
     await act(async () => {
-      findButton(host, "Proceed anyway")?.click();
+      findButton(host, "무시하고 계속")?.click();
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(mocks.createAgent).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain("Give it something to do");
+    expect(host.textContent).toContain("첫 작업 지정");
   });
 
   it("persists and expires wizard draft with 24h TTL and supports resume banner", async () => {
@@ -228,7 +228,7 @@ describe("OnboardingWizard Round 6 flows", () => {
     await act(async () => root.render(<OnboardingWizard />));
     expect(host.textContent).toContain("이전 설정 이어서 하기");
     await act(async () => { findButton(host, "이전 설정 이어서 하기")?.click(); });
-    expect(host.textContent).toContain("Create your first agent");
+    expect(host.textContent).toContain("첫 에이전트 만들기");
     expect(host.querySelector<HTMLInputElement>("#onboarding-agent-name")?.value).toBe("Chief");
     clearWizardDraft();
     expect(loadWizardDraft()).toBeNull();
