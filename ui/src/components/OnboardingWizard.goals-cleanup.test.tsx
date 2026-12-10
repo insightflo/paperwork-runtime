@@ -102,7 +102,7 @@ describe("OnboardingWizard goals cleanup", () => {
     });
 
     const input = host.querySelector<HTMLInputElement>(
-      'input[placeholder="Acme Corp"]',
+      "#onboarding-company-name",
     );
     expect(input).not.toBeNull();
     await act(async () => {
@@ -110,7 +110,7 @@ describe("OnboardingWizard goals cleanup", () => {
     });
 
     const next = Array.from(host.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Next"),
+      button.textContent?.includes("다음"),
     );
     expect(next).not.toBeNull();
     await act(async () => {
@@ -121,6 +121,6 @@ describe("OnboardingWizard goals cleanup", () => {
     expect(mocks.createCompany).toHaveBeenCalledTimes(1);
     expect(mocks.createCompany).toHaveBeenCalledWith({ name: "Acme" });
     expect(mocks.setSelectedCompanyId).toHaveBeenCalledWith("company-1");
-    expect(host.textContent).toContain("Create your first agent");
+    expect(host.textContent).toContain("첫 에이전트 만들기");
   });
 });
