@@ -18,6 +18,9 @@ describe("DB metrics and operational alerts", () => {
   let db: ReturnType<typeof createDb>;
   let timer: NodeJS.Timeout | undefined;
 
+  const metricsApp = (routes: express.Router) => express().use((req, _res, next) => {
+    req.actor = { type: "board", source: "session", userId: "admin-1", isInstanceAdmin: true }; next();
+  }).use("/api/metrics", routes);
   beforeAll(async () => {
     temp = await startEmbeddedPostgresTestDatabase("runtime-db-metrics-");
     db = createDb(temp.connectionString);
@@ -43,8 +46,7 @@ describe("DB metrics and operational alerts", () => {
     await db.insert(srbDeliveryLog).values({ linkId: link.id, event: "test", payloadHash: "fixture", status: "delivered" });
 
     const intervals = vi.spyOn(globalThis, "setInterval");
-    const app = express();
-    app.use("/api/metrics", metricsRoutes(db, { sendAlert: vi.fn().mockResolvedValue(undefined) }));
+    const app = metricsApp(metricsRoutes(db, { sendAlert: vi.fn().mockResolvedValue(undefined) }));
     const tick = intervals.mock.calls[0]![0] as () => void;
     timer = intervals.mock.results[0]!.value as NodeJS.Timeout;
     intervals.mockRestore();
@@ -183,8 +185,7 @@ describe("DB metrics and operational alerts", () => {
     const fresh = await import("../routes/metrics.js");
     const send = vi.fn().mockResolvedValue(undefined);
     const intervals = vi.spyOn(globalThis, "setInterval");
-    const app = express();
-    app.use("/api/metrics", fresh.metricsRoutes(db, { sendAlert: send }));
+    const app = metricsApp(fresh.metricsRoutes(db, { sendAlert: send }));
     const tick = intervals.mock.calls[0]![0] as () => void;
     const localTimer = intervals.mock.results[0]!.value as NodeJS.Timeout;
     intervals.mockRestore();
@@ -228,9 +229,8 @@ describe("DB metrics and operational alerts", () => {
     vi.resetModules();
     const fresh = await import("../routes/metrics.js");
     const intervals = vi.spyOn(globalThis, "setInterval");
-    const app = express();
     const sendAlert = vi.fn().mockResolvedValue(undefined);
-    app.use("/api/metrics", fresh.metricsRoutes(db, { sendAlert }));
+    const app = metricsApp(fresh.metricsRoutes(db, { sendAlert }));
     const localTimer = intervals.mock.results[0]!.value as NodeJS.Timeout;
     intervals.mockRestore();
     let release: (() => void) | undefined;

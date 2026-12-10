@@ -21,6 +21,15 @@ const mockToolService = vi.hoisted(() => ({
   listDefinitions: vi.fn(),
 }));
 
+const mockAccessService = vi.hoisted(() => ({
+  getMembership: vi.fn(),
+  canUser: vi.fn(),
+}));
+
+vi.mock("../services/access.js", () => ({
+  accessService: () => mockAccessService,
+}));
+
 vi.mock("../services/index.js", () => ({
   secretService: vi.fn(() => mockSecretService),
   logActivity: vi.fn(async () => undefined),
@@ -93,6 +102,8 @@ describe("secret routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockToolService.listDefinitions.mockResolvedValue([]);
+    mockAccessService.getMembership.mockResolvedValue({ status: "active", membershipRole: "member" });
+    mockAccessService.canUser.mockResolvedValue(false);
   });
 
   it("lists secrets with usedByTools from referencing tools", async () => {
