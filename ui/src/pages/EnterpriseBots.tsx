@@ -1,5 +1,6 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInRouterContext, useLocation } from "react-router-dom";
 import { Bot, Check, Copy, Hash, KeyRound, Laptop, Monitor, PlugZap, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import type { Company, CompanySecret } from "@paperwork/shared";
 import { authApi } from "../api/auth";
@@ -50,12 +51,20 @@ const SHELL_TABS = [
   { key: "external-channels", label: "외부 채널", icon: PlugZap, empty: "No external channels configured." },
 ] as const;
 
-const queryShellTab = (): ShellTab | null => {
-  const key = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+const queryShellTab = (search = typeof window === "undefined" ? "" : window.location.search): ShellTab | null => {
+  const key = new URLSearchParams(search).get("tab");
   return SHELL_TABS.some((t) => t.key === key) ? (key as ShellTab) : null;
 };
-const querySelectedId = (): string | null =>
-  typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("id")?.trim() || null;
+const querySelectedId = (search = typeof window === "undefined" ? "" : window.location.search): string | null =>
+  new URLSearchParams(search).get("id")?.trim() || null;
+
+function RouterSearchSync({ onChange }: { onChange: (search: string) => void }) {
+  const { search } = useLocation();
+  const prevRef = useRef(search), cbRef = useRef(onChange);
+  cbRef.current = onChange;
+  useEffect(() => { if (prevRef.current !== search) { prevRef.current = search; cbRef.current(search); } }, [search]);
+  return null;
+}
 
 export function EnterpriseBots(props: EnterpriseBotsProps) {
   const companyCtx = useContext(CompanyContext);
@@ -181,6 +190,7 @@ interface EnterpriseBotsCockpitProps extends Omit<EnterpriseBotsProps, "initialD
 function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
   const { companyId, initialTab, data, viewerId, viewerRole, secrets, isLoading, loadError, onRetry, auditEntries, onActionError, teams, teamsLoadError } = props;
   const queryClient = useContext(QueryClientContext);
+  const inRouter = useInRouterContext();
   const [createdTeams, setCreatedTeams] = useState<Record<string, EnterpriseBotTeam[]>>({});
   const [deletedTeamIds, setDeletedTeamIds] = useState<string[]>([]);
   const [teamFilter, setTeamFilter] = useState("all");
@@ -209,13 +219,14 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
     if (isCockpitTab(next) && selected[next]) url.searchParams.set("id", selected[next]!); else url.searchParams.delete("id");
     window.history.replaceState(null, "", url);
   };
+  const syncFromSearch = (rawSearch?: string) => {
+    const nextTab = queryShellTab(rawSearch) ?? "bots", nextId = querySelectedId(rawSearch);
+    setTab(nextTab);
+    if (nextId && isCockpitTab(nextTab)) setSelected((s) => ({ ...s, [nextTab]: nextId }));
+  };
   useEffect(() => {
     if (initialTab || typeof window === "undefined") return;
-    const onPopState = () => {
-      const nextTab = queryShellTab() ?? "bots", nextId = querySelectedId();
-      setTab(nextTab);
-      if (nextId && isCockpitTab(nextTab)) setSelected((s) => ({ ...s, [nextTab]: nextId }));
-    };
+    const onPopState = () => syncFromSearch();
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, [initialTab]);
@@ -280,6 +291,7 @@ function EnterpriseBotsCockpit(props: EnterpriseBotsCockpitProps) {
 
   return (
     <div data-testid="enterprise-bots-page" className="space-y-3 tabular-nums">
+      {inRouter && !initialTab && <RouterSearchSync onChange={syncFromSearch} />}
       <div className="cockpit-strip grid h-auto w-full grid-cols-2 gap-0 overflow-hidden rounded-xl border border-border bg-card px-0 shadow-xs sm:flex sm:h-10" role="group" aria-label="Enterprise bot telemetry">
         {strip.map((cell) => {
           const isActive = cell.openApprovals ? approvalDrawerOpen : activeTab === cell.tab && !approvalDrawerOpen;

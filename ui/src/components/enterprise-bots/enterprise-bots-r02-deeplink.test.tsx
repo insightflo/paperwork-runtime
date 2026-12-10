@@ -3,10 +3,22 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EnterpriseBots, type EnterpriseBotsData } from "../../pages/EnterpriseBots";
+import { api } from "../../api/client";
+import { channelApi } from "../../api/channel";
+import { endpointBotsApi } from "../../api/endpointBots";
+import { enterpriseBotsApi } from "../../api/enterprise-bots";
+import { secretsApi } from "../../api/secrets";
+import { EnterpriseBots, normalizeSnapshot, type EnterpriseBotsData } from "../../pages/EnterpriseBots";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+vi.mock("../../context/CompanyContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../context/CompanyContext")>()),
+  useCompany: () => ({ selectedCompanyId: "co-1", canWrite: true, currentRole: "admin" }),
+}));
+vi.mock("../../context/BreadcrumbContext", () => ({ useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }) }));
 
 const UI_SRC = resolve(process.cwd(), process.cwd().endsWith("/ui") ? "src" : "ui/src");
 const RAW_HEX_PATTERN = /(?<![\w-])#[0-9a-fA-F]{3,8}\b/g;
@@ -83,6 +95,41 @@ describe("Bot-10R R02: EnterpriseBots URL ?tab=&id= deep-link, testids, and toke
     window.history.replaceState(null, "", "/bots?view=compact&tab=terminals&id=t2#panel");
     await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
     expect(host.querySelector('[data-testid="enterprise-terminal-detail"] h2')?.textContent).toBe("build-node-01");
+  });
+
+  it("syncs React Router ?tab= navigations while mounted without popstate and preserves local tab switches", async () => {
+    vi.spyOn(endpointBotsApi, "list").mockResolvedValue([]);
+    vi.spyOn(endpointBotsApi, "listAudit").mockResolvedValue({ items: [], stats: { total: 0, enqueued: 0, completed: 0, failed: 0, denied: 0 } });
+    vi.spyOn(channelApi, "getConfig").mockResolvedValue(null);
+    vi.spyOn(secretsApi, "list").mockResolvedValue([]);
+    let navigate!: ReturnType<typeof useNavigate>;
+    function NavCapture() { navigate = useNavigate(); return null; }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/bots"]}><NavCapture /><EnterpriseBots initialData={DATA} companyId="co-1" /></MemoryRouter></QueryClientProvider>);
+
+    await click(host.querySelector('button[data-tab="terminals"]'));
+    expect(host.querySelector('button[data-tab="terminals"]')?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => { navigate("/bots?tab=endpoints"); });
+    expect(host.querySelector('button[data-tab="endpoints"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-testid="bot-control-plane-endpoints"]')).toBeTruthy();
+    await act(async () => { navigate("/bots?tab=external-channels"); });
+    expect(host.querySelector('button[data-tab="external-channels"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-testid="bot-control-plane-external-channels"]')).toBeTruthy();
+    await act(async () => { navigate("/bots?tab=terminals&id=t2"); });
+    expect(host.querySelector('[data-testid="enterprise-terminal-detail"] h2')?.textContent).toBe("build-node-01");
+  });
+
+  it("preserves toOwnerUserId in normalizeSnapshot and normalizes legacy decideApproval payloads", async () => {
+    const snap = normalizeSnapshot({
+      bots: [], terminals: [], channels: [],
+      pendingApprovals: [{ id: "pa1", channelId: "c1", botId: "b1", botName: "Bot", fromUserName: "Dev", toTerminalId: "t1", toTerminalName: "mac", toOwnerName: "Maya", toOwnerUserId: "u-maya", action: "exec", requestedAt: "2026-11-26T00:58:10.000Z" }],
+    });
+    expect((snap.pendingApprovals[0] as { toOwnerUserId?: string | null }).toOwnerUserId).toBe("u-maya");
+    const postSpy = vi.spyOn(api, "post").mockResolvedValue({ ok: true, decision: "approved" });
+    await enterpriseBotsApi.decideApproval("co-1", "apr-1", "approved");
+    await enterpriseBotsApi.decideApproval("co-1", "apr-2", "rejected");
+    expect(postSpy).toHaveBeenNthCalledWith(1, "/enterprise-bots/companies/co-1/approvals/apr-1/decision", { decision: "approve" });
+    expect(postSpy).toHaveBeenNthCalledWith(2, "/enterprise-bots/companies/co-1/approvals/apr-2/decision", { decision: "deny" });
   });
 
   it("renders stable R02 data-testid anchors across shell, detail panels, and modals", async () => {

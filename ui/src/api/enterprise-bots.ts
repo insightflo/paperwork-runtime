@@ -104,6 +104,7 @@ export interface EnterpriseBotSnapshotApproval {
   toTerminalId: string;
   toTerminalName: string;
   toOwnerName: string;
+  toOwnerUserId?: string | null;
   action: string;
   requestedAt: string;
 }
@@ -320,9 +321,9 @@ export const enterpriseBotsApi = {
     ),
 
   /** `POST /companies/:companyId/approvals/:approvalId/decision` → 200 `{ decision, ... }`. */
-  decideApproval: (companyId: string, approvalId: string, decision: BotApprovalDecision) =>
+  decideApproval: (companyId: string, approvalId: string, decision: BotApprovalDecision | "approve" | "deny") =>
     api.post<DecideApprovalResponse>(
       `${BASE}/companies/${encodeURIComponent(companyId)}/approvals/${encodeURIComponent(approvalId)}/decision`,
-      { decision },
+      { decision: decision === "approved" || decision === "approve" ? "approve" : "deny" },
     ),
 };
