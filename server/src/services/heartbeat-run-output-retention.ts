@@ -32,7 +32,7 @@ import type { Db } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import {
   defaultIsBackupActive,
-  resolveRunOutputRetentionDays,
+  resolveRunOutputRetentionJobConfig,
   selectRetentionCandidates,
   type RetentionCandidate,
 } from "./heartbeat-run-output-retention-shared.js";
@@ -48,7 +48,6 @@ const RETENTION_MAX_CYCLE_BYTES = 8 * 1024 * 1024 * 1024;
 const RETENTION_MAX_CYCLE_MS = 15 * 60 * 1000;
 
 export const RUN_OUTPUT_RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const RUN_OUTPUT_RETENTION_INITIAL_DELAY_MS = 5 * 60 * 1000;
 
 export type RunOutputRetentionResult = {
   /**
@@ -196,6 +195,7 @@ export async function runHeartbeatRunOutputRetention(
 export function createHeartbeatRunOutputRetentionJob(
   db: Db,
   opts: {
+    env?: NodeJS.ProcessEnv;
     envRaw?: string;
     intervalMs?: number;
     initialDelayMs?: number;
@@ -203,10 +203,8 @@ export function createHeartbeatRunOutputRetentionJob(
     now?: () => Date;
   } = {},
 ) {
-  const intervalMs = opts.intervalMs ?? RUN_OUTPUT_RETENTION_INTERVAL_MS;
-  const initialDelayMs = opts.initialDelayMs ?? RUN_OUTPUT_RETENTION_INITIAL_DELAY_MS;
-  const setting = resolveRunOutputRetentionDays(
-    opts.envRaw ?? process.env.PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS,
+  const { setting, intervalMs, initialDelayMs } = resolveRunOutputRetentionJobConfig(
+    opts,
     (reason) => logger.warn(reason),
   );
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -248,7 +246,7 @@ export function createHeartbeatRunOutputRetentionJob(
   function start(): void {
     if (!setting.enabled) {
       logger.info(
-        { env: "PAPERCLIP_RUN_OUTPUT_RETENTION_DAYS" },
+        { env: "PAPERWORK_RUN_OUTPUT_RETENTION_DAYS" },
         "Heartbeat run output retention: disabled by configuration",
       );
       return;

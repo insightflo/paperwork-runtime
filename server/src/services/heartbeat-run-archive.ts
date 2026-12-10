@@ -1,9 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
-import { gzipSync } from "node:zlib";
+import { randomUUID } from "node:crypto";
 import type { Db } from "@paperwork/db";
-import { resolveHomeAwarePath } from "../home-paths.js";
 import { logger } from "../middleware/logger.js";
 import { resolveEffectiveInstanceRoot } from "./disk-retention/artifact-resolver.js";
 import {
@@ -11,16 +7,19 @@ import {
   selectHeartbeatArchiveCandidates, type HeartbeatArchiveBundle,
 } from "./heartbeat-run-archive-write.js";
 import { defaultIsBackupActive } from "./heartbeat-run-output-retention-shared.js";
+import {
+  pruneExpiredArchiveFiles, resolveHeartbeatArchiveOverrides, writeAtomicLogArchive,
+} from "./log-archive-config.js";
 
 export const DEFAULT_HEARTBEAT_ARCHIVE_DAYS = 90;
 export const DEFAULT_HEARTBEAT_ARCHIVE_BATCH_SIZE = 100;
 export const DEFAULT_HEARTBEAT_ARCHIVE_MAX_BATCHES = 10;
 export const DEFAULT_HEARTBEAT_ARCHIVE_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const INITIAL_DELAY_MS = 10 * 60 * 1000;
 
 export interface HeartbeatArchiveConfig {
-  enabled: boolean; retentionDays: number; batchSize: number;
-  maxBatchesPerCycle: number; intervalMs: number; archiveDir: string;
+  enabled: boolean; retentionDays: number; batchSize: number; maxBatchesPerCycle: number;
+  intervalMs: number; initialDelayMs: number; archiveDir: string;
+  compress: boolean; archiveRetentionDays: number;
 }
 
 export interface HeartbeatArchiveFileResult {
@@ -29,7 +28,8 @@ export interface HeartbeatArchiveFileResult {
 
 export interface HeartbeatArchiveCycleResult {
   skippedBecauseBackup: boolean; dryRun: boolean; batches: number; candidateCount: number;
-  candidateIds: string[]; archivedRuns: number; deletedRuns: number; archiveFiles: HeartbeatArchiveFileResult[];
+  candidateIds: string[]; archivedRuns: number; deletedRuns: number;
+  archiveFiles: HeartbeatArchiveFileResult[]; prunedArchiveFiles: number;
 }
 
 export interface RunHeartbeatArchiveOptions {
@@ -47,24 +47,18 @@ function parseClampedInt(raw: string | undefined, fallback: number, min: number,
 }
 
 export function resolveHeartbeatRunArchiveConfig(env: NodeJS.ProcessEnv = process.env): HeartbeatArchiveConfig {
-  const rawEnabled = env.PAPERWORK_HEARTBEAT_ARCHIVE_ENABLED?.trim().toLowerCase() ?? "";
-  const rawDir = env.PAPERWORK_HEARTBEAT_ARCHIVE_DIR?.trim();
+  const overrides = resolveHeartbeatArchiveOverrides(env, resolveEffectiveInstanceRoot({ env }));
   return {
-    enabled: rawEnabled === "true" || rawEnabled === "1",
+    enabled: overrides.enabled,
     retentionDays: parseClampedInt(env.PAPERWORK_HEARTBEAT_ARCHIVE_DAYS, DEFAULT_HEARTBEAT_ARCHIVE_DAYS, 30),
     batchSize: parseClampedInt(env.PAPERWORK_HEARTBEAT_ARCHIVE_BATCH_SIZE, DEFAULT_HEARTBEAT_ARCHIVE_BATCH_SIZE, 1, 500),
     maxBatchesPerCycle: parseClampedInt(env.PAPERWORK_HEARTBEAT_ARCHIVE_MAX_BATCHES, DEFAULT_HEARTBEAT_ARCHIVE_MAX_BATCHES, 1, 100),
-    intervalMs: DEFAULT_HEARTBEAT_ARCHIVE_INTERVAL_MS,
-    archiveDir: rawDir
-      ? resolveHomeAwarePath(rawDir)
-      : path.join(resolveEffectiveInstanceRoot({ env }), "data", "archives", "heartbeat-runs"),
+    intervalMs: overrides.intervalMs,
+    initialDelayMs: overrides.initialDelayMs,
+    archiveDir: overrides.archiveDir,
+    compress: overrides.compress,
+    archiveRetentionDays: overrides.archiveRetentionDays,
   };
-}
-
-async function writeFileAtomic(targetPath: string, tmpPath: string, data: Buffer | string): Promise<void> {
-  const fh = await fs.open(tmpPath, "w", 0o600);
-  try { await fh.writeFile(data); await fh.sync(); } finally { await fh.close(); }
-  await fs.rename(tmpPath, targetPath);
 }
 
 export async function writeHeartbeatArchiveFile(
@@ -72,35 +66,25 @@ export async function writeHeartbeatArchiveFile(
   bundle: HeartbeatArchiveBundle,
   now: Date,
   batchId: string,
+  compress = true,
 ): Promise<HeartbeatArchiveFileResult> {
   const safeBatchId = batchId.replace(/[^a-zA-Z0-9_-]/g, "");
   if (!safeBatchId) throw new Error("Invalid archive batchId");
-  const stem = `heartbeat-runs-${now.toISOString().slice(0, 10)}-${safeBatchId}`;
-  const archiveBase = `${stem}.ndjson.gz`;
-  const archivePath = path.join(archiveDir, archiveBase);
-  const checksumPath = path.join(archiveDir, `${stem}.sha256`);
+  const filenameBase = `heartbeat-runs-${now.toISOString().slice(0, 10)}-${safeBatchId}`;
   const lines = [
     ...bundle.runs.map((data) => JSON.stringify({ kind: "run", data })),
     ...bundle.events.map((data) => JSON.stringify({ kind: "event", data })),
     ...bundle.finalizations.map((data) => JSON.stringify({ kind: "finalization", data })),
     ...bundle.finalizationSteps.map((data) => JSON.stringify({ kind: "finalization_step", data })),
   ];
-  const gzBytes = gzipSync(Buffer.from(lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8"));
-  const sha256 = createHash("sha256").update(gzBytes).digest("hex");
-
-  await fs.mkdir(archiveDir, { recursive: true });
-  let archiveRenamed = false;
-  try {
-    await writeFileAtomic(archivePath, `${archivePath}.tmp`, gzBytes);
-    archiveRenamed = true;
-    await writeFileAtomic(checksumPath, `${checksumPath}.tmp`, `${sha256}  ${archiveBase}\n`);
-  } catch (err) {
-    await fs.unlink(`${archivePath}.tmp`).catch(() => {});
-    await fs.unlink(`${checksumPath}.tmp`).catch(() => {});
-    if (archiveRenamed) await fs.unlink(archivePath).catch(() => {});
-    throw err;
-  }
-  return { archivePath, checksumPath, sha256, bytes: gzBytes.byteLength, recordCount: lines.length };
+  const written = await writeAtomicLogArchive({
+    archiveDir,
+    filenameBase,
+    payload: lines.length > 0 ? `${lines.join("\n")}\n` : "",
+    compress,
+    extension: "ndjson",
+  });
+  return { ...written, recordCount: lines.length };
 }
 
 async function checkBackupActive(db: Db, fn: (db: Db) => Promise<boolean>): Promise<boolean> {
@@ -122,7 +106,7 @@ export async function runHeartbeatRunArchiveOnce(
   const cutoff = new Date(now.getTime() - cfg.retentionDays * 24 * 60 * 60 * 1000);
   const res: HeartbeatArchiveCycleResult = {
     skippedBecauseBackup: false, dryRun, batches: 0, candidateCount: 0,
-    candidateIds: [], archivedRuns: 0, deletedRuns: 0, archiveFiles: [],
+    candidateIds: [], archivedRuns: 0, deletedRuns: 0, archiveFiles: [], prunedArchiveFiles: 0,
   };
   for (let i = 0; i < cfg.maxBatchesPerCycle; i += 1) {
     if (await checkBackupActive(db, isBackupActive)) {
@@ -140,7 +124,7 @@ export async function runHeartbeatRunArchiveOnce(
     if (bundle.runs.length === 0) break;
     let fileResult: HeartbeatArchiveFileResult;
     try {
-      fileResult = await writeArchive(cfg.archiveDir, bundle, now, randomUUID().slice(0, 8));
+      fileResult = await writeArchive(cfg.archiveDir, bundle, now, randomUUID().slice(0, 8), cfg.compress);
     } catch (err) {
       logger.error({ err, batchIndex: i, runCount: runIds.length }, "Heartbeat run archive: write failed; aborting deletion");
       throw err;
@@ -151,6 +135,10 @@ export async function runHeartbeatRunArchiveOnce(
     res.batches += 1;
     if (runIds.length < cfg.batchSize) break;
   }
+  if (!dryRun && cfg.archiveRetentionDays > 0) {
+    const pruned = await pruneExpiredArchiveFiles(cfg.archiveDir, cfg.archiveRetentionDays, now);
+    res.prunedArchiveFiles = pruned.deletedCount;
+  }
   return res;
 }
 
@@ -159,7 +147,7 @@ export function createHeartbeatRunArchiveJob(
   opts: { env?: NodeJS.ProcessEnv; config?: Partial<HeartbeatArchiveConfig>; initialDelayMs?: number; isBackupActive?: (db: Db) => Promise<boolean>; now?: () => Date } = {},
 ) {
   const config: HeartbeatArchiveConfig = { ...resolveHeartbeatRunArchiveConfig(opts.env), ...opts.config };
-  const initialDelayMs = opts.initialDelayMs ?? INITIAL_DELAY_MS;
+  const initialDelayMs = opts.initialDelayMs ?? config.initialDelayMs;
   let initialTimer: ReturnType<typeof setTimeout> | null = null;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let generation = 0;
@@ -173,7 +161,12 @@ export function createHeartbeatRunArchiveJob(
     if (!config.enabled) return;
     try {
       const r = await runHeartbeatRunArchiveOnce(db, { now: opts.now ? opts.now() : new Date(), config, isBackupActive: opts.isBackupActive });
-      if (r.deletedRuns > 0 || r.skippedBecauseBackup) logger.info({ batches: r.batches, archivedRuns: r.archivedRuns, deletedRuns: r.deletedRuns, skippedBecauseBackup: r.skippedBecauseBackup }, "Heartbeat run archive: cycle complete");
+      if (r.deletedRuns > 0 || r.skippedBecauseBackup || r.prunedArchiveFiles > 0) {
+        logger.info({
+          batches: r.batches, archivedRuns: r.archivedRuns, deletedRuns: r.deletedRuns,
+          skippedBecauseBackup: r.skippedBecauseBackup, prunedArchiveFiles: r.prunedArchiveFiles,
+        }, "Heartbeat run archive: cycle complete");
+      }
     } catch (err) { logger.error({ err }, "Heartbeat run archive: cycle failed"); }
   };
   return {

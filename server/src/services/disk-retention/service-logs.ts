@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Db } from "@paperwork/db";
@@ -5,6 +6,11 @@ import type { DiskRetentionPolicyReport, EffectiveDiskRetentionPolicy } from "@p
 import { DISK_RETENTION_DEFAULTS } from "@paperwork/shared/validators/disk-retention";
 import { readConfigFile } from "../../config-file.js";
 import { resolveHomeAwarePath } from "../../home-paths.js";
+import {
+  pruneExpiredArchiveFiles,
+  resolveServiceLogArchiveConfig,
+  writeAtomicLogArchive,
+} from "../log-archive-config.js";
 import { resolveArtifactClassRoots, resolveEffectiveInstanceRoot } from "./artifact-resolver.js";
 import { emitPolicyErrorSummaryWarning, recordPolicyFsError } from "./error-telemetry.js";
 import { assertContainedEntry, resolveAllowlistedRoot } from "./path-guard.js";
@@ -16,12 +22,18 @@ export interface ServiceLogRetentionOptions {
   env?: NodeJS.ProcessEnv;
   instanceRoot?: string;
   logsDir?: string;
+  writeArchive?: typeof writeAtomicLogArchive;
 }
 
 const ROTATED_LOG_RE = /^server\.log\..+$/;
 
 function formatRotationStamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+function toServiceArchiveBase(fileName: string): string {
+  const safe = fileName.replace(/\.log$/i, "").replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  return !safe || safe === "." || safe === ".." ? `service-log-${randomUUID().slice(0, 8)}` : safe;
 }
 
 async function resolveRotatedLogPath(realLogDir: string, now: Date): Promise<string> {
@@ -35,12 +47,15 @@ async function resolveRotatedLogPath(realLogDir: string, now: Date): Promise<str
   return path.join(realLogDir, `${base}-${Date.now()}.log`);
 }
 
-async function resolveServiceLogDirs(db: Db, opts?: ServiceLogRetentionOptions): Promise<string[]> {
+async function resolveServiceLogDirs(
+  db: Db,
+  opts: ServiceLogRetentionOptions | undefined,
+  envLogDir: string | undefined,
+): Promise<string[]> {
   if (opts?.logsDir) return [path.resolve(opts.logsDir)];
   const env = opts?.env ?? process.env;
+  if (envLogDir && (!opts?.instanceRoot || opts?.env !== undefined)) return [envLogDir];
   if (!opts?.instanceRoot) {
-    const envDir = env.PAPERCLIP_LOG_DIR?.trim();
-    if (envDir) return [resolveHomeAwarePath(envDir)];
     const cfgDir = readConfigFile()?.logging.logDir?.trim();
     if (cfgDir) return [resolveHomeAwarePath(cfgDir)];
   }
@@ -66,14 +81,17 @@ export async function runServiceLogsRetention(
   const cutoffMs = retentionDays > 0 ? now.getTime() - retentionDays * 86_400_000 : 0;
   const maxBytes = maxMb > 0 ? maxMb * 1024 * 1024 : 0;
   const graceDays = policy.quarantineGraceDays?.value ?? DISK_RETENTION_DEFAULTS.quarantineGraceDays;
-  const instanceRoot = resolveEffectiveInstanceRoot({ instanceRoot: opts?.instanceRoot, env: opts?.env });
+  const env = opts?.env ?? process.env;
+  const instanceRoot = resolveEffectiveInstanceRoot({ instanceRoot: opts?.instanceRoot, env });
+  const archiveCfg = resolveServiceLogArchiveConfig(env, instanceRoot);
+  const writeArchive = opts?.writeArchive ?? writeAtomicLogArchive;
   const report: DiskRetentionPolicyReport = {
     policy: "service_log", dryRun,
     candidateFiles: 0, deletedFiles: 0, freedBytes: 0, skippedProtected: 0,
     quarantinedFiles: 0, permissionDeniedCount: 0, errors: [],
   };
 
-  const logDirs = await resolveServiceLogDirs(db, opts);
+  const logDirs = await resolveServiceLogDirs(db, opts, archiveCfg.logDir);
   const visited = new Set<string>();
 
   for (const rawDir of logDirs) {
@@ -123,6 +141,22 @@ export async function runServiceLogsRetention(
         continue;
       }
       if (!check.lstat.isFile() || check.lstat.mtimeMs >= cutoffMs) continue;
+      if (!dryRun && archiveCfg.enabled) {
+        try {
+          const payload = await fs.readFile(check.realCandidate);
+          await writeArchive({
+            archiveDir: archiveCfg.archiveDir,
+            filenameBase: toServiceArchiveBase(entry.name),
+            payload,
+            compress: archiveCfg.compress,
+            extension: "log",
+          });
+        } catch (err) {
+          recordPolicyFsError(report, err, entryPath);
+          report.skippedProtected += 1;
+          continue;
+        }
+      }
       const outcome = await quarantineEntry({
         rootDir: realRoot, targetPath: entryPath, classId: "service_log", graceDays, now, dryRun, instanceRoot,
       });
@@ -139,6 +173,14 @@ export async function runServiceLogsRetention(
       report.freedBytes += outcome.bytes;
       if (outcome.quarantined) report.quarantinedFiles = (report.quarantinedFiles ?? 0) + outcome.files;
       if (outcome.deleted) report.deletedFiles += outcome.files;
+    }
+  }
+
+  if (!dryRun && archiveCfg.enabled && archiveCfg.retentionDays > 0) {
+    try {
+      await pruneExpiredArchiveFiles(archiveCfg.archiveDir, archiveCfg.retentionDays, now);
+    } catch (err) {
+      recordPolicyFsError(report, err, archiveCfg.archiveDir);
     }
   }
 

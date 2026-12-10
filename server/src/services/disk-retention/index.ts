@@ -8,6 +8,7 @@ import type {
 } from "@paperwork/shared/types/disk-retention";
 import { DISK_RETENTION_POLICY_NAMES } from "@paperwork/shared/validators/disk-retention";
 import { logger } from "../../middleware/logger.js";
+import { resolveDiskRetentionScheduleOverrides } from "../log-archive-config.js";
 import { runAgentWorkspacesRetention, type AgentWorkspaceRetentionOptions } from "./agent-workspaces.js";
 import { runBuildScratchRetention, type BuildScratchRetentionOptions } from "./build-scratch.js";
 import { resolveEffectiveDiskRetentionPolicy } from "./config.js";
@@ -180,10 +181,11 @@ export async function runDiskRetentionSweep(
 
 export function createDiskRetentionJob(
   db: Db,
-  opts?: { initialDelayMs?: number; intervalMs?: number },
+  opts?: { initialDelayMs?: number; intervalMs?: number; env?: NodeJS.ProcessEnv },
 ) {
-  const initialDelayMs = opts?.initialDelayMs ?? DISK_RETENTION_INITIAL_DELAY_MS;
-  const intervalMs = opts?.intervalMs ?? DISK_RETENTION_INTERVAL_MS;
+  const schedule = resolveDiskRetentionScheduleOverrides(opts?.env);
+  const initialDelayMs = opts?.initialDelayMs ?? schedule.initialDelayMs;
+  const intervalMs = opts?.intervalMs ?? schedule.intervalMs;
   let initialTimer: ReturnType<typeof setTimeout> | null = null;
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let generation = 0;
