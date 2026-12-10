@@ -33,6 +33,8 @@
     "check:dist-readiness": "node scripts/check-dist-runtime-readiness.mjs",
     "check:write-chokepoint": "node scripts/check-run-status-write-chokepoint.mjs",
     "check:ui-foundation": "node scripts/check-ui-foundation.mjs",
+    "check:onboarding-isolation": "node scripts/check-onboarding-isolation-gate.mjs",
+    "check:onboarding-isolation:self-test": "node scripts/check-onboarding-isolation-gate.mjs --self-test",
     "docs:dev": "cd docs && npx mintlify dev",
     "test:e2e": "npx playwright test --config tests/e2e/playwright.config.ts",
     "test:e2e:headed": "npx playwright test --config tests/e2e/playwright.config.ts --headed",
