@@ -26,21 +26,17 @@ import {
 } from "./graphStyles.js";
 import {
   containerColor,
-  graphEdgeDisplayLabel,
   type GraphContextMenuState,
   type GraphEdgeActionAnchor,
 } from "./graphUiUtils.js";
 import { GraphCanvasEditTools, GraphCanvasViewTools } from "./GraphCanvasControls.js";
 import { GraphCanvasContextMenu } from "./GraphCanvasContextMenu.js";
 import { nodeLogicalClassBadgeLabel, nodeLogicalClassBadgeStyle, resolveNodeLogicalClass } from "./node-logical-class.js";
-import { GRAPH_CANVAS_CONNECTOR_STATES, GraphCanvasStatusStrip, type WorkflowLogicalClassCounts } from "./GraphCanvasStatusStrip.js";
+import { GraphCanvasStatusStrip, type WorkflowLogicalClassCounts } from "./GraphCanvasStatusStrip.js";
 import { GraphNodeHandles } from "./GraphNodeHandles.js";
 import { GraphConnectionEffects } from "./GraphConnectionEffects.js";
-import {
-  CONNECTOR_STATE_STYLES,
-  getConnectorVisualStyle,
-  type ConnectorState,
-} from "./connector-styles.js";
+import { GraphCanvasEdges, type GraphEdgeFocus } from "./GraphCanvasEdges.js";
+import { computeGraphEdgeLayouts, type EdgeRouteStyle } from "./graphEdgeGeometry.js";
 
 export interface GraphCanvasProps {
   graph: WorkflowGraphModel;
@@ -89,124 +85,16 @@ export interface GraphCanvasProps {
   runCanvasContextAction: (actionId: string) => void;
   addAfter: (stepId: string | null) => void;
   handleDeleteGraphObjectPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  edgeRouteStyle?: EdgeRouteStyle;
+  onEdgeRouteStyleChange?: (style: EdgeRouteStyle) => void;
+  snapToGrid?: boolean;
+  onSnapToGridChange?: (snap: boolean) => void;
 }
 
-type GraphEdgeEmphasis = "highlighted" | "dimmed";
-type GraphEdgeFocus = { type: "node" | "edge"; id: string } | null;
-
-const markerEmphasisOptions = [
-  ["base", {}],
-  ["highlighted", { highlighted: true }],
-  ["dimmed", { dimmed: true }],
-] as const;
-
-function connectorStateForEdge(edge: WorkflowGraphEdge): ConnectorState {
-  if (edge.kind === "conditional") return edge.when === "condition_false" ? "condition_false" : "condition_true";
-  return edge.kind === "failure" ? "blocked" : edge.kind === "early-stop" ? "rework" : "default";
-}
-
-function graphEdgeAccessibleDescription(edge: WorkflowGraphEdge, sourceLabel: string, targetLabel: string): string {
-  const detail = graphEdgeDisplayLabel(edge);
-  return `Workflow connector: ${sourceLabel} → ${targetLabel}${detail ? ` (${detail})` : ""}`;
-}
-
-function activateEdgeFromKeyboard(event: React.KeyboardEvent<SVGGElement>): void {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  event.preventDefault(); event.stopPropagation();
-  event.currentTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-}
-
-function graphEdgeEmphasis(edge: WorkflowGraphEdge, focus: GraphEdgeFocus): GraphEdgeEmphasis | null {
-  if (!focus) return null;
-  if (focus.type === "edge") return edge.id === focus.id ? "highlighted" : "dimmed";
-  return edge.source === focus.id || edge.target === focus.id ? "highlighted" : "dimmed";
-}
-
-type GraphCanvasEdgesProps = Pick<GraphCanvasProps,
-  "graph" | "selectedEdgeId" | "handleEdgeClick" | "handleEdgeDoubleClick" | "handleEdgeContextMenu"
-> & {
-  focus: GraphEdgeFocus;
-  setHoveredEdgeId: (edgeId: string | null) => void;
-};
-
-function GraphCanvasEdges({
-  graph,
-  selectedEdgeId,
-  handleEdgeClick,
-  handleEdgeDoubleClick,
-  handleEdgeContextMenu,
-  focus,
-  setHoveredEdgeId,
-}: GraphCanvasEdgesProps) {
-  const markerPrefix = React.useId();
-  return (
-    <svg role="group" aria-label="Workflow connectors" width="100%" height="100%"
-      style={{ position: "absolute", inset: 0, overflow: "visible", pointerEvents: "auto" }}>
-      <defs>
-        {GRAPH_CANVAS_CONNECTOR_STATES.flatMap((state) => markerEmphasisOptions.map(([emphasis, options]) => {
-          const visual = getConnectorVisualStyle(state, options);
-          return (
-            <marker key={`${state}-${emphasis}`} id={`${markerPrefix}-${state}-${emphasis}`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
-              <path d="M0,0 L8,4 L0,8 Z" fill={visual.stroke} opacity={emphasis === "base" ? 1 : visual.opacity} />
-            </marker>
-          );
-        }))}
-      </defs>
-      <g>
-        {graph.edges.map((edge) => {
-          const source = graph.nodes.find((node) => node.id === edge.source);
-          const target = graph.nodes.find((node) => node.id === edge.target);
-          if (!source || !target) return null;
-          const startX = source.x + 172;
-          const startY = source.y + (edge.when === "condition_true" ? 24 : edge.when === "condition_false" ? 54 : 38);
-          const endX = target.x;
-          const endY = target.y + 38;
-          const midX = startX + Math.max(34, (endX - startX) / 2);
-          const edgePath = `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX - 8} ${endY}`;
-          const selected = selectedEdgeId === edge.id;
-          const emphasis = graphEdgeEmphasis(edge, focus);
-          const connectorState = connectorStateForEdge(edge);
-          const visual = getConnectorVisualStyle(connectorState, {
-            highlighted: emphasis === "highlighted",
-            dimmed: emphasis === "dimmed",
-          });
-          const color = visual.stroke;
-          const accessibleDescription = graphEdgeAccessibleDescription(edge, source.label, target.label);
-          const widthBoost = visual.strokeWidth - CONNECTOR_STATE_STYLES[connectorState].strokeWidth;
-          const lineWidth = (selected ? 4 : 3) + widthBoost;
-          const glowWidth = (selected ? 10 : 8) + widthBoost * 2;
-          const lineOpacity = emphasis ? visual.opacity : undefined;
-          const glowOpacity = emphasis
-            ? Math.max(0.04, visual.opacity * (emphasis === "highlighted" ? 0.35 : 0.25))
-            : 0.25;
-          const emphasisKey = emphasis ?? "base";
-          const transition = "opacity 150ms ease, stroke-width 150ms ease";
-          return (
-            <g key={edge.id} role="button" tabIndex={0} focusable="true" aria-label={accessibleDescription} data-graph-edge-accessible="true"
-              onClick={(event) => handleEdgeClick(event, edge)} onDoubleClick={(event) => handleEdgeDoubleClick(event, edge)}
-              onContextMenu={(event) => handleEdgeContextMenu(event, edge)} onKeyDown={activateEdgeFromKeyboard}
-              onFocus={() => setHoveredEdgeId(edge.id)} onBlur={() => setHoveredEdgeId(null)}
-              onPointerEnter={() => setHoveredEdgeId(edge.id)} onPointerLeave={() => setHoveredEdgeId(null)}
-              onMouseEnter={() => setHoveredEdgeId(edge.id)} onMouseLeave={() => setHoveredEdgeId(null)}>
-              <title>{accessibleDescription}</title>
-              <path data-graph-edge="true" data-edge-id={edge.id} data-edge-emphasis={emphasis ?? undefined} d={edgePath} fill="none"
-                stroke="transparent" strokeWidth="16" pointerEvents="stroke" style={{ cursor: "pointer" }} />
-              <path data-graph-edge-glow="true" d={edgePath} fill="none" stroke={color} strokeWidth={glowWidth} strokeLinecap="round"
-                opacity={glowOpacity} strokeDasharray={visual.strokeDasharray} pointerEvents="none" style={{ filter: "blur(3px)", transition }} />
-              <path data-graph-edge-line="true" data-edge-state={connectorState} d={edgePath} fill="none" stroke={color} strokeWidth={lineWidth}
-                strokeLinecap="round" opacity={lineOpacity} strokeDasharray={visual.strokeDasharray}
-                markerEnd={`url(#${markerPrefix}-${connectorState}-${emphasisKey})`} pointerEvents="none" style={{ transition }} />
-              {graphEdgeDisplayLabel(edge) ? (
-                <text x={midX} y={(startY + endY) / 2 - 6} fill={color} fontSize="11" fontWeight="700"
-                  opacity={emphasis ? visual.opacity : undefined} textAnchor="middle" pointerEvents="none"
-                  style={{ transition: "opacity 150ms ease" }}>{graphEdgeDisplayLabel(edge)}</text>
-              ) : null}
-            </g>
-          );
-        })}
-      </g>
-    </svg>
-  );
+function heightsEqual(a: Record<string, number>, b: Record<string, number>): boolean {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every((key) => a[key] === b[key]);
 }
 
 // [목적] 워크플로우 그래프 캔버스(노드/엣지/팬/줌/컨텍스트 메뉴) 렌더.
@@ -260,9 +148,58 @@ export function GraphCanvas({
   runCanvasContextAction,
   addAfter,
   handleDeleteGraphObjectPointerDown,
+  edgeRouteStyle = "elbow",
+  onEdgeRouteStyleChange,
+  snapToGrid,
+  onSnapToGridChange,
 }: GraphCanvasProps): JSX.Element {
   const [hoveredNodeId, setHoveredNodeId] = React.useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = React.useState<string | null>(null);
+  const [measuredHeights, setMeasuredHeights] = React.useState<Record<string, number>>({});
+  const nodesLayerRef = React.useRef<HTMLDivElement | null>(null);
+  const nodeIdsKey = graph.nodes.map((node) => node.id).join("\0");
+
+  React.useEffect(() => {
+    const layer = nodesLayerRef.current;
+    if (!layer) return;
+    const elements = Array.from(layer.querySelectorAll<HTMLElement>("[data-graph-node-id]"));
+    const collect = (updates?: Map<string, number>) => {
+      setMeasuredHeights((prev) => {
+        const next: Record<string, number> = {};
+        for (const el of elements) {
+          const id = el.dataset.graphNodeId?.trim();
+          if (!id) continue;
+          const h = updates?.get(id) ?? (el.offsetHeight > 0 ? Math.round(el.offsetHeight) : prev[id] ?? 0);
+          if (h > 0) next[id] = h;
+        }
+        return heightsEqual(prev, next) ? prev : next;
+      });
+    };
+    collect();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const updates = new Map<string, number>();
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement;
+        const id = el.dataset.graphNodeId?.trim();
+        if (!id) continue;
+        const blockSize = entry.borderBoxSize?.[0]?.blockSize;
+        const h = typeof blockSize === "number" && blockSize > 0 ? Math.round(blockSize) : Math.round(el.offsetHeight);
+        if (h > 0) updates.set(id, h);
+      }
+      if (updates.size > 0) collect(updates);
+    });
+    for (const el of elements) observer.observe(el);
+    return () => observer.disconnect();
+  }, [nodeIdsKey]);
+
+  const edgeLayouts = React.useMemo(
+    () => computeGraphEdgeLayouts(graph, { routeStyle: edgeRouteStyle, measuredHeights }),
+    [graph, edgeRouteStyle, measuredHeights],
+  );
+  const selectedEdgeLayout = selectedEdgeActionAnchor
+    ? edgeLayouts.get(selectedEdgeActionAnchor.edge.id)
+    : undefined;
   const activeHoveredEdgeId = hoveredEdgeId && graph.edges.some((edge) => edge.id === hoveredEdgeId) ? hoveredEdgeId : null;
   const activeHoveredNodeId = hoveredNodeId && graph.nodes.some((node) => node.id === hoveredNodeId) ? hoveredNodeId : null;
   const selectedEdgeFocusId = selectedEdgeId && graph.edges.some((edge) => edge.id === selectedEdgeId) ? selectedEdgeId : null;
@@ -390,9 +327,10 @@ export function GraphCanvas({
               </div>
             ))}
           </div>
-          <GraphCanvasEdges graph={graph} selectedEdgeId={selectedEdgeId} handleEdgeClick={handleEdgeClick}
-            handleEdgeDoubleClick={handleEdgeDoubleClick} handleEdgeContextMenu={handleEdgeContextMenu}
-            focus={edgeEmphasisFocus} setHoveredEdgeId={setHoveredEdgeId} />
+          <GraphCanvasEdges graph={graph} edgeLayouts={edgeLayouts} selectedEdgeId={selectedEdgeId}
+            handleEdgeClick={handleEdgeClick} handleEdgeDoubleClick={handleEdgeDoubleClick}
+            handleEdgeContextMenu={handleEdgeContextMenu} focus={edgeEmphasisFocus}
+            setHoveredEdgeId={setHoveredEdgeId} />
           <GraphConnectionEffects graph={graph} pendingConnection={pendingConnection}
             canvasScale={canvasScale} graphCanvasRef={graphCanvasRef} />
           {selectedEdgeActionAnchor ? (
@@ -404,8 +342,8 @@ export function GraphCanvas({
               title="Remove relationship"
               style={{
                 ...graphEdgeRemoveButtonStyle,
-                left: selectedEdgeActionAnchor.x - 11,
-                top: selectedEdgeActionAnchor.y - 11,
+                left: (selectedEdgeLayout?.removeX ?? selectedEdgeActionAnchor.x) - 11,
+                top: (selectedEdgeLayout?.removeY ?? selectedEdgeActionAnchor.y) - 11,
               }}
               onPointerDown={stopGraphControlEvent}
               onPointerUp={stopGraphControlEvent}
@@ -423,7 +361,7 @@ export function GraphCanvas({
               -
             </button>
           ) : null}
-          <div key="graph-nodes" style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+          <div key="graph-nodes" ref={nodesLayerRef} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
             {graph.nodes.map((node) => {
               const selected = selectedStep?.id === node.step.id;
               const matched = matchingNodeIds.has(node.id);
@@ -440,7 +378,7 @@ export function GraphCanvas({
                 ["resource-badges", node.resources.badges, "#34d399"], ["runtime-badges", node.runStatus.runtimeBadges, "#f97316"],
               ] as const;
               return (
-                <button key={node.id || node.order} type="button" data-graph-node="true"
+                <button key={node.id || node.order} type="button" data-graph-node="true" data-graph-node-id={node.step.id}
                   style={{
                     ...graphNodeStyle(selected, node.kind, matched, inSelection), left: node.x, top: node.y,
                     cursor: draggingStepId === node.step.id ? "grabbing" : "grab", touchAction: "none", pointerEvents: "auto",
@@ -508,7 +446,9 @@ export function GraphCanvas({
           addAfter={addAfter} handleDeleteGraphObjectPointerDown={handleDeleteGraphObjectPointerDown}
           stopGraphControlEvent={stopGraphControlEvent} />
         <GraphCanvasViewTools canvasScale={canvasScale} selectedStep={selectedStep}
-          setCanvasScaleFromPoint={setCanvasScaleFromPoint} runWorkbenchAction={runWorkbenchAction} />
+          setCanvasScaleFromPoint={setCanvasScaleFromPoint} runWorkbenchAction={runWorkbenchAction}
+          edgeRouteStyle={edgeRouteStyle} onEdgeRouteStyleChange={onEdgeRouteStyleChange}
+          snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange} />
       </div>
       <GraphCanvasStatusStrip workbenchSummary={workbenchSummary} canvasScale={canvasScale} logicalClassCounts={logicalClassCounts} />
     </div>

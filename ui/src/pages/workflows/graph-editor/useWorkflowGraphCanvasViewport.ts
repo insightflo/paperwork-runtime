@@ -1,7 +1,70 @@
 import * as React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GraphCanvasPanState } from "./graphUiUtils.js";
+import { NODE_MIN_HEIGHT, NODE_WIDTH } from "./graphEdgeGeometry.js";
 import { clampGraphCanvasScale, clampGraphInspectorWidth } from "./WorkflowGraphEditorHelpers.js";
+
+export type GraphCanvasBounds = { minX: number; minY: number; maxX: number; maxY: number };
+
+const DEFAULT_VIEWPORT = { width: 800, height: 520 };
+const FIT_MIN_SCALE = 0.45;
+const FIT_MAX_SCALE = 1.25;
+const LOOPBACK_X_MARGIN = 24;
+const LOOPBACK_FIT_CLEARANCE = 48;
+const LOOPBACK_MIN_Y = 12;
+
+export function computeFitCanvasViewport(
+  bounds: GraphCanvasBounds,
+  viewport: { width: number; height: number },
+  padding = 48,
+): { scale: number; panX: number; panY: number } {
+  const safePad = Number.isFinite(padding) && padding >= 0 ? padding : 48;
+  const viewW = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : DEFAULT_VIEWPORT.width;
+  const viewH = Number.isFinite(viewport.height) && viewport.height > 0 ? viewport.height : DEFAULT_VIEWPORT.height;
+  const minX = Math.min(bounds.minX, bounds.maxX);
+  const maxX = Math.max(bounds.minX, bounds.maxX);
+  const minY = Math.min(bounds.minY, bounds.maxY);
+  const maxY = Math.max(bounds.minY, bounds.maxY);
+  const availW = Math.max(1, viewW - safePad * 2);
+  const availH = Math.max(1, viewH - safePad * 2);
+  const rawScale = Math.min(availW / Math.max(1, maxX - minX), availH / Math.max(1, maxY - minY));
+  const scale = Math.min(FIT_MAX_SCALE, Math.max(FIT_MIN_SCALE, rawScale));
+  return {
+    scale,
+    panX: viewW / 2 - ((minX + maxX) / 2) * scale,
+    panY: viewH / 2 - ((minY + maxY) / 2) * scale,
+  };
+}
+
+export function computeGraphNodesBounds(
+  nodes: ReadonlyArray<{ id: string; x: number; y: number }>,
+  edges: ReadonlyArray<{ source: string; target: string; kind?: string }>,
+  container?: HTMLElement | null,
+): GraphCanvasBounds | null {
+  if (nodes.length === 0) return null;
+  const heights = new Map<string, number>();
+  for (const el of container?.querySelectorAll<HTMLElement>("[data-graph-node-id]") ?? []) {
+    const id = el.dataset.graphNodeId;
+    if (id && el.offsetHeight > 0) heights.set(id, el.offsetHeight);
+  }
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const hasLoopback = edges.some((edge) => {
+    if (edge.kind === "early-stop") return true;
+    const source = nodeById.get(edge.source);
+    const target = nodeById.get(edge.target);
+    return Boolean(source && target && target.x <= source.x + LOOPBACK_X_MARGIN);
+  });
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const node of nodes) {
+    const h = heights.get(node.id);
+    minX = Math.min(minX, node.x);
+    minY = Math.min(minY, node.y);
+    maxX = Math.max(maxX, node.x + NODE_WIDTH);
+    maxY = Math.max(maxY, node.y + (h && h > 0 ? h : NODE_MIN_HEIGHT));
+  }
+  if (hasLoopback) minY = Math.min(minY, Math.max(LOOPBACK_MIN_Y, minY - LOOPBACK_FIT_CLEARANCE));
+  return { minX, minY, maxX, maxY };
+}
 
 export function useWorkflowGraphCanvasViewport({
   closeGraphContextMenu,
@@ -39,8 +102,7 @@ export function useWorkflowGraphCanvasViewport({
     const handleWheel = (event: WheelEvent): void => {
       event.preventDefault();
       closeGraphContextMenu();
-      const direction = event.deltaY > 0 ? -1 : 1;
-      setCanvasScaleFromPoint(canvasScale + direction * 0.1, event.clientX, event.clientY);
+      setCanvasScaleFromPoint(canvasScale + (event.deltaY > 0 ? -0.1 : 0.1), event.clientX, event.clientY);
     };
     container.addEventListener("wheel", handleWheel, { passive: false });
     return () => container.removeEventListener("wheel", handleWheel);
@@ -53,17 +115,24 @@ export function useWorkflowGraphCanvasViewport({
     setCanvasPanY(container.scrollTop + container.clientHeight / 2 - graphY * canvasScale);
   }, [canvasScale]);
 
+  const fitCanvasToBounds = useCallback((bounds: GraphCanvasBounds): void => {
+    const container = graphCanvasRef.current;
+    const width = container && container.clientWidth > 0 ? container.clientWidth : DEFAULT_VIEWPORT.width;
+    const height = container && container.clientHeight > 0 ? container.clientHeight : DEFAULT_VIEWPORT.height;
+    const { scale, panX, panY } = computeFitCanvasViewport(bounds, { width, height });
+    setCanvasScale(scale);
+    setCanvasPanX((container?.scrollLeft ?? 0) + panX);
+    setCanvasPanY((container?.scrollTop ?? 0) + panY);
+  }, []);
+
   const beginCanvasPan = useCallback((event: React.PointerEvent<HTMLDivElement>): void => {
     const target = event.target as HTMLElement;
     if (target.closest("[data-graph-node='true'], [data-graph-toolbar='true'], [data-graph-menu='true'], [data-graph-edge='true'], [data-graph-handle='true'], [data-graph-edge-remove='true']")) return;
     if (event.button !== 0 && event.button !== 1) return;
     closeGraphContextMenu();
     graphCanvasPanRef.current = {
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      startPanX: canvasPanX,
-      startPanY: canvasPanY,
+      pointerId: event.pointerId, startClientX: event.clientX, startClientY: event.clientY,
+      startPanX: canvasPanX, startPanY: canvasPanY,
     };
     setIsCanvasPanning(true);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -81,11 +150,7 @@ export function useWorkflowGraphCanvasViewport({
     if (!pan || pan.pointerId !== event.pointerId) return;
     graphCanvasPanRef.current = null;
     setIsCanvasPanning(false);
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture may already be released by the browser.
-    }
+    try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
   }, []);
 
   const beginGraphInspectorResize = useCallback((event: React.PointerEvent<HTMLDivElement>): void => {
@@ -110,17 +175,8 @@ export function useWorkflowGraphCanvasViewport({
   }, [graphInspectorWidth]);
 
   return {
-    canvasScale,
-    canvasPanX,
-    canvasPanY,
-    graphInspectorWidth,
-    graphCanvasRef,
-    isCanvasPanning,
-    setCanvasScaleFromPoint,
-    centerCanvasOnGraphPoint,
-    beginCanvasPan,
-    handleCanvasPointerMove,
-    endCanvasPan,
-    beginGraphInspectorResize,
+    canvasScale, canvasPanX, canvasPanY, graphInspectorWidth, graphCanvasRef, isCanvasPanning,
+    setCanvasScaleFromPoint, centerCanvasOnGraphPoint, fitCanvasToBounds,
+    beginCanvasPan, handleCanvasPointerMove, endCanvasPan, beginGraphInspectorResize,
   };
 }
