@@ -44,6 +44,7 @@ export interface ChannelInvokePreviewProps {
   onPreview?: (
     request: ChannelInvokePreviewRequest,
   ) => Promise<ChannelInvokePreviewResult | void> | ChannelInvokePreviewResult | void;
+  onOpenApprovals?: () => void;
 }
 
 const TARGET_OPTIONS: { value: PreviewExecutionTarget; label: string }[] = [
@@ -53,10 +54,9 @@ const TARGET_OPTIONS: { value: PreviewExecutionTarget; label: string }[] = [
 ];
 
 const CONTROL =
-  "h-8 w-full rounded-lg border border-slate-200/90 bg-white px-2.5 text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-white/[0.09] dark:bg-[#090d14] dark:text-[#edf2fb] dark:placeholder:text-[#8b97ad] dark:focus:border-[#60a5fa]";
+  "h-8 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20";
 
-const CARD =
-  "tactile-card rounded-xl border border-slate-200/90 bg-white p-3.5 dark:border-white/[0.08] dark:bg-[#0e131d] dark:bg-none";
+const CARD = "tactile-card rounded-xl border border-border bg-card p-3.5";
 
 const OUTCOME_STYLE: Record<PreviewPolicyOutcome, { box: string; label: string }> = {
   allowed: {
@@ -64,7 +64,7 @@ const OUTCOME_STYLE: Record<PreviewPolicyOutcome, { box: string; label: string }
     label: "ALLOWED",
   },
   requires_approval: {
-    box: "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/10 dark:text-[#fde68a]",
+    box: "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/10 dark:text-amber-200",
     label: "REQUIRES OWNER APPROVAL",
   },
   denied: {
@@ -91,12 +91,12 @@ function auditBadgeClass(outcome: string): string {
     return "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300";
   }
   if (n === "requires_approval" || n === "pending") {
-    return "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-[#f59e0b]/35 dark:bg-[#f59e0b]/15 dark:text-[#fcd34d]";
+    return "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/15 dark:text-amber-300";
   }
   if (n === "denied" || n === "rejected" || n === "failed" || n === "revoked") {
     return "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300";
   }
-  return "border-slate-200/90 bg-slate-100 text-slate-700 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-[#cbd5e1]";
+  return "border-border bg-muted text-muted-foreground";
 }
 
 export function ChannelInvokePreview({
@@ -107,6 +107,7 @@ export function ChannelInvokePreview({
   initialResult = null,
   busy = false,
   onPreview,
+  onOpenApprovals,
 }: ChannelInvokePreviewProps) {
   const [targetBotId, setTargetBotId] = useState(bots[0]?.id ?? "");
   const [capabilityKey, setCapabilityKey] = useState(bots[0]?.capabilities?.[0] ?? "");
@@ -151,24 +152,24 @@ export function ChannelInvokePreview({
   return (
     <div className="space-y-3" data-channel-invoke-preview={channelId}>
       <section aria-label="Test @mention / Dry-Run" className={CARD}>
-        <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-slate-200/80 pb-2 dark:border-white/[0.06]">
+        <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border pb-2">
           <div className="flex items-center gap-1.5">
-            <Terminal className="h-3.5 w-3.5 text-blue-600 dark:text-[#60a5fa]" aria-hidden />
-            <h3 className="text-xs font-semibold text-slate-950 dark:text-[#edf2fb]">Test @mention / Dry-Run</h3>
+            <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden />
+            <h3 className="text-xs font-semibold text-foreground">Test @mention / Dry-Run</h3>
           </div>
-          {channelName && <span className="font-mono text-[11px] text-slate-500 dark:text-[#8b97ad]">#{channelName}</span>}
+          {channelName && <span className="font-mono text-[11px] text-muted-foreground">#{channelName}</span>}
         </div>
 
         <div className="grid gap-2 sm:grid-cols-3">
           <label className="space-y-1 text-[11px]">
-            <span className="font-medium text-slate-600 dark:text-[#8b97ad]">Target Bot</span>
+            <span className="font-medium text-muted-foreground">Target Bot</span>
             <select aria-label="Target bot" value={targetBotId} onChange={(e) => handleBotChange(e.target.value)} disabled={bots.length === 0 || busy || running} className={CONTROL}>
               {bots.length === 0 ? <option value="">No bots in channel</option> : bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </label>
 
           <label className="space-y-1 text-[11px]">
-            <span className="font-medium text-slate-600 dark:text-[#8b97ad]">Capability Key</span>
+            <span className="font-medium text-muted-foreground">Capability Key</span>
             <input type="text" aria-label="Capability key" list={datalistId} value={capabilityKey} onChange={(e) => setCapabilityKey(e.target.value)} placeholder="e.g. web.search" disabled={busy || running} className={`${CONTROL} font-mono`} />
             <datalist id={datalistId}>
               {(selectedBot?.capabilities ?? []).map((cap) => <option key={cap} value={cap} />)}
@@ -176,7 +177,7 @@ export function ChannelInvokePreview({
           </label>
 
           <label className="space-y-1 text-[11px]">
-            <span className="font-medium text-slate-600 dark:text-[#8b97ad]">Execution Target</span>
+            <span className="font-medium text-muted-foreground">Execution Target</span>
             <select aria-label="Execution target" value={executionTarget} onChange={(e) => setExecutionTarget(e.target.value as PreviewExecutionTarget)} disabled={busy || running} className={CONTROL}>
               {TARGET_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
             </select>
@@ -188,16 +189,16 @@ export function ChannelInvokePreview({
             type="button"
             disabled={!canRun}
             onClick={() => void handleRunDryRun()}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#2563eb] dark:hover:bg-[#3b82f6]"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" aria-hidden />
             {running ? "Running..." : "Run Dry-Run"}
           </button>
 
           {selectedBot && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#8b97ad]">
-              <Bot className="h-3 w-3 text-blue-600 dark:text-[#60a5fa]" aria-hidden />
-              <span className="font-medium text-slate-700 dark:text-[#cbd5e1]">{selectedBot.name}</span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Bot className="h-3 w-3 text-primary" aria-hidden />
+              <span className="font-medium text-foreground">{selectedBot.name}</span>
               {selectedBot.kind && <span className="font-mono">({selectedBot.kind})</span>}
             </span>
           )}
@@ -213,17 +214,27 @@ export function ChannelInvokePreview({
                 {OUTCOME_STYLE[result.outcome].label}
               </span>
               {result.outcome === "allowed" && forcedFilterText && (
-                <code data-forced-filter className="rounded border border-emerald-500/30 bg-white/70 px-1.5 py-0.5 font-mono text-[11px] text-emerald-900 dark:border-emerald-400/30 dark:bg-[#090d14] dark:text-emerald-300">
+                <code data-forced-filter className="rounded border border-emerald-500/30 bg-background/80 px-1.5 py-0.5 font-mono text-[11px] text-emerald-900 dark:border-emerald-400/30 dark:text-emerald-300">
                   {forcedFilterText}
                 </code>
               )}
               {result.outcome !== "allowed" && result.reasonCode && (
-                <code data-reason-code className="rounded border border-current/25 bg-white/70 px-1.5 py-0.5 font-mono text-[11px] dark:bg-[#090d14]">
+                <code data-reason-code className="rounded border border-current/25 bg-background/80 px-1.5 py-0.5 font-mono text-[11px]">
                   {result.reasonCode}
                 </code>
               )}
             </div>
             {result.summary && <p className="mt-1.5 text-[11px] opacity-90">{result.summary}</p>}
+            {result.outcome === "requires_approval" && onOpenApprovals && (
+              <button
+                type="button"
+                data-open-approvals
+                onClick={onOpenApprovals}
+                className="mt-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-current/30 bg-card px-2.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                승인 대기열 열기
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -231,28 +242,28 @@ export function ChannelInvokePreview({
       <section aria-label="Audit Timeline" className={CARD}>
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Activity className="h-3.5 w-3.5 text-blue-600 dark:text-[#60a5fa]" aria-hidden />
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#8b97ad]">Audit Timeline</h3>
+            <Activity className="h-3.5 w-3.5 text-primary" aria-hidden />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Audit Timeline</h3>
           </div>
-          <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#8b97ad]">{auditEntries.length}</span>
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{auditEntries.length}</span>
         </div>
 
         {auditEntries.length === 0 ? (
-          <p className="text-xs text-slate-500 dark:text-[#8b97ad]">No recent channel invocations or policy decisions.</p>
+          <p className="text-xs text-muted-foreground">No recent channel invocations or policy decisions.</p>
         ) : (
-          <ol className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+          <ol className="divide-y divide-border/70">
             {auditEntries.map((entry) => (
               <li key={entry.id} data-audit-entry={entry.id} className="flex items-start justify-between gap-2 py-2 text-xs first:pt-0.5 last:pb-0">
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#8b97ad]">
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-muted-foreground">
                       <Clock className="h-3 w-3 shrink-0" aria-hidden />
                       <time dateTime={entry.timestamp} title={entry.timestamp}>{formatAuditTime(entry.timestamp)}</time>
                     </span>
-                    <span className="font-medium text-slate-900 dark:text-[#edf2fb]">{entry.actor}</span>
-                    <span className="truncate font-mono text-[11px] text-slate-600 dark:text-[#cbd5e1]">{entry.action}</span>
+                    <span className="font-medium text-foreground">{entry.actor}</span>
+                    <span className="truncate font-mono text-[11px] text-muted-foreground">{entry.action}</span>
                   </div>
-                  {entry.detail && <p className="truncate text-[11px] text-slate-500 dark:text-[#8b97ad]">{entry.detail}</p>}
+                  {entry.detail && <p className="truncate text-[11px] text-muted-foreground">{entry.detail}</p>}
                 </div>
                 <span data-audit-outcome={entry.outcome} className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${auditBadgeClass(entry.outcome)}`}>
                   {entry.outcome}

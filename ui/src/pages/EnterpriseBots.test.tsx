@@ -145,22 +145,22 @@ describe("EnterpriseBots cockpit", () => {
     expect(exec.hasAttribute("disabled")).toBe(true);
     expect(exec.getAttribute("title")).toBe(EXEC_OWNER_ONLY_REASON);
     expect(exec.textContent).toContain("Exec");
-    expect(button("Stop")!.hasAttribute("disabled")).toBe(false);
-    expect(button("Revoke")!.hasAttribute("disabled")).toBe(false);
+    expect(button("Stop")!.hasAttribute("disabled")).toBe(false); expect(button("Revoke")!.hasAttribute("disabled")).toBe(false);
     expect(detail().querySelector('[role="note"]')?.textContent).toContain("owner-only");
     // Owner of the personal terminal and shared worker nodes still execute.
     expect(execPolicy(DATA.terminals[0], "u-maya").enabled).toBe(true);
     expect(execPolicy(DATA.terminals[1], "u-admin")).toEqual({ enabled: true, reason: null });
   });
 
-  it("keeps Exec enabled on worker nodes for admins", async () => {
+  it("blocks Exec on worker nodes for non-owner admins and allows owners", async () => {
     await render(<EnterpriseBots initialData={DATA} viewerId="u-admin" viewerRole="admin" />);
     await click(tabButton("terminals"));
     const rows = [...container.querySelectorAll('[role="button"]')];
     await click(rows[1]);
     expect(rows[1].getAttribute("data-selected")).toBe("true");
-    expect(button("Exec")!.hasAttribute("disabled")).toBe(false);
-    expect(detail().querySelector('[role="note"]')).toBeNull();
+    expect(button("Exec")!.hasAttribute("disabled")).toBe(true); expect(detail().querySelector('[role="note"]')?.textContent).toContain("소유자만 가능합니다");
+    await render(<EnterpriseBots initialData={DATA} viewerId="u-owner" viewerRole="owner" />);
+    expect(button("Exec")!.hasAttribute("disabled")).toBe(false); expect(detail().querySelector('[role="note"]')).toBeNull();
   });
 
   it("lists channel members and the pending owner-approval queue for cross-user invocations", async () => {
