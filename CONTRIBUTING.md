@@ -12,7 +12,7 @@ Read [CLA.md](./CLA.md) (v1.0). After opening your first pull request, **post th
 I have read the CLA Document and I hereby sign the CLA.
 ```
 
-A pull request from an unsigned contributor cannot be merged. The CLA keeps copyright with you while granting InsightFlo the right to distribute your work under AGPL-3.0 **and** under a commercial license — without it, the dual-license model would not be possible. Once signed, your signature covers subsequent pull requests to this repository. For corporate/entity contributions (CCLA), contact [inflo@insightflo.si](mailto:inflo@insightflo.si).
+A pull request from an unsigned contributor cannot be merged until the `CLA / signature` commit status passes. The CLA keeps copyright with you while granting InsightFlo the right to distribute your work under AGPL-3.0 **and** under a commercial license — without it, the dual-license model would not be possible. Once signed, your signature is recorded on the `cla-signatures` branch and covers subsequent pull requests to this repository. For corporate/entity contributions, email [inflo@insightflo.si](mailto:inflo@insightflo.si) with `[CCLA]` in the subject line.
 
 ## Two Paths to Get Your Pull Request Accepted
 

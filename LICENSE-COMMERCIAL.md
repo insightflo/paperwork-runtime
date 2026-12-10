@@ -1,65 +1,75 @@
-# Commercial License — paperwork-runtime
+# paperwork-runtime Commercial License
 
-**Copyright 2026 InsightFlo**
+**English** | **[한국어 안내](#상용-라이선스-안내)**
 
-**English** | **[한국어](#상용-라이선스-안내)**
+`paperwork-runtime` is dual-licensed by InsightFlo:
 
----
+1. **GNU AGPL-3.0 (`AGPL-3.0-only`)** — the open-source license in [`LICENSE`](./LICENSE); or
+2. **Commercial License** — a separate negotiated license available from InsightFlo.
 
-## Dual Licensing Overview
+A commercial license is intended for organizations that need rights not available under the AGPL, including closed-source redistribution, embedding the Paperwork server, UI, CLI, adapters, or Rust crates in proprietary/OEM/SaaS products without AGPL source disclosure, and enterprise SLA or compliance arrangements.
 
-`paperwork-runtime` is offered under a **dual-licensing model**:
-
-1. **Open Source License — [GNU Affero General Public License v3.0 (`AGPL-3.0-only`)](./LICENSE)**
-   - Free for personal, academic, open-source, and commercial use **provided you comply with all terms of the GNU AGPL-3.0**.
-   - In particular, if you modify `paperwork-runtime` and make it available over a network (including hosted SaaS, managed services, or internal platforms exposed to users), you must offer the complete corresponding source code of your modifications under AGPL-3.0.
-
-2. **Commercial License (Separate Agreement from InsightFlo)**
-   - Available if AGPL-3.0 copyleft does not fit your product or organization, including when you wish to:
-     - Use, modify, or integrate `paperwork-runtime` in a proprietary or closed-source product/service without disclosing modifications under AGPL-3.0;
-     - Embed or redistribute `paperwork-runtime` as part of a commercial OEM, white-label, managed hosting, or SaaS offering;
-     - Obtain enterprise SLA, compliance terms, or private deployment support.
+This document explains the licensing model and how to request a commercial license. **It does not itself grant commercial rights.** Commercial rights are granted only by a written agreement executed by InsightFlo.
 
 ## Prior Releases & Third-Party Boundaries
 
-- **No retroactive change to prior releases:** Commits and releases published prior to the transition to `AGPL-3.0-only` (PR #750, commit `4dbb2346d`) — and all prior releases generally — remain governed by the license distributed with those specific commits or releases. This dual-licensing structure (`AGPL-3.0-only` + separate Commercial License) does not retroactively alter previously distributed versions.
-- **Upstream & third-party scope:** A commercial license granted by InsightFlo covers InsightFlo's original code and CLA-covered contributions (`Copyright 2026 InsightFlo`). Portions derived from upstream Paperclip ([paperclipai/paperclip](https://github.com/paperclipai/paperclip), `Copyright (c) 2025 Paperclip AI`) remain available under the MIT License as preserved in [NOTICE](./NOTICE). Additional third-party fonts, assets, and bundled/build-time dependencies remain governed by their respective licenses as documented in [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).
+- Releases and commits published prior to the `AGPL-3.0-only` transition (PR #750, commit `4dbb2346d`) — and all prior releases generally — remain governed by the license distributed with those specific commits or releases. There is no retroactive relicensing of prior releases.
+- Any external contributions merged prior to adoption of the Contributor License Agreement (if applicable) are excluded from commercial relicensing unless their respective authors execute the CLA.
+- Upstream and third-party portions — including portions derived from Paperclip ([paperclipai/paperclip](https://github.com/paperclipai/paperclip), `Copyright (c) 2025 Paperclip AI`, MIT License) preserved in [`NOTICE`](./NOTICE) and the entries listed in [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) — remain subject to their respective open-source licenses and notices. A commercial license for `paperwork-runtime` does not replace or narrow those third-party terms.
 
 ## How to Request a Commercial License
 
-To inquire about commercial licensing, volume pricing, OEM/SaaS terms, or Corporate CLAs (CCLA), contact InsightFlo:
+Email [inflo@insightflo.si](mailto:inflo@insightflo.si) with the subject:
 
-- **Email:** [inflo@insightflo.si](mailto:inflo@insightflo.si)
-- **Repository:** <https://github.com/insightflo/paperwork-runtime>
-- Please include your organization name, intended deployment model (internal closed-source, hosted SaaS, or OEM redistribution), and approximate scale.
+```text
+[Commercial License] paperwork-runtime
+```
+
+Repository: <https://github.com/insightflo/paperwork-runtime>
+
+Please include:
+
+- Your organization name and primary contact.
+- Your intended deployment model (for example proprietary redistribution, OEM embedding, hosted SaaS, or internal enterprise deployment).
+- Expected scale, including approximate users, seats, agents, or deployed instances.
+- Any required enterprise terms, such as SLA, support, compliance review, indemnity, or audit requirements.
+
+Copyright 2026 InsightFlo. All rights reserved for commercial licensing arrangements; open-source rights remain available under [`LICENSE`](./LICENSE).
 
 ---
 
 ## 상용 라이선스 안내
 
-`paperwork-runtime`은 **듀얼 라이선스(Dual Licensing)** 모델로 제공됩니다.
+`paperwork-runtime`은 InsightFlo가 다음 두 가지 방식으로 이중 라이선스합니다.
 
-1. **오픈소스 라이선스 — [GNU AGPL-3.0 (`AGPL-3.0-only`)](./LICENSE)**
-   - GNU AGPL-3.0 조건을 준수하는 범위에서 개인·학술·오픈소스·기업 환경 모두 무료로 사용·수정·셀프 호스팅할 수 있습니다.
-   - 단, `paperwork-runtime`을 수정하여 네트워크 서비스(SaaS, 매니지드 호스팅 등)로 제공하는 경우 수정된 전체 대응 소스코드를 이용자에게 AGPL-3.0으로 제공해야 합니다.
+1. **GNU AGPL-3.0 (`AGPL-3.0-only`)** — [`LICENSE`](./LICENSE)에 있는 오픈소스 라이선스
+2. **상용 라이선스(Commercial License)** — InsightFlo와 별도로 체결하는 상용 계약
 
-2. **별도 상용 라이선스 (InsightFlo 개별 계약)**
-   - AGPL-3.0 카피레프트 조건이 맞지 않는 아래 목적의 경우 InsightFlo의 별도 상용 라이선스가 필요합니다.
-     - 수정 소스를 비공개로 유지한 채 사내 독점 시스템·상용 제품·SaaS 서비스에 통합하거나 운영하는 경우
-     - `paperwork-runtime`을 상용 제품·OEM·화이트라벨·매니지드 호스팅 형태로 내장 또는 재배포하는 경우
-     - 기업용 SLA, 컴플라이언스 특약, 전담 구축·운영 지원이 필요한 경우
+상용 라이선스는 AGPL 조건으로는 충족하기 어려운 사용 방식을 위한 것입니다. 예를 들어 폐쇄소스 재배포, Paperwork 서버·UI·CLI·어댑터·Rust 크레이트를 독점/OEM/SaaS 제품에 내장하면서 AGPL 소스 공개 의무를 적용받지 않으려는 경우, 또는 기업용 SLA·컴플라이언스 조건이 필요한 경우에 해당합니다.
 
-### 이전 버전 비소급 및 제3자 저작물 경계
+이 문서는 라이선스 모델과 문의 방법을 설명하는 안내입니다. **이 문서 자체가 상용 권리를 부여하지는 않습니다.** 상용 권리는 InsightFlo가 서면 계약을 통해 부여할 때만 발생합니다.
 
-- **이전 버전 비소급:** `AGPL-3.0-only` 전환(PR #750, 커밋 `4dbb2346d`) 이전 배포본을 포함해 기존에 배포된 모든 커밋·릴리스는 해당 배포 시점에 포함된 라이선스가 그대로 유지되며, 본 듀얼 라이선스 안내는 과거 배포본에 소급 적용되지 않습니다.
-- **업스트림·제3자 범위:** InsightFlo가 부여하는 상용 라이선스는 InsightFlo의 독자 저작물 및 CLA가 적용된 기여분(`Copyright 2026 InsightFlo`)을 대상으로 합니다. 업스트림 Paperclip([paperclipai/paperclip](https://github.com/paperclipai/paperclip), `Copyright (c) 2025 Paperclip AI`)에서 파생된 부분은 [NOTICE](./NOTICE)에 따라 MIT 라이선스가 유지되며, 그 외 제3자 폰트·에셋·의존성은 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)의 각 원래 라이선스를 따릅니다.
+### 이전 릴리스 및 제3자 코드 경계
 
-### 상용 라이선스 문의
+- `AGPL-3.0-only` 전환(PR #750, 커밋 `4dbb2346d`) 이전에 공개된 릴리스와 커밋을 포함해 기존에 배포된 모든 버전에는 해당 배포본에 포함된 라이선스가 계속 적용됩니다. 이전 릴리스를 소급해 다시 라이선스하지 않습니다.
+- CLA 도입 이전에 병합된 외부 기여물이 있다면, 해당 저작자가 CLA를 체결하지 않는 한 상용 재라이선스 범위에서 제외됩니다.
+- [`NOTICE`](./NOTICE)에 보존된 업스트림 Paperclip([paperclipai/paperclip](https://github.com/paperclipai/paperclip), `Copyright (c) 2025 Paperclip AI`, MIT License) 파생 부분과 [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)에 나열된 제3자 구성 요소에는 각각의 오픈소스 라이선스와 고지가 계속 적용됩니다. `paperwork-runtime`의 상용 라이선스는 이러한 제3자 조건을 대체하거나 축소하지 않습니다.
 
-- **이메일:** [inflo@insightflo.si](mailto:inflo@insightflo.si)
-- **저장소:** <https://github.com/insightflo/paperwork-runtime>
-- 문의 시 회사/조직명, 활용 형태(사내 비공개 통합 / SaaS / OEM 재배포), 예상 규모를 함께 알려 주세요.
+### 상용 라이선스 문의 방법
 
----
+다음 제목으로 [inflo@insightflo.si](mailto:inflo@insightflo.si)에 메일을 보내 주세요.
 
-> **Disclaimer / 안내:** This document summarizes commercial licensing availability and does not itself grant a commercial license. Commercial rights are granted solely through a separate written agreement executed by InsightFlo.
+```text
+[Commercial License] paperwork-runtime
+```
+
+저장소: <https://github.com/insightflo/paperwork-runtime>
+
+메일에는 다음 내용을 포함해 주세요.
+
+- 조직 이름과 주요 연락 담당자
+- 원하는 배포 형태(독점 제품 재배포, OEM 내장, 호스팅 SaaS, 사내 엔터프라이즈 배포 등)
+- 예상 규모(대략적인 사용자·좌석·에이전트·배포 인스턴스 수)
+- SLA, 지원, 컴플라이언스 검토, 면책, 감사 등 필요한 기업용 조건
+
+Copyright 2026 InsightFlo. 상용 라이선스 계약을 위한 권리는 유보되며, 오픈소스 권리는 [`LICENSE`](./LICENSE)의 AGPL-3.0-only 조건으로 계속 이용할 수 있습니다.
