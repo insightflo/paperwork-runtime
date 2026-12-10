@@ -113,6 +113,52 @@ export const instanceSocialAuthPatchSchema = z.object({
   naver: socialAuthProviderPatchSchema.nullable().optional(),
 }).strict();
 
+const noControlChars = (value: string) => !/[\r\n\0]/.test(value);
+const smtpPortSchema = z.number().int().min(1).max(65535);
+const smtpHostSchema = z.string().max(255)
+  .refine(noControlChars, "Control characters not allowed")
+  .refine((value) => value.trim() === "" || !/\s/.test(value.trim()), "SMTP host must not contain whitespace");
+const smtpHeaderSafeSchema = (max: number) => z.string().max(max)
+  .refine(noControlChars, "Control characters not allowed");
+
+export const instanceEmailDeliverySourceSchema = z.enum(["saved", "env", "none"]);
+
+export const instanceEmailDeliveryConfigSchema = z.object({
+  enabled: z.boolean(),
+  host: z.string().nullable(),
+  port: smtpPortSchema,
+  secure: z.boolean(),
+  from: z.string().nullable(),
+  user: z.string().nullable(),
+  passwordConfigured: z.boolean(),
+  source: instanceEmailDeliverySourceSchema,
+}).strict();
+
+export const patchEmailDeliverySchema = z.object({
+  enabled: z.boolean().optional(),
+  host: smtpHostSchema.nullable().optional(),
+  port: smtpPortSchema.optional(),
+  secure: z.boolean().optional(),
+  from: smtpHeaderSafeSchema(320).nullable().optional(),
+  user: smtpHeaderSafeSchema(320).nullable().optional(),
+  password: smtpHeaderSafeSchema(512).nullable().optional(),
+}).strict();
+
+export const instanceAuthMethodsSettingsSchema = z.object({
+  emailPassword: z.object({ enabled: z.boolean() }).strict(),
+  emailOtp: z.object({ enabled: z.boolean() }).strict(),
+}).strict();
+
+export const patchAuthMethodsSchema = z.object({
+  emailPassword: z.object({ enabled: z.boolean().optional() }).strict().optional(),
+  emailOtp: z.object({ enabled: z.boolean().optional() }).strict().optional(),
+}).strict();
+
+export const testEmailDeliverySchema = z.object({
+  recipientEmail: z.string().trim().email().max(320).optional(),
+  draft: patchEmailDeliverySchema.optional(),
+}).strict();
+
 export const instanceGeneralSettingsSchema = z.object({
   censorUsernameInLogs: z.boolean().default(false),
   judgmentBaseUrl: judgmentBaseUrlSchema.optional(),
@@ -136,6 +182,8 @@ export const instanceGeneralSettingsSchema = z.object({
   providerAccountPoolStrategy: providerAccountPoolStrategySchema.optional(),
   diskRetention: instanceDiskRetentionSettingsSchema.optional(),
   socialAuth: instanceSocialAuthSettingsSchema.optional(),
+  emailDelivery: instanceEmailDeliveryConfigSchema.optional(),
+  authMethods: instanceAuthMethodsSettingsSchema.optional(),
   setupChecklist: instanceSetupChecklistSettingsSchema.optional(),
 }).strict();
 
@@ -145,6 +193,8 @@ export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
     judgmentApiKeyConfigured: true,
     llmStructuredProviders: true,
     diskRetention: true,
+    emailDelivery: true,
+    authMethods: true,
   })
   .partial()
   .extend({
@@ -157,6 +207,8 @@ export const patchInstanceGeneralSettingsSchema = instanceGeneralSettingsSchema
     llmStructuredDefaultProviderId: llmStructuredProviderIdSchema.nullable().optional(),
     diskRetention: patchInstanceDiskRetentionSettingsSchema.nullable().optional(),
     socialAuth: instanceSocialAuthPatchSchema.optional(),
+    emailDelivery: patchEmailDeliverySchema.nullable().optional(),
+    authMethods: patchAuthMethodsSchema.optional(),
     setupChecklist: instanceSetupChecklistSettingsSchema.optional(),
   });
 

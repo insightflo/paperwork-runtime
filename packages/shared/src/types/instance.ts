@@ -22,6 +22,44 @@ export type SocialAuthProviderPatch = {
 
 export type InstanceSocialAuthPatch = Partial<Record<SocialAuthProviderId, SocialAuthProviderPatch | null>>;
 
+export type InstanceEmailDeliverySource = "saved" | "env" | "none";
+
+export type InstanceEmailDeliveryConfig = {
+  enabled: boolean;
+  host: string | null;
+  port: number;
+  secure: boolean;
+  from: string | null;
+  user: string | null;
+  passwordConfigured: boolean;
+  source: InstanceEmailDeliverySource;
+};
+
+export type InstanceEmailDeliveryPatch = {
+  enabled?: boolean;
+  host?: string | null;
+  port?: number;
+  secure?: boolean;
+  from?: string | null;
+  user?: string | null;
+  password?: string | null;
+};
+
+export type InstanceAuthMethodsSettings = {
+  emailPassword: { enabled: boolean };
+  emailOtp: { enabled: boolean };
+};
+
+export type InstanceAuthMethodsPatch = {
+  emailPassword?: { enabled?: boolean };
+  emailOtp?: { enabled?: boolean };
+};
+
+export type TestEmailDeliveryInput = {
+  recipientEmail?: string;
+  draft?: InstanceEmailDeliveryPatch;
+};
+
 export type InstanceSetupChecklistSettings = {
   skipSocialAuth?: boolean;
   skipTeamInvite?: boolean;
@@ -74,6 +112,8 @@ export interface InstanceGeneralSettings {
   /** 디스크 보존 정책 오버라이드. 미설정(undefined)이면 환경변수/제품 기본값 사용. */
   diskRetention?: InstanceDiskRetentionSettings;
   socialAuth?: InstanceSocialAuthSettings;
+  emailDelivery?: InstanceEmailDeliveryConfig;
+  authMethods?: InstanceAuthMethodsSettings;
   setupChecklist?: InstanceSetupChecklistSettings;
 }
 
