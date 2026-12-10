@@ -16,6 +16,15 @@ import {
   roleSatisfiesPermissionKey,
   updateCompanyMemberWithOwnerLock,
 } from "./access-membership-guards.js";
+import {
+  canActorCoverRequestedGrant,
+  doesHeldScopesCoverTarget,
+  extractNormalizedGrants,
+  hasInheritedGroupCompanyGrant,
+  hasPrincipalCompanyGrant,
+  listEffectiveScopeKeys,
+  type PermissionScopeTarget,
+} from "./access-scope-resolver.js";
 
 type MembershipRow = typeof companyMemberships.$inferSelect;
 const ACCESS_INSERT_BATCH_SIZE = 500;
@@ -60,19 +69,7 @@ export function accessService(db: Db) {
     principalId: string,
     permissionKey: PermissionKey,
   ): Promise<boolean> {
-    const grant = await db
-      .select({ id: principalPermissionGrants.id })
-      .from(principalPermissionGrants)
-      .where(
-        and(
-          eq(principalPermissionGrants.companyId, companyId),
-          eq(principalPermissionGrants.principalType, principalType),
-          eq(principalPermissionGrants.principalId, principalId),
-          eq(principalPermissionGrants.permissionKey, permissionKey),
-        ),
-      )
-      .then((rows) => rows[0] ?? null);
-    return Boolean(grant);
+    return hasPrincipalCompanyGrant(db, companyId, principalType, principalId, permissionKey);
   }
 
   async function hasPermission(
@@ -94,36 +91,7 @@ export function accessService(db: Db) {
     userId: string,
     permissionKey: PermissionKey,
   ): Promise<boolean> {
-    const row = await db
-      .select({ id: principalPermissionGrants.id })
-      .from(principalPermissionGrants)
-      .innerJoin(
-        permissionGroupMembers,
-        and(
-          eq(permissionGroupMembers.companyId, principalPermissionGrants.companyId),
-          sql`${permissionGroupMembers.groupId}::text = ${principalPermissionGrants.principalId}`,
-          eq(permissionGroupMembers.userId, userId),
-          eq(permissionGroupMembers.status, "active"),
-        ),
-      )
-      .innerJoin(
-        permissionGroups,
-        and(
-          sql`${permissionGroups.id}::text = ${principalPermissionGrants.principalId}`,
-          eq(permissionGroups.companyId, principalPermissionGrants.companyId),
-          eq(permissionGroups.status, "active"),
-        ),
-      )
-      .where(
-        and(
-          eq(principalPermissionGrants.companyId, companyId),
-          eq(principalPermissionGrants.principalType, "group"),
-          eq(principalPermissionGrants.permissionKey, permissionKey),
-        ),
-      )
-      .limit(1)
-      .then((rows) => rows[0] ?? null);
-    return Boolean(row);
+    return hasInheritedGroupCompanyGrant(db, companyId, userId, permissionKey);
   }
 
   async function canUser(
@@ -141,6 +109,43 @@ export function accessService(db: Db) {
     if (permissionKey === "users:manage_permissions") return directGrant;
     // direct user grant OR inherited active-group grant (group inheritance never confers users:manage_permissions).
     return directGrant || hasInheritedGroupGrant(companyId, userId, permissionKey);
+  }
+
+  async function canUserInScope(
+    companyId: string,
+    userId: string | null | undefined,
+    permissionKey: PermissionKey,
+    target?: PermissionScopeTarget | null,
+  ): Promise<boolean> {
+    if (!userId) return false;
+    if (await isInstanceAdmin(userId)) return true;
+    const membership = await getMembership(companyId, "user", userId);
+    if (!membership || membership.status !== "active") return false;
+    if (roleSatisfiesPermissionKey(membership.membershipRole, permissionKey)) return true;
+    const heldScopeKeys = await listEffectiveScopeKeys(db, companyId, "user", userId, permissionKey);
+    return doesHeldScopesCoverTarget(db, companyId, heldScopeKeys, target);
+  }
+
+  async function hasPermissionInScope(
+    companyId: string,
+    principalType: PrincipalType,
+    principalId: string,
+    permissionKey: PermissionKey,
+    target?: PermissionScopeTarget | null,
+  ): Promise<boolean> {
+    const membership = await getMembership(companyId, principalType, principalId);
+    if (!membership || membership.status !== "active") return false;
+    const heldScopeKeys = await listEffectiveScopeKeys(db, companyId, principalType, principalId, permissionKey);
+    return doesHeldScopesCoverTarget(db, companyId, heldScopeKeys, target);
+  }
+
+  async function canCoverGrant(
+    companyId: string,
+    userId: string,
+    permissionKey: PermissionKey,
+    scopeKey: string,
+  ): Promise<boolean> {
+    return canActorCoverRequestedGrant(db, companyId, userId, permissionKey, scopeKey);
   }
 
   async function listMembers(companyId: string) {
@@ -285,25 +290,25 @@ export function accessService(db: Db) {
       .where(and(eq(companyMemberships.companyId, companyId), eq(companyMemberships.id, memberId)))
       .then((rows) => rows[0] ?? null);
     if (!member) return null;
+    const normalizedGrants = extractNormalizedGrants(grants);
 
     await db.transaction(async (tx) => {
       await tx
         .delete(principalPermissionGrants)
-        .where(
-          and(
-            eq(principalPermissionGrants.companyId, companyId),
-            eq(principalPermissionGrants.principalType, member.principalType),
-            eq(principalPermissionGrants.principalId, member.principalId),
-          ),
-        );
-      if (grants.length > 0) {
+        .where(and(
+          eq(principalPermissionGrants.companyId, companyId),
+          eq(principalPermissionGrants.principalType, member.principalType),
+          eq(principalPermissionGrants.principalId, member.principalId),
+        ));
+      if (normalizedGrants.length > 0) {
         await tx.insert(principalPermissionGrants).values(
-          grants.map((grant) => ({
+          normalizedGrants.map((grant) => ({
             companyId,
             principalType: member.principalType,
             principalId: member.principalId,
             permissionKey: grant.permissionKey,
-            scope: grant.scope ?? null,
+            scope: grant.scope,
+            scopeKey: grant.scopeKey,
             grantedByUserId,
             createdAt: new Date(),
             updatedAt: new Date(),
@@ -423,24 +428,24 @@ export function accessService(db: Db) {
     grants: GrantInput[],
     grantedByUserId: string | null,
   ) {
+    const normalizedGrants = extractNormalizedGrants(grants);
     await db.transaction(async (tx) => {
       await tx
         .delete(principalPermissionGrants)
-        .where(
-          and(
-            eq(principalPermissionGrants.companyId, companyId),
-            eq(principalPermissionGrants.principalType, principalType),
-            eq(principalPermissionGrants.principalId, principalId),
-          ),
-        );
-      if (grants.length === 0) return;
+        .where(and(
+          eq(principalPermissionGrants.companyId, companyId),
+          eq(principalPermissionGrants.principalType, principalType),
+          eq(principalPermissionGrants.principalId, principalId),
+        ));
+      if (normalizedGrants.length === 0) return;
       await tx.insert(principalPermissionGrants).values(
-        grants.map((grant) => ({
+        normalizedGrants.map((grant) => ({
           companyId,
           principalType,
           principalId,
           permissionKey: grant.permissionKey,
-          scope: grant.scope ?? null,
+          scope: grant.scope,
+          scopeKey: grant.scopeKey,
           grantedByUserId,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -493,14 +498,12 @@ export function accessService(db: Db) {
     if (!enabled) {
       await db
         .delete(principalPermissionGrants)
-        .where(
-          and(
-            eq(principalPermissionGrants.companyId, companyId),
-            eq(principalPermissionGrants.principalType, principalType),
-            eq(principalPermissionGrants.principalId, principalId),
-            eq(principalPermissionGrants.permissionKey, permissionKey),
-          ),
-        );
+        .where(and(
+          eq(principalPermissionGrants.companyId, companyId),
+          eq(principalPermissionGrants.principalType, principalType),
+          eq(principalPermissionGrants.principalId, principalId),
+          eq(principalPermissionGrants.permissionKey, permissionKey),
+        ));
       return;
     }
 
@@ -586,13 +589,11 @@ export function accessService(db: Db) {
     return db.transaction(async (tx) => {
       await tx
         .delete(principalPermissionGrants)
-        .where(
-          and(
-            eq(principalPermissionGrants.companyId, companyId),
-            eq(principalPermissionGrants.principalType, "group"),
-            eq(principalPermissionGrants.principalId, groupId),
-          ),
-        );
+        .where(and(
+          eq(principalPermissionGrants.companyId, companyId),
+          eq(principalPermissionGrants.principalType, "group"),
+          eq(principalPermissionGrants.principalId, groupId),
+        ));
       await tx
         .delete(permissionGroupMembers)
         .where(
@@ -610,7 +611,6 @@ export function accessService(db: Db) {
       return removed.length > 0;
     });
   }
-
 
   // addUserIds are inserted active (onConflict do nothing guards the unique index);
   // removeUserIds are deleted. All scoped by companyId + groupId.
@@ -642,7 +642,6 @@ export function accessService(db: Db) {
       }
     });
   }
-
 
   return {
     isInstanceAdmin,

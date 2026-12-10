@@ -1,9 +1,17 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { companyMemberships, instanceUserRoles, principalPermissionGrants } from "@paperwork/db";
-import { PERMISSION_KEYS, type PermissionKey, type PrincipalType } from "@paperwork/shared";
+import {
+  COMPANY_PERMISSION_SCOPE_KEY,
+  normalizePermissionScope,
+  PERMISSION_KEYS,
+  type PermissionKey,
+  type PrincipalType,
+  type ScopedGrantDescriptor,
+} from "@paperwork/shared";
 import { badRequest, forbidden } from "../errors.js";
 import { canManageTeamRole } from "../routes/authz.js";
+import { normalizeRequestedGrants, type PermissionGrantScopeInput } from "./access-scope-resolver.js";
 
 type AccessPermissionReader = {
   isInstanceAdmin: (userId: string | null | undefined) => Promise<boolean>;
@@ -17,6 +25,12 @@ type AccessPermissionReader = {
     principalType: PrincipalType,
     principalId: string,
     permissionKey: PermissionKey,
+  ) => Promise<boolean>;
+  canCoverGrant?: (
+    companyId: string,
+    userId: string,
+    permissionKey: PermissionKey,
+    scopeKey: string,
   ) => Promise<boolean>;
 };
 
@@ -59,14 +73,43 @@ export function permissionKeysFromDefaultsPayload(
   });
 }
 
+export function grantsFromDefaultsPayload(
+  defaultsPayload: Record<string, unknown> | null | undefined,
+  key: "human" | "agent",
+): ScopedGrantDescriptor[] {
+  const scoped = defaultsPayload?.[key];
+  if (!scoped || typeof scoped !== "object" || Array.isArray(scoped)) return [];
+  const grants = (scoped as Record<string, unknown>).grants;
+  if (!Array.isArray(grants)) return [];
+  const result: ScopedGrantDescriptor[] = [];
+  for (const item of grants) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.permissionKey !== "string") continue;
+    let normalized: ReturnType<typeof normalizePermissionScope>;
+    try {
+      normalized = normalizePermissionScope(record.scope);
+    } catch {
+      throw badRequest("Invalid permission grant scope");
+    }
+    result.push({
+      permissionKey: record.permissionKey as PermissionKey,
+      scope: normalized.scope,
+      scopeKey: normalized.scopeKey,
+    });
+  }
+  return result;
+}
+
 export async function assertActorCanGrantPermissions(
   access: AccessPermissionReader,
   companyId: string,
   actor: AccessActorLike,
-  requestedKeys: readonly string[],
+  requested: readonly PermissionGrantScopeInput[],
 ): Promise<void> {
-  const keys = validateRequestedPermissionKeys(requestedKeys);
-  if (keys.length === 0) return;
+  const grants = normalizeRequestedGrants(requested);
+  validateRequestedPermissionKeys(grants.map((grant) => grant.permissionKey));
+  if (grants.length === 0) return;
   if (actor.source === "local_implicit" || actor.isInstanceAdmin) return;
   if (actor.type !== "board" || !actor.userId) {
     throw forbidden("Permission delegation requires an authenticated board user");
@@ -77,9 +120,12 @@ export async function assertActorCanGrantPermissions(
   if (membership?.status === "active" && GRANT_ALL_ROLES.has(membership.membershipRole ?? "")) return;
   const canManage = await access.hasPermission(companyId, "user", userId, "users:manage_permissions");
   if (!canManage) throw forbidden("Permission denied");
-  for (const key of keys) {
-    const heldDirectly = await access.hasPermission(companyId, "user", userId, key);
-    if (!heldDirectly) throw forbidden("Cannot grant permissions you do not personally hold");
+  for (const grant of grants) {
+    const covered = access.canCoverGrant
+      ? await access.canCoverGrant(companyId, userId, grant.permissionKey, grant.scopeKey)
+      : grant.scopeKey === COMPANY_PERMISSION_SCOPE_KEY
+        && await access.hasPermission(companyId, "user", userId, grant.permissionKey);
+    if (!covered) throw forbidden("Cannot grant permissions outside your held scope");
   }
 }
 
@@ -151,16 +197,19 @@ export async function assertActorCanModifyGroupMembers(input: {
   const addUserIds = Array.from(new Set(input.addUserIds ?? []));
   if (addUserIds.length > 0) {
     const grantRows = await input.db
-      .select({ permissionKey: principalPermissionGrants.permissionKey })
+      .select({
+        permissionKey: principalPermissionGrants.permissionKey,
+        scope: principalPermissionGrants.scope,
+        scopeKey: principalPermissionGrants.scopeKey,
+      })
       .from(principalPermissionGrants)
       .where(and(
         eq(principalPermissionGrants.companyId, input.companyId),
         eq(principalPermissionGrants.principalType, "group"),
         eq(principalPermissionGrants.principalId, input.groupId),
       ));
-    const groupKeys = grantRows.map((row) => row.permissionKey);
-    assertUsersManagePermissionsNotRequested(groupKeys);
-    await assertActorCanGrantPermissions(input.access, input.companyId, input.actor, groupKeys);
+    assertUsersManagePermissionsNotRequested(grantRows.map((row) => row.permissionKey));
+    await assertActorCanGrantPermissions(input.access, input.companyId, input.actor, grantRows);
   }
   const targetUserIds = Array.from(new Set([...addUserIds, ...(input.removeUserIds ?? [])]));
   if (targetUserIds.length === 0) return;
