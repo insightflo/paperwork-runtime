@@ -8,6 +8,7 @@ import { configure } from "./commands/configure.js";
 import { addAllowedHostname } from "./commands/allowed-hostname.js";
 import { heartbeatRun } from "./commands/heartbeat-run.js";
 import { runCommand } from "./commands/run.js";
+import { preflightCommand } from "./commands/quickstart-check.js";
 import { bootstrapCeoInvite } from "./commands/auth-bootstrap-ceo.js";
 import { dbBackupCommand } from "./commands/db-backup.js";
 import { registerContextCommands } from "./commands/client/context.js";
@@ -63,6 +64,7 @@ program
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
   .option("-y, --yes", "Accept defaults (quickstart + start immediately)", false)
   .option("--run", "Start Paperwork immediately after saving config", false)
+  .option("--dry-run", "Preview planned onboarding config without writing files")
   .action(onboard);
 
 program
@@ -88,7 +90,20 @@ program
   .description("Print environment variables for deployment")
   .option("-c, --config <path>", "Path to config file")
   .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
+  .option("--show-secrets", "Reveal sensitive secret values in output")
   .action(envCommand);
+
+program
+  .command("preflight")
+  .description("Run fast non-destructive quickstart readiness checks")
+  .option("--json", "Output JSON report")
+  .option("--port <port>", "Port to probe for the local server", (value) => Number(value))
+  .action(async (opts) => {
+    process.exitCode = await preflightCommand({
+      json: Boolean(opts.json),
+      port: opts.port,
+    });
+  });
 
 program
   .command("configure")
