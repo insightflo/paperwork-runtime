@@ -42,6 +42,7 @@ const MANAGED_ROOT_INFRA_ALLOWLIST: Record<string, string> = {
   "services/company-skills.ts": "company_services",
   "services/agent-instructions.ts": "agent_workspaces",
   "services/missions/mission-working-note.ts": "final_deliverables_and_audit",
+  "services/log-archive-config.ts": "log_archives",
   "services/run-log-store.ts": "run_logs",
   "services/workspace-operation-log-store.ts": "run_logs",
   "services/workflow/qa-internal-paths.ts": "final_deliverables_and_audit",
