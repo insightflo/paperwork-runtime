@@ -4,7 +4,7 @@ import {
   Rocket,
   CircleDot,
   SquarePen,
-  Users,
+  Bot,
   Inbox,
 } from "lucide-react";
 import { useCompany } from "../context/CompanyContext";
@@ -52,7 +52,7 @@ export function MobileBottomNav({ visible }: MobileBottomNavProps) {
       base.push({ type: "action", label: "Create", icon: SquarePen, onClick: () => openNewIssue() });
     }
     base.push(
-      { type: "link", to: "/agents/all", label: "Agents", icon: Users },
+      { type: "link", to: "/bots", label: "Bots", icon: Bot },
       {
         type: "link",
         to: "/inbox",
