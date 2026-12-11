@@ -141,3 +141,56 @@ export type {
   BuildThinAdapterBaseEnvInput,
   ThinAdapterBaseEnvResult,
 } from "./thin-adapter-env.js";
+export {
+  THREAD_DELTA_NOTIFICATION_METHOD,
+  THREAD_DELTA_KEY_SEPARATOR,
+  ASSEMBLER_GRAMMAR_VERSION,
+  DELTA_ITEM_SHAPES,
+  DELTA_TEXT_CHANNELS,
+  isThreadDelta,
+  formatDeltaItemKey,
+  parseDeltaItemKey,
+} from "./provider-bridge/delta-types.js";
+export type {
+  DeltaItemKey,
+  DeltaItemShape,
+  DeltaOutputChannel,
+  DeltaTextChannel,
+  DeltaTurnStatus,
+  ThreadDelta,
+  ThreadDeltaKind,
+  TranscriptDeltaEvent,
+} from "./provider-bridge/delta-types.js";
+export { TranscriptEventGrammar } from "./provider-bridge/event-grammar.js";
+export type { GrammarViolation, GrammarViolationCode } from "./provider-bridge/event-grammar.js";
+export { TEXT_DELTA_FLUSH_MS, createDeltaAssembler, diffCumulativeText } from "./provider-bridge/delta-assembler.js";
+export type {
+  AssembledUsage,
+  CumulativeTextDiff,
+  DeltaAssembler,
+  DeltaAssemblerOptions,
+  DeltaAssemblerSnapshot,
+} from "./provider-bridge/delta-assembler.js";
+export {
+  SCRIPTED_ECHO_ADAPTER_TYPE,
+  createScriptedEchoAdapter,
+  parseScriptedEchoDeltaLine,
+  parseScriptedEchoPlainLine,
+  parseScriptedEchoStdout,
+  planScriptedEchoLines,
+} from "./provider-parity/scripted-echo-adapter.js";
+export type {
+  PlannedLine,
+  ScriptedEchoOptions,
+  ScriptedEchoParseResult,
+  ScriptedEchoStep,
+} from "./provider-parity/scripted-echo-adapter.js";
+export { compareParityCells, countParityInputs, runParityCell, runParityCellSpec } from "./provider-parity/parity-harness.js";
+export type {
+  ParityAllowlistEntry,
+  ParityCellResult,
+  ParityCellSpec,
+  ParityComparison,
+  ParityDiffEntry,
+  ParityLeg,
+} from "./provider-parity/parity-harness.js";
