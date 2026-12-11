@@ -184,3 +184,11 @@ export {
 export { sessionTurnLeases } from "./session_turn_leases.js";
 export { userPushSubscriptions, type PushNotificationLevel } from "./user_push_subscriptions.js";
 export { voiceSessions, VOICE_SESSION_STATUSES, type VoiceSessionStatus } from "./voice_sessions.js";
+export {
+  mcpGatewayConnections,
+  mcpGatewayTokens,
+  mcpGatewayLegacySessions,
+  MCP_GATEWAY_TRANSPORTS,
+  type McpGatewayTransport,
+  type McpGatewaySecretRefs,
+} from "./mcp_gateway.js";
