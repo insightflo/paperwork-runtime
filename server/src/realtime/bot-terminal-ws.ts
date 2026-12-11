@@ -8,8 +8,9 @@ import type { Db } from "@paperwork/db";
 import { clientTerminals } from "@paperwork/db";
 import { logger } from "../middleware/logger.js";
 import { redactSecretText } from "../services/bot-audit-sanitize.js";
-import { BOT_WS_MAX_ERROR_REPORT_BYTES, BOT_WS_SCHEMA_INFO, endpointFrameSchema, hasSchemaMismatch, sanitizeLinkErrorReport, telemetrySchema, terminalFrameSchema } from "./bot-ws-protocol.js";
+import { BOT_WS_MAX_ERROR_REPORT_BYTES, BOT_WS_SCHEMA_INFO, endpointFrameSchema, type ErrorReportQuota, handleEndpointErrorReportFrame, hasSchemaMismatch, telemetrySchema, terminalFrameSchema } from "./bot-ws-protocol.js";
 import { recordHeartbeatDb } from "../services/endpoint-bot-db-store.js";
+import type { DetectedCli } from "../services/endpoint-bot-pairing.js";
 import {
   authorizeEndpointWsUpgrade, authorizeTerminalWsUpgrade, matchEndpointWsPath, matchTerminalWsPath, type BotWsAuthSuccess,
 } from "./bot-terminal-ws-auth.js";
@@ -19,8 +20,6 @@ export const WS_CLOSE_TERMINAL_REVOKED = 4003;
 export const WS_CLOSE_SESSION_SUPERSEDED = 4009;
 export const BOT_WS_MAX_PAYLOAD_BYTES = 256 * 1024;
 const HEALTH_HISTORY_MAX = 20;
-const ERROR_REPORT_WINDOW_MS = 60_000;
-const ERROR_REPORT_MAX_PER_WINDOW = 10;
 
 interface BotWsSocket {
   readyState: number;
@@ -178,7 +177,7 @@ async function persistTerminalHeartbeat(
 export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWsRegistry) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: BOT_WS_MAX_PAYLOAD_BYTES });
   const aliveByClient = new Map<BotWsSocket, boolean>();
-  const errorReportQuota = new Map<BotWsSocket, { windowStart: number; count: number }>();
+  const errorReportQuota = new Map<BotWsSocket, ErrorReportQuota>();
   const schemaMismatchLogged = new Set<BotWsSocket>();
   const pingInterval = setInterval(() => {
     for (const socket of wss.clients) {
@@ -231,19 +230,8 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
       const frame = endpointFrameSchema.safeParse(parsed);
       if (!frame.success) { socket.send(JSON.stringify({ type: "error", code: "invalid_frame" })); return; }
       if (frame.data.type === "link.error_report") {
-        const sanitized = sanitizeLinkErrorReport(frame.data, rawBytes);
-        if (!sanitized.ok) { socket.send(JSON.stringify({ type: "error", code: sanitized.code })); return; }
-        const now = Date.now();
-        let quota = errorReportQuota.get(socket);
-        if (!quota || now - quota.windowStart >= ERROR_REPORT_WINDOW_MS) quota = { windowStart: now, count: 0 };
-        quota.count += 1;
-        errorReportQuota.set(socket, quota);
-        if (quota.count > ERROR_REPORT_MAX_PER_WINDOW) {
-          socket.send(JSON.stringify({ type: "link.error_report.ack", ok: true, throttled: true, ts: new Date().toISOString() }));
-          return;
-        }
-        logger.warn({ companyId: auth.companyId, deviceId: auth.deviceId, ...sanitized.report }, "bot ws endpoint link error report");
-        socket.send(JSON.stringify({ type: "link.error_report.ack", ok: true, ts: new Date().toISOString() }));
+        handleEndpointErrorReportFrame({ frame: frame.data, rawBytes, scope: auth, quotas: errorReportQuota, quotaKey: socket,
+          send: (data) => socket.send(data) });
         return;
       }
       const schemaMismatch = hasSchemaMismatch(frame.data.schema);
@@ -253,7 +241,7 @@ export function createBotTerminalWsServer(db: Db, registry = globalBotTerminalWs
       }
       void recordHeartbeatDb(db, {
         companyId: auth.companyId, deviceId: auth.deviceId,
-        detectedClis: frame.data.detectedClis, pendingOutboxCount: frame.data.pendingOutboxCount,
+        detectedClis: frame.data.detectedClis as DetectedCli[], pendingOutboxCount: frame.data.pendingOutboxCount,
       })
         .then((view) => {
           if (socket.readyState === WebSocket.OPEN) {
