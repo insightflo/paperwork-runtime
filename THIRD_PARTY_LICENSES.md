@@ -126,3 +126,36 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 - **`dompurify`**: Distributed under `(MPL-2.0 OR Apache-2.0)`. This repository elects the **Apache-2.0** license terms.
 - **`lightningcss`**: Distributed under **MPL-2.0**. Used unmodified as a build-time CSS bundler/transformer; no modifications to `lightningcss` source files are made or distributed.
+
+---
+
+## 5. get-bb/bb (MIT License)
+
+- **Usage**: Selective MIT-licensed patterns and modules adapted into Paperwork across Endpoint DPoP/proxy/route failover (`server/src/auth/dpop.ts`, `crates/bot-runtime/`), Central MCP Gateway & 4-CLI config importers (`server/src/services/mcp-gateway/`), two-way ratchet repo rules & render-invariant E2E probe (`scripts/check-repo-rules.mjs`, `tests/e2e/render-invariants/`), Provider Bridge delta assembler & parity harness (`packages/adapter-utils/src/provider-{bridge,parity}/`), pure persisted lifecycle state machine & Mermaid diagram generator (`packages/shared/src/lifecycle/`), plugin `:where()` CSS scoping / worker admission / CLI proxy (`packages/plugins/sdk/`, `server/src/services/plugin-worker-admission.ts`, `cli/src/`), and sandboxed inline-vis / annotations / opt-in workflow call cache / desktop keep-awake (`ui/src/components/{inline-vis,annotations}/`, `server/src/services/{inline-vis-assets.ts,workflow/workflow-call-cache.ts}`, `apps/paperwork-bot-desktop/src-tauri/src/keep_awake.rs`). Adapted portions remain available to recipients under the MIT License (they are not re-licensed), even though this repository as a whole is AGPL-3.0-only; individual adapted files carry attribution headers.
+- **Copyright**: `Copyright (c) 2026 Michael Yong`
+- **Source**: <https://github.com/get-bb/bb> (reference commit `34bc22724fcaad155c1386cd27febca1578750d7`)
+- **License**: MIT License (full verbatim text below)
+
+```text
+MIT License
+
+Copyright (c) 2026 Michael Yong
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

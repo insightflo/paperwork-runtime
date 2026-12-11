@@ -35,5 +35,5 @@ SOFTWARE.
 ------------------------------------------------------------------------
 
 For additional third-party licenses (FreesentationVF SIL OFL 1.1,
-caniuse-lite CC-BY-4.0, Twemoji CC-BY-4.0, and MPL-2.0/Apache-2.0
-dependency notes), see THIRD_PARTY_LICENSES.md.
+caniuse-lite CC-BY-4.0, Twemoji CC-BY-4.0, get-bb/bb MIT, and
+MPL-2.0/Apache-2.0 dependency notes), see THIRD_PARTY_LICENSES.md.
