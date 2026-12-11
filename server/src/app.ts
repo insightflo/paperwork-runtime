@@ -50,7 +50,7 @@ import { channelConfigRoutes } from "./routes/channel-config.js";
 import { collabChannelsRoutes } from "./routes/collab-channels.js";
 import { botProactiveRoutes } from "./routes/bot-proactive.js";
 import { webPushRoutes } from "./routes/web-push.js";
-import { mcpCollabRoutes } from "./routes/mcp-collab.js";
+import { mountGatewayAndPluginRoutes } from "./routes/mount-gateway-and-plugin-routes.js";
 import { strategyPlaybookRoutes } from "./routes/strategy-playbook.js";
 import { authAccountRoutes } from "./routes/auth-account.js";
 import { activityRoutes } from "./routes/activity.js";
@@ -677,7 +677,7 @@ export async function createApp(
   api.use(collabChannelsRoutes(db));
   api.use(botProactiveRoutes(db));
   api.use(webPushRoutes(db));
-  api.use(mcpCollabRoutes(db));
+  api.use(mountGatewayAndPluginRoutes(db));
   api.use(strategyPlaybookRoutes(db));
   api.use(activityRoutes(db));
   api.use(dashboardRoutes(db));

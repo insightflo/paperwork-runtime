@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CreateToolDefinitionRequest,
@@ -23,7 +23,10 @@ import {
 import { ToolDefinitionEditor } from "./ToolDefinitionEditor";
 import { ToolDefinitionList } from "./ToolDefinitionList";
 
-export function ToolAdminPanel({ companyId }: { companyId: string }) {
+// Lazy: the MCP gateway panel and its import dialog ship in their own chunk, never in the main bundle.
+const McpGatewayPanel = lazy(() => import("./McpGatewayPanel"));
+
+function ToolDefinitionsView({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const { canAdmin } = useCompany();
@@ -189,6 +192,43 @@ export function ToolAdminPanel({ companyId }: { companyId: string }) {
           />
         )}
       </div>
+    </div>
+  );
+}
+
+type AdminView = "tools" | "gateway";
+const ADMIN_VIEWS: Array<{ id: AdminView; label: string }> = [
+  { id: "tools", label: "도구 정의" },
+  { id: "gateway", label: "MCP 게이트웨이" },
+];
+
+export function ToolAdminPanel({ companyId }: { companyId: string }) {
+  const [view, setView] = useState<AdminView>("tools");
+  return (
+    <div>
+      <div role="tablist" aria-label="도구 관리 보기" className="flex gap-4 border-b border-border px-4">
+        {ADMIN_VIEWS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={view === item.id}
+            className={`-mb-px border-b-2 px-1 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              view === item.id ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+            onClick={() => setView(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {view === "gateway" ? (
+        <Suspense fallback={<PageSkeleton variant="detail" />}>
+          <McpGatewayPanel companyId={companyId} />
+        </Suspense>
+      ) : (
+        <ToolDefinitionsView companyId={companyId} />
+      )}
     </div>
   );
 }
