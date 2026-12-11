@@ -1,9 +1,45 @@
+// Portions adapted from get-bb/bb (packages/plugin-build/src/scope-plugin-utilities.ts @ 34bc22724fca) under the MIT License.
+// Copyright (c) 2026 Michael Yong — see THIRD_PARTY_LICENSES.md §5.
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+
 /**
  * Bundling presets for Paperclip plugins.
  *
  * These helpers return plain config objects so plugin authors can use them
  * with esbuild or rollup without re-implementing host contract defaults.
  */
+
+import { pluginScopeRoots, scopePluginUtilities } from "./scope-plugin-utilities.js";
+
+export {
+  dropAnonymousPluginRootScope,
+  findUnnamedPluginRoots,
+  keyPluginScopeOnAttribute,
+  pluginScopeRoots,
+  scopePluginUtilities,
+} from "./scope-plugin-utilities.js";
+export type { ScopePluginUtilitiesOptions } from "./scope-plugin-utilities.js";
+
+export interface PluginCssScopePlugin {
+  name: "paperwork-plugin-css-scope";
+  transform(code: string, id: string): { code: string; map: null } | null;
+}
+
+/**
+ * Rollup/esbuild-compatible hook that confines a plugin's compiled `.css`
+ * utilities to its mount root with zero-specificity `:where()` selector arms.
+ */
+export function createPluginCssScopePlugin(pluginId: string): PluginCssScopePlugin {
+  const roots = pluginScopeRoots(pluginId);
+  return {
+    name: "paperwork-plugin-css-scope",
+    transform(code, id) {
+      const path = id.split(/[?#]/, 1)[0] ?? id;
+      if (!path.endsWith(".css")) return null;
+      return { code: scopePluginUtilities(code, roots), map: null };
+    },
+  };
+}
 
 export interface PluginBundlerPresetInput {
   pluginRoot?: string;
