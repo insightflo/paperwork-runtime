@@ -12,6 +12,8 @@ export type PairingCode = {
 export type StoredEndpoint = Scope & {
   botName: string; os: string; arch: string; detectedClis: DetectedCli[]; allowedFolders: FolderGrant[];
   tokenHash: string; tokenPreview: string; lastSeenMs: number; pendingOutboxCount: number; revokedAtMs?: number;
+  /** RFC 9449 JWK thumbprint bound at pairing; null/absent means legacy bearer-only. */
+  dpopJkt?: string | null;
 };
 export type LocalTaskKind = "read_file" | "write_file" | "list_dir" | "shell_exec";
 export type LocalTask = Scope & {
@@ -99,7 +101,7 @@ function canonicalPath(value: string): string {
   return posix.normalize(value).replace(/(.)\/$/, "$1");
 }
 function view(endpoint: StoredEndpoint, at: number) {
-  const { tokenHash: _secret, revokedAtMs: _revoked, ...publicFields } = endpoint;
+  const { tokenHash: _secret, revokedAtMs: _revoked, dpopJkt: _dpopJkt, ...publicFields } = endpoint;
   return { ...structuredClone(publicFields), online: at - endpoint.lastSeenMs <= 60_000 };
 }
 export type EndpointRecord = ReturnType<typeof view>;
@@ -125,6 +127,13 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
     }
     return found;
   }
+  function binding(input: Scope & { token: string }): { dpopJkt: string | null } | undefined {
+    const found = store.getEndpoint(input.companyId, input.deviceId);
+    const expected = Buffer.from(found?.tokenHash ?? "0".repeat(64), "hex");
+    const matches = timingSafeEqual(expected, Buffer.from(hash(input.token), "hex"));
+    return found && found.revokedAtMs === undefined && found.companyId === input.companyId
+      && found.deviceId === input.deviceId && matches ? { dpopJkt: found.dpopJkt ?? null } : undefined;
+  }
   return {
     issuePairingCode(input: { companyId: string; botName: string; requestedFolders: FolderGrant[]; ttlMs?: number } & Clock) {
       text(input.companyId); text(input.botName);
@@ -137,7 +146,7 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
       store.putCode({ code, companyId: input.companyId, botName: input.botName, allowedFolders, expiresAtMs, consumed: false });
       return { code, expiresAtMs };
     },
-    completePairing(input: { code: string; os: string; arch: string; detectedClis: DetectedCli[] } & Clock) {
+    completePairing(input: { code: string; os: string; arch: string; detectedClis: DetectedCli[]; dpopJkt?: string | null } & Clock) {
       const at = now(input), pairing = store.getCode(input.code);
       if (!pairing || pairing.consumed || at >= pairing.expiresAtMs) throw new Error("invalid or expired pairing code");
       text(input.os); text(input.arch);
@@ -147,16 +156,13 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
       const { botName, companyId, allowedFolders } = pairing;
       store.putCode({ ...pairing, consumed: true });
       store.putEndpoint({ companyId, deviceId, botName, allowedFolders: structuredClone(allowedFolders),
-        os: input.os, arch: input.arch, detectedClis, tokenHash, tokenPreview, lastSeenMs: at, pendingOutboxCount: 0 });
+        os: input.os, arch: input.arch, detectedClis, tokenHash, tokenPreview, lastSeenMs: at, pendingOutboxCount: 0,
+        dpopJkt: input.dpopJkt ?? null });
       return { deviceId, botName, companyId, deviceToken, tokenPreview };
     },
-    verifyDeviceToken(input: Scope & { token: string }): boolean {
-      const found = store.getEndpoint(input.companyId, input.deviceId);
-      const expected = Buffer.from(found?.tokenHash ?? "0".repeat(64), "hex");
-      const matches = timingSafeEqual(expected, Buffer.from(hash(input.token), "hex"));
-      return !!found && found.revokedAtMs === undefined && found.companyId === input.companyId
-        && found.deviceId === input.deviceId && matches;
-    },
+    /** Returns the device's bound DPoP thumbprint (null when unbound) when the bearer token is valid, else undefined. */
+    verifyDeviceBinding: binding,
+    verifyDeviceToken: (input: Scope & { token: string }): boolean => binding(input) !== undefined,
     recordHeartbeat(input: Scope & { detectedClis: DetectedCli[]; pendingOutboxCount: number } & Clock) {
       const found = endpoint(input), at = now(input);
       if (!Number.isSafeInteger(input.pendingOutboxCount) || input.pendingOutboxCount < 0) throw new Error("invalid outbox count");
@@ -221,5 +227,5 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
 
 export type EndpointBotPairingService = ReturnType<typeof createEndpointBotPairingService>;
 export const globalEndpointBotPairingStore = createEndpointBotPairingService();
-export const { issuePairingCode, completePairing, verifyDeviceToken, recordHeartbeat, listEndpoints,
+export const { issuePairingCode, completePairing, verifyDeviceToken, verifyDeviceBinding, recordHeartbeat, listEndpoints,
   revokeEndpoint, updateEndpointFolders, enqueueLocalTask, pollPendingTasks, ackTaskResult } = globalEndpointBotPairingStore;
