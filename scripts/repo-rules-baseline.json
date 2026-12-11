@@ -284,5 +284,6 @@
     "server/src/__tests__/runtime-producer-drain.test.ts": 1,
     "server/src/__tests__/telegram-chatid-persistence.test.ts": 1,
     "server/src/__tests__/workflow-dag-validation.test.ts": 1
-  }
+  },
+  "no-secret-format-in-logs": {}
 }

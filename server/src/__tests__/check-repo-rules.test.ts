@@ -13,7 +13,7 @@ type Counts = Record<string, Record<string, number>>;
 type Problems = Array<{ kind: string; message: string }>;
 type Delta = { bootstrap: boolean; problems: Problems; notice: string | null };
 const { RULES, scan, compare, compareAgainstBaseBaseline, runSelfTest, readBaseBaseline } = rules as {
-  RULES: Array<{ id: string }>;
+  RULES: Array<{ id: string; scanFile?: (text: string, rel: string) => Array<{ line: number; match: string }> }>;
   scan: (root: string) => { counts: Counts; hits: unknown[] };
   compare: (counts: Counts, baseline: Counts) => Problems;
   compareAgainstBaseBaseline: (h: Counts, b: Counts | null, ref?: string) => Delta;
@@ -62,6 +62,63 @@ describe("check-repo-rules scan", () => {
       "server/src/__tests__/f.test.ts": 1,
     });
     expect(Object.keys(counts).sort()).toEqual(RULES.map((rule) => rule.id).sort());
+  });
+});
+
+describe("check-repo-rules no-secret-format-in-logs", () => {
+  const rule = RULES.find((r) => r.id === "no-secret-format-in-logs");
+  const flagged = (rel: string, text: string) => (rule?.scanFile?.(text, rel) ?? []).map((hit) => hit.match);
+  const rust = (text: string) => flagged("crates/bot-runtime/src/x.rs", text);
+  const ts = (text: string) => flagged("server/src/x.ts", text);
+
+  it("catches secret-shaped values passed to Rust and TypeScript log calls", () => {
+    expect(rust('eprintln!("tok={device_token}");')).toEqual(["device_token"]);
+    expect(rust('eprintln!("{}", api_key);')).toEqual(["api_key"]);
+    expect(rust("tracing::warn!(secret = %pkcs8);")).toEqual(["pkcs8"]);
+    expect(ts("logger.info(`auth ${bearerToken}`);")).toEqual(["bearerToken"]);
+    expect(ts('console.error("fail", clientSecret);')).toEqual(["clientSecret"]);
+  });
+
+  it("allows string-literal prose, null/presence checks and counters", () => {
+    expect(ts('logger.warn("missing token");')).toEqual([]);
+    expect(rust('eprintln!("missing token {{token}}");')).toEqual([]);
+    expect(ts("logger.info(`has=${token != null}`);")).toEqual([]);
+    expect(rust('eprintln!("{}", token.is_some());')).toEqual([]);
+    expect(ts("console.log(!!secret, Boolean(password), token?.length, input_tokens);")).toEqual([]);
+  });
+
+  it("allows allowlisted sanitizers wrapping the secret", () => {
+    expect(ts("logger.info(redactSecretText(token));")).toEqual([]);
+    expect(rust('eprintln!("{}", redact_sensitive(secret));')).toEqual([]);
+    expect(rust('eprintln!("{}", sha256_hex(&token));')).toEqual([]);
+    expect(rust('eprintln!("{}", unknown_wrapper(token));')).toEqual(["token"]);
+  });
+
+  it("treats describeUnreachableServer as a scrubbing formatter but still flags the raw token", () => {
+    expect(ts("console.error(pc.red(describeUnreachableServer(err, url, target.token ? [target.token] : [])));")).toEqual([]);
+    expect(ts("console.error(describeUnreachableServer(err, url, [target.token]));")).toEqual([]);
+    expect(ts("console.error(target.token);")).toEqual(["target.token"]);
+  });
+
+  it("ignores comments and Rust cfg(test) modules but not production code beside them", () => {
+    const source = [
+      '// eprintln!("{}", token);',
+      "#[cfg(test)]",
+      'mod tests { fn t() { eprintln!("{}", token); } }',
+      'fn prod() { eprintln!("{}", secret); }',
+    ].join("\n");
+    expect(rust(source)).toEqual(["secret"]);
+  });
+
+  it("scopes the rule to non-test source files in the configured trees", () => {
+    const root = makeRepo("secret-logs", {
+      "crates/a/src/lib.rs": 'fn f() { eprintln!("{}", token); }\n',
+      "crates/a/tests/it.rs": 'fn f() { eprintln!("{}", token); }\n',
+      "server/src/a.ts": "logger.info(`x ${apiKey}`);\n",
+      "server/src/__tests__/a.test.ts": "logger.info(`x ${apiKey}`);\n",
+      "ui/src/a.ts": "console.log(token);\n",
+    });
+    expect(scan(root).counts["no-secret-format-in-logs"]).toEqual({ "crates/a/src/lib.rs": 1, "server/src/a.ts": 1 });
   });
 });
 
