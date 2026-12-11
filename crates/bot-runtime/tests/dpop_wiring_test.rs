@@ -8,10 +8,13 @@ use base64::Engine;
 use paperwork_bot_runtime::client::{BackoffConfig, ShutdownSignal};
 use paperwork_bot_runtime::dpop_signer::DpopKeyPair;
 use paperwork_bot_runtime::endpoint_http::{post_json, post_json_dpop, HttpTransportConfig};
-use paperwork_bot_runtime::endpoint_pairing::{build_pair_dpop, dpop_key_path, load_or_create_dpop_key};
+use paperwork_bot_runtime::dpop_signer::normalize_htu;
+use paperwork_bot_runtime::endpoint_pairing::{build_pair_dpop, complete_pairing, dpop_key_path, load_or_create_dpop_key};
+use paperwork_bot_runtime::endpoint_protocol::PairRequest;
 use paperwork_bot_runtime::tls::TlsConfig;
 use paperwork_bot_runtime::wss_client::{run_wss_loop_with_dpop, WssClientConfig, WssHandler};
 use ring::digest::{digest, SHA256};
+use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -36,6 +39,14 @@ fn header<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+/// True once the headers plus `Content-Length` body bytes have arrived.
+fn request_complete(raw: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(raw);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else { return false };
+    let len = header(head, "content-length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    body.len() >= len
+}
+
 /// One-shot loopback HTTP server: replies `{"ok":true}`, returns the raw request.
 fn http_server() -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -45,7 +56,7 @@ fn http_server() -> (String, std::thread::JoinHandle<String>) {
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut raw = Vec::new();
         let mut buf = [0u8; 2048];
-        while !String::from_utf8_lossy(&raw).contains("{\"a\":1}") {
+        while !request_complete(&raw) {
             match stream.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => raw.extend_from_slice(&buf[..n]),
@@ -99,6 +110,63 @@ fn pairing_binds_jkt_and_persists_key_next_to_credentials() {
     assert_eq!((c["htm"].as_str(), c["htu"].as_str()), (Some("POST"), Some("https://paperwork.example/api/pair")));
     assert!(c.get("ath").is_none(), "no token exists during pairing");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+fn pair_request() -> PairRequest {
+    PairRequest { code: "ABC234".into(), os: "linux".into(), arch: "x86_64".into(), detected_clis: vec![] }
+}
+
+#[test]
+fn complete_pairing_sends_jkt_in_body_and_verifiable_dpop_header() {
+    let (base, server) = http_server();
+    let dir = std::env::temp_dir().join(format!("pw-w17b-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let key = load_or_create_dpop_key(&dir.join("device.json")).expect("key");
+    let url = format!("{base}/api/endpoints/pair");
+    let resp = complete_pairing(&config(&base, None), &url, &pair_request(), Some(&key)).expect("pair-complete");
+    assert_eq!(resp.status, 200);
+    let raw = server.join().unwrap();
+    let (_, body) = raw.split_once("\r\n\r\n").expect("body");
+    let body: serde_json::Value = serde_json::from_str(body).expect("json body");
+    assert_eq!(body["code"], "ABC234");
+    let jkt = body["dpopJkt"].as_str().expect("dpopJkt in body");
+    assert_eq!((jkt, jkt.len()), (key.jkt().as_str(), 43));
+    let proof = header(&raw, "dpop").expect("DPoP header on pair-complete");
+    let parts: Vec<&str> = proof.split('.').collect();
+    let hdr: serde_json::Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+    let (x, y) = (hdr["jwk"]["x"].as_str().unwrap(), hdr["jwk"]["y"].as_str().unwrap());
+    let thumb = format!(r#"{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}"#);
+    assert_eq!(URL_SAFE_NO_PAD.encode(digest(&SHA256, thumb.as_bytes()).as_ref()), jkt, "proof key is the enrolled jkt");
+    let mut point = vec![4u8];
+    point.extend(URL_SAFE_NO_PAD.decode(x).unwrap());
+    point.extend(URL_SAFE_NO_PAD.decode(y).unwrap());
+    let sig = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point)
+        .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig)
+        .expect("signature verifies against the enrolled key");
+    let c = claims(proof);
+    assert_eq!((c["htm"].as_str(), c["htu"].as_str()), (Some("POST"), Some(url.as_str())));
+    assert!(c.get("ath").is_none(), "no token exists during pairing");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn complete_pairing_without_key_keeps_legacy_request() {
+    let (base, server) = http_server();
+    complete_pairing(&config(&base, None), &format!("{base}/api/endpoints/pair"), &pair_request(), None).unwrap();
+    let raw = server.join().unwrap();
+    assert!(header(&raw, "dpop").is_none() && !raw.contains("dpopJkt"));
+}
+
+#[test]
+fn htu_strips_default_ports_only() {
+    let n = |u: &str| normalize_htu(u).unwrap();
+    assert_eq!(n("https://example.com:443/api"), "https://example.com/api");
+    assert_eq!(n("http://example.com:80/api"), "http://example.com/api");
+    assert_eq!(n("wss://Example.com:443/ws"), "https://example.com/ws");
+    assert_eq!(n("ws://example.com:80/ws?q=1"), "http://example.com/ws");
+    assert_eq!(n("https://example.com:8443/api"), "https://example.com:8443/api");
+    assert_eq!(n("http://example.com:443/api"), "http://example.com:443/api");
 }
 
 struct NoopHandler;

@@ -1,7 +1,7 @@
 //! One-stop personal endpoint setup, pairing, and service installation.
 use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput};
-use paperwork_bot_runtime::endpoint_http::{post_json, HttpTransportConfig};
-use paperwork_bot_runtime::endpoint_pairing::{normalize_pairing_code, DeviceCredential};
+use paperwork_bot_runtime::endpoint_http::HttpTransportConfig;
+use paperwork_bot_runtime::endpoint_pairing::{complete_pairing, load_or_create_dpop_key, normalize_pairing_code, DeviceCredential};
 use paperwork_bot_runtime::endpoint_protocol::{build_auth_headers, DetectedCli as WireDetectedCli, EndpointUrls, PairRequest, PairResponse};
 use paperwork_bot_runtime::endpoint_runner::endpoint_file_path;
 use paperwork_bot_runtime::local_tools::detect_local_clis;
@@ -106,9 +106,11 @@ pub fn execute_pair(server: &str, code: String, cred_path: &Path, token_path: &P
     let detected_clis = detect_local_clis().into_iter().map(|cli| WireDetectedCli::Details {
         id: cli.id.to_string(), binary: cli.binary.to_string(), path: cli.path.map(|p| p.to_string_lossy().into_owned()), available: cli.available,
     }).collect();
-    let body = serde_json::to_string(&PairRequest { code, os: env::consts::OS.into(), arch: env::consts::ARCH.into(), detected_clis }).map_err(|e| format!("failed to serialize pair request: {e}"))?;
+    let request = PairRequest { code, os: env::consts::OS.into(), arch: env::consts::ARCH.into(), detected_clis };
     let transport = HttpTransportConfig { server_url: server, timeout_secs: 15, company_id: None, device_token: None };
-    let response = post_json(&transport, &pair_url, &body)?;
+    // Enroll `dpopJkt` + send the DPoP proof; an unwritable key path falls back to the legacy request.
+    let dpop = load_or_create_dpop_key(cred_path).ok();
+    let response = complete_pairing(&transport, &pair_url, &request, dpop.as_ref())?;
     if !(200..300).contains(&response.status) { return Err(format!("pairing HTTP {}", response.status)); }
     let pair: PairResponse = serde_json::from_str(&response.body).map_err(|_| "invalid pairing response")?;
     build_auth_headers(&pair.device_token, &pair.company_id)?;
