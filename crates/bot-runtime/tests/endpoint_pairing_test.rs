@@ -35,6 +35,7 @@ fn sample_credential() -> DeviceCredential {
         bot_name: "filing-bot".into(),
         server_url: "http://127.0.0.1:3100".into(),
         token_hash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into(),
+        pairing_id: None,
         issued_at_ms: 1_760_000_000_000,
         expires_at_ms: 1_760_086_400_000,
         allowed_folders: vec!["~/Documents/paperwork-inbox".into()],

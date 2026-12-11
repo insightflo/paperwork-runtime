@@ -111,6 +111,8 @@ pub struct DeviceCredential {
     pub bot_name: String,
     pub server_url: String,
     pub token_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_id: Option<String>,
     pub issued_at_ms: u64,
     pub expires_at_ms: u64,
     pub allowed_folders: Vec<String>,
@@ -172,8 +174,18 @@ pub fn write_credentials_atomic(
         ));
     };
 
-    let bytes = serde_json::to_vec_pretty(credential)?;
+    let mut bytes = serde_json::to_vec_pretty(credential)?;
+    let result = persist_bytes(path, parent, file_name, &bytes);
+    paperwork_bot_runtime::secret_wipe::wipe_vec(&mut bytes);
+    result
+}
 
+fn persist_bytes(
+    path: &Path,
+    parent: &Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<(), CredentialError> {
     if !parent.exists() {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -189,7 +201,7 @@ pub fn write_credentials_atomic(
         #[cfg(unix)]
         opts.mode(0o600);
         let mut file = opts.open(&tmp_path)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
         drop(file);
