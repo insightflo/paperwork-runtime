@@ -1,5 +1,6 @@
 //! Synchronous pure-Rust WSS client (`tungstenite` + `rustls`) with jittered backoff reconnect.
 
+use crate::dpop_signer::DpopKeyPair;
 use crate::client::{BackoffConfig, BackoffState, ClientError, ShutdownSignal};
 use crate::http_transport::parse_server_url;
 use crate::tls::{build_client_config, connect_tcp_with_timeout, TlsConfig};
@@ -73,7 +74,7 @@ fn set_poll_read_timeout(stream: &mut MaybeTlsStream<TcpStream>, timeout: Durati
     }
 }
 
-fn dial_wss(cfg: &WssClientConfig) -> Result<DialOutcome, ClientError> {
+fn dial_wss(cfg: &WssClientConfig, dpop: Option<&DpopKeyPair>) -> Result<DialOutcome, ClientError> {
     if cfg.bearer_token.trim().is_empty()
         || cfg.bearer_token.chars().any(|c| c.is_whitespace() || c.is_control())
     {
@@ -89,6 +90,13 @@ fn dial_wss(cfg: &WssClientConfig) -> Result<DialOutcome, ClientError> {
     let auth_val = HeaderValue::from_str(&format!("Bearer {}", cfg.bearer_token))
         .map_err(|_| ClientError::new("invalid Authorization header value"))?;
     req.headers_mut().insert("Authorization", auth_val);
+    if let Some(key) = dpop {
+        let proof = key
+            .sign_proof_now("GET", ws_url.as_str(), Some(&cfg.bearer_token))
+            .map_err(|e| ClientError::new(e.to_string()))?;
+        let proof_val = HeaderValue::from_str(&proof).map_err(|_| ClientError::new("invalid DPoP header value"))?;
+        req.headers_mut().insert("DPoP", proof_val);
+    }
     if let Some(company_id) = cfg.company_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let company_val = HeaderValue::from_str(company_id)
             .map_err(|_| ClientError::new("invalid X-Company-Id header value"))?;
@@ -224,6 +232,16 @@ pub fn run_wss_loop(
     shutdown: &ShutdownSignal,
     handler: &mut dyn WssHandler,
 ) -> Result<WssRunSummary, ClientError> {
+    run_wss_loop_with_dpop(cfg, shutdown, handler, None)
+}
+
+/// [`run_wss_loop`] that attaches a fresh `DPoP` proof to every upgrade handshake when `dpop` is set.
+pub fn run_wss_loop_with_dpop(
+    cfg: &WssClientConfig,
+    shutdown: &ShutdownSignal,
+    handler: &mut dyn WssHandler,
+    dpop: Option<&DpopKeyPair>,
+) -> Result<WssRunSummary, ClientError> {
     let mut summary = WssRunSummary { stopped_cleanly: true, ..Default::default() };
     let mut backoff = BackoffState::new(cfg.backoff);
     let started = Instant::now();
@@ -235,7 +253,7 @@ pub fn run_wss_loop(
         }
         attempts += 1;
 
-        match dial_wss(cfg)? {
+        match dial_wss(cfg, dpop)? {
             DialOutcome::FatalStatus(status) => {
                 summary.fatal_auth = true;
                 summary.fatal_status = Some(status);

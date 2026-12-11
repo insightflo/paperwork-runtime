@@ -8,6 +8,7 @@
 //! - Raw device tokens are never stored or logged: only a SHA-256 hash is
 //!   kept, and [`mask_secret_token`] keeps any logged token fragment safe.
 
+use paperwork_bot_runtime::dpop_signer::DpopKeyPair;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -214,4 +215,35 @@ pub fn read_credentials(path: &Path) -> Result<Option<DeviceCredential>, Credent
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(CredentialError::Io(e)),
     }
+}
+
+// Allowed: this file is also `#[path]`-included by standalone tests that skip DPoP.
+#[allow(dead_code)]
+/// DPoP enrollment data attached to the pair-complete request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairDpopBinding {
+    /// RFC 7638 thumbprint to send as `dpop_jkt`.
+    pub dpop_jkt: String,
+    /// Proof for the `DPoP` header (`POST`, no `ath`: no token exists yet).
+    pub dpop_header: String,
+}
+
+#[allow(dead_code)]
+/// Sibling key file for a credentials file (`device.json` -> `device.json.dpop-key`).
+pub fn dpop_key_path(credentials_path: &Path) -> PathBuf {
+    let name = credentials_path.file_name().and_then(|n| n.to_str()).unwrap_or("credentials");
+    credentials_path.with_file_name(format!("{name}.dpop-key"))
+}
+
+#[allow(dead_code)]
+/// Loads (or creates, `0600`) the DPoP key stored alongside `credentials_path`.
+pub fn load_or_create_dpop_key(credentials_path: &Path) -> Result<DpopKeyPair, CredentialError> {
+    DpopKeyPair::load_or_create(&dpop_key_path(credentials_path)).map_err(|e| CredentialError::Invalid(e.to_string()))
+}
+
+#[allow(dead_code)]
+/// Builds the optional `dpop_jkt` + `DPoP` header for `pair_url`.
+pub fn build_pair_dpop(key: &DpopKeyPair, pair_url: &str) -> Result<PairDpopBinding, String> {
+    let dpop_header = key.sign_proof_now("POST", pair_url, None).map_err(|e| e.to_string())?;
+    Ok(PairDpopBinding { dpop_jkt: key.jkt(), dpop_header })
 }

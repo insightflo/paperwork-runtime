@@ -18,6 +18,7 @@
 //!   [`parse_json_response`].
 //! - loopback traffic is always excluded from proxies via `noproxy`.
 use crate::endpoint_protocol::build_auth_headers;
+use paperwork_bot_runtime::dpop_signer::DpopKeyPair;
 use paperwork_bot_runtime::token::redact_secrets;
 use serde::de::DeserializeOwned;
 use std::io::Write;
@@ -50,6 +51,17 @@ pub fn post_json(
     url: &str,
     body_json: &str,
 ) -> Result<HttpResponse, String> {
+    post_json_dpop(config, url, body_json, None)
+}
+
+/// [`post_json`] with an optional DPoP key: when present, a fresh `DPoP` proof
+/// bound to `POST`, `url`, and the bearer token (`ath`) is sent as a header.
+pub fn post_json_dpop(
+    config: &HttpTransportConfig,
+    url: &str,
+    body_json: &str,
+    dpop: Option<&DpopKeyPair>,
+) -> Result<HttpResponse, String> {
     validate_post_url(url)?;
     let server_base = config.server_url.trim_end_matches('/');
     if server_base.is_empty() {
@@ -61,7 +73,11 @@ pub fn post_json(
         return Err("request URL does not match the configured server_url".into());
     }
     validate_body(body_json)?;
-    let headers = build_request_headers(config)?;
+    let mut headers = build_request_headers(config)?;
+    if let Some(key) = dpop {
+        let proof = key.sign_proof_now("POST", url, config.device_token.as_deref()).map_err(|e| e.to_string())?;
+        headers.push(("DPoP".to_string(), proof));
+    }
     let curl_config = build_curl_config(url, body_json, &headers, config.timeout_secs)?;
     let stdout = run_curl(&curl_config)?;
     let (status, body) = split_status(&stdout)?;

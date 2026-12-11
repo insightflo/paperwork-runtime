@@ -1,0 +1,143 @@
+// Portions adapted from get-bb/bb (apps/server/src/services/access/dpop.ts @ 34bc22724fca) under the MIT License.
+// Copyright (c) 2026 Michael Yong — see THIRD_PARTY_LICENSES.md §5.
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
+
+//! DPoP wiring into pairing, HTTP, and WSS transports (all optional, backward compatible).
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use paperwork_bot_runtime::client::{BackoffConfig, ShutdownSignal};
+use paperwork_bot_runtime::dpop_signer::DpopKeyPair;
+use paperwork_bot_runtime::endpoint_http::{post_json, post_json_dpop, HttpTransportConfig};
+use paperwork_bot_runtime::endpoint_pairing::{build_pair_dpop, dpop_key_path, load_or_create_dpop_key};
+use paperwork_bot_runtime::tls::TlsConfig;
+use paperwork_bot_runtime::wss_client::{run_wss_loop_with_dpop, WssClientConfig, WssHandler};
+use ring::digest::{digest, SHA256};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::mpsc::channel;
+use std::time::Duration;
+
+const TOKEN: &str = "pcp_device_wiring_token";
+
+fn claims(proof: &str) -> serde_json::Value {
+    let payload = proof.split('.').nth(1).expect("payload part");
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+}
+
+fn ath(token: &str) -> String {
+    URL_SAFE_NO_PAD.encode(digest(&SHA256, token.as_bytes()).as_ref())
+}
+
+fn header<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
+    raw.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case(name).then_some(v.trim())
+    })
+}
+
+/// One-shot loopback HTTP server: replies `{"ok":true}`, returns the raw request.
+fn http_server() -> (String, std::thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 2048];
+        while !String::from_utf8_lossy(&raw).contains("{\"a\":1}") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+            }
+        }
+        let body = r#"{"ok":true}"#;
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        String::from_utf8_lossy(&raw).into_owned()
+    });
+    (base, handle)
+}
+
+fn config(base: &str, token: Option<&str>) -> HttpTransportConfig {
+    HttpTransportConfig { server_url: base.into(), timeout_secs: 5, company_id: None, device_token: token.map(str::to_string) }
+}
+
+#[test]
+fn http_attaches_dpop_proof_bound_to_method_url_and_token() {
+    let (base, server) = http_server();
+    let key = DpopKeyPair::generate().unwrap();
+    let url = format!("{base}/api/endpoint/sync?q=1");
+    let resp = post_json_dpop(&config(&base, Some(TOKEN)), &url, "{\"a\":1}", Some(&key)).expect("request");
+    assert_eq!(resp.status, 200);
+    let raw = server.join().unwrap();
+    let proof = header(&raw, "dpop").expect("DPoP header present");
+    let c = claims(proof);
+    assert_eq!(c["htm"], "POST");
+    assert_eq!(c["htu"], format!("{base}/api/endpoint/sync"));
+    assert_eq!(c["ath"], ath(TOKEN).as_str());
+    assert_eq!(header(&raw, "authorization"), Some(format!("Bearer {TOKEN}").as_str()));
+}
+
+#[test]
+fn http_without_key_sends_no_dpop_header() {
+    let (base, server) = http_server();
+    post_json(&config(&base, Some(TOKEN)), &format!("{base}/x"), "{\"a\":1}").expect("request");
+    assert!(header(&server.join().unwrap(), "dpop").is_none());
+}
+
+#[test]
+fn pairing_binds_jkt_and_persists_key_next_to_credentials() {
+    let dir = std::env::temp_dir().join(format!("pw-w17b-pair-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let creds = dir.join("device.json");
+    let key = load_or_create_dpop_key(&creds).expect("create key");
+    assert!(Path::new(&dpop_key_path(&creds)).exists());
+    assert_eq!(load_or_create_dpop_key(&creds).unwrap().jkt(), key.jkt(), "reload keeps the identity");
+    let binding = build_pair_dpop(&key, "https://paperwork.example/api/pair?x=1").unwrap();
+    assert_eq!(binding.dpop_jkt, key.jkt());
+    let c = claims(&binding.dpop_header);
+    assert_eq!((c["htm"].as_str(), c["htu"].as_str()), (Some("POST"), Some("https://paperwork.example/api/pair")));
+    assert!(c.get("ath").is_none(), "no token exists during pairing");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+struct NoopHandler;
+impl WssHandler for NoopHandler {}
+
+#[test]
+fn wss_upgrade_carries_dpop_proof_for_get_with_normalized_url() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = channel();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept_hdr(tcp, |req: &tungstenite::handshake::server::Request, resp| {
+            let proof = req.headers().get("dpop").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let _ = tx.send(proof);
+            Ok(resp)
+        })
+        .unwrap();
+        let _ = ws.close(None);
+        let _ = ws.flush();
+    });
+    let key = DpopKeyPair::generate().unwrap();
+    let cfg = WssClientConfig {
+        server_url: format!("http://127.0.0.1:{port}"),
+        ws_path: "/api/ws".into(),
+        bearer_token: TOKEN.into(),
+        company_id: None,
+        connect_timeout: Duration::from_secs(3),
+        heartbeat_interval: Duration::from_secs(30),
+        backoff: BackoffConfig { initial_ms: 20, max_ms: 60, multiplier: 2, jitter_percent: 0 },
+        tls: TlsConfig::default(),
+        max_sessions: Some(1),
+    };
+    let summary = run_wss_loop_with_dpop(&cfg, &ShutdownSignal::new(), &mut NoopHandler, Some(&key)).expect("loop");
+    assert_eq!(summary.connections, 1);
+    let proof = rx.recv_timeout(Duration::from_secs(5)).unwrap().expect("DPoP header on upgrade");
+    let c = claims(&proof);
+    assert_eq!(c["htm"], "GET");
+    assert_eq!(c["htu"], format!("http://127.0.0.1:{port}/api/ws"));
+    assert_eq!(c["ath"], ath(TOKEN).as_str());
+    server.join().unwrap();
+}
