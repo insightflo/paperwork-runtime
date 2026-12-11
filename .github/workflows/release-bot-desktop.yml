@@ -53,6 +53,18 @@ jobs:
       - name: Mandatory pre-package Rust test gate
         run: cargo test --manifest-path apps/paperwork-bot-desktop/src-tauri/Cargo.toml
 
+      - name: Guard against test-hooks in release builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          rustc --version | awk '{ split($2, v, "."); exit !(v[1] > 1 || (v[1] == 1 && v[2] >= 89)) }' || { echo "rustc >= 1.89 is required" >&2; exit 1; }
+          if out=$(cargo check -p paperwork-bot-runtime --release --locked --features test-hooks 2>&1); then
+            echo "release build with feature test-hooks unexpectedly succeeded" >&2
+            exit 1
+          fi
+          printf '%s' "$out" | grep -q "feature 'test-hooks' is forbidden in release builds" || { printf '%s\n' "$out" >&2; echo "release guard failed for an unexpected reason" >&2; exit 1; }
+
       - name: Install Tauri v2 CLI
         run: cargo install tauri-cli --version "^2" --locked
 

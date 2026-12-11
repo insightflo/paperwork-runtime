@@ -60,6 +60,31 @@ jobs:
       - name: Install Rust target
         run: rustup target add ${{ matrix.target }}
 
+      - name: Guard against test-hooks in release builds
+        if: matrix.package == 'tar'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version
+          rustc --version | awk '{ split($2, v, "."); exit !(v[1] > 1 || (v[1] == 1 && v[2] >= 89)) }' || { echo "rustc >= 1.89 is required" >&2; exit 1; }
+          if out=$(cargo check -p paperwork-bot-runtime --release --locked --features test-hooks 2>&1); then
+            echo "release build with feature test-hooks unexpectedly succeeded" >&2
+            exit 1
+          fi
+          printf '%s' "$out" | grep -q "feature 'test-hooks' is forbidden in release builds" || { printf '%s\n' "$out" >&2; echo "release guard failed for an unexpected reason" >&2; exit 1; }
+
+      - name: Guard against test-hooks in release builds (pwsh)
+        if: matrix.package == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          rustc --version
+          if ([version](((rustc --version) -replace '^rustc (\d+\.\d+).*', '$1')) -lt [version]"1.89") { throw "rustc >= 1.89 is required" }
+          $out = (cargo check -p paperwork-bot-runtime --release --locked --features test-hooks 2>&1 | Out-String)
+          if ($LASTEXITCODE -eq 0) { throw "release build with feature test-hooks unexpectedly succeeded" }
+          if ($out -notmatch "feature 'test-hooks' is forbidden in release builds") { Write-Output $out; throw "release guard failed for an unexpected reason" }
+          exit 0
+
       - name: Build release binary
         run: cargo build -p paperwork-bot-runtime --release --locked --target ${{ matrix.target }}
 
