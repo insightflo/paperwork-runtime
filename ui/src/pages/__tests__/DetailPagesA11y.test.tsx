@@ -173,9 +173,9 @@ describe("detail page accessibility and keyboard navigation", () => {
 
   it.each([true, false])("announces bot ping results (ok=%s)", async (ok) => {
     await render(<EnterpriseBots initialData={data} onPingBot={vi.fn().mockResolvedValue({ ok, status: ok ? 200 : 503 })} />);
-    await click(textButton("Test Ping"));
+    await click(textButton("연결 테스트"));
     const result = host.querySelector("[data-ping-result]");
     expect(result?.getAttribute("aria-live")).toBe("polite");
-    expect(result?.textContent).toContain(ok ? "Ping OK" : "Ping failed");
+    expect(result?.textContent).toContain(ok ? "연결 정상" : "연결 실패");
   });
 });

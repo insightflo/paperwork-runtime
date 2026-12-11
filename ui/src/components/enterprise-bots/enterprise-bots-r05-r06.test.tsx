@@ -92,14 +92,14 @@ describe("Bot-10R R05 & R06: Live capability normalization, CapabilityMatrix, dr
     ];
     await render(<CapabilityMatrix capabilities={rules} botCallableBy="team" canAdmin={true} onSave={vi.fn()} />);
 
-    expect(host.querySelector("[data-governance-summary]")?.textContent).toContain("승인 필요 1건 · 즉시 허용 1건");
-    expect(host.querySelector('[data-scope-badge="company"]')?.textContent).toBe("company");
+    expect(host.querySelector("[data-governance-summary]")?.textContent).toContain("승인 필요 1건 · 자동 실행 1건");
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Data scope for prod.deploy"]')?.value).toBe("company");
     expect(host.querySelector('[data-callable-drift="prod.deploy"]')).toBeTruthy();
     expect(host.querySelector('[data-callable-drift="web.search"]')).toBeNull();
 
-    await setValue(host.querySelector<HTMLSelectElement>('select[aria-label="Callable by for web.search"]')!, "self_only");
+    await setValue(host.querySelector<HTMLSelectElement>('select[aria-label="Data scope for web.search"]')!, "self");
     expect(host.querySelector('[data-callable-drift="web.search"]')).toBeTruthy();
-    expect(host.querySelector("[data-dirty-badge]")?.textContent).toContain("1 unsaved change");
+    expect(host.querySelector("[data-dirty-badge]")?.textContent).toContain("변경 1건");
 
     const resetBtn = host.querySelector<HTMLButtonElement>("[data-reset-matrix]")!;
     expect(resetBtn.textContent).toContain("되돌리기");
