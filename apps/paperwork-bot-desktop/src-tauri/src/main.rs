@@ -1,5 +1,9 @@
 mod deep_link;
+mod keep_awake;
 mod workspace_state;
+
+#[cfg(feature = "tauri-app")]
+mod tray_controller;
 
 use deep_link::PairingSessionGate;
 use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput};
@@ -12,15 +16,10 @@ use std::{fs, path::{Path, PathBuf}};
 pub enum TrayStatus { Active, Paused }
 
 impl TrayStatus {
-    pub fn as_str(self) -> &'static str {
-        match self { Self::Active => "Active", Self::Paused => "Paused" }
-    }
+    pub fn as_str(self) -> &'static str { match self { Self::Active => "Active", Self::Paused => "Paused" } }
 }
 
-pub struct DesktopController {
-    gate: PairingSessionGate,
-    status: TrayStatus,
-}
+pub struct DesktopController { gate: PairingSessionGate, status: TrayStatus }
 
 impl DesktopController {
     pub fn new() -> Self {
@@ -38,13 +37,9 @@ impl DesktopController {
         self.status
     }
 
-    pub fn stage_deep_link(&mut self, raw_url: &str, now_ms: u64) -> Result<deep_link::PendingPairConfirmation, String> {
-        self.gate.stage_deep_link(raw_url, now_ms)
-    }
+    pub fn stage_deep_link(&mut self, raw_url: &str, now_ms: u64) -> Result<deep_link::PendingPairConfirmation, String> { self.gate.stage_deep_link(raw_url, now_ms) }
 
-    pub fn cancel_confirmation(&mut self, confirmation_id: &str) -> bool {
-        self.gate.cancel(confirmation_id)
-    }
+    pub fn cancel_confirmation(&mut self, confirmation_id: &str) -> bool { self.gate.cancel(confirmation_id) }
 
     pub fn confirm_and_pair(
         &mut self, confirmation_id: &str, raw_folders: Vec<String>, config_path: &Path, cred_path: &Path, token_path: &Path, now_ms: u64,
@@ -59,17 +54,12 @@ impl DesktopController {
         let raw = fs::read_to_string(config_path).map_err(|error| format!("cannot read endpoint config {}: {error}", config_path.display()))?;
         let config: Value = serde_json::from_str(&raw).map_err(|error| format!("endpoint config is not valid JSON: {error}"))?;
         let server_url = config.get("server_url").and_then(Value::as_str).unwrap_or_default().to_string();
-        let mut allowed_folders = Vec::new();
-        if let Some(entries) = config.get("allowed_folders").and_then(Value::as_array) {
-            for entry in entries {
-                let grant = entry.as_str().ok_or_else(|| "endpoint config folder grants must be strings".to_string())?;
-                allowed_folders.push(split_folder_grant(grant));
-            }
-        }
+        let allowed_folders = match config.get("allowed_folders").and_then(Value::as_array) {
+            Some(entries) => entries.iter().map(|entry| entry.as_str().map(split_folder_grant).ok_or_else(|| GRANT_ERROR.to_string())).collect::<Result<Vec<_>, String>>()?,
+            None => Vec::new(),
+        };
         let outbox_dir = config_path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new(".")).join("outbox");
-        let report = run_endpoint_doctor(&DoctorInput {
-            server_url, config_path: config_path.to_path_buf(), allowed_folders, outbox_dir, detected_clis: Vec::new(),
-        });
+        let report = run_endpoint_doctor(&DoctorInput { server_url, config_path: config_path.to_path_buf(), allowed_folders, outbox_dir, detected_clis: Vec::new() });
         let raw_output = report.format_human();
         let structured_checks = workspace_state::parse_doctor_output(&raw_output);
         let mut value = serde_json::to_value(report).map_err(|error| format!("cannot serialize doctor report: {error}"))?;
@@ -85,116 +75,54 @@ impl Default for DesktopController {
     fn default() -> Self { Self::new() }
 }
 
+const GRANT_ERROR: &str = "endpoint config folder grants must be strings";
+
 fn split_folder_grant(grant: &str) -> (PathBuf, String) {
-    if let Some((path, mode)) = grant.rsplit_once(':').filter(|(_, mode)| matches!(*mode, "ro" | "rw")) {
-        (PathBuf::from(path), mode.to_string())
-    } else {
-        (PathBuf::from(grant), "ro".to_string())
+    match grant.rsplit_once(':').filter(|(_, mode)| matches!(*mode, "ro" | "rw")) {
+        Some((path, mode)) => (PathBuf::from(path), mode.to_string()),
+        None => (PathBuf::from(grant), "ro".to_string()),
     }
 }
 
 #[cfg(feature = "tauri-app")]
 mod tauri_app {
-    use super::{default_config_path, default_cred_path, workspace_state, DesktopController};
-    use serde_json::Value;
-    use std::{path::PathBuf, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
-    use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder, Emitter};
+    use super::keep_awake::KeepAwakeGuard;
+    use super::tray_controller::{self, SharedController, SharedKeepAwake, TrayController};
+    use super::DesktopController;
+    use std::sync::{Arc, Mutex};
+    use tauri::Emitter;
     use tauri_plugin_deep_link::DeepLinkExt;
-    use tauri_plugin_dialog::DialogExt;
-
-    type SharedController = Arc<Mutex<DesktopController>>;
-
-    fn now_ms() -> u64 {
-        SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis() as u64).unwrap_or(0)
-    }
-
-    fn lock_controller<'a>(state: &'a tauri::State<'_, SharedController>) -> Result<std::sync::MutexGuard<'a, DesktopController>, String> {
-        state.lock().map_err(|_| "desktop controller lock poisoned".to_string())
-    }
-
-    #[tauri::command]
-    fn get_connected_state() -> workspace_state::ConnectedWorkspaceState {
-        DesktopController::connected_state()
-    }
-
-    #[tauri::command]
-    fn pick_folder(app: tauri::AppHandle) -> Option<String> {
-        app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
-    }
-
-    #[tauri::command]
-    fn toggle_pause(state: tauri::State<'_, SharedController>) -> Result<&'static str, String> {
-        Ok(lock_controller(&state)?.toggle_pause().as_str())
-    }
-
-    #[tauri::command]
-    fn stage_pair_link(app: tauri::AppHandle, state: tauri::State<'_, SharedController>, raw_url: String) -> Result<super::deep_link::PendingPairConfirmation, String> {
-        let pending = lock_controller(&state)?.stage_deep_link(&raw_url, now_ms())?;
-        app.emit("pair-confirmation-requested", &pending).map_err(|error| error.to_string())?;
-        Ok(pending)
-    }
-
-    #[tauri::command]
-    fn cancel_pair(state: tauri::State<'_, SharedController>, confirmation_id: String) -> Result<bool, String> {
-        Ok(lock_controller(&state)?.cancel_confirmation(&confirmation_id))
-    }
-
-    #[tauri::command]
-    fn confirm_pair(
-        state: tauri::State<'_, SharedController>, confirmation_id: String, raw_folders: Vec<String>,
-        config_path: String, cred_path: String, token_path: String,
-    ) -> Result<Value, String> {
-        lock_controller(&state)?.confirm_and_pair(
-            &confirmation_id, raw_folders, &PathBuf::from(config_path), &PathBuf::from(cred_path), &PathBuf::from(token_path), now_ms(),
-        )
-    }
-
-    #[tauri::command]
-    fn run_doctor(config_path: String, cred_path: String) -> Result<String, String> {
-        DesktopController::doctor_report_json(&PathBuf::from(config_path), &PathBuf::from(cred_path))
-    }
 
     pub fn run() {
         let controller: SharedController = Arc::new(Mutex::new(DesktopController::new()));
+        let keep_awake: SharedKeepAwake = Arc::new(KeepAwakeGuard::new().expect("keep-awake supervisor thread failed to start"));
+        let tray = Arc::new(TrayController::new(controller.clone(), keep_awake));
         tauri::Builder::default()
             .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(Vec::<&str>::new())))
             .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(controller.clone())
-            .invoke_handler(tauri::generate_handler![get_connected_state, pick_folder, toggle_pause, stage_pair_link, cancel_pair, confirm_pair, run_doctor])
+            .manage(tray.clone())
+            .invoke_handler(tauri::generate_handler![
+                tray_controller::get_connected_state,
+                tray_controller::pick_folder,
+                tray_controller::toggle_pause,
+                tray_controller::stage_pair_link,
+                tray_controller::cancel_pair,
+                tray_controller::confirm_pair,
+                tray_controller::run_doctor,
+                tray_controller::get_keep_awake,
+                tray_controller::set_keep_awake,
+            ])
             .setup(move |app| {
-                let toggle = MenuItem::with_id(app, "toggle_pause", "Active / Pause", true, None::<&str>)?;
-                let doctor = MenuItem::with_id(app, "doctor", "Doctor", true, None::<&str>)?;
-                let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&toggle, &doctor, &quit])?;
-                let menu_controller = controller.clone();
-                TrayIconBuilder::new()
-                    .menu(&menu)
-                    .tooltip("Paperwork Bot")
-                    .on_menu_event(move |app, event| match event.id.as_ref() {
-                        "toggle_pause" => if let Ok(mut guard) = menu_controller.lock() {
-                            let status = guard.toggle_pause().as_str();
-                            let _ = toggle.set_text(if status == "Active" { "Active / Pause" } else { "Paused / Resume" });
-                        },
-                        "doctor" => {
-                            let report = match (default_config_path(), default_cred_path()) {
-                                (Ok(config), Ok(cred)) => DesktopController::doctor_report_json(&config, &cred),
-                                _ => Err("cannot determine default endpoint paths".to_string()),
-                            };
-                            let _ = app.emit("doctor-report", report);
-                        }
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .build(app)?;
-
+                tray.install(app.handle())?;
                 let deep_link_controller = controller.clone();
                 let deep_link_handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     for url in event.urls() {
                         if let Ok(mut guard) = deep_link_controller.lock() {
-                            if let Ok(pending) = guard.stage_deep_link(url.as_str(), now_ms()) {
+                            if let Ok(pending) = guard.stage_deep_link(url.as_str(), tray_controller::now_ms()) {
                                 let _ = deep_link_handle.emit("pair-confirmation-requested", &pending);
                             }
                         }
