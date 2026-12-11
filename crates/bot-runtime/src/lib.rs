@@ -16,6 +16,7 @@ extern crate self as paperwork_bot_runtime;
 pub mod client;
 #[cfg(unix)]
 pub mod control_sock;
+pub mod dpop_signer;
 pub mod endpoint_audit;
 pub mod endpoint_daemon;
 pub mod endpoint_dispatch;
@@ -32,6 +33,9 @@ pub mod executor;
 pub mod governance;
 pub mod http_transport;
 pub mod local_tools;
+pub mod machine_auth_proxy;
+pub mod protocol_self_update;
+pub mod server_routes;
 pub mod service_install;
 pub mod state;
 pub mod tls;

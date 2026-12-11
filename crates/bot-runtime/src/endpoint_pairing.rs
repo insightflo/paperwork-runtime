@@ -7,7 +7,12 @@
 //!   `0600` permissions on Unix so only the owning user can read them.
 //! - Raw device tokens are never stored or logged: only a SHA-256 hash is
 //!   kept, and [`mask_secret_token`] keeps any logged token fragment safe.
+// Standalone tests `#[path]`-include this file and exercise only part of it.
+#![cfg_attr(test, allow(dead_code))]
 
+use paperwork_bot_runtime::dpop_signer::DpopKeyPair;
+use paperwork_bot_runtime::endpoint_http::{post_json_dpop, HttpResponse, HttpTransportConfig};
+use paperwork_bot_runtime::endpoint_protocol::PairRequest;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -214,4 +219,53 @@ pub fn read_credentials(path: &Path) -> Result<Option<DeviceCredential>, Credent
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(CredentialError::Io(e)),
     }
+}
+
+/// DPoP enrollment data attached to the pair-complete request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairDpopBinding {
+    /// RFC 7638 thumbprint to send as `dpopJkt`.
+    pub dpop_jkt: String,
+    /// Proof for the `DPoP` header (`POST`, no `ath`: no token exists yet).
+    pub dpop_header: String,
+}
+
+/// Sibling key file for a credentials file (`device.json` -> `device.json.dpop-key`).
+pub fn dpop_key_path(credentials_path: &Path) -> PathBuf {
+    let name = credentials_path.file_name().and_then(|n| n.to_str()).unwrap_or("credentials");
+    credentials_path.with_file_name(format!("{name}.dpop-key"))
+}
+
+/// Loads (or creates, `0600`) the DPoP key stored alongside `credentials_path`.
+pub fn load_or_create_dpop_key(credentials_path: &Path) -> Result<DpopKeyPair, CredentialError> {
+    DpopKeyPair::load_or_create(&dpop_key_path(credentials_path)).map_err(|e| CredentialError::Invalid(e.to_string()))
+}
+
+/// Builds the optional `dpopJkt` + `DPoP` header for `pair_url`.
+pub fn build_pair_dpop(key: &DpopKeyPair, pair_url: &str) -> Result<PairDpopBinding, String> {
+    let dpop_header = key.sign_proof_now("POST", pair_url, None).map_err(|e| e.to_string())?;
+    Ok(PairDpopBinding { dpop_jkt: key.jkt(), dpop_header })
+}
+
+/// Pair-complete body: the plain pair request plus the optional `dpopJkt`.
+#[derive(Serialize)]
+struct PairCompleteBody<'a> {
+    #[serde(flatten)]
+    request: &'a PairRequest,
+    #[serde(rename = "dpopJkt", skip_serializing_if = "Option::is_none")]
+    dpop_jkt: Option<String>,
+}
+
+/// Sends the pair-complete request. With a `dpop` key the body carries
+/// `dpopJkt` and the `DPoP` proof header (`POST`, no `ath`: no token exists
+/// yet) is attached; without one the request is identical to the legacy form.
+pub fn complete_pairing(
+    transport: &HttpTransportConfig,
+    pair_url: &str,
+    request: &PairRequest,
+    dpop: Option<&DpopKeyPair>,
+) -> Result<HttpResponse, String> {
+    let body = PairCompleteBody { request, dpop_jkt: dpop.map(DpopKeyPair::jkt) };
+    let body = serde_json::to_string(&body).map_err(|e| format!("failed to serialize pair request: {e}"))?;
+    post_json_dpop(transport, pair_url, &body, dpop)
 }
