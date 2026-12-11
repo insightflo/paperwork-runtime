@@ -1,4 +1,4 @@
-import { isValidElement, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
+import { isValidElement, lazy, Suspense, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { parseProjectMentionHref } from "@paperwork/shared";
@@ -11,6 +11,10 @@ interface MarkdownBodyProps {
   /** Optional resolver for relative image paths (e.g. within export packages) */
   resolveImageSrc?: (src: string) => string | null;
 }
+
+// Sandboxed previewer is code-split so it adds nothing to the main bundle.
+const InlineVisFrame = lazy(() => import("./inline-vis/InlineVisFrame"));
+const INLINE_VIS_LANGUAGE = /\blanguage-(?:html-vis|inline-vis)\b/i;
 
 let mermaidLoaderPromise: Promise<typeof import("mermaid").default> | null = null;
 
@@ -33,6 +37,14 @@ function extractMermaidSource(children: ReactNode): string | null {
   const childProps = children.props as { className?: unknown; children?: ReactNode };
   if (typeof childProps.className !== "string") return null;
   if (!/\blanguage-mermaid\b/i.test(childProps.className)) return null;
+  return flattenText(childProps.children).replace(/\n$/, "");
+}
+
+function extractInlineVisSource(children: ReactNode): string | null {
+  if (!isValidElement(children)) return null;
+  const childProps = children.props as { className?: unknown; children?: ReactNode };
+  if (typeof childProps.className !== "string") return null;
+  if (!INLINE_VIS_LANGUAGE.test(childProps.className)) return null;
   return flattenText(childProps.children).replace(/\n$/, "");
 }
 
@@ -121,6 +133,14 @@ export function MarkdownBody({ children, className, resolveImageSrc }: MarkdownB
       const mermaidSource = extractMermaidSource(preChildren);
       if (mermaidSource) {
         return <MermaidDiagramBlock source={mermaidSource} darkMode={theme === "dark"} />;
+      }
+      const inlineVisSource = extractInlineVisSource(preChildren);
+      if (inlineVisSource !== null) {
+        return (
+          <Suspense fallback={<p className="paperwork-mermaid-status">Loading visualization...</p>}>
+            <InlineVisFrame html={inlineVisSource} appearance={theme === "dark" ? "dark" : "light"} />
+          </Suspense>
+        );
       }
       return <pre {...preProps}>{preChildren}</pre>;
     },
