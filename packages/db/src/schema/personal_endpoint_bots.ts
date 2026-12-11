@@ -32,7 +32,13 @@ export const personalEndpointBots = pgTable("personal_endpoint_bots", {
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
   createdAt: createdAt(),
+  /** RFC 9449 JWK thumbprint bound at pairing; NULL means legacy bearer-only (never auto-bound). */
+  dpopJkt: text("dpop_jkt"),
 }, t => ({
+  companyDpopJktIdx: index("idx_personal_endpoint_bots_company_dpop_jkt").on(t.companyId, t.dpopJkt)
+    .where(sql`${t.dpopJkt} IS NOT NULL`),
+  dpopJktCheck: check("personal_endpoint_bots_dpop_jkt_check",
+    sql`${t.dpopJkt} IS NULL OR ${t.dpopJkt} ~ '^[A-Za-z0-9_-]{43}$'`),
   companyDeviceIdx: uniqueIndex("personal_endpoint_bots_company_device_idx").on(t.companyId, t.deviceId),
   tokenHashCheck: check("personal_endpoint_bots_token_hash_check", sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
   outboxCheck: check("personal_endpoint_bots_outbox_check", sql`${t.pendingOutboxCount} >= 0`),
