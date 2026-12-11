@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act } from "react";
-import type { ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,12 +30,7 @@ vi.mock("../context/BreadcrumbContext", () => ({
   useBreadcrumbs: () => ({ setBreadcrumbs: vi.fn() }),
 }));
 vi.mock("../api/channel", () => ({
-  channelApi: {
-    getConfig: vi.fn(),
-    updateConfig: vi.fn(),
-    deleteConfig: vi.fn(),
-    test: vi.fn(),
-  },
+  channelApi: { getConfig: vi.fn(), updateConfig: vi.fn(), deleteConfig: vi.fn(), test: vi.fn() },
 }));
 vi.mock("../api/secrets", () => ({
   secretsApi: { list: vi.fn(), create: vi.fn(), rotate: vi.fn() },
@@ -59,26 +53,34 @@ let invalidateSpy: ReturnType<typeof vi.fn>;
 const container = document.createElement("div");
 
 async function flush() {
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
-async function render() {
+async function render(props?: { embedded?: boolean }) {
   document.body.appendChild(container);
   root = createRoot(container);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   invalidateSpy = vi.spyOn(queryClient, "invalidateQueries") as unknown as ReturnType<typeof vi.fn>;
   await act(async () => {
-    root!.render(<QueryClientProvider client={queryClient}><ChannelConfig /></QueryClientProvider>);
+    root!.render(<QueryClientProvider client={queryClient}><ChannelConfig {...props} /></QueryClientProvider>);
   });
   await flush();
   await flush();
 }
 async function click(element: Element | null) {
   expect(element, "click target exists").toBeTruthy();
+  await act(async () => { element!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await flush();
+  await flush();
+}
+async function setInput(selector: string, value: string) {
+  const input = container.querySelector<HTMLInputElement>(selector);
+  expect(input, `input ${selector} exists`).toBeTruthy();
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   await act(async () => {
-    element!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    setter?.call(input, value);
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+    input!.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await flush();
-  await flush();
 }
 function buttonByText(text: string) {
   return [...container.querySelectorAll("button")].find((button) => button.textContent?.includes(text)) ?? null;
@@ -91,6 +93,7 @@ beforeEach(() => {
   vi.mocked(channelApi.deleteConfig).mockResolvedValue({ deleted: true, liveDisconnected: true });
   vi.mocked(channelApi.test).mockResolvedValue({ ok: true, botUsername: "paperbot" });
   vi.mocked(secretsApi.list).mockResolvedValue([]);
+  vi.mocked(secretsApi.create).mockResolvedValue({ id: "secret-auto-1", name: "telegram-bot-token" } as never);
 });
 
 afterEach(() => {
@@ -99,14 +102,15 @@ afterEach(() => {
   container.remove();
 });
 
-describe("ChannelConfig Telegram connection controls", () => {
-  it("toggles enabled state with stored identifiers and invalidates the canonical config query", async () => {
+describe("ChannelConfig Telegram onboarding, controls & debug sandbox", () => {
+  it("toggles enabled state with stored identifiers and uses unified Korean copy", async () => {
     await render();
+    expect(container.textContent).not.toContain("next runtime start");
+    expect(container.textContent).toContain("다시 켜면 즉시 재개됩니다");
     const toggle = container.querySelector('[role="switch"]');
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
 
     await click(toggle);
-
     expect(channelApi.updateConfig).toHaveBeenCalledWith(COMPANY_ID, {
       botUsername: CONFIG.botUsername,
       botTokenSecretId: CONFIG.botTokenSecretId,
@@ -117,84 +121,84 @@ describe("ChannelConfig Telegram connection controls", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.channel.config(COMPANY_ID) });
   });
 
-  it("shows inline confirmation without deleting on the first Disconnect click", async () => {
+  it("handles inline Korean disconnect confirmation, cancel, delete, and alert errors", async () => {
     await render();
-    await click(buttonByText("Disconnect"));
-
-    expect(container.querySelector('[aria-label="Confirm Telegram disconnect"]')).not.toBeNull();
-    expect(buttonByText("Cancel")).not.toBeNull();
-    expect(buttonByText("Confirm Disconnect")).not.toBeNull();
+    await click(buttonByText("연결 해제"));
+    expect(container.querySelector('[aria-label="텔레그램 연결 해제 확인"]')).not.toBeNull();
     expect(channelApi.deleteConfig).not.toHaveBeenCalled();
-  });
 
-  it("cancels inline confirmation without deleting", async () => {
-    await render();
-    await click(buttonByText("Disconnect"));
-    await click(buttonByText("Cancel"));
+    await click(buttonByText("취소"));
+    expect(container.querySelector('[aria-label="텔레그램 연결 해제 확인"]')).toBeNull();
 
-    expect(container.querySelector('[aria-label="Confirm Telegram disconnect"]')).toBeNull();
-    expect(channelApi.deleteConfig).not.toHaveBeenCalled();
-  });
-
-  it("deletes exactly once after Disconnect then Confirm Disconnect", async () => {
-    await render();
-    await click(buttonByText("Disconnect"));
-    await click(buttonByText("Confirm Disconnect"));
-
+    await click(buttonByText("연결 해제"));
+    await click(buttonByText("연결 해제 확인"));
     expect(channelApi.deleteConfig).toHaveBeenCalledTimes(1);
     expect(channelApi.deleteConfig).toHaveBeenCalledWith(COMPANY_ID);
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.channel.config(COMPANY_ID) });
-  });
 
-  it("surfaces mutation failure in an alert region", async () => {
     vi.mocked(channelApi.deleteConfig).mockRejectedValueOnce(new Error("disconnect failed"));
-    await render();
-    await click(buttonByText("Disconnect"));
-    await click(buttonByText("Confirm Disconnect"));
-
+    await click(buttonByText("연결 해제"));
+    await click(buttonByText("연결 해제 확인"));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("disconnect failed");
   });
 
-  it("renders external IM adapter overview with live Telegram status and honest planned badges", async () => {
-    await render();
-    const strip = container.querySelector('[data-testid="external-im-adapters"]');
-    expect(strip).not.toBeNull();
-    expect(strip?.textContent).toContain("Telegram");
-    expect(strip?.textContent).toContain("활성");
-    for (const planned of ["Slack", "Discord", "KakaoTalk"]) {
-      expect(strip?.textContent).toContain(planned);
-    }
-    expect(strip?.textContent?.match(/준비 중/g)?.length).toBe(3);
-    expect(strip?.querySelectorAll("input, button, [role='switch']").length).toBe(0);
+  it("hides duplicate summary strip and aligns max-w-4xl when embedded", async () => {
+    await render({ embedded: true });
+    expect(container.querySelector('[aria-label="Channel summary"]')).toBeNull();
+    expect(container.querySelector('[data-testid="channel-config-root"]')?.className).toContain("max-w-4xl");
+    expect(container.querySelector('[data-testid="telegram-header-status"]')?.textContent).toContain("@paperbot");
   });
 
-  it("updates connection test badge and confirms masked token without exposing raw secret in DOM", async () => {
-    vi.mocked(secretsApi.list).mockResolvedValueOnce([
-      { id: "secret-1", name: "telegram_bot_token" } as never,
-    ]);
+  it("collapses custom secret name under 고급 설정 and auto-defaults to telegram-bot-token", async () => {
+    vi.mocked(channelApi.getConfig).mockResolvedValueOnce(null);
+    await render({ embedded: true });
+
+    const adv = container.querySelector<HTMLDetailsElement>('[data-testid="telegram-advanced-settings"]');
+    expect(adv).not.toBeNull();
+    expect(adv?.open).toBe(false);
+
+    await setInput("#channel-bot-token", "123456789:AATestTokenValue123456");
+    await setInput("#channel-bot-username", "@newPaperBot");
+    const form = container.querySelector("form")!;
+    await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await flush();
+    await flush();
+
+    expect(secretsApi.create).toHaveBeenCalledWith(COMPANY_ID, {
+      name: "telegram-bot-token",
+      value: "123456789:AATestTokenValue123456",
+      description: "Telegram bot token",
+    });
+    expect(channelApi.updateConfig).toHaveBeenCalledWith(COMPANY_ID, {
+      botUsername: "newPaperBot",
+      botTokenSecretId: "secret-auto-1",
+    });
+  });
+
+  it("preserves write-only token masking and delegates connection test to ChannelDebugSandbox", async () => {
+    vi.mocked(secretsApi.list).mockResolvedValueOnce([{ id: "secret-1", name: "telegram-bot-token" } as never]);
     await render();
 
     const tokenInput = container.querySelector<HTMLInputElement>("#channel-bot-token");
     expect(tokenInput?.type).toBe("password");
     expect(tokenInput?.value).toBe("");
     const maskedBox = container.querySelector('[data-testid="telegram-token-masked"]');
-    expect(maskedBox?.textContent).toContain("telegram_bot_token");
-    expect(maskedBox?.textContent).toContain("원본 미노출");
+    expect(maskedBox?.textContent).toContain("저장된 봇 토큰 (원본 미노출)");
+    expect(maskedBox?.textContent).toContain("telegram-bot-token");
 
-    const badge = container.querySelector('[data-testid="telegram-connection-badge"]');
-    expect(badge?.textContent).toBe("Not tested");
-    await click(buttonByText("Test Connection"));
+    await click(buttonByText("연결 확인"));
     expect(channelApi.test).toHaveBeenCalledWith(COMPANY_ID);
-    expect(container.querySelector('[data-testid="telegram-connection-badge"]')?.textContent).toBe("Connected");
+    expect(container.querySelector('[data-testid="telegram-connection-badge"]')?.textContent).toBe("연결됨");
   });
 
-  it("enforces Warm Paper token hygiene and <=420L line cap on ChannelConfig.tsx", () => {
-    const src = readFileSync(resolve(import.meta.dirname, "./ChannelConfig.tsx"), "utf8");
-    const lines = src.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
-    expect(lines).toBeLessThanOrEqual(420);
-    expect(src).not.toMatch(/\bslate-\d+/);
-    expect(src).not.toMatch(/\bcyan-\d+/);
-    expect(src).not.toMatch(/(?<![\w-])#[0-9a-fA-F]{3,8}\b/);
-    expect(src).not.toMatch(new RegExp(`\\bh-${"screen"}\\b`));
+  it("enforces Warm Paper token hygiene and strict line caps on ChannelConfig & TelegramConnectionActions", () => {
+    const channelSrc = readFileSync(resolve(import.meta.dirname, "./ChannelConfig.tsx"), "utf8");
+    const actionsSrc = readFileSync(resolve(import.meta.dirname, "../components/TelegramConnectionActions.tsx"), "utf8");
+    const count = (s: string) => s.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n").length;
+    expect(count(channelSrc)).toBeLessThanOrEqual(375);
+    expect(count(actionsSrc)).toBeLessThanOrEqual(138);
+    expect(actionsSrc).not.toContain("next runtime start");
+    for (const src of [channelSrc, actionsSrc]) {
+      expect(src).not.toMatch(/\bslate-\d+|\bcyan-\d+|\bh-screen\b|(?<![\w-])#[0-9a-fA-F]{3,8}\b/);
+    }
   });
 });

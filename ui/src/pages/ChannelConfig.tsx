@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, ChevronDown, MessageSquare, Save } from "lucide-react";
 import { channelApi, type ChannelConfig } from "../api/channel";
 import { secretsApi } from "../api/secrets";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
+import { BOT_CTA, BOT_KIND_LABELS } from "../lib/bot-copy";
 import { queryKeys } from "../lib/queryKeys";
+import { cn } from "../lib/utils";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { EmptyState } from "../components/EmptyState";
 import { TelegramConnectionActions } from "../components/TelegramConnectionActions";
+import { ChannelDebugSandbox, type ChannelConnectionStatus } from "../components/ChannelDebugSandbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { MessageSquare, CheckCircle2, XCircle, AlertCircle, RefreshCw, Save } from "lucide-react";
-import { cn } from "../lib/utils";
 
-type ConnectionStatus = "unknown" | "checking" | "connected" | "error";
-
+const DEFAULT_SECRET_NAME = "telegram-bot-token";
 const CARD = "tactile-card border-border bg-card text-card-foreground";
 const FIELD =
   "h-8 border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-primary/20";
@@ -25,84 +26,33 @@ const HELP = "text-xs text-muted-foreground";
 const SUCCESS_TEXT = "text-emerald-700 dark:text-emerald-300";
 const SUCCESS_BADGE = "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
 const MUTED_BADGE = "border-border bg-muted text-muted-foreground";
-const NEUTRAL_DOT = "bg-muted-foreground/60";
-const SUCCESS_DOT = "bg-emerald-500 dark:bg-emerald-400";
-const WARNING_DOT = "bg-amber-500 dark:bg-amber-400";
-const ERROR_DOT = "bg-destructive";
-const INFO_DOT = "bg-primary";
-const STATUS_DOT: Record<ConnectionStatus, string> = { unknown: NEUTRAL_DOT, checking: WARNING_DOT, connected: SUCCESS_DOT, error: ERROR_DOT };
-const STATUS_LABEL: Record<ConnectionStatus, string> = { unknown: "Not tested", checking: "Testing", connected: "Connected", error: "Failed" };
-const STATUS_BADGE: Record<ConnectionStatus, string> = {
-  unknown: MUTED_BADGE,
-  checking: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  connected: SUCCESS_BADGE,
-  error: "border-destructive/30 bg-destructive/10 text-destructive",
+const STATUS_DOT: Record<ChannelConnectionStatus, string> = {
+  unknown: "bg-muted-foreground/60",
+  checking: "bg-amber-500 dark:bg-amber-400",
+  connected: "bg-emerald-500 dark:bg-emerald-400",
+  error: "bg-destructive",
 };
-const PLANNED_IM_ADAPTERS = [
-  { id: "slack", name: "Slack", detail: "워크스페이스 앱 · 이벤트 어댑터 예정" },
-  { id: "discord", name: "Discord", detail: "서버 봇 · 게이트웨이 어댑터 예정" },
-  { id: "kakaotalk", name: "KakaoTalk", detail: "비즈니스 채널 웹훅 어댑터 예정" },
-] as const;
-
-function StatusIndicator({ status, errorMessage, botUsername }: { status: ConnectionStatus; errorMessage?: string; botUsername?: string }) {
-  if (status === "unknown" || status === "checking") {
-    const checking = status === "checking";
-    const Icon = checking ? RefreshCw : AlertCircle;
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Icon className={cn("size-4 shrink-0", checking && "animate-spin")} />
-        <span>{checking ? "Testing connection..." : "Not tested"}</span>
-      </div>
-    );
-  }
-  if (status === "connected") {
-    return (
-      <div className={cn("flex items-center gap-2 text-sm", SUCCESS_TEXT)}>
-        <CheckCircle2 className="size-4 shrink-0" />
-        <span>
-          Connected
-          {botUsername && <span className="ml-1 min-w-0 truncate text-muted-foreground">(@{botUsername})</span>}
-        </span>
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-0.5">
-      <div className="flex items-center gap-2 text-sm text-destructive">
-        <XCircle className="size-4 shrink-0" />
-        <span>Connection failed</span>
-      </div>
-      {errorMessage && <p className="pl-6 text-xs text-muted-foreground">{errorMessage}</p>}
-    </div>
-  );
-}
+const STATUS_LABEL: Record<ChannelConnectionStatus, string> = {
+  unknown: "미검증",
+  checking: "확인 중",
+  connected: "연결됨",
+  error: "실패",
+};
 
 interface TelegramSectionProps {
   companyId: string;
   config: ChannelConfig | null;
   canWrite: boolean;
-  onStatusChange?: (status: ConnectionStatus, botUsername?: string) => void;
+  onStatusChange?: (status: ChannelConnectionStatus, botUsername?: string) => void;
 }
 
 export function TelegramSection({ companyId, config, canWrite, onStatusChange }: TelegramSectionProps) {
   const queryClient = useQueryClient();
   const [botToken, setBotToken] = useState("");
   const [botUsername, setBotUsername] = useState(config?.botUsername ?? "");
-  const [secretName, setSecretName] = useState("telegram_bot_token");
+  const [secretName, setSecretName] = useState(DEFAULT_SECRET_NAME);
   const [formError, setFormError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [testStatus, setTestStatus] = useState<ConnectionStatus>("unknown");
-  const [testBotUsername, setTestBotUsername] = useState<string | undefined>();
-  const [testError, setTestError] = useState<string | undefined>();
-
-  useEffect(() => {
-    if (!config) {
-      setTestStatus("unknown");
-      setTestBotUsername(undefined);
-      setTestError(undefined);
-      onStatusChange?.("unknown");
-    }
-  }, [config, companyId, onStatusChange]);
 
   const { data: secrets } = useQuery({
     queryKey: queryKeys.secrets.list(companyId),
@@ -111,8 +61,8 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
   });
 
   const createSecretMutation = useMutation({
-    mutationFn: (value: string) =>
-      secretsApi.create(companyId, { name: secretName, value, description: "Telegram bot token" }),
+    mutationFn: ({ name, value }: { name: string; value: string }) =>
+      secretsApi.create(companyId, { name, value, description: "Telegram bot token" }),
   });
 
   const updateConfigMutation = useMutation({
@@ -124,64 +74,46 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
       setFormError(null);
       setTimeout(() => setSaveSuccess(false), 3000);
     },
-    onError: (err) => setFormError(err instanceof Error ? err.message : "Failed to save config"),
-  });
-
-  const testMutation = useMutation({
-    mutationFn: () => channelApi.test(companyId),
-    onMutate: () => {
-      setTestStatus("checking");
-      setTestBotUsername(undefined);
-      setTestError(undefined);
-    },
-    onSuccess: (result) => {
-      if (result.ok) {
-        setTestStatus("connected");
-        setTestBotUsername(result.botUsername);
-      } else {
-        setTestStatus("error");
-        setTestError(result.error ?? "Unknown error");
-      }
-    },
-    onError: (err) => {
-      setTestStatus("error");
-      setTestError(err instanceof Error ? err.message : "Test failed");
-    },
+    onError: (err) =>
+      setFormError(
+        `${err instanceof Error ? err.message : "설정을 저장하지 못했습니다."} — 봇 토큰과 권한을 확인한 뒤 다시 시도해 주세요.`,
+      ),
   });
 
   const isConfigured = !!config?.botTokenSecretId;
-  useEffect(() => {
-    onStatusChange?.(testStatus, testBotUsername);
-  }, [onStatusChange, testStatus, testBotUsername]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!canWrite) return;
     setFormError(null);
     setSaveSuccess(false);
-    if (!botUsername.trim()) {
-      setFormError("Bot username is required");
+    const normalizedUsername = botUsername.trim().replace(/^@+/, "") || config?.botUsername?.trim() || "";
+    const resolvedSecretName = secretName.trim() || DEFAULT_SECRET_NAME;
+    if (!normalizedUsername) {
+      setFormError("봇 사용자명을 입력해 주세요. @BotFather에서 확인한 아이디를 입력하면 바로 연결을 검증할 수 있습니다.");
       return;
     }
     try {
       let secretId = config?.botTokenSecretId ?? null;
       if (botToken.trim()) {
-        const existingSecret = secrets?.find((s) => s.name === secretName);
+        const existingSecret = secrets?.find((s) => s.name === resolvedSecretName);
         if (existingSecret) {
-          await secretsApi.rotate(existingSecret.id, { value: botToken });
+          await secretsApi.rotate(existingSecret.id, { value: botToken.trim() });
           secretId = existingSecret.id;
         } else {
-          const created = await createSecretMutation.mutateAsync(botToken);
+          const created = await createSecretMutation.mutateAsync({ name: resolvedSecretName, value: botToken.trim() });
           secretId = created.id;
         }
       }
       if (!secretId) {
-        setFormError("A bot token is required to configure the channel");
+        setFormError("처음 연결할 때는 @BotFather에서 발급한 봇 토큰을 붙여넣어 주세요.");
         return;
       }
-      updateConfigMutation.mutate({ botUsername: botUsername.trim(), botTokenSecretId: secretId });
+      updateConfigMutation.mutate({ botUsername: normalizedUsername, botTokenSecretId: secretId });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to save");
+      setFormError(
+        `${err instanceof Error ? err.message : "시크릿 저장에 실패했습니다."} — 토큰 형식과 관리자 권한을 확인한 뒤 다시 시도해 주세요.`,
+      );
     }
   }
 
@@ -192,43 +124,11 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div aria-live="polite" className="min-w-0 truncate">
-            <StatusIndicator status={testStatus} errorMessage={testError} botUsername={testBotUsername} />
-          </div>
-          <span data-testid="telegram-connection-badge" className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS_BADGE[testStatus])}>
-            {STATUS_LABEL[testStatus]}
-          </span>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-7 shrink-0 text-xs"
-          onClick={() => { if (canWrite) testMutation.mutate(); }}
-          disabled={!isConfigured || testMutation.isPending || !canWrite}
-          title={!canWrite ? "Member, admin, or owner role required to test the channel" : !isConfigured ? "Save a configuration first" : undefined}
-        >
-          <RefreshCw className={cn("mr-1.5 size-3.5", testMutation.isPending && "animate-spin")} />
-          Test Connection
-        </Button>
-      </div>
-
-      <Separator className="bg-border" />
-      {config && <TelegramConnectionActions companyId={companyId} config={config} canWrite={canWrite} />}
-
       <form onSubmit={handleSave} className="space-y-4 rounded-xl border border-border bg-muted/40 p-4">
         <div className="space-y-1.5">
-          <label htmlFor="channel-bot-username" className={LABEL}>Bot username</label>
-          <Input id="channel-bot-username" className={FIELD} value={botUsername} onChange={(e) => setBotUsername(e.target.value)} placeholder="e.g. papercompanyBot" disabled={!canWrite} />
-          <p className={HELP}>The Telegram username of your bot (without @).</p>
-        </div>
-
-        <div className="space-y-1.5">
           <label htmlFor="channel-bot-token" className={LABEL}>
-            Bot token
-            {isConfigured && <span className={cn("ml-2 font-normal", SUCCESS_TEXT)}>(masked — enter new value to rotate)</span>}
+            봇 토큰
+            {isConfigured && <span className={cn("ml-2 font-normal", SUCCESS_TEXT)}>(교체할 때만 새 토큰 입력)</span>}
           </label>
           <Input
             id="channel-bot-token"
@@ -236,29 +136,55 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
             type="password"
             value={botToken}
             onChange={(e) => setBotToken(e.target.value)}
-            placeholder={isConfigured ? "Leave blank to keep existing token" : "123456789:ABCdef..."}
+            placeholder={isConfigured ? "비워 두면 저장된 토큰을 유지합니다" : "123456789:ABCdef..."}
             disabled={!canWrite}
             autoComplete="off"
           />
-          <p className={HELP}>Obtain from @BotFather on Telegram. Stored encrypted in company secrets.</p>
+          <p className={HELP}>@BotFather에서 발급한 토큰을 붙여넣으세요. 회사 시크릿에 암호화되어 저장됩니다.</p>
         </div>
 
-        {!isConfigured && (
-          <div className="space-y-1.5">
-            <label htmlFor="channel-secret-name" className={LABEL}>Secret name</label>
-            <Input id="channel-secret-name" className={FIELD} value={secretName} onChange={(e) => setSecretName(e.target.value)} placeholder="telegram_bot_token" disabled={!canWrite} />
-            <p className={HELP}>The name under which the token will be saved in company secrets.</p>
-          </div>
-        )}
+        <div className="space-y-1.5">
+          <label htmlFor="channel-bot-username" className={LABEL}>봇 사용자명</label>
+          <Input
+            id="channel-bot-username"
+            className={FIELD}
+            value={botUsername}
+            onChange={(e) => setBotUsername(e.target.value)}
+            placeholder="예: papercompanyBot (@ 자동 제거)"
+            disabled={!canWrite}
+          />
+          <p className={HELP}>텔레그램 봇의 영문 사용자명입니다. @ 없이 입력해도 자동으로 정리됩니다.</p>
+        </div>
 
         {isConfigured && storedSecretLabel && (
           <div data-testid="telegram-token-masked" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/80 px-3 py-2">
             <div className="min-w-0 space-y-0.5">
-              <span className={LABEL}>Stored secret (masked)</span>
+              <span className={LABEL}>저장된 봇 토큰 (원본 미노출)</span>
               <p className="truncate font-mono text-xs text-muted-foreground">{storedSecretLabel}</p>
             </div>
             <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium", SUCCESS_BADGE)}>원본 미노출</span>
           </div>
+        )}
+
+        {!isConfigured && (
+          <details data-testid="telegram-advanced-settings" className="group rounded-lg border border-border bg-background/60 px-3 py-2">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <span>고급 설정</span>
+              <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="mt-2.5 space-y-1.5 border-t border-border pt-2.5">
+              <label htmlFor="channel-secret-name" className={LABEL}>시크릿 저장 이름</label>
+              <Input
+                id="channel-secret-name"
+                className={FIELD}
+                value={secretName}
+                onChange={(e) => setSecretName(e.target.value)}
+                placeholder={DEFAULT_SECRET_NAME}
+                disabled={!canWrite}
+              />
+              <p className={HELP}>비워 두면 기본 이름({DEFAULT_SECRET_NAME})으로 자동 생성되어 저장됩니다.</p>
+            </div>
+          </details>
         )}
 
         {formError && (
@@ -267,8 +193,8 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
 
         {saveSuccess && (
           <p aria-live="polite" className={cn("flex items-center gap-1.5 text-xs", SUCCESS_TEXT)}>
-            <CheckCircle2 className="size-3.5" />
-            Configuration saved.
+            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+            텔레그램 채널 설정이 저장되었습니다. 아래에서 바로 연결을 확인해 보세요.
           </p>
         )}
 
@@ -278,13 +204,24 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
             size="sm"
             className={`h-7 text-xs ${CTA}`}
             disabled={isSaving || !canWrite}
-            title={!canWrite ? "Member, admin, or owner role required to save channel configuration" : undefined}
+            title={!canWrite ? "채널 설정 저장은 멤버 이상 권한이 필요합니다." : undefined}
           >
-            <Save className="mr-1.5 size-3.5" />
-            {isSaving ? "Saving..." : "Save"}
+            <Save className="mr-1.5 size-3.5" aria-hidden="true" />
+            {isSaving ? "저장 중..." : BOT_CTA.saveChanges}
           </Button>
         </div>
       </form>
+
+      {config && <TelegramConnectionActions companyId={companyId} config={config} canWrite={canWrite} />}
+      <Separator className="bg-border" />
+      <ChannelDebugSandbox
+        companyId={companyId}
+        isConfigured={isConfigured}
+        canWrite={canWrite}
+        configuredBotUsername={config?.botUsername}
+        enabled={config?.enabled}
+        onStatusChange={onStatusChange}
+      />
     </div>
   );
 }
@@ -293,11 +230,11 @@ export function ChannelConfig({ companyId: companyIdProp, embedded = false }: { 
   const { selectedCompanyId, canWrite = true, currentRole } = useCompany();
   const companyId = companyIdProp ?? selectedCompanyId;
   const { setBreadcrumbs } = useBreadcrumbs();
-  const [testStatus, setTestStatus] = useState<ConnectionStatus>("unknown");
-  const handleStatusChange = useCallback((status: ConnectionStatus) => setTestStatus(status), []);
+  const [testStatus, setTestStatus] = useState<ChannelConnectionStatus>("unknown");
+  const handleStatusChange = useCallback((status: ChannelConnectionStatus) => setTestStatus(status), []);
 
   useEffect(() => {
-    if (!embedded) setBreadcrumbs([{ label: "Channel" }]);
+    if (!embedded) setBreadcrumbs([{ label: "외부 채널" }]);
   }, [embedded, setBreadcrumbs]);
 
   const { data: config, isLoading, error } = useQuery({
@@ -306,78 +243,66 @@ export function ChannelConfig({ companyId: companyIdProp, embedded = false }: { 
     enabled: !!companyId,
   });
 
-  if (!companyId) return <EmptyState icon={MessageSquare} message="Select a company to configure channels." />;
+  if (!companyId) return <EmptyState icon={MessageSquare} message="채널을 설정할 회사를 먼저 선택하세요." />;
   if (isLoading) return <PageSkeleton variant="detail" />;
 
   const isConfigured = !!config?.botTokenSecretId;
-  const telegramBadgeLabel = !config ? "연결 가능" : config.enabled ? "활성" : "비활성";
-  const telegramBadgeTone = !config ? "border-primary/30 bg-primary/10 text-primary" : config.enabled ? SUCCESS_BADGE : MUTED_BADGE;
+  const statusPill = !config
+    ? { label: "연결 대기", cls: "border-primary/30 bg-primary/10 text-primary" }
+    : config.enabled
+      ? { label: config.botUsername ? `수신 활성 · @${config.botUsername}` : "수신 활성", cls: SUCCESS_BADGE }
+      : { label: config.botUsername ? `일시중지됨 · @${config.botUsername}` : "일시중지됨", cls: MUTED_BADGE };
+
   const strip = [
-    { label: "Telegram", value: !config ? "—" : config.enabled ? "Enabled" : "Disabled", dot: !config ? NEUTRAL_DOT : config.enabled ? SUCCESS_DOT : WARNING_DOT },
-    { label: "Bot", value: !config ? "—" : config.botUsername ? `@${config.botUsername}` : "Not set", dot: INFO_DOT },
-    { label: "Token secret", value: !config ? "—" : isConfigured ? "Stored" : "Missing", dot: !config ? NEUTRAL_DOT : isConfigured ? SUCCESS_DOT : ERROR_DOT },
-    { label: "Connection test", value: STATUS_LABEL[testStatus], dot: STATUS_DOT[testStatus] },
+    { label: BOT_KIND_LABELS.telegram, value: !config ? "미설정" : config.enabled ? "수신 활성" : "일시중지됨", dot: !config ? STATUS_DOT.unknown : config.enabled ? STATUS_DOT.connected : STATUS_DOT.checking },
+    { label: "연결 봇", value: !config ? "—" : config.botUsername ? `@${config.botUsername}` : "미지정", dot: "bg-primary" },
+    { label: "봇 토큰", value: !config ? "—" : isConfigured ? "암호화 저장됨" : "미등록", dot: !config ? STATUS_DOT.unknown : isConfigured ? STATUS_DOT.connected : STATUS_DOT.error },
+    { label: "연결 검증", value: STATUS_LABEL[testStatus], dot: STATUS_DOT[testStatus] },
   ];
 
   return (
-    <div className="space-y-3 tabular-nums">
+    <div data-testid="channel-config-root" className={cn("w-full space-y-3 tabular-nums", embedded && "max-w-4xl")}>
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error instanceof Error ? error.message : String(error)}
         </p>
       )}
 
-      <div className="cockpit-strip h-10 w-full gap-0 overflow-hidden rounded-xl" role="group" aria-label="Channel summary">
-        {strip.map((cell) => (
-          <div key={cell.label} className="cockpit-cell min-w-0 flex-1 justify-center">
-            <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${cell.dot}`} />
-            <span className="truncate uppercase">{cell.label}</span>
-            <b className="ml-1 truncate">{cell.value}</b>
-          </div>
-        ))}
-      </div>
+      {!embedded && (
+        <div className="cockpit-strip h-10 w-full gap-0 overflow-hidden rounded-xl" role="group" aria-label="Channel summary">
+          {strip.map((cell) => (
+            <div key={cell.label} className="cockpit-cell min-w-0 flex-1 justify-center">
+              <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${cell.dot}`} />
+              <span className="truncate">{cell.label}</span>
+              <b className="ml-1 truncate">{cell.value}</b>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="cockpit-toolbar tactile-card h-10 rounded-xl px-2">
         <div className="flex min-w-0 items-baseline gap-2">
           {embedded
-            ? <h2 className="truncate text-balance text-sm font-semibold text-foreground">Channel Configuration</h2>
-            : <h1 className="truncate text-balance text-sm font-semibold text-foreground">Channel Configuration</h1>}
-          <span className="hidden truncate text-xs text-muted-foreground md:inline">Configure external messaging channels for agent notifications.</span>
+            ? <h2 className="truncate text-balance text-sm font-semibold text-foreground">외부 메신저 채널</h2>
+            : <h1 className="truncate text-balance text-sm font-semibold text-foreground">외부 메신저 채널</h1>}
+          <span className="hidden truncate text-xs text-muted-foreground md:inline">에이전트 알림과 명령을 주고받을 외부 메신저를 연결합니다.</span>
         </div>
         {!canWrite && (
-          <span className="ml-auto inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300" title="Member, admin, or owner role required to configure or test channels">
-            Read-only{currentRole ? ` (${currentRole})` : ""}
+          <span className="ml-auto inline-flex shrink-0 items-center rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300" title="채널 설정 및 연결 확인은 멤버 이상 권한이 필요합니다.">
+            읽기 전용{currentRole ? ` (${currentRole})` : ""}
           </span>
         )}
       </div>
 
-      <section aria-label="External IM adapters" data-testid="external-im-adapters" className="grid w-full max-w-4xl grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <div className={`rounded-xl border p-3 ${CARD}`}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs font-semibold text-foreground">Telegram</span>
-            <span className={cn("shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium", telegramBadgeTone)}>{telegramBadgeLabel}</span>
+      <div className={cn("w-full space-y-4 rounded-xl border p-4", !embedded && "max-w-4xl", CARD)}>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <MessageSquare className="size-4 shrink-0 text-primary" aria-hidden="true" />
+            <h2 className="truncate text-balance text-sm font-semibold text-foreground">{BOT_KIND_LABELS.telegram}</h2>
           </div>
-          <p className="mt-1 truncate text-[11px] text-muted-foreground">
-            {config?.botUsername ? `@${config.botUsername} · 연결 설정됨` : "BotFather 토큰으로 연결"}
-          </p>
-        </div>
-        {PLANNED_IM_ADAPTERS.map((adapter) => (
-          <div key={adapter.id} className="rounded-xl border border-border bg-muted/30 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-semibold text-foreground">{adapter.name}</span>
-              <span className={cn("shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium", MUTED_BADGE)}>준비 중</span>
-            </div>
-            <p className="mt-1 truncate text-[11px] text-muted-foreground">{adapter.detail}</p>
-          </div>
-        ))}
-      </section>
-
-      <div className={`w-full max-w-4xl space-y-4 p-4 ${CARD}`}>
-        <div className="flex min-w-0 items-center gap-2">
-          <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
-          <h2 className="truncate text-balance text-sm font-medium text-foreground">Telegram</h2>
-          {config?.enabled && <span className={cn("rounded-full border px-1.5 py-0.5 text-[11px] font-semibold", SUCCESS_BADGE)}>Enabled</span>}
-          {config && !config.enabled && <span className={cn("rounded-full border px-1.5 py-0.5 text-[11px] font-semibold", MUTED_BADGE)}>Disabled</span>}
+          <span data-testid="telegram-header-status" className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold", statusPill.cls)}>
+            {statusPill.label}
+          </span>
         </div>
         <TelegramSection key={companyId} companyId={companyId} config={config ?? null} canWrite={canWrite} onStatusChange={handleStatusChange} />
       </div>
