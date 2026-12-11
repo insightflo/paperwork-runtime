@@ -1,9 +1,11 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { transitionEndpointTask } from "@paperwork/shared/lifecycle/endpoint-task-lifecycle";
+import { isDropInEntry, parseDropInSpec, type DropInSpec } from "./endpoint-dropin-catalog.js";
 
 export type FolderGrant = { path: string; mode: "ro" | "rw" };
-export type DetectedCli = string | { id: string; binary: string; path: string | null; available: boolean };
+/** A drop-in command descriptor (`id: "dropin:<name>"`) advertised alongside the detected CLIs. */
+export type DetectedCli = string | { id: string; binary: string; path: string | null; available: boolean } | DropInSpec;
 type Scope = { companyId: string; deviceId: string };
 type Clock = { nowMs?: number };
 export type PairingCode = {
@@ -78,14 +80,17 @@ function now(input: Clock): number {
 }
 function clis(value: DetectedCli[]): DetectedCli[] {
   if (!Array.isArray(value)) throw new Error("invalid detectedClis");
-  for (const cli of value) {
+  // Malformed `dropin:*` descriptors are dropped so they can never pollute the catalog; valid ones are stored normalized.
+  const kept = value.flatMap<DetectedCli>((cli) => (isDropInEntry(cli) ? parseDropInSpec(cli) ?? [] : [cli]));
+  for (const cli of kept) {
     if (typeof cli === "string") text(cli);
-    else {
-      if (!cli || typeof cli.available !== "boolean") throw new Error("invalid detectedCli");
-      text(cli.id); text(cli.binary); if (cli.path !== null) text(cli.path);
+    else if (!isDropInEntry(cli)) {
+      const plain = cli as Exclude<DetectedCli, string | DropInSpec>;
+      if (!plain || typeof plain.available !== "boolean") throw new Error("invalid detectedCli");
+      text(plain.id); text(plain.binary); if (plain.path !== null) text(plain.path);
     }
   }
-  return structuredClone(value);
+  return structuredClone(kept);
 }
 /** Lexical policy only. The endpoint must recheck real paths/symlinks and confine shell execution locally. */
 function canonicalPath(value: string): string {

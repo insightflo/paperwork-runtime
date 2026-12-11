@@ -19,6 +19,7 @@ import { endpointWakeRoutes } from "./endpoint-wake-routes.js";
 import { triggerEndpointWakeWebhook } from "../services/endpoint-wake-webhook.js";
 import { dpopRequestUrl, validatePairingDpopEnrollment, verifyEndpointDpopRequest } from "../services/endpoint-bot-dpop.js";
 import { enqueueEndpointTaskSchema, gateEndpointTaskEnqueue } from "../services/endpoint-command-approval.js";
+import { prepareDropInEnqueue } from "../services/endpoint-dropin-catalog.js";
 
 const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string, extra?: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: { deviceId, action, ...(taskId ? { taskId } : {}), ...(extra ?? {}) } });
@@ -201,10 +202,12 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     emitEndpoint(companyId, deviceId, "folders_updated");
     res.json(publicEndpoint(updated));
   }));
-  router.post("/companies/:companyId/endpoints/:deviceId/tasks", run(async (req, res) => {
-    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
+  // `/dropin/:name` is the same gated enqueue with a catalog-validated `shell_exec` body (device must be online and advertise the drop-in).
+  router.post(["/companies/:companyId/endpoints/:deviceId/tasks", "/companies/:companyId/endpoints/:deviceId/dropin/:name"], run(async (req, res) => {
+    const companyId = param(req, "companyId"), deviceId = param(req, "deviceId"), dropIn = param(req, "name");
     await requireBoardWrite(req, companyId);
-    const body = parse(enqueueEndpointTaskSchema, req.body);
+    const body = dropIn ? prepareDropInEnqueue(await serviceCall(() => service.listEndpoints(companyId)), deviceId, dropIn, req.body)
+      : parse(enqueueEndpointTaskSchema, req.body);
     try {
       // 3-stage bridge: hard Deny -> 403, RequireApproval -> 202 approval card, Allow/approved grant -> 201 (with bound attestation).
       const gate = await gateEndpointTaskEnqueue({ db, companyId, deviceId, body, actorId: auditActorId(req) ?? null,
