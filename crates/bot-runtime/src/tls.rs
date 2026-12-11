@@ -5,6 +5,7 @@
 //! - Provides ZERO skip-verify flags, fields, or environment overrides.
 //! - Supports optional additive custom CA PEM files via `PAPERWORK_BOT_CA_CERT` (fail-closed).
 
+use crate::tls_root_guard::{filter_and_audit_roots, RootOrigin};
 use crate::token::redact_secrets;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -61,6 +62,8 @@ fn load_custom_ca_certs(path: &Path, store: &mut RootCertStore) -> Result<usize,
             path.display()
         ));
     }
+    // A compromised or unparseable custom CA is a hard failure, never silently dropped.
+    let parsed_certs = filter_and_audit_roots(parsed_certs, RootOrigin::Custom)?;
     let (added, ignored) = store.add_parsable_certificates(parsed_certs);
     if added == 0 {
         return Err(format!(
@@ -79,7 +82,8 @@ pub fn build_client_config(tls: &TlsConfig) -> Result<Arc<ClientConfig>, String>
 
     let native = rustls_native_certs::load_native_certs();
     if !native.certs.is_empty() {
-        root_store.add_parsable_certificates(native.certs);
+        let usable = filter_and_audit_roots(native.certs, RootOrigin::Native)?;
+        root_store.add_parsable_certificates(usable);
     }
 
     if let Some(ca_path) = tls.ca_cert_path.as_deref() {

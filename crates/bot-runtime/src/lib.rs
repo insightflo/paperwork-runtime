@@ -44,6 +44,7 @@ pub mod server_routes;
 pub mod service_install;
 pub mod state;
 pub mod tls;
+pub mod tls_root_guard;
 pub mod token;
 pub mod wss_client;
 pub mod wss_protocol;

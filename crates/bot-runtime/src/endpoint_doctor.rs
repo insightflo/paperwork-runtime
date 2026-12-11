@@ -1,5 +1,6 @@
 //! Local readiness diagnostics only; performs no network or CLI execution.
 use paperwork_bot_runtime::wss_protocol::{MAX_LINK_ERROR_REPORT_BYTES, PROTOCOL_SCHEMA_EPOCH, PROTOCOL_SCHEMA_FINGERPRINT, PROTOCOL_SCHEMA_VERSION};
+use paperwork_bot_runtime::{tls::TlsConfig, tls_root_guard as guard};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -156,6 +157,11 @@ pub struct DoctorExtendedOpts { pub audit_log: Option<PathBuf> }
 #[allow(dead_code)]
 pub fn run_endpoint_doctor_extended(input: &DoctorInput, opts: &DoctorExtendedOpts) -> DoctorReport {
     let mut checks = run_endpoint_doctor(input).checks;
+    // Root CA gate: shown when trust is customised or unusable (default report shape stays); copied via serde
+    // because path-included test copies of this file define their own `DoctorCheck`.
+    let tls = TlsConfig::from_env();
+    let root: Option<DoctorCheck> = serde_json::to_value(guard::root_ca_doctor_check(&tls)).ok().and_then(|v| serde_json::from_value(v).ok());
+    checks.extend(root.filter(|c| tls.ca_cert_path.is_some() || guard::strict_native_roots() || c.status == CheckStatus::Fail));
     if let Some(log) = &opts.audit_log {
         let result = paperwork_bot_runtime::audit_chain::audit_chain_doctor_check(log);
         let status = if result.is_ok() { CheckStatus::Pass } else { CheckStatus::Fail };
