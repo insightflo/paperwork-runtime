@@ -2,7 +2,10 @@
  * Secret-redaction helpers shared by enterprise bot audit logs and realtime WS error diagnostics.
  * Masks sensitive keys (`token`, `secret`, `password`, etc.) and raw token prefixes
  * (`pcp_term_*`, `pcp_bot_*`, bare `pcp_*`, `pwk_*`, `Bearer *`).
+ * Also re-exports the fail-closed fingerprinting redactor (`LineRedactor`) from `./line-redactor.js`.
  */
+export { LineRedactor, redactTextFingerprinted, secretFingerprint } from "./line-redactor.js";
+
 export const AUDIT_SENSITIVE_KEY_PATTERN = /token|secret|password|authorization|apikey|api_key|credential/i;
 export const RAW_TOKEN_VALUE_PATTERN =
   /\b(?:pcp_(?:(?:term_|bot_)[0-9a-zA-Z_-]+|[0-9a-zA-Z_-]{16,})|pwk_[0-9a-zA-Z_-]+)\b|Bearer\s+[^\s]+/gi;

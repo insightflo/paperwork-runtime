@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "textVectors": [
+    {"id":"prefix-pcp-term","input":"auth ok pcp_term_TestSyntheticToken9876543210 end","expected":"auth ok <redacted: 37 chars, sha256 b9d71c20> end"},
+    {"id":"prefix-pcp-bot","input":"bot pcp_bot_SyntheticBotToken_0123456789ab","expected":"bot <redacted: 38 chars, sha256 01fb6853>"},
+    {"id":"prefix-pwk","input":"key=pwk_SyntheticWorkerKey0123456789!","expected":"key=<redacted: 32 chars, sha256 0b983411>!"},
+    {"id":"prefix-sk","inputParts":["OPENAI sk","-SyntheticTestKey0123456789abcdef"],"expected":"OPENAI <redacted: 35 chars, sha256 8f8e8db4>"},
+    {"id":"prefix-ghp","inputParts":["remote ghp","_SyntheticTestToken0123456789abcdef01 ok"],"expected":"remote <redacted: 40 chars, sha256 77fded68> ok"},
+    {"id":"prefix-github-pat","inputParts":["pat github","_pat_SyntheticTestToken0123456789_abcdef"],"expected":"pat <redacted: 46 chars, sha256 b7cc9bb2>"},
+    {"id":"prefix-xoxb","inputParts":["slack xoxb","-1111111111-SyntheticSlackTok0123"],"expected":"slack <redacted: 37 chars, sha256 15ba57b6>"},
+    {"id":"prefix-akia","inputParts":["aws AKIA","IOSFODNN7EXAMPLE region"],"expected":"aws <redacted: 20 chars, sha256 1a5d44a2> region"},
+    {"id":"jwt","input":"session eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.U3ludGhldGljU2lnbmF0dXJlMDEyMzQ1 ok","expected":"session <redacted: 80 chars, sha256 4f754250> ok"},
+    {"id":"bearer-header","input":"Authorization: Bearer SyntheticBearerCred0123456789","expected":"Authorization: Bearer <redacted: 29 chars, sha256 64978dae>"},
+    {"id":"assign-api-token","input":"api_token=Zx9Qm2Lp7Vt4Rk8Wn3Bc retry","expected":"api_token=<redacted: 20 chars, sha256 8a91722e> retry"},
+    {"id":"assign-client-secret","input":"client_secret=Ab3dEf6hIj9lMn2pQr5T","expected":"client_secret=<redacted: 20 chars, sha256 46596793>"},
+    {"id":"json-access-token","input":"{\"access_token\": \"Syn+Thetic/Value0123456789==\", \"ok\": true}","expected":"{\"access_token\": \"<redacted: 28 chars, sha256 cca00ed0>\", \"ok\": true}"},
+    {"id":"utf8-byte-length","input":"api_token=Pässwörd1234567 end","expected":"api_token=<redacted: 17 chars, sha256 93f3bc35> end"},
+    {"id":"multiple-secrets","inputParts":["a pcp_term_TestSyntheticToken9876543210 b ghp","_SyntheticTestToken0123456789abcdef01 c"],"expected":"a <redacted: 37 chars, sha256 b9d71c20> b <redacted: 40 chars, sha256 77fded68> c"},
+    {"id":"oracle-password","input":"password=HighEntropyPassw0rd!ForTesting","expected":"password=[REDACTED]"},
+    {"id":"oracle-passwd","input":"passwd=HighEntropyPassw0rd!ForTesting","expected":"passwd=[REDACTED]"},
+    {"id":"oracle-passphrase","input":"passphrase=HighEntropyPassw0rd!ForTesting","expected":"passphrase=[REDACTED]"},
+    {"id":"oracle-psk","input":"wifi psk=HighEntropyPassw0rd!ForTesting","expected":"wifi psk=[REDACTED]"},
+    {"id":"oracle-json-password","input":"{\"db_password\": \"HighEntropyPassw0rd!ForTesting\"}","expected":"{\"db_password\": \"[REDACTED]\"}"},
+    {"id":"short-secret","input":"api_token=Ab3dEf6","expected":"api_token=[REDACTED]"},
+    {"id":"short-prefixed-token","input":"bot pcp_term_abc","expected":"bot [REDACTED]"},
+    {"id":"low-entropy-letters","input":"api_token=aaaaaaaaaaaaaaaaaaaa","expected":"api_token=[REDACTED]"},
+    {"id":"low-entropy-digits","input":"client_secret=11111111111111111111","expected":"client_secret=[REDACTED]"},
+    {"id":"no-secret-unchanged","input":"token_count=42 max_tokens=100 plain line","expected":"token_count=42 max_tokens=100 plain line"},
+    {"id":"already-redacted-idempotent","input":"api_token=<redacted: 21 chars, sha256 deadbeef>","expected":"api_token=<redacted: 21 chars, sha256 deadbeef>"}
+  ],
+  "streamVectors": [
+    {"id":"split-multi-line","chunkSizes":[1,7,13],"input":"line one\napi_token=Zx9Qm2Lp7Vt4Rk8Wn3Bc\npassword=HighEntropyPassw0rd!ForTesting\ntail pcp_bot_SyntheticBotToken_0123456789ab","expected":"line one\napi_token=<redacted: 20 chars, sha256 8a91722e>\npassword=[REDACTED]\ntail <redacted: 38 chars, sha256 01fb6853>"},
+    {"id":"split-crlf-bearer","chunkSizes":[1,7,13],"input":"Authorization: Bearer SyntheticBearerCred0123456789\r\nnext line\r\n","expected":"Authorization: Bearer <redacted: 29 chars, sha256 64978dae>\r\nnext line\r\n"},
+    {"id":"split-utf8","chunkSizes":[1,7,13],"input":"안녕 api_token=Pässwörd1234567 끝\n","expected":"안녕 api_token=<redacted: 17 chars, sha256 93f3bc35> 끝\n"},
+    {"id":"split-json-jwt","chunkSizes":[1,7,13],"input":"{\"refresh_token\": \"Syn+Thetic/Value0123456789==\"}\nsession eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.U3ludGhldGljU2lnbmF0dXJlMDEyMzQ1\n","expected":"{\"refresh_token\": \"<redacted: 28 chars, sha256 cca00ed0>\"}\nsession <redacted: 80 chars, sha256 4f754250>\n"}
+  ],
+  "overflowSpec": {
+    "maxLineBytes": 65536,
+    "guardTailBytes": 256,
+    "marker": "[unscanned:line_overflow]",
+    "prefix": "ok-before ",
+    "padUnit": "word ",
+    "straddleSecret": "pcp_term_SyntheticStraddleToken0123456789",
+    "straddleStartByte": 65530,
+    "trailingSecret": "pwk_SyntheticTrailingKey0123456789abc",
+    "resumeLine": "api_token=Zx9Qm2Lp7Vt4Rk8Wn3Bc",
+    "resumeExpected": "api_token=<redacted: 20 chars, sha256 8a91722e>"
+  }
+}
