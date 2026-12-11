@@ -106,6 +106,12 @@ describe("SSRF egress policy (fail closed)", () => {
     expect(() => assertSafeMcpEgressSyntax(url, OFF)).toThrow();
   });
 
+  it("blocks NAT64 (64:ff9b::/96) and 6to4 relay (192.88.99.0/24) targets", () => {
+    for (const url of ["https://[64:ff9b::a9fe:a9fe]/", "https://192.88.99.1/"]) {
+      expect(() => assertSafeMcpEgressSyntax(url, OFF)).toThrow(/blocked_ip|blocked/u);
+    }
+  });
+
   it("allows public https; loopback http only on explicit opt-in", () => {
     expect(assertSafeMcpEgressSyntax("https://mcp.example.com/x?y=1", OFF).hostname).toBe("mcp.example.com");
     expect(() => assertSafeMcpEgressSyntax("http://127.0.0.1:8080/mcp", OFF)).toThrow(/loopback/u);
@@ -133,6 +139,9 @@ describe("stdio policy", () => {
     expect(() => assertSafeMcpStdioCommand("/usr/bin/npx", ON)).toThrow(/not_allowlisted/u);
     for (const bad of ["npx;id", "npx|cat", "npx&&id", "$(id)", "`id`", "a>b", "../npx", "/opt/bin/../tool", "npx\nid", ""]) {
       expect(() => assertSafeMcpStdioCommand(bad, ON)).toThrow();
+    }
+    for (const bad of ["npx (id)", "npx id", "np(x", "npx)", "np*", "npx?", "npx!", "npx\tid"]) {
+      expect(() => assertSafeMcpStdioCommand(bad, ON)).toThrow(/stdio_command_rejected/u);
     }
     expect(assertSafeMcpStdioCommand("npx", ON)).toEqual({ command: "npx", shell: false });
     expect(assertSafeMcpStdioCommand("/opt/bin/tool", ON).shell).toBe(false);
@@ -206,7 +215,9 @@ describeDb("gateway store (embedded postgres)", () => {
     const { token, record } = await createGatewayToken(db, companyId, { name: "ci" });
     expect(token).toMatch(/^pw_mcp_[A-Za-z0-9_-]{43}$/u);
     expect(JSON.stringify(record)).not.toContain(token);
-    expect(await listGatewayTokens(db, companyId)).toSatisfy((rows: object[]) => rows.every((r) => !("tokenHash" in r)));
+    const listed = await listGatewayTokens(db, companyId);
+    expect(listed.length).toBeGreaterThan(0);
+    for (const row of listed) expect("tokenHash" in row).toBe(false);
     expect((await lookupActiveGatewayToken(db, token))?.id).toBe(record.id);
     expect(await lookupActiveGatewayToken(db, `${token}x`)).toBeNull();
     expect(await lookupActiveGatewayToken(db, "no-prefix")).toBeNull();

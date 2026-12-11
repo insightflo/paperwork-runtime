@@ -22,10 +22,10 @@ const blocked = new BlockList();
 for (const [net, prefix] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
   ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16],
-  ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
+  ["192.88.99.0", 24], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
 ] as const) blocked.addSubnet(net, prefix, "ipv4");
 for (const [net, prefix] of [
-  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
+  ["::", 128], ["::1", 128], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
 ] as const) blocked.addSubnet(net, prefix, "ipv6");
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -123,7 +123,7 @@ export async function assertSafeMcpEgressTarget(
   return { url, pinnedAddresses: records.map((r) => r.address), redirect: "error" };
 }
 
-const SHELL_META = /[;|&$`<>\\\n\r]/u;
+const SHELL_META = /[;|&$`<>\\()*?!\s]/u;
 
 /** True when a stdio command contains shell metacharacters or `..` traversal. */
 export function hasUnsafeStdioSyntax(command: string): boolean {
