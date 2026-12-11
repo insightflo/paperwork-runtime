@@ -22,6 +22,7 @@ import { applyDataDirOverride, type DataDirOptionLike } from "./config/data-dir.
 import { loadPaperclipEnvFile } from "./config/env.js";
 import { registerWorktreeCommands } from "./commands/worktree.js";
 import { registerClientAuthCommands } from "./commands/client/auth.js";
+import { registerPluginProxyCommand } from "./commands/plugin-proxy.js";
 
 function readCliVersion(): string {
   try {
@@ -175,6 +176,7 @@ registerApprovalCommands(program);
 registerActivityCommands(program);
 registerDashboardCommands(program);
 registerWorktreeCommands(program);
+registerPluginProxyCommand(program);
 
 const auth = program.command("auth").description("Authentication and bootstrap utilities");
 
