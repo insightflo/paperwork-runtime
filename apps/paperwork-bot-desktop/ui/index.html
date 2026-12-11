@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="ko">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,36 +8,46 @@
     :root {
       --bg: #FBF9F5; --fg: #1C1917; --surface: #F3EFE7; --border: #E5DED2;
       --accent: #2C5E4F; --accent-fg: #FBF9F5; --muted: #57534E; --danger: #991B1B;
+      --warn: #B45309; --warn-bg: #FEF3C7; --ok-bg: #E7F2EE; --err-bg: #FEE2E2;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #171513; --fg: #F4F0E8; --surface: #221F1B; --border: #36312A;
         --accent: #5FA68F; --accent-fg: #111815; --muted: #A8A095; --danger: #F87171;
+        --warn: #FBBF24; --warn-bg: #2E2414; --ok-bg: #182923; --err-bg: #2D1818;
       }
     }
     * { box-sizing: border-box; }
     body {
       margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
-      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", sans-serif;
       text-wrap: pretty;
     }
-    main { max-width: 560px; margin: 0 auto; display: grid; gap: 14px; }
+    main { max-width: 560px; margin: 0 auto; display: grid; gap: 12px; }
     .card {
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 10px; padding: 14px; display: grid; gap: 10px;
     }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     h1, h2 { margin: 0; text-wrap: balance; font-weight: 600; }
     h1 { font-size: 16px; }
     h2 { font-size: 14px; }
     .muted { color: var(--muted); font-size: 12px; margin: 0; }
+    .tabular { font-variant-numeric: tabular-nums; }
     .badge {
       display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
       font-size: 12px; font-weight: 600; border: 1px solid var(--border);
-      background: var(--bg); font-variant-numeric: tabular-nums;
+      background: var(--bg); font-variant-numeric: tabular-nums; white-space: nowrap;
     }
-    .badge[data-status="Active"] { color: var(--accent); border-color: var(--accent); }
+    .badge[data-status="Active"], .badge[data-check="ok"], .badge[data-mode="ro"] {
+      color: var(--accent); border-color: var(--accent); background: var(--ok-bg);
+    }
     .badge[data-status="Paused"] { color: var(--muted); }
+    .badge[data-check="warn"], .badge[data-mode="rw"] {
+      color: var(--warn); border-color: var(--warn); background: var(--warn-bg);
+    }
+    .badge[data-check="error"] { color: var(--danger); border-color: var(--danger); background: var(--err-bg); }
     .notice {
       padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--bg); font-size: 12px; margin: 0;
@@ -51,21 +61,30 @@
       font: inherit; border-radius: 8px; border: 1px solid var(--border);
       background: var(--bg); color: var(--fg); padding: 7px 10px;
     }
-    input { flex: 1 1 180px; min-width: 0; }
+    input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 2px;
+    }
+    input { flex: 1 1 160px; min-width: 0; }
     button { cursor: pointer; font-weight: 500; }
     button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    ul.grants { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    ul.grants, ul.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     ul.grants li {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 6px 8px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
       font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all;
     }
-    pre {
-      margin: 0; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--bg); max-height: 220px; overflow: auto; white-space: pre-wrap;
-      word-break: break-word; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    ul.checks li {
+      display: grid; gap: 4px; padding: 8px 10px; border-radius: 8px;
+      background: var(--bg); border: 1px solid var(--border); border-left-width: 3px; font-size: 12px;
     }
+    ul.checks li[data-status="ok"] { border-left-color: var(--accent); }
+    ul.checks li[data-status="warn"] { border-left-color: var(--warn); }
+    ul.checks li[data-status="error"] { border-left-color: var(--danger); }
+    .check-hint { margin: 0; color: var(--muted); font-size: 11px; }
+    details { border-top: 1px solid var(--border); padding-top: 8px; }
+    summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .details-row { margin-top: 8px; }
     .hidden { display: none; }
   </style>
 </head>
@@ -77,49 +96,75 @@
       <div class="row">
         <div>
           <h1 id="tray-heading">Paperwork Bot</h1>
-          <p class="muted">Local endpoint daemon tray status</p>
+          <p id="tray-subtitle" class="muted">로컬 실행기 데몬 상태</p>
         </div>
-        <div class="row">
-          <span id="status-badge" class="badge" data-status="Active" aria-live="polite">Active</span>
-          <button id="toggle-pause-btn" type="button">Pause</button>
+        <div class="controls">
+          <span id="status-badge" class="badge" data-status="Active" aria-live="polite">실행 중</span>
+          <button id="toggle-pause-btn" type="button">일시정지</button>
+          <button id="lang-toggle-btn" type="button" aria-label="언어 전환 (KR / EN)">KR / EN</button>
         </div>
       </div>
     </section>
 
-    <section class="card" aria-labelledby="pair-heading">
-      <h2 id="pair-heading">Pairing Confirmation Gate</h2>
-      <p class="notice">Automatic pairing never happens without confirmation. Review server, code, suggested name, and folder grants first.</p>
+    <section class="card" aria-labelledby="ws-heading">
       <div class="row">
-        <input id="manual-link-input" type="url" placeholder="paperwork-bot://pair?server=https%3A%2F%2F...&amp;code=..." aria-label="Manual pairing deep link" />
-        <button id="stage-link-btn" type="button">Stage Link</button>
+        <h2 id="ws-heading">연결된 워크스페이스</h2>
+        <div class="controls">
+          <span id="ws-badge" class="badge" data-status="Paused" aria-live="polite">미연결</span>
+          <button id="open-console-btn" type="button" disabled>웹 콘솔 열기</button>
+        </div>
       </div>
       <dl class="fields">
-        <div class="kv"><dt>Server</dt><dd id="pair-server">None staged</dd></div>
-        <div class="kv"><dt>Code</dt><dd id="pair-code">—</dd></div>
-        <div class="kv"><dt>Suggested Name</dt><dd id="pair-name">—</dd></div>
+        <div class="kv"><dt id="dt-ws-server">서버 호스트</dt><dd id="ws-server">연결된 서버 없음</dd></div>
+        <div class="kv"><dt id="dt-ws-bot">봇 이름</dt><dd id="ws-bot">—</dd></div>
+        <div class="kv"><dt id="dt-ws-hb">마지막 하트비트</dt><dd id="ws-heartbeat" class="tabular">기록 없음</dd></div>
+      </dl>
+      <p id="ws-grants-title" class="muted">허용된 작업 폴더</p>
+      <ul id="ws-grants" class="grants" aria-label="허용된 폴더 목록"></ul>
+    </section>
+
+    <section class="card" aria-labelledby="pair-heading">
+      <h2 id="pair-heading">기기 연결 확인</h2>
+      <p id="pair-notice" class="notice">자동으로 연결되지 않습니다. 서버 주소, 코드, 기기 이름, 허용 폴더를 확인한 뒤 승인하세요.</p>
+      <dl class="fields">
+        <div class="kv"><dt id="dt-pair-server">요청 서버</dt><dd id="pair-server">대기 중인 연결 요청 없음</dd></div>
+        <div class="kv"><dt id="dt-pair-code">페어링 코드</dt><dd id="pair-code">—</dd></div>
+        <div class="kv"><dt id="dt-pair-name">기기 이름</dt><dd id="pair-name">—</dd></div>
       </dl>
       <div class="row">
-        <input id="folder-path-input" type="text" placeholder="~/Documents/work" aria-label="Folder path to grant" />
-        <select id="folder-mode-select" aria-label="Folder access mode">
-          <option value="ro">ro</option>
-          <option value="rw">rw</option>
+        <input id="folder-path-input" type="text" placeholder="~/Documents/work" aria-label="허용할 폴더 경로" />
+        <button id="pick-folder-btn" type="button">폴더 선택</button>
+        <select id="folder-mode-select" aria-label="폴더 접근 권한">
+          <option id="opt-ro" value="ro">읽기 전용</option>
+          <option id="opt-rw" value="rw">읽기·쓰기(주의)</option>
         </select>
-        <button id="add-folder-btn" type="button">Add</button>
+        <button id="add-folder-btn" type="button">추가</button>
       </div>
-      <ul id="folder-list" class="grants" aria-label="Staged folder grants"></ul>
-      <div class="row">
-        <button id="confirm-pair-btn" class="primary" type="button" disabled>Confirm &amp; Pair</button>
-        <button id="cancel-pair-btn" type="button" disabled>Cancel</button>
+      <ul id="folder-list" class="grants" aria-label="승인 대기 폴더 목록"></ul>
+      <div class="controls">
+        <button id="confirm-pair-btn" class="primary" type="button" disabled>확인 및 연결</button>
+        <button id="cancel-pair-btn" type="button" disabled>취소</button>
       </div>
+      <details id="manual-link-details">
+        <summary id="manual-link-summary">수동 링크로 연결</summary>
+        <div class="row details-row">
+          <input id="manual-link-input" type="url" placeholder="paperwork-bot://pair?server=https%3A%2F%2F...&amp;code=..." aria-label="수동 페어링 링크" />
+          <button id="stage-link-btn" type="button">링크 불러오기</button>
+        </div>
+      </details>
       <p id="pair-feedback" class="feedback" role="status" aria-live="polite"></p>
     </section>
 
     <section class="card" aria-labelledby="doctor-heading">
       <div class="row">
-        <h2 id="doctor-heading">Local Doctor Diagnostics</h2>
-        <button id="run-doctor-btn" type="button">Run Doctor</button>
+        <h2 id="doctor-heading">로컬 환경 진단</h2>
+        <div class="controls">
+          <button id="copy-doctor-btn" type="button" disabled>원본 출력 복사</button>
+          <button id="run-doctor-btn" type="button">진단 실행</button>
+        </div>
       </div>
-      <pre id="doctor-output">Click "Run Doctor" to inspect local endpoint readiness.</pre>
+      <p id="doctor-summary" class="muted tabular" role="status" aria-live="polite">진단 실행을 눌러 로컬 실행기 준비 상태를 점검하세요.</p>
+      <ul id="doctor-checks" class="checks" aria-label="로컬 환경 진단 결과"></ul>
     </section>
   </main>
   <script src="app.js" defer></script>

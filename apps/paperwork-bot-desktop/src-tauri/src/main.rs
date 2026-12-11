@@ -1,25 +1,19 @@
 mod deep_link;
+mod workspace_state;
 
 use deep_link::PairingSessionGate;
 use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput};
 use paperwork_bot_runtime::endpoint_setup::{default_config_path, default_cred_path, execute_pair};
 use paperwork_bot_runtime::service_install::write_endpoint_config;
 use serde_json::{json, Value};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{fs, path::{Path, PathBuf}};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayStatus {
-    Active,
-    Paused,
-}
+pub enum TrayStatus { Active, Paused }
 
 impl TrayStatus {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Active => "Active",
-            Self::Paused => "Paused",
-        }
+        match self { Self::Active => "Active", Self::Paused => "Paused" }
     }
 }
 
@@ -33,15 +27,14 @@ impl DesktopController {
         Self { gate: PairingSessionGate::new(), status: TrayStatus::Active }
     }
 
-    pub fn status(&self) -> TrayStatus {
-        self.status
+    pub fn status(&self) -> TrayStatus { self.status }
+
+    pub fn connected_state() -> workspace_state::ConnectedWorkspaceState {
+        workspace_state::read_connected_workspace_state()
     }
 
     pub fn toggle_pause(&mut self) -> TrayStatus {
-        self.status = match self.status {
-            TrayStatus::Active => TrayStatus::Paused,
-            TrayStatus::Paused => TrayStatus::Active,
-        };
+        self.status = match self.status { TrayStatus::Active => TrayStatus::Paused, TrayStatus::Paused => TrayStatus::Active };
         self.status
     }
 
@@ -54,13 +47,7 @@ impl DesktopController {
     }
 
     pub fn confirm_and_pair(
-        &mut self,
-        confirmation_id: &str,
-        raw_folders: Vec<String>,
-        config_path: &Path,
-        cred_path: &Path,
-        token_path: &Path,
-        now_ms: u64,
+        &mut self, confirmation_id: &str, raw_folders: Vec<String>, config_path: &Path, cred_path: &Path, token_path: &Path, now_ms: u64,
     ) -> Result<Value, String> {
         let confirmed = self.gate.confirm(confirmation_id, raw_folders, now_ms)?;
         let endpoint_name = confirmed.name.unwrap_or_else(|| "paperwork-desktop".to_string());
@@ -80,25 +67,22 @@ impl DesktopController {
             }
         }
         let outbox_dir = config_path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new(".")).join("outbox");
-        let input = DoctorInput {
-            server_url,
-            config_path: config_path.to_path_buf(),
-            allowed_folders,
-            outbox_dir,
-            detected_clis: Vec::new(),
-        };
-        let report = run_endpoint_doctor(&input);
+        let report = run_endpoint_doctor(&DoctorInput {
+            server_url, config_path: config_path.to_path_buf(), allowed_folders, outbox_dir, detected_clis: Vec::new(),
+        });
+        let raw_output = report.format_human();
+        let structured_checks = workspace_state::parse_doctor_output(&raw_output);
         let mut value = serde_json::to_value(report).map_err(|error| format!("cannot serialize doctor report: {error}"))?;
-        value.as_object_mut().ok_or_else(|| "doctor report serialization was not an object".to_string())?
-            .insert("credential_file_present".to_string(), json!(cred_path.is_file()));
+        let obj = value.as_object_mut().ok_or_else(|| "doctor report serialization was not an object".to_string())?;
+        obj.insert("credential_file_present".to_string(), json!(cred_path.is_file()));
+        obj.insert("raw_output".to_string(), json!(raw_output));
+        obj.insert("structured_checks".to_string(), json!(structured_checks));
         serde_json::to_string_pretty(&value).map_err(|error| format!("cannot encode doctor report: {error}"))
     }
 }
 
 impl Default for DesktopController {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 fn split_folder_grant(grant: &str) -> (PathBuf, String) {
@@ -111,15 +95,12 @@ fn split_folder_grant(grant: &str) -> (PathBuf, String) {
 
 #[cfg(feature = "tauri-app")]
 mod tauri_app {
-    use super::{default_config_path, default_cred_path, DesktopController};
+    use super::{default_config_path, default_cred_path, workspace_state, DesktopController};
     use serde_json::Value;
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-    use std::time::{SystemTime, UNIX_EPOCH};
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::TrayIconBuilder;
-    use tauri::Emitter;
+    use std::{path::PathBuf, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+    use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder, Emitter};
     use tauri_plugin_deep_link::DeepLinkExt;
+    use tauri_plugin_dialog::DialogExt;
 
     type SharedController = Arc<Mutex<DesktopController>>;
 
@@ -129,6 +110,16 @@ mod tauri_app {
 
     fn lock_controller<'a>(state: &'a tauri::State<'_, SharedController>) -> Result<std::sync::MutexGuard<'a, DesktopController>, String> {
         state.lock().map_err(|_| "desktop controller lock poisoned".to_string())
+    }
+
+    #[tauri::command]
+    fn get_connected_state() -> workspace_state::ConnectedWorkspaceState {
+        DesktopController::connected_state()
+    }
+
+    #[tauri::command]
+    fn pick_folder(app: tauri::AppHandle) -> Option<String> {
+        app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
     }
 
     #[tauri::command]
@@ -150,20 +141,11 @@ mod tauri_app {
 
     #[tauri::command]
     fn confirm_pair(
-        state: tauri::State<'_, SharedController>,
-        confirmation_id: String,
-        raw_folders: Vec<String>,
-        config_path: String,
-        cred_path: String,
-        token_path: String,
+        state: tauri::State<'_, SharedController>, confirmation_id: String, raw_folders: Vec<String>,
+        config_path: String, cred_path: String, token_path: String,
     ) -> Result<Value, String> {
         lock_controller(&state)?.confirm_and_pair(
-            &confirmation_id,
-            raw_folders,
-            &PathBuf::from(config_path),
-            &PathBuf::from(cred_path),
-            &PathBuf::from(token_path),
-            now_ms(),
+            &confirmation_id, raw_folders, &PathBuf::from(config_path), &PathBuf::from(cred_path), &PathBuf::from(token_path), now_ms(),
         )
     }
 
@@ -180,7 +162,7 @@ mod tauri_app {
             .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(Vec::<&str>::new())))
             .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(controller.clone())
-            .invoke_handler(tauri::generate_handler![toggle_pause, stage_pair_link, cancel_pair, confirm_pair, run_doctor])
+            .invoke_handler(tauri::generate_handler![get_connected_state, pick_folder, toggle_pause, stage_pair_link, cancel_pair, confirm_pair, run_doctor])
             .setup(move |app| {
                 let toggle = MenuItem::with_id(app, "toggle_pause", "Active / Pause", true, None::<&str>)?;
                 let doctor = MenuItem::with_id(app, "doctor", "Doctor", true, None::<&str>)?;
@@ -191,12 +173,10 @@ mod tauri_app {
                     .menu(&menu)
                     .tooltip("Paperwork Bot")
                     .on_menu_event(move |app, event| match event.id.as_ref() {
-                        "toggle_pause" => {
-                            if let Ok(mut guard) = menu_controller.lock() {
-                                let status = guard.toggle_pause().as_str();
-                                let _ = toggle.set_text(if status == "Active" { "Active / Pause" } else { "Paused / Resume" });
-                            }
-                        }
+                        "toggle_pause" => if let Ok(mut guard) = menu_controller.lock() {
+                            let status = guard.toggle_pause().as_str();
+                            let _ = toggle.set_text(if status == "Active" { "Active / Pause" } else { "Paused / Resume" });
+                        },
                         "doctor" => {
                             let report = match (default_config_path(), default_cred_path()) {
                                 (Ok(config), Ok(cred)) => DesktopController::doctor_report_json(&config, &cred),
@@ -213,9 +193,8 @@ mod tauri_app {
                 let deep_link_handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     for url in event.urls() {
-                        let raw = url.as_str().to_string();
                         if let Ok(mut guard) = deep_link_controller.lock() {
-                            if let Ok(pending) = guard.stage_deep_link(&raw, now_ms()) {
+                            if let Ok(pending) = guard.stage_deep_link(url.as_str(), now_ms()) {
                                 let _ = deep_link_handle.emit("pair-confirmation-requested", &pending);
                             }
                         }
@@ -229,31 +208,27 @@ mod tauri_app {
 }
 
 #[cfg(feature = "tauri-app")]
-fn main() {
-    tauri_app::run();
-}
+fn main() { tauri_app::run(); }
 
 #[cfg(not(feature = "tauri-app"))]
 fn smoke_cli() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        None => {
-            println!("paperwork-bot-desktop smoke entrypoint\n  --doctor-json [config] [cred]\n  --validate-link <url>");
-            Ok(())
-        }
+    let out = match args.first().map(String::as_str) {
+        None => "paperwork-bot-desktop smoke entrypoint\n  --doctor-json [config] [cred]\n  --connected-json\n  --validate-link <url>".to_string(),
         Some("--doctor-json") => {
             let config_path = args.get(1).map(PathBuf::from).map(Ok).unwrap_or_else(default_config_path)?;
             let cred_path = args.get(2).map(PathBuf::from).map(Ok).unwrap_or_else(default_cred_path)?;
-            println!("{}", DesktopController::doctor_report_json(&config_path, &cred_path)?);
-            Ok(())
+            DesktopController::doctor_report_json(&config_path, &cred_path)?
         }
+        Some("--connected-json") => serde_json::to_string_pretty(&DesktopController::connected_state()).map_err(|e| e.to_string())?,
         Some("--validate-link") => {
             let raw = args.get(1).ok_or_else(|| "--validate-link requires a URL".to_string())?;
-            println!("{}", serde_json::to_string_pretty(&deep_link::parse_pair_deep_link(raw)?).map_err(|error| error.to_string())?);
-            Ok(())
+            serde_json::to_string_pretty(&deep_link::parse_pair_deep_link(raw)?).map_err(|error| error.to_string())?
         }
-        Some(other) => Err(format!("unknown smoke command {other:?}")),
-    }
+        Some(other) => return Err(format!("unknown smoke command {other:?}")),
+    };
+    println!("{out}");
+    Ok(())
 }
 
 #[cfg(not(feature = "tauri-app"))]
@@ -287,16 +262,13 @@ mod tests {
     #[test]
     fn doctor_json_has_report_shape_and_never_echoes_secret_material() {
         let dir = unique_temp_dir("doctor");
-        let config_path = dir.join("endpoint.json");
-        let cred_path = dir.join("credentials.json");
+        let (config_path, cred_path) = (dir.join("endpoint.json"), dir.join("credentials.json"));
         let grant = format!("{}:ro", std::env::temp_dir().to_string_lossy());
         write_endpoint_config(&config_path, "https://paperwork.example.com", "desktop-test", &[grant]).unwrap();
         fs::write(&cred_path, "{\"token\":\"raw_test_token_12345\"}").unwrap();
         let report = DesktopController::doctor_report_json(&config_path, &cred_path).unwrap();
-        assert!(report.contains("\"ready\""));
-        assert!(report.contains("\"checks\""));
-        assert!(report.contains("\"credential_file_present\": true"));
-        assert!(!report.contains("raw_test_token_12345"));
+        assert!(report.contains("\"ready\"") && report.contains("\"checks\"") && report.contains("\"structured_checks\""));
+        assert!(report.contains("\"credential_file_present\": true") && !report.contains("raw_test_token_12345"));
     }
 
     #[test]
@@ -304,16 +276,8 @@ mod tests {
         let dir = unique_temp_dir("gate");
         let mut controller = DesktopController::new();
         let error = controller
-            .confirm_and_pair(
-                "missing-confirmation",
-                vec!["/tmp:ro".to_string()],
-                &dir.join("endpoint.json"),
-                &dir.join("credentials.json"),
-                &dir.join("device.token"),
-                10,
-            )
+            .confirm_and_pair("missing-confirmation", vec!["/tmp:ro".into()], &dir.join("endpoint.json"), &dir.join("credentials.json"), &dir.join("device.token"), 10)
             .unwrap_err();
-        assert!(error.contains("unknown or already consumed"));
-        assert!(!dir.join("endpoint.json").exists());
+        assert!(error.contains("unknown or already consumed") && !dir.join("endpoint.json").exists());
     }
 }
