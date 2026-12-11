@@ -218,6 +218,12 @@ pub fn run_local_shell(
     })
 }
 
+/// Guarded `run_local_shell`: `command` + `input.args` are guarded as one composed line.
+pub fn run_local_shell_guarded(grants: &[FolderGrant], cwd: &Path, command: &str, input: &crate::command_guard::ShellGuardInput, timeout_ms: u64, max_out: usize) -> Result<ShellExecResult, String> {
+    let line = crate::command_guard::check_shell_command(grants, cwd, command, input)?;
+    run_local_shell(grants, cwd, &line, timeout_ms, max_out)
+}
+
 /// Reads `reader` to EOF, keeping at most `cap` bytes (draining the rest).
 fn drain_capped<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
     let mut buf = Vec::new();

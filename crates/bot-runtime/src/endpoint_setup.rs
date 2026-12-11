@@ -118,11 +118,9 @@ pub fn execute_pair(server: &str, code: String, cred_path: &Path, token_path: &P
     let token_hash = sha256_hex(&pair.device_token);
     if !is_valid_sha256_hex(&token_hash) { return Err("internal credential hash invalid".into()); }
     let credential = DeviceCredential { device_id: pair.device_id.clone(), bot_name: pair.bot_name.clone(), server_url: transport.server_url.clone(),
-        token_hash, issued_at_ms: now_ms, expires_at_ms: now_ms + DEFAULT_CREDENTIAL_TTL_MS, allowed_folders };
-    let mut stored = serde_json::to_value(&credential).map_err(|_| "cannot serialize credential")?;
-    stored["companyId"] = json!(pair.company_id);
-    write_private_atomic(cred_path, stored.to_string().as_bytes())?;
-    write_private_atomic(token_path, pair.device_token.as_bytes())?;
+        token_hash, issued_at_ms: now_ms, expires_at_ms: now_ms + DEFAULT_CREDENTIAL_TTL_MS, allowed_folders, pairing_id: None };
+    let mut stored = serde_json::to_value(&credential).map_err(|_| "cannot serialize credential")?; stored["companyId"] = json!(pair.company_id);
+    let mut serialized = stored.to_string(); let paired = paperwork_bot_runtime::owner_guard::commit_new_pairing(cred_path, token_path, serialized.as_bytes(), pair.device_token.as_bytes()); paperwork_bot_runtime::secret_wipe::wipe_string(&mut serialized); paired?;
     let scrub = |value: String| value.replace(&pair.device_token, "[REDACTED]");
     Ok(json!({ "ok": true, "deviceId": scrub(pair.device_id), "botName": scrub(pair.bot_name), "companyId": scrub(pair.company_id),
         "tokenPreview": scrub(pair.token_preview), "credPath": scrub(cred_path.to_string_lossy().into_owned()) }))

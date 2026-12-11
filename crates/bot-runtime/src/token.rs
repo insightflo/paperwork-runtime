@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::secret_wipe::wipe_string;
+
 pub const TERMINAL_TOKEN_PREFIX: &str = "pcp_term_";
 pub const BOT_TOKEN_PREFIX: &str = "pcp_bot_";
 pub const PWK_TOKEN_PREFIX: &str = "pwk_";
@@ -63,9 +65,12 @@ pub fn verify_token_sha256(raw_token: &str, expected_sha256_hex: &str) -> bool {
     if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
         return false;
     }
-    let expected_lower = expected.to_ascii_lowercase();
-    let actual = sha256_hex(raw_token);
-    constant_time_eq(actual.as_bytes(), expected_lower.as_bytes())
+    let mut expected_lower = expected.to_ascii_lowercase();
+    let mut actual = sha256_hex(raw_token);
+    let ok = constant_time_eq(actual.as_bytes(), expected_lower.as_bytes());
+    wipe_string(&mut actual);
+    wipe_string(&mut expected_lower);
+    ok
 }
 
 fn is_token_byte(b: u8) -> bool {

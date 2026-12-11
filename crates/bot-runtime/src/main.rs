@@ -28,6 +28,8 @@
 //!   Prints a sorted workspace snapshot as JSON, using the default watch limits unless overridden.
 //! - `endpoint-audit --log <path> [--limit <n>]`:
 //!   Prints the latest redacted audit entries as a JSON array (default 20, oldest first).
+//! - `audit verify <path> [--with-rotated]`: Verifies the SHA-256 hash chain of an audit log;
+//!   exits 0 when intact and 1 when tampered.
 //! - `setup --server <url> --code <6char> [--name <endpoint>] [--folder <path[:ro|rw]>]`:
 //!   Writes the unified endpoint config, pairs the device, runs doctor, and optionally installs service.
 //! - `install-service --os <macos|linux|windows> --server <url> --name <endpoint> [--binary <path>] [--config <path>]`:
@@ -54,8 +56,8 @@ use paperwork_bot_runtime::control_sock::{
     default_control_socket_dir, default_control_socket_path, ensure_and_validate_socket_dir,
     send_control_command, ControlCommand,
 };
-use paperwork_bot_runtime::endpoint_audit::{redact_sensitive, AuditLogger};
-use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor, DoctorInput, DoctorReport};
+use paperwork_bot_runtime::audit_chain::{cmd_audit_cli, cmd_endpoint_audit_read};
+use paperwork_bot_runtime::endpoint_doctor::{run_endpoint_doctor_extended, DoctorExtendedOpts, DoctorInput, DoctorReport};
 use paperwork_bot_runtime::endpoint_runner::{
     run_endpoint_loop, EndpointRunOptions, EndpointTransportMode,
 };
@@ -289,12 +291,7 @@ fn cmd_endpoint_audit(args: &[String]) -> Result<Value, String> {
     let flags = parse_endpoint_flags(args, &["--log", "--limit"])?;
     let log = flags.get("--log").ok_or("missing required flag --log")?;
     let limit = endpoint_limit(&flags, "--limit", 20)?;
-    let mut entries = AuditLogger::new(PathBuf::from(log), u64::MAX).read_recent(limit)?;
-    // Also mask summaries from logs populated outside AuditLogger::append.
-    for entry in &mut entries {
-        entry.summary = redact_sensitive(&entry.summary);
-    }
-    serde_json::to_value(entries).map_err(|e| format!("failed to serialize audit entries: {e}"))
+    cmd_endpoint_audit_read(std::path::Path::new(log), limit)
 }
 
 /// Default pairing credential location under the user home (`$HOME` / `$USERPROFILE`).
@@ -371,13 +368,8 @@ fn cmd_endpoint_doctor(args: &[String]) -> Result<DoctorReport, String> {
         .unwrap_or(std::path::Path::new(".")).join("outbox");
     let detected_clis = detect_local_clis().into_iter()
         .filter(|cli| cli.available).map(|cli| cli.id.to_string()).collect();
-    Ok(run_endpoint_doctor(&DoctorInput {
-        server_url,
-        config_path,
-        allowed_folders,
-        outbox_dir,
-        detected_clis,
-    }))
+    let audit_log = Some(config_path.with_file_name("audit.jsonl"));
+    Ok(run_endpoint_doctor_extended(&DoctorInput { server_url, config_path, allowed_folders, outbox_dir, detected_clis }, &DoctorExtendedOpts { audit_log }))
 }
 
 fn cmd_init(args: &[String]) -> Result<Value, String> {
@@ -434,7 +426,7 @@ fn cmd_render_service(args: &[String]) -> Result<String, String> {
 }
 
 fn usage() -> &'static str {
-    "usage: paperwork-bot <eval-policy|verify-token|heartbeat|daemon|inbound|ctl|doctor|init|setup|install-service|detect-clis|render-service|endpoint-doctor|endpoint-scan|endpoint-audit|endpoint-pair|endpoint-run> [flags]"
+    "usage: paperwork-bot <eval-policy|verify-token|heartbeat|daemon|inbound|ctl|doctor|init|setup|install-service|detect-clis|render-service|endpoint-doctor|endpoint-scan|endpoint-audit|audit|endpoint-pair|endpoint-run> [flags]"
 }
 
 fn run(args: &[String]) -> Result<Value, String> {
@@ -454,6 +446,7 @@ fn run(args: &[String]) -> Result<Value, String> {
         "detect-clis" => cmd_detect_clis(),
         "endpoint-scan" => cmd_endpoint_scan(rest),
         "endpoint-audit" => cmd_endpoint_audit(rest),
+        "audit" => cmd_audit_cli(rest),
         "setup" => endpoint_setup::cmd_setup(rest),
         "install-service" => endpoint_setup::cmd_install_service(rest),
         "endpoint-pair" => endpoint_setup::cmd_endpoint_pair(rest),

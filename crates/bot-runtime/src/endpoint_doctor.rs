@@ -134,33 +134,34 @@ pub fn run_endpoint_doctor(input: &DoctorInput) -> DoctorReport {
         "Outbox".into(),
         result.map(|()| "Outbox or its parent is writable".into()).map_err(|e| e.to_string()),
     );
-    checks.push(DoctorCheck {
-        id: "clis".into(),
-        label: "Local CLIs".into(),
-        status: if input.detected_clis.is_empty() {
-            CheckStatus::Warn
-        } else {
-            CheckStatus::Pass
-        },
-        detail: if input.detected_clis.is_empty() {
-            "No CLIs found; file and shell endpoints remain available".into()
-        } else {
-            format!("{} CLI(s) detected", input.detected_clis.len())
-        },
-    });
+    let clis = &input.detected_clis;
+    checks.push(DoctorCheck { id: "clis".into(), label: "Local CLIs".into(),
+        status: if clis.is_empty() { CheckStatus::Warn } else { CheckStatus::Pass },
+        detail: if clis.is_empty() { "No CLIs found; file and shell endpoints remain available".into() } else { format!("{} CLI(s) detected", clis.len()) } });
     if let Some(detail) = legacy_config_warning(&input.config_path) {
-        checks.push(DoctorCheck {
-            id: "legacy_config".into(),
-            label: "Legacy config".into(),
-            status: CheckStatus::Warn,
-            detail,
-        });
+        checks.push(DoctorCheck { id: "legacy_config".into(), label: "Legacy config".into(), status: CheckStatus::Warn, detail });
     }
+    finish(checks)
+}
+fn finish(checks: Vec<DoctorCheck>) -> DoctorReport {
     let count = |status| checks.iter().filter(|c| c.status == status).count();
-    let pass_count = count(CheckStatus::Pass);
-    let warn_count = count(CheckStatus::Warn);
+    let (pass_count, warn_count) = (count(CheckStatus::Pass), count(CheckStatus::Warn));
     let fail_count = checks.len() - pass_count - warn_count;
     DoctorReport { ready: fail_count == 0, checks, pass_count, warn_count, fail_count, device_guide: build_device_guide() }
+}
+/// Opt-in extra inputs; `DoctorInput` and the five base checks stay untouched.
+#[allow(dead_code)] // used by the bin; the path-included test copy never builds it
+pub struct DoctorExtendedOpts { pub audit_log: Option<PathBuf> }
+/// Base checks plus the audit hash-chain check (when `audit_log` is set).
+#[allow(dead_code)]
+pub fn run_endpoint_doctor_extended(input: &DoctorInput, opts: &DoctorExtendedOpts) -> DoctorReport {
+    let mut checks = run_endpoint_doctor(input).checks;
+    if let Some(log) = &opts.audit_log {
+        let result = paperwork_bot_runtime::audit_chain::audit_chain_doctor_check(log);
+        let status = if result.is_ok() { CheckStatus::Pass } else { CheckStatus::Fail };
+        checks.push(DoctorCheck { id: "audit_chain".into(), label: "Audit chain".into(), status, detail: result.unwrap_or_else(|e| e) });
+    }
+    finish(checks)
 }
 fn legacy_config_warning(config_path: &Path) -> Option<String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;

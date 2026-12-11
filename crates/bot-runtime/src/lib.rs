@@ -13,7 +13,10 @@
 // Preserve crate-qualified imports in endpoint modules also included by standalone tests.
 extern crate self as paperwork_bot_runtime;
 
+pub mod audit_chain;
 pub mod client;
+pub mod command_guard;
+pub mod command_guard_scope;
 #[cfg(unix)]
 pub mod control_sock;
 pub mod dpop_signer;
@@ -34,7 +37,9 @@ pub mod governance;
 pub mod http_transport;
 pub mod local_tools;
 pub mod machine_auth_proxy;
+pub mod owner_guard;
 pub mod protocol_self_update;
+pub mod secret_wipe;
 pub mod server_routes;
 pub mod service_install;
 pub mod state;
