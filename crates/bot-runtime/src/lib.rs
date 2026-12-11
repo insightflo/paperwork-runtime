@@ -20,6 +20,7 @@ pub mod command_guard_scope;
 #[cfg(unix)]
 pub mod control_sock;
 pub mod dpop_signer;
+pub mod dropin_commands;
 pub mod endpoint_audit;
 pub mod endpoint_daemon;
 pub mod endpoint_dispatch;

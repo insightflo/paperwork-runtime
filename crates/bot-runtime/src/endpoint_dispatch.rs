@@ -11,8 +11,9 @@ use paperwork_bot_runtime::command_guard::{
     EndpointApprovalAttestation, GuardEffect, ShellGuardInput,
 };
 use paperwork_bot_runtime::command_guard_scope::{evaluate_destructive_scope, ScopeEffect};
+use paperwork_bot_runtime::dropin_commands::{DropinCatalog, DROPIN_COMMAND_PREFIX, DROPIN_REFUSED};
 use paperwork_bot_runtime::local_tools::{
-    detect_local_clis, list_local_dir, read_local_file, run_local_shell, run_local_shell_guarded,
+    detect_local_clis, list_local_dir, read_local_file, resolve_confined_path, run_local_shell, run_local_shell_guarded,
     write_local_file, FolderGrant, ShellExecResult,
 };
 use paperwork_bot_runtime::token::sha256_hex;
@@ -41,6 +42,8 @@ pub enum EndpointTaskRequest {
     WriteFile { path: String, content: String },
     ListDir { path: String, max_entries: Option<usize> },
     RunShell { cwd: String, command: String, timeout_ms: Option<u64> },
+    /// Drop-in call; only [`execute_endpoint_task_with_dropins`] runs it.
+    RunDropin { cwd: String, command: String, args: Vec<String> },
     DetectClis,
 }
 
@@ -70,6 +73,7 @@ pub fn execute_endpoint_task(task_id: &str, grants: &[FolderGrant], req: &Endpoi
             grants, Path::new(cwd), command, &ShellGuardInput::default(),
             timeout_ms.unwrap_or(MAX_TIMEOUT_MS).min(MAX_TIMEOUT_MS), MAX_SHELL_OUTPUT_BYTES,
         ).map(shell_value),
+        EndpointTaskRequest::RunDropin { .. } => Err(DROPIN_REFUSED.into()),
         EndpointTaskRequest::DetectClis => Ok(detect_clis_output()),
     };
     task_result(task_id, outcome)
@@ -108,6 +112,8 @@ pub fn execute_endpoint_task_guarded(
     let EndpointTaskRequest::RunShell { cwd, command, timeout_ms } = req else {
         return (execute_endpoint_task(task_id, grants, req), AuditPayloadMeta::default());
     };
+    // A raw shell request never impersonates a drop-in: the prefix is refused before any guard or `sh -c`.
+    if command.trim_start().starts_with(DROPIN_COMMAND_PREFIX) { return (task_result(task_id, Err(DROPIN_REFUSED.into())), AuditPayloadMeta::default()); }
     let roots: Vec<String> = grants.iter().map(|g| g.path.to_string_lossy().into_owned()).collect();
     let layer1 = evaluate_command(command, cwd, &roots.iter().map(String::as_str).collect::<Vec<_>>(), run.request_context);
     let layer2 = evaluate_destructive_scope(command, cwd, run.request_context);
@@ -141,6 +147,33 @@ pub fn execute_endpoint_task_guarded(
     (task_result(task_id, outcome), meta)
 }
 
+/// [`execute_endpoint_task_guarded`] plus the owner's drop-in catalog (an empty catalog registers nothing).
+#[allow(dead_code)] // used by the runner; path-included test targets skip it
+pub fn execute_endpoint_task_with_dropins(
+    task_id: &str, grants: &[FolderGrant], req: &EndpointTaskRequest, run: &GuardedRun, dropins: &DropinCatalog,
+) -> (EndpointTaskResult, AuditPayloadMeta) {
+    match req {
+        EndpointTaskRequest::RunDropin { cwd, command, args } => execute_dropin(task_id, grants, (cwd, command, args), run, dropins),
+        _ => execute_endpoint_task_guarded(task_id, grants, req, run),
+    }
+}
+
+/// Narrow shell-guard exemption: (1) exact prefix + valid name, (2) registered in the owner-only `commands.d/`, (3) one typed
+/// JSON-object arg (+ a valid unreplayed attestation if `require_approval`), (4) direct exec, no shell. Else fail closed, never `sh -c`.
+fn execute_dropin(task_id: &str, grants: &[FolderGrant], (cwd, command, args): (&str, &str, &[String]), run: &GuardedRun, dropins: &DropinCatalog) -> (EndpointTaskResult, AuditPayloadMeta) {
+    let line = compose_shell_command(command, args).unwrap_or_else(|_| command.to_owned());
+    let outcome = (|| {
+        let (cmd, params) = dropins.resolve(command, args)?;
+        if cmd.require_approval {
+            let ctx = ApprovalContext { company_id: run.company_id, device_id: run.device_id, task_id, token_hash_hex: run.token_hash_hex, now_ms: run.now_ms };
+            verify_approval_attestation(run.attestation.ok_or("dropin_requires_approval")?, &ctx, &line, cwd, run.consumed).map_err(|e| format!("dropin_approval_rejected: {e}"))?;
+        }
+        cmd.run(&params, &resolve_confined_path(grants, Path::new(cwd), true)?)
+    })();
+    let meta = AuditPayloadMeta { params_sha256: Some(sha256_hex(&line)), payload_bytes: Some(line.len() as u64), guard_layer1: Some("dropin".into()), guard_layer2: Some("n/a".into()), guard_reason: Some(outcome.as_ref().map_or_else(|e| e.chars().take(256).collect(), |_| "registered_dropin".to_string())) };
+    (task_result(task_id, outcome), meta)
+}
+
 /// Parses a polled endpoint task into a request. `shell_exec` args are appended to the command
 /// as quoted words so the command guard evaluates the one complete line that will run.
 #[allow(dead_code)] // used by the runner; path-included test targets skip it
@@ -164,7 +197,9 @@ pub fn task_request(value: &serde_json::Value) -> Result<EndpointTaskRequest, St
                     .map(|a| a.as_str().map(str::to_owned).ok_or("invalid task arg")).collect::<Result<Vec<_>, _>>()?,
                 None => Vec::new(),
             };
-            EndpointTaskRequest::RunShell { cwd: path.into(), command: compose_shell_command(&required("command")?, &args)?, timeout_ms: None }
+            let command = required("command")?;
+            if command.starts_with(DROPIN_COMMAND_PREFIX) { return Ok(EndpointTaskRequest::RunDropin { cwd: path.into(), command, args }); }
+            EndpointTaskRequest::RunShell { cwd: path.into(), command: compose_shell_command(&command, &args)?, timeout_ms: None }
         }
         "detect_clis" => EndpointTaskRequest::DetectClis,
         _ => return Err("unsupported endpoint task".into()),
