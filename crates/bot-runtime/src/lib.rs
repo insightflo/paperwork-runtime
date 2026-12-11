@@ -13,6 +13,7 @@
 // Preserve crate-qualified imports in endpoint modules also included by standalone tests.
 extern crate self as paperwork_bot_runtime;
 
+pub mod audit_chain;
 pub mod client;
 pub mod command_guard;
 pub mod command_guard_scope;
