@@ -176,14 +176,18 @@ describe("EnterpriseBots cockpit", () => {
     expect(onApprovalDecision).toHaveBeenCalledWith("pa1", "approve");
   });
 
-  it("falls back to demo data when nothing is injected and to empty states for empty data", async () => {
+  it("falls back to demo data when nothing is injected and to actionable Korean empty states for empty data", async () => {
     await render(<EnterpriseBots />);
     expect(container.textContent).toContain("Research Copilot");
     expect(button("터미널 등록")).toBeTruthy();
     const empty: EnterpriseBotsData = { bots: [], terminals: [], channels: [], pendingApprovals: [] };
     await render(<EnterpriseBots initialData={empty} />);
-    expect(container.textContent).toContain("No bots registered.");
-    expect(detail().textContent).toContain("Select a bot");
+    expect(container.textContent).toContain("첫 팀 봇 만들기");
+    expect(container.textContent).toContain("리서치 봇");
+    expect(container.textContent).toContain("배포 승인 봇");
+    expect(container.textContent).toContain("고객 응답 봇");
+    expect(container.textContent).not.toContain("No bots registered.");
+    expect(detail().textContent).toContain("봇을 선택하면");
   });
 
   it("uses Combo 1 Tactile Cockpit primitives and defaults viewerRole safely to member", async () => {
@@ -202,53 +206,22 @@ describe("EnterpriseBots cockpit", () => {
 
   it("opens 커넥터 연결 dialog, submits bot creation, and shows one-time pcp_bot_ token banner", async () => {
     const onCreateBot = vi.fn().mockResolvedValue({
-      bot: {
-        id: "b-new",
-        name: "Release Assistant",
-        kind: "team",
-        status: "active",
-        callableBy: "team",
-        dataScope: "team",
-        capabilities: ["deploy.check"],
-      },
+      bot: { id: "b-new", name: "Release Assistant", kind: "team", status: "active", callableBy: "team", dataScope: "team", capabilities: ["deploy.check"] },
       inboundToken: "pcp_bot_secret_once_123",
     });
-
     await render(<EnterpriseBots initialData={DATA} onCreateBot={onCreateBot} />);
     await click(button("커넥터 연결"));
-
     const dialog = container.querySelector('[role="dialog"][aria-label="커넥터 연결"]')!;
     expect(dialog).toBeTruthy();
     expect(dialog.textContent).not.toMatch(/openbot/i);
-
     await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="봇 이름"]')!, "Release Assistant");
     await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="봇 종류"]')!, "company");
     await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="호출 권한"]')!, "company");
     await setControlValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="데이터 범위"]')!, "team");
-    await setControlValue(
-      dialog.querySelector<HTMLInputElement>('input[aria-label="웹훅 URL"]')!,
-      "https://bots.example.com/hook",
-    );
-    await setControlValue(
-      dialog.querySelector<HTMLInputElement>('input[aria-label="역량"]')!,
-      "deploy.check, logs.read",
-    );
-
-    const form = dialog.querySelector("form")!;
-    await act(async () => {
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-
-    expect(onCreateBot).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "Release Assistant",
-        kind: "company",
-        callableBy: "company",
-        dataScope: "team",
-        webhookUrl: "https://bots.example.com/hook",
-        capabilities: ["deploy.check", "logs.read"],
-      }),
-    );
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="웹훅 URL"]')!, "https://bots.example.com/hook");
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="역량"]')!, "deploy.check, logs.read");
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(onCreateBot).toHaveBeenCalledWith(expect.objectContaining({ name: "Release Assistant", kind: "company", callableBy: "company", dataScope: "team", webhookUrl: "https://bots.example.com/hook", capabilities: ["deploy.check", "logs.read"] }));
     expect(container.querySelector("[data-issued-token]")?.textContent).toBe("pcp_bot_secret_once_123");
   });
 
@@ -336,52 +309,22 @@ describe("EnterpriseBots cockpit", () => {
 
   it("opens Register Terminal dialog and shows TerminalPairingBanner with env-var daemon & doctor commands on submit", async () => {
     const onRegisterTerminalSubmit = vi.fn().mockResolvedValue({
-      terminal: {
-        id: "t-new",
-        companyId: "c-1",
-        kind: "worker_node",
-        name: "gpu-worker-01",
-        ownerUserId: null,
-        teamId: null,
-        botId: null,
-        transport: "tailscale_direct",
-        status: "offline",
-        lastSeenAt: null,
-        revokedAt: null,
-      },
+      terminal: { id: "t-new", companyId: "c-1", kind: "worker_node", name: "gpu-worker-01", ownerUserId: null, teamId: null, botId: null, transport: "tailscale_direct", status: "offline", lastSeenAt: null, revokedAt: null },
       token: "pcp_term_once_999",
     });
-
     await render(<EnterpriseBots initialData={DATA} onRegisterTerminalSubmit={onRegisterTerminalSubmit} />);
     await click(button("터미널 등록"));
-
     const dialog = container.querySelector('[role="dialog"][aria-label="Register Terminal"]')!;
     expect(dialog).toBeTruthy();
-
-    const nameInput = dialog.querySelector<HTMLInputElement>('input[aria-label="Terminal Name"]')!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    await act(async () => {
-      setter.call(nameInput, "gpu-worker-01");
-      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
-      nameInput.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-
-    const form = dialog.querySelector("form")!;
-    await act(async () => {
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-
-    expect(onRegisterTerminalSubmit).toHaveBeenCalledWith({
-      name: "gpu-worker-01",
-      kind: "personal_terminal",
-      transport: "outbound_wss",
-    });
+    await setControlValue(dialog.querySelector<HTMLInputElement>('input[aria-label="Terminal Name"]')!, "gpu-worker-01");
+    await act(async () => { dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(onRegisterTerminalSubmit).toHaveBeenCalledWith({ name: "gpu-worker-01", kind: "personal_terminal", transport: "outbound_wss" });
     const banner = container.querySelector("[data-terminal-pairing-banner]")!;
     expect(banner).toBeTruthy();
     expect(banner.getAttribute("data-pairing-status")).toBe("waiting");
     const snippet = banner.querySelector("[data-pairing-snippet]")?.textContent ?? "";
     expect(snippet).toContain("export PAPERWORK_TERMINAL_TOKEN='pcp_term_once_999'");
-    expect(snippet).toContain('paperwork-bot daemon --server');
+    expect(snippet).toContain("paperwork-bot daemon --server");
     expect(banner.querySelector("[data-doctor-snippet]")?.textContent).toContain("paperwork-bot doctor");
   });
 
@@ -440,33 +383,27 @@ describe("EnterpriseBots cockpit", () => {
     expect(err!.textContent).toContain("network down");
   });
 
-  it("wires Bot Test Ping, Pause, Revoke and Terminal Stop/Revoke live action callbacks", async () => {
+  it("wires Bot 연결 테스트, 일시정지, confirmed 봇 폐기 and Terminal Stop/Revoke live action callbacks", async () => {
     const onPingBot = vi.fn().mockResolvedValue({ ok: true, status: 200, latencyMs: 38 });
     const onUpdateBot = vi.fn().mockResolvedValue(undefined);
     const onDeleteBot = vi.fn().mockResolvedValue(undefined);
     const onCommandTerminal = vi.fn().mockResolvedValue(undefined);
 
-    await render(
-      <EnterpriseBots
-        initialData={DATA}
-        viewerId="u-admin"
-        viewerRole="admin"
-        onPingBot={onPingBot}
-        onUpdateBot={onUpdateBot}
-        onDeleteBot={onDeleteBot}
-        onCommandTerminal={onCommandTerminal}
-      />,
-    );
+    await render(<EnterpriseBots initialData={DATA} viewerId="u-admin" viewerRole="admin" onPingBot={onPingBot} onUpdateBot={onUpdateBot} onDeleteBot={onDeleteBot} onCommandTerminal={onCommandTerminal} />);
 
-    await click(button("Test Ping"));
+    await click(button("연결 테스트"));
     expect(onPingBot).toHaveBeenCalledWith("b1");
     expect(detail().querySelector("[data-ping-result]")?.textContent).toContain("38ms");
     expect(detail().querySelector("[data-health-sparkline]")).toBeTruthy();
 
-    await click(button("Pause"));
+    await click(button("일시정지"));
     expect(onUpdateBot).toHaveBeenCalledWith("b1", { status: "paused" });
 
-    await click(button("Revoke"));
+    // 봇 폐기 requires 2-step inline confirmation before invoking revoke API.
+    await click(button("봇 폐기"));
+    expect(onDeleteBot).not.toHaveBeenCalled();
+    expect(detail().querySelector("[data-revoke-confirm]")?.textContent).toContain("정말 이 봇을 폐기할까요?");
+    await click(detail().querySelector("[data-confirm-revoke-bot]"));
     expect(onDeleteBot).toHaveBeenCalledWith("b1");
 
     await click(tabButton("terminals"));
@@ -474,81 +411,34 @@ describe("EnterpriseBots cockpit", () => {
     expect(detail().querySelector("[data-health-sparkline]")).toBeTruthy();
     await click(button("Stop"));
     expect(onCommandTerminal).toHaveBeenCalledWith("t1", "stop");
-
     await click(button("Revoke"));
     expect(onCommandTerminal).toHaveBeenCalledWith("t1", "revoke");
   });
 
   it("wires CapabilityMatrix in BotDetail, ChannelInvokePreview in ChannelDetail, and ApprovalQueueDrawer from telemetry strip", async () => {
     const onUpdateBotCapabilities = vi.fn().mockResolvedValue(undefined);
-    const onPreviewChannelInvoke = vi.fn().mockResolvedValue({
-      outcome: "allowed",
-      forcedFilter: { companyId: "c1" },
-      summary: "Allowed under company scope",
-    });
+    const onPreviewChannelInvoke = vi.fn().mockResolvedValue({ outcome: "allowed", forcedFilter: { companyId: "c1" }, summary: "Allowed under company scope" });
     const onApprovalDecision = vi.fn().mockResolvedValue(undefined);
-
-    await render(
-      <EnterpriseBots
-        initialData={DATA}
-        viewerId="u-admin"
-        viewerRole="admin"
-        onUpdateBotCapabilities={onUpdateBotCapabilities}
-        onPreviewChannelInvoke={onPreviewChannelInvoke}
-        onApprovalDecision={onApprovalDecision}
-        auditEntries={[
-          {
-            id: "ev-1",
-            timestamp: "2026-11-26T00:59:00.000Z",
-            actor: "u-maya",
-            action: "bot.channel.invoke",
-            outcome: "allowed",
-            detail: "web.search",
-          },
-        ]}
-      />,
-    );
-
-    // 1. CapabilityMatrix in BotDetail
+    await render(<EnterpriseBots initialData={DATA} viewerId="u-admin" viewerRole="admin" onUpdateBotCapabilities={onUpdateBotCapabilities} onPreviewChannelInvoke={onPreviewChannelInvoke} onApprovalDecision={onApprovalDecision} auditEntries={[{ id: "ev-1", timestamp: "2026-11-26T00:59:00.000Z", actor: "u-maya", action: "bot.channel.invoke", outcome: "allowed", detail: "web.search" }]} />);
     const matrix = detail().querySelector("[data-capability-matrix]")!;
     expect(matrix).toBeTruthy();
-    const approvalSwitch = matrix.querySelector<HTMLButtonElement>('button[aria-label="Requires approval for web.search"]')!;
-    await click(approvalSwitch);
+    await click(matrix.querySelector<HTMLButtonElement>('button[aria-label="Requires approval for web.search"]')!);
     await click(matrix.querySelector<HTMLButtonElement>("[data-save-matrix]")!);
-    expect(onUpdateBotCapabilities).toHaveBeenCalledWith("b1", [
-      {
-        capabilityKey: "web.search",
-        callableBy: "company",
-        dataScope: "company",
-        requiresApproval: true,
-      },
-    ]);
-
-    // 2. Open ApprovalQueueDrawer from 4th telemetry strip cell while on Bots tab
-    const stripCells = [...container.querySelectorAll(".cockpit-strip .cockpit-cell")];
-    await click(stripCells[3]);
+    expect(onUpdateBotCapabilities).toHaveBeenCalledWith("b1", [{ capabilityKey: "web.search", callableBy: "company", dataScope: "company", requiresApproval: true }]);
+    await click([...container.querySelectorAll(".cockpit-strip .cockpit-cell")][3]);
     const drawer = container.querySelector('[role="dialog"][aria-label="Pending Owner Approvals"]')!;
     expect(drawer).toBeTruthy();
     expect(tabButton("bots")?.getAttribute("aria-pressed")).toBe("true");
-    const approveBtn = [...drawer.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Approve");
-    await click(approveBtn);
+    await click([...drawer.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Approve"));
     expect(onApprovalDecision).toHaveBeenCalledWith("pa1", "approve");
     await click(drawer.querySelector('button[aria-label="Close approvals drawer"]'));
     expect(container.querySelector('[role="dialog"][aria-label="Pending Owner Approvals"]')).toBeNull();
-
-    // 3. ChannelInvokePreview + audit timeline in ChannelDetail
     await click(tabButton("channels"));
     const preview = detail().querySelector('[data-channel-invoke-preview="c1"]')!;
     expect(preview).toBeTruthy();
     expect(preview.querySelector('[data-audit-entry="ev-1"]')).toBeTruthy();
-    const dryRunBtn = [...preview.querySelectorAll("button")].find((b) => b.textContent?.includes("Run Dry-Run"));
-    await click(dryRunBtn);
-    expect(onPreviewChannelInvoke).toHaveBeenCalledWith({
-      channelId: "c1",
-      targetBotId: "b1",
-      capabilityKey: "web.search",
-      executionTarget: "channel_only",
-    });
+    await click([...preview.querySelectorAll("button")].find((b) => b.textContent?.includes("Run Dry-Run")));
+    expect(onPreviewChannelInvoke).toHaveBeenCalledWith({ channelId: "c1", targetBotId: "b1", capabilityKey: "web.search", executionTarget: "channel_only" });
     expect(preview.querySelector('[data-preview-outcome="allowed"]')).toBeTruthy();
   });
 
@@ -596,7 +486,7 @@ describe("EnterpriseBots cockpit", () => {
     mockChannelApis();
     window.history.replaceState(null, "", "/bots?view=compact#top");
     await renderShell(<EnterpriseBots initialData={DATA} companyId="company-custom-42" />);
-    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeTruthy();
+    expect(container.querySelector('input[aria-label="엔터프라이즈 봇 검색"]')).toBeTruthy();
     expect(button("커넥터 연결")).toBeTruthy();
     expect(button("터미널 등록")).toBeTruthy();
 
@@ -605,7 +495,7 @@ describe("EnterpriseBots cockpit", () => {
     expect(window.location.pathname).toBe("/bots");
     expect(window.location.search).toBe("?view=compact&tab=endpoints");
     expect(window.location.hash).toBe("#top");
-    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="엔터프라이즈 봇 검색"]')).toBeNull();
     expect(button("커넥터 연결")).toBeUndefined();
     expect(button("터미널 등록")).toBeUndefined();
 
@@ -615,17 +505,80 @@ describe("EnterpriseBots cockpit", () => {
     expect(channelApi.getConfig).toHaveBeenCalledWith("company-custom-42");
     expect(container.querySelector("h1")).toBeNull();
     expect(container.querySelector("h2")?.textContent).toContain("Channel Configuration");
-    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="엔터프라이즈 봇 검색"]')).toBeNull();
 
-    // Telemetry strip activation also routes through selectTab
     const stripCells = [...container.querySelectorAll(".cockpit-strip .cockpit-cell")];
     await click(stripCells[1]);
     expect(window.location.search).toBe("?view=compact&tab=terminals");
-    expect(container.querySelector('input[aria-label="Search enterprise bots"]')).toBeTruthy();
+    expect(container.querySelector('input[aria-label="엔터프라이즈 봇 검색"]')).toBeTruthy();
 
-    // Browser history popstate updates active tab
     window.history.replaceState(null, "", "/bots?view=compact&tab=endpoints#top");
     await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); });
     expect(tabButton("endpoints")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps destructive 팀 삭제 out of team-filter-bar until team overflow modal confirms", async () => {
+    const onDeleteTeam = vi.fn().mockResolvedValue(undefined);
+    await render(<EnterpriseBots initialData={DATA} viewerRole="admin" teams={[{ id: "team-1", name: "Platform" }]} onDeleteTeam={onDeleteTeam} />);
+    await click(container.querySelector('[data-team-filter="team-1"]'));
+    const filterBar = container.querySelector('[data-testid="team-filter-bar"]')!;
+    expect(filterBar.textContent).not.toContain("팀 삭제");
+    expect(container.querySelector('[data-team-delete-dialog="team-1"]')).toBeNull();
+    await click(container.querySelector('[data-team-overflow="team-1"]'));
+    expect(container.querySelector('[data-team-delete-dialog="team-1"]')).toBeTruthy();
+    expect(onDeleteTeam).not.toHaveBeenCalled();
+    await click(container.querySelector("[data-confirm-delete-team]"));
+    expect(onDeleteTeam).toHaveBeenCalledWith("team-1");
+  });
+
+  it("purges Konglish leaks, hides raw IDs in 고급 정보 details, and supports j/k ledger navigation", async () => {
+    const richData: EnterpriseBotsData = {
+      ...DATA,
+      bots: [{ ...DATA.bots[0], agentId: "agent-raw-99", tokenSecretId: "sec-raw-88" }, DATA.bots[1], DATA.bots[2]],
+    };
+    await render(<EnterpriseBots initialData={richData} />);
+    const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="엔터프라이즈 봇 검색"]')!;
+    expect(searchInput.placeholder).toBe("봇 이름·소유자 검색");
+    expect(container.textContent).not.toMatch(/Search bots\.\.\.|1 approvals|No bots registered\.|Owner:|1 cap\b/);
+    expect(container.textContent).toContain("담당 Ops · 기능 1개");
+    expect(detail().querySelector("[data-advanced-details] summary")?.textContent).toBe("고급 정보");
+    expect(detail().querySelector("[data-advanced-details]")?.hasAttribute("open")).toBe(false);
+    expect(detail().querySelector("[data-agent-id]")?.textContent).toBe("agent-raw-99");
+    expect(detail().querySelector("[data-token-secret]")?.textContent).toBe("sec-raw-88");
+
+    // j/k moves ledger selection, but ignores typing inside search input.
+    await act(async () => { searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true })); });
+    expect(detail().querySelector("h2")?.textContent).toBe("Research Copilot");
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true })); });
+    expect(detail().querySelector("h2")?.textContent).toBe("Standup Scribe");
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true })); });
+    expect(detail().querySelector("h2")?.textContent).toBe("Research Copilot");
+
+    await click(tabButton("channels"));
+    expect(container.textContent).toContain("멤버 3명");
+    expect(container.textContent).toContain("승인 1건");
+    expect(container.textContent).not.toContain("1 approvals");
+  });
+
+  it("opens MobileInspectorDrawer with h-dvh on <xl screens instead of order-first", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false, media: query, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }));
+    try {
+      await render(<EnterpriseBots initialData={DATA} />);
+      expect(container.innerHTML).not.toContain("order-first");
+      expect(container.querySelector('[data-testid="mobile-inspector-drawer"]')).toBeNull();
+      const rows = [...container.querySelectorAll('[data-testid="enterprise-bots-list"] [role="button"]')];
+      await click(rows[1]);
+      const drawer = container.querySelector('[data-testid="mobile-inspector-drawer"]')!;
+      expect(drawer).toBeTruthy();
+      expect(drawer.className).toContain("h-dvh");
+      expect(drawer.textContent).toContain("Standup Scribe");
+      await click(drawer.querySelector('button[aria-label="상세 패널 닫기"]'));
+      expect(container.querySelector('[data-testid="mobile-inspector-drawer"]')).toBeNull();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
   });
 });
