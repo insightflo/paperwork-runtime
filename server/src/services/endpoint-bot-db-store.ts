@@ -31,7 +31,7 @@ function validator(row: Bot) {
   const endpoint: StoredEndpoint = { companyId: row.companyId, deviceId: row.deviceId, botName: row.botName,
     os: row.os, arch: row.arch, tokenHash: row.tokenHash, tokenPreview: row.tokenPreview,
     detectedClis: row.detectedClisJson, allowedFolders: row.allowedFoldersJson,
-    lastSeenMs: row.lastSeenAt.getTime(), pendingOutboxCount: row.pendingOutboxCount };
+    lastSeenMs: row.lastSeenAt.getTime(), pendingOutboxCount: row.pendingOutboxCount, dpopJkt: row.dpopJkt };
   store.putEndpoint(endpoint);
   return createEndpointBotPairingService(store);
 }
@@ -55,6 +55,7 @@ export async function ensurePersonalEndpointTables(db: Db): Promise<void> {
   const migrations = await Promise.all([
     readFile(new URL("./migrations/0141_personal_endpoint_bots.sql", entry), "utf8"),
     readFile(new URL("./migrations/0151_endpoint_task_thread_link.sql", entry), "utf8"),
+    readFile(new URL("./migrations/0157_endpoint_dpop_binding.sql", entry), "utf8"),
   ]);
   await db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(3500141)`);
@@ -78,7 +79,7 @@ export async function issuePairingCodeDb(db: Db, input: Input<"issuePairingCode"
   throw new Error("pairing code collision; retry issuance");
 }
 async function persistPairingDb(db: Db, input: { companyId?: string; code: string; deviceToken: string;
-  os: string; arch: string; detectedClis: DetectedCli[]; nowMs?: number }) {
+  os: string; arch: string; detectedClis: DetectedCli[]; nowMs?: number; dpopJkt?: string | null }) {
   required(input.os); required(input.arch); required(input.deviceToken);
   if (Buffer.byteLength(input.deviceToken) < 32) throw new Error("device token must contain at least 32 bytes");
   const at = timestamp(input.nowMs), tokenHash = hash(input.deviceToken), tokenPreview = `sha256:${tokenHash.slice(0, 8)}`;
@@ -89,7 +90,7 @@ async function persistPairingDb(db: Db, input: { companyId?: string; code: strin
     if (!code) throw new Error("invalid or expired pairing code");
     const row: Bot = { companyId: code.companyId, deviceId: randomUUID(), botName: code.botName, tokenHash, tokenPreview,
       os: input.os, arch: input.arch, detectedClisJson: input.detectedClis, allowedFoldersJson: code.requestedFoldersJson,
-      pendingOutboxCount: 0, lastSeenAt: at, revokedAt: null, createdAt: at };
+      pendingOutboxCount: 0, lastSeenAt: at, revokedAt: null, createdAt: at, dpopJkt: input.dpopJkt ?? null };
     validator(row).recordHeartbeat({ companyId: row.companyId, deviceId: row.deviceId,
       detectedClis: input.detectedClis, pendingOutboxCount: 0, nowMs: at.getTime() });
     await tx.insert(bots).values(row);
@@ -105,13 +106,17 @@ export async function completePairingDb(db: Db, input: Parameters<typeof persist
 export async function completePairingByCodeDb(db: Db, input: Input<"completePairing">) {
   const deviceToken = randomBytes(32).toString("hex");
   const paired = await persistPairingDb(db, { code: input.code, os: input.os, arch: input.arch,
-    detectedClis: input.detectedClis, nowMs: input.nowMs, deviceToken });
+    detectedClis: input.detectedClis, nowMs: input.nowMs, deviceToken, dpopJkt: input.dpopJkt });
   return { companyId: paired.companyId, deviceId: paired.deviceId, botName: paired.botName, deviceToken };
 }
-export async function verifyDeviceTokenDb(db: Db, input: Scope & { token: string }): Promise<boolean> {
-  const [row] = await db.select({ tokenHash: bots.tokenHash }).from(bots).where(botScope(input));
+/** Returns the bound DPoP thumbprint (null when unbound) when the bearer token is valid, else undefined. */
+export async function verifyDeviceBindingDb(db: Db, input: Scope & { token: string }): Promise<{ dpopJkt: string | null } | undefined> {
+  const [row] = await db.select({ tokenHash: bots.tokenHash, dpopJkt: bots.dpopJkt }).from(bots).where(botScope(input));
   const matches = timingSafeEqual(Buffer.from(row?.tokenHash ?? "0".repeat(64), "hex"), Buffer.from(hash(input.token), "hex"));
-  return !!row && matches;
+  return row && matches ? { dpopJkt: row.dpopJkt ?? null } : undefined;
+}
+export async function verifyDeviceTokenDb(db: Db, input: Scope & { token: string }): Promise<boolean> {
+  return (await verifyDeviceBindingDb(db, input)) !== undefined;
 }
 export async function recordHeartbeatDb(db: Db, input: Input<"recordHeartbeat">) {
   return db.transaction(async tx => {

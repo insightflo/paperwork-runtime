@@ -135,10 +135,18 @@ export const clientTerminals = pgTable(
     telemetry: jsonb("telemetry").$type<TerminalTelemetry>(),
     healthHistory: jsonb("health_history").$type<HealthSample[]>(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    dpopJkt: text("dpop_jkt"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    companyDpopJktIdx: index("idx_client_terminals_company_dpop_jkt")
+      .on(table.companyId, table.dpopJkt)
+      .where(sql`${table.dpopJkt} IS NOT NULL`),
+    dpopJktCheck: check(
+      "client_terminals_dpop_jkt_check",
+      sql`${table.dpopJkt} IS NULL OR ${table.dpopJkt} ~ '^[A-Za-z0-9_-]{43}$'`,
+    ),
     companyStatusIdx: index("client_terminals_company_status_idx").on(table.companyId, table.status),
     tokenHashIdx: index("client_terminals_token_hash_idx").on(table.tokenHash),
     botIdx: index("client_terminals_bot_idx").on(table.botId),

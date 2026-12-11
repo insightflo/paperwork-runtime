@@ -3,7 +3,8 @@ import type { IncomingMessage } from "node:http";
 import { eq } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { clientTerminals } from "@paperwork/db";
-import { verifyDeviceTokenDb } from "../services/endpoint-bot-db-store.js";
+import { verifyDeviceBindingDb } from "../services/endpoint-bot-db-store.js";
+import { verifyEndpointDpopRequest } from "../services/endpoint-bot-dpop.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TERMINAL_WS_PATH = /^\/api\/enterprise-bots\/terminals\/([^/]+)\/ws$/;
@@ -40,6 +41,17 @@ function readSingleHeader(req: IncomingMessage, name: string): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 && !/[\r\n\0]/.test(trimmed) ? trimmed : null;
+}
+
+/** Upgrade URL as the client sees it; `normalizeDpopHtu` maps ws/wss to http/https before comparison. */
+function wsUpgradeUrl(req: IncomingMessage, url: URL): string {
+  const forwarded = readSingleHeader(req, "x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const secure = forwarded ? forwarded === "https" || forwarded === "wss" : "encrypted" in req.socket;
+  return `${secure ? "wss" : "ws"}://${readSingleHeader(req, "host") ?? url.host}${url.pathname}`;
+}
+
+function dpopWsFailure(code: string): BotWsAuthFailure {
+  return { ok: false, status: 401, statusLine: "401 Unauthorized", code };
 }
 
 export function matchTerminalWsPath(pathname: string): string | null {
@@ -114,6 +126,7 @@ export async function authorizeTerminalWsUpgrade(
       tokenHash: clientTerminals.tokenHash,
       status: clientTerminals.status,
       revokedAt: clientTerminals.revokedAt,
+      dpopJkt: clientTerminals.dpopJkt,
     })
     .from(clientTerminals)
     .where(eq(clientTerminals.id, terminalId));
@@ -123,6 +136,13 @@ export async function authorizeTerminalWsUpgrade(
   }
   if (row.revokedAt !== null || row.status === "revoked") {
     return { ok: false, status: 403, statusLine: "403 Forbidden", code: "terminal_revoked" };
+  }
+  // Terminals have no pairing enrollment yet: enforce DPoP only once a key is bound (never via the global
+  // require flag), so existing bearer-only terminals keep working during the rollout.
+  if (row.dpopJkt !== null && row.dpopJkt !== undefined) {
+    const dpop = verifyEndpointDpopRequest({ method: "GET", url: wsUpgradeUrl(req, url), accessToken: token,
+      dpopHeader: req.headers.dpop, storedDpopJkt: row.dpopJkt });
+    if (!dpop.ok) return dpopWsFailure(dpop.code);
   }
 
   return {
@@ -151,10 +171,13 @@ export async function authorizeEndpointWsUpgrade(
     return { ok: false, status: 401, statusLine: "401 Unauthorized", code: "invalid_device_credentials" };
   }
 
-  const valid = await verifyDeviceTokenDb(db, { companyId, deviceId, token });
-  if (!valid) {
+  const bound = await verifyDeviceBindingDb(db, { companyId, deviceId, token });
+  if (!bound) {
     return { ok: false, status: 401, statusLine: "401 Unauthorized", code: "invalid_device_credentials" };
   }
+  const dpop = verifyEndpointDpopRequest({ method: "GET", url: wsUpgradeUrl(req, url), accessToken: token,
+    dpopHeader: req.headers.dpop, storedDpopJkt: bound.dpopJkt });
+  if (!dpop.ok) return dpopWsFailure(dpop.code);
 
   return { ok: true, kind: "endpoint", deviceId, companyId };
 }
