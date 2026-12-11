@@ -7,7 +7,7 @@ function buildEndpointSteps(origin: string) {
   return [
     {
       title: "1. 단말 설치 · 모바일 연결",
-      body: "device.guide에서 macOS·Windows 프리빌드 설치기를 실행하거나, 모바일 기기는 QR로 PWA 컨트롤러를 연결합니다.",
+      body: "아래 연결 카드에서 macOS·Windows 설치기를 실행하거나, 모바일 기기는 QR로 바로 연결합니다.",
     },
     {
       title: "2. 페어링 코드 발급",

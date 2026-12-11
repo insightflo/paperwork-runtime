@@ -455,7 +455,7 @@ describe("EnterpriseBots cockpit", () => {
     await click(tabButton("endpoints"));
     await flush();
     expect(container.querySelector('[data-testid="bot-control-plane-endpoints"]')).toBeTruthy();
-    expect(container.textContent).toContain("device.guide"); expect(container.textContent).not.toContain("paperwork.example.com");
+    expect(container.textContent).toContain("처음 연결하시나요? 연결 순서 보기"); expect(container.textContent).not.toContain("device.guide"); expect(container.textContent).not.toContain("paperwork.example.com");
     expect(container.textContent).toContain("paperwork-bot endpoint-doctor"); expect(container.textContent).toContain(window.location.origin); expect(container.textContent).not.toContain("endpoint-doctor --server");
     expect(container.querySelector('[data-testid="endpoint-pairing-card"]')).toBeTruthy();
     expect(container.querySelector("h1")).toBeNull();
