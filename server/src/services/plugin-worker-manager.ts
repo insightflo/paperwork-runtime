@@ -46,6 +46,7 @@ import type {
 import { logger } from "../middleware/logger.js";
 import { createJobRetention, createWorkerRpc, type ObservedJob, type ObservedTool, type PendingRequest } from "./plugin-job-rpc.js";
 import { runtimeExecutionLifecycle } from "./runtime-execution-lifecycle.js";
+import { createPluginWorkerAdmissionController, sanitizePluginWorkerEnv, type WorkerLeaseRelease } from "./plugin-worker-admission.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -297,6 +298,9 @@ export interface PluginWorkerManager {
    * Stop and unregister a specific plugin worker.
    */
   stopWorker(pluginId: string): Promise<void>;
+
+  /** Pin a worker against idle eviction until the returned release is called (idempotent). */
+  retainWorkerLease(pluginId: string, reason: string): WorkerLeaseRelease;
 
   /**
    * Get the worker handle for a plugin.
@@ -601,17 +605,7 @@ export function createPluginWorkerHandle(
   // -----------------------------------------------------------------------
 
   function spawnProcess(): ChildProcess {
-    // Security: Do NOT spread process.env into the worker. Plugins should only
-    // receive a minimal, controlled environment to prevent leaking host
-    // secrets (like DATABASE_URL, internal API keys, etc.).
-    const workerEnv: Record<string, string> = {
-      ...options.env,
-      PATH: process.env.PATH ?? "",
-      NODE_PATH: process.env.NODE_PATH ?? "",
-      PAPERCLIP_PLUGIN_ID: pluginId,
-      NODE_ENV: process.env.NODE_ENV ?? "production",
-      TZ: process.env.TZ ?? "UTC",
-    };
+    const workerEnv = { ...options.env, ...sanitizePluginWorkerEnv(process.env), PAPERCLIP_PLUGIN_ID: pluginId };
 
     const child = fork(options.entrypointPath, [], {
       stdio: ["pipe", "pipe", "pipe", "ipc"],
@@ -1143,6 +1137,8 @@ export interface PluginWorkerManagerOptions {
     signal?: string | null;
     willRestart?: boolean;
   }) => void;
+  /** Stop workers idle (no calls, no leases) for this long. Disabled when unset. */
+  idleEvictionMs?: number;
 }
 
 /**
@@ -1181,8 +1177,16 @@ export function createPluginWorkerManager(
   /** Per-plugin startup locks to prevent concurrent spawn races. */
   const startupLocks = new Map<string, Promise<PluginWorkerHandle>>();
   let stoppingAll: Promise<void> | null = null;
+  const admission = createPluginWorkerAdmissionController();
+  async function retire(handle: PluginWorkerHandle): Promise<void> {
+    const startup = startupLocks.get(handle.pluginId);
+    retiring.add(handle);
+    admission.clearIdleEviction(handle.pluginId);
+    await handle.stop(); await startup?.catch(() => undefined);
+    if (workers.get(handle.pluginId) === handle) workers.delete(handle.pluginId);
+  }
 
-  return {
+  const api: PluginWorkerManager = {
     async startWorker(
       pluginId: string,
       options: WorkerStartOptions,
@@ -1233,7 +1237,10 @@ export function createPluginWorkerManager(
       log.info({ pluginId }, "starting plugin worker");
 
       // Set the lock before awaiting start() to prevent concurrent spawns
-      const startPromise = handle.start().then(() => handle).finally(() => { startupLocks.delete(pluginId); });
+      const startPromise = handle.start().then(() => {
+        admission.scheduleIdleEviction(pluginId, managerOptions?.idleEvictionMs, () => void api.stopWorker(pluginId).catch(() => undefined));
+        return handle;
+      }).finally(() => { startupLocks.delete(pluginId); });
       startupLocks.set(pluginId, startPromise);
 
       return startPromise;
@@ -1243,12 +1250,8 @@ export function createPluginWorkerManager(
       if (!handle) {
         log.warn({ pluginId }, "no worker registered for plugin, nothing to stop"); return;
       }
-
-      const startup = startupLocks.get(pluginId);
-      retiring.add(handle);
       log.info({ pluginId }, "stopping plugin worker");
-      await handle.stop(); await startup?.catch(() => undefined);
-      if (workers.get(pluginId) === handle) workers.delete(pluginId);
+      await retire(handle);
     },
 
     getWorker(pluginId: string): PluginWorkerHandle | undefined {
@@ -1264,12 +1267,7 @@ export function createPluginWorkerManager(
       if (stoppingAll) return stoppingAll;
       log.info({ count: workers.size }, "stopping all plugin workers");
       stoppingAll = (async () => {
-        const results = await Promise.allSettled(Array.from(workers.values()).map(async (handle) => {
-          const startup = startupLocks.get(handle.pluginId);
-          retiring.add(handle);
-          await handle.stop(); await startup?.catch(() => undefined);
-          if (workers.get(handle.pluginId) === handle) workers.delete(handle.pluginId);
-        }));
+        const results = await Promise.allSettled(Array.from(workers.values()).map(retire));
         const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
         if (failures.length) throw new AggregateError(failures, "Failed to stop plugin workers");
       })();
@@ -1303,7 +1301,9 @@ export function createPluginWorkerManager(
           new Error(`No worker registered for plugin "${pluginId}"`),
         );
       }
-      return handle.call(method, params, timeoutMs);
+      return admission.withCall(pluginId, () => handle.call(method, params, timeoutMs));
     },
+    retainWorkerLease: (pluginId, reason) => admission.retainWorkerLease(pluginId, reason),
   };
+  return api;
 }
