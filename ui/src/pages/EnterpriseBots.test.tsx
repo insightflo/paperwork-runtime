@@ -478,7 +478,7 @@ describe("EnterpriseBots cockpit", () => {
     await renderShell(<EnterpriseBots initialData={DATA} companyId="company-1" initialTab="external-channels" />);
     expect(container.querySelector('[data-testid="bot-control-plane-external-channels"]')).toBeTruthy();
     expect(tabButton("external-channels")?.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("Channel Configuration");
+    expect(container.textContent).toContain("외부 메신저 채널");
   });
 
   it("syncs ?tab= URL state while preserving params/hash, responds to popstate, hides non-cockpit controls, and passes companyId/embedded to ChannelConfig", async () => {
@@ -504,7 +504,7 @@ describe("EnterpriseBots cockpit", () => {
     expect(window.location.search).toBe("?view=compact&tab=external-channels");
     expect(channelApi.getConfig).toHaveBeenCalledWith("company-custom-42");
     expect(container.querySelector("h1")).toBeNull();
-    expect(container.querySelector("h2")?.textContent).toContain("Channel Configuration");
+    expect(container.querySelector("h2")?.textContent).toContain("외부 메신저 채널");
     expect(container.querySelector('input[aria-label="엔터프라이즈 봇 검색"]')).toBeNull();
 
     const stripCells = [...container.querySelectorAll(".cockpit-strip .cockpit-cell")];
