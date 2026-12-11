@@ -4,6 +4,7 @@
 mod common;
 use common::{assert_failed_cleanly, assert_succeeded_cleanly, bot_command, stdout_json, TempDir};
 use paperwork_bot_runtime::token::sha256_hex;
+use ring::{digest, hmac};
 use serde_json::{json, Value};
 use std::{fs, io::{Read, Write}, net::TcpListener, os::unix::fs::PermissionsExt,
     process::{Command, Output}, thread, time::{Duration, Instant}};
@@ -115,7 +116,7 @@ fn write_read_shell_detect_and_env_token_work_without_leaking_audit_secrets() {
     let dir = TempDir::new("run-tools");
     let mut write = task(&dir,"write_file","work/new.txt"); write["args"] = json!([format!("{TOKEN} Bearer audit-secret")]);
     let read = json!({"taskId":"read","kind":"read_file","targetPath":dir.join("work/new.txt")});
-    let shell = json!({"taskId":"shell","kind":"shell_exec","targetPath":dir.join("work"),"command":"printf","args":["safe argument"]});
+    let shell = json!({"taskId":"shell","kind":"shell_exec","targetPath":dir.join("work"),"command":"echo","args":["safe argument"]});
     let detect = json!({"taskId":"detect","kind":"detect_clis"});
     let (url, http) = server(vec![json!({}),json!([write,read,shell,detect]),json!({}),json!({}),json!({}),json!({})]);
     fixture(&dir, &url, "rw"); fs::remove_file(dir.join("device.token")).unwrap();
@@ -172,4 +173,92 @@ fn rejects_bad_token_audit_paths_and_renders_live_services() {
         let out = bot_command(&dir,&["render-service","--os",os,"--server","https://paperwork.example.com","--name","test"]).output().unwrap();
         assert!(out.status.success()); assert!(String::from_utf8(out.stdout).unwrap().contains("endpoint-run"));
     }
+}
+
+/// Shell task whose guarded command line is `<command> '<arg>'`, optionally carrying an approval
+/// attestation signed exactly as the M1-A server does (key = SHA-256 of the token-hash context).
+fn shell(dir: &TempDir, id: &str, command: &str, arg: &str, grant: Option<(&str, u64)>) -> Value {
+    let cwd = dir.join("work").to_string_lossy().into_owned();
+    let mut task = json!({"taskId":id,"kind":"shell_exec","targetPath":cwd,"command":command,"args":[arg]});
+    if let Some((grant_id, expires_at_ms)) = grant {
+        let line = format!("{command} '{arg}'");
+        let key = digest::digest(&digest::SHA256, format!("paperwork-approval-v1:{}", sha256_hex(TOKEN)).as_bytes());
+        let message = format!("v1|company-35|dev-35|{id}|{}|{cwd}|{grant_id}|once|{expires_at_ms}", sha256_hex(&line));
+        let mac = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key.as_ref()), message.as_bytes());
+        task["approvalAttestation"] = json!({"grantId":grant_id,"scope":"once","commandSha256":sha256_hex(&line),"cwd":cwd,
+            "expiresAtMs":expires_at_ms,"macHex":mac.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()});
+    }
+    task
+}
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+fn run_tasks(dir: &TempDir, tasks: Vec<Value>) -> Vec<Value> {
+    let replies = [vec![json!({}), json!(tasks)], vec![json!({}); tasks.len()]].concat();
+    let (url, http) = server(replies);
+    fixture(dir, &url, "rw");
+    clean(&run_command(dir).output().unwrap());
+    http.join().unwrap().into_iter().skip(2).map(|(_, body)| body).collect()
+}
+fn audit_lines(dir: &TempDir) -> Vec<Value> {
+    fs::read_to_string(dir.join("audit.jsonl")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+#[test]
+fn allow_runs_but_unapproved_command_is_refused_with_guard_metadata() {
+    let dir = TempDir::new("run-guard");
+    let acks = run_tasks(&dir, vec![shell(&dir, "t-echo", "echo", "hi", None), shell(&dir, "t-touch", "touch", "marker", None)]);
+    assert_eq!((acks[0]["ok"].as_bool(), acks[1]["ok"].as_bool()), (Some(true), Some(false)));
+    assert!(acks[0]["output"].as_str().unwrap().contains("hi"));
+    assert!(acks[1]["error"].as_str().unwrap().starts_with("non_allowlisted_command"), "{acks:?}");
+    assert!(!dir.join("work/marker").exists(), "an unapproved command must never run");
+    let audit = audit_lines(&dir);
+    assert_eq!((audit[0]["guard_layer1"].as_str(), audit[0]["allowed"].as_bool()), (Some("Allow"), Some(true)));
+    assert_eq!((audit[1]["guard_layer1"].as_str(), audit[1]["allowed"].as_bool()), (Some("RequireApproval"), Some(false)));
+    assert_eq!(audit[1]["params_sha256"], sha256_hex("touch 'marker'"));
+}
+#[test]
+fn valid_attestation_runs_once_while_expired_replayed_and_denied_stay_blocked() {
+    let dir = TempDir::new("run-attest");
+    let (soon, past) = (now_ms() + 60_000, now_ms().saturating_sub(1_000));
+    let acks = run_tasks(&dir, vec![
+        shell(&dir, "t-ok", "touch", "approved", Some(("grant-1", soon))),
+        shell(&dir, "t-replay", "touch", "replayed", Some(("grant-1", soon))),
+        shell(&dir, "t-expired", "touch", "expired", Some(("grant-2", past))),
+        shell(&dir, "t-sudo", "sudo", "ls", Some(("grant-3", soon))),
+    ]);
+    let error = |i: usize| acks[i]["error"].as_str().unwrap_or("").to_string();
+    assert_eq!(acks[0]["ok"], true, "{acks:?}");
+    assert!(dir.join("work/approved").exists());
+    assert!(error(1).contains("attestation rejected: attestation replay rejected"), "{}", error(1));
+    assert!(error(2).contains("attestation rejected: attestation expired"), "{}", error(2));
+    assert!(error(3).starts_with("privilege_escalation"), "hard Deny is not overridable: {}", error(3));
+    assert!(!dir.join("work/replayed").exists() && !dir.join("work/expired").exists());
+    let audit = audit_lines(&dir);
+    assert!(audit[0]["guard_reason"].as_str().unwrap().contains("approved by grant grant-1"));
+    assert_eq!(audit[3]["guard_layer1"], "Deny");
+    assert!(audit.iter().skip(1).all(|e| e["allowed"] == false));
+}
+#[test]
+fn audit_written_by_the_runner_is_a_valid_hash_chain() {
+    let dir = TempDir::new("run-chain");
+    run_tasks(&dir, vec![shell(&dir, "a", "echo", "one", None), shell(&dir, "b", "echo", "two", None)]);
+    let report = paperwork_bot_runtime::audit_chain::verify_audit_file(&dir.join("audit.jsonl")).unwrap();
+    assert_eq!(report.records, 2);
+}
+#[test]
+fn layer2_scope_deny_beats_attestation_and_missing_context_fails_closed() {
+    let dir = TempDir::new("run-scope");
+    let (soon, work) = (now_ms() + 60_000, dir.join("work"));
+    let (parent, file) = (work.join("sub").to_string_lossy().into_owned(), work.join("sub/keep.txt").to_string_lossy().into_owned());
+    let mut ancestor = shell(&dir, "t-ancestor", "rm", &parent, Some(("grant-a", soon)));
+    ancestor["requestContext"] = json!(format!("please remove {file}"));
+    let missing = shell(&dir, "t-nocontext", "rm", &file, None);
+    let acks = run_tasks(&dir, vec![ancestor, missing]);
+    assert_eq!((acks[0]["ok"].as_bool(), acks[1]["ok"].as_bool()), (Some(false), Some(false)), "{acks:?}");
+    let error = |i: usize| acks[i]["error"].as_str().unwrap_or("").to_string();
+    assert!(error(0).contains("scope_expansion_ancestor") && !error(0).contains("approved by grant"), "{}", error(0));
+    assert!(error(1).contains("destructive_action_without_request_context"), "{}", error(1));
+    let audit = audit_lines(&dir);
+    assert_eq!((audit[0]["guard_layer2"].as_str(), audit[0]["allowed"].as_bool()), (Some("Deny"), Some(false)));
+    assert_eq!((audit[1]["guard_layer1"].as_str(), audit[1]["allowed"].as_bool()), (Some("RequireApproval"), Some(false)));
 }
