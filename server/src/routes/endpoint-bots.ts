@@ -9,7 +9,7 @@ import { canonicalizeFolderGrants, createEndpointBotPairingService, globalEndpoi
 import { createEndpointAuditStore, type EndpointAuditOutcome } from "../services/endpoint-task-audit.js";
 import { createEndpointAuditDbStore, recordEndpointAdminActivity, type EndpointAuditStoreLike } from "../services/endpoint-audit-db-store.js";
 import {
-  ensurePersonalEndpointTables, listEndpointsDb, issuePairingCodeDb, completePairingByCodeDb, verifyDeviceTokenDb,
+  ensurePersonalEndpointTables, listEndpointsDb, issuePairingCodeDb, completePairingByCodeDb, verifyDeviceBindingDb,
   recordHeartbeatDb, enqueueLocalTaskDb, pollPendingTasksDb, ackTaskResultDb, revokeEndpointDb, updateEndpointFoldersDb,
 } from "../services/endpoint-bot-db-store.js";
 import { globalBotTerminalWsRegistry } from "../realtime/bot-terminal-ws.js";
@@ -17,6 +17,7 @@ import { publishLiveEvent } from "../services/live-events.js";
 import { postEndpointTaskThreadReply } from "../services/endpoint-task-thread-reply.js";
 import { endpointWakeRoutes } from "./endpoint-wake-routes.js";
 import { triggerEndpointWakeWebhook } from "../services/endpoint-wake-webhook.js";
+import { dpopRequestUrl, validatePairingDpopEnrollment, verifyEndpointDpopRequest } from "../services/endpoint-bot-dpop.js";
 
 const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string, extra?: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: { deviceId, action, ...(taskId ? { taskId } : {}), ...(extra ?? {}) } });
@@ -34,7 +35,7 @@ const cli = z.union([z.string().min(1),
   z.object({ id: z.string().min(1), binary: z.string().min(1), path: z.string().nullable(), available: z.boolean() }).strict()]);
 const pairingInput = z.object({ botName: z.string().min(1), requestedFolders: z.array(folder) }).strict();
 const pairInput = z.object({
-  code: z.string().length(6), os: z.string().min(1), arch: z.string().min(1), detectedClis: z.array(cli),
+  code: z.string().length(6), os: z.string().min(1), arch: z.string().min(1), detectedClis: z.array(cli), dpopJkt: z.string().max(128).nullish(),
 }).strict();
 const heartbeatInput = z.object({
   companyId: z.string().min(1).optional(), detectedClis: z.array(cli), pendingOutboxCount: z.number().int().nonnegative(),
@@ -107,9 +108,11 @@ async function requireDevice(req: Request, service: EndpointBotPairingService | 
   if (!companyId?.trim() || (headerCompany && payloadCompany && headerCompany !== payloadCompany) || !match) {
     throw unauthorized("Invalid device credentials");
   }
-  if (!await serviceCall(() => service.verifyDeviceToken({ companyId, deviceId, token: match[1] }))) {
-    throw unauthorized("Invalid device credentials");
-  }
+  const bound = await serviceCall(() => service.verifyDeviceBinding({ companyId, deviceId, token: match[1] }));
+  if (!bound) throw unauthorized("Invalid device credentials");
+  const dpop = verifyEndpointDpopRequest({ method: req.method, url: dpopRequestUrl(req), accessToken: match[1],
+    dpopHeader: req.headers.dpop, storedDpopJkt: bound.dpopJkt });
+  if (!dpop.ok) throw unauthorized(dpop.code);
   return companyId;
 }
 function queryParam(req: Request, name: string): string | undefined {
@@ -139,7 +142,7 @@ function dbService(db: Db) {
       const paired = await completePairing(input);
       return { ...paired, tokenPreview: `sha256:${createHash("sha256").update(paired.deviceToken).digest("hex").slice(0, 8)}` };
     },
-    verifyDeviceToken: bind(verifyDeviceTokenDb), recordHeartbeat: bind(recordHeartbeatDb),
+    verifyDeviceBinding: bind(verifyDeviceBindingDb), recordHeartbeat: bind(recordHeartbeatDb),
     enqueueLocalTask: bind(enqueueLocalTaskDb), pollPendingTasks: bind(pollPendingTasksDb),
     ackTaskResult: bind(ackTaskResultDb), revokeEndpoint: bind(revokeEndpointDb),
     updateEndpointFolders: bind(updateEndpointFoldersDb),
@@ -244,8 +247,11 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }));
   router.post("/endpoints/pair", run(async (req, res) => {
     const body = parse(pairInput, req.body);
+    const enroll = validatePairingDpopEnrollment({ dpopJkt: body.dpopJkt, dpopHeader: req.headers.dpop,
+      method: req.method, url: dpopRequestUrl(req) });
+    if (!enroll.ok) throw enroll.status === 400 ? badRequest(enroll.code) : unauthorized(enroll.code);
     const paired = await serviceCall(() => service.completePairing({
-      code: body.code, os: body.os, arch: body.arch, detectedClis: body.detectedClis,
+      code: body.code, os: body.os, arch: body.arch, detectedClis: body.detectedClis, dpopJkt: enroll.dpopJkt,
     }));
     if (paired?.companyId && paired?.deviceId) emitEndpoint(paired.companyId, paired.deviceId, "paired");
     res.status(201).json(paired);

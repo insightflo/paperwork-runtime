@@ -97,6 +97,18 @@ Password reset mail uses canonical-only SMTP variables. There is currently no `P
 | `PAPERCLIP_CONFIG` | `~/.paperclip/.../config.json` | Config file path |
 | `PAPERCLIP_CONTEXT` | `~/.paperclip/context.json` | CLI context file path |
 
+## Endpoint DPoP (RFC 9449) rollout
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PAPERWORK_ENDPOINT_REQUIRE_DPOP` | `0` | `1`/`true` rejects endpoint HTTP and WS requests from devices that have no bound DPoP key with `401 dpop_required_re_pair`. `0` (rollback-safe default) keeps legacy bearer-only devices working. |
+
+- **Enrollment**: a device binds its key at pairing by sending `dpopJkt` (base64url SHA-256 JWK thumbprint, 43 chars) to `POST /api/endpoints/pair`. If a `DPoP` proof header is sent too, its thumbprint must equal `dpopJkt`. The server never binds a key from a later request (no trust-on-first-use); an unbound device must re-pair.
+- **Bound devices** must send a valid `DPoP` proof (`htm`, `htu`, `ath`, unique `jti`, `iat` within 300 s) on every endpoint HTTP request and WS upgrade (`wss://` proofs are signed against the `https://` URL), regardless of this flag.
+- **Replay cache**: in-memory and per instance (660 s TTL, bounded size). Multi-instance deployments need sticky routing or a shared store before enabling strict mode.
+- **Rollout**: ship with `0`, re-pair devices with `dpopJkt`, watch the `legacyBearerAccepted` telemetry counter reach zero, then set `1`. Set back to `0` to roll back.
+- **Proxies**: `htu` is built from `req.protocol` and `Host`; set Express `trust proxy` (or forward `X-Forwarded-Proto`) so it matches the public URL the client signed.
+
 ## Authentication & JWT
 
 | Variable | Default | Description |
