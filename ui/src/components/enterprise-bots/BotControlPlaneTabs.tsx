@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ChannelConfig } from "../../pages/ChannelConfig";
 import { PersonalEndpoints } from "../../pages/PersonalEndpoints";
 import { VoiceRealtimeConfigCard } from "../VoiceRealtimeConfigCard";
@@ -25,43 +26,43 @@ function buildEndpointSteps(origin: string) {
 }
 
 export function BotControlPlaneEndpointsTab({ companyId }: { companyId?: string }) {
+  const [guideOpen, setGuideOpen] = useState(false);
   const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:3100";
   const steps = buildEndpointSteps(origin);
 
   return (
-    <div className="space-y-4" data-testid="bot-control-plane-endpoints">
-      <section
-        aria-labelledby="bot-control-plane-device-guide"
-        className="rounded-xl border border-border bg-card p-4 text-foreground shadow-sm"
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">device.guide</p>
-            <h2 id="bot-control-plane-device-guide" className="mt-1 text-base font-semibold">
-              개인 단말 온보딩 · 준비 상태 체크리스트
-            </h2>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-              로컬 실행기를 연결하기 전에 설치, 페어링, 폴더 허용 목록, endpoint-doctor 점검 순서를 확인하세요.
-            </p>
-          </div>
-          <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-muted-foreground">
-            4 steps
-          </span>
-        </div>
-        <ol className="mt-4 grid gap-2 sm:grid-cols-2">
-          {steps.map((step) => (
-            <li key={step.title} className="rounded-lg border border-border bg-muted/40 p-3">
-              <h3 className="text-sm font-semibold text-foreground">{step.title}</h3>
-              <p className="mt-1 text-sm leading-5 text-muted-foreground">{step.body}</p>
-              {"command" in step && (
-                <code className="mt-2 block overflow-x-auto rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground">
-                  {step.command}
-                </code>
-              )}
-            </li>
-          ))}
-        </ol>
-      </section>
+    <div className="space-y-3" data-testid="bot-control-plane-endpoints">
+      <div className="mx-auto w-full max-w-4xl px-4 pt-2 sm:px-6">
+        <details
+          open={guideOpen}
+          data-testid="endpoint-onboarding-guide"
+          className="rounded-lg border border-border bg-card/70 px-3 py-2 text-foreground"
+        >
+          <summary
+            onClick={(event) => {
+              event.preventDefault();
+              setGuideOpen((open) => !open);
+            }}
+            className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
+          >
+            <span>처음 연결하시나요? 연결 순서 보기</span>
+            <span aria-hidden="true" className="text-[11px]">{guideOpen ? "접기" : "펼치기"}</span>
+          </summary>
+          <ol className="mt-3 grid gap-2 border-t border-border pt-3 sm:grid-cols-2">
+            {steps.map((step) => (
+              <li key={step.title} className="rounded-md border border-border bg-muted/40 p-2.5">
+                <h3 className="text-xs font-semibold text-foreground">{step.title}</h3>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{step.body}</p>
+                {"command" in step && (
+                  <code className="mt-1.5 block overflow-x-auto rounded border border-border bg-card px-2 py-1 text-[11px] text-foreground">
+                    {step.command}
+                  </code>
+                )}
+              </li>
+            ))}
+          </ol>
+        </details>
+      </div>
       <PersonalEndpoints companyId={companyId} embedded />
     </div>
   );
@@ -69,12 +70,16 @@ export function BotControlPlaneEndpointsTab({ companyId }: { companyId?: string 
 
 export function BotControlPlaneExternalChannelsTab({ companyId }: { companyId?: string }) {
   return (
-    <section
+    <div
       data-testid="bot-control-plane-external-channels"
-      className="space-y-4 rounded-xl border border-border bg-card p-3 text-foreground shadow-sm sm:p-4"
+      className="w-full max-w-5xl space-y-4 text-foreground"
     >
       <ChannelConfig companyId={companyId} embedded />
-      {companyId && <VoiceRealtimeConfigCard companyId={companyId} />}
-    </section>
+      {companyId && (
+        <div className="w-full max-w-4xl">
+          <VoiceRealtimeConfigCard companyId={companyId} />
+        </div>
+      )}
+    </div>
   );
 }
