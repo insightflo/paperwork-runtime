@@ -1,4 +1,4 @@
-use paperwork_bot_runtime::{endpoint_setup::default_config_path, token::redact_secrets};
+use paperwork_bot_runtime::{endpoint_setup::default_config_path, line_redactor::redact_text_fingerprinted, token::redact_secrets};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -23,6 +23,9 @@ impl ConnectedWorkspaceState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DoctorCheckItem { pub label: String, pub status: String, pub detail: String, pub hint: Option<String> }
+
+/// Sanitizes a diagnostic/state string before it reaches the UI: fingerprint redaction, then the legacy token mask.
+fn sanitize(text: &str) -> String { redact_secrets(&redact_text_fingerprinted(text)) }
 
 fn recovery_hint(label: &str, detail: &str) -> String {
     let t = format!("{label} {detail}").to_ascii_lowercase();
@@ -51,13 +54,13 @@ pub fn parse_doctor_output(raw: &str) -> Vec<DoctorCheckItem> {
             .or_else(|| line.strip_prefix("[FAIL]").or_else(|| line.strip_prefix("[ERROR]")).map(|r| ("error", r)));
         if let Some((status, rest)) = tag {
             let (l, d) = rest.trim().split_once(':').unwrap_or(("Doctor", rest.trim()));
-            let (label, detail) = (redact_secrets(l.trim()), redact_secrets(d.trim()));
+            let (label, detail) = (sanitize(l.trim()), sanitize(d.trim()));
             items.push(DoctorCheckItem { hint: (status != "ok").then(|| recovery_hint(&label, &detail)), label, status: status.into(), detail });
         }
     }
     if items.is_empty() {
         if let Some(first) = raw.lines().map(str::trim).find(|l| !l.is_empty() && !["Ready:", "Not ready:", "Protocol:"].iter().any(|p| l.starts_with(p))) {
-            let detail = redact_secrets(first);
+            let detail = sanitize(first);
             items.push(DoctorCheckItem { label: "Configuration".into(), status: "error".into(), hint: Some(recovery_hint("config", &detail)), detail });
         }
     }
@@ -82,14 +85,14 @@ pub fn read_connected_workspace_state_from(config_path: &Path) -> ConnectedWorks
     let Some(cfg) = fs::read_to_string(config_path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
         return ConnectedWorkspaceState::disconnected();
     };
-    let text = |v: &Value, keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).map(redact_secrets);
+    let text = |v: &Value, keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).map(sanitize);
     let Some(server_url) = text(&cfg, &["server_url", "serverUrl"]) else { return ConnectedWorkspaceState::disconnected() };
     let sibling = |name: &str| fs::read_to_string(config_path.with_file_name(name)).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let bot_name = sibling("credentials.json").and_then(|v| text(&v, &["botName", "bot_name"])).or_else(|| text(&cfg, &["bot_name", "endpoint_name", "botName"]));
     let folder_grants = cfg.get("allowed_folders").or_else(|| cfg.get("allowedFolders")).and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(Value::as_str).map(|g| {
             let (p, m) = g.rsplit_once(':').filter(|(_, m)| matches!(*m, "ro" | "rw")).unwrap_or((g, "ro"));
-            FolderGrantSummary { path: redact_secrets(p), mode: m.into() }
+            FolderGrantSummary { path: sanitize(p), mode: m.into() }
         }).collect()).unwrap_or_default();
     let hb = |v: &Value| text(v, &["last_heartbeat_at", "lastHeartbeatAt"])
         .or_else(|| ["last_heartbeat_at", "lastHeartbeatAt"].iter().find_map(|k| v.get(*k).and_then(Value::as_u64)).and_then(format_unix_utc));
@@ -112,6 +115,12 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert!(rows[0].status == "ok" && rows[0].hint.is_none() && rows[1].status == "warn" && rows[1].hint.is_some());
         assert!(rows[2].status == "error" && rows[2].hint.as_deref().unwrap().contains("600"));
+    }
+
+    #[test]
+    fn doctor_output_fingerprints_secrets_before_reaching_the_ui() {
+        let rows = parse_doctor_output("[FAIL] Auth: api_token=Zx9Qm2Lp7Vt4Rk8Wn3Bc password=HighEntropyPassw0rd!ForTesting\n");
+        assert_eq!(rows[0].detail, "api_token=<redacted: 20 chars, sha256 8a91722e> password=[REDACTED]");
     }
 
     #[test]

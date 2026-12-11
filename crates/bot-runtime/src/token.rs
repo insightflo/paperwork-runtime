@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::secret_wipe::wipe_string;
+pub use crate::line_redactor::{redact_text_fingerprinted, LineRedactor};
 
 pub const TERMINAL_TOKEN_PREFIX: &str = "pcp_term_";
 pub const BOT_TOKEN_PREFIX: &str = "pcp_bot_";

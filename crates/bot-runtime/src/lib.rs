@@ -8,6 +8,7 @@
 //! - [`state`]: Atomic `0600` `state.json` persistence (never stores raw tokens).
 //! - [`executor`]: Confined `-pgid` command execution with isolated env scrubbing and streaming redaction.
 //! - [`service_install`]: Personal endpoint config validation/writing and OS service-unit renderers.
+//! - [`line_redactor`]: Fail-closed fingerprinting stream redaction, byte-identical to the TypeScript `LineRedactor`.
 //! - [`local_tools`]: Fail-closed local file/shell/CLI primitives and local CLI auto-discovery.
 
 // Preserve crate-qualified imports in endpoint modules also included by standalone tests.
@@ -37,6 +38,7 @@ pub mod endpoint_watch;
 pub mod executor;
 pub mod governance;
 pub mod http_transport;
+pub mod line_redactor;
 pub mod local_tools;
 pub mod machine_auth_proxy;
 pub mod owner_guard;
