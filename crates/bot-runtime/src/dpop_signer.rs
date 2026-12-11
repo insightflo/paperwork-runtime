@@ -195,8 +195,9 @@ impl DpopKeyPair {
     }
 }
 
-/// Maps `ws`/`wss` to `http`/`https`, lowercases scheme and authority, and
-/// strips query and fragment.
+/// Maps `ws`/`wss` to `http`/`https`, lowercases scheme and authority, strips
+/// default ports (`:443` for https/wss, `:80` for http/ws), query and fragment
+/// (matching WHATWG `new URL()` normalization).
 pub fn normalize_htu(url: &str) -> Result<String, DpopError> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| DpopError("url must include a scheme".into()))?;
     let scheme = match scheme.to_ascii_lowercase().as_str() {
@@ -209,5 +210,8 @@ pub fn normalize_htu(url: &str) -> Result<String, DpopError> {
     if authority.is_empty() || authority.contains('@') {
         return Err(DpopError("url authority is empty or has userinfo".into()));
     }
-    Ok(format!("{scheme}://{}{path}", authority.to_ascii_lowercase()))
+    let authority = authority.to_ascii_lowercase();
+    let default_port = if scheme == "https" { ":443" } else { ":80" };
+    let authority = authority.strip_suffix(default_port).unwrap_or(&authority);
+    Ok(format!("{scheme}://{authority}{path}"))
 }

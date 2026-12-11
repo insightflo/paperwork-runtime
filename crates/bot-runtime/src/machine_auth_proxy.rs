@@ -102,16 +102,23 @@ impl MachineAuthProxy {
         format!("http://127.0.0.1:{}", self.addr.port())
     }
 
-    /// Stops accepting connections and joins the accept loop.
-    pub fn shutdown(self) {}
-}
+    /// Signals the accept loop to stop and joins its thread before returning
+    /// (shares [`MachineAuthProxy::stop_and_join`] with `Drop`; idempotent).
+    pub fn shutdown(mut self) {
+        self.stop_and_join();
+    }
 
-impl Drop for MachineAuthProxy {
-    fn drop(&mut self) {
+    fn stop_and_join(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+impl Drop for MachineAuthProxy {
+    fn drop(&mut self) {
+        self.stop_and_join();
     }
 }
 
