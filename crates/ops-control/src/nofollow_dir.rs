@@ -26,10 +26,9 @@ fn trusted(fd: &OwnedFd, kind: libc::mode_t) -> Result<(), String> {
     // SAFETY: zeroed `stat` is a valid out-parameter for `fstat`.
     let mut st = unsafe { std::mem::zeroed::<libc::stat>() };
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 { return Err(last_err("fstat")); }
-    let mode = st.st_mode as u32;
-    if mode & libc::S_IFMT as u32 != kind as u32 { return Err("unexpected file type".into()); }
+    if st.st_mode & libc::S_IFMT != kind { return Err("unexpected file type".into()); }
     if st.st_uid != unsafe { libc::geteuid() } { return Err("not owned by the current user".into()); }
-    if mode & 0o022 != 0 { return Err("group/world writable".into()); }
+    if st.st_mode & 0o022 != 0 { return Err("group/world writable".into()); }
     Ok(())
 }
 
