@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { posix, win32 } from "node:path";
+import { transitionEndpointTask } from "@paperwork/shared/lifecycle/endpoint-task-lifecycle";
 
 export type FolderGrant = { path: string; mode: "ro" | "rw" };
 export type DetectedCli = string | { id: string; binary: string; path: string | null; available: boolean };
@@ -216,8 +217,12 @@ export function createEndpointBotPairingService(store: EndpointBotPairingStore =
       if (!task || task.companyId !== input.companyId || task.deviceId !== input.deviceId) throw new Error("task not found");
       if (typeof input.ok !== "boolean" || (input.output !== undefined && typeof input.output !== "string")
         || (input.error !== undefined && typeof input.error !== "string")) throw new Error("invalid task result");
-      if (task.status !== "pending") return structuredClone(task);
-      const result: LocalTask = { ...task, status: input.ok ? "completed" : "failed", ok: input.ok,
+      // Lifecycle guard: a terminal task absorbs replays (idempotent ack) and can never transition twice.
+      const step = transitionEndpointTask({ status: task.status, deviceNotRevoked: true, folderPolicyAllowed: true,
+        notAcked: task.completedAtMs === undefined }, { move: input.ok ? "task.complete" : "task.fail" });
+      if (step.refusal?.code === "terminal_absorbed") return structuredClone(task);
+      if (step.refusal) throw new Error(`task transition refused: ${step.refusal.code}`);
+      const result: LocalTask = { ...task, status: step.nextState.status, ok: input.ok,
         output: input.output, error: input.error, completedAtMs: at };
       store.putTask(result);
       return structuredClone(result);

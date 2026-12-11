@@ -14,6 +14,7 @@ use std::process;
 
 mod classify;
 #[allow(dead_code)] mod fairness;
+#[allow(dead_code)] mod lifecycle;
 mod stability;
 
 /// JS-semantics shims — same conventions as paperwork-mission-core/js and
