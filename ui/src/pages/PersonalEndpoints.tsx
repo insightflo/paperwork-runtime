@@ -197,7 +197,9 @@ export function PersonalEndpoints({ companyId: companyIdProp, embedded = false }
         {endpointsQuery.data && (
           <div className={cn(CARD_SURFACE, EMBEDDED_CARD_RESET, "p-4 sm:p-5")}>
             <EndpointLocalTaskCard
-              endpoints={endpointsQuery.data.map((r) => ({ deviceId: r.deviceId, botName: r.botName, online: r.online }))}
+              endpoints={endpointsQuery.data.map((r) => ({
+                deviceId: r.deviceId, botName: r.botName, online: r.online, allowedFolders: r.allowedFolders,
+              }))}
               onDispatch={dispatchLocalTask}
             />
           </div>

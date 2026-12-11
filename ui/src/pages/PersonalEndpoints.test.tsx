@@ -236,4 +236,14 @@ describe("PersonalEndpoints", () => {
     expect(container.querySelector('[aria-label="개인 단말 봇"]')?.textContent).toContain("off-win");
     expect(container.querySelector('[aria-label="개인 단말 봇"]')?.textContent).not.toContain("my-mac");
   });
+
+  it("renders initial allowedFolders chips in EndpointLocalTaskCard before clicking 작업 실행", async () => {
+    listMock.mockResolvedValue([{ ...RECORDS[0], allowedFolders: [{ path: "~/Projects", mode: "ro" }] }]);
+    await renderPage();
+    const taskCard = container.querySelector('[aria-label="로컬 작업 접수"]')!;
+    const chip = taskCard.querySelector<HTMLButtonElement>('button[aria-label="허용 폴더 ~/Projects 선택"]');
+    expect(chip).toBeTruthy();
+    expect(chip?.textContent).toContain("~/Projects");
+    expect(chip?.textContent).toContain("읽기 전용");
+  });
 });
