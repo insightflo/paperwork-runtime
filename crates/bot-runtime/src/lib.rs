@@ -35,6 +35,7 @@ pub mod http_transport;
 pub mod local_tools;
 pub mod machine_auth_proxy;
 pub mod protocol_self_update;
+pub mod secret_wipe;
 pub mod server_routes;
 pub mod service_install;
 pub mod state;

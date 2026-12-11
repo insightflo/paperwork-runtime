@@ -56,6 +56,12 @@ impl fmt::Debug for DpopKeyPair {
     }
 }
 
+impl Drop for DpopKeyPair {
+    fn drop(&mut self) {
+        crate::secret_wipe::wipe_vec(&mut self.pkcs8);
+    }
+}
+
 impl DpopKeyPair {
     /// Generates a fresh P-256 key pair.
     pub fn generate() -> Result<Self, DpopError> {
