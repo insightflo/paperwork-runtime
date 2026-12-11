@@ -19,6 +19,7 @@ pub mod command_guard;
 pub mod command_guard_scope;
 #[cfg(unix)]
 pub mod control_sock;
+pub mod crash_report;
 pub mod dpop_signer;
 pub mod dropin_commands;
 pub mod endpoint_audit;
