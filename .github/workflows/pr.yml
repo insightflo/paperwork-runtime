@@ -117,7 +117,7 @@ jobs:
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.heavy == 'true' && steps.rust_gate.outputs.skip != '1'
-      - { name: Verify Rust workspace, if: "steps.scope.outputs.heavy == 'true' && steps.rust_gate.outputs.skip != '1'", run: cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked }
+      - { name: Verify Rust workspace, if: "steps.scope.outputs.heavy == 'true' && steps.rust_gate.outputs.skip != '1'", run: cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && ! cargo check -p paperwork-bot-runtime --release --locked --features test-hooks 2>/dev/null }
   # 문서 전용 생략 신호 — 성공한 verify-tests* 잡이 없으면 병합 가드가 미병합 처리(PR#701). fork 는 docs_only 위조 가능해 같은 repo 만 허용.
   verify-tests-docs-only:
     needs: [policy]
@@ -148,7 +148,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
-      - { name: Verify Rust workspace, run: 'cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --release --workspace --locked' }
+      - { name: Verify Rust workspace, run: 'cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --release --workspace --locked && ! cargo check -p paperwork-bot-runtime --release --locked --features test-hooks 2>/dev/null' }
   rust-build:
     needs: [policy]
     if: needs.policy.outputs.full == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-full')))

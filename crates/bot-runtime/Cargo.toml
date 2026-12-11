@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "paperwork-bot"
 path = "src/main.rs"
 
+[features]
+# Test-only hooks; build.rs rejects this feature in release profiles.
+test-hooks = []
+
 [dependencies]
 base64 = "0.22"
 paperwork-redactor-core = { path = "../redactor-core" }
