@@ -173,6 +173,7 @@ struct NoopHandler;
 impl WssHandler for NoopHandler {}
 
 #[test]
+#[allow(clippy::result_large_err)]
 fn wss_upgrade_carries_dpop_proof_for_get_with_normalized_url() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
