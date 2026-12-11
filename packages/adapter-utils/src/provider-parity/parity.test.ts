@@ -207,4 +207,28 @@ describe("provider parity harness", () => {
     expect(compareParityCells(claude, noisy, [{ field: "grammarViolations", reason: "known orphan" }]).diffs.map((d) => d.field)).not.toContain("grammarViolations");
     expect(compareParityCells(noisy, runParityCell(echoLeg, echoLines())).diffs.map((d) => d.field)).not.toContain("grammarViolations");
   });
+
+  it("detects usage drift and honours usage allowlist entries", () => {
+    const claude = runParityCell(claudeLeg, CLAUDE_FIXTURE);
+    const doubled = runParityCell(claudeLeg, CLAUDE_FIXTURE.map((l) => l.replace('"input_tokens":100,"output_tokens":50', '"input_tokens":200,"output_tokens":100')));
+    const cmp = compareParityCells(claude, doubled);
+    expect(cmp.ok).toBe(false);
+    expect(cmp.diffs).toEqual([
+      { field: "usage.inputTokens", kind: "usage", baseline: 100, candidate: 200 },
+      { field: "usage.outputTokens", kind: "usage", baseline: 50, candidate: 100 },
+    ]);
+    const pricey = { ...claude, usage: { ...claude.usage, costUsd: 0.25, cachedInputTokens: 7 } };
+    expect(compareParityCells(claude, pricey).diffs.map((d) => d.field)).toEqual(["usage.cachedInputTokens", "usage.costUsd"]);
+    const jitter = { ...claude, usage: { ...claude.usage, costUsd: claude.usage.costUsd + 1e-12 } };
+    expect(compareParityCells(claude, jitter).ok).toBe(true);
+
+    const allowed = compareParityCells(claude, doubled, [
+      { kind: "usage", field: "usage.inputTokens", reason: "doubled fixture" },
+      { kind: "usage", field: "usage.outputTokens", reason: "doubled fixture" },
+    ]);
+    expect(allowed.ok).toBe(true);
+    expect(allowed.suppressed.map((d) => d.field)).toEqual(["usage.inputTokens", "usage.outputTokens"]);
+    const partial = compareParityCells(claude, doubled, [{ kind: "usage", field: "usage.inputTokens", reason: "x" }]);
+    expect(partial.diffs.map((d) => d.field)).toEqual(["usage.outputTokens"]);
+  });
 });

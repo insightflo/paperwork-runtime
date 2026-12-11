@@ -30,16 +30,24 @@ export interface ParityCellResult {
 }
 
 export interface ParityDiffEntry {
-  /** `rowCount`, `kind:<entryKind>`, or `grammarViolations`. */
+  /** `rowCount`, `kind:<entryKind>`, `grammarViolations`, or `usage.<field>`. */
   field: string;
+  /** Set to `"usage"` for usage drift entries (`field` is then `usage.<field>`). */
+  kind?: "usage";
   baseline: number;
   candidate: number;
 }
 
 export interface ParityAllowlistEntry {
+  /** Matches `ParityDiffEntry.field`, e.g. `usage.inputTokens`. */
   field: string;
+  /** Optional discriminator; `"usage"` entries must use a `usage.<field>` field. */
+  kind?: "usage";
   reason: string;
 }
+
+const USAGE_FIELDS = ["inputTokens", "outputTokens", "cachedInputTokens", "costUsd"] as const;
+const COST_USD_TOLERANCE = 1e-9;
 
 export interface ParityComparison {
   ok: boolean;
@@ -131,6 +139,13 @@ export function compareParityCells(
       baseline: baseline.grammarViolationCount,
       candidate: candidate.grammarViolationCount,
     });
+  }
+
+  for (const name of USAGE_FIELDS) {
+    const base = baseline.usage[name];
+    const cand = candidate.usage[name];
+    const drifted = name === "costUsd" ? Math.abs(base - cand) > COST_USD_TOLERANCE : base !== cand;
+    if (drifted) found.push({ field: `usage.${name}`, kind: "usage", baseline: base, candidate: cand });
   }
 
   const reasons = new Map(allowlist.map((entry) => [entry.field, entry.reason]));

@@ -104,7 +104,19 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 function isOptionalNumber(value: unknown): boolean {
-  return value === undefined || (typeof value === "number" && Number.isFinite(value));
+  return value === undefined || isFiniteNumber(value);
+}
+
+function isFiniteNumber(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isOptionalNonEmptyString(value: unknown): boolean {
+  return value === undefined || isNonEmptyString(value);
 }
 
 /** Lightweight runtime guard; validates the fields the assembler relies on. */
@@ -131,16 +143,21 @@ export function isThreadDelta(value: unknown): value is ThreadDelta {
         typeof value.text === "string"
       );
     case "item.completed":
-      return isNonEmptyString(value.itemKey) && isOptionalNumber(value.exitCode);
+      return (
+        isNonEmptyString(value.itemKey) &&
+        isOptionalNonEmptyString(value.status) &&
+        isOptionalNumber(value.exitCode)
+      );
     case "usage.reported":
       return (
         isOptionalNumber(value.inputTokens) &&
         isOptionalNumber(value.outputTokens) &&
         isOptionalNumber(value.cachedInputTokens) &&
-        isOptionalNumber(value.costUsd)
+        isOptionalNumber(value.costUsd) &&
+        [value.inputTokens, value.outputTokens, value.cachedInputTokens, value.costUsd].some(isFiniteNumber)
       );
     case "error.raised":
-      return typeof value.message === "string";
+      return typeof value.message === "string" && isOptionalString(value.code);
     default:
       return false;
   }
