@@ -141,3 +141,33 @@ export type {
   BuildThinAdapterBaseEnvInput,
   ThinAdapterBaseEnvResult,
 } from "./thin-adapter-env.js";
+export {
+  THREAD_DELTA_NOTIFICATION_METHOD,
+  THREAD_DELTA_KEY_SEPARATOR,
+  ASSEMBLER_GRAMMAR_VERSION,
+  DELTA_ITEM_SHAPES,
+  DELTA_TEXT_CHANNELS,
+  isThreadDelta,
+  formatDeltaItemKey,
+  parseDeltaItemKey,
+} from "./provider-bridge/delta-types.js";
+export type {
+  DeltaItemKey,
+  DeltaItemShape,
+  DeltaOutputChannel,
+  DeltaTextChannel,
+  DeltaTurnStatus,
+  ThreadDelta,
+  ThreadDeltaKind,
+  TranscriptDeltaEvent,
+} from "./provider-bridge/delta-types.js";
+export { TranscriptEventGrammar } from "./provider-bridge/event-grammar.js";
+export type { GrammarViolation, GrammarViolationCode } from "./provider-bridge/event-grammar.js";
+export { TEXT_DELTA_FLUSH_MS, createDeltaAssembler, diffCumulativeText } from "./provider-bridge/delta-assembler.js";
+export type {
+  AssembledUsage,
+  CumulativeTextDiff,
+  DeltaAssembler,
+  DeltaAssemblerOptions,
+  DeltaAssemblerSnapshot,
+} from "./provider-bridge/delta-assembler.js";
