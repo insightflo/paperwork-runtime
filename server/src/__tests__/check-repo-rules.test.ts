@@ -1,7 +1,7 @@
 // Portions adapted from get-bb/bb (scripts/check-repo-rules.mjs @ 34bc22724fca) under the MIT License.
 // Copyright (c) 2026 Michael Yong — see THIRD_PARTY_LICENSES.md §5.
 // SPDX-License-Identifier: AGPL-3.0-only AND MIT
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,19 +9,16 @@ import { afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error -- plain .mjs script without type declarations
 import * as rules from "../../../scripts/check-repo-rules.mjs";
 
-const { RULES, scan, compare, compareAgainstBaseBaseline, runSelfTest } = rules as {
+type Counts = Record<string, Record<string, number>>;
+type Problems = Array<{ kind: string; message: string }>;
+type Delta = { bootstrap: boolean; problems: Problems; notice: string | null };
+const { RULES, scan, compare, compareAgainstBaseBaseline, runSelfTest, readBaseBaseline } = rules as {
   RULES: Array<{ id: string }>;
-  scan: (root: string) => { counts: Record<string, Record<string, number>>; hits: unknown[] };
-  compare: (
-    counts: Record<string, Record<string, number>>,
-    baseline: Record<string, Record<string, number>>,
-  ) => Array<{ kind: string; message: string }>;
-  compareAgainstBaseBaseline: (
-    head: Record<string, Record<string, number>>,
-    base: Record<string, Record<string, number>> | null,
-    ref?: string,
-  ) => { bootstrap: boolean; problems: Array<{ kind: string; message: string }>; notice: string | null };
+  scan: (root: string) => { counts: Counts; hits: unknown[] };
+  compare: (counts: Counts, baseline: Counts) => Problems;
+  compareAgainstBaseBaseline: (h: Counts, b: Counts | null, ref?: string) => Delta;
   runSelfTest: () => { ok: boolean; failures: string[] };
+  readBaseBaseline: (root: string, ref: string) => Record<string, unknown> | null;
 };
 
 const sandbox = mkdtempSync(join(tmpdir(), "repo-rules-"));
@@ -106,9 +103,7 @@ describe("check-repo-rules compareAgainstBaseBaseline", () => {
     const result = compareAgainstBaseBaseline(head, null, "origin/main");
     expect(result.bootstrap).toBe(true);
     expect(result.problems).toEqual([]);
-    expect(result.notice).toBe(
-      "bootstrap mode: scripts/repo-rules-baseline.json absent at origin/main",
-    );
+    expect(result.notice).toBe("bootstrap mode: scripts/repo-rules-baseline.json absent at origin/main");
   });
 
   it("rejects raising the baseline when the base ref has one", () => {
@@ -124,9 +119,7 @@ describe("check-repo-rules compareAgainstBaseBaseline", () => {
 
   it("allows an unchanged or lowered baseline", () => {
     expect(compareAgainstBaseBaseline(head, head).problems).toEqual([]);
-    expect(
-      compareAgainstBaseBaseline({ "no-css-scope": { "ui/src/a.css": 1 } }, head).problems,
-    ).toEqual([]);
+    expect(compareAgainstBaseBaseline({ "no-css-scope": { "ui/src/a.css": 1 } }, head).problems).toEqual([]);
   });
 });
 
@@ -135,5 +128,47 @@ describe("check-repo-rules runSelfTest", () => {
     const result = runSelfTest();
     expect(result.failures).toEqual([]);
     expect(result.ok).toBe(true);
+  });
+});
+
+const BASELINE = "scripts/repo-rules-baseline.json";
+function commitAll(root: string): void {
+  const run = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: root });
+  run("add", "-A");
+  run("commit", "-q", "-m", "c");
+}
+function runCheck(root: string, ...args: string[]) {
+  const script = join(__dirname, "../../../scripts/check-repo-rules.mjs");
+  return spawnSync(process.execPath, [script, ...args], { env: { ...process.env, PAPERWORK_REPO_RULES_ROOT: root }, encoding: "utf8" });
+}
+
+describe("check-repo-rules fail-closed baseline handling", () => {
+  it("returns null only when absent at the base ref; parses valid; rejects a bad ref", () => {
+    const absent = makeRepo("base-absent", { "README.md": "x\n" });
+    commitAll(absent);
+    expect(readBaseBaseline(absent, "HEAD")).toBeNull();
+    const valid = makeRepo("base-valid", { [BASELINE]: '{"no-css-scope":{}}\n' });
+    commitAll(valid);
+    expect(readBaseBaseline(valid, "HEAD")).toEqual({ "no-css-scope": {} });
+    expect(() => readBaseBaseline(valid, "no-such-ref")).toThrow(/does not resolve/);
+  });
+
+  it("throws on corrupt or non-object JSON at the base ref instead of bootstrapping", () => {
+    for (const [name, text] of [["corrupt", "{not json"], ["array", "[]"], ["empty", ""]] as const) {
+      const root = makeRepo(`base-${name}`, { [BASELINE]: text });
+      commitAll(root);
+      expect(() => readBaseBaseline(root, "HEAD")).toThrow(/missing or corrupt/);
+    }
+  });
+
+  it("fails loudly in check mode when the local baseline is missing, even at zero live violations", () => {
+    const result = runCheck(makeRepo("local-missing", { "README.md": "x\n" }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("missing or corrupt scripts/repo-rules-baseline.json");
+  });
+
+  it("fails in check mode on a corrupt local baseline; --write still bootstraps", () => {
+    const root = makeRepo("local-corrupt", { [BASELINE]: "{oops" });
+    expect([runCheck(root).status, runCheck(root, "--write").status, runCheck(root).status]).toEqual([1, 0, 0]);
   });
 });

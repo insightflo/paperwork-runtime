@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only AND MIT
 //
 // Zero-dependency browser init script. Install it with `context.addInitScript` BEFORE the
-// page's React bundle runs: it registers a minimal __REACT_DEVTOOLS_GLOBAL_HOOK__ that
+// page's React bundle runs: it registers (or safely wraps an existing) __REACT_DEVTOOLS_GLOBAL_HOOK__ that
 // records every fiber that performed work in each commit, then exposes
 // window.__renderProbe.{reset, report, settle, activeNonCompositedAnimations}.
 (() => {
@@ -76,31 +76,51 @@
     }
   }
 
-  let nextRendererId = 1;
-  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-    renderers: new Map(),
-    supportsFiber: true,
-    checkDCE() {},
-    inject(renderer) {
-      const id = nextRendererId++;
-      this.renderers.set(id, renderer);
-      return id;
-    },
-    onScheduleFiberRoot() {},
-    onCommitFiberRoot(_id, root) {
-      try {
-        state.commits += 1;
-        state.commitsSinceLoad += 1;
-        state.lastCommitAt = performance.now();
-        collect(root.current);
-      } catch (error) {
-        state.errors.push(String(error));
-      }
-    },
-    onCommitFiberUnmount() {},
-    onPostCommitFiberRoot() {},
-    setStrictMode() {},
-  };
+  function recordCommit(root) {
+    try {
+      state.commits += 1;
+      state.commitsSinceLoad += 1;
+      state.lastCommitAt = performance.now();
+      collect(root.current);
+    } catch (error) {
+      state.errors.push(String(error));
+    }
+  }
+
+  // Install a fresh hook only when none exists. An existing hook (React DevTools, another
+  // init script) keeps its object identity, `renderers` Map and handlers: `inject` and
+  // `onCommitFiberRoot` are wrapped so the original runs too and its return value wins.
+  const PROBE_WRAPPED = Symbol.for("paperwork.renderProbe.wrapped");
+  const NOOP_METHODS = ["checkDCE", "onScheduleFiberRoot", "onCommitFiberUnmount", "onPostCommitFiberRoot", "setStrictMode"];
+  function installHook() {
+    let hook = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    if (hook === null || hook === undefined || typeof hook !== "object") {
+      hook = { renderers: new Map(), supportsFiber: true };
+      window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = hook;
+    }
+    if (hook[PROBE_WRAPPED] === true) return;
+    try {
+      const originalInject = hook.inject;
+      const originalCommit = hook.onCommitFiberRoot;
+      if (!(hook.renderers instanceof Map)) hook.renderers = new Map();
+      if (hook.supportsFiber === undefined) hook.supportsFiber = true;
+      hook.inject = function (...args) {
+        if (typeof originalInject === "function") return originalInject.apply(this, args);
+        const id = this.renderers.size + 1;
+        this.renderers.set(id, args[0]);
+        return id;
+      };
+      hook.onCommitFiberRoot = function (...args) {
+        recordCommit(args[1]);
+        return typeof originalCommit === "function" ? originalCommit.apply(this, args) : undefined;
+      };
+      for (const name of NOOP_METHODS) if (typeof hook[name] !== "function") hook[name] = () => {};
+      Object.defineProperty(hook, PROBE_WRAPPED, { value: true });
+    } catch (error) {
+      state.errors.push(`hook wrap failed: ${String(error)}`);
+    }
+  }
+  installHook();
 
   function locate(render) {
     const node = render.nodes[0];

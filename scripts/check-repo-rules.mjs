@@ -194,20 +194,37 @@ export function runSelfTest() {
   return { ok: failures.length === 0, total: cases.length, failures };
 }
 
-function readBaseBaseline(root, baseRef) {
-  const git = (args) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+function parseBaseline(read, label) {
+  let parsed = null;
   try {
-    git(["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`]);
-  } catch {
-    throw new Error(`--base ref ${baseRef} does not resolve to a commit`);
+    parsed = JSON.parse(read());
+  } catch {}
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`missing or corrupt ${BASELINE_REL} (${label}): absent or not a JSON object`);
   }
-  try {
-    return JSON.parse(git(["show", `${baseRef}:${BASELINE_REL}`]));
-  } catch {
-    return null;
-  }
+  return parsed;
 }
+
+/** null ONLY when the file is genuinely absent at <baseRef> (bootstrap); corrupt/unreadable throws. */
+export function readBaseBaseline(root, baseRef) {
+  const git = (args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const exists = (spec) => {
+    try {
+      git(["cat-file", "-e", spec]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!exists(`${baseRef}^{commit}`)) throw new Error(`--base ref ${baseRef} does not resolve to a commit`);
+  const spec = `${baseRef}:${BASELINE_REL}`;
+  return exists(spec) ? parseBaseline(() => git(["show", spec]), baseRef) : null;
+}
+
+/** Check mode: an absent or corrupt local baseline is a hard failure, never `{}`. */
+export const readLocalBaseline = (path) =>
+  parseBaseline(() => readFileSync(path, "utf8"), "working tree");
 
 function main() {
   const argv = process.argv.slice(2);
@@ -233,14 +250,11 @@ function main() {
     return 0;
   }
 
-  let committed = {};
-  try {
-    committed = JSON.parse(readFileSync(baselinePath, "utf8"));
-  } catch {
-    committed = {};
-  }
-
   if (argv.includes("--write")) {
+    let committed = {};
+    try {
+      committed = readLocalBaseline(baselinePath);
+    } catch {}
     const increases = compare(counts, committed).filter((problem) => problem.kind === "new");
     if (increases.length > 0 && !argv.includes("--allow-increase")) {
       for (const problem of increases) console.error(problem.message);
@@ -253,18 +267,17 @@ function main() {
     return 0;
   }
 
-  const problems = compare(counts, committed);
-  if (baseRef) {
-    let baseBaseline;
-    try {
-      baseBaseline = readBaseBaseline(root, baseRef);
-    } catch (error) {
-      console.error(error.message);
-      return 1;
+  const problems = [];
+  try {
+    const committed = readLocalBaseline(baselinePath);
+    problems.push(...compare(counts, committed));
+    if (baseRef) {
+      const delta = compareAgainstBaseBaseline(committed, readBaseBaseline(root, baseRef), baseRef);
+      if (delta.notice) console.log(delta.notice);
+      problems.push(...delta.problems);
     }
-    const delta = compareAgainstBaseBaseline(committed, baseBaseline, baseRef);
-    if (delta.notice) console.log(delta.notice);
-    problems.push(...delta.problems);
+  } catch (error) {
+    return console.error(error.message), 1;
   }
   if (problems.length === 0) {
     console.log("Repo rules: OK");
