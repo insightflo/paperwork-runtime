@@ -18,6 +18,7 @@ import { postEndpointTaskThreadReply } from "../services/endpoint-task-thread-re
 import { endpointWakeRoutes } from "./endpoint-wake-routes.js";
 import { triggerEndpointWakeWebhook } from "../services/endpoint-wake-webhook.js";
 import { dpopRequestUrl, validatePairingDpopEnrollment, verifyEndpointDpopRequest } from "../services/endpoint-bot-dpop.js";
+import { enqueueEndpointTaskSchema, gateEndpointTaskEnqueue } from "../services/endpoint-command-approval.js";
 
 const emitEndpoint = (companyId: string, deviceId: string, action: string, taskId?: string, extra?: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type: "endpoint.task.updated", payload: { deviceId, action, ...(taskId ? { taskId } : {}), ...(extra ?? {}) } });
@@ -43,10 +44,6 @@ const heartbeatInput = z.object({
 const pollInput = z.object({ companyId: z.string().min(1).optional(), limit: z.number().int().positive().optional() }).strict();
 const ackInput = z.object({
   companyId: z.string().min(1).optional(), ok: z.boolean(), output: z.string().optional(), error: z.string().optional(),
-}).strict();
-const taskInput = z.object({
-  kind: z.enum(["read_file", "write_file", "list_dir", "shell_exec"]), targetPath: z.string().min(1),
-  command: z.string().min(1).optional(), args: z.array(z.string()).optional(),
 }).strict();
 const folderUpdateInput = z.object({ allowedFolders: z.array(folder).max(64) }).strict();
 const taskIdParam = z.string().trim().min(1).max(128);
@@ -105,9 +102,7 @@ async function requireDevice(req: Request, service: EndpointBotPairingService | 
   const headerCompany = req.get("x-company-id"), payloadCompany = bodyCompanyId(req);
   const companyId = headerCompany || payloadCompany;
   const match = /^Bearer ([^\s]+)$/i.exec(req.get("authorization") ?? "");
-  if (!companyId?.trim() || (headerCompany && payloadCompany && headerCompany !== payloadCompany) || !match) {
-    throw unauthorized("Invalid device credentials");
-  }
+  if (!companyId?.trim() || (headerCompany && payloadCompany && headerCompany !== payloadCompany) || !match) throw unauthorized("Invalid device credentials");
   const bound = await serviceCall(() => service.verifyDeviceBinding({ companyId, deviceId, token: match[1] }));
   if (!bound) throw unauthorized("Invalid device credentials");
   const dpop = verifyEndpointDpopRequest({ method: req.method, url: dpopRequestUrl(req), accessToken: match[1],
@@ -139,8 +134,7 @@ function dbService(db: Db) {
   return {
     listEndpoints: bind(listEndpointsDb), issuePairingCode: bind(issuePairingCodeDb),
     completePairing: async (input: Parameters<typeof completePairing>[0]) => {
-      const paired = await completePairing(input);
-      return { ...paired, tokenPreview: `sha256:${createHash("sha256").update(paired.deviceToken).digest("hex").slice(0, 8)}` };
+      const paired = await completePairing(input); return { ...paired, tokenPreview: `sha256:${createHash("sha256").update(paired.deviceToken).digest("hex").slice(0, 8)}` };
     },
     verifyDeviceBinding: bind(verifyDeviceBindingDb), recordHeartbeat: bind(recordHeartbeatDb),
     enqueueLocalTask: bind(enqueueLocalTaskDb), pollPendingTasks: bind(pollPendingTasksDb),
@@ -160,8 +154,8 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   }
 
   // 감사 이벤트를 마스킹 스토어에 기록한다. botName은 페어링 레코드에서 표시용으로만 조회한다.
-  async function auditTask(companyId: string, deviceId: string, outcome: EndpointAuditOutcome,
-    task: { taskId?: string; kind?: string; targetPath?: string }, summary: string, actorId?: string): Promise<string | undefined> {
+  async function auditTask(companyId: string, deviceId: string, outcome: EndpointAuditOutcome, task: { taskId?: string; kind?: string; targetPath?: string },
+    summary: string, actorId?: string): Promise<string | undefined> {
     const bot = await serviceCall(() => service.listEndpoints(companyId)).then((r) => r.find((e) => e.deviceId === deviceId)?.botName).catch(() => undefined);
     await audit.record({
       id: randomUUID(), companyId, deviceId, botName: bot ?? "unknown",
@@ -203,31 +197,33 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const allowedFolders = canonicalizeFolderGrants(body.allowedFolders);
     const updated = await serviceCall(() => service.updateEndpointFolders(companyId, deviceId, allowedFolders));
     if (!updated) throw notFound("Endpoint or task not found");
-    if (db) await recordEndpointAdminActivity(db, {
-      companyId, deviceId, action: "endpoint_bot.folders_updated", actorId: auditActorId(req),
-      details: { allowedFolders: updated.allowedFolders },
-    });
+    if (db) await recordEndpointAdminActivity(db, { companyId, deviceId, action: "endpoint_bot.folders_updated", actorId: auditActorId(req), details: { allowedFolders: updated.allowedFolders } });
     emitEndpoint(companyId, deviceId, "folders_updated");
     res.json(publicEndpoint(updated));
   }));
   router.post("/companies/:companyId/endpoints/:deviceId/tasks", run(async (req, res) => {
     const companyId = param(req, "companyId"), deviceId = param(req, "deviceId");
     await requireBoardWrite(req, companyId);
-    const body = parse(taskInput, req.body);
+    const body = parse(enqueueEndpointTaskSchema, req.body);
     try {
-      const task = await serviceCall(() => service.enqueueLocalTask({
-        companyId, deviceId, kind: body.kind, targetPath: body.targetPath, command: body.command, args: body.args,
-      }));
+      // 3-stage bridge: hard Deny -> 403, RequireApproval -> 202 approval card, Allow/approved grant -> 201 (with bound attestation).
+      const gate = await gateEndpointTaskEnqueue({ db, companyId, deviceId, body, actorId: auditActorId(req) ?? null,
+        enqueue: () => serviceCall(() => service.enqueueLocalTask({ companyId, deviceId, kind: body.kind, targetPath: body.targetPath, command: body.command, args: body.args })) });
+      if (gate.outcome === "deny") throw forbidden(gate.reason);
+      if (gate.outcome === "approval_required") {
+        res.status(202).json({ status: "approval_required", approvalId: gate.approvalId, choices: gate.choices, reason: gate.reason });
+        return;
+      }
+      const task = gate.task;
       const notified = globalBotTerminalWsRegistry.notifyEndpointTaskAvailable(companyId, deviceId, task.taskId);
       if (!notified && db) void triggerEndpointWakeWebhook(db, { companyId, deviceId, reason: "task_enqueued", actorId: auditActorId(req) ?? null }).catch(() => {});
       await auditTask(companyId, deviceId, "enqueued", task,
         `enqueued ${body.kind} ${body.targetPath}${body.command ? ` via ${body.command}` : ""}`, auditActorId(req));
       emitEndpoint(companyId, deviceId, "task_queued", task.taskId);
-      res.status(201).json(task);
+      res.status(201).json(gate.attestation ? { ...task, approvalAttestation: gate.attestation } : task);
     } catch (error) {
       if (error instanceof HttpError && error.status === 403) {
-        await auditTask(companyId, deviceId, "denied", body,
-          `denied ${body.kind} ${body.targetPath} (folder policy)`, auditActorId(req));
+        await auditTask(companyId, deviceId, "denied", body, `denied ${body.kind} ${body.targetPath} (${error.message})`, auditActorId(req));
       }
       throw error;
     }
@@ -239,9 +235,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
     const exists = (await serviceCall(() => service.listEndpoints(companyId))).some((e) => e.deviceId === deviceId);
     if (!exists) throw notFound("Endpoint or task not found");
     const notified = globalBotTerminalWsRegistry.cancelEndpointTask(companyId, deviceId, taskId);
-    if (db) await recordEndpointAdminActivity(db, {
-      companyId, deviceId, action: "endpoint_bot.task_cancelled", actorId: auditActorId(req), details: { taskId, notified },
-    });
+    if (db) await recordEndpointAdminActivity(db, { companyId, deviceId, action: "endpoint_bot.task_cancelled", actorId: auditActorId(req), details: { taskId, notified } });
     emitEndpoint(companyId, deviceId, "task_cancelled", taskId, { notified });
     res.json({ cancelled: true, deviceId, taskId, notified });
   }));
@@ -259,9 +253,7 @@ export function endpointBotRoutes(store?: EndpointBotPairingStore, auditStore?: 
   router.post("/endpoints/:deviceId/heartbeat", run(async (req, res) => {
     const deviceId = param(req, "deviceId"), companyId = await requireDevice(req, service, deviceId);
     const body = parse(heartbeatInput, req.body);
-    res.json(publicEndpoint(await serviceCall(() => service.recordHeartbeat({
-      companyId, deviceId, detectedClis: body.detectedClis, pendingOutboxCount: body.pendingOutboxCount,
-    }))));
+    res.json(publicEndpoint(await serviceCall(() => service.recordHeartbeat({ companyId, deviceId, detectedClis: body.detectedClis, pendingOutboxCount: body.pendingOutboxCount }))));
   }));
   router.post("/endpoints/:deviceId/tasks/poll", run(async (req, res) => {
     const deviceId = param(req, "deviceId"), companyId = await requireDevice(req, service, deviceId);

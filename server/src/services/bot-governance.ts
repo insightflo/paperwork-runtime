@@ -1,3 +1,5 @@
+import { evaluateEndpointCommandGuard, type EndpointCommandGuardInput, type EndpointCommandGuardVerdict } from "./endpoint-command-approval.js";
+
 export type CallerRole = "owner" | "admin" | "member" | "viewer";
 export type BotKind = "personal" | "team" | "company";
 export type CallableBy = "self_only" | "team" | "company";
@@ -220,6 +222,15 @@ export function evaluateTerminalCommand(input: TerminalCommandInput): Governance
   if (source.callerRole === "owner") return decision(true, "allowed");
   if ((source.callerRole === "admin" || source.callerRole === "member") && teamId !== null && callerTeamId === teamId) return decision(true, "allowed");
   return deny("worker_node_access_denied");
+}
+
+/** Same shape validation as evaluateTerminalCommand, then the server command-guard mirror; invalid input never auto-allows. */
+export function evaluateEndpointCommandGuardPolicy(input: EndpointCommandGuardInput): EndpointCommandGuardVerdict {
+  const source = asRecord(input);
+  if (!source || !keysMatch(source, ["command"], ["cwd", "grantedRoots", "requestContext", "registeredDropins"]) || typeof source.command !== "string") {
+    return { effect: "RequireApproval", reasonPrefix: "invalid_input", reason: "invalid_input" };
+  }
+  return evaluateEndpointCommandGuard(source as unknown as EndpointCommandGuardInput);
 }
 
 export function evaluateChannelInvoke(input: ChannelInvokeInput): ChannelDecision {
