@@ -171,3 +171,26 @@ export type {
   DeltaAssemblerOptions,
   DeltaAssemblerSnapshot,
 } from "./provider-bridge/delta-assembler.js";
+export {
+  SCRIPTED_ECHO_ADAPTER_TYPE,
+  createScriptedEchoAdapter,
+  parseScriptedEchoDeltaLine,
+  parseScriptedEchoPlainLine,
+  parseScriptedEchoStdout,
+  planScriptedEchoLines,
+} from "./provider-parity/scripted-echo-adapter.js";
+export type {
+  PlannedLine,
+  ScriptedEchoOptions,
+  ScriptedEchoParseResult,
+  ScriptedEchoStep,
+} from "./provider-parity/scripted-echo-adapter.js";
+export { compareParityCells, countParityInputs, runParityCell, runParityCellSpec } from "./provider-parity/parity-harness.js";
+export type {
+  ParityAllowlistEntry,
+  ParityCellResult,
+  ParityCellSpec,
+  ParityComparison,
+  ParityDiffEntry,
+  ParityLeg,
+} from "./provider-parity/parity-harness.js";
