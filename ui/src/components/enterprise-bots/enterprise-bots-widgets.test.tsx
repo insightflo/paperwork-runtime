@@ -220,32 +220,33 @@ describe("CapabilityMatrix", () => {
     const onSave = vi.fn();
     await render(<CapabilityMatrix capabilities={initialRules} canAdmin={true} onSave={onSave} />);
 
-    const saveBtn = container.querySelector<HTMLButtonElement>("[data-save-matrix]")!;
-    expect(saveBtn.disabled).toBe(true);
+    expect(container.querySelector("[data-save-matrix]")).toBeNull();
     expect(container.querySelector("[data-dirty-badge]")).toBeNull();
 
-    // Edit callableBy on web.search
-    const callableSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="Callable by for web.search"]',
+    // Edit dataScope/callableBy on web.search
+    const scopeSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Data scope for web.search"]',
     )!;
-    await setInputValue(callableSelect, "team");
+    await setInputValue(scopeSelect, "team");
 
     // Toggle requiresApproval on web.search
     await click(container.querySelector('button[aria-label="Requires approval for web.search"]'));
 
-    // Add a new capability row
-    const addInput = container.querySelector<HTMLInputElement>('input[aria-label="New capability key"]')!;
+    // Add a new custom capability row
+    await setInputValue(container.querySelector<HTMLSelectElement>('select[aria-label="표준 기능 선택"]')!, "__custom__");
+    const addInput = container.querySelector<HTMLInputElement>('input[aria-label="직접 기능 키 입력"]')!;
     await setInputValue(addInput, "docs.summarize");
     await act(async () => {
       container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
-    expect(container.querySelector("[data-dirty-badge]")?.textContent).toContain("2 unsaved changes");
+    expect(container.querySelector("[data-dirty-badge]")?.textContent).toContain("변경 2건");
+    const saveBtn = container.querySelector<HTMLButtonElement>("[data-save-matrix]")!;
     expect(saveBtn.disabled).toBe(false);
 
     await click(saveBtn);
     expect(onSave).toHaveBeenCalledWith([
-      { capabilityKey: "web.search", callableBy: "team", dataScope: "company", requiresApproval: true },
+      { capabilityKey: "web.search", callableBy: "team", dataScope: "team", requiresApproval: true },
       { capabilityKey: "mail.triage", callableBy: "self_only", dataScope: "self", requiresApproval: true },
       { capabilityKey: "docs.summarize", callableBy: "team", dataScope: "team", requiresApproval: false },
     ]);
@@ -255,13 +256,13 @@ describe("CapabilityMatrix", () => {
     const onSave = vi.fn();
     await render(<CapabilityMatrix capabilities={initialRules} canAdmin={false} onSave={onSave} />);
 
-    expect(container.querySelector("[data-readonly-hint]")?.textContent).toContain("Admin only");
-    expect(container.querySelector<HTMLButtonElement>("[data-save-matrix]")?.disabled).toBe(true);
+    expect(container.querySelector("[data-readonly-hint]")?.textContent).toContain("관리자 전용");
+    expect(container.querySelector("[data-save-matrix]")).toBeNull();
     expect(
-      container.querySelector<HTMLSelectElement>('select[aria-label="Callable by for web.search"]')?.disabled,
+      container.querySelector<HTMLSelectElement>('select[aria-label="Data scope for web.search"]')?.disabled,
     ).toBe(true);
     expect(
-      container.querySelector<HTMLInputElement>('input[aria-label="New capability key"]')?.disabled,
+      container.querySelector<HTMLSelectElement>('select[aria-label="표준 기능 선택"]')?.disabled,
     ).toBe(true);
   });
 });

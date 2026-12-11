@@ -273,7 +273,7 @@ describe("ApprovalQueueDrawer", () => {
     const foreignCard = container.querySelector("[data-approval-card='pa2']")!;
     expect(ownedCard.querySelector("[data-permission-locked]")).toBeNull();
     expect(foreignCard.querySelector("[data-permission-locked]")?.textContent).toContain(
-      "Owner or admin required",
+      "소유자(Sam)만 승인할 수 있습니다",
     );
   });
 });

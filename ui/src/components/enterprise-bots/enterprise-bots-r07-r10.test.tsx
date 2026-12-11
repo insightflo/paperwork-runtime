@@ -196,7 +196,7 @@ describe("Bot-10R Track B R07–R10: RBAC, Approvals, Telemetry/Audit, and A11y"
     expect(cardEls.every((el) => el.tagName === "BUTTON" && el.getAttribute("type") === "button")).toBe(true);
   });
 
-  it("contains CapabilityMatrix sr-only header inside relative overflow-x-auto scroll wrapper (390px mobile overflow guard)", async () => {
+  it("contains CapabilityMatrix 2-line ledger rows inside relative overflow-x-auto scroll wrapper (390px mobile overflow guard)", async () => {
     await render(
       <CapabilityMatrix
         capabilities={[{ capabilityKey: "web.search", callableBy: "team", dataScope: "team", requiresApproval: false }]}
@@ -205,14 +205,15 @@ describe("Bot-10R Track B R07–R10: RBAC, Approvals, Telemetry/Audit, and A11y"
         onSave={vi.fn()}
       />,
     );
-    const table = host.querySelector("table");
-    expect(table).toBeTruthy();
-    const scrollWrapper = table!.parentElement;
+    expect(host.querySelector("table")).toBeNull();
+    const scrollWrapper = host.querySelector("[data-capability-scroll]");
     expect(scrollWrapper).toBeTruthy();
     expect(scrollWrapper!.classList.contains("relative")).toBe(true);
     expect(scrollWrapper!.classList.contains("overflow-x-auto")).toBe(true);
-    const srOnly = table!.querySelector("th .sr-only");
-    expect(srOnly?.textContent).toBe("Remove");
-    expect(srOnly!.closest("th")!.classList.contains("relative")).toBe(true);
+    const row = scrollWrapper!.querySelector('[data-capability-row="web.search"]');
+    expect(row).toBeTruthy();
+    expect(row!.querySelector('button[aria-label="Remove web.search"]')).toBeTruthy();
+    expect(row!.textContent).toContain("웹 검색");
+    expect(row!.textContent).not.toMatch(/\b(self_only|req|auto)\b/);
   });
 });

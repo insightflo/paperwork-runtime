@@ -38,18 +38,18 @@ describe("Endpoint card accessibility", () => {
   it("keeps icon actions and form fields named, with explicit button types", async () => {
     await render(<CapabilityMatrix capabilities={capabilities} canAdmin onSave={vi.fn()} />);
     const fields = [...container.querySelectorAll("input, select, textarea")];
-    expect(fields).toHaveLength(5);
+    expect(fields).toHaveLength(3);
     for (const field of fields) expect(field.getAttribute("aria-label")?.trim()).toBeTruthy();
     const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove docs.search"]')!;
     expect(remove.textContent?.trim()).toBe("");
     for (const button of container.querySelectorAll("button")) {
-      expect(button.getAttribute("type")).toBe(button.textContent?.trim() === "Add" ? "submit" : "button");
+      expect(button.getAttribute("type")).toBe(button.textContent?.trim() === "기능 추가" ? "submit" : "button");
     }
     remove.focus();
     expect(document.activeElement).toBe(remove);
     expect(remove.tabIndex).toBe(0);
     await act(async () => remove.click());
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("1 unsaved change");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("변경 1건");
     expect(container.querySelector('[data-capability-row="docs.search"]')).toBeNull();
   });
 
@@ -57,12 +57,12 @@ describe("Endpoint card accessibility", () => {
     await render(<CapabilityMatrix capabilities={capabilities} canAdmin onSave={vi.fn()} />);
     const region = container.querySelector('[aria-live="polite"]')!;
     expect(region.getAttribute("aria-atomic")).toBe("true");
-    expect(region.textContent).not.toContain("unsaved");
+    expect(region.textContent).not.toContain("변경 ");
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[role="switch"]')!.click();
     });
     expect(container.querySelector('[aria-live="polite"]')).toBe(region);
-    expect(region.textContent).toContain("1 unsaved change");
+    expect(region.textContent).toContain("변경 1건");
   });
 
   it("announces form validation errors", async () => {
@@ -70,7 +70,7 @@ describe("Endpoint card accessibility", () => {
     await act(async () => {
       container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Enter a capability key.");
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("추가할 기능을 선택하거나 입력하세요.");
   });
 
   it("announces pairing and copy feedback without including the token in the status region", async () => {
