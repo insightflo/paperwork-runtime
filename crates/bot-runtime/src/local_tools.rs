@@ -212,8 +212,8 @@ pub fn run_local_shell(
     let stderr_bytes = stderr_thread.join().map_err(|_| "shell_output_join_failed".to_string())?;
     Ok(ShellExecResult {
         exit_code: status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        stdout: crate::line_redactor::redact_output_bytes(&stdout_bytes),
+        stderr: crate::line_redactor::redact_output_bytes(&stderr_bytes),
         timed_out,
     })
 }
