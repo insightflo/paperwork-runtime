@@ -138,6 +138,7 @@ describe("EndpointBotStatusList", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
 
     await render(<EndpointBotStatusList endpoints={[mac]} onRevoke={vi.fn()} />);
+    await act(async () => { host.querySelector<HTMLButtonElement>(`button[aria-label="${mac.botName} 연결 점검"]`)!.click(); });
     const copyBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${mac.botName} 진단 명령 복사"]`)!;
     await act(async () => { copyBtn.click(); });
     expect(writeText).toHaveBeenCalledWith("paperwork-bot endpoint-doctor");
@@ -147,6 +148,42 @@ describe("EndpointBotStatusList", () => {
     await act(async () => { copyBtn.click(); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(copyBtn.textContent).toBe("복사됨");
+  });
+
+  it("hides the endpoint-doctor strip on healthy online devices until 연결 점검 is clicked, but always shows it when offline", async () => {
+    await render(<EndpointBotStatusList endpoints={[mac, windows]} onRevoke={vi.fn()} />);
+    const [online, offline] = Array.from(host.querySelectorAll('ul[aria-label="개인 단말 봇"] > li'));
+    expect(online.textContent).not.toContain("paperwork-bot endpoint-doctor");
+    expect(offline.textContent).toContain("paperwork-bot endpoint-doctor");
+    expect(offline.querySelector(`button[aria-label="${windows.botName} 연결 점검"]`)).toBeNull();
+    const check = online.querySelector<HTMLButtonElement>(`button[aria-label="${mac.botName} 연결 점검"]`)!;
+    await act(async () => { check.click(); });
+    expect(online.textContent).toContain("paperwork-bot endpoint-doctor");
+    await act(async () => { check.click(); });
+    expect(online.textContent).not.toContain("paperwork-bot endpoint-doctor");
+  });
+
+  it("shows a 작업 실행 button only on online rows and targets the local task card", async () => {
+    const onSelectForTask = vi.fn();
+    const heard = vi.fn();
+    window.addEventListener("paperwork:endpoint-task-target", heard);
+    await render(<EndpointBotStatusList endpoints={[mac, windows]} onRevoke={vi.fn()} onSelectForTask={onSelectForTask} />);
+    expect(host.querySelector(`button[aria-label="${windows.botName} 작업 실행"]`)).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>(`button[aria-label="${mac.botName} 작업 실행"]`)!.click(); });
+    window.removeEventListener("paperwork:endpoint-task-target", heard);
+    expect(onSelectForTask).toHaveBeenCalledWith(mac.deviceId);
+    expect((heard.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ deviceId: mac.deviceId, allowedFolders: mac.allowedFolders });
+  });
+
+  it("renders compact ledger rows with folder count and a Korean wake webhook button", async () => {
+    await render(<EndpointBotStatusList endpoints={[mac]} companyId="company-1" onRevoke={vi.fn()} />);
+    const row = host.querySelector('ul[aria-label="개인 단말 봇"] > li')!;
+    expect(row.textContent).toContain("폴더 2개");
+    expect(row.textContent).toContain("깨우기 웹훅");
+    expect(row.textContent).not.toContain("Wake Webhook");
+    expect(row.querySelector('ul[aria-label="허용된 폴더"]')).toBeNull();
+    await act(async () => { row.querySelector<HTMLButtonElement>(`button[aria-label="${mac.botName} 상세 보기"]`)!.click(); });
+    expect(row.querySelector('ul[aria-label="허용된 폴더"]')).not.toBeNull();
   });
 
   it("dedupes Windows drive folder paths case-insensitively in the folder editor", async () => {
