@@ -1,4 +1,6 @@
+import { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
+import { registerPluginProxyCommand } from "../commands/plugin-proxy.js";
 import {
   PLUGIN_CLI_EXECUTE_TIMEOUT_MS,
   PLUGIN_CLI_FETCH_TIMEOUTS_MS,
@@ -104,5 +106,13 @@ describe("plugin CLI proxy client", () => {
     const echoed = await runPluginCliCommand({ ...base, fetchImpl: (async () => json({ error: `bad ${TOKEN}` }, 500)) as unknown as typeof fetch });
     expect(echoed).toMatchObject({ exitCode: 1 });
     expect(echoed.stderr).not.toContain(TOKEN);
+  });
+});
+
+describe("registerPluginProxyCommand", () => {
+  it("registers on a program without enablePositionalOptions (no startup crash)", () => {
+    const program = new Command();
+    expect(() => registerPluginProxyCommand(program)).not.toThrow();
+    expect(program.commands.map((c) => c.name())).toContain("plugin");
   });
 });

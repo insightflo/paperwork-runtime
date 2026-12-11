@@ -51,8 +51,7 @@ export function registerPluginProxyCommand(program: Command): void {
     program
       .command("plugin <command> [args...]")
       .description("Run a plugin-contributed CLI command via the Paperwork server (company admin only)")
-      .allowUnknownOption()
-      .passThroughOptions()
+      .allowUnknownOption(true)
       .action(async (commandName: string, args: string[], opts: BaseClientOptions) => {
         try {
           process.exitCode = await runPluginProxy(commandName, args, opts);
