@@ -746,10 +746,12 @@ dependencies = [
 name = "paperwork-bot-runtime"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "paperwork-ops-control",
  "paperwork-process-supervisor",
  "paperwork-redactor-core",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-native-certs 0.8.5",
  "rustls-pki-types",
