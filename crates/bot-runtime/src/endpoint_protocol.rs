@@ -92,6 +92,33 @@ pub enum DetectedCli {
         path: Option<String>,
         available: bool,
     },
+    Dropin(DropinDescriptor),
+}
+
+/// Strict shape of an advertised drop-in command (the server's `dropInSpecSchema`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DropinDescriptor {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_approval: Option<bool>,
+}
+
+impl DetectedCli {
+    /// Advertises `descriptor` only when it has the strict drop-in shape and `id == "dropin:<name>"`.
+    #[allow(dead_code)] // used by the runner; path-included test targets skip it
+    pub fn dropin(descriptor: serde_json::Value) -> Option<Self> {
+        let d: DropinDescriptor = serde_json::from_value(descriptor).ok()?;
+        (paperwork_bot_runtime::dropin_commands::is_valid_name(&d.name) && d.id == format!("dropin:{}", d.name)).then_some(Self::Dropin(d))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
