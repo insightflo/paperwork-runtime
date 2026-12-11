@@ -159,3 +159,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 6. facebookincubator/muse-gadget-sdk (Apache License 2.0)
+
+- **Usage**: Selective Apache-2.0-licensed modules adapted into Paperwork as the P0/P1 endpoint security bundle — Wave M1: `command_guard`, `command_guard_scope`, `audit_chain`, `owner_guard`, `secret_wipe`, `endpoint-command-approval`, `no-secret-format-in-logs`; Wave M2: `crash_report`, `tls_root_guard`, `line_redactor`, `dropin_commands`. Apache-2.0 is one-way compatible with the repository-wide `AGPL-3.0-only`; adapted portions remain licensed Apache-2.0 under §4(b) (they are NOT re-licensed).
+- **Copyright**: `Copyright (c) Meta Platforms, Inc. and affiliates.`
+- **Source**: <https://github.com/facebookincubator/muse-gadget-sdk> (pinned commit `9375b45988fd8ddf3cf4eaae10ed5a9f402599a8`)
+- **License**: Apache License, Version 2.0 — full verbatim text in [`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt)
+- **Exclusions**: Strictly excluded from the Apache-2.0 adoption and NOT adopted: `esp32/avatar/` (Jollybot avatar — excluded from Apache-2.0), `esp32/tests/vectors/h264/regress/` (CC-BY-3.0), `muse_font_emoji_16.c` (CC-BY-4.0), bundled fonts (`OFL-1.1`), `web-flasher/vendor/` (`GPL-2.0-or-later`), and `x264` (`GPL-2.0`).
