@@ -144,12 +144,13 @@ impl DropinCommand {
         let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
         let status = status.ok_or("dropin_timeout")?;
         if !status.success() {
-            let tail = crate::token::redact_secrets(String::from_utf8_lossy(&err).trim());
+            let tail = crate::token::redact_secrets(crate::line_redactor::redact_output_bytes(&err).trim());
             return Err(format!("dropin_exit_{}: {}", status.code().unwrap_or(-1), tail.chars().take(200).collect::<String>()));
         }
-        Ok(match serde_json::from_slice::<Value>(&out) {
+        let out = crate::line_redactor::redact_output_bytes(&out);
+        Ok(match serde_json::from_str::<Value>(&out) {
             Ok(v) if v.is_object() => v,
-            _ => json!({ "output": String::from_utf8_lossy(&out) }),
+            _ => json!({ "output": out }),
         })
     }
 }
