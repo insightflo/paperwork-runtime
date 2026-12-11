@@ -8,12 +8,15 @@ import { personalEndpointBots as bots, personalEndpointPairingCodes as codes,
   personalEndpointTasks as tasks } from "@paperwork/db/schema/personal_endpoint_bots";
 import { canonicalizeFolderGrants, createEndpointBotPairingService, createMemoryEndpointBotPairingStore,
   type DetectedCli, type EndpointRecord, type FolderGrant, type LocalTask, type StoredEndpoint } from "./endpoint-bot-pairing.js";
+import { listDropInSpecs, type DeviceDropIns } from "./endpoint-dropin-catalog.js";
 
 type Service = ReturnType<typeof createEndpointBotPairingService>;
 export type EndpointDbTask = LocalTask & { collabChannelId?: string; collabThreadId?: string; replyPostedAtMs?: number };
 type Input<K extends keyof Service> = Parameters<Service[K]>[0];
 type Scope = { companyId: string; deviceId: string };
 type Bot = typeof bots.$inferSelect;
+/** The column is typed with the legacy CLI shape; JSONB also carries validated `dropin:*` descriptors (no migration needed). */
+type StoredClis = Bot["detectedClisJson"];
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const botScope = (s: Scope) => and(eq(bots.companyId, s.companyId), eq(bots.deviceId, s.deviceId), isNull(bots.revokedAt));
@@ -89,7 +92,7 @@ async function persistPairingDb(db: Db, input: { companyId?: string; code: strin
       eq(codes.code, input.code), isNull(codes.consumedAt), gt(codes.expiresAt, at))).returning();
     if (!code) throw new Error("invalid or expired pairing code");
     const row: Bot = { companyId: code.companyId, deviceId: randomUUID(), botName: code.botName, tokenHash, tokenPreview,
-      os: input.os, arch: input.arch, detectedClisJson: input.detectedClis, allowedFoldersJson: code.requestedFoldersJson,
+      os: input.os, arch: input.arch, detectedClisJson: input.detectedClis as StoredClis, allowedFoldersJson: code.requestedFoldersJson,
       pendingOutboxCount: 0, lastSeenAt: at, revokedAt: null, createdAt: at, dpopJkt: input.dpopJkt ?? null };
     validator(row).recordHeartbeat({ companyId: row.companyId, deviceId: row.deviceId,
       detectedClis: input.detectedClis, pendingOutboxCount: 0, nowMs: at.getTime() });
@@ -123,7 +126,7 @@ export async function recordHeartbeatDb(db: Db, input: Input<"recordHeartbeat">)
     const [row] = await tx.select().from(bots).where(botScope(input)).for("update");
     if (!row) throw new Error("endpoint not found");
     const view = validator(row).recordHeartbeat(input);
-    await tx.update(bots).set({ detectedClisJson: view.detectedClis, pendingOutboxCount: view.pendingOutboxCount,
+    await tx.update(bots).set({ detectedClisJson: view.detectedClis as StoredClis, pendingOutboxCount: view.pendingOutboxCount,
       lastSeenAt: timestamp(view.lastSeenMs) }).where(botScope(input));
     return view;
   });
@@ -134,6 +137,13 @@ export async function listEndpointsDb(db: Db, companyId: string, nowMs?: number)
   const rows = await db.select().from(bots).where(and(eq(bots.companyId, companyId), isNull(bots.revokedAt)))
     .orderBy(asc(bots.createdAt), asc(bots.deviceId));
   return rows.map(row => validator(row).listEndpoints(companyId, at)[0]);
+}
+/** Validated drop-in commands advertised by the company's online endpoints (stored in `detected_clis_json`; no schema change). */
+export async function listEndpointDropInCommandsDb(db: Db, companyId: string, nowMs?: number): Promise<DeviceDropIns[]> {
+  const endpoints = await listEndpointsDb(db, companyId, nowMs);
+  return endpoints.filter((endpoint) => endpoint.online)
+    .map((endpoint) => ({ companyId, deviceId: endpoint.deviceId, botName: endpoint.botName, commands: listDropInSpecs(endpoint.detectedClis) }))
+    .filter((device) => device.commands.length > 0);
 }
 export async function enqueueLocalTaskDb(db: Db, input: Input<"enqueueLocalTask"> & {
   collabChannelId?: string; collabThreadId?: string;

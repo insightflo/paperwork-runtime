@@ -9,6 +9,7 @@ import { agents, type Db } from "@paperwork/db";
 import { z } from "zod";
 import { evaluateAgentMcpAccess, filterAllowedMcpServers, type AgentMcpAccessPolicy } from "../agent-mcp-access-policy.js";
 import { secretService } from "../secrets.js";
+import type { DropInBridge } from "./dropin-command-bridge.js";
 import { createLegacySessionStore, initializeClient, type LegacySessionStore } from "./legacy-sessions.js";
 import { isValidSlug, slugOfExposedName } from "./names.js";
 import { redactSecretValues, resolveEnvRefs, resolveHeaderRefs } from "./param-headers.js";
@@ -39,6 +40,8 @@ export interface GatewayEngineDeps {
   listConnections(companyId: string): Promise<GatewayConnectionRow[]>;
   resolveAgentPolicy(companyId: string, agentId: string | null): Promise<AgentMcpAccessPolicy | null>;
   resolveSecretRef(companyId: string, secretId: string): Promise<string>;
+  /** Optional: exposes online endpoints' drop-in commands as virtual `endpoint_<device>__<command>` tools (aggregate view only). */
+  dropInBridge?: DropInBridge;
   sessionIdleMs?: number; now?: () => number; log?: (event: string, detail?: Record<string, unknown>) => void;
 }
 const optionalId = z.union([z.string(), z.number(), z.null()]).optional();
@@ -190,6 +193,13 @@ export class GatewayEngine {
         this.deps.log?.("upstream-unavailable", { slug: row.slug, code: failCode(error) });
       }
     }
+    const bridge = this.deps.dropInBridge;
+    if (bridge && req.view.kind === "aggregate") {
+      try { tools.push(...await bridge.listTools(req.principal)); } catch {
+        unavailable.push("endpoint");
+        this.deps.log?.("upstream-unavailable", { slug: "endpoint", code: "dropin_list_failed" });
+      }
+    }
     return { status: 200, body: rpcResult(id, { tools, ...(unavailable.length ? { _meta: { unavailable } } : {}) }) };
   }
 
@@ -198,6 +208,11 @@ export class GatewayEngine {
     if (!parsed.success) return { status: 200, body: rpcError(id, INVALID_PARAMS, "Invalid tools/call params") };
     const { principal } = req;
     const slug = slugOfExposedName(parsed.data.name);
+    const bridge = this.deps.dropInBridge; // a real connection that owns the slug always wins over the virtual endpoint namespace
+    if (bridge?.owns(parsed.data.name) && req.view.kind === "aggregate" && !(await this.allowedConnections(req)).some((row) => row.slug === slug)) {
+      const out = await bridge.call(principal, parsed.data.name, parsed.data.arguments ?? {}, req.signal);
+      return { status: 200, body: out.error ? rpcError(id, out.error.code, out.error.message) : rpcResult(id, out.result) };
+    }
     const decision = slug ? evaluateAgentMcpAccess(principal.policy, slug) : { allowed: false, reason: "invalid_server_name" };
     if (!decision.allowed || (req.view.kind === "connection" && req.view.slug !== slug)) {
       return { status: 200, body: rpcError(id, decision.allowed ? INVALID_PARAMS : MCP_ACCESS_DENIED_CODE,
@@ -252,7 +267,7 @@ export class GatewayEngine {
 }
 
 /** Production wiring: Drizzle stores, `company_secrets` refs, per-agent policy from `agents.adapterConfig`. */
-export function createGatewayEngine(db: Db, opts: { stateKey: Buffer; egress?: UpstreamPoolOptions }): GatewayEngine {
+export function createGatewayEngine(db: Db, opts: { stateKey: Buffer; egress?: UpstreamPoolOptions; dropInBridge?: DropInBridge }): GatewayEngine {
   const resolveSecretRef = (companyId: string, secretId: string) => secretService(db).resolveSecretValue(companyId, secretId, "latest");
   return new GatewayEngine({
     pool: new UpstreamPool(opts.egress),
@@ -266,5 +281,6 @@ export function createGatewayEngine(db: Db, opts: { stateKey: Buffer; egress?: U
       return parseAgentMcpPolicy(agent?.adapterConfig?.mcpAccessPolicy);
     },
     resolveSecretRef,
+    dropInBridge: opts.dropInBridge,
   });
 }
