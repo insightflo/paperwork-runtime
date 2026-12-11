@@ -5,6 +5,11 @@ import { issueWorkProducts, issues, workflowStepRuns, workflowTransitionEvents }
 import { settleToolQueueMetadata } from "./tool-queue-settle.js";
 import { isCheckpointModelEnabledForMission } from "./checkpoint-model-flag.js";
 import { recordDecisionGateOutcome } from "./decision-gate-outcome-backprop.js";
+import {
+  findReusableStepCacheEntry,
+  type WorkflowStepCacheRunCandidate,
+  type WorkflowStepCacheSpec,
+} from "./workflow-call-cache.js";
 
 export const WORKFLOW_SYNC_SOURCES = [
   "workflow_sync",
@@ -41,6 +46,15 @@ export function normalizeWorkflowSyncSource(source?: string | null): WorkflowSyn
   return source && workflowSyncSourceSet.has(source)
     ? source as WorkflowSyncSource
     : "workflow_sync";
+}
+
+/** 옵트인(cacheable + none/idempotent) step만 이전 완료 step run의 metadata.callCache를 재사용한다. 그 외는 항상 null. */
+export function resolveWorkflowStepCallCache(
+  priorStepRuns: readonly WorkflowStepCacheRunCandidate[],
+  cacheKey: string,
+  spec: WorkflowStepCacheSpec | null | undefined,
+): { output: unknown } | null {
+  return findReusableStepCacheEntry(priorStepRuns, cacheKey, spec);
 }
 
 const terminalStepStatuses = new Set(["completed", "failed", "skipped"]);
