@@ -14,6 +14,8 @@
 extern crate self as paperwork_bot_runtime;
 
 pub mod client;
+pub mod command_guard;
+pub mod command_guard_scope;
 #[cfg(unix)]
 pub mod control_sock;
 pub mod dpop_signer;
