@@ -10,6 +10,8 @@
 //!   time (no symlink components; ancestors owned by root or the euid and not group/world-
 //!   writable unless sticky; leaf mode exactly 0700 owned by the euid). Pass a canonical
 //!   path; re-verify or anchor on an fd if the dir may be swapped before socket use.
+#[cfg(unix)]
+pub mod nofollow_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::CString;

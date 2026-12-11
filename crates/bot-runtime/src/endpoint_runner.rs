@@ -3,11 +3,11 @@ use crate::client::{check_compatibility, BackoffConfig, ShutdownSignal};
 use crate::{audit_chain::AuditPayloadMeta, endpoint_audit::{redact_sensitive, AuditEntry, AuditLogger}};
 use crate::endpoint_daemon::{DaemonConfig, DaemonExecutor, DaemonTask, DaemonTaskResult, DaemonTransport, EndpointDaemon};
 use crate::command_guard::{ConsumedApprovals, EndpointApprovalAttestation};
-use crate::endpoint_dispatch::{execute_endpoint_task_guarded, task_request, GuardedRun};
+use crate::endpoint_dispatch::{execute_endpoint_task_with_dropins, task_request, GuardedRun};
 use crate::{endpoint_http::{post_json, HttpTransportConfig}, endpoint_pairing::DeviceCredential};
 use crate::endpoint_protocol::{AckTaskRequest, DetectedCli, EndpointUrls, HeartbeatRequest, PollTasksRequest};
 use crate::local_tools::{detect_local_clis, FolderGrant, FolderMode};
-use crate::{owner_guard, secret_wipe::SecretString, tls::TlsConfig, token::verify_token_sha256};
+use crate::{crash_report::{self, RunGuard}, dropin_commands::DropinCatalog, owner_guard, secret_wipe::SecretString, tls::TlsConfig, token::verify_token_sha256};
 use crate::wss_client::{run_wss_loop, WssClientConfig, WssHandler};
 use crate::wss_protocol::{endpoint_ws_path, EndpointLinkErrorReportFrame, EndpointWsHeartbeatFrame, SchemaInfo, ServerWsFrame};
 use serde::{Deserialize, Serialize};
@@ -26,9 +26,10 @@ impl Binding {
     fn held(&self) -> Result<(), String> {
         owner_guard::pairing_is(&self.cred_path, &self.owner).then_some(()).ok_or_else(|| "endpoint pairing changed".into())
     }
+    fn state_dir(&self) -> &Path { self.cred_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")) }
 }
 pub struct HttpDaemonTransport { pub config: HttpTransportConfig, pub urls: EndpointUrls, pub device_id: String,
-    pending_acks: HashSet<String>, binding: Binding }
+    pending_acks: HashSet<String>, binding: Binding, dropins: Arc<DropinCatalog> }
 impl HttpDaemonTransport {
     fn post(&self, url: String, body: Value) -> Result<Value, String> {
         let response = post_json(&self.config, &url, &body.to_string())
@@ -44,7 +45,7 @@ impl DaemonTransport for HttpDaemonTransport {
         self.binding.held()?;
         let request = HeartbeatRequest { company_id: self.company(), pending_outbox_count: pending as u64,
             timestamp_ms: now, detected_clis: detect_local_clis().into_iter().filter(|c| c.available)
-                .map(|c| DetectedCli::Name(c.id.into())).collect() };
+                .map(|c| DetectedCli::Name(c.id.into())).chain(self.dropins.descriptors().into_iter().filter_map(DetectedCli::dropin)).collect() };
         let mut body = serde_json::to_value(request).map_err(|_| "heartbeat serialization failed")?;
         // The live server's strict DTO does not accept the local clock field.
         if let Some(object) = body.as_object_mut() { object.remove("timestampMs"); }
@@ -76,7 +77,7 @@ impl DaemonTransport for HttpDaemonTransport {
     }
 }
 pub struct LocalDaemonExecutor { pub grants: Vec<FolderGrant>, pub audit: AuditLogger, token: SecretString,
-    audit_failed: bool, cancelled: Arc<Mutex<HashMap<String, Instant>>>, binding: Binding, consumed: ConsumedApprovals }
+    audit_failed: bool, cancelled: Arc<Mutex<HashMap<String, Instant>>>, binding: Binding, consumed: ConsumedApprovals, dropins: Arc<DropinCatalog> }
 impl LocalDaemonExecutor {
     fn safe(&self, s: &str) -> String { redact_sensitive(&s.replace(self.token.expose(), "[REDACTED]")) }
 }
@@ -99,7 +100,7 @@ impl DaemonExecutor for LocalDaemonExecutor {
             attestation: attestation.as_ref(), request_context: payload.and_then(|v| v["requestContext"].as_str()), consumed: &self.consumed, now_ms: now_ms() };
         let mut meta = AuditPayloadMeta::default();
         let outcome = parsed.as_ref().map_err(Clone::clone).and_then(task_request).map(|request| {
-            let (result, guard_meta) = execute_endpoint_task_guarded(&task.task_id, &self.grants, &request, &run);
+            let (result, guard_meta) = execute_endpoint_task_with_dropins(&task.task_id, &self.grants, &request, &run, &self.dropins);
             meta = guard_meta;
             result
         });
@@ -175,13 +176,15 @@ pub fn run_endpoint_loop(opts: EndpointRunOptions) -> Result<EndpointRunSummary,
     let cancelled = Arc::new(Mutex::new(HashMap::new()));
     let binding = Binding { cred_path: opts.credential_path.clone(), owner: owner_guard::pairing_owner(&cred.identity),
         company_id: cred.company_id.clone(), device_id: cred.identity.device_id.clone(), token_hash: cred.identity.token_hash.clone() };
+    let dropins = Arc::new(DropinCatalog::load(&binding.state_dir().join("commands.d"))); // owner-only drop-ins, read once at startup
+    let _run = RunGuard::begin(binding.state_dir(), env!("CARGO_PKG_VERSION")); // a panic or kill leaves a record for the next run's report
     let (wake, wss_shutdown, wss_thread) = start_endpoint_wss_wake(use_wss, config.server_url.clone(), binding.clone(),
-        token.expose().to_string(), opts.heartbeat_ms, cancelled.clone());
-    let mut transport = HttpDaemonTransport { urls, pending_acks: HashSet::new(), device_id: cred.identity.device_id, binding: binding.clone(),
+        token.expose().to_string(), opts.heartbeat_ms, cancelled.clone(), dropins.clone());
+    let mut transport = HttpDaemonTransport { urls, pending_acks: HashSet::new(), device_id: cred.identity.device_id, binding: binding.clone(), dropins: dropins.clone(),
         config: HttpTransportConfig { server_url: config.server_url, timeout_secs: 15,
             company_id: Some(cred.company_id), device_token: Some(token.expose().to_string()) } };
     let mut executor = LocalDaemonExecutor { grants, audit: AuditLogger::new(opts.audit_log, 4 * 1024 * 1024), token, audit_failed: false,
-        cancelled, binding: binding.clone(), consumed: ConsumedApprovals::default() };
+        cancelled, binding: binding.clone(), consumed: ConsumedApprovals::default(), dropins };
     let mut daemon = EndpointDaemon::new(DaemonConfig { poll_batch_size: 16,
         heartbeat_interval_ms: opts.heartbeat_ms, max_outbox_entries: 1024 });
     let mut summary = EndpointRunSummary::default();
@@ -217,7 +220,7 @@ fn wait_for_poll_or_wake(wake: &Arc<(Mutex<bool>, Condvar)>, duration: Duration)
 }
 struct EndpointWakeHandler {
     wake: Arc<(Mutex<bool>, Condvar)>, cancelled: Arc<Mutex<HashMap<String, Instant>>>, binding: Binding,
-    server_supports_schema: bool, reported_mismatch: bool, pending_disconnect_error: Option<String>,
+    server_supports_schema: bool, reported_mismatch: bool, pending_disconnect_error: Option<String>, dropins: Arc<DropinCatalog>,
 }
 impl WssHandler for EndpointWakeHandler {
     fn on_connected(&mut self) { self.server_supports_schema = false; self.reported_mismatch = false; }
@@ -226,7 +229,7 @@ impl WssHandler for EndpointWakeHandler {
     }
     fn build_heartbeat(&mut self, _: u64, _: Option<u64>) -> Option<String> {
         self.binding.held().ok()?;
-        let clis = detect_local_clis().into_iter().filter(|c| c.available).map(|c| json!(c.id)).collect();
+        let clis = detect_local_clis().into_iter().filter(|c| c.available).map(|c| json!(c.id)).chain(self.dropins.descriptors()).collect();
         let frame = EndpointWsHeartbeatFrame::new(clis, 0);
         let frame = if self.server_supports_schema { frame.with_schema(SchemaInfo::current()) } else { frame };
         serde_json::to_string(&frame).ok()
@@ -242,6 +245,10 @@ impl WssHandler for EndpointWakeHandler {
         if let ServerWsFrame::HeartbeatAck { schema, schema_mismatch, .. } = &frame {
             self.server_supports_schema |= schema.is_some();
             if self.server_supports_schema {
+                if let Some(frame) = crash_report::pending_report(self.binding.state_dir()) { // previous run crashed: report once (pairing held above)
+                    crash_report::mark_sent(self.binding.state_dir());
+                    return serde_json::to_string(&frame).ok();
+                }
                 if *schema_mismatch && !self.reported_mismatch {
                     self.reported_mismatch = true;
                     return serde_json::to_string(&EndpointLinkErrorReportFrame::new_sanitized(
@@ -257,7 +264,7 @@ impl WssHandler for EndpointWakeHandler {
 }
 type WakePair = (Arc<(Mutex<bool>, Condvar)>, ShutdownSignal, Option<thread::JoinHandle<()>>);
 fn start_endpoint_wss_wake(
-    enabled: bool, server_url: String, binding: Binding, token: String, heartbeat_ms: u64, cancelled: Arc<Mutex<HashMap<String, Instant>>>,
+    enabled: bool, server_url: String, binding: Binding, token: String, heartbeat_ms: u64, cancelled: Arc<Mutex<HashMap<String, Instant>>>, dropins: Arc<DropinCatalog>,
 ) -> WakePair {
     let wake = Arc::new((Mutex::new(false), Condvar::new()));
     let shutdown = ShutdownSignal::new();
@@ -271,7 +278,7 @@ fn start_endpoint_wss_wake(
             backoff: BackoffConfig::default(), tls: TlsConfig::from_env(), max_sessions: None,
         };
         let _ = run_wss_loop(&cfg, &shut_clone, &mut EndpointWakeHandler {
-            wake: wake_clone, cancelled, binding, server_supports_schema: false, reported_mismatch: false, pending_disconnect_error: None,
+            wake: wake_clone, cancelled, binding, server_supports_schema: false, reported_mismatch: false, pending_disconnect_error: None, dropins,
         });
     });
     (wake, shutdown, Some(handle))

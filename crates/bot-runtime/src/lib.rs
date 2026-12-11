@@ -19,7 +19,9 @@ pub mod command_guard;
 pub mod command_guard_scope;
 #[cfg(unix)]
 pub mod control_sock;
+pub mod crash_report;
 pub mod dpop_signer;
+pub mod dropin_commands;
 pub mod endpoint_audit;
 pub mod endpoint_daemon;
 pub mod endpoint_dispatch;
@@ -44,6 +46,7 @@ pub mod server_routes;
 pub mod service_install;
 pub mod state;
 pub mod tls;
+pub mod tls_root_guard;
 pub mod token;
 pub mod wss_client;
 pub mod wss_protocol;

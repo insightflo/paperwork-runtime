@@ -1,4 +1,5 @@
 //! Wire protocol helpers and typed JSON frames for outbound `paperwork-bot` WSS connections.
+use crate::crash_report::{enforce_report_budget, sanitize_error_summary, sanitize_link_tag};
 use crate::http_transport::{parse_server_url, validate_request_path};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -111,46 +112,25 @@ pub struct EndpointLinkErrorReportFrame {
     pub code: String,
     pub category: String,
     pub summary: String,
+    #[serde(rename = "consecutiveCount", default, skip_serializing_if = "Option::is_none")]
+    pub consecutive_count: Option<u32>,
+    #[serde(rename = "uptimeSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub uptime_seconds: Option<u64>,
 }
 impl EndpointLinkErrorReportFrame {
+    /// Sanitizing and the byte budget live in `crash_report`, shared with the automatic crash report.
     pub fn new_sanitized(code: &str, category: &str, summary: &str) -> Self {
         let mut frame = Self {
             kind: "link.error_report".into(),
-            code: sanitize_tag(code, "link_error", 48),
-            category: sanitize_tag(category, "transport", 32),
+            code: sanitize_link_tag(code, "link_error", 48),
+            category: sanitize_link_tag(category, "transport", 32),
             summary: sanitize_error_summary(summary),
+            consecutive_count: None,
+            uptime_seconds: None,
         };
-        while frame_json_len(&frame) > MAX_LINK_ERROR_REPORT_BYTES && !frame.summary.is_empty() {
-            let cut = frame.summary.char_indices().next_back().map(|(i, _)| i).unwrap_or(0);
-            frame.summary.truncate(cut);
-        }
+        enforce_report_budget(&mut frame);
         frame
     }
-}
-fn sanitize_tag(input: &str, fallback: &str, max_chars: usize) -> String {
-    let out: String = input.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-        .take(max_chars)
-        .collect();
-    if out.is_empty() { fallback.into() } else { out }
-}
-fn scrubbed_token(token: &str) -> bool {
-    if token.starts_with('/') && token.len() > 1 { return true; }
-    let bytes = token.as_bytes();
-    if bytes.len() >= 4 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/') { return true; }
-    token.find('@').is_some_and(|at| token.get(at + 1..).is_some_and(|after| after.contains('.')))
-}
-fn sanitize_error_summary(summary: &str) -> String {
-    let redacted = crate::token::redact_secrets(summary);
-    let flattened: String = redacted.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let out = flattened.split_whitespace()
-        .map(|token| if scrubbed_token(token) { "[redacted]" } else { token })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if out.is_empty() { "redacted".into() } else { out.chars().take(1024).collect() }
-}
-fn frame_json_len(frame: &EndpointLinkErrorReportFrame) -> usize {
-    serde_json::to_string(frame).map(|s| s.len()).unwrap_or(usize::MAX)
 }
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type")]
