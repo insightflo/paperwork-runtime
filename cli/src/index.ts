@@ -10,6 +10,7 @@ import { heartbeatRun } from "./commands/heartbeat-run.js";
 import { runCommand } from "./commands/run.js";
 import { preflightCommand } from "./commands/quickstart-check.js";
 import { bootstrapCeoInvite } from "./commands/auth-bootstrap-ceo.js";
+import { resetUserPassword } from "./commands/auth-reset-password.js";
 import { dbBackupCommand } from "./commands/db-backup.js";
 import { registerContextCommands } from "./commands/client/context.js";
 import { registerCompanyCommands } from "./commands/client/company.js";
@@ -189,6 +190,21 @@ auth
   .option("--expires-hours <hours>", "Invite expiration window in hours", (value) => Number(value))
   .option("--base-url <url>", "Public base URL used to print invite link")
   .action(bootstrapCeoInvite);
+
+auth
+  .command("reset-password")
+  .description("Reset a user's dashboard credential password directly in the database")
+  .option("-c, --config <path>", "Path to config file")
+  .option("-d, --data-dir <path>", DATA_DIR_OPTION_HELP)
+  .requiredOption("--email <email>", "User email address")
+  .option("--db-url <url>", "Explicit PostgreSQL connection URL")
+  .option("--password-stdin", "Read the new password from stdin (single line)")
+  .option("--generate", "Generate a strong random password and print it once to stdout")
+  .option("--keep-sessions", "Keep existing active sessions instead of revoking them")
+  .option("--create-credential", "Create a credential account if the user does not have one")
+  .action(async (opts) => {
+    await resetUserPassword(opts);
+  });
 
 registerClientAuthCommands(auth);
 
