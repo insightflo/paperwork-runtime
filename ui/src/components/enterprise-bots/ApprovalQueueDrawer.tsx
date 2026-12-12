@@ -183,7 +183,7 @@ export function ApprovalQueueDrawer({
                 <article
                   key={item.id} data-approval-card={item.id} data-focused={focused || undefined}
                   onClick={() => setFocusedIndex(idx)}
-                  className={`tactile-card space-y-2.5 rounded-xl border p-3 text-xs transition-colors ${
+                  className={`tactile-card space-y-2.5 rounded-2xl border p-3 text-xs transition-colors ${
                     focused ? "border-primary/50 bg-primary/5 ring-1 ring-primary/25" : "border-border bg-muted/45 hover:border-foreground/25"
                   }`}
                 >
@@ -206,7 +206,7 @@ export function ApprovalQueueDrawer({
                     </span>
                   </div>
 
-                  <div data-approval-flow className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/80 bg-background/70 px-2.5 py-1.5 text-[11px]">
+                  <div data-approval-flow className="flex flex-wrap items-center gap-1.5 rounded-sm border border-border/80 bg-background/70 px-2.5 py-1.5 text-[11px]">
                     <span className="text-muted-foreground">요청자</span>
                     <span className="font-semibold text-foreground">{item.fromUserName}</span>
                     <ArrowRight className="size-3 text-muted-foreground" aria-hidden="true" />
@@ -215,7 +215,7 @@ export function ApprovalQueueDrawer({
                     <span className="text-muted-foreground">({item.toOwnerName})</span>
                   </div>
 
-                  <div data-approval-context className="space-y-0.5 rounded-lg border border-border/70 bg-card/80 px-2.5 py-1.5 text-[11px]">
+                  <div data-approval-context className="space-y-0.5 rounded-sm border border-border/70 bg-card/80 px-2.5 py-1.5 text-[11px]">
                     <p className="font-medium text-foreground text-pretty">{item.action}</p>
                     {cap.description && <p className="text-muted-foreground text-pretty">{cap.description}</p>}
                   </div>
@@ -224,7 +224,7 @@ export function ApprovalQueueDrawer({
                     type="text" aria-label={`Decision note for ${item.botName}`} value={notes[item.id] ?? ""}
                     onChange={(e) => setNotes((prev) => ({ ...prev, [item.id]: e.target.value }))}
                     onClick={(e) => e.stopPropagation()} disabled={!allowed || isBusy} placeholder="승인/거절 사유 메모 (선택)..."
-                    className="min-h-9 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    className="min-h-9 w-full rounded-sm border border-input bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   />
 
                   <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -233,14 +233,14 @@ export function ApprovalQueueDrawer({
                         <button
                           type="button" disabled={!onDecision || isBusy}
                           onClick={(e) => { e.stopPropagation(); submitDecision(item, "approve"); }}
-                          className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-sm bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Check className="size-3.5" aria-hidden="true" />Approve
                         </button>
                         <button
                           type="button" disabled={!onDecision || isBusy}
                           onClick={(e) => { e.stopPropagation(); submitDecision(item, "deny"); }}
-                          className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 text-xs font-medium text-[var(--pw-token-danger-text)] transition-colors hover:border-[var(--pw-token-danger)]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-sm border border-[var(--pw-token-danger)]/35 bg-[var(--pw-token-danger-soft)] px-3 text-xs font-medium text-[var(--pw-token-danger-text)] transition-colors hover:border-[var(--pw-token-danger)]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <X className="size-3.5" aria-hidden="true" />Deny
                         </button>

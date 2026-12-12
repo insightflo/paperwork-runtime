@@ -194,21 +194,21 @@ export function BreadcrumbBar() {
             <DropdownMenuContent
               align="end"
               sideOffset={6}
-              className="w-52 rounded-xl border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-md"
+              className="w-52 rounded-xl border-border bg-popover/95 p-1.5 text-popover-foreground shadow-lg backdrop-blur-md"
             >
               <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                 Quick create
               </DropdownMenuLabel>
               <DropdownMenuSeparator className="bg-border" />
               <DropdownMenuItem
-                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
+                className="min-h-10 cursor-pointer rounded-md text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewMission()}
               >
                 <Rocket className="size-3.5 text-[var(--pw-cobalt)]" aria-hidden="true" />
                 New Mission
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
+                className="min-h-10 cursor-pointer rounded-md text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewIssue()}
               >
                 <SquarePen className="size-3.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
@@ -218,14 +218,14 @@ export function BreadcrumbBar() {
                 </kbd>
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
+                className="min-h-10 cursor-pointer rounded-md text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewAgent()}
               >
                 <Bot className="size-3.5 text-[var(--pw-token-warning)]" aria-hidden="true" />
                 New Agent
               </DropdownMenuItem>
               <DropdownMenuItem
-                className="min-h-10 cursor-pointer rounded-lg text-xs sm:min-h-0"
+                className="min-h-10 cursor-pointer rounded-md text-xs sm:min-h-0"
                 onSelect={() => dialog.openNewProject()}
               >
                 <FolderKanban className="size-3.5 text-muted-foreground" aria-hidden="true" />
