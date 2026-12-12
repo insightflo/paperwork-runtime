@@ -89,8 +89,15 @@ function selectForRow(row: Record<string, unknown>) {
 }
 
 describe("heartbeat_workflow_attempt_unproven suppression", () => {
-  it.each(["done", "cancelled"])("suppresses an unproven cancellation on a %s issue", (issueStatus) => {
-    const input = { ...cancelledUnproven, issueStatus };
+  it.each(["done", "cancelled", "todo", "in_progress", "blocked"])(
+    "suppresses a pre-start unproven cancellation on a %s issue", (issueStatus) => {
+      const input = { ...cancelledUnproven, issueStatus };
+      expect(shouldSuppressRunFailure(input)).toBe(true);
+      expect(composeRunFailureNotification(input)).toBeNull();
+    });
+
+  it("suppresses a payload-only pre-start unproven cancellation without issueStatus", () => {
+    const { issueStatus: _omitted, ...input } = cancelledUnproven;
     expect(shouldSuppressRunFailure(input)).toBe(true);
     expect(composeRunFailureNotification(input)).toBeNull();
   });
@@ -99,12 +106,6 @@ describe("heartbeat_workflow_attempt_unproven suppression", () => {
     const input = { ...cancelledUnproven, error: undefined, [field]: ` ${unprovenCode.toUpperCase()} ` };
     expect(shouldSuppressRunFailure(input)).toBe(true);
     expect(composeRunFailureNotification(input)).toBeNull();
-  });
-
-  it("keeps active-issue cancellation visible", () => {
-    const input = { ...cancelledUnproven, issueStatus: "in_progress" };
-    expect(shouldSuppressRunFailure(input)).toBe(false);
-    expect(composeRunFailureNotification(input)).toContain("런 취소");
   });
 
   it("keeps started mid-flight cancellation visible", () => {
@@ -162,13 +163,12 @@ describe("buildRunFailureNotification unproven cancellation enrichment", () => {
     }));
   });
 
-  it.each(["done", "cancelled"])("suppresses a durable unproven cancellation on a %s issue", async (issueStatus) => {
+  it.each(["done", "cancelled", "todo", "in_progress", "blocked"])("suppresses a durable pre-start unproven cancellation on a %s issue", async (issueStatus) => {
     const select = selectForRow({ ...row, issueStatus });
     await expect(buildRunFailureNotification({ select } as never, event())).resolves.toEqual({ message: null });
   });
 
   it.each([
-    { name: "active issue", rowOverride: { issueStatus: "in_progress" }, status: "cancelled", label: "런 취소" },
     { name: "started run", rowOverride: { startedAt: new Date("2026-12-09T00:00:00Z") }, status: "cancelled", label: "런 취소" },
     { name: "control-plane cancellation", rowOverride: { error: "Cancelled by control plane" }, status: "cancelled", label: "런 취소" },
     { name: "failed run", rowOverride: {}, status: "failed", label: "런 실패" },

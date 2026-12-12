@@ -6283,16 +6283,12 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       if (run.status !== "succeeded" && !isOwnerRun && lockOwnedByOtherRun) {
         return { promotedRun: null };
       }
+      if (isOwnerRun && isPrestartUnprovenWorkflowCancel(run)) {
+        await releasePrestartUnprovenCancelIssue(tx, { issue, run });
+        return { promotedRun: null };
+      }
       // 통제판이 이미 이슈 blocked 로 절단한 run 은 늦게 끝나도 다시 자동 차단하지 않는다.
-      const cutByIssueBlock = run.status === "cancelled" && run.errorCode === "issue_status_blocked";
-
-      if (
-        ["failed", "timed_out", "cancelled"].includes(run.status) &&
-        isOwnerRun &&
-        !cutByIssueBlock &&
-        issue.status === "in_progress" &&
-        issue.assigneeAgentId === run.agentId
-      ) {
+      if (shouldAutoBlockFailedOwnerRun({ run, issue, isOwnerRun })) {
         if (issue.originKind === "mission_main_executor_oversight" && issue.missionId) {
           const now = new Date();
           await tx
@@ -7335,6 +7331,7 @@ import { ISSUE_RUN_START_STATUSES, PROMOTED_REJECT_ISSUE_STATUSES } from "./hear
 import { DETACHED_PROCESS_ERROR_CODE, DETACHED_REAP_AFTER_MS, DETACHED_GRACE_SEC, HEARTBEAT_AGENT_DETACHED_DEMOTE_MS } from "./heartbeat-process-liveness.js";
 import { bindHeartbeatC5OwnerRuntime, createHeartbeatC5SharedAdmission, mergeHeartbeatRootNotifications } from "./heartbeat-c5-runtime-context.js";
 import { activeHeartbeatExecutionFrames, activeHeartbeatExecutionFramesByDb, type ActiveHeartbeatExecutionFrame } from "./heartbeat-execution-frames.js";
+import { isPrestartUnprovenWorkflowCancel, releasePrestartUnprovenCancelIssue, shouldAutoBlockFailedOwnerRun } from "./heartbeat-prestart-cancel-release.js";
 export { extractClaimedArtifactPaths } from "./heartbeat-artifact-registration.js";
 export { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";
 export { isSucceededHeartbeatRunStatus } from "./heartbeat-run-status.js";

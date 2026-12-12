@@ -1,6 +1,7 @@
 import { agents, heartbeatRuns, issues, missions, type Db } from "@paperwork/db";
 import { eq } from "drizzle-orm";
 import { logger } from "../../middleware/logger.js";
+import { UNPROVEN_WORKFLOW_ATTEMPT_CODE } from "../../services/heartbeat-prestart-cancel-release.js";
 
 type SuppressionInput = {
   status?: unknown;
@@ -17,9 +18,6 @@ type SuppressionInput = {
   suppressedByRetry?: unknown;
 };
 
-const UNPROVEN_WORKFLOW_ATTEMPT_CODE = "heartbeat_workflow_attempt_unproven";
-const TERMINAL_ISSUE_STATUSES = new Set(["done", "cancelled"]);
-
 // Display-only filtering: this never schedules retries or changes run state.
 export function shouldSuppressRunFailure(input: SuppressionInput): boolean {
   if ([input.willRetry, input.autoRetryScheduled, input.fallbackScheduled,
@@ -31,8 +29,6 @@ export function shouldSuppressRunFailure(input: SuppressionInput): boolean {
       && value.trim().toLowerCase() === UNPROVEN_WORKFLOW_ATTEMPT_CODE);
   if (typeof input.status === "string" && input.status.trim().toLowerCase() === "cancelled"
     && input.startedAt === null
-    && typeof input.issueStatus === "string"
-    && TERMINAL_ISSUE_STATUSES.has(input.issueStatus.trim().toLowerCase())
     && hasUnprovenWorkflowAttempt) return true;
   const overload = /\b(?:429|529|55p03)\b|\brate limit reached for requests\b|\boverloaded\b|\b503\s+service unavailable\b|\btoo many requests\b|\bcanceling statement due to lock timeout\b|stale_queued|heartbeat_workflow_identity_mismatch/i;
   return [input.error, input.errorMessage, input.errorCode, input.stderrExcerpt]
