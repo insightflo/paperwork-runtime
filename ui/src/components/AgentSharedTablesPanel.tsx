@@ -68,29 +68,31 @@ export function AgentSharedTablesPanel({ tables, onCreateTable, creating = false
           )}
           {tables.map((table) => (
             <TabsContent key={table.id} value={table.id} aria-label={table.name}>
-              <div className="overflow-x-auto rounded-md border">
-                <table aria-label={table.name} className="w-full text-left text-sm">
-                  <caption className="sr-only">{table.name} · {table.rows.length}개 행</caption>
-                  <thead className="bg-muted/50 text-xs text-muted-foreground">
-                    <tr>{table.columns.map((column, index) => (
-                      <th key={`${column}-${index}`} scope="col" className="whitespace-nowrap px-3 py-2 font-medium">{column}</th>
-                    ))}</tr>
-                  </thead>
-                  <tbody>
-                    {table.rows.map((row, rowIndex) => (
-                      <tr key={rowIndex} className="border-t">
-                        {table.columns.map((column, index) => (
-                          <td key={`${column}-${index}`} className="max-w-xs break-words px-3 py-2">{String(row[column] ?? "—")}</td>
-                        ))}
-                      </tr>
-                    ))}
-                    {!table.rows.length && (
-                      <tr><td colSpan={Math.max(1, table.columns.length)} className="px-3 py-6 text-center text-muted-foreground">
-                        아직 등록된 행이 없습니다.
-                      </td></tr>
-                    )}
-                  </tbody>
-                </table>
+              <div className="overflow-hidden rounded-md border">
+                <div className="overflow-x-auto">
+                  <table aria-label={table.name} className="w-full text-left text-sm">
+                    <caption className="sr-only">{table.name} · {table.rows.length}개 행</caption>
+                    <thead className="bg-muted/50 text-xs text-muted-foreground">
+                      <tr>{table.columns.map((column, index) => (
+                        <th key={`${column}-${index}`} scope="col" className="whitespace-nowrap px-3 py-2 font-medium">{column}</th>
+                      ))}</tr>
+                    </thead>
+                    <tbody>
+                      {table.rows.map((row, rowIndex) => (
+                        <tr key={rowIndex} className="border-t">
+                          {table.columns.map((column, index) => (
+                            <td key={`${column}-${index}`} className="max-w-xs break-words px-3 py-2">{String(row[column] ?? "—")}</td>
+                          ))}
+                        </tr>
+                      ))}
+                      {!table.rows.length && (
+                        <tr><td colSpan={Math.max(1, table.columns.length)} className="px-3 py-6 text-center text-muted-foreground">
+                          아직 등록된 행이 없습니다.
+                        </td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </TabsContent>
           ))}

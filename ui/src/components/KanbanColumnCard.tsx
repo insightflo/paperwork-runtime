@@ -110,7 +110,7 @@ export function KanbanColumn({
             <div
               data-kanban-empty={status}
               className={cn(
-                "flex min-h-24 flex-col items-center justify-center rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground transition-colors duration-150",
+                "flex min-h-24 flex-col items-center justify-center rounded-sm border border-dashed px-3 py-4 text-center text-xs text-muted-foreground transition-colors duration-150",
                 isOver && canWrite
                   ? "border-[var(--pw-token-accent)] bg-[var(--pw-token-accent-soft)] text-foreground"
                   : "border-border bg-background/50",

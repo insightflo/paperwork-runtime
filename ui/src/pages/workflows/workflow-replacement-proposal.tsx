@@ -25,9 +25,9 @@ export function WorkflowReplacementProposal({ companyId, runId }: { companyId: s
   return <details className="rounded border p-3 text-sm"><summary>처음부터 교체 실행 승인 요청</summary>
     <p>보드 운영자 전용입니다. 현재 책임자의 명시적 재시작 결정이 필요합니다. 이 요청은 새 실행을 시작하지 않습니다.</p>
     <p className="break-all">원 실행: {runId}</p>
-    <label className="block">책임자 결정 번호<input className="block w-full border" value={decisionEventId} onChange={e => setDecision(e.target.value)} /></label>
-    <label className="block">이번 요청의 고유 식별자<input className="block w-full border" value={key} onChange={e => setKey(e.target.value)} /></label>
-    <label className="block">승인할 입력 (JSON)<textarea className="block w-full border font-mono" value={metadata} onChange={e => setMetadata(e.target.value)} /></label>
+    <label className="block">책임자 결정 번호<input className="block w-full rounded-md border px-3 py-1.5" value={decisionEventId} onChange={e => setDecision(e.target.value)} /></label>
+    <label className="block">이번 요청의 고유 식별자<input className="block w-full rounded-md border px-3 py-1.5" value={key} onChange={e => setKey(e.target.value)} /></label>
+    <label className="block">승인할 입력 (JSON)<textarea className="block w-full rounded-md border px-3 py-1.5 font-mono" value={metadata} onChange={e => setMetadata(e.target.value)} /></label>
     <label className="block"><input type="checkbox" checked={reconciled} onChange={e => setReconciled(e.target.checked)} />외부 발행·저장·비용 효과를 대사했습니다.</label>
     <button type="button" disabled={pending || !reconciled || !!approval} onClick={() => void propose()}>승인 요청 만들기</button>
     {error && <p role="alert" className="text-destructive">{error}</p>}

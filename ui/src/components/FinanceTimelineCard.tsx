@@ -14,7 +14,7 @@ const TACTILE_CARD_CLASS =
   "tactile-card min-w-0 max-w-full overflow-hidden border border-border bg-card text-card-foreground shadow-xs tabular-nums";
 
 const TIMELINE_ROW_CLASS =
-  "rounded-xl border border-border bg-muted/35 p-3";
+  "rounded-sm border border-border bg-muted/35 p-3";
 
 interface FinanceTimelineCardProps {
   rows: FinanceEvent[];
@@ -41,7 +41,7 @@ export function FinanceTimelineCard({
       </CardHeader>
       <CardContent className="space-y-3 px-4 pb-4 pt-3">
         {rows.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border bg-muted/30 px-3 py-4 text-sm text-muted-foreground">
+          <p className="rounded-sm border border-dashed border-border bg-muted/30 px-3 py-4 text-sm text-muted-foreground">
             {emptyMessage}
           </p>
         ) : (

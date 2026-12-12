@@ -75,7 +75,7 @@ export function ToolDefinitionEditor({
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-xl font-semibold">{selectedTool ? selectedTool.name : "New tool"}</h2>
           {sourceManaged ? (
-            <span className="border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
+            <span className="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
               Source managed
             </span>
           ) : null}
@@ -177,7 +177,7 @@ export function ToolDefinitionEditor({
           type="button"
           role="switch"
           aria-checked={form.enabled}
-          className="flex items-center justify-between border border-border px-3 py-2 text-sm"
+          className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm"
           onClick={() => setForm({ ...form, enabled: !form.enabled })}
           disabled={sourceManaged}
         >

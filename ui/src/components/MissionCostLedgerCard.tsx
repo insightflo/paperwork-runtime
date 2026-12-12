@@ -68,45 +68,47 @@ export function MissionCostLedgerCard({ ledger }: { ledger: MissionCostLedgerVie
         ))}
       </div>
 
-      <div className="mt-3 overflow-x-auto rounded-lg border border-border/70">
-        <table className="w-full min-w-[520px] border-collapse text-left text-xs tabular-nums">
-          <caption className="sr-only">어댑터별 실행 수, 무료 티어 실행 수, 비용, 토큰</caption>
-          <thead className="bg-muted/60 text-muted-foreground">
-            <tr className="border-b border-border/70">
-              <th scope="col" className="px-2.5 py-2 font-medium">어댑터</th>
-              <th scope="col" className="px-2.5 py-2 text-right font-medium">실행</th>
-              <th scope="col" className="px-2.5 py-2 text-right font-medium">무료</th>
-              <th scope="col" className="px-2.5 py-2 text-right font-medium">유료</th>
-              <th scope="col" className="px-2.5 py-2 text-right font-medium">비용</th>
-              <th scope="col" className="px-2.5 py-2 text-right font-medium">토큰</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/60">
-            {ledger.byAdapter.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="px-2.5 py-3 text-center text-muted-foreground">
-                  어댑터 집계가 없습니다.
-                </td>
+      <div className="mt-3 overflow-hidden rounded-md border border-border/70">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] border-collapse text-left text-xs tabular-nums">
+            <caption className="sr-only">어댑터별 실행 수, 무료 티어 실행 수, 비용, 토큰</caption>
+            <thead className="bg-muted/60 text-muted-foreground">
+              <tr className="border-b border-border/70">
+                <th scope="col" className="px-2.5 py-2 font-medium">어댑터</th>
+                <th scope="col" className="px-2.5 py-2 text-right font-medium">실행</th>
+                <th scope="col" className="px-2.5 py-2 text-right font-medium">무료</th>
+                <th scope="col" className="px-2.5 py-2 text-right font-medium">유료</th>
+                <th scope="col" className="px-2.5 py-2 text-right font-medium">비용</th>
+                <th scope="col" className="px-2.5 py-2 text-right font-medium">토큰</th>
               </tr>
-            ) : (
-              ledger.byAdapter.map((row) => {
-                const paidRuns = Math.max(0, row.runCount - row.freeTierRuns);
-                return (
-                  <tr key={row.adapterType} data-adapter-type={row.adapterType} className="tabular-nums">
-                    <th scope="row" className="max-w-0 truncate px-2.5 py-2 font-mono font-medium text-foreground">
-                      {row.adapterType}
-                    </th>
-                    <td className="px-2.5 py-2 text-right text-foreground">{formatCount(row.runCount)}</td>
-                    <td className="px-2.5 py-2 text-right text-muted-foreground">{formatCount(row.freeTierRuns)}</td>
-                    <td className="px-2.5 py-2 text-right text-muted-foreground">{formatCount(paidRuns)}</td>
-                    <td className="px-2.5 py-2 text-right font-medium text-foreground">{formatUsd(row.totalCostUsd)}</td>
-                    <td className="px-2.5 py-2 text-right text-muted-foreground">{formatCount(row.totalTokens)}</td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {ledger.byAdapter.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-2.5 py-3 text-center text-muted-foreground">
+                    어댑터 집계가 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                ledger.byAdapter.map((row) => {
+                  const paidRuns = Math.max(0, row.runCount - row.freeTierRuns);
+                  return (
+                    <tr key={row.adapterType} data-adapter-type={row.adapterType} className="tabular-nums">
+                      <th scope="row" className="max-w-0 truncate px-2.5 py-2 font-mono font-medium text-foreground">
+                        {row.adapterType}
+                      </th>
+                      <td className="px-2.5 py-2 text-right text-foreground">{formatCount(row.runCount)}</td>
+                      <td className="px-2.5 py-2 text-right text-muted-foreground">{formatCount(row.freeTierRuns)}</td>
+                      <td className="px-2.5 py-2 text-right text-muted-foreground">{formatCount(paidRuns)}</td>
+                      <td className="px-2.5 py-2 text-right font-medium text-foreground">{formatUsd(row.totalCostUsd)}</td>
+                      <td className="px-2.5 py-2 text-right text-muted-foreground">{formatCount(row.totalTokens)}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   );

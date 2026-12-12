@@ -738,7 +738,7 @@ function PromptsTabSkeleton() {
           <Skeleton className="h-10 w-full" />
           <div className="space-y-2">
             {Array.from({ length: 5 }).map((_, index) => (
-              <Skeleton key={index} className="h-9 w-full rounded-none" />
+              <Skeleton key={index} className="h-9 w-full rounded-md" />
             ))}
           </div>
         </div>

@@ -199,9 +199,11 @@
 
 /* ---- 2.5D floating workspace command header ---- */
 
-[aria-label="명령 헤더"] {
-  border-radius: 14px;
-}
-[aria-label="명령 헤더"] .pw-kpi-grid > a {
-  border-radius: 10px;
+@layer components {
+  [aria-label="명령 헤더"] {
+    border-radius: var(--radius-xl);
+  }
+  [aria-label="명령 헤더"] .pw-kpi-grid > a {
+    border-radius: var(--radius-md);
+  }
 }

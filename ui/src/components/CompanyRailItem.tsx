@@ -85,7 +85,7 @@ export function SortableCompanyItem({
             />
             <div
               className={cn(
-                "relative flex h-9 w-9 items-center justify-center rounded-[8px] border overflow-visible transition-all duration-150",
+                "relative flex h-9 w-9 items-center justify-center rounded-lg border overflow-visible transition-all duration-150",
                 isSelected
                   ? "border-primary/35 bg-primary/10 text-primary dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]"
                   : "border-transparent bg-transparent hover:border-slate-300/70 hover:bg-slate-200/60 dark:hover:border-white/[0.065] dark:hover:bg-white/[0.04]",
@@ -97,7 +97,7 @@ export function SortableCompanyItem({
                 logoUrl={company.logoUrl}
                 brandColor={company.brandColor}
                 className={cn(
-                  "h-7 w-7 rounded-[6px] text-xs",
+                  "h-7 w-7 rounded-md text-xs",
                   isDragging && "shadow-lg",
                 )}
               />

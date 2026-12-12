@@ -52,7 +52,7 @@ export function OperatorDecisionOptions({
           event.preventDefault();
           onToggle(option.id);
         }}
-        className={`block cursor-pointer border p-3 ${checked ? "border-primary bg-primary/5" : "border-border"}${disabled ? " pointer-events-none opacity-50" : ""}`}
+        className={`block cursor-pointer rounded-lg border p-3 ${checked ? "border-primary bg-primary/5" : "border-border"}${disabled ? " pointer-events-none opacity-50" : ""}`}
       >
         <span className="flex items-start gap-2">
           <span aria-hidden className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border ${asRadio ? "rounded-full" : "rounded-sm"} ${checked ? "border-primary" : "border-border"}`}>
@@ -67,7 +67,7 @@ export function OperatorDecisionOptions({
               {option.recommended === true && (
                 <span
                   data-operator-decision-recommended
-                  className="ml-1.5 align-middle border border-primary px-1.5 py-0.5 text-[11px] font-medium text-primary"
+                  className="ml-1.5 align-middle rounded-full border border-primary px-1.5 py-0.5 text-[11px] font-medium text-primary"
                 >
                   {L(lang, { en: "Recommended", ko: "추천" })}
                 </span>

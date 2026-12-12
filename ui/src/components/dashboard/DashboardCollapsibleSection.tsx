@@ -45,7 +45,7 @@ export function DashboardCollapsibleSection({
             aria-controls={panelId}
             data-testid={`dashboard-section-toggle-${id}`}
             onClick={onToggle}
-            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-1.5 py-1 text-left text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-1.5 py-1 text-left text-foreground transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           >
             <span className="flex min-w-0 items-center gap-2">
               <ChevronDown
