@@ -124,7 +124,7 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
 
   return (
     <div className="space-y-4">
-      <form onSubmit={handleSave} className="space-y-4 rounded-xl border border-border bg-muted/40 p-4">
+      <form onSubmit={handleSave} className="space-y-4 rounded-md border border-border bg-muted/40 p-4">
         <div className="space-y-1.5">
           <label htmlFor="channel-bot-token" className={LABEL}>
             봇 토큰
@@ -157,7 +157,7 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
         </div>
 
         {isConfigured && storedSecretLabel && (
-          <div data-testid="telegram-token-masked" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/80 px-3 py-2">
+          <div data-testid="telegram-token-masked" className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border bg-background/80 px-3 py-2">
             <div className="min-w-0 space-y-0.5">
               <span className={LABEL}>저장된 봇 토큰 (원본 미노출)</span>
               <p className="truncate font-mono text-xs text-muted-foreground">{storedSecretLabel}</p>
@@ -167,7 +167,7 @@ export function TelegramSection({ companyId, config, canWrite, onStatusChange }:
         )}
 
         {!isConfigured && (
-          <details data-testid="telegram-advanced-settings" className="group rounded-lg border border-border bg-background/60 px-3 py-2">
+          <details data-testid="telegram-advanced-settings" className="group rounded-sm border border-border bg-background/60 px-3 py-2">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
               <span>고급 설정</span>
               <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
