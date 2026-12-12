@@ -2,7 +2,9 @@
  * esbuild configuration for building the paperclipai CLI for npm.
  *
  * Bundles all workspace packages (@paperwork/*) into a single file.
- * External npm packages remain as regular dependencies.
+ * Only packages declared in cli/package.json stay external; transitive
+ * pure-ESM deps (e.g. postgres, zod) are bundled so standalone
+ * `node cli/dist/index.js` never needs them resolvable at runtime.
  */
 
 import { readFileSync } from "node:fs";
@@ -10,18 +12,6 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(__dirname, "..");
-
-// Workspace packages whose code should be bundled into the CLI.
-// Note: "server" is excluded — it's published separately and resolved at runtime.
-const workspacePaths = [
-  "cli",
-  "packages/db",
-  "packages/shared",
-  "packages/adapter-utils",
-  "packages/adapters/claude-local",
-  "packages/adapters/codex-local",
-];
 
 // Workspace packages that should NOT be bundled — they'll be published
 // to npm and resolved at runtime (e.g. @paperwork/server uses dynamic import).
@@ -29,20 +19,16 @@ const externalWorkspacePackages = new Set([
   "@paperwork/server",
 ]);
 
-// Collect all external (non-workspace) npm package names
+// Collect external names strictly from cli/package.json
+const pkg = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8"));
 const externals = new Set();
-for (const p of workspacePaths) {
-  const pkg = JSON.parse(readFileSync(resolve(repoRoot, p, "package.json"), "utf8"));
-  for (const name of Object.keys(pkg.dependencies || {})) {
-    if (externalWorkspacePackages.has(name)) {
-      externals.add(name);
-    } else if (!name.startsWith("@paperwork/")) {
-      externals.add(name);
-    }
-  }
-  for (const name of Object.keys(pkg.optionalDependencies || {})) {
+for (const name of Object.keys(pkg.dependencies || {})) {
+  if (externalWorkspacePackages.has(name) || !name.startsWith("@paperwork/")) {
     externals.add(name);
   }
+}
+for (const name of Object.keys(pkg.optionalDependencies || {})) {
+  externals.add(name);
 }
 // Also add all published workspace packages as external
 for (const name of externalWorkspacePackages) {
