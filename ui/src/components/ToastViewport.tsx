@@ -73,12 +73,12 @@ function AnimatedToast({ toast, onDismiss, onPause, onResume }: AnimatedToastPro
       onFocusCapture={() => { focusedRef.current = true; onPause(toast.id); }}
       onBlurCapture={handleBlurCapture}
       className={cn(
-        "pointer-events-auto rounded-sm border border-border/80 bg-card/95 backdrop-blur-md shadow-lg border-l-4 text-card-foreground transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none tabular-nums",
+        "pointer-events-auto rounded-xl border border-border/80 bg-card/95 backdrop-blur-md shadow-lg border-l-4 text-card-foreground transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none tabular-nums",
         visible ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
         toneClasses[toast.tone],
       )}
     >
-      <div className="flex items-start gap-3 px-3 py-2.5">
+      <div className="flex items-start gap-3 px-3 py-2">
         <span aria-hidden="true" className={cn("mt-1 size-2 shrink-0 rounded-full", toneDotClasses[toast.tone])} />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold leading-5">{redactSensitiveText(toast.title)}</p>
