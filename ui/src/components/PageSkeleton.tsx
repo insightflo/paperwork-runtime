@@ -86,9 +86,9 @@ export function PageSkeleton({ variant = "list" }: PageSkeletonProps) {
           {Array.from({ length: 3 }).map((_, section) => (
             <div key={section} className="space-y-2">
               <Skeleton className={skeletonClass("h-4 w-40")} />
-              <div className="space-y-1 border border-border/60">
+              <div className="space-y-1 overflow-hidden rounded-xl border border-border/60">
                 {Array.from({ length: 3 }).map((_, row) => (
-                  <Skeleton key={row} className={skeletonClass("h-14 w-full rounded-none")} />
+                  <Skeleton key={row} className={skeletonClass("h-14 w-full rounded-md")} />
                 ))}
               </div>
             </div>
@@ -154,7 +154,7 @@ export function PageSkeleton({ variant = "list" }: PageSkeletonProps) {
           <Skeleton className={skeletonClass("h-4 w-40")} />
           <div className="space-y-1">
             {Array.from({ length: 8 }).map((_, i) => (
-              <Skeleton key={i} className={skeletonClass("h-11 w-full rounded-none")} />
+              <Skeleton key={i} className={skeletonClass("h-11 w-full rounded-md")} />
             ))}
           </div>
         </div>
@@ -174,7 +174,7 @@ export function PageSkeleton({ variant = "list" }: PageSkeletonProps) {
 
       <div className="space-y-1">
         {Array.from({ length: 7 }).map((_, i) => (
-          <Skeleton key={i} className={skeletonClass("h-11 w-full rounded-none")} />
+          <Skeleton key={i} className={skeletonClass("h-11 w-full rounded-md")} />
         ))}
       </div>
     </div>
