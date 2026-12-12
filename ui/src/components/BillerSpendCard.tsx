@@ -8,7 +8,7 @@ const TACTILE_CARD_CLASS =
   "tactile-card overflow-hidden border-slate-200/90 bg-white text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/[0.08] dark:bg-[#0e131d] dark:text-[#eef2f8] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.36)] tabular-nums";
 
 const INNER_ROW_CLASS =
-  "rounded-lg border border-slate-200/80 bg-slate-50/75 px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.06] dark:bg-[#07090d]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
+  "rounded-sm border border-slate-200/80 bg-slate-50/75 px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:border-white/[0.06] dark:bg-[#07090d]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]";
 
 interface BillerSpendCardProps {
   row: CostByBiller;
@@ -91,7 +91,7 @@ export function BillerSpendCard({
 
       <CardContent className="space-y-4 px-4 pb-4 pt-3">
         {budgetMonthlyCents > 0 && (
-          <div className="rounded-xl border border-slate-200/85 bg-slate-50/80 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] dark:border-white/[0.07] dark:bg-[#07090d]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+          <div className="rounded-sm border border-slate-200/85 bg-slate-50/80 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] dark:border-white/[0.07] dark:bg-[#07090d]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
             <QuotaBar
               label="Period spend"
               percentUsed={budgetPct}

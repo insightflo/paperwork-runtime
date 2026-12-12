@@ -63,7 +63,7 @@ function renderCompactIndicator(opts: {
  * staying calm and muted when the parent NavLink carries `aria-current="page"`.
  */
 const COUNT_PILL =
-  "inline-flex h-[18px] min-w-[18px] max-w-[7.5rem] shrink-0 tabular-nums items-center justify-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 font-mono text-[10.5px] font-medium leading-none transition-colors";
+  "inline-flex h-[18px] min-w-[18px] max-w-[7.5rem] shrink-0 tabular-nums items-center justify-center gap-1 whitespace-nowrap rounded-sm px-1.5 font-mono text-[10.5px] font-medium leading-none transition-colors";
 const SUBTLE_PILL = cn(
   "bg-slate-200/70 text-muted-foreground dark:bg-white/[0.04] dark:text-muted-foreground",
   "group-aria-[current=page]:bg-slate-200/80 group-aria-[current=page]:text-slate-800",
@@ -122,7 +122,7 @@ export function SidebarNavItem({
         onFocus={warmRoute}
         className={({ isActive }) =>
           cn(
-            "group relative mx-auto flex h-9 w-9 items-center justify-center rounded-[8px] border transition-all duration-150",
+            "group relative mx-auto flex h-9 w-9 items-center justify-center rounded-md border transition-all duration-150",
             isActive
               ? cn(ACTIVE_ROW, "font-medium")
               : "border-transparent text-foreground/75 hover:bg-slate-200/50 hover:text-foreground dark:text-[#94a3b8] dark:hover:bg-white/[0.04] dark:hover:text-[#eef2f8]",
@@ -147,7 +147,7 @@ export function SidebarNavItem({
       onFocus={warmRoute}
       className={({ isActive }) =>
         cn(
-          "group flex items-center gap-2 rounded-[7px] border px-2.5 py-[7px] text-[12.5px] font-medium transition-all duration-150",
+          "group flex items-center gap-2 rounded-md border px-2.5 py-[7px] text-[12.5px] font-medium transition-all duration-150",
           isActive
             ? ACTIVE_ROW
             : "border-transparent text-foreground/75 hover:bg-slate-200/50 hover:text-foreground dark:text-[#94a3b8] dark:hover:bg-white/[0.04] dark:hover:text-[#eef2f8]",
