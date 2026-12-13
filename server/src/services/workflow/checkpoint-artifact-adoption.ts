@@ -278,5 +278,5 @@ export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: { scop
   }
   const producerSealed = parsed.success && parsed.data.sha256 !== undefined;
   product = await recordAdoption(db, { product, scope: input.scope, step: input.step, producer, sha256, byteSize: bytes.byteLength, producerSealed });
-  return { product, producer, file };
+  return { product, producer, file, verifiedDigest: { sha256, byteSize: bytes.byteLength } };
 }
