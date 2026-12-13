@@ -9,6 +9,7 @@ import { readObject } from "../core-tool-context.js";
 import { captureArtifactRoot, digest, readArtifactBytes, type ArtifactRoot } from "../artifact-files.js";
 import { readHtmlBundle } from "../qa-html-input.js";
 import { loadExecutionDefinition } from "../execution-definition.js";
+import { hasExactSelectorWorkProduct, matchesSelectorWorkProduct } from "../workproduct-type-compat.js";
 import { buildMissionWorkProductPaths, resolveMissionWorkProductPaths } from "../../work-products/output-paths.js";
 import { readQaCorrectionSourcesWithHistory, qaCorrectionProductPointerSchema,
   type readIssuedQaCorrectionHistory } from "./qa-correction-reader.js";
@@ -118,7 +119,12 @@ export async function observeQaCorrectionSources(db: QaCorrectionDb, p: QaCorrec
     const producer = input.producer, prior = priors.find(s => s.productId === source.product.id);
     if (prior) {
       const selector = workProductSelectorsSchema.parse(readObject(definition).workProductSelectors)[contract.inputStepId];
-      requireQaCorrection(selector && selector.type === source.product.type && selector.title === source.product.title, "source");
+      requireQaCorrection(selector && await matchesSelectorWorkProduct(selector, source.product, {
+        exactMatchWins: () => hasExactSelectorWorkProduct(db, {
+          companyId: p.companyId, issueId: p.producer.issueId,
+          type: selector.type, title: selector.title, status: "active",
+        }),
+      }), "source");
       requireQaCorrection(prior.workflowProducer && isDeepStrictEqual(producer, prior.workflowProducer), "source");
       const revision = prior.revision;
       // Undefined historical format is not inferred from mutable request metadata.
