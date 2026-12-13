@@ -6,18 +6,13 @@
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { activityLog, agentKbGrants, knowledgeBases, knowledgeNodes, type Db, type KnowledgeNodeSourceRef } from "@paperwork/db";
 import { badRequest, conflict, notFound } from "../../errors.js";
+import { runKbNodeSearch, scoreKbNode, tokenizeQuery, type KbSearchHit } from "./kb-node-search.js";
 
-const MAX_SEARCH_LIMIT = 8;
+export { scoreKbNode, tokenizeQuery, type KbSearchHit };
+
 const MAX_ONE_HOP_NEIGHBORS = 12;
 const MAX_TOP_LEVEL_PER_KB = 12;
 const MAX_SUMMARY_CHARS = 100;
-const MAX_SNIPPET_CHARS = 180;
-
-export interface KbSearchHit {
-  id: string; kbId: string; kbName: string; slug: string; title: string;
-  summary: string; nodeType: string; certified: boolean; snippet: string;
-  sourceRefs: KnowledgeNodeSourceRef[]; score: number;
-}
 
 export interface KbNodeDetail {
   id: string; kbId: string; kbName: string; parentId: string | null; slug: string;
@@ -25,46 +20,6 @@ export interface KbNodeDetail {
   tags: string[]; sourceRefs: KnowledgeNodeSourceRef[]; updatedAt: string;
   children: Array<{ id: string; title: string; summary: string; nodeType: string; certified: boolean }>;
   linkedNodes: Array<{ id: string; title: string; summary: string; nodeType: string; certified: boolean }>;
-}
-
-export function tokenizeQuery(query: string): string[] {
-  const seen = new Set<string>();
-  for (const part of query.toLowerCase().split(/[\s,./:;!?()[\]{}"'`|_-]+/)) {
-    if (part.length >= 2) seen.add(part);
-  }
-  return Array.from(seen).slice(0, 12);
-}
-
-export function scoreKbNode(
-  node: { slug: string; title: string; summary: string; content: string; tags: string[]; nodeType: string; certified: boolean },
-  queryTokens: string[],
-): { score: number; snippet: string } {
-  if (queryTokens.length === 0) return { score: 0, snippet: "" };
-  const titleL = node.title.toLowerCase();
-  const slugL = node.slug.toLowerCase();
-  const summaryL = node.summary.toLowerCase();
-  const contentL = node.content.toLowerCase();
-  const tagsL = node.tags.map((t) => t.toLowerCase());
-
-  let matchScore = 0;
-  let firstHitIdx = -1;
-  for (const tok of queryTokens) {
-    if (titleL.includes(tok) || slugL.includes(tok)) matchScore += 4;
-    if (tagsL.some((t) => t.includes(tok))) matchScore += 3;
-    if (summaryL.includes(tok)) matchScore += 2;
-    const idx = contentL.indexOf(tok);
-    if (idx !== -1) {
-      matchScore += 1;
-      if (firstHitIdx === -1) firstHitIdx = idx;
-    }
-  }
-  if (matchScore === 0) return { score: 0, snippet: "" };
-  const boost = (node.certified ? 2 : 0) + (node.nodeType === "glossary" ? 1 : 0);
-  const start = firstHitIdx > 30 ? firstHitIdx - 30 : 0;
-  const rawSnippet = node.content
-    ? node.content.slice(start, start + MAX_SNIPPET_CHARS).replace(/\s+/g, " ").trim()
-    : node.summary.slice(0, MAX_SNIPPET_CHARS);
-  return { score: matchScore + boost, snippet: rawSnippet };
 }
 
 export function renderAgentKbToc(
@@ -125,36 +80,9 @@ export async function searchKbNodes(
 ): Promise<KbSearchHit[]> {
   const tokens = tokenizeQuery(input.query);
   if (tokens.length === 0) throw badRequest("q must contain at least one search term (min 2 chars)");
-  const limit = Math.min(Math.max(Math.floor(input.limit ?? 5), 1), MAX_SEARCH_LIMIT);
 
   const accessible = await resolveAccessibleKbs(db, input.companyId, input.agentId);
-  const filteredKbs = input.kbId ? accessible.filter((k) => k.id === input.kbId) : accessible;
-  if (filteredKbs.length === 0) return [];
-
-  const kbNameById = new Map(filteredKbs.map((k) => [k.id, k.name]));
-  const rows = await db
-    .select()
-    .from(knowledgeNodes)
-    .where(and(
-      eq(knowledgeNodes.companyId, input.companyId),
-      inArray(knowledgeNodes.kbId, filteredKbs.map((k) => k.id)),
-      eq(knowledgeNodes.status, "active"),
-    ))
-    .orderBy(desc(knowledgeNodes.certified), desc(knowledgeNodes.updatedAt))
-    .limit(200);
-
-  return rows
-    .map((r) => {
-      const { score, snippet } = scoreKbNode(r, tokens);
-      return {
-        id: r.id, kbId: r.kbId, kbName: kbNameById.get(r.kbId) ?? "", slug: r.slug, title: r.title,
-        summary: r.summary, nodeType: r.nodeType, certified: r.certified, snippet,
-        sourceRefs: Array.isArray(r.sourceRefs) ? r.sourceRefs : [], score,
-      };
-    })
-    .filter((h) => h.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+  return runKbNodeSearch(db, accessible, input);
 }
 
 export async function readKbNode(
