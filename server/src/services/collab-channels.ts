@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { HttpError, notFound } from "../errors.js";
 import { listChannelsQuery, listMessagesQuery, listThreadsQuery, type CollabListOptions } from "./collab-channel-queries.js";
+import { enqueueCoalescedChannelWakeup, type ChannelWakeupCoalesceOptions, type ChannelWakeupEnqueueInput } from "./collab-channel-wakeup-coalesce.js";
 import {
   evaluateChannelAction, evaluateThreadInterrupt, resolveDeterministicTargets, sanitizeCollabChoices,
   type ChannelActionKind, type ChannelAuthorType, type ChannelRoutingMember,
@@ -37,9 +38,7 @@ export class ChannelActionError extends HttpError {
   }
 }
 
-const WAKEUP_SOURCE = "on_demand";
 const WAKEUP_TRIGGER = "collab_channel";
-const WAKEUP_REASON = "collab_thread_message";
 const RESUME_SYSTEM_NOTE = "Human operator approved resuming this thread.";
 const emit = (companyId: string, type: "collab.message.created" | "collab.thread.updated", payload: Record<string, unknown>) =>
   publishLiveEvent({ companyId, type, payload });
@@ -61,6 +60,7 @@ function requestedByActorType(authorType: ChannelAuthorType): "user" | "agent" {
 export function collabChannelsService(
   db: Db,
   endpointStore?: Pick<EndpointBotPairingService, "listEndpoints" | "enqueueLocalTask">,
+  options?: { wakeupCoalesce?: ChannelWakeupCoalesceOptions },
 ) {
   async function loadChannel(companyId: string, channelId: string, database: Pick<Db, "select"> = db) {
     const [channel] = await database.select().from(collabChannels).where(and(
@@ -83,17 +83,8 @@ export function collabChannelsService(
       .where(and(eq(agents.companyId, companyId), inArray(agents.id, memberAgentIds)));
   }
 
-  async function enqueueChannelWakeup(input: {
-    companyId: string; agentId: string; requestedByActorType: "user" | "agent"; requestedByActorId: string | null;
-    channelId: string; threadId: string; messageId: string; actionKind: ChannelActionKind;
-  }) {
-    await db.insert(agentWakeupRequests).values({
-      companyId: input.companyId, agentId: input.agentId,
-      source: WAKEUP_SOURCE, triggerDetail: WAKEUP_TRIGGER, reason: WAKEUP_REASON,
-      requestedByActorType: input.requestedByActorType, requestedByActorId: input.requestedByActorId,
-      payload: { channelId: input.channelId, threadId: input.threadId, messageId: input.messageId, actionKind: input.actionKind },
-    });
-  }
+  const enqueueChannelWakeup = (input: ChannelWakeupEnqueueInput) =>
+    enqueueCoalescedChannelWakeup(db, input, options?.wakeupCoalesce);
 
   const listChannels = (companyId: string) => listChannelsQuery(db, companyId);
   const listThreads = (companyId: string, channelId: string, opts?: CollabListOptions) => listThreadsQuery(db, companyId, channelId, opts);
