@@ -5,6 +5,7 @@ import { conflict } from "../../errors.js";
 import { workProductService } from "../work-products.js";
 import { autoResealStaleProducerWorkProductsOnDone } from "../work-products/auto-reseal-on-done.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
+import { workProductTypeFallback } from "./workproduct-type-compat.js";
 
 type ReworkContract = { kind: "workflow_qa_rework"; producerStepId: string };
 
@@ -79,8 +80,7 @@ export async function restampReworkProductsOnCompletion(input: {
       ne(issueWorkProducts.status, "archived"),
     )).orderBy(issueWorkProducts.id);
     let products = await selectProducts(selector.type);
-    const fallbackType = selector.type === "document" ? "artifact"
-      : selector.type === "artifact" ? "document" : undefined;
+    const fallbackType = workProductTypeFallback(selector.type);
     if (products.length === 0 && fallbackType) products = await selectProducts(fallbackType);
     if (products.length !== 1) throw conflict("rework_completion_product_selection_unproven", {
       producerStepId: contract.producerStepId,

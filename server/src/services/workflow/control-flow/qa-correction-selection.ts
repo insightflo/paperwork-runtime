@@ -6,6 +6,7 @@ import { heartbeatRuns, issues, issueWorkProducts, missions, workflowRuns, workf
 import type { WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { resolveWorkProductLocalFilePath } from "../../work-products.js";
 import { digest } from "../artifact-files.js";
+import { workProductTypeFallback } from "../workproduct-type-compat.js";
 import type { readHtmlBundle } from "../qa-html-input.js";
 import { lockQualityAttemptBudget } from "../../quality/retry-budget.js";
 import { qaCorrectionProductPointerSchema, readIssuedQaCorrection,
@@ -132,8 +133,7 @@ export async function readSelectedQaCorrections(db: QaCorrectionDb, scope: Input
         eq(issueWorkProducts.companyId, scope.companyId), eq(issueWorkProducts.type, type),
         eq(issueWorkProducts.title, selector.title), eq(issueWorkProducts.status, "active")));
     let rows = await selectProducts(selector.type);
-    const fallbackType = selector.type === "document" ? "artifact"
-      : selector.type === "artifact" ? "document" : undefined;
+    const fallbackType = workProductTypeFallback(selector.type);
     if (rows.length === 0 && fallbackType) rows = await selectProducts(fallbackType);
     const corrections = rows.filter(({ product }) => Object.hasOwn(product.metadata ?? {}, "qaCorrection"));
     if (!corrections.length) continue;

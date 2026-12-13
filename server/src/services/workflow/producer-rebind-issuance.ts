@@ -10,6 +10,7 @@ import { producerAttempt } from "../work-products/producer-attempt.js";
 import { appendWorkflowAuthorityTransition } from "./authority/transitions.js";
 import { workProductProducerMismatches } from "./workproduct-producer-comparison.js";
 import { lockProducerRebindScope } from "./producer-rebind-locks.js";
+import { workProductTypeFallback } from "./workproduct-type-compat.js";
 
 export type ProducerProvenanceRebindResult =
   | { status: "rebound"; productId: string; producerStepRunId: string; fromGeneration: number; reboundAtGeneration: number; sha256: string; byteSize: number }
@@ -40,8 +41,7 @@ export async function issueProducerRebind(db: Db, input: ProducerRebindInput,
         automatic.pinnedId ? eq(issueWorkProducts.id, automatic.pinnedId) : ne(issueWorkProducts.status, "archived"),
       )).orderBy(issueWorkProducts.id).for("update");
       let products = await selectProducts(automatic.selector.type);
-      const fallbackType = automatic.selector.type === "document" ? "artifact"
-        : automatic.selector.type === "artifact" ? "document" : undefined;
+      const fallbackType = workProductTypeFallback(automatic.selector.type);
       // Match same-run selection, including its zero-row-only fallback, under the same locks.
       if (products.length === 0 && fallbackType) products = await selectProducts(fallbackType);
       if (products.length !== 1 || products[0].id !== input.productId) throw conflict("producer_rebind_selection_changed");

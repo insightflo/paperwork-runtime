@@ -4,6 +4,7 @@ import { workProductProducerSchema, workProductSelectorsSchema } from "@paperwor
 import type { WorkflowStep } from "../workflow/dag-engine.js";
 import { workProductProducerMismatches } from "../workflow/workproduct-producer-comparison.js";
 import { workProductSelectorCardinalityDiagnostic } from "../workflow/workproduct-same-run.js";
+import { workProductTypeFallback } from "../workflow/workproduct-type-compat.js";
 
 /** Read only: never invokes argument rendering (which pins), producerAttempt, or registration. */
 export async function loadToolRecoveryProducerFacts(db: Db, run: typeof workflowRuns.$inferSelect,
@@ -27,7 +28,7 @@ export async function loadToolRecoveryProducerFacts(db: Db, run: typeof workflow
     ];
     const typesProbed: string[] = [selector.type];
     let products = await db.select().from(issueWorkProducts).where(and(...baseConds, eq(issueWorkProducts.type, selector.type))).limit(2);
-    const fallbackType = products.length === 0 ? ({ document: "artifact", artifact: "document" } as Record<string, string>)[selector.type] : undefined;
+    const fallbackType = products.length === 0 ? workProductTypeFallback(selector.type) : undefined;
     if (fallbackType) {
       typesProbed.push(fallbackType);
       products = await db.select().from(issueWorkProducts).where(and(...baseConds, eq(issueWorkProducts.type, fallbackType))).limit(2);
