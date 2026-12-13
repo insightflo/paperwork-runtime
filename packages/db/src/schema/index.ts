@@ -199,3 +199,10 @@ export {
   type MissionFindingSuppression,
   type NewMissionFindingSuppression,
 } from "./mission_finding_suppressions.js";
+export {
+  agentMemoryFacts,
+  AGENT_MEMORY_SCOPE_KINDS,
+  AGENT_MEMORY_IMPORTANCES,
+  type AgentMemoryScopeKind, type AgentMemoryImportance,
+  type AgentMemoryFact, type NewAgentMemoryFact,
+} from "./agent_memory_facts.js";
