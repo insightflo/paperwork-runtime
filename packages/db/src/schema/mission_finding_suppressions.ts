@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
   check,
-  foreignKey,
   index,
   pgTable,
   text,
@@ -23,7 +22,7 @@ export const missionFindingSuppressions = pgTable(
     companyId: uuid("company_id")
       .notNull()
       .references(() => companies.id, { onDelete: "cascade" }),
-    missionId: uuid("mission_id").notNull(),
+    missionId: uuid("mission_id").notNull().references(() => missions.id, { onDelete: "cascade" }),
     findingCode: text("finding_code").notNull(),
     findingKey: text("finding_key").notNull().default(""),
     suppressedUntil: timestamp("suppressed_until", { withTimezone: true }).notNull(),
@@ -42,12 +41,7 @@ export const missionFindingSuppressions = pgTable(
     codeCheck: check("mission_finding_suppressions_code_chk", sql`${t.findingCode} ~ '^[a-z0-9_]{1,120}$'`),
     keyLenCheck: check("mission_finding_suppressions_key_len_chk", sql`length(${t.findingKey}) <= 256`),
     actorTypeCheck: check("mission_finding_suppressions_actor_type_chk", sql`${t.createdByActorType} IN ('user', 'agent', 'system')`),
-    // Relies on SQL-only unique index missions_company_id_id_uq created in 0159 (0156 precedent; missions.ts intentionally untouched).
-    missionTenantFk: foreignKey({
-      name: "mission_finding_suppressions_mission_tenant_fk",
-      columns: [t.companyId, t.missionId],
-      foreignColumns: [missions.companyId, missions.id],
-    }).onDelete("cascade"),
+    // Composite cross-tenant FK (company_id, mission_id) -> missions(company_id, id) ON DELETE CASCADE is enforced by 0159 DDL (backed by SQL-only missions_company_id_id_uq); Drizzle keeps single-column FK to missions.id so PGlite pushSchema works without modifying missions.ts.
     scopeUq: uniqueIndex("mission_finding_suppressions_scope_uq").on(t.companyId, t.missionId, t.findingCode, t.findingKey),
     activeIdx: index("idx_mission_finding_suppressions_active")
       .on(t.companyId, t.missionId, t.suppressedUntil)
