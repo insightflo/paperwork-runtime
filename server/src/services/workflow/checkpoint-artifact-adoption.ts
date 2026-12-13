@@ -10,6 +10,7 @@ import { readQaCorrectionSelectedProduct, type CorrectionSelectedProduct } from 
 import { producerAttempt } from "../work-products/producer-attempt.js";
 import { stepCheckpointAttemptSchema, stepCheckpointIdentityFromRunStep, stepCheckpointMismatches } from "./step-checkpoint-identity.js";
 import { validateCheckpointProducerAuthority } from "./checkpoint-adoption-authority.js";
+import { workProductTypeFallback } from "./workproduct-type-compat.js";
 
 type Product = typeof issueWorkProducts.$inferSelect;
 type Run = typeof workflowRuns.$inferSelect;
@@ -17,7 +18,6 @@ type Step = typeof workflowStepRuns.$inferSelect;
 type Producer = z.infer<typeof workProductProducerSchema>;
 type Scope = { companyId: string; workflowRunId: string; stepId: string; selector: WorkProductSelectors[string]; pinnedId?: string };
 
-const LOCAL_FILE_TYPE_FALLBACK: Readonly<Record<string, string>> = { document: "artifact", artifact: "document" };
 const ADOPTION_KEY = "checkpointArtifactAdoption";
 const ADOPTION_SCHEMA_VERSION_V1 = "workflow.checkpoint-artifact-adoption.v1";
 const ADOPTION_SCHEMA_VERSION = "workflow.checkpoint-artifact-adoption.v2";
@@ -237,7 +237,7 @@ async function recordAdoption(db: Db, input: AdoptionInput): Promise<Product> {
 export async function selectCheckpointStepOwnedWorkProduct(db: Db, input: { scope: Scope; run: Run; step: Step }): Promise<CorrectionSelectedProduct> {
   const typesProbed: string[] = [input.scope.selector.type];
   let products = await selectTypeCandidates(db, input, input.scope.selector.type);
-  const fallbackType = products.length === 0 ? LOCAL_FILE_TYPE_FALLBACK[input.scope.selector.type] : undefined;
+  const fallbackType = products.length === 0 ? workProductTypeFallback(input.scope.selector.type) : undefined;
   if (fallbackType) {
     typesProbed.push(fallbackType);
     products = await selectTypeCandidates(db, input, fallbackType);
