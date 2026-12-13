@@ -1,8 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { buildPaperclipRuntimeBrief, joinPromptSections, renderTemplate } from "@paperwork/adapter-utils";
-import { buildPaperclipEnv } from "@paperwork/adapter-utils/server-utils";
+import { buildPaperclipRuntimeBrief, renderTemplate } from "@paperwork/adapter-utils";
 import { asBoolean, asNumber, parseObject } from "../adapters/utils.js";
+import {
+  computePreflightSectionAllocation,
+  estimatePromptChars,
+  estimateRuntimeNoteChars,
+  type ContextBudgetSectionAllocation,
+} from "./context-budget-section-allocation.js";
+
+export type { ContextBudgetSectionAllocation };
 
 export interface ContextBudgetPreflightPolicy {
   enabled: boolean;
@@ -27,6 +34,7 @@ export interface ContextBudgetPreflightResult {
   policy: ContextBudgetPreflightPolicy | null;
   estimate: ContextBudgetEstimate;
   reason: string | null;
+  allocation?: ContextBudgetSectionAllocation | null;
 }
 
 const DEFAULT_HEARTBEAT_PROMPT =
@@ -148,15 +156,22 @@ export async function evaluateContextBudgetPreflight(input: {
       policy,
       estimate,
       reason: null,
+      allocation: null,
     };
   }
+
+  const allocation = computePreflightSectionAllocation(estimate, policy);
+  const topSectionSuffix = allocation?.topSection
+    ? ` (top section: ${allocation.topSection.name}=${allocation.topSection.tokens} tok)`
+    : "";
 
   if (policy.maxEstimatedChars > 0 && estimatedChars > policy.maxEstimatedChars) {
     return {
       blocked: true,
       policy,
       estimate,
-      reason: `Estimated prompt context ${estimatedChars} chars exceeds budget ${policy.maxEstimatedChars} chars`,
+      reason: `Estimated prompt context ${estimatedChars} chars exceeds budget ${policy.maxEstimatedChars} chars${topSectionSuffix}`,
+      allocation,
     };
   }
 
@@ -165,7 +180,8 @@ export async function evaluateContextBudgetPreflight(input: {
       blocked: true,
       policy,
       estimate,
-      reason: `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens`,
+      reason: `Estimated prompt context ${estimatedTokens} tokens exceeds budget ${policy.maxEstimatedTokens} tokens${topSectionSuffix}`,
+      allocation,
     };
   }
 
@@ -174,6 +190,7 @@ export async function evaluateContextBudgetPreflight(input: {
     policy,
     estimate,
     reason: null,
+    allocation,
   };
 }
 
@@ -226,112 +243,4 @@ async function readInstructionsPayload(input: {
   } catch {
     return { estimatedChars: 0, systemPromptChars: 0 };
   }
-}
-
-function estimateRuntimeNoteChars(input: {
-  adapterType: string;
-  agent: { id: string; companyId: string };
-  runId: string;
-  adapterConfig: Record<string, unknown>;
-  context: Record<string, unknown>;
-  authTokenPresent: boolean;
-}) {
-  const env = buildEstimatedPaperclipEnv(input);
-  if (input.adapterType !== "cursor") {
-    return 0;
-  }
-
-  const paperclipKeys = Object.keys(env)
-    .filter((key) => key.startsWith("PAPERCLIP_"))
-    .sort();
-  const runtimeNote = paperclipKeys.length === 0
-    ? ""
-    : [
-        "Paperwork runtime note:",
-        `The following PAPERCLIP_* environment variables are available in this run: ${paperclipKeys.join(", ")}`,
-        "Do not assume these variables are missing without checking your shell environment.",
-        "",
-        "",
-      ].join("\n");
-
-  return runtimeNote.length;
-}
-
-function estimatePromptChars(input: {
-  adapterType: string;
-  renderedPrompt: string;
-  renderedBootstrapPrompt: string;
-  sessionHandoffChars: number;
-  instructionsChars: number;
-  instructionsSystemPromptChars: number;
-  runtimeNoteChars: number;
-}) {
-  if (input.adapterType === "pi_local") {
-    return (
-      (input.instructionsSystemPromptChars || input.renderedPrompt.length) +
-      joinPromptSections([
-        input.renderedBootstrapPrompt,
-        input.sessionHandoffChars > 0 ? "x".repeat(input.sessionHandoffChars) : "",
-        input.renderedPrompt,
-      ]).length
-    );
-  }
-
-  return joinPromptSections([
-    input.instructionsChars > 0 ? "x".repeat(input.instructionsChars) : "",
-    input.renderedBootstrapPrompt,
-    input.sessionHandoffChars > 0 ? "x".repeat(input.sessionHandoffChars) : "",
-    input.runtimeNoteChars > 0 ? "x".repeat(input.runtimeNoteChars) : "",
-    input.renderedPrompt,
-  ]).length;
-}
-
-function buildEstimatedPaperclipEnv(input: {
-  adapterType: string;
-  agent: { id: string; companyId: string };
-  runId: string;
-  adapterConfig: Record<string, unknown>;
-  context: Record<string, unknown>;
-  authTokenPresent: boolean;
-}) {
-  const env: Record<string, string> = {
-    ...buildPaperclipEnv(input.agent, { context: input.context }),
-    PAPERCLIP_RUN_ID: input.runId,
-  };
-  const envConfig = parseObject(input.adapterConfig.env);
-  const maybe = (key: string, value: unknown) => {
-    if (typeof value === "string" && value.trim().length > 0) env[key] = value.trim();
-  };
-  maybe("PAPERCLIP_TASK_ID", input.context.taskId ?? input.context.issueId);
-  maybe("PAPERCLIP_WAKE_REASON", input.context.wakeReason);
-  maybe("PAPERCLIP_WAKE_COMMENT_ID", input.context.wakeCommentId ?? input.context.commentId);
-  maybe("PAPERCLIP_APPROVAL_ID", input.context.approvalId);
-  maybe("PAPERCLIP_APPROVAL_STATUS", input.context.approvalStatus);
-  if (Array.isArray(input.context.issueIds) && input.context.issueIds.length > 0) {
-    env.PAPERCLIP_LINKED_ISSUE_IDS = input.context.issueIds.filter((v): v is string => typeof v === "string").join(",");
-  }
-  const workspace = parseObject(input.context.paperclipWorkspace);
-  const configuredCwd = typeof input.adapterConfig.cwd === "string" ? input.adapterConfig.cwd.trim() : "";
-  const workspaceSource = typeof workspace.source === "string" ? workspace.source.trim() : "";
-  const useConfiguredInsteadOfAgentHome = workspaceSource === "agent_home" && configuredCwd.length > 0;
-  if (!useConfiguredInsteadOfAgentHome) {
-    maybe("PAPERCLIP_WORKSPACE_CWD", workspace.cwd);
-  }
-  maybe("PAPERCLIP_WORKSPACE_SOURCE", workspace.source);
-  maybe("PAPERCLIP_WORKSPACE_ID", workspace.workspaceId);
-  maybe("PAPERCLIP_WORKSPACE_REPO_URL", workspace.repoUrl);
-  maybe("PAPERCLIP_WORKSPACE_REPO_REF", workspace.repoRef);
-  maybe("AGENT_HOME", workspace.agentHome);
-  if (Array.isArray(input.context.paperclipWorkspaces) && input.context.paperclipWorkspaces.length > 0) {
-    env.PAPERCLIP_WORKSPACES_JSON = JSON.stringify(input.context.paperclipWorkspaces);
-  }
-  for (const [key, value] of Object.entries(envConfig)) {
-    if (typeof value === "string") {
-      env[key] = value;
-    }
-  }
-  if (input.authTokenPresent) {
-    env.PAPERCLIP_API_KEY = "token";
-  }
-  return env;
 }
