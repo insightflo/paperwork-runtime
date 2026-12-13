@@ -1,6 +1,7 @@
 import type { Db } from "@paperwork/db";
 import { workProductSelectorsSchema, type WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { selectSameRunWorkProduct } from "./workproduct-same-run.js";
+import { workProductTypeFallback } from "./workproduct-type-compat.js";
 import { findWorkflowSeed, readSeededStepProducts, seedError } from "./workflow-seed-evidence.js";
 import { parseToolSeedEvidence } from "./workflow-seed-tool-output.js";
 
@@ -8,8 +9,15 @@ export async function selectOfficialWorkProduct(db: Db, scope: { companyId: stri
   stepId: string; selector: WorkProductSelectors[string]; pinnedId?: string }) {
   const seeded = await readSeededStepProducts(db, scope);
   if (!seeded) return selectSameRunWorkProduct(db, scope);
-  const matches = seeded.filter(s => s.product.type === scope.selector.type && s.product.title === scope.selector.title
-    && (!scope.pinnedId || s.product.id === scope.pinnedId));
+  const matchByType = (type: string) => seeded.filter(
+    s => s.product.type === type && s.product.title === scope.selector.title
+      && (!scope.pinnedId || s.product.id === scope.pinnedId),
+  );
+  let matches = matchByType(scope.selector.type);
+  if (matches.length === 0) {
+    const fallbackType = workProductTypeFallback(scope.selector.type);
+    if (fallbackType) matches = matchByType(fallbackType);
+  }
   if (matches.length !== 1) throw seedError("selector_not_exactly_one");
   return matches[0];
 }
