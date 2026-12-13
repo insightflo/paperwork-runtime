@@ -62,6 +62,7 @@ import {
 } from "./terminal-mission-human-operator-alert.js";
 import { isIssueLessToolWorkflowStep } from "./tool-step-failure.js";
 import { issueLessToolRecoveryOwnsFailure, probeActiveMechanicalQaRework } from "./tool-step-recovery-authority.js";
+import { filterSuppressedMissionFindings as filterFindings } from "./mission-finding-suppressions.js";
 
 /** 앞 단계(runMissionPreLoopPhases)가 만들어 넘기는 값. 필드가 바뀌면 양쪽이 함께 컴파일 오류로 드러난다. */
 type PreLoopPhaseResult = Awaited<ReturnType<typeof runMissionPreLoopPhases>>;
@@ -682,14 +683,12 @@ export async function runMissionPostLoopPhases({
       }
     }
 
-    if (uniqueFindings.length === 0) {
+    const { visibleFindings } = await filterFindings(db, mission.companyId, mission.id, uniqueFindings);
+    if (visibleFindings.length === 0) {
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
     }
 
-    const findingsSignature = createHash("sha256")
-      .update(uniqueFindings.slice().sort().join("\n"))
-      .digest("hex")
-      .slice(0, 16);
+    const findingsSignature = createHash("sha256").update(visibleFindings.slice().sort().join("\n")).digest("hex").slice(0, 16);
     const markerText = `mission-owner-supervision:${mission.id}:${now.toISOString().slice(0, 13)}:${findingsSignature}`;
     if (oversightBodies.includes(markerText)) {
       return { missionId: mission.id, oversightIssueId: oversightIssue.id, findings: uniqueFindings, recommendations, appliedActions, recoveryOutcomes, ownerActionExplanations, commented: false };
@@ -705,23 +704,14 @@ export async function runMissionPostLoopPhases({
         "- Mode: decision alignment observation; this is not a hard block or RPA gate.",
         "",
         "Findings:",
-        ...uniqueFindings.map((finding) => `- ${finding}`),
+        ...visibleFindings.map((finding) => `- ${finding}`),
         "",
         "Recommended owner actions:",
-        ...(recommendations.length > 0
-          ? recommendations.map((recommendation) => `- ${recommendation.type}${recommendation.safeToAutoApply ? " (safe internal auto-apply candidate)" : " (owner decision required)"}: ${recommendation.reason}`)
-          : ["- None"]),
+        ...(recommendations.length > 0 ? recommendations.map((r) => `- ${r.type}${r.safeToAutoApply ? " (safe internal auto-apply candidate)" : " (owner decision required)"}: ${r.reason}`) : ["- None"]),
         "",
-        ...(governanceEvidenceLines.length > 0
-          ? [
-            ...governanceEvidenceLines,
-            "",
-          ]
-          : []),
+        ...(governanceEvidenceLines.length > 0 ? [...governanceEvidenceLines, ""] : []),
         "Applied safe actions:",
-        ...(appliedActions.length > 0
-          ? appliedActions.map(formatAppliedAction)
-          : ["- None"]),
+        ...(appliedActions.length > 0 ? appliedActions.map(formatAppliedAction) : ["- None"]),
         "",
         "Main executor action:",
         "- Decide whether to dispatch/retry, recover, replan, escalate, or report impossible completion with evidence.",
