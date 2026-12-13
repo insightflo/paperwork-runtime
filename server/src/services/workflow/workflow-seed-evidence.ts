@@ -6,6 +6,7 @@ import { unprocessable } from "../../errors.js";
 import { hashStructuredValue } from "../issue-execution-cards/hash.js";
 import { resolveMissionWorkProductPaths } from "../work-products/output-paths.js";
 import { captureArtifactRoot, readArtifactBytes, digest } from "./artifact-files.js";
+import { validCheckpointPromotionMarker, validCheckpointRebindMarker } from "./checkpoint-adoption-authority.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { readWorkProductSelectorDiagnostic, selectSameRunWorkProduct } from "./workproduct-same-run.js";
 import { revisionStepHash } from "./revision-step-config.js";
@@ -43,18 +44,52 @@ export async function requireSeedSource(db: Db, companyId: string, targetMission
   return { source, mission };
 }
 
-export async function verifySeedProductBytes(db: Db, selected: Awaited<ReturnType<typeof selectSameRunWorkProduct>>) {
-  const { product, producer, file } = selected;
-  const [heartbeat] = await db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.id, producer.heartbeatRunId), eq(heartbeatRuns.companyId, producer.companyId)));
-  if (heartbeat?.status !== "succeeded") throw seedError("source_incomplete");
+async function resolveAuthoritativeSeedDigest(
+  db: Db,
+  selected: Awaited<ReturnType<typeof selectSameRunWorkProduct>>,
+  sourceStep?: Pick<typeof workflowStepRuns.$inferSelect, "executionGeneration">,
+): Promise<{ sha256: string; byteSize?: number }> {
+  const { product, producer } = selected;
+  const step = sourceStep ?? (await db.select({ executionGeneration: workflowStepRuns.executionGeneration })
+    .from(workflowStepRuns)
+    .where(and(eq(workflowStepRuns.id, producer.stepRunId), eq(workflowStepRuns.workflowRunId, producer.workflowRunId)))
+    .limit(1))[0];
+  if (step) {
+    const promotion = validCheckpointPromotionMarker(product, producer, step);
+    if (promotion) {
+      if (selected.verifiedDigest && (selected.verifiedDigest.sha256 !== promotion.sha256 || selected.verifiedDigest.byteSize !== promotion.byteSize)) {
+        throw seedError("sha_mismatch");
+      }
+      return { sha256: promotion.sha256, byteSize: promotion.byteSize };
+    }
+    const rebind = validCheckpointRebindMarker(product, producer, step);
+    if (rebind) {
+      if (selected.verifiedDigest && (selected.verifiedDigest.sha256 !== rebind.sha256 || selected.verifiedDigest.byteSize !== rebind.byteSize)) {
+        throw seedError("sha_mismatch");
+      }
+      return { sha256: rebind.sha256, byteSize: rebind.byteSize };
+    }
+  }
   const sha256 = product.metadata?.sha256;
   if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) throw seedError("sha_missing");
+  return { sha256, byteSize: producer.byteSize };
+}
+
+export async function verifySeedProductBytes(
+  db: Db,
+  selected: Awaited<ReturnType<typeof selectSameRunWorkProduct>>,
+  sourceStep?: Pick<typeof workflowStepRuns.$inferSelect, "executionGeneration">,
+) {
+  const { producer, file } = selected;
+  const [heartbeat] = await db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.id, producer.heartbeatRunId), eq(heartbeatRuns.companyId, producer.companyId)));
+  if (heartbeat?.status !== "succeeded") throw seedError("source_incomplete");
+  const { sha256, byteSize } = await resolveAuthoritativeSeedDigest(db, selected, sourceStep);
   const paths = await resolveMissionWorkProductPaths(db, { companyId: producer.companyId, missionId: producer.missionId });
   if (!paths) throw seedError("artifact_root_missing");
   try {
     const root = await captureArtifactRoot(paths.missionOutputDir);
     const bytes = await readArtifactBytes(root, path.relative(root.path, file), 32 * 1024 * 1024);
-    if (digest(bytes) !== sha256) throw seedError("sha_mismatch");
+    if (digest(bytes) !== sha256 || (byteSize !== undefined && bytes.length !== byteSize)) throw seedError("sha_mismatch");
     return { sha256, root, bytes };
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("workflow_seed_")) throw e;
@@ -108,14 +143,15 @@ export async function verifySeedEvidence(db: Db, seed: typeof workflowRunSeeds.$
       } catch (error) { throw classifySeedSelectionError(error, "source_attempt_changed"); }
       if (selected.product.status === "archived" || selected.producer.stepRunId !== seed.sourceStepRunId
         || hashStructuredValue(selected.producer) !== hashStructuredValue(saved.producer) || selected.file !== saved.path) throw seedError("provenance_changed");
-      const verified = await verifySeedProductBytes(db, selected);
+      const verified = await verifySeedProductBytes(db, selected, sourceStepRun);
       if (verified.sha256 !== saved.sha256) throw seedError("sha_mismatch");
-      products.push(selected);
+      products.push({ ...selected, verifiedDigest: { sha256: verified.sha256, byteSize: verified.bytes.length } });
     } else {
       const match = upstream?.find(s => s.product.id === saved.id);
       if (!match || match.product.type !== saved.type || match.product.title !== saved.title || match.file !== saved.path
         || hashStructuredValue(match.producer) !== hashStructuredValue(saved.producer)) throw seedError("provenance_changed");
-      if (match.product.metadata?.sha256 !== saved.sha256) throw seedError("sha_mismatch");
+      const matchSha256 = match.verifiedDigest?.sha256 ?? match.product.metadata?.sha256;
+      if (matchSha256 !== saved.sha256) throw seedError("sha_mismatch");
       products.push(match);
     }
   }

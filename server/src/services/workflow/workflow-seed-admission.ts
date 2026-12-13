@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, ne } from "drizzle-orm";
 import { activityLog, issueWorkProducts, missions, workflowRuns, workflowRunSeeds, workflowStepRuns, type Db } from "@paperwork/db";
 import { workflowSeedRequestSchema } from "@paperwork/shared/validators/workflow-seed";
+import type { WorkProductSelectors } from "@paperwork/shared/validators/workflow-artifact";
 import { forbidden } from "../../errors.js";
 import { classifyWorkflowStepRole } from "../workflow-step-role.js";
 import { createWorkflowRun } from "./workflow-store.js";
@@ -77,9 +78,9 @@ export async function createSeededWorkflowRun(db: Db, input: CreateWorkflowRunIn
         const seeded = await readSeededStepProducts(t, { companyId: input.companyId, workflowRunId: source.id, stepId: sourceId });
         if (!seeded) throw seedError("source_incomplete", { stepId: id });
         for (const s of seeded) {
-          const sha256 = s.product.metadata?.sha256;
+          const sha256 = s.verifiedDigest?.sha256 ?? s.product.metadata?.sha256;
           if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) throw seedError("sha_missing", { stepId: id });
-          products.push({ id: s.product.id, type: s.product.type as "document", title: s.product.title, sha256, path: s.file, producer: s.producer });
+          products.push({ id: s.product.id, type: s.product.type as WorkProductSelectors[string]["type"], title: s.product.title, sha256, path: s.file, producer: s.producer });
         }
       } else if (!toolArtifact) {
         const issueId = step.issueId;
@@ -91,7 +92,7 @@ export async function createSeededWorkflowRun(db: Db, input: CreateWorkflowRunIn
           let selected;
           try {
             selected = await selectSameRunWorkProduct(t, { companyId: input.companyId, workflowRunId: source.id, stepId: sourceId,
-              selector: { type: product.type as "document", title: product.title }, pinnedId: product.id });
+              selector: { type: product.type as WorkProductSelectors[string]["type"], title: product.title }, pinnedId: product.id });
           } catch (error) { throw classifySeedSelectionError(error, "source_provenance_invalid", { stepId: id }); }
           const { sha256 } = await verifySeedProductBytes(t, selected);
           products.push({ id: product.id, type: product.type, title: product.title, sha256, path: selected.file, producer: selected.producer });
