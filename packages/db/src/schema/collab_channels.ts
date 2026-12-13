@@ -111,6 +111,10 @@ export const collabMessages = pgTable(
       table.threadId,
       table.createdAt,
     ),
+    bodyFtsIdx: index("idx_collab_messages_fts").using(
+      "gin",
+      sql`to_tsvector('simple', coalesce(${table.body}, ''))`,
+    ),
     authorTypeCheck: check(
       "collab_messages_author_type_check",
       sql`${table.authorType} in ('user', 'agent', 'system')`,
