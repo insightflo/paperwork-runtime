@@ -1,4 +1,5 @@
 import type { Db } from "@paperwork/db";
+import { createAgentMemoryFactsCleanupJob } from "./agent-memory-facts-cleanup.js";
 import { createAuditLogCleanupJob } from "./audit-log-cleanup.js";
 import { createDiskPressureWatcherJob } from "./disk-retention/disk-pressure.js";
 import { createDiskRetentionJob } from "./disk-retention/index.js";
@@ -27,6 +28,7 @@ export function registerMaintenanceJobs(
     ["heartbeat-run-archive", createHeartbeatRunArchiveJob(db)],
     ["disk-retention", createDiskRetentionJob(db)],
     ["disk-pressure-watcher", createDiskPressureWatcherJob(db)],
+    ["agent-memory-facts-cleanup", createAgentMemoryFactsCleanupJob(db)],
   ];
   for (const [name, job] of jobs) {
     opts.registerOwner(name, job);
