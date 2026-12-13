@@ -9,6 +9,7 @@ import { validate } from "../middleware/validate.js";
 import { accessService, agentService, logActivity, missionPlanTemplateService } from "../services/index.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { assertCanMutateCompanyInstructions } from "./company-instructions-authz.js";
+import { missionFindingSuppressionRoutes } from "./mission-finding-suppressions.js";
 
 export function missionPlanTemplateRoutes(db: Db) {
   const router = Router();
@@ -87,5 +88,6 @@ export function missionPlanTemplateRoutes(db: Db) {
     res.status(204).send();
   });
 
+  router.use(missionFindingSuppressionRoutes(db));
   return router;
 }
