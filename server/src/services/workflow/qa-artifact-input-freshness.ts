@@ -11,6 +11,7 @@ import { lockMissionTerminalFence } from "../missions/terminal-cleanup-fence.js"
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { parseQaCorrectionEventPayload } from "./control-flow/qa-correction-contract.js";
 import { stepCheckpointMismatches } from "./step-checkpoint-identity.js";
+import { isWorkProductTypeCompatible, workProductTypeFallback } from "./workproduct-type-compat.js";
 
 type ProductRow = typeof issueWorkProducts.$inferSelect;
 type StepRow = typeof workflowStepRuns.$inferSelect;
@@ -130,7 +131,6 @@ export async function supersedeStaleQaArtifactInputsAfterRegistration(db: Db, pr
   let execution: Awaited<ReturnType<typeof loadExecutionDefinition>>;
   try { execution = await loadExecutionDefinition(db, producer.workflowRunId, { requireHistorical: false }); }
   catch { return { supersededCount: 0 }; }
-  const fallback: Record<string, string> = { document: "artifact", artifact: "document" };
   const qaDefinitions = execution.steps.filter(step => {
     const persisted = step as unknown as Record<string, unknown>;
     const contract = toolArtifactContractSchema.safeParse(persisted.toolArtifactContract);
@@ -138,7 +138,7 @@ export async function supersedeStaleQaArtifactInputsAfterRegistration(db: Db, pr
     const selector = contract.success && selectors.success ? selectors.data[contract.data.inputStepId] : undefined;
     return contract.success && contract.data.role === "qa" && contract.data.inputStepId === producer.stepId
       && selector?.title === product.title
-      && (selector.type === product.type || fallback[selector.type] === product.type);
+      && isWorkProductTypeCompatible(selector.type, product.type);
   });
   if (!qaDefinitions.length) return { supersededCount: 0 };
 
@@ -168,7 +168,7 @@ export async function supersedeStaleQaArtifactInputsAfterRegistration(db: Db, pr
     for (const input of inputs.values()) if (input) initialIds.add(input.workProductId);
     const preliminary = initialIds.size ? await tx.select().from(issueWorkProducts).where(and(
       eq(issueWorkProducts.companyId, product.companyId), inArray(issueWorkProducts.id, [...initialIds]))) : [];
-    const selectorTypes = [...new Set([product.type, fallback[product.type]].filter((type): type is string => !!type))];
+    const selectorTypes = [...new Set([product.type, workProductTypeFallback(product.type)].filter((t): t is string => Boolean(t)))];
     const relatedProducts = await tx.select({ id: issueWorkProducts.id }).from(issueWorkProducts).where(and(
       eq(issueWorkProducts.companyId, product.companyId), eq(issueWorkProducts.issueId, product.issueId),
       eq(issueWorkProducts.title, product.title), inArray(issueWorkProducts.type, selectorTypes)));

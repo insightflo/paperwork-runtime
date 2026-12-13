@@ -66,4 +66,44 @@ describeQualityDb("read-only same-run producer observations", () => {
     expect((await db.select().from(issueWorkProducts).where(eq(issueWorkProducts.id, product.id)))[0]).toEqual(product);
     expect((await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, producer.id)))[0]).toEqual(producer);
   });
+
+  // Selector/product type pairs resolve via the document<->artifact SSOT; exact type wins when both exist.
+  async function recover(selectorType: string, productTypes: string[]) {
+    const db = fixture.db;
+    const s = await seedToolRecoveryScenario({ db, artifactExists: false }); roots.push(s.tempRoot);
+    const [card] = await db.select().from(issues).where(eq(issues.id, s.recoveryIssueId));
+    const [mission] = await db.select().from(missions).where(eq(missions.id, card.missionId!));
+    const [oversightIssue] = await db.select().from(issues).where(eq(issues.id, card.originId!));
+    const [run] = await db.select().from(workflowRuns).where(eq(workflowRuns.id, s.workflowRunId));
+    const [stepRun] = await db.select().from(workflowStepRuns).where(eq(workflowStepRuns.id, s.stepRunId));
+    const workProductSelectors = { producer: { type: selectorType, title: "input.json" } };
+    await db.update(workflowDefinitions).set({ stepsJson: [
+      { id: "producer", name: "Produce input", type: "agent", agentId: mission.ownerAgentId, dependencies: [] },
+      { id: "collect-us-stockflow", name: "Collect", type: "tool", dependencies: ["producer"], toolNames: ["collect-us-stockflow"],
+        toolArgs: { input: "{$steps.producer.workProductPath}" }, workProductSelectors },
+    ] }).where(eq(workflowDefinitions.id, run.workflowId));
+    const [producer] = await db.insert(workflowStepRuns).values({ workflowRunId: run.id, stepId: "producer", issueId: card.id,
+      status: "completed", executionGeneration: 3, retryCount: 2, iterationIndex: 1 }).returning();
+    const products = await db.insert(issueWorkProducts).values(productTypes.map(type => ({ companyId: s.companyId, issueId: card.id,
+      type, status: "active", title: "input.json", provider: "local", externalId: "/tmp/input.json", sourceExecutionGeneration: 2,
+      metadata: { workflowProducer: { schemaVersion: "workflow.work-product-producer.v1", companyId: s.companyId, missionId: mission.id,
+        workflowRunId: run.id, stepRunId: producer.id, stepId: "producer", executionGeneration: 2, retryCount: 0, iterationIndex: 0,
+        heartbeatRunId: randomUUID() } } }))).returning();
+    const step = { id: stepRun.stepId, name: "tool", type: "tool" as const, agentId: "", dependencies: ["producer"],
+      toolNames: ["collect-us-stockflow"], toolArgs: { input: "{$steps.producer.workProductPath}" }, workProductSelectors };
+    const { issue } = await ensureToolRecoveryCard(db, {}, { mission, oversightIssue, run, stepRun, workflowName: "test", step },
+      async (tx, companyId, data) => (await tx.insert(issues).values({ ...data, companyId }).returning())[0]);
+    return { description: issue.description ?? "", products };
+  }
+  it.each([["document", "artifact"], ["artifact", "document"]])("selector %s resolves a lone %s product via the fallback", async (sel, prod) => {
+    const { description, products } = await recover(sel, [prod]);
+    expect(description).toContain(products[0].id);
+    expect(description).not.toContain("workproduct_selector_not_exactly_one");
+  });
+  it("prefers the exact-type product over the fallback-type product with the same title", async () => {
+    const { description, products: [exact, fallback] } = await recover("document", ["document", "artifact"]);
+    expect(description).toContain(exact.id);
+    expect(description).not.toContain(fallback.id);
+    expect(description).not.toContain("workproduct_selector_not_exactly_one");
+  });
 });

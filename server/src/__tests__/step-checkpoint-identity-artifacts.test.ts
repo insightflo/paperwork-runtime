@@ -244,6 +244,16 @@ describe("QA artifact input freshness identity", () => {
     expect(events).toHaveLength(1);
   });
 
+  // Selector type is retyped on the seeded definition only; products stay "document". "branch" is a valid non-pair type.
+  it.each([["artifact", 1], ["branch", 0]] as const)("retyped QA selector %s -> supersededCount %i", async (type, supersededCount) => {
+    const q = await qaPair(false);
+    const [def] = await db.select().from(workflowDefinitions).where(eq(workflowDefinitions.id, q.workflowId));
+    await db.update(workflowDefinitions).set({ stepsJson: (def.stepsJson as Array<Record<string, unknown>>).map(step =>
+      step.id === "qa" ? { ...step, workProductSelectors: { produce: { ...selector, type } } } : step) })
+      .where(eq(workflowDefinitions.id, q.workflowId));
+    expect(await supersedeStaleQaArtifactInputsAfterRegistration(db, q.newProduct)).toEqual({ supersededCount });
+  });
+
   it("does not supersede for a cross-run producer, even with identical bytes", async () => {
     for (const freshBytes of [true, false]) {
       const q = await qaPair(true, freshBytes);
