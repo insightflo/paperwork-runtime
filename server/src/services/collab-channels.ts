@@ -1,17 +1,12 @@
 // Threaded collaboration channel service: durable channel/thread/message writes plus the on-demand wakeup bridge.
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { agents, agentWakeupRequests, collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { HttpError, notFound } from "../errors.js";
+import { listChannelsQuery, listMessagesQuery, listThreadsQuery, type CollabListOptions } from "./collab-channel-queries.js";
 import {
-  evaluateChannelAction,
-  evaluateThreadInterrupt,
-  resolveDeterministicTargets,
-  sanitizeCollabChoices,
-  type ChannelActionKind,
-  type ChannelAuthorType,
-  type ChannelRoutingMember,
-  type ChannelThreadStatus,
-  type CollabChoiceOption,
+  evaluateChannelAction, evaluateThreadInterrupt, resolveDeterministicTargets, sanitizeCollabChoices,
+  type ChannelActionKind, type ChannelAuthorType, type ChannelRoutingMember,
+  type ChannelThreadStatus, type CollabChoiceOption,
 } from "./collab-channel-state.js";
 import { dispatchChannelMessageToEndpoint, dispatchChannelMessageToEndpointDb } from "./endpoint-channel-dispatch.js";
 import { globalEndpointBotPairingStore, type EndpointBotPairingService } from "./endpoint-bot-pairing.js";
@@ -100,11 +95,9 @@ export function collabChannelsService(
     });
   }
 
-  async function listChannels(companyId: string) {
-    return db.select().from(collabChannels)
-      .where(and(eq(collabChannels.companyId, companyId), isNull(collabChannels.archivedAt)))
-      .orderBy(desc(collabChannels.updatedAt));
-  }
+  const listChannels = (companyId: string) => listChannelsQuery(db, companyId);
+  const listThreads = (companyId: string, channelId: string, opts?: CollabListOptions) => listThreadsQuery(db, companyId, channelId, opts);
+  const listMessages = (companyId: string, channelId: string, threadId: string, opts?: CollabListOptions) => listMessagesQuery(db, companyId, channelId, threadId, opts);
 
   async function createChannel(companyId: string, input: CollabCreateChannelInput) {
     const base = slugify(input.name);
@@ -119,12 +112,6 @@ export function collabChannelsService(
       createdByUserId: input.createdByUserId ?? null,
     }).returning();
     return channel;
-  }
-
-  async function listThreads(companyId: string, channelId: string) {
-    return db.select().from(collabThreads)
-      .where(and(eq(collabThreads.companyId, companyId), eq(collabThreads.channelId, channelId)))
-      .orderBy(desc(collabThreads.updatedAt));
   }
 
   async function createThread(companyId: string, channelId: string, input: CollabCreateThreadInput) {
@@ -152,12 +139,6 @@ export function collabChannelsService(
     emit(companyId, "collab.thread.updated", { channelId, threadId: thread.id, status: thread.status });
     emit(companyId, "collab.message.created", { channelId, threadId: thread.id, messageId: message.id, actionKind: message.actionKind });
     return thread;
-  }
-
-  async function listMessages(companyId: string, channelId: string, threadId: string) {
-    return db.select().from(collabMessages).where(and(
-      eq(collabMessages.companyId, companyId), eq(collabMessages.channelId, channelId), eq(collabMessages.threadId, threadId),
-    )).orderBy(asc(collabMessages.createdAt));
   }
 
   async function postMessage(companyId: string, channelId: string, threadId: string, input: CollabPostMessageInput) {

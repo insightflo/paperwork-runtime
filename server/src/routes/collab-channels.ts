@@ -7,6 +7,7 @@ import { assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess
 import { badRequest, forbidden } from "../errors.js";
 import { accessService, logActivity } from "../services/index.js";
 import { collabChannelsService } from "../services/collab-channels.js";
+import { parseCollabListLimitQuery } from "../services/collab-channel-queries.js";
 import { conveneExceptionHuddle, decideExceptionHuddle, getExceptionHuddle, postExceptionHuddleTurn } from "../services/missions/exception-huddle-service.js";
 import { listMissionExceptionHuddles } from "../services/missions/exception-huddle-queries.js";
 import { getExceptionHuddleTelemetrySummary } from "../services/missions/exception-huddle-summary-service.js";
@@ -123,7 +124,8 @@ export function collabChannelsRoutes(db: Db) {
   router.get("/companies/:companyId/collab-channels/:channelId/threads", async (req, res) => {
     const { companyId, channelId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
-    res.json((await svc.listThreads(companyId, channelId)).map(serializeThread));
+    const limit = parseCollabListLimitQuery(req.query.limit);
+    res.json((await svc.listThreads(companyId, channelId, { limit })).map(serializeThread));
   });
 
   router.post("/companies/:companyId/collab-channels/:channelId/threads", async (req, res) => {
@@ -141,7 +143,8 @@ export function collabChannelsRoutes(db: Db) {
   router.get("/companies/:companyId/collab-channels/:channelId/threads/:threadId/messages", async (req, res) => {
     const { companyId, channelId, threadId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
-    res.json((await svc.listMessages(companyId, channelId, threadId)).map(serializeMessage));
+    const limit = parseCollabListLimitQuery(req.query.limit);
+    res.json((await svc.listMessages(companyId, channelId, threadId, { limit })).map(serializeMessage));
   });
 
   router.post("/companies/:companyId/collab-channels/:channelId/threads/:threadId/messages", async (req, res) => {

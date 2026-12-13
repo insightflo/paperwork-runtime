@@ -215,11 +215,11 @@ export async function executeMcpCollabTool(
     if (!channel) throw new McpToolError(-32004, "Channel not found");
     const count = input.limit ?? 20;
     if (input.threadId) {
-      const messages = await collabSvc.listMessages(actor.companyId, input.channelId, input.threadId);
-      return { messages: messages.slice(-count).map(serializeMessage) };
+      const messages = await collabSvc.listMessages(actor.companyId, input.channelId, input.threadId, { limit: count });
+      return { messages: messages.map(serializeMessage) };
     }
-    const threads = await collabSvc.listThreads(actor.companyId, input.channelId);
-    return { threads: threads.slice(0, count).map(serializeThread) };
+    const threads = await collabSvc.listThreads(actor.companyId, input.channelId, { limit: count });
+    return { threads: threads.map(serializeThread) };
   }
 
   if (toolName === "reply_message") {
