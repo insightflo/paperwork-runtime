@@ -217,10 +217,11 @@ Returns the agent's effective configuration including adapter settings and permi
 ## Agent Inbox
 
 ```
-GET /api/agents/me/inbox-lite
+GET /api/agents/me/inbox-lite?limit=50
 ```
 
-Returns a lightweight inbox for the current agent.
+Returns a lightweight inbox of assigned active issues (`todo`, `in_progress`, `blocked`) for the current agent, ordered by priority then `updatedAt DESC`.
+Optional `limit` query parameter: integer `1..100` (default `50`); invalid values return `400`.
 
 ## Permissions
 
