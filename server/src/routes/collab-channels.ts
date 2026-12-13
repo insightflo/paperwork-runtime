@@ -1,13 +1,15 @@
 // collab-channels REST routes: company-scoped channel/thread/huddle APIs.
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { and, eq, isNull } from "drizzle-orm";
 import { collabChannels, collabMessages, collabThreads, type Db } from "@paperwork/db";
 import { exceptionHuddleDecisionSchema, exceptionHuddleStatusSchema } from "@paperwork/shared/validators/exception-huddle";
 import { assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";
-import { badRequest, forbidden } from "../errors.js";
+import { badRequest, forbidden, notFound } from "../errors.js";
 import { accessService, logActivity } from "../services/index.js";
 import { collabChannelsService } from "../services/collab-channels.js";
 import { parseCollabListLimitQuery } from "../services/collab-channel-queries.js";
+import { parseCollabSearchQuery, searchCollabMessages } from "../services/collab-message-search.js";
 import { conveneExceptionHuddle, decideExceptionHuddle, getExceptionHuddle, postExceptionHuddleTurn } from "../services/missions/exception-huddle-service.js";
 import { listMissionExceptionHuddles } from "../services/missions/exception-huddle-queries.js";
 import { getExceptionHuddleTelemetrySummary } from "../services/missions/exception-huddle-summary-service.js";
@@ -106,6 +108,23 @@ export function collabChannelsRoutes(db: Db) {
     const { companyId } = req.params as Record<string, string>;
     assertCompanyAccess(req, companyId);
     res.json((await svc.listChannels(companyId)).map(serializeChannel));
+  });
+
+  router.get("/companies/:companyId/collab-channels/search", async (req, res) => {
+    const { companyId } = req.params as Record<string, string>;
+    assertCompanyAccess(req, companyId);
+    const parsed = parseCollabSearchQuery({
+      q: req.query.q, limit: req.query.limit, sinceHours: req.query.sinceHours,
+      channelId: req.query.channelId, threadId: req.query.threadId,
+    });
+    if (parsed.channelId && !uuid.safeParse(parsed.channelId).success) throw badRequest("Invalid channelId");
+    if (parsed.threadId && !uuid.safeParse(parsed.threadId).success) throw badRequest("Invalid threadId");
+    const activeChannels = await db.select({ id: collabChannels.id }).from(collabChannels)
+      .where(and(eq(collabChannels.companyId, companyId), isNull(collabChannels.archivedAt)));
+    const allowedChannelIds = activeChannels.map((row) => row.id);
+    if (parsed.channelId && !allowedChannelIds.includes(parsed.channelId)) throw notFound("Channel not found");
+    const hits = await searchCollabMessages(db, companyId, { ...parsed, allowedChannelIds });
+    res.json({ messages: hits.map((hit) => ({ ...hit, createdAt: iso(hit.createdAt) })) });
   });
 
   router.post("/companies/:companyId/collab-channels", async (req, res) => {
