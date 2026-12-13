@@ -87,7 +87,7 @@ export async function prepareQaArtifactRequest(input: { db: Db; companyId: strin
   const inputRoot = selected.producer.workflowRunId === row.run.id ? missionRoot
     : await captureArtifactRoot(inputPaths?.missionOutputDir ?? "");
   const bytes = await readArtifactBytes(inputRoot, path.relative(inputRoot.path, selected.file), 8 * 1024 * 1024);
-  if (selected.producer.workflowRunId !== row.run.id && digest(bytes) !== selected.product.metadata?.sha256) throw new Error("workflow_seed_sha_mismatch");
+  if (selected.producer.workflowRunId !== row.run.id && digest(bytes) !== (selected.verifiedDigest?.sha256 ?? selected.product.metadata?.sha256)) throw new Error("workflow_seed_sha_mismatch");
   const declaredAssetsRoot = mode === "content" && names.assetsDir && typeof parameters[names.assetsDir] === "string" ? parameters[names.assetsDir] as string : "";
   if (mode === "content" && names.assetsDir && !declaredAssetsRoot) throw new Error("qa_artifact_explicit_assets_required");
   // [P2-7 / N6-b] A primary artifact that already lives inside `assets/` must not re-append the segment.
