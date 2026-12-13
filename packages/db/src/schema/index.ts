@@ -192,3 +192,10 @@ export {
   type McpGatewayTransport,
   type McpGatewaySecretRefs,
 } from "./mcp_gateway.js";
+export {
+  missionFindingSuppressions,
+  MISSION_FINDING_SUPPRESSION_ACTOR_TYPES,
+  type MissionFindingSuppressionActorType,
+  type MissionFindingSuppression,
+  type NewMissionFindingSuppression,
+} from "./mission_finding_suppressions.js";
