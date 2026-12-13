@@ -7,6 +7,7 @@ import { HttpError } from "../../errors.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { consumerDependsOnProducer } from "../workflow/producer-provenance-rebind.js";
 import { issueProducerRebind } from "../workflow/producer-rebind-issuance.js";
+import { hasExactSelectorWorkProduct, isWorkProductTypeCompatible, matchesSelectorWorkProduct } from "../workflow/workproduct-type-compat.js";
 import { loadAppliedPayload, projectOwnerActionResult } from "./mission-owner-execution-state.js";
 import { dispatchOwnerExactRetry, OwnerActionRefusalError, type OwnerExecutionContext } from "./mission-owner-execute.js";
 import { isAdoptProducerEditsEligible } from "./owner-action-class-cap.js";
@@ -60,8 +61,9 @@ export async function executeOwnerAdoptProducerEdits(context: OwnerExecutionCont
     if (!await validateIntent(db)) deny("stale_intent");
     const producer = rows.find(s => s.stepId === action.producerStepId);
     if (!producer?.issueId || producer.status !== "completed") deny("producer_rebind_producer_not_completed");
+    const producerIssueId = producer.issueId;
     const [product] = await tx.select().from(issueWorkProducts).where(and(eq(issueWorkProducts.id, action.productId),
-      eq(issueWorkProducts.companyId, context.companyId), eq(issueWorkProducts.issueId, producer.issueId!))).for("update");
+      eq(issueWorkProducts.companyId, context.companyId), eq(issueWorkProducts.issueId, producerIssueId))).for("update");
     if (!product || product.status !== "active") deny("adopt_edits_product_not_found");
     if (!workProductProducerSchema.safeParse(product.metadata?.workflowProducer).success) deny("adopt_edits_provenance_missing");
     // Fence the named product to this consumer's frozen selector, not merely any artifact in the mission.
@@ -69,13 +71,20 @@ export async function executeOwnerAdoptProducerEdits(context: OwnerExecutionCont
     const step = definition.steps.find(s => s.id === consumer.stepId);
     const selectors = workProductSelectorsSchema.safeParse((step as { workProductSelectors?: unknown } | undefined)?.workProductSelectors);
     const selector = selectors.success ? selectors.data[action.producerStepId] : null;
-    if (!selector || selector.type !== product.type || selector.title !== product.title
+    if (!selector || !isWorkProductTypeCompatible(selector.type, product.type) || selector.title !== product.title
       || !await consumerDependsOnProducer(db, { workflowRunId: run.id, consumerStepId: consumer.stepId,
         producerStepId: producer.stepId })) deny("adopt_edits_not_consumer_input");
     const [pin] = await tx.select().from(workflowStepOutputBindings).where(and(eq(workflowStepOutputBindings.companyId, context.companyId),
       eq(workflowStepOutputBindings.workflowRunId, run.id), eq(workflowStepOutputBindings.consumerStepRunId, consumer.id),
       eq(workflowStepOutputBindings.referencedStepId, producer.stepId))).for("share");
     if (pin && pin.workProductId !== product.id) deny("adopt_edits_not_consumer_input");
+    if (!await matchesSelectorWorkProduct(selector, product, {
+      pinnedMatch: Boolean(pin),
+      exactMatchWins: () => hasExactSelectorWorkProduct(db, {
+        companyId: context.companyId, issueId: producerIssueId,
+        type: selector.type, title: selector.title, status: "non_archived",
+      }),
+    })) deny("adopt_edits_not_consumer_input");
     try {
       await issueProducerRebind(db, { companyId: context.companyId, workflowRunId: run.id,
         producerStepId: producer.stepId, productId: product.id,

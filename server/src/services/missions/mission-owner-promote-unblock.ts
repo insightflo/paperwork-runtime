@@ -6,6 +6,7 @@ import { workProductDelegatedProducerSchema, workProductProducerPromotionMarkerS
 import { HttpError } from "../../errors.js";
 import { loadExecutionDefinition } from "../workflow/execution-definition.js";
 import { consumerDependsOnProducer, promoteDelegatedProducerProvenance } from "../workflow/producer-provenance-rebind.js";
+import { hasExactSelectorWorkProduct, isWorkProductTypeCompatible, matchesSelectorWorkProduct } from "../workflow/workproduct-type-compat.js";
 import { loadAppliedPayload, projectOwnerActionResult } from "./mission-owner-execution-state.js";
 import { dispatchOwnerExactRetry, OwnerActionRefusalError, type OwnerExecutionContext } from "./mission-owner-execute.js";
 import { lockMissionTerminalFence } from "./terminal-cleanup-fence.js";
@@ -48,8 +49,9 @@ export async function executeOwnerUnblockPromotion(context: OwnerExecutionContex
     if (!await validateIntent(db)) deny("stale_intent");
     const producer = rows.find(s => s.stepId === action.producerStepId);
     if (!producer?.issueId || producer.status !== "completed") deny("producer_rebind_producer_not_completed");
+    const producerIssueId = producer.issueId;
     const [product] = await tx.select().from(issueWorkProducts).where(and(eq(issueWorkProducts.id, action.productId),
-      eq(issueWorkProducts.companyId, context.companyId), eq(issueWorkProducts.issueId, producer.issueId!))).for("update");
+      eq(issueWorkProducts.companyId, context.companyId), eq(issueWorkProducts.issueId, producerIssueId))).for("update");
     if (!product || product.status !== "active") deny("unblock_product_not_found");
     const parsed = workProductDelegatedProducerSchema.safeParse(product.metadata?.workflowProducer);
     const preserved = workProductDelegatedProducerSchema.safeParse(product.metadata?.workflowProducerDelegatedOrigin);
@@ -85,13 +87,20 @@ export async function executeOwnerUnblockPromotion(context: OwnerExecutionContex
     const step = definition.steps.find(s => s.id === consumer.stepId);
     const selectors = workProductSelectorsSchema.safeParse((step as { workProductSelectors?: unknown } | undefined)?.workProductSelectors);
     const selector = selectors.success ? selectors.data[action.producerStepId] : null;
-    if (!selector || selector.type !== product.type || selector.title !== product.title
+    if (!selector || !isWorkProductTypeCompatible(selector.type, product.type) || selector.title !== product.title
       || !await consumerDependsOnProducer(db, { workflowRunId: run.id, consumerStepId: consumer.stepId,
         producerStepId: producer.stepId })) deny("unblock_product_not_consumer_input");
     const [pin] = await tx.select().from(workflowStepOutputBindings).where(and(eq(workflowStepOutputBindings.companyId, context.companyId),
       eq(workflowStepOutputBindings.workflowRunId, run.id), eq(workflowStepOutputBindings.consumerStepRunId, consumer.id),
       eq(workflowStepOutputBindings.referencedStepId, producer.stepId))).for("share");
     if (pin && pin.workProductId !== product.id) deny("unblock_product_not_consumer_input");
+    if (!await matchesSelectorWorkProduct(selector, product, {
+      pinnedMatch: Boolean(pin),
+      exactMatchWins: () => hasExactSelectorWorkProduct(db, {
+        companyId: context.companyId, issueId: producerIssueId,
+        type: selector.type, title: selector.title, status: "non_archived",
+      }),
+    })) deny("unblock_product_not_consumer_input");
     try {
       await promoteDelegatedProducerProvenance(db, { companyId: context.companyId, workflowRunId: run.id,
         producerStepId: producer.stepId, productId: product.id, actor: { actorType: "mission_owner", actorId: context.agentId } });
