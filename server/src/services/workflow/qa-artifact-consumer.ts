@@ -64,10 +64,12 @@ export async function prepareQaConsumer(input: QaDispatchScope & { parameters: u
     if (bindings.length !== 1) throw new Error("qa_artifact_consumer_binding_required");
     const producer = await selectOfficialWorkProduct(input.db, { companyId: input.companyId, workflowRunId: run.id,
       stepId: bindings[0].referencedStepId, selector: { type: "document", title: path.basename(receipt.input.path) }, pinnedId: receipt.input.workProductId });
+    const expectedSha256 = producer.verifiedDigest?.sha256 ?? producer.producer.sha256;
+    const expectedByteSize = producer.verifiedDigest?.byteSize ?? producer.producer.byteSize;
     if (producer.file !== receipt.input.path
       || !isDeepStrictEqual(producer.producer, receipt.input.producer)
-      || (producer.producer.sha256 !== undefined && producer.producer.sha256 !== receipt.input.sha256)
-      || (producer.producer.byteSize !== undefined && producer.producer.byteSize !== receipt.input.byteSize)) {
+      || (expectedSha256 !== undefined && expectedSha256 !== receipt.input.sha256)
+      || (expectedByteSize !== undefined && expectedByteSize !== receipt.input.byteSize)) {
       throw new Error("qa_artifact_consumer_producer_changed");
     }
     if (reused) {

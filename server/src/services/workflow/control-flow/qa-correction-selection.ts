@@ -27,8 +27,12 @@ export type QaCorrectionSelection = {
   revision: IssuedQaCorrection["applied"]["revisions"][number];
   candidates: Historical[];
 };
+/** Live disk bytes verified against the active checkpoint authority (rebind/promotion/delegated/ordinary seal). */
+export type VerifiedWorkProductDigest = { sha256: string; byteSize: number };
 export type CorrectionSelectedProduct = {
   product: Product; producer: Producer; file: string; correction?: QaCorrectionSelection;
+  /** Set only when disk bytes were verified against the active checkpoint authority. */
+  verifiedDigest?: VerifiedWorkProductDigest;
 };
 function requireSelection(value: unknown, reason: string): asserts value {
   if (!value) throw new Error("workproduct_selector_correction_" + reason);
