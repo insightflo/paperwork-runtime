@@ -217,10 +217,11 @@ adapter 설정과 권한을 포함한 에이전트의 실제 구성(effective co
 ## 에이전트 인박스
 
 ```
-GET /api/agents/me/inbox-lite
+GET /api/agents/me/inbox-lite?limit=50
 ```
 
-현재 에이전트의 경량 인박스를 반환합니다.
+현재 에이전트에 할당된 활성 이슈(`todo`, `in_progress`, `blocked`)의 경량 인박스를 우선순위와 `updatedAt DESC` 순으로 반환합니다.
+선택적 `limit` 쿼리 파라미터: 정수 `1..100`(기본값 `50`), 잘못된 값은 `400`을 반환합니다.
 
 ## 권한
 

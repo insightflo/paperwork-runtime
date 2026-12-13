@@ -51,6 +51,7 @@ import {
   workspaceOperationService,
 } from "../services/index.js";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { listAgentInboxLite, parseInboxLiteLimitQuery } from "../services/agent-inbox-lite.js";
 import { assertBoard, assertCompanyAccess, assertCompanyAdminAccess, assertCompanyWriteAccess, getActorInfo } from "./authz.js";
 import { assertCanManageAgentInScope, hasCompanyWideTaskAssignGrant } from "./access-scope-route-helpers.js";
 import { findServerAdapter, listAdapterModels, listAdapterModelEfforts } from "../adapters/index.js";
@@ -972,27 +973,8 @@ export function agentRoutes(db: Db) {
       res.status(401).json({ error: "Agent authentication required" });
       return;
     }
-
-    const issuesSvc = issueService(db);
-    const rows = await issuesSvc.list(req.actor.companyId, {
-      assigneeAgentId: req.actor.agentId,
-      status: "todo,in_progress,blocked",
-    });
-
-    res.json(
-      rows.map((issue) => ({
-        id: issue.id,
-        identifier: issue.identifier,
-        title: issue.title,
-        status: issue.status,
-        priority: issue.priority,
-        projectId: issue.projectId,
-        goalId: issue.goalId,
-        parentId: issue.parentId,
-        updatedAt: issue.updatedAt,
-        activeRun: issue.activeRun,
-      })),
-    );
+    const limit = parseInboxLiteLimitQuery(req.query.limit);
+    res.json(await listAgentInboxLite(db, { companyId: req.actor.companyId, agentId: req.actor.agentId, limit }));
   });
 
   router.get("/agents/:id", async (req, res) => {
