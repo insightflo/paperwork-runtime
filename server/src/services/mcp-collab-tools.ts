@@ -1,14 +1,15 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { agents, collabChannels, type Db } from "@paperwork/db";
 import { HttpError } from "../errors.js";
 import { issueService, logActivity } from "./index.js";
 import { evaluateAgentMcpAccess, type AgentMcpAccessPolicy } from "./agent-mcp-access-policy.js";
 import { ChannelActionError, collabChannelsService } from "./collab-channels.js";
+import { searchCollabMessages } from "./collab-message-search.js";
 import { ensurePersonalEndpointTables, listEndpointsDb } from "./endpoint-bot-db-store.js";
 import {
   MCP_COLLAB_SERVER_NAME, mcpCollabToolInputSchemas,
   type checkInboxInputSchema, type createTaskInputSchema, type notifyHumanInputSchema,
-  type replyMessageInputSchema, type sendMessageInputSchema, type updateTaskInputSchema,
+  type replyMessageInputSchema, type searchChannelMessagesInputSchema, type sendMessageInputSchema, type updateTaskInputSchema,
 } from "./mcp-collab-schemas.js";
 import type { z } from "zod";
 
@@ -265,6 +266,21 @@ export async function executeMcpCollabTool(
     if (!updated) throw new McpToolError(-32004, "Task not found");
     await writeActivity(db, actor, { action: "mcp_collab.update_task", entityType: "issue", entityId: input.taskId, details: { fields: Object.keys(patch) } }, deps);
     return { task: serializeTask(updated) };
+  }
+
+  if (toolName === "search_channel_messages") {
+    const input = args as z.infer<typeof searchChannelMessagesInputSchema>;
+    const activeChannels = await db.select({ id: collabChannels.id }).from(collabChannels)
+      .where(and(eq(collabChannels.companyId, actor.companyId), isNull(collabChannels.archivedAt)));
+    const allowedChannelIds = activeChannels.map((row) => row.id);
+    if (input.channelId && !allowedChannelIds.includes(input.channelId)) {
+      throw new McpToolError(-32004, "Channel not found");
+    }
+    const hits = await searchCollabMessages(db, actor.companyId, {
+      q: input.q, channelId: input.channelId, threadId: input.threadId,
+      sinceHours: input.sinceHours, limit: input.limit ?? 20, allowedChannelIds,
+    });
+    return { messages: hits.map((hit) => ({ ...hit, createdAt: iso(hit.createdAt) })) };
   }
 
   throw invalidParams(`Unknown tool: ${toolName}`);

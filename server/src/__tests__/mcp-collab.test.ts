@@ -56,7 +56,7 @@ async function seedWorld() {
 const agentActor = (agent: { id: string; companyId: string }): Actor => ({ type: "agent", agentId: agent.id, companyId: agent.companyId, source: "agent_key" });
 
 describe("company-scoped MCP collab gateway", () => {
-  it("initializes, lists all 8 tools, and rejects GET with Allow: POST", async () => {
+  it("initializes, lists all 9 tools, and rejects GET with Allow: POST", async () => {
     const { company } = await seedWorld();
     const init = await rpc(board, company.id, "initialize");
     expect(init.status).toBe(200);
@@ -68,7 +68,7 @@ describe("company-scoped MCP collab gateway", () => {
     const names = list.body.result.tools.map((tool: { name: string }) => tool.name);
     expect(names).toEqual([
       "list_peers", "send_message", "notify_human", "check_inbox",
-      "reply_message", "list_tasks", "create_task", "update_task",
+      "reply_message", "list_tasks", "create_task", "update_task", "search_channel_messages",
     ]);
     expect(list.body.result.tools.every((tool: { inputSchema?: unknown }) => tool.inputSchema)).toBe(true);
     const get = await request(app(board)).get(endpoint(company.id));

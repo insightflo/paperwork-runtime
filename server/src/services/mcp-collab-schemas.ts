@@ -69,6 +69,13 @@ export const updateTaskInputSchema = z.object({
   priority: priority.optional(),
   assigneeAgentId: uuid.nullable().optional(),
 }).strict();
+export const searchChannelMessagesInputSchema = z.object({
+  q: z.string().trim().min(2).max(500),
+  channelId: uuid.optional(),
+  threadId: uuid.optional(),
+  sinceHours: z.number().int().min(1).max(8760).optional(),
+  limit: limit.optional(),
+}).strict();
 
 export const mcpCollabToolInputSchemas = {
   list_peers: listPeersInputSchema,
@@ -79,6 +86,7 @@ export const mcpCollabToolInputSchemas = {
   list_tasks: listTasksInputSchema,
   create_task: createTaskInputSchema,
   update_task: updateTaskInputSchema,
+  search_channel_messages: searchChannelMessagesInputSchema,
 } as const;
 
 const objectSchema = (properties: Record<string, unknown>, required: string[] = []) => ({
@@ -127,4 +135,9 @@ export const MCP_COLLAB_TOOL_DEFINITIONS = [
       taskId: uuidProp, title: str({ minLength: 1, maxLength: 300 }), description: str({ maxLength: 8000 }),
       status: str(), priority: priorityProp, assigneeAgentId: { ...uuidProp, nullable: true },
     }, ["taskId"]) },
+  { name: "search_channel_messages", description: "Search messages across non-archived company collaboration channels.",
+    inputSchema: objectSchema({
+      q: str({ minLength: 2, maxLength: 500 }), channelId: uuidProp, threadId: uuidProp,
+      sinceHours: { type: "integer", minimum: 1, maximum: 8760 }, limit: limitProp,
+    }, ["q"]) },
 ] as const;
