@@ -6,6 +6,7 @@ import { isUuidLike } from "@paperwork/shared";
 import { logger } from "../../middleware/logger.js";
 import { lifecycleInFlightClause } from "../heartbeat-finalization/lifecycle-active.js";
 import { uuidAwareTextEqualitySql } from "./mission-identity.js";
+import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "../issue-assignment-wakeup.js";
 
 const ACTIVE_OWNER_WAKEUP_STATUSES = ["queued", "claimed", "deferred_issue_execution"] as const;
 const MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE = "mission_owner_human_input";
@@ -104,15 +105,14 @@ async function claimAndWakeMissionOwner(db: Db, input: OwnerWakeTarget & {
   eventType: string; idempotencyKey: string; wakeReason: string; extraPayload?: Record<string, unknown>;
 }): Promise<boolean> {
   if (is(db, PgTransaction)) return false;
-  let wakeIssueId = input.issueId ?? null;
-  if (!wakeIssueId) {
-    const [oversight] = await db.select({ id: issues.id }).from(issues).where(and(
-      eq(issues.companyId, input.companyId), eq(issues.missionId, input.missionId),
-      eq(issues.originKind, "mission_main_executor_oversight"), isNull(issues.hiddenAt),
-      notInArray(issues.status, ["done", "cancelled"]),
-    )).orderBy(asc(issues.createdAt), asc(issues.id)).limit(1);
-    wakeIssueId = oversight?.id ?? null;
-  }
+  const wakeIssueWhere = input.issueId
+    ? and(eq(issues.id, input.issueId), eq(issues.companyId, input.companyId), eq(issues.missionId, input.missionId),
+      notInArray(issues.status, ["done", "cancelled"]))
+    : and(eq(issues.companyId, input.companyId), eq(issues.missionId, input.missionId),
+      eq(issues.originKind, "mission_main_executor_oversight"), isNull(issues.hiddenAt), notInArray(issues.status, ["done", "cancelled"]));
+  const wakeIssue = (await db.select({ id: issues.id, status: issues.status }).from(issues)
+    .where(wakeIssueWhere).orderBy(asc(issues.createdAt), asc(issues.id)).limit(1))[0] ?? null;
+  const wakeIssueId = wakeIssue?.id ?? input.issueId ?? null;
   const issueScope = wakeIssueId ? { issueId: wakeIssueId } : {};
   const extraPayload = input.extraPayload ?? {};
   const [claim] = await db.insert(workflowTransitionEvents).values({
@@ -122,14 +122,24 @@ async function claimAndWakeMissionOwner(db: Db, input: OwnerWakeTarget & {
     payload: { kind: input.eventType, ...issueScope, ...extraPayload },
   }).onConflictDoNothing().returning({ id: workflowTransitionEvents.id });
   if (!claim) return false;
+  const wakePayload = { missionId: input.missionId, ...issueScope, ...extraPayload };
+  const wakeContext = { missionId: input.missionId, ...issueScope, source: input.wakeReason, ...extraPayload };
   try {
     const { heartbeatService } = await import("../heartbeat.js");
-    await heartbeatService(db).wakeup(input.ownerAgentId, {
-      source: "automation", triggerDetail: "system", reason: input.wakeReason, idempotencyKey: input.idempotencyKey,
-      payload: { missionId: input.missionId, ...issueScope, ...extraPayload },
-      requestedByActorType: "system", requestedByActorId: "system-backstop-gate",
-      contextSnapshot: { missionId: input.missionId, ...issueScope, source: input.wakeReason, ...extraPayload },
-    });
+    const wakeup = async (agentId: string, opts: Parameters<IssueAssignmentWakeupDeps["wakeup"]>[1]) => heartbeatService(db).wakeup(agentId, { ...opts, source: "automation" });
+    if (wakeIssue && wakeIssue.status !== "backlog" && wakeIssue.status !== "blocked") {
+      await queueIssueAssignmentWakeup({
+        heartbeat: { wakeup }, issue: { id: wakeIssue.id, assigneeAgentId: input.ownerAgentId, status: wakeIssue.status },
+        reason: input.wakeReason, mutation: input.eventType, contextSource: input.wakeReason,
+        payload: wakePayload, contextSnapshot: wakeContext,
+        idempotencyKey: input.idempotencyKey, requestedByActorType: "system", requestedByActorId: "system-backstop-gate", rethrowOnError: true,
+      });
+    } else {
+      await wakeup(input.ownerAgentId, {
+        triggerDetail: "system", reason: input.wakeReason, idempotencyKey: input.idempotencyKey,
+        payload: wakePayload, requestedByActorType: "system", requestedByActorId: "system-backstop-gate", contextSnapshot: wakeContext,
+      });
+    }
     return true;
   } catch (error) {
     logger.warn({ err: error, missionId: input.missionId, eventType: input.eventType, ...extraPayload },

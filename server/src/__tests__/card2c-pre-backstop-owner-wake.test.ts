@@ -15,6 +15,7 @@ import {
 import {
   canEmitSystemBackstopCard,
   PRE_BACKSTOP_OWNER_WAKE_EVENT,
+  wakeMissionOwnerForPostCancelTurn,
 } from "../services/missions/dead-target-owner-liveness.js";
 
 const heartbeatMock = vi.hoisted(() => ({ wakeup: vi.fn() }));
@@ -170,6 +171,24 @@ describeDb("CARD-2c pre-backstop owner wake gate", () => {
       reason: "pre_backstop_owner_turn_before_backstop",
       payload: expect.objectContaining({ missionId: w.missionId, issueId: w.oversightId }),
       contextSnapshot: expect.objectContaining({ missionId: w.missionId, issueId: w.oversightId }),
+    }));
+  });
+
+  it.each(["backlog", "blocked"] as const)("1b. %s oversight still wakes for pre-backstop and post-cancel turns", async (status) => {
+    const w = await seedWorld(db, `${status}-oversight`);
+    await db.update(issues).set({ status }).where(eq(issues.id, w.oversightId));
+    await runStaleTick(db, w);
+    expect(await preWakeEvents(db, w.companyId)).toHaveLength(1);
+    await expect(wakeMissionOwnerForPostCancelTurn(db, {
+      companyId: w.companyId, missionId: w.missionId, ownerAgentId: w.ownerAgentId,
+      issueId: w.oversightId, cancelledDecisionId: randomUUID(),
+    })).resolves.toBe(true);
+    expect(heartbeatMock.wakeup).toHaveBeenCalledTimes(2);
+    expect(heartbeatMock.wakeup).toHaveBeenNthCalledWith(1, w.ownerAgentId, expect.objectContaining({
+      reason: "pre_backstop_owner_turn_before_backstop",
+    }));
+    expect(heartbeatMock.wakeup).toHaveBeenNthCalledWith(2, w.ownerAgentId, expect.objectContaining({
+      reason: "post_cancel_owner_turn_before_backstop",
     }));
   });
 
