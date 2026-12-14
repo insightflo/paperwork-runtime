@@ -2,6 +2,8 @@
 //
 // Pure, database-free workflow step retry metadata construction and validation.
 
+import { createHash } from "node:crypto";
+
 export type WorkflowRetryMetadataState = "waiting" | "dispatching";
 
 export interface WorkflowRetryMetadata {
@@ -18,6 +20,10 @@ export interface WorkflowRetryAttemptSummary {
   retryNumber: number;
   failedAt: string | null;
   errorSummary: string | null;
+  // Optional structured failure identity (HARNESS-S1a): keys omitted when absent (Rust parity).
+  errorCode?: string;
+  failureClass?: string;
+  failureSignature?: string;
 }
 
 const FAILURE_SUMMARY_MAX = 500;
@@ -89,26 +95,75 @@ export function appendRetryAttempt(
   for (const raw of arr) {
     const entry = raw as Record<string, unknown> | null;
     if (!entry || typeof entry !== "object") continue;
-    const retryNumber = entry.retryNumber;
-    if (typeof retryNumber !== "number" || !Number.isFinite(retryNumber) || !Number.isInteger(retryNumber) || retryNumber < 0) {
-      continue;
-    }
-    sanitized.push({
-      retryNumber,
-      failedAt: boundedString(entry.failedAt),
-      errorSummary: sanitizeErrorSummary(entry.errorSummary),
-    });
+    if (!isFiniteNonNegInt(entry.retryNumber)) continue;
+    sanitized.push(normalizeAttemptSummary(entry, entry.retryNumber));
   }
   // Append the new attempt only if it is valid; an invalid attempt is dropped
   // (fail closed) rather than persisted with a sentinel like -1.
   if (isFiniteNonNegInt(attempt.retryNumber)) {
-    sanitized.push({
-      retryNumber: attempt.retryNumber,
-      failedAt: boundedString(attempt.failedAt),
-      errorSummary: sanitizeErrorSummary(attempt.errorSummary),
-    });
+    sanitized.push(normalizeAttemptSummary(attempt, attempt.retryNumber));
   }
   return sanitized.slice(-MAX_ATTEMPT_HISTORY);
+}
+
+function normalizeAttemptSummary(entry: { failedAt?: unknown; errorSummary?: unknown; errorCode?: unknown; failureClass?: unknown; failureSignature?: unknown }, retryNumber: number): WorkflowRetryAttemptSummary {
+  return {
+    retryNumber,
+    failedAt: boundedString(entry.failedAt),
+    errorSummary: sanitizeErrorSummary(entry.errorSummary),
+    ...failureDetails(machineToken(entry.errorCode, 128), machineToken(entry.failureClass, 64), boundedString(entry.failureSignature) ?? undefined),
+  };
+}
+// ── Structured failure signatures (HARNESS-S1a) ────────────────────────────
+export const NON_CAUSAL_RETRY_CLASSES = new Set(["rate_limit", "timeout", "transient_or_external", "provider_transient", "overload", "quota", "shutdown_interrupted", "process_lost", "network_transient"]);
+export type RetryFailureDetails = Pick<WorkflowRetryAttemptSummary, "errorCode" | "failureClass" | "failureSignature">;
+export function isTransientNonCausalRetryClass(value: unknown): boolean { return typeof value === "string" && NON_CAUSAL_RETRY_CLASSES.has(value.trim().toLowerCase()); }
+function machineToken(value: unknown, maxLen: number): string | undefined {
+  const cleaned = typeof value === "string" ? value.replace(/[\x00-\x1F\x7F]/g, "").trim().toLowerCase() : "";
+  return cleaned ? cleaned.slice(0, maxLen) : undefined;
+}
+const asRecord = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {});
+/** `retry.sig.v1:<24-hex>` canonical failure signature; `undefined` without any failure identity. */
+export function buildRetryFailureSignature(input: { errorCode?: unknown; failureClass?: unknown; errorSummary?: unknown }): string | undefined {
+  const errorCode = machineToken(input.errorCode, 128), failureClass = machineToken(input.failureClass, 64);
+  const summary = sanitizeErrorSummary(input.errorSummary);
+  if (!errorCode && !failureClass && !summary) return undefined;
+  const canonical = JSON.stringify({ errorCode: errorCode ?? "", failureClass: failureClass ?? "", summaryKey: errorCode ? "" : summaryKeyOf(summary), v: 1 });
+  return `retry.sig.v1:${createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 24)}`;
+}
+function summaryKeyOf(summary: string | null): string {
+  return (summary ?? "").toLowerCase().replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<uuid>")
+    .replace(/\d{4}-\d{2}-\d{2}[t ][\d:.]+/g, "<ts>").replace(/line\s?\d+/gi, "<line>")
+    .replace(/\d+/g, "<n>").replace(/\s+/g, " ").trim();
+}
+function failureDetails(errorCode: string | undefined, failureClass: string | undefined, failureSignature: string | undefined): RetryFailureDetails {
+  if (!errorCode && !failureClass && !failureSignature) return {};
+  return { ...(errorCode ? { errorCode } : {}), ...(failureClass ? { failureClass } : {}), ...(failureSignature ? { failureSignature } : {}) };
+}
+export function extractRetryFailureDetails(metadata: Record<string, unknown> | null | undefined, errorSummary: string | null | undefined, explicitErrorCode?: string | null): RetryFailureDetails {
+  const toolResult = asRecord(metadata?.toolResult), failure = asRecord(toolResult.failure), data = asRecord(toolResult.data);
+  const dispatchFailure = asRecord(asRecord(metadata?.toolInvocation).dispatchFailure);
+  const errorCode = [failure.code, dispatchFailure.code, data.reasonCode, data.errorCode, explicitErrorCode].map((candidate) => machineToken(candidate, 128)).find((token) => token !== undefined);
+  const failureClass = machineToken(failure.category, 64);
+  return failureDetails(errorCode, failureClass, buildRetryFailureSignature({ errorCode, failureClass, errorSummary }));
+}
+
+/** Consecutive same-cause failures counted from the tail (most recent attempt). */
+export function computeConsecutiveSameFailureStreak(attempts: unknown): number {
+  if (!Array.isArray(attempts)) return 0;
+  let streak = 0, anchor: string | null = null;
+  for (let i = attempts.length - 1; i >= 0; i -= 1) {
+    const record = attempts[i] as Record<string, unknown> | null;
+    if (!record || typeof record !== "object") break;
+    // A transient LATEST attempt means no live causal streak; older transient attempts are skipped.
+    if (isTransientNonCausalRetryClass(record.failureClass) || isTransientNonCausalRetryClass(record.errorCode)) { if (anchor === null) return 0; continue; }
+    const signature = typeof record.failureSignature === "string" && record.failureSignature.trim() !== ""
+      ? record.failureSignature.trim()
+      : buildRetryFailureSignature({ errorCode: record.errorCode, failureClass: record.failureClass, errorSummary: record.errorSummary });
+    if (!signature || (anchor !== null && signature !== anchor)) break;
+    if (anchor === null) anchor = signature; streak += 1;
+  }
+  return streak;
 }
 
 export function isWorkflowRetryDue(metadata: unknown, now: Date): boolean {

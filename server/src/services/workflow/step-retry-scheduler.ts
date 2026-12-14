@@ -17,6 +17,7 @@ import {
   type WorkflowRetryMetadata,
   type WorkflowRetryAttemptSummary,
 } from "./retry-policy.js";
+import { extractRetryFailureDetails } from "./retry-metadata.js";
 import { isHeartbeatFinalizationV1Enabled } from "../heartbeat-finalization/flag.js";
 import { lockQualityAttemptBudget, readQualityStepActionId, reserveQualityRetryUsage } from "../quality/retry-budget.js";
 import {
@@ -56,6 +57,9 @@ function buildRetryMetadataPatch(
   input: ScheduleWorkflowStepRetryInput,
   now: Date,
 ): Record<string, unknown> {
+  // Structured failure identity must be extracted BEFORE stale tool evidence
+  // (toolResult/toolInvocation) is deleted from the cleaned snapshot below.
+  const failureDetails = extractRetryFailureDetails(input.observedMetadataSnapshot, input.errorSummary);
   const cleaned: Record<string, unknown> = { ...input.observedMetadataSnapshot };
   // Clear stale tool-result/invocation and control-flow markers.
   delete cleaned.toolResult;
@@ -79,6 +83,7 @@ function buildRetryMetadataPatch(
     retryNumber: input.retryNumber - 1,
     failedAt: input.observedCompletedAt?.toISOString() ?? null,
     errorSummary: sanitizeErrorSummary(input.errorSummary),
+    ...failureDetails,
   };
 
   cleaned.workflowRetry = retryMeta;

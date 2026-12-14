@@ -7,6 +7,7 @@
 // execution control.
 
 import { isRunStatusEligibleForSkippedProgress, isStepFailureCascadeSkipped } from "../missions/workflow-progress.js";
+import { computeConsecutiveSameFailureStreak } from "./retry-metadata.js";
 import {
   computeBackpropReliability,
   evaluateAdvisorGateRequirement,
@@ -118,6 +119,16 @@ function latestTerminalStep(steps: HarnessSummaryStepRun[]): HarnessSummaryStepR
   return latest;
 }
 
+/** Streak from structured retry attempts when defined; legacy retryCount proxy only when the key is absent. */
+function resolveStepConsecutiveSameErrors(step: HarnessSummaryStepRun): number {
+  const attempts = step.metadata?.workflowRetryAttempts;
+  if (attempts !== undefined) {
+    // Defined but non-array (null, string, number, object) fails closed to 0 — never legacy retryCount.
+    return computeConsecutiveSameFailureStreak(attempts);
+  }
+  return step.lastDispatchErrorAt ? step.retryCount ?? 0 : 0;
+}
+
 function deriveAdvisorGate(run: HarnessSummaryRun, running: HarnessSummaryStepRun[], completed: number, failed: number): WorkflowRunHarnessAdvisorGate {
   let gate: WorkflowAdvisorGate | null = null;
   if (run.status === "completed") {
@@ -128,7 +139,7 @@ function deriveAdvisorGate(run: HarnessSummaryRun, running: HarnessSummaryStepRu
       hasPassVerdict: failed === 0 && completed > 0,
     }).gate;
   } else if (running.length > 0) {
-    const consecutiveSameErrors = Math.max(0, ...running.map((step) => (step.lastDispatchErrorAt ? step.retryCount ?? 0 : 0)));
+    const consecutiveSameErrors = Math.max(0, ...running.map(resolveStepConsecutiveSameErrors));
     gate = evaluateAdvisorGateRequirement({
       phase: "retry",
       consecutiveSameErrors,
