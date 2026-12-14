@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
 import { workflowStepRuns } from "@paperwork/db";
 import type { WorkflowStep } from "./dag-engine.js";
@@ -26,6 +26,13 @@ import {
   classifyRetryBatchWithNodeFallback,
   type WorkflowRetryBatchClassifyItem,
 } from "./workflow-core-client-s4.js";
+import { extractRetryFailureDetails } from "./retry-metadata.js";
+import {
+  evaluateHarnessG2Gate,
+  persistHarnessG2Metadata,
+  type HarnessG2Options,
+  type HarnessG2State,
+} from "./harness-g2-gate.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 
@@ -35,7 +42,7 @@ export interface RetryValidationVerdictObservation {
 }
 
 export interface WorkflowStepRetryPassContext {
-  run: { id: string; companyId: string; status: string };
+  run: { id: string; companyId: string; status: string; missionId?: string | null; workflowId?: string | null };
   steps: WorkflowStep[];
 }
 
@@ -62,25 +69,28 @@ async function clearRetryMetadata(input: {
   metadata: Record<string, unknown>;
   appendTerminalAttempt: boolean;
   exhaustion?: { attempts: number; maxRetries: number } | null;
+  harnessG2Patch?: HarnessG2State | null;
 }): Promise<boolean> {
   const retry = readWorkflowRetryMetadata(input.metadata.workflowRetry);
   if (input.appendTerminalAttempt && !retry) return false;
   const cleaned = { ...input.metadata };
   if (retry && input.appendTerminalAttempt) {
+    const toolError = record(input.metadata.toolResult).error;
+    const rawErrorSummary = input.failedRun.lastDispatchErrorSummary
+      ?? (typeof toolError === "string" ? toolError : null);
     const attempt: WorkflowRetryAttemptSummary = {
       retryNumber: retry.retryNumber,
       failedAt: input.failedRun.completedAt?.toISOString() ?? null,
-      errorSummary: sanitizeErrorSummary(input.failedRun.lastDispatchErrorSummary),
+      errorSummary: sanitizeErrorSummary(rawErrorSummary),
+      ...extractRetryFailureDetails(input.metadata, rawErrorSummary),
     };
-    cleaned.workflowRetryAttempts = appendRetryAttempt(
-      cleaned.workflowRetryAttempts,
-      attempt,
-    );
+    cleaned.workflowRetryAttempts = appendRetryAttempt(cleaned.workflowRetryAttempts, attempt);
   }
   delete cleaned.workflowRetry;
   delete cleaned.workflowRetryExhaustion;
   delete cleaned.workflowRetryDispatchingAt;
   if (input.exhaustion) cleaned.workflowRetryExhaustion = input.exhaustion;
+  if (input.harnessG2Patch) cleaned.harnessG2 = input.harnessG2Patch;
 
   const updated = await input.db.update(workflowStepRuns)
     .set({ metadata: cleaned })
@@ -89,7 +99,8 @@ async function clearRetryMetadata(input: {
       eq(workflowStepRuns.workflowRunId, input.failedRun.workflowRunId),
       eq(workflowStepRuns.status, "failed"),
       eq(workflowStepRuns.retryCount, input.failedRun.retryCount),
-      eq(workflowStepRuns.metadata, input.failedRun.metadata),
+      eq(workflowStepRuns.executionGeneration, input.failedRun.executionGeneration),
+      sql`${workflowStepRuns.metadata} IS NOT DISTINCT FROM ${JSON.stringify(input.failedRun.metadata)}::jsonb`,
     ))
     .returning({ id: workflowStepRuns.id });
   return updated.length > 0;
@@ -100,6 +111,7 @@ export async function applyWorkflowStepRetryPass(input: {
   context: WorkflowStepRetryPassContext;
   stepRuns: StepRun[];
   validationVerdictsByIssueId: Map<string, RetryValidationVerdictObservation>;
+  harnessG2?: HarnessG2Options;
 }): Promise<StepRun[]> {
   if (input.context.run.status === "cancelled") return input.stepRuns;
   const failedRuns = input.stepRuns.filter((stepRun) => stepRun.status === "failed");
@@ -125,12 +137,7 @@ export async function applyWorkflowStepRetryPass(input: {
     if (isWorkflowChildStep(step)) continue;
     const metadata = record(failedRun.metadata);
     if (hasMalformedWorkflowRetry(metadata)) {
-      await clearRetryMetadata({
-        db: input.db,
-        failedRun,
-        metadata,
-        appendTerminalAttempt: false,
-      });
+      await clearRetryMetadata({ db: input.db, failedRun, metadata, appendTerminalAttempt: false });
       metadataChanged = true;
       continue;
     }
@@ -142,38 +149,24 @@ export async function applyWorkflowStepRetryPass(input: {
       : null;
     const autoRetryMaxRetries = toolDecision?.automaticRetry ? toolStepFailureAutoRetryMaxRetries(step) : 0;
     const policy = toolDecision?.automaticRetry
-      ? {
-        ...configuredPolicy,
-        enabled: autoRetryMaxRetries > 0,
-        maxRetries: autoRetryMaxRetries,
-      }
+      ? { ...configuredPolicy, enabled: autoRetryMaxRetries > 0, maxRetries: autoRetryMaxRetries }
       : toolDecision && !toolDecision.configuredRetryAllowed
         ? { ...configuredPolicy, enabled: false }
         : configuredPolicy;
     if (!policy.enabled) {
       if (hasRetry) {
-        await clearRetryMetadata({
-          db: input.db,
-          failedRun,
-          metadata,
-          appendTerminalAttempt: true,
-        });
+        await clearRetryMetadata({ db: input.db, failedRun, metadata, appendTerminalAttempt: true });
         metadataChanged = true;
       }
       continue;
     }
 
-    const qaVerdict = failedRun.issueId
-      ? input.validationVerdictsByIssueId.get(failedRun.issueId)
-      : undefined;
+    const qaVerdict = failedRun.issueId ? input.validationVerdictsByIssueId.get(failedRun.issueId) : undefined;
     const structuralGateExcluded = failedRun.lastDispatchErrorSummary
       === "structural_gate_request_changes"
       || failedRun.lastDispatchErrorSummary === "structural_gate_contract_failure";
     const recoveryActive = failedRun.issueId
-      ? await hasActiveWorkflowRetryRecoveryExecution(input.db, {
-        companyId: input.context.run.companyId,
-        issueId: failedRun.issueId,
-      })
+      ? await hasActiveWorkflowRetryRecoveryExecution(input.db, { companyId: input.context.run.companyId, issueId: failedRun.issueId })
       : false;
     const controlNode = isWorkflowControlNode(step);
     batchItems.push({
@@ -195,14 +188,48 @@ export async function applyWorkflowStepRetryPass(input: {
     (await classifyRetryBatchWithNodeFallback({ items: batchItems }))
       .map((decision) => [decision.id, decision] as const),
   );
+  const evaluateG2 = (failedRun: StepRun, trigger: "eligible" | "exhausted") => evaluateHarnessG2Gate({
+    companyId: input.context.run.companyId,
+    missionId: input.context.run.missionId ?? null,
+    workflowId: input.context.run.workflowId ?? null,
+    runId: input.context.run.id,
+    stepRun: failedRun,
+    trigger,
+    redesignHandler: input.harnessG2?.redesignHandler,
+    escalationHandler: input.harnessG2?.escalationHandler,
+    now: input.harnessG2?.now,
+  });
   for (const [stepRunId, pending] of pendingByStepRunId) {
     const { failedRun, metadata, hasRetry, policy } = pending;
     const decision = decisionByStepRunId.get(stepRunId);
     if (!decision) continue;
     if (decision.eligible) {
+      const g2 = await evaluateG2(failedRun, "eligible");
+      if (g2.action === "already_escalated") continue;
+      if (g2.action === "escalate_needs_human") {
+        if (!g2.nextG2State) continue;
+        await persistHarnessG2Metadata(input.db, failedRun, {
+          nextG2State: g2.nextG2State,
+          clearPendingRetry: true,
+          currentAttempt: g2.currentAttempt,
+        });
+        metadataChanged = true;
+        continue;
+      }
+      let observedMetadataSnapshot = record(failedRun.metadata);
+      if (g2.action === "allow_bounded_redesign_retry") {
+        if (!g2.nextG2State) continue;
+        const cas = await persistHarnessG2Metadata(input.db, failedRun, {
+          nextG2State: g2.nextG2State,
+          clearPendingRetry: false,
+        });
+        if (!cas.applied || !cas.metadata) continue;
+        metadataChanged = true;
+        observedMetadataSnapshot = record(cas.metadata);
+      }
+      const toolError = record(observedMetadataSnapshot.toolResult).error;
       const errorSummary = failedRun.lastDispatchErrorSummary
-        ?? (metadata.toolResult as Record<string, unknown> | undefined)?.error as string | undefined
-        ?? null;
+        ?? (typeof toolError === "string" ? toolError : null);
       const result = await scheduleWorkflowStepRetry(input.db, {
         companyId: input.context.run.companyId,
         workflowRunId: input.context.run.id,
@@ -214,7 +241,7 @@ export async function applyWorkflowStepRetryPass(input: {
         observedRetryCount: failedRun.retryCount,
         observedCompletedAt: failedRun.completedAt,
         observedLastDispatchRequestId: failedRun.lastDispatchRequestId,
-        observedMetadataSnapshot: record(failedRun.metadata),
+        observedMetadataSnapshot,
         errorSummary,
         observedExecutionGeneration: failedRun.executionGeneration,
       });
@@ -223,17 +250,21 @@ export async function applyWorkflowStepRetryPass(input: {
         continue;
       }
       if (!hasRetry) continue;
-      await clearRetryMetadata({
-        db: input.db,
-        failedRun,
-        metadata,
-        appendTerminalAttempt: true,
-      });
+      await clearRetryMetadata({ db: input.db, failedRun, metadata, appendTerminalAttempt: true });
       metadataChanged = true;
       continue;
     }
     const existingRetry = readWorkflowRetryMetadata(metadata.workflowRetry);
     if (!hasRetry || (decision.reason === "recovery_active" && existingRetry?.state === "dispatching")) continue;
+    let harnessG2Patch: HarnessG2State | null = null;
+    if (decision.reason === "exhausted") {
+      const g2 = await evaluateG2(failedRun, "exhausted");
+      if (g2.action === "already_escalated") continue;
+      if (g2.action === "escalate_needs_human") {
+        if (!g2.nextG2State) continue;
+        harnessG2Patch = g2.nextG2State;
+      }
+    }
     await clearRetryMetadata({
       db: input.db,
       failedRun,
@@ -242,6 +273,7 @@ export async function applyWorkflowStepRetryPass(input: {
       exhaustion: decision.reason === "exhausted"
         ? { attempts: failedRun.retryCount + 1, maxRetries: policy.maxRetries }
         : null,
+      harnessG2Patch,
     });
     metadataChanged = true;
   }
