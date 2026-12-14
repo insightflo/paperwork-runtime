@@ -18,15 +18,9 @@ import {
   createMissionOwnerHumanInputDecisionCard,
   MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE,
 } from "./mission-owner-human-input-card.js";
-import {
-  admitHumanCardForSource,
-  type HumanCardAdmission,
-} from "./human-card-admission.js";
-import {
-  missionWorkflowContinuationRemains,
-  type ValidationVerdictObservation,
-  type WorkflowContinuationStepRow,
-} from "./terminal-mission-workflow-continuation.js";
+import { admitHumanCardForSource, type HumanCardAdmission } from "./human-card-admission.js";
+import { missionWorkflowContinuationRemains, type ValidationVerdictObservation, type WorkflowContinuationStepRow } from "./terminal-mission-workflow-continuation.js";
+import { isAllowedTerminalReportOriginKind, resolveEffectiveTerminalReportSourceIssueId } from "./terminal-report-anchor.js";
 import { resumableRunSignalForRun, resumePreviewEligibleForRun } from "./resume-signals.js";
 export { reviewedResumePolicyFullyResolves } from "./resume-signals.js";
 import {
@@ -270,6 +264,7 @@ export function buildTerminalMissionSnapshotKey(input: {
 
 export type EmitTerminalMissionHumanOperatorInput = {
   issue: TerminalMissionOwnerActionIssue;
+  sourceIssueId?: string | null;
   expectedCompanyId: string;
   expectedMissionId: string;
   missionTitle: string | null;
@@ -487,18 +482,19 @@ export async function emitTerminalMissionHumanOperatorReport(
   db: Db,
   input: EmitTerminalMissionHumanOperatorInput,
 ): Promise<EmitTerminalMissionHumanOperatorResult> {
-  if (input.issue.originKind !== "mission_main_executor_unblock") {
-    return { emitted: false, reason: "issue is not a mission_main_executor_unblock owner-action" };
+  if (!isAllowedTerminalReportOriginKind(input.issue.originKind)) {
+    return { emitted: false, reason: "issue is not an allowed terminal-report owner-action" };
   }
   if (!input.issue.missionId) {
     return { emitted: false, reason: "owner-action issue has no mission scope" };
   }
+  const effectiveSourceIssueId = resolveEffectiveTerminalReportSourceIssueId(input.issue, input.sourceIssueId);
   const terminalFailedRuns = input.failedRuns.filter((run) => TERMINAL_FAILURE_RUN_STATUSES.has(run.status));
   if (terminalFailedRuns.length === 0) return { emitted: false, reason: "no terminal failed/timed_out run in snapshot" };
   const gate = await canEmitSystemBackstopCard(db, {
     companyId: input.expectedCompanyId,
     missionId: input.expectedMissionId,
-    anchorIssueIds: [input.issue.id, input.issue.originId].filter((id): id is string => Boolean(id)),
+    anchorIssueIds: [input.issue.id, effectiveSourceIssueId].filter((id): id is string => Boolean(id)),
   });
   if (!gate.allow) return { emitted: false, reason: gate.reason };
   const collectNotFound = input.workflowRunId
@@ -552,7 +548,7 @@ export async function emitTerminalMissionHumanOperatorReport(
       !locked
       || locked.companyId !== input.expectedCompanyId
       || locked.missionId !== input.expectedMissionId
-      || locked.originKind !== "mission_main_executor_unblock"
+      || !isAllowedTerminalReportOriginKind(locked.originKind)
     ) {
       throw new Error("terminal-mission-human-operator-scope-mismatch");
     }
@@ -594,7 +590,7 @@ export async function emitTerminalMissionHumanOperatorReport(
         status: locked.status,
         title: input.issue.title ?? null,
         identifier: input.issue.identifier ?? null,
-        originId: input.issue.originId ?? null,
+        originId: effectiveSourceIssueId,
       },
       ownerAgentId: missionRow?.ownerAgentId ?? null,
       reason: body.slice(0, 2000),
@@ -662,7 +658,7 @@ export async function emitTerminalMissionHumanOperatorReport(
     const terminalPayload: HumanOperatorRequestPayload = {
       missionId: input.expectedMissionId,
       issueId: input.issue.id,
-      ...(input.issue.originId ? { sourceIssueId: input.issue.originId } : {}),
+      ...(effectiveSourceIssueId ? { sourceIssueId: effectiveSourceIssueId } : {}),
       decisionEventId: claimed[0]!.id,
       decision: "escalate",
       ...(input.issue.title ? { issueTitle: input.issue.title } : {}),
