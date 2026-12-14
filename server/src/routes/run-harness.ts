@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
-import { eq } from "drizzle-orm";
-import { agents, heartbeatRuns, type Db } from "@paperwork/db";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { agents, heartbeatRuns, workflowRuns, workflowStepRuns, type Db } from "@paperwork/db";
 import { HttpError } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import {
@@ -16,6 +16,7 @@ import {
   isRunHarnessEnabled,
 } from "../services/run-harness-policy.js";
 import { loadAgentHarnessOutcomes, recordRunHarnessRoute } from "../services/run-harness-store.js";
+import { computeConsecutiveSameFailureStreak, extractRetryFailureDetails } from "../services/workflow/retry-metadata.js";
 import { runtimeExecutionLifecycle } from "../services/runtime-execution-lifecycle.js";
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -29,6 +30,46 @@ function sendStructuredRejection(res: Response, status: number, error: string, c
 function sendHttpError(res: Response, err: HttpError) {
   const extra = isPlainRecord(err.details) ? err.details : err.details !== undefined ? { details: err.details } : {};
   res.status(err.status).json({ error: err.message, ...extra });
+}
+
+/**
+ * Server-authoritative consecutive failure streak — never the client-reported
+ * `consecutiveErrors`. Step-scoped first (tenant-fenced by the owning workflow
+ * run's company), then recent terminal heartbeat runs for the same issue; a
+ * standalone run with neither anchor resolves to 0 with zero extra queries.
+ */
+async function resolveAuthoritativeConsecutiveErrors(
+  db: Db,
+  run: Pick<typeof heartbeatRuns.$inferSelect, "companyId" | "agentId" | "issueId">,
+  stepRunId: string | null,
+): Promise<number> {
+  if (stepRunId) {
+    const rows = await db
+      .select({ metadata: workflowStepRuns.metadata })
+      .from(workflowStepRuns)
+      .innerJoin(workflowRuns, eq(workflowStepRuns.workflowRunId, workflowRuns.id))
+      .where(and(eq(workflowStepRuns.id, stepRunId), eq(workflowRuns.companyId, run.companyId)))
+      .limit(1);
+    return computeConsecutiveSameFailureStreak(rows[0]?.metadata?.workflowRetryAttempts);
+  }
+  if (!run.issueId) return 0;
+  const rows = await db
+    .select({ status: heartbeatRuns.status, error: heartbeatRuns.error, errorCode: heartbeatRuns.errorCode })
+    .from(heartbeatRuns)
+    .where(and(
+      eq(heartbeatRuns.companyId, run.companyId),
+      eq(heartbeatRuns.agentId, run.agentId),
+      eq(heartbeatRuns.issueId, run.issueId),
+      inArray(heartbeatRuns.status, ["failed", "timed_out", "succeeded"]),
+    ))
+    .orderBy(desc(heartbeatRuns.createdAt))
+    .limit(10);
+  const attempts: unknown[] = [];
+  for (const row of rows) { // newest-first; the first success ends the window
+    if (row.status === "succeeded") break;
+    attempts.push(extractRetryFailureDetails(null, row.error, row.errorCode));
+  }
+  return computeConsecutiveSameFailureStreak(attempts.reverse());
 }
 
 async function authorizeHarnessRunRequest(db: Db, req: Request, res: Response, runId: string) {
@@ -125,12 +166,19 @@ export function runHarnessRoutes(db: Db) {
       return;
     }
 
+    // HARNESS-S1a: the client-reported consecutiveErrors is advisory only; the
+    // server recomputes the streak from durable records before policy evaluation.
+    const snapshot = isPlainRecord(auth.run.contextSnapshot) ? auth.run.contextSnapshot : null;
+    const stepRunId = auth.run.workflowStepRunId
+      ?? (typeof snapshot?.workflowStepRunId === "string" && snapshot.workflowStepRunId.trim() !== "" ? snapshot.workflowStepRunId : null);
+    const consecutiveErrors = await resolveAuthoritativeConsecutiveErrors(db, auth.run, stepRunId);
+
     const outcomes = await loadAgentHarnessOutcomes(db, {
       companyId: auth.run.companyId,
       agentId: auth.agent.id,
     });
     const decision = evaluateRunHarnessRoute({
-      request: parsed.data,
+      request: { ...parsed.data, consecutiveErrors },
       outcomes,
       run: auth.run,
       agent: auth.agent,
