@@ -16,6 +16,7 @@ import { isStepRunAwaitingRetry } from "../workflow/retry-policy.js";
 
 const KNOWN_STEP_RUN_STATUSES = new Set(["completed", "failed", "skipped", "cancelled", "canceled", "pending", "running"]);
 const TERMINAL_STEP_RUN_STATUSES = new Set(["completed", "failed", "skipped", "cancelled", "canceled"]);
+const TERMINAL_CONTINUATION_RUN_STATUSES = new Set(["failed", "timed_out", "timed-out", "cancelled", "canceled", "aborted"]);
 
 export type WorkflowContinuationStepRun = {
   stepId: string;
@@ -26,7 +27,7 @@ export type WorkflowContinuationStepRun = {
 
 export type WorkflowContinuationStepRow = {
   stepRun: WorkflowContinuationStepRun;
-  run: { id: string };
+  run: { id: string; status?: string };
   definition: { stepsJson: unknown };
   /** activateWorkflowContinuationStepRows 가 스탬프한 배치 활성화 판정 — 있으면 우선 소비. */
   stepActivation?: StepActivation;
@@ -137,6 +138,7 @@ export function missionWorkflowContinuationRemains(
     steps: StepLike[];
     runByStepId: Map<string, WorkflowContinuationStepRun>;
     activationByStepId: Map<string, StepActivation>;
+    runStatus?: string;
   }>();
   for (const row of stepRows) {
     const parsed = readSteps(row.definition.stepsJson);
@@ -147,6 +149,7 @@ export function missionWorkflowContinuationRemains(
       byRun.set(row.run.id, entry);
     }
     entry.runByStepId.set(row.stepRun.stepId, row.stepRun);
+    if (entry.runStatus === undefined && row.run.status !== undefined) entry.runStatus = row.run.status;
     if (row.stepActivation) entry.activationByStepId.set(row.stepRun.stepId, row.stepActivation);
     for (const step of parsed.steps) {
       if (!entry.steps.some((existing) => existing.id === step.id)) entry.steps.push(step);
@@ -180,6 +183,7 @@ export function missionWorkflowContinuationRemains(
         }
         continue; // malformed retry metadata → not live; eligible for terminal evaluation
       }
+      if (entry.runStatus && TERMINAL_CONTINUATION_RUN_STATUSES.has(entry.runStatus) && run.status === "pending") continue;
       // pending: evaluate authority(failure/always/IF/qa edges). runnable or waiting → continuation.
       //   [S5] 스탬프된 배치 판정을 우선 소비 — 미스탬프 호출자(테스트·비스탬프 경로)는 TS 판정.
       const activation = entry.activationByStepId.get(step.id) ?? classifyStepActivation(step, preds);

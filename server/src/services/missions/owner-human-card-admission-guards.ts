@@ -167,7 +167,12 @@ async function validateRetryExhausted(input: { evidence: OwnerHumanResolutionEvi
   const step = definitionStep(input.resolution, stepRun.stepId);
   if (!step) return "the frozen execution definition does not contain exactly one cited step; do not use the live workflow definition";
   const decision = decideToolStepRetryEligibility(step, stepRun);
-  if (!decision.retryExhausted) return `the ${decision.classification.className} failure class has not reached its retry ceiling of ${decision.retryCeiling}; use the configured deterministic retry path before asking a human`;
+  if (!decision.retryExhausted) {
+    if (decision.retryCeiling === 0) {
+      return `the ${decision.classification.className} failure class has not reached its retry ceiling of 0; automatic retry is disabled for this failure class — submit a mission_recovery_record (terminal_decision or open tool-recovery card) or replan instead of retry_exhausted`;
+    }
+    return `the ${decision.classification.className} failure class has not reached its retry ceiling of ${decision.retryCeiling}; use the configured deterministic retry path before asking a human`;
+  }
   return null;
 }
 async function validateMissionRecord(db: SelectDb, input: { companyId: string; missionId: string; evidence: OwnerHumanResolutionEvidence; resolution: Resolution }): Promise<string | null> {
