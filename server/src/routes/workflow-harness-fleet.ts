@@ -71,6 +71,7 @@ async function listStepRunsFromDb(db: Db, runIds: string[]): Promise<WorkflowHar
       id: t.id, workflowRunId: t.workflowRunId, status: t.status, startedAt: t.startedAt, completedAt: t.completedAt,
       retryCount: t.retryCount, lastDispatchErrorAt: t.lastDispatchErrorAt,
       lastDispatchAcceptedAt: t.lastDispatchAcceptedAt, lastDispatchAttemptAt: t.lastDispatchAttemptAt,
+      metadata: t.metadata,
     })
     .from(t)
     .where(inArray(t.workflowRunId, runIds));
