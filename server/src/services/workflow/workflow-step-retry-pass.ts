@@ -189,6 +189,7 @@ export async function applyWorkflowStepRetryPass(input: {
       .map((decision) => [decision.id, decision] as const),
   );
   const evaluateG2 = (failedRun: StepRun, trigger: "eligible" | "exhausted") => evaluateHarnessG2Gate({
+    db: input.db,
     companyId: input.context.run.companyId,
     missionId: input.context.run.missionId ?? null,
     workflowId: input.context.run.workflowId ?? null,
@@ -197,7 +198,7 @@ export async function applyWorkflowStepRetryPass(input: {
     trigger,
     redesignHandler: input.harnessG2?.redesignHandler,
     escalationHandler: input.harnessG2?.escalationHandler,
-    now: input.harnessG2?.now,
+    now: input.harnessG2?.now, redesignRunnerOptions: input.harnessG2?.redesignRunnerOptions,
   });
   for (const [stepRunId, pending] of pendingByStepRunId) {
     const { failedRun, metadata, hasRetry, policy } = pending;

@@ -10,7 +10,7 @@ import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } fro
 import { setupWorkflow } from "./helpers/workflow-step-retry-fixtures.js";
 import { applyWorkflowStepRetryPass } from "../services/workflow/workflow-step-retry-pass.js";
 import {
-  persistHarnessG2Metadata, type HarnessG2AdvisorCheckpoint, type HarnessG2EscalationContext,
+  evaluateHarnessG2Gate, persistHarnessG2Metadata, type HarnessG2AdvisorCheckpoint, type HarnessG2EscalationContext,
   type HarnessG2Options, type HarnessG2RedesignContext, type HarnessG2State,
 } from "../services/workflow/harness-g2-gate.js";
 import { extractRetryFailureDetails } from "../services/workflow/retry-metadata.js";
@@ -268,13 +268,14 @@ describeEP("harness-s2a g2 gate", () => {
     expect(metadataOf(await readStep(childWorld.row.id))).toEqual(before);
   }, 30_000);
 
-  it("without injected handlers S2a remains a pass-through and preserves the legacy retry", async () => {
+  it("production default wiring escalates a hot standalone run; explicit handler-less evaluation passes through", async () => {
     const world = await seedHot();
     await runPass(world);
     const row = await readStep(world.row.id);
-    expect(row.status).toBe("pending");
-    expect(row.retryCount).toBe(2);
-    expect(metadataOf(row).harnessG2).toBeUndefined();
-    expect(metadataOf(row).workflowRetry).toBeDefined();
+    expect(row.status).toBe("failed");
+    expect(g2Of(row).status).toBe("escalated");
+    expect(metadataOf(row).workflowRetry).toBeUndefined();
+    const passthrough = await evaluateHarnessG2Gate({ companyId, runId: world.runId, stepRun: row, trigger: "eligible" });
+    expect(passthrough).toMatchObject({ action: "allow_retry", reason: "g2_handlers_not_configured" });
   });
 });
