@@ -15,6 +15,8 @@ import { buildFastGatePlan, checkDiffNewZeroCallerServices, checkScriptReference
 
 const repoRoot = realpathSync(resolve(import.meta.dirname, "../../.."));
 const scriptPath = join(repoRoot, "scripts/ci-fast-gate.mjs");
+/** Shallow CI checkouts (actions/checkout fetch-depth:1) have no origin/main; resolve the best usable base up front. */
+const realBaseRef = spawnSync("git", ["rev-parse", "--verify", "origin/main^{commit}"], { cwd: repoRoot, stdio: "ignore" }).status === 0 ? "origin/main" : "HEAD";
 const dirs: string[] = [];
 
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
@@ -56,11 +58,11 @@ const gateIds = (plan: { gates: Array<{ id: string }> }) => plan.gates.map((g) =
 
 describe("buildFastGatePlan dry-run", () => {
   it("uses space-separated --base for repo-rules, omits heavy gates on docs_only, and adds only source-only UI gates", () => {
-    const real = runCli(["--base", "origin/main", "--dry-run"], repoRoot);
+    const real = runCli(["--base", realBaseRef, "--dry-run"], repoRoot);
     expect(real.status).toBe(12);
     const realPlan = JSON.parse(real.stdout).plan;
     const repoRules = realPlan.gates.find((g: { id: string }) => g.id === "repo-rules-base");
-    expect(repoRules.command).toEqual(["node", "scripts/check-repo-rules.mjs", "--base", "origin/main"]);
+    expect(repoRules.command).toEqual(["node", "scripts/check-repo-rules.mjs", "--base", realBaseRef]);
     expect(JSON.stringify(realPlan.gates)).not.toContain("--base=");
     const docs = createRepo({ "README.md": "# docs only\n" }, { tag: "base" });
     const docsRun = runCli(["--cwd", docs, "--base", "base", "--dry-run"], repoRoot);
@@ -87,9 +89,9 @@ describe("buildFastGatePlan dry-run", () => {
   });
 
   it("plans the frozen-migrations and repo-rules gates against the requested base ref", () => {
-    const plan = buildFastGatePlan({ cwd: repoRoot, baseRef: "origin/main", typecheckMode: "off" });
-    expect(plan.gates.find((g) => g.id === "frozen-migrations")!.command).toEqual(["node", "scripts/check-frozen-migrations.mjs", "--base", "origin/main"]);
-    expect(plan.gates.find((g) => g.id === "repo-rules-base")!.command).toEqual(["node", "scripts/check-repo-rules.mjs", "--base", "origin/main"]);
+    const plan = buildFastGatePlan({ cwd: repoRoot, baseRef: realBaseRef, typecheckMode: "off" });
+    expect(plan.gates.find((g) => g.id === "frozen-migrations")!.command).toEqual(["node", "scripts/check-frozen-migrations.mjs", "--base", realBaseRef]);
+    expect(plan.gates.find((g) => g.id === "repo-rules-base")!.command).toEqual(["node", "scripts/check-repo-rules.mjs", "--base", realBaseRef]);
     expect(plan.docsOnly).toBe(false);
   });
 });
@@ -177,12 +179,20 @@ describe("ci-fast-gate CLI exit codes", () => {
 
 describe("real repo smoke", () => {
   it("runs the full gate (minus typecheck) on HEAD with exit 0 and keeps ui-foundation clean", { timeout: 240_000 }, () => {
-    const run = runCli(["--base", "origin/main", "--no-typecheck", "--json"], repoRoot);
+    const run = runCli(["--base", realBaseRef, "--no-typecheck", "--json"], repoRoot);
     expect(run.status).toBe(0);
     const report = JSON.parse(run.stdout);
     expect(report.ok).toBe(true);
     expect(report.results.every((r: { status: string }) => r.status === "pass")).toBe(true);
     const foundation = spawnSync(process.execPath, [join(repoRoot, "scripts/check-ui-foundation.mjs")], { cwd: repoRoot, encoding: "utf8" });
     expect(foundation.status).toBe(0);
+  });
+
+  it("shallow-CI mode: --base HEAD (no origin/main ref) plans a non-docs gate and exits 0", { timeout: 240_000 }, () => {
+    const plan = buildFastGatePlan({ cwd: repoRoot, baseRef: "HEAD", typecheckMode: "off" });
+    expect(plan.docsOnly).toBe(false);
+    const run = runCli(["--base", "HEAD", "--no-typecheck", "--json"], repoRoot);
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.stdout).ok).toBe(true);
   });
 });
