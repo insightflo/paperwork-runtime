@@ -88,12 +88,13 @@ function buildKoreanCardReason(input: {
   }
   const nonEmptyLines = input.rawReason.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (nonEmptyLines.length === 0 || nonEmptyLines.every(isForeignDominantLine)) {
+    if (input.loopKey === "tool_recovery_target_missing") {
+      return "도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다.\n자동 복구가 진행되지 않으므로 아래 선택지에서 재계획·새 실행·취소 중 방향을 선택해 주세요.";
+    }
     if (input.loopKey === "stale_native_run" || input.runStatus === "running" || input.runStatus === "pending") {
       return ACTIVE_GRACE_CARD_REASON;
     }
-    return input.loopKey === "tool_recovery_target_missing"
-      ? "도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다.\n자동 복구가 진행되지 않으므로 아래 선택지에서 재계획·새 실행·취소 중 방향을 선택해 주세요."
-      : "종결되거나 재실행할 수 없는 원천을 향한 자동 재시도가 반복 거부되어 중단되었습니다.\n자동 재시도로는 진행되지 않으므로 아래 선택지에서 복구 방향을 선택해 주세요.";
+    return "종결되거나 재실행할 수 없는 원천을 향한 자동 재시도가 반복 거부되어 중단되었습니다.\n자동 재시도로는 진행되지 않으므로 아래 선택지에서 복구 방향을 선택해 주세요.";
   }
   return compactDeadTargetCardText(input.rawReason);
 }
@@ -132,7 +133,8 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     workflowRunId: input.workflowRunId ?? null,
   });
   const source = resolved?.run ?? null;
-  const isActiveGraceRun = input.loopKey === "stale_native_run" || source?.status === "running" || source?.status === "pending";
+  const isActiveGraceRun = input.loopKey !== "tool_recovery_target_missing"
+    && (input.loopKey === "stale_native_run" || source?.status === "running" || source?.status === "pending");
   const stepError = resolved?.step?.lastDispatchErrorSummary ?? null;
   const combinedError = [stepError, input.reason, input.evidence].filter(Boolean).join("\n");
   const causeSentence = interpretFailureCause(combinedError);
@@ -144,7 +146,7 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     : null;
   const rawReason = input.reason.trim();
   const useEscalationSymptom = !rawReason || isForeignDominantLine(rawReason) || !hasConcreteKoreanHumanReason(rawReason);
-  const cardReason = escalationCtx && useEscalationSymptom
+  const cardReason = escalationCtx && input.loopKey !== "tool_recovery_target_missing" && useEscalationSymptom
     ? escalationCtx.symptomKo
     : buildKoreanCardReason({
       loopKey: input.loopKey,

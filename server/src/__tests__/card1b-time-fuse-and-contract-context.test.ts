@@ -213,6 +213,21 @@ describeEP("CARD-1b dead-target running grace context", () => {
     },
   );
 
+  it("preserves missing-tool-target breaker copy on a running workflow run", async () => {
+    const world = await seedWorld(db, "running");
+    const input = deadTargetInput(world, {
+      loopKey: "tool_recovery_target_missing",
+      reason: "Tool recovery repeated no_op(target_missing) 3 times.",
+    });
+    const plain = await resolveDeadTargetCardContext(db, { ...input, evidence: "source_terminal" });
+    const contextual = await resolveDeadTargetCardContext(db, { ...input, evidence: "source_terminal qa failed" });
+    for (const context of [plain, contextual]) {
+      expect(context.cardReason).toContain("도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다");
+      expect(context.cardReason).not.toContain("아직 진행 중(또는 유예 대기)");
+    }
+    expect(plain.prerequisiteNotice).toBe("종결된 원천은 재실행할 수 없어 아래 복구 방법 중 하나를 선택해야 합니다.");
+  });
+
   it("combines stale running state with the QA contract signal and recommends replan-mission in Korean", async () => {
     const world = await seedWorld(db, "running");
     const context = await resolveDeadTargetCardContext(db, deadTargetInput(world, {
