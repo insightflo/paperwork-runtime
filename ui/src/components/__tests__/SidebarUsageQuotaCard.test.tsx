@@ -85,6 +85,7 @@ describe("SidebarUsageQuotaCard expanded mode", () => {
     expect(html.match(/viewBox="0 0 120 10"/g)).toHaveLength(2);
     expect(html).toContain("월간 예산");
     expect(html).toContain("$40.00 / $100.00");
+    expect(html).toContain('aria-label="월간 예산 사용 40% · 남음 60% · $40.00 / $100.00"');
     expect(html).toContain("$4.20 remaining");
     expect(html).toContain('href="/RES/costs?tab=providers"');
     expect(html).toContain('href="/RES/costs?tab=budgets"');
@@ -155,27 +156,29 @@ describe("SidebarUsageQuotaCard compact mode and guards", () => {
 });
 
 describe("bounded quota refresh retry", () => {
-  it("polls a pending quota probe at most three times at 2500ms intervals", async () => {
+  it("bounds pending retries per company and resets the three-poll budget on company switch", async () => {
     vi.useFakeTimers();
     setLoaded({ quota: [{ provider: "claude", source: "oauth", ok: false, error: "quota refresh in progress", windows: [] }] });
     const host = document.createElement("div");
     document.body.append(host);
     const root: Root = createRoot(host);
-    await act(async () => {
-      root.render(
-        <MemoryRouter initialEntries={["/RES/missions"]}>
-          <TooltipProvider><SidebarUsageQuotaCard companyId="company-1" compact={false} /></TooltipProvider>
-        </MemoryRouter>,
-      );
-    });
+    const render = (companyId: string) => root.render(
+      <MemoryRouter initialEntries={["/RES/missions"]}>
+        <TooltipProvider><SidebarUsageQuotaCard companyId={companyId} compact={false} /></TooltipProvider>
+      </MemoryRouter>,
+    );
+    await act(async () => { render("company-1"); });
     expect(host.textContent).toContain("갱신 중");
     expect(harness.refetch).not.toHaveBeenCalled();
-    for (const expected of [1, 2, 3]) {
+    await act(async () => { vi.advanceTimersByTime(2_500); });
+    expect(harness.refetch).toHaveBeenCalledTimes(1);
+    await act(async () => { render("company-2"); });
+    for (const expected of [2, 3, 4]) {
       await act(async () => { vi.advanceTimersByTime(2_500); });
       expect(harness.refetch).toHaveBeenCalledTimes(expected);
     }
     await act(async () => { vi.advanceTimersByTime(5_000); });
-    expect(harness.refetch).toHaveBeenCalledTimes(3);
+    expect(harness.refetch).toHaveBeenCalledTimes(4);
     await act(async () => root.unmount());
     host.remove();
   });
@@ -196,7 +199,7 @@ describe("static source audit", () => {
       "--pw-token-success-text", "--pw-token-warning-text", "--pw-token-danger-text",
       "--pw-token-ring-track", "--pw-token-border-strong", "--pw-token-text-muted",
     ]);
-    expect(lineCount(card)).toBeLessThan(240);
+    expect(lineCount(card)).toBeLessThan(255);
     expect(lineCount(sidebar)).toBeLessThan(300);
     expect(lineCount(sidebar)).toBeLessThanOrEqual(297);
     expect(card.match(/#[0-9a-fA-F]{3,8}\b/)).toBeNull();

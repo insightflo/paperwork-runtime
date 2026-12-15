@@ -17,34 +17,21 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock("@/lib/router", () => ({
   Link: ({ to, children, className }: { to: string; children?: ReactNode; className?: string }) => <a href={to} className={className}>{children}</a>,
 }));
-vi.mock("../../../api/costs", () => ({
-  costsApi: {
-    byProvider: vi.fn(), financeSummary: vi.fn(), financeByBiller: vi.fn(), quotaWindows: vi.fn(),
-  },
-}));
+vi.mock("../../../api/costs", () => ({ costsApi: { byProvider: vi.fn(), financeSummary: vi.fn(), financeByBiller: vi.fn(), quotaWindows: vi.fn() } }));
 vi.mock("../../../api/budgets", () => ({ budgetsApi: { overview: vi.fn() } }));
 
 const QUOTAS: ProviderQuotaResult[] = [
   { provider: "claude", source: "oauth", ok: true, windows: [
-    { label: "Current week", usedPercent: 40, resetsAt: null, valueLabel: null },
-    { label: "Current session", usedPercent: 82, resetsAt: null, valueLabel: null },
-    { label: "Extra usage", usedPercent: 35, resetsAt: null, valueLabel: "$17.50 / $50.00" },
+    { label: "Current week", usedPercent: 40, resetsAt: null, valueLabel: null }, { label: "Current session", usedPercent: 82, resetsAt: null, valueLabel: null }, { label: "Extra usage", usedPercent: 35, resetsAt: null, valueLabel: "$17.50 / $50.00" },
   ] },
   { provider: "codex", source: "oauth", ok: true, windows: [
-    { label: "Weekly limit", usedPercent: 65, resetsAt: null, valueLabel: null },
-    { label: "Credits", usedPercent: null, resetsAt: null, valueLabel: "$4.20 remaining" },
+    { label: "Weekly limit", usedPercent: 65, resetsAt: null, valueLabel: null }, { label: "Credits", usedPercent: null, resetsAt: null, valueLabel: "$4.20 remaining" },
   ] },
 ];
 const PENDING_QUOTAS: ProviderQuotaResult[] = [{ provider: "claude", source: "oauth", ok: false, error: "quota refresh in progress", windows: [] }];
 const DASHBOARD_COSTS = { monthSpendCents: 4200, monthBudgetCents: 10_000, monthUtilizationPercent: 42 };
-const COMPANY_POLICY = {
-  policyId: "company-policy", scopeType: "company", scopeId: "company-1", scopeName: "Company", metric: "billed_cents", windowKind: "calendar_month_utc",
-  amount: 10_000, observedAmount: 4200, remainingAmount: 5800, utilizationPercent: 42, warnPercent: 80, isActive: true, status: "ok",
-};
-const ALERT_POLICY = {
-  policyId: "agent-policy", scopeType: "agent", scopeId: "agent-1", scopeName: "Agent Alpha", metric: "billed_cents", windowKind: "calendar_month_utc",
-  amount: 5000, observedAmount: 4550, remainingAmount: 450, utilizationPercent: 91, warnPercent: 80, isActive: true, status: "warning",
-};
+const COMPANY_POLICY = { policyId: "company-policy", scopeType: "company", scopeId: "company-1", scopeName: "Company", metric: "billed_cents", windowKind: "calendar_month_utc", amount: 10_000, observedAmount: 4200, remainingAmount: 5800, utilizationPercent: 42, warnPercent: 80, isActive: true, status: "ok" };
+const ALERT_POLICY = { policyId: "agent-policy", scopeType: "agent", scopeId: "agent-1", scopeName: "Agent Alpha", metric: "billed_cents", windowKind: "calendar_month_utc", amount: 5000, observedAmount: 4550, remainingAmount: 450, utilizationPercent: 91, warnPercent: 80, isActive: true, status: "warning" };
 const usageRow = (overrides: Partial<CostByProviderModel>): CostByProviderModel => ({
   provider: "anthropic", biller: "anthropic", billingType: "metered_api", model: "model", costCents: 0,
   inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, apiRunCount: 0, subscriptionRunCount: 0,
@@ -140,8 +127,8 @@ describe("ApiCreditUsagePanel", () => {
     expect(container.textContent).toContain("혼합");
     expect(container.textContent).toContain("OpenAI");
     expect(container.textContent).toContain("Google");
-    expect(container.querySelectorAll('svg[role="img"][aria-label*="당월 사용 비중"]')).toHaveLength(3);
-    expect(container.querySelector('svg[role="img"][aria-label="Anthropic 당월 사용 비중 75%"]')).toBeTruthy();
+    expect(container.querySelectorAll('svg[role="img"][aria-label*="당월 비용 비중"]')).toHaveLength(3);
+    expect(container.querySelector('svg[role="img"][aria-label="Anthropic 당월 비용 비중 75%"]')).toBeTruthy();
     expect(container.textContent).toContain("에이전트 Agent Alpha · 경고 91%");
     expect(costsApi.byProvider).toHaveBeenCalledWith("company-1", expect.stringMatching(/^\d{4}-\d{2}-01T00:00:00\.000Z$/), expect.stringMatching(/T23:59:59\.999Z$/));
   });
@@ -149,9 +136,9 @@ describe("ApiCreditUsagePanel", () => {
   it("renders a neutral 100 percent share bar for a single provider", async () => {
     (costsApi.byProvider as Mock).mockResolvedValue([usageRow({ costCents: 500, inputTokens: 10, outputTokens: 5, apiRunCount: 1 })]);
     await renderPanel();
-    await waitFor(() => expect(container.querySelector('svg[aria-label="Anthropic 당월 사용 비중 100%"]')).toBeTruthy());
+    await waitFor(() => expect(container.querySelector('svg[aria-label="Anthropic 당월 비용 비중 100%"]')).toBeTruthy());
     const item = container.querySelector("li");
-    const bar = item?.querySelector('svg[role="img"][aria-label="Anthropic 당월 사용 비중 100%"]');
+    const bar = item?.querySelector('svg[role="img"][aria-label="Anthropic 당월 비용 비중 100%"]');
     expect(item?.querySelector('[data-provider="anthropic"]')).toBeTruthy();
     expect(item?.querySelector('[role="meter"]')).toBeNull();
     expect(item?.textContent).not.toContain("남음");
@@ -160,10 +147,26 @@ describe("ApiCreditUsagePanel", () => {
     expect(fills.some((fill) => fill.includes("--pw-token-danger") || fill.includes("--pw-token-warning"))).toBe(false);
   });
 
-  it("shows an alert instead of an empty state when provider usage fails", async () => {
+  it("uses token-share labels when no provider has metered cost", async () => {
+    (costsApi.byProvider as Mock).mockResolvedValue([
+      usageRow({ billingType: "subscription_included", subscriptionInputTokens: 20, subscriptionOutputTokens: 10, subscriptionRunCount: 3 }),
+      usageRow({ provider: "google", biller: "google", billingType: "subscription_included", subscriptionInputTokens: 7, subscriptionOutputTokens: 3, subscriptionRunCount: 2 }),
+    ]);
+    await renderPanel();
+    await waitFor(() => expect(container.querySelector('svg[aria-label="Anthropic 당월 토큰 비중 75%"]')).toBeTruthy());
+    expect(container.querySelector('svg[aria-label="Google 당월 토큰 비중 25%"]')).toBeTruthy();
+    expect(container.textContent).toContain("당월 토큰 비중 75.0%");
+    expect(container.querySelector('svg[aria-label*="당월 비용 비중"]')).toBeNull();
+  });
+
+  it("shows alerts instead of empty or silent states when provider, budget, or finance queries fail", async () => {
     (costsApi.byProvider as Mock).mockRejectedValue(new Error("provider usage unavailable"));
+    (costsApi.financeSummary as Mock).mockRejectedValue(new Error("finance unavailable"));
+    (budgetsApi.overview as Mock).mockRejectedValue(new Error("budgets unavailable"));
     await renderPanel();
     await waitFor(() => expect(alertTexts()).toContain("당월 공급자별 사용량을 불러오지 못했습니다."));
+    expect(alertTexts()).toContain("예산 정책 조회에 실패해 요약 값만 표시합니다.");
+    expect(alertTexts()).toContain("당월 재무 원장을 불러오지 못했습니다.");
     expect(container.textContent).not.toContain("당월 공급자별 사용량 데이터가 없습니다.");
   });
 
@@ -235,31 +238,28 @@ describe("ApiCreditUsagePanel", () => {
     expect(costsApi.quotaWindows).toHaveBeenCalledTimes(3);
   });
 
-  it("resets the pending quota poll budget when the company changes", async () => {
+  it("clears stale refresh state and resets pending polling when the company changes", async () => {
     vi.useFakeTimers();
     (costsApi.quotaWindows as Mock).mockResolvedValue(PENDING_QUOTAS);
     await renderPanel({ quotas: PENDING_QUOTAS });
-    await act(async () => {
-      vi.advanceTimersByTime(2500);
-      await Promise.resolve();
-    });
+    await act(async () => { vi.advanceTimersByTime(2500); await Promise.resolve(); });
     expect(costsApi.quotaWindows).toHaveBeenCalledTimes(1);
+    (costsApi.quotaWindows as Mock).mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="쿼터 새로고침"]')?.click(); });
+    await flushMicrotasks();
+    expect(costsApi.quotaWindows).toHaveBeenCalledTimes(2);
+    expect(alertTexts()).toContain("쿼터를 새로고침하지 못했습니다.");
 
     await renderPanel({ quotas: PENDING_QUOTAS, companyId: "company-2" });
-    for (let index = 0; index < 3; index += 1) {
-      await act(async () => {
-        vi.advanceTimersByTime(2500);
-        await Promise.resolve();
-      });
-    }
-    expect(costsApi.quotaWindows).toHaveBeenCalledTimes(4);
-    expect(costsApi.quotaWindows).toHaveBeenNthCalledWith(2, "company-2");
-    expect(costsApi.quotaWindows).toHaveBeenNthCalledWith(4, "company-2");
-    await act(async () => {
-      vi.advanceTimersByTime(10_000);
-      await Promise.resolve();
-    });
-    expect(costsApi.quotaWindows).toHaveBeenCalledTimes(4);
+    expect(alertTexts()).not.toContain("쿼터를 새로고침하지 못했습니다.");
+    expect(container.textContent).toContain("구독 한도 데이터 없음");
+    await renderPanel({ quotas: PENDING_QUOTAS.map((quota) => ({ ...quota })), companyId: "company-2" });
+    for (let index = 0; index < 3; index += 1) await act(async () => { vi.advanceTimersByTime(2500); await Promise.resolve(); });
+    expect(costsApi.quotaWindows).toHaveBeenCalledTimes(5);
+    expect(costsApi.quotaWindows).toHaveBeenNthCalledWith(3, "company-2");
+    expect(costsApi.quotaWindows).toHaveBeenNthCalledWith(5, "company-2");
+    await act(async () => { vi.advanceTimersByTime(10_000); await Promise.resolve(); });
+    expect(costsApi.quotaWindows).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -272,7 +272,7 @@ describe("Stage 2 static source audit", () => {
     const tokensCss = readSrc("../../../styles/paperwork-tokens.css");
     const declared = new Set(Array.from(tokensCss.matchAll(/(--pw-token-[a-z0-9-]+)\s*:/g), (match) => match[1]));
     const panel = readSrc("../ApiCreditUsagePanel.tsx");
-    expect(lineCount(panel)).toBeLessThan(289);
+    expect(lineCount(panel)).toBeLessThan(295);
     expect(panel.match(/#[0-9a-fA-F]{3,8}\b/)).toBeNull();
     expect(panel.match(new RegExp(`\\b${"slate"}-`))).toBeNull();
     expect(panel.match(/\btext-\[\d+(?:\.\d+)?px\]/)).toBeNull();

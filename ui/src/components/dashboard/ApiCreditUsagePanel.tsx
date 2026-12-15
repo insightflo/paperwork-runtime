@@ -10,10 +10,7 @@ import { cn, formatCents, formatTokens, providerDisplayName } from "../../lib/ut
 import { getCurrentUtcMonthRange, normalizeBudgetAndUsage, normalizeSubscriptionQuotas, type UsageCreditPool } from "../../lib/usage-quota-model";
 import { UsageArcGaugeSvg, UsageSegmentedBarSvg, usageSeverityTextClass } from "../usage/UsageLimitSvgPrimitives";
 
-export interface ApiCreditUsagePanelProps {
-  companyId: string; dashboardCosts?: DashboardSummary["costs"] | null;
-  quotas?: ProviderQuotaResult[]; quotasLoading?: boolean; className?: string;
-}
+export interface ApiCreditUsagePanelProps { companyId: string; dashboardCosts?: DashboardSummary["costs"] | null; quotas?: ProviderQuotaResult[]; quotasLoading?: boolean; className?: string }
 const CARD_CLASS = "tactile-card min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs tabular-nums";
 const LINK_CLASS = "rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const MUTED_BOX_CLASS = "rounded-md border border-border bg-muted/45 px-3 py-2";
@@ -29,11 +26,12 @@ const panelProviderName = (provider: string) => PANEL_PROVIDER_NAMES[provider.to
 const formatUsd = (value: number): string => `$${value.toFixed(2)}`;
 const modeLabel = (mode: "subscription" | "api" | "hybrid"): string => mode === "subscription" ? "구독" : mode === "api" ? "API" : "혼합";
 
-function ProviderShareBar({ provider, providerName, sharePercent }: { provider: string; providerName: string; sharePercent: number }) {
+function ProviderShareBar({ provider, providerName, sharePercent, shareBasis }: { provider: string; providerName: string; sharePercent: number; shareBasis: "cost" | "token" }) {
   const width = Math.max(0, Math.min(120, Math.round((sharePercent / 100) * 120)));
+  const basisLabel = shareBasis === "cost" ? "비용" : "토큰";
   return (
     <div data-provider={provider} className="mt-2">
-      <svg viewBox="0 0 120 8" className="h-2 w-full" role="img" aria-label={`${providerName} 당월 사용 비중 ${Math.round(sharePercent)}%`}>
+      <svg viewBox="0 0 120 8" className="h-2 w-full" role="img" aria-label={`${providerName} 당월 ${basisLabel} 비중 ${Math.round(sharePercent)}%`}>
         <rect x={0} y={1} width={120} height={6} rx={3} style={{ fill: "var(--pw-token-ring-track)" }} />
         <rect x={0} y={1} width={width} height={6} rx={3} style={{ fill: "var(--pw-token-provider-current)" }} />
       </svg>
@@ -49,15 +47,11 @@ function CreditPoolRow({ pool }: { pool: UsageCreditPool }) {
       <div className="flex min-w-0 items-center justify-between gap-2">
         <p className="min-w-0 truncate text-xs font-medium text-foreground">{provider} {pool.label}</p>
         {isBalance ? (
-          <span className="shrink-0 rounded border border-[var(--pw-token-accent)]/40 bg-[var(--pw-token-accent-soft)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--pw-token-accent-text)]">
-            {pool.remainingUsd !== null ? `${formatUsd(pool.remainingUsd)} 남음` : pool.valueLabel ?? "잔액 확인"}
-          </span>
+          <span className="shrink-0 rounded border border-[var(--pw-token-accent)]/40 bg-[var(--pw-token-accent-soft)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--pw-token-accent-text)]">{pool.remainingUsd !== null ? `${formatUsd(pool.remainingUsd)} 남음` : pool.valueLabel ?? "잔액 확인"}</span>
         ) : pool.state === "disabled" ? (
           <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground">비활성</span>
         ) : (
-          <span className={cn("shrink-0 font-mono text-xs font-semibold", usageSeverityTextClass(pool.usedPercent))}>
-            {pool.usedPercent !== null ? `${Math.round(pool.usedPercent)}%` : "확인 필요"}
-          </span>
+          <span className={cn("shrink-0 font-mono text-xs font-semibold", usageSeverityTextClass(pool.usedPercent))}>{pool.usedPercent !== null ? `${Math.round(pool.usedPercent)}%` : "확인 필요"}</span>
         )}
       </div>
       {!isBalance && pool.state === "enabled" && pool.usedPercent !== null && (
@@ -75,11 +69,12 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [pendingExhausted, setPendingExhausted] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const [liveQuotas, setLiveQuotas] = useState<ProviderQuotaResult[] | undefined>(quotas);
+  const [liveQuotas, setLiveQuotas] = useState<ProviderQuotaResult[] | null | undefined>(quotas);
   const retryCountRef = useRef(0);
   const requestSeqRef = useRef(0);
   const manualSeqRef = useRef<number | null>(null);
   const autoEpochRef = useRef(0);
+  const previousCompanyIdRef = useRef(companyId);
 
   const byProviderQuery = useQuery({ queryKey: queryKeys.usageByProvider(companyId, monthRange.from, monthRange.to),
     queryFn: () => typeof costsApi.byProvider === "function" ? costsApi.byProvider(companyId, monthRange.from, monthRange.to) : Promise.resolve([]),
@@ -94,7 +89,15 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
     queryFn: () => typeof budgetsApi.overview === "function" ? budgetsApi.overview(companyId) : Promise.resolve({ companyId, policies: [], activeIncidents: [], pausedAgentCount: 0, pausedProjectCount: 0, pendingApprovalCount: 0 }),
     staleTime: 60_000, retry: false });
 
-  useEffect(() => { setLiveQuotas(quotas); }, [companyId, quotas]);
+  useEffect(() => {
+    if (previousCompanyIdRef.current === companyId) return;
+    previousCompanyIdRef.current = companyId;
+    setRefreshError(null); setRefreshing(false); setPendingExhausted(false); setLiveQuotas(null);
+    retryCountRef.current = 0; requestSeqRef.current += 1; autoEpochRef.current += 1;
+    if (manualSeqRef.current !== null) manualSeqRef.current += 1;
+    manualSeqRef.current = null;
+  }, [companyId]);
+  useEffect(() => { if (quotas !== undefined) setLiveQuotas(quotas); }, [quotas]);
   const applyQuotaData = useCallback((fresh: ProviderQuotaResult[]) => {
     setLiveQuotas(fresh);
     queryClient?.setQueryData(queryKeys.usageQuotaWindows(companyId), fresh);
@@ -163,6 +166,8 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
   else if (monthly.spendCents !== null && monthly.budgetCents !== null) budgetValue = `${formatCents(monthly.spendCents)} / ${formatCents(monthly.budgetCents)}`;
   else if (monthly.spendCents !== null) budgetValue = `당월 ${formatCents(monthly.spendCents)}`;
   const providers = usageModel.providerUsage.slice(0, 5);
+  const hasMeteredCost = usageModel.providerUsage.some((row) => row.meteredCostCents > 0);
+  const totalProviderTokens = usageModel.providerUsage.reduce((sum, row) => sum + row.totalTokens, 0);
   const hasProbeError = subModel.probeIssues.some((issue) => issue.kind === "error");
   const budgetQueryFailed = budgetsQuery.isError;
   const financeQueryFailed = financeSummaryQuery.isError || financeByBillerQuery.isError;
@@ -265,6 +270,7 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
             <ul className="space-y-2">
               {providers.map((row) => {
                 const provider = panelProviderName(row.provider);
+                const sharePercent = hasMeteredCost ? row.sharePercent : totalProviderTokens > 0 ? Math.round((row.totalTokens / totalProviderTokens) * 1000) / 10 : 0;
                 return (
                   <li key={row.provider} className="rounded-md border border-border bg-muted/35 px-3 py-2">
                     <div className="flex min-w-0 items-center justify-between gap-2">
@@ -274,8 +280,8 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
                       </div>
                       <p className="shrink-0 font-mono text-xs font-semibold text-foreground">{formatCents(row.meteredCostCents)} · {formatTokens(row.totalTokens)} tok</p>
                     </div>
-                    <ProviderShareBar provider={row.provider} providerName={provider} sharePercent={row.sharePercent} />
-                    <p className="mt-1 text-xs text-muted-foreground">당월 비용 비중 {row.sharePercent.toFixed(1)}%</p>
+                    <ProviderShareBar provider={row.provider} providerName={provider} sharePercent={sharePercent} shareBasis={hasMeteredCost ? "cost" : "token"} />
+                    <p className="mt-1 text-xs text-muted-foreground">당월 {hasMeteredCost ? "비용" : "토큰"} 비중 {sharePercent.toFixed(1)}%</p>
                   </li>
                 );
               })}

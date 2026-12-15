@@ -67,6 +67,7 @@ function CompactCard({ summary, probeIssues, onNavigate }: { summary: SidebarUsa
                 subscriptionUsedPercent={subscription?.usedPercent ?? null}
                 budgetUsedPercent={budget?.state === "budget" ? budget.usedPercent : null}
                 centerMark={subscription || probeIssues.length === 0 ? "%" : probePending ? "…" : "!"}
+                warnAt={80}
               />
             </Link>
           </TooltipTrigger>
@@ -143,7 +144,7 @@ function BudgetRow({ summary, onNavigate }: { summary: SidebarUsageSummary; onNa
   if (budget.usedPercent === null) return null;
   const used = rounded(budget.usedPercent);
   return (
-    <RowLink to="/costs?tab=budgets" label={`월간 예산 사용 ${used}% · 남음 ${100 - used}%`} onNavigate={onNavigate}>
+    <RowLink to="/costs?tab=budgets" label={`월간 예산 사용 ${used}% · 남음 ${100 - used}%${budget.valueText ? ` · ${budget.valueText}` : ""}`} onNavigate={onNavigate}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-foreground">월간 예산</span>
         <span className={cn("shrink-0 text-xs font-semibold tabular-nums", usageSeverityTextClass(budget.usedPercent, 80))}>
@@ -188,8 +189,16 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
     dashboardCosts: dashboardQuery.data, budgetsOverview: budgetsQuery.data, byProvider: providerQuery.data,
   }), [dashboardQuery.data, budgetsQuery.data, providerQuery.data]);
   const summary = useMemo(() => summarizeForSidebar(subModel, usageModel), [subModel, usageModel]);
+  const displaySummary = useMemo(() => {
+    const credit = subModel.creditPools.find((pool) => pool.state !== "disabled") ?? subModel.creditPools[0];
+    return credit?.valueLabel ? { ...summary, creditNote: `${providerDisplayName(credit.provider)} ${credit.label}: ${credit.valueLabel}` } : summary;
+  }, [summary, subModel.creditPools]);
   const [pollCount, setPollCount] = useState(0);
   const refetchQuota = quotaQuery.refetch;
+
+  useEffect(() => {
+    setPollCount(0);
+  }, [keyCompanyId, subModel.hasPendingRefresh]);
 
   useEffect(() => {
     if (!subModel.hasPendingRefresh || pollCount >= REFRESH_POLL_LIMIT) return;
@@ -198,7 +207,7 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
       if (typeof refetchQuota === "function") void refetchQuota();
     }, REFRESH_POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [subModel.hasPendingRefresh, pollCount, refetchQuota]);
+  }, [keyCompanyId, subModel.hasPendingRefresh, pollCount, refetchQuota]);
 
   if (!companyId) return null;
   const someDataLoaded = [quotaQuery.data, dashboardQuery.data, budgetsQuery.data, providerQuery.data].some((data) => data !== undefined);
@@ -213,7 +222,7 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
       </div>
     );
   }
-  if (compact) return <CompactCard summary={summary} probeIssues={subModel.probeIssues} onNavigate={onNavigate} />;
+  if (compact) return <CompactCard summary={displaySummary} probeIssues={subModel.probeIssues} onNavigate={onNavigate} />;
   return (
     <div className="shrink-0 border-t border-sidebar-border pt-2" data-testid="sidebar-usage-quota-card">
       <div className="flex items-center justify-between gap-2 px-2">
@@ -223,11 +232,11 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
         </Link>
       </div>
       <div className="mt-1.5 flex flex-col gap-1">
-        <SubscriptionRow summary={summary} probeIssues={subModel.probeIssues} onNavigate={onNavigate} />
-        <BudgetRow summary={summary} onNavigate={onNavigate} />
-        {summary.creditNote && (
-          <p className="truncate px-2 pb-1 text-xs tabular-nums" style={{ color: "var(--pw-token-text-muted)" }} title={summary.creditNote}>
-            {summary.creditNote}
+        <SubscriptionRow summary={displaySummary} probeIssues={subModel.probeIssues} onNavigate={onNavigate} />
+        <BudgetRow summary={displaySummary} onNavigate={onNavigate} />
+        {displaySummary.creditNote && (
+          <p className="truncate px-2 pb-1 text-xs tabular-nums" style={{ color: "var(--pw-token-text-muted)" }} title={displaySummary.creditNote}>
+            {displaySummary.creditNote}
           </p>
         )}
       </div>
