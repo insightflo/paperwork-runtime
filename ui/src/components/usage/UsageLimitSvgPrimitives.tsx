@@ -103,7 +103,7 @@ export function UsageSegmentedBarSvg({ usedPercent, label = "사용량", warnAt 
   const fill = usageSeverityStrokeVar(used, warnAt ?? 75, dangerAt);
   return (
     <svg
-      viewBox="0 0 120 10" className={cn("h-2.5 w-full max-w-full", className)} fill="none"
+      viewBox="0 0 120 10" preserveAspectRatio="none" className={cn("h-2.5 w-full max-w-full", className)} fill="none"
       aria-hidden={embedded ? true : undefined} role={embedded ? undefined : displayUsed === null ? "img" : "meter"}
       aria-label={embedded ? undefined : ariaUsageLabel(label, used)}
       aria-valuemin={embedded || displayUsed === null ? undefined : 0} aria-valuemax={embedded || displayUsed === null ? undefined : 100}
@@ -123,7 +123,7 @@ export function UsageSegmentedBarSvg({ usedPercent, label = "사용량", warnAt 
   );
 }
 
-export interface SidebarDualRingSvgProps { subscriptionUsedPercent: number | null | undefined; budgetUsedPercent: number | null | undefined; centerMark?: string; label?: string; warnAt?: number; dangerAt?: number; className?: string }
+export interface SidebarDualRingSvgProps { subscriptionUsedPercent: number | null | undefined; budgetUsedPercent: number | null | undefined; centerMark?: string; label?: string; warnAt?: number; budgetWarnAt?: number; dangerAt?: number; className?: string }
 
 function ringPartLabel(name: string, used: number | null): string {
   const pair = roundedUsagePair(used);
@@ -131,7 +131,7 @@ function ringPartLabel(name: string, used: number | null): string {
   return `${name} 사용 ${pair.used}% · 남음 ${pair.remaining}%`;
 }
 
-export function SidebarDualRingSvg({ subscriptionUsedPercent, budgetUsedPercent, centerMark = "%", label = "구독 한도 및 월간 예산", warnAt = 75, dangerAt = 90, className }: SidebarDualRingSvgProps) {
+export function SidebarDualRingSvg({ subscriptionUsedPercent, budgetUsedPercent, centerMark = "%", label = "구독 한도 및 월간 예산", warnAt = 75, budgetWarnAt, dangerAt = 90, className }: SidebarDualRingSvgProps) {
   const subscriptionUsed = usablePercent(subscriptionUsedPercent);
   const budgetUsed = usablePercent(budgetUsedPercent);
   const outerRemaining = roundedUsagePair(subscriptionUsed).remaining ?? 0;
@@ -151,7 +151,7 @@ export function SidebarDualRingSvg({ subscriptionUsedPercent, budgetUsedPercent,
       )}
       <circle cx={center} cy={center} r={innerRadius} strokeWidth={RING_STROKE} style={{ stroke: "var(--pw-token-ring-track)" }} />
       {innerRemaining > 0 && (
-        <circle cx={center} cy={center} r={innerRadius} strokeWidth={RING_STROKE} strokeLinecap="round" pathLength={100} strokeDasharray={`${innerRemaining} 100`} data-ring="budget" style={{ stroke: usageSeverityStrokeVar(budgetUsed, warnAt, dangerAt) }} />
+        <circle cx={center} cy={center} r={innerRadius} strokeWidth={RING_STROKE} strokeLinecap="round" pathLength={100} strokeDasharray={`${innerRemaining} 100`} data-ring="budget" style={{ stroke: usageSeverityStrokeVar(budgetUsed, budgetWarnAt ?? warnAt, dangerAt) }} />
       )}
       <text x={center} y={center + 3} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="currentColor" transform={`rotate(90 ${center} ${center})`}>
         {centerMark}

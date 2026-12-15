@@ -30,10 +30,10 @@ function ProviderShareBar({ provider, providerName, sharePercent, shareBasis }: 
   const width = Math.max(0, Math.min(120, Math.round((sharePercent / 100) * 120)));
   const basisLabel = shareBasis === "cost" ? "비용" : "토큰";
   return (
-    <div data-provider={provider} className="mt-2">
-      <svg viewBox="0 0 120 8" className="h-2 w-full" role="img" aria-label={`${providerName} 당월 ${basisLabel} 비중 ${Math.round(sharePercent)}%`}>
-        <rect x={0} y={1} width={120} height={6} rx={3} style={{ fill: "var(--pw-token-ring-track)" }} />
-        <rect x={0} y={1} width={width} height={6} rx={3} style={{ fill: "var(--pw-token-provider-current)" }} />
+    <div data-provider={provider} className="mt-2 rounded-full overflow-hidden">
+      <svg viewBox="0 0 120 8" preserveAspectRatio="none" className="block h-2 w-full" role="img" aria-label={`${providerName} 당월 ${basisLabel} 비중 ${Math.round(sharePercent)}%`}>
+        <rect x={0} y={1} width={120} height={6} rx={0} style={{ fill: "var(--pw-token-ring-track)" }} />
+        <rect x={0} y={1} width={width} height={6} rx={0} style={{ fill: "var(--pw-token-provider-current)" }} />
       </svg>
     </div>
   );
@@ -94,7 +94,6 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
     previousCompanyIdRef.current = companyId;
     setRefreshError(null); setRefreshing(false); setPendingExhausted(false); setLiveQuotas(null);
     retryCountRef.current = 0; requestSeqRef.current += 1; autoEpochRef.current += 1;
-    if (manualSeqRef.current !== null) manualSeqRef.current += 1;
     manualSeqRef.current = null;
   }, [companyId]);
   useEffect(() => { if (quotas !== undefined) setLiveQuotas(quotas); }, [quotas]);

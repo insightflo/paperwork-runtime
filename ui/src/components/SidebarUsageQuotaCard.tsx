@@ -40,7 +40,7 @@ function RowLink({ to, label, onNavigate, children }: { to: string; label: strin
   );
 }
 
-function CompactCard({ summary, probeIssues, onNavigate }: { summary: SidebarUsageSummary; probeIssues: UsageProbeIssue[]; onNavigate?: () => void }) {
+function CompactCard({ summary, probeIssues, budgetWarnAt, onNavigate }: { summary: SidebarUsageSummary; probeIssues: UsageProbeIssue[]; budgetWarnAt: number; onNavigate?: () => void }) {
   const subscription = summary.subscription;
   const budget = summary.budgetOrSpend;
   const subscriptionTip = subscription ? usageCopy("구독", subscription.usedPercent) : null;
@@ -67,7 +67,8 @@ function CompactCard({ summary, probeIssues, onNavigate }: { summary: SidebarUsa
                 subscriptionUsedPercent={subscription?.usedPercent ?? null}
                 budgetUsedPercent={budget?.state === "budget" ? budget.usedPercent : null}
                 centerMark={subscription || probeIssues.length === 0 ? "%" : probePending ? "…" : "!"}
-                warnAt={80}
+                warnAt={75}
+                budgetWarnAt={budgetWarnAt}
               />
             </Link>
           </TooltipTrigger>
@@ -122,7 +123,7 @@ function SubscriptionRow({ summary, probeIssues, onNavigate }: { summary: Sideba
   );
 }
 
-function BudgetRow({ summary, onNavigate }: { summary: SidebarUsageSummary; onNavigate?: () => void }) {
+function BudgetRow({ summary, budgetWarnAt, onNavigate }: { summary: SidebarUsageSummary; budgetWarnAt: number; onNavigate?: () => void }) {
   const budget = summary.budgetOrSpend;
   if (!budget || budget.state === "empty") return null;
   if (budget.state === "spend") {
@@ -147,14 +148,14 @@ function BudgetRow({ summary, onNavigate }: { summary: SidebarUsageSummary; onNa
     <RowLink to="/costs?tab=budgets" label={`월간 예산 사용 ${used}% · 남음 ${100 - used}%${budget.valueText ? ` · ${budget.valueText}` : ""}`} onNavigate={onNavigate}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-foreground">월간 예산</span>
-        <span className={cn("shrink-0 text-xs font-semibold tabular-nums", usageSeverityTextClass(budget.usedPercent, 80))}>
+        <span className={cn("shrink-0 text-xs font-semibold tabular-nums", usageSeverityTextClass(budget.usedPercent, budgetWarnAt))}>
           사용 {used}%
         </span>
       </div>
       <div className="mt-0.5 truncate text-xs tabular-nums" style={{ color: "var(--pw-token-text-muted)" }}>
         {budget.valueText}
       </div>
-      <UsageSegmentedBarSvg usedPercent={budget.usedPercent} warnAt={80} embedded className="mt-1.5 h-1.5 w-full" />
+      <UsageSegmentedBarSvg usedPercent={budget.usedPercent} warnAt={budgetWarnAt} embedded className="mt-1.5 h-1.5 w-full" />
     </RowLink>
   );
 }
@@ -188,6 +189,7 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
   const usageModel = useMemo(() => normalizeBudgetAndUsage({
     dashboardCosts: dashboardQuery.data, budgetsOverview: budgetsQuery.data, byProvider: providerQuery.data,
   }), [dashboardQuery.data, budgetsQuery.data, providerQuery.data]);
+  const budgetWarnAt = usageModel.monthlyBudget.warnPercent ?? 80;
   const summary = useMemo(() => summarizeForSidebar(subModel, usageModel), [subModel, usageModel]);
   const displaySummary = useMemo(() => {
     const credit = subModel.creditPools.find((pool) => pool.state !== "disabled") ?? subModel.creditPools[0];
@@ -222,7 +224,7 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
       </div>
     );
   }
-  if (compact) return <CompactCard summary={displaySummary} probeIssues={subModel.probeIssues} onNavigate={onNavigate} />;
+  if (compact) return <CompactCard summary={displaySummary} probeIssues={subModel.probeIssues} budgetWarnAt={budgetWarnAt} onNavigate={onNavigate} />;
   return (
     <div className="shrink-0 border-t border-sidebar-border pt-2" data-testid="sidebar-usage-quota-card">
       <div className="flex items-center justify-between gap-2 px-2">
@@ -233,7 +235,7 @@ export function SidebarUsageQuotaCard({ companyId, compact, onNavigate }: Sideba
       </div>
       <div className="mt-1.5 flex flex-col gap-1">
         <SubscriptionRow summary={displaySummary} probeIssues={subModel.probeIssues} onNavigate={onNavigate} />
-        <BudgetRow summary={displaySummary} onNavigate={onNavigate} />
+        <BudgetRow summary={displaySummary} budgetWarnAt={budgetWarnAt} onNavigate={onNavigate} />
         {displaySummary.creditNote && (
           <p className="truncate px-2 pb-1 text-xs tabular-nums" style={{ color: "var(--pw-token-text-muted)" }} title={displaySummary.creditNote}>
             {displaySummary.creditNote}

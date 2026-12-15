@@ -39,7 +39,7 @@ vi.mock("@/context/CompanyContext", () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const quotaFixture = [
-  { provider: "claude", source: "oauth", ok: true, windows: [
+  { provider: "anthropic", source: "oauth", ok: true, windows: [
     { label: "Current session", usedPercent: 78, resetsAt: null, valueLabel: null },
     { label: "Extra usage", usedPercent: null, resetsAt: null, valueLabel: "Not enabled" },
   ] },
@@ -83,6 +83,8 @@ describe("SidebarUsageQuotaCard expanded mode", () => {
     expect(html).toContain("사용량 · 크레딧");
     expect(html).toContain("사용 78%");
     expect(html.match(/viewBox="0 0 120 10"/g)).toHaveLength(2);
+    expect(html.match(/preserveAspectRatio="none"/g)).toHaveLength(2);
+    expect(html).toContain("Anthropic · Current session");
     expect(html).toContain("월간 예산");
     expect(html).toContain("$40.00 / $100.00");
     expect(html).toContain('aria-label="월간 예산 사용 40% · 남음 60% · $40.00 / $100.00"');
@@ -128,6 +130,16 @@ describe("SidebarUsageQuotaCard compact mode and guards", () => {
     expect(html).toContain('href="/RES/costs?tab=providers"');
     expect(html).toContain("구독: 사용 78% · 남음 22%");
     expect(html).toContain("월간 예산: 사용 40% · 남음 60%");
+  });
+
+  it("uses independent subscription and budget warn thresholds in compact dual rings", () => {
+    setLoaded({
+      dashboard: { costs: { monthSpendCents: 7_800, monthBudgetCents: 10_000, monthUtilizationPercent: 78 } },
+      budgets: { policies: [{ policyId: "company-policy", scopeType: "company", scopeId: "company-1", scopeName: "Company", metric: "billed_cents", windowKind: "calendar_month_utc", amount: 10_000, observedAmount: 7_800, remainingAmount: 2_200, utilizationPercent: 78, warnPercent: 80, isActive: true, status: "ok" }] },
+    });
+    const html = renderCard({ compact: true });
+    expect(html).toContain('data-ring="subscription" style="stroke:var(--pw-token-warning)"');
+    expect(html).toContain('data-ring="budget" style="stroke:var(--pw-token-success)"');
   });
 
   it("keeps a neutral center mark for budget-only compact data without probe issues", () => {
