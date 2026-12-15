@@ -11,6 +11,9 @@ import {
   isTransientNonCausalRetryClass, sanitizeErrorSummary,
   type WorkflowRetryAttemptSummary,
 } from "./retry-metadata.js";
+import {
+  createDefaultHarnessG2EscalationHandler, createDefaultHarnessG2RedesignHandler, type HarnessG2RedesignRunnerOptions,
+} from "./harness-g2-live-handlers.js";
 
 type StepRun = typeof workflowStepRuns.$inferSelect;
 export const HARNESS_G2_SCHEMA_VERSION = 1 as const;
@@ -27,7 +30,7 @@ export type HarnessG2State = {
   escalationDecisionId?: string | null; escalationReason?: string | null; updatedAt: string;
 };
 export type HarnessG2RedesignContext = {
-  companyId: string; missionId: string | null; runId: string; stepRunId: string; stepId: string;
+  companyId: string; missionId: string | null; workflowId: string | null; runId: string; stepRunId: string; stepId: string;
   issueId: string | null; executionGeneration: number; retryCount: number; streak: number;
   failureSignature: string | null; errorCode: string | null; errorSummary: string; nowMs: number;
 };
@@ -38,6 +41,9 @@ export type HarnessG2RedesignHandler = (ctx: HarnessG2RedesignContext) => Promis
 export type HarnessG2EscalationHandler = (ctx: HarnessG2EscalationContext) => Promise<HarnessG2EscalationResult>;
 export type HarnessG2Options = {
   redesignHandler?: HarnessG2RedesignHandler; escalationHandler?: HarnessG2EscalationHandler; now?: Date;
+  /** Optional composition-root dependency. When provided, the default handlers are live S2b implementations. */
+  db?: Db;
+  redesignRunnerOptions?: HarnessG2RedesignRunnerOptions;
 };
 export type HarnessG2FailureProjection = {
   streak: number; excluded: boolean; isTransient: boolean; failureSignature: string | null;
@@ -116,15 +122,17 @@ export async function evaluateHarnessG2Gate(input: HarnessG2Options & {
   const nowMs = input.now?.getTime() ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const projection = projectFailureStreak(input.stepRun, nowIso);
-  const redesignHandler = input.redesignHandler;
-  const escalationHandler = input.escalationHandler;
+  const redesignHandler = input.redesignHandler
+    ?? (input.db ? createDefaultHarnessG2RedesignHandler(input.db, input.redesignRunnerOptions) : undefined);
+  const escalationHandler = input.escalationHandler
+    ?? (input.db ? createDefaultHarnessG2EscalationHandler(input.db) : undefined);
   const decision = (action: HarnessG2GateDecision["action"], reason: string, nextG2State?: HarnessG2State): HarnessG2GateDecision => ({
     action, reason, streak: projection.streak, currentAttempt: projection.currentAttempt, nextG2State,
   });
   if (!redesignHandler || !escalationHandler) return decision("allow_retry", "g2_handlers_not_configured");
   const prev = scopedPrevious(readHarnessG2State(input.stepRun.metadata), projection.failureSignature, input.stepRun);
   const base: HarnessG2RedesignContext = {
-    companyId: input.companyId, missionId: input.missionId ?? null, runId: input.runId, stepRunId: input.stepRun.id,
+    companyId: input.companyId, missionId: input.missionId ?? null, workflowId: input.workflowId ?? null, runId: input.runId, stepRunId: input.stepRun.id,
     stepId: input.stepRun.stepId, issueId: input.stepRun.issueId, executionGeneration: input.stepRun.executionGeneration,
     retryCount: input.stepRun.retryCount, streak: projection.streak, failureSignature: projection.failureSignature,
     errorCode: projection.errorCode, errorSummary: projection.errorSummary, nowMs,
