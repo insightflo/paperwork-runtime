@@ -2,16 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  agents,
-  companies,
-  createDb,
-  issues,
-  missions,
-  operatorDecisions,
-  workflowDefinitions,
-  workflowRuns,
-  workflowStepRuns,
-  workflowTransitionEvents,
+  agents, companies, createDb, heartbeatRuns, issues, missions, operatorDecisions,
+  workflowDefinitions, workflowRuns, workflowStepRuns, workflowTransitionEvents,
 } from "@paperwork/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { missionService } from "../services/missions.js";
@@ -24,18 +16,17 @@ import {
   OWNER_DEAD_TARGET_ESCALATION_EVENT,
   OWNER_DECISION_NOT_APPLIED_EVENT,
 } from "../services/missions/mission-owner-dead-target-loop.js";
+import { PRE_BACKSTOP_OWNER_WAKE_EVENT } from "../services/missions/dead-target-owner-liveness.js";
 
+const heartbeatMock = vi.hoisted(() => ({ wakeup: vi.fn() }));
+vi.mock("../services/heartbeat.js", () => ({ heartbeatService: () => ({ wakeup: heartbeatMock.wakeup }) }));
 vi.mock("../services/live-events.js", () => ({ publishLiveEvent: vi.fn() }));
 const support = await getEmbeddedPostgresTestSupport();
 const describeDb = support.supported ? describe : describe.skip;
 
 type World = {
-  companyId: string;
-  ownerAgentId: string;
-  workerAgentId: string;
-  missionId: string;
-  oversightId: string;
-  workflowId: string;
+  companyId: string; ownerAgentId: string; workerAgentId: string;
+  missionId: string; oversightId: string; workflowId: string;
 };
 
 async function seedWorld(db: ReturnType<typeof createDb>, name: string): Promise<World> {
@@ -115,6 +106,13 @@ describeDb("P1-19 false human escalation guards", () => {
       eq(workflowTransitionEvents.eventType, OWNER_DEAD_TARGET_ESCALATION_EVENT),
     ));
 
+  const runStaleBackstop = (w: World, runId: string, startedAt: Date, now: Date,
+    stepRows: Parameters<typeof ensureStaleNativeRunBackstop>[1]["stepRows"]) => ensureStaleNativeRunBackstop(db, {
+    companyId: w.companyId, missionId: w.missionId, ownerAgentId: w.ownerAgentId,
+    ownerActionIssue: { id: w.oversightId, status: "in_progress", title: "[OVERSIGHT] mission", identifier: null },
+    runId, runStatus: "running", staleAfterMinutes: 30, lastObservedAt: startedAt, now, stepRows,
+  });
+
   it("A1: produces 0 stale_native_run cards/findings when Step 1 completed 1m ago on a 2h-old run", async () => {
     const w = await seedWorld(db, "A1 Fresh Step");
     const now = new Date("2026-12-06T12:00:00.000Z");
@@ -135,15 +133,10 @@ describeDb("P1-19 false human escalation guards", () => {
     });
     expect(lastActivity?.getTime()).toBe(step1CompletedAt.getTime());
 
-    await ensureStaleNativeRunBackstop(db, {
-      companyId: w.companyId, missionId: w.missionId, ownerAgentId: w.ownerAgentId,
-      ownerActionIssue: { id: w.oversightId, status: "in_progress", title: "[OVERSIGHT] mission", identifier: null },
-      runId, runStatus: "running", staleAfterMinutes: 30, lastObservedAt: startedAt, now,
-      stepRows: [
-        { stepRun: { workflowRunId: runId, stepId: "step-1", status: "completed" } },
-        { stepRun: { workflowRunId: runId, stepId: "step-2", status: "pending" } },
-      ],
-    });
+    await runStaleBackstop(w, runId, startedAt, now, [
+      { stepRun: { workflowRunId: runId, stepId: "step-1", status: "completed" } },
+      { stepRun: { workflowRunId: runId, stepId: "step-2", status: "pending" } },
+    ]);
     const sup = await missionService(db).runMainExecutorSupervision({
       missionId: w.missionId, staleAfterMinutes: 30, now,
       applyOwnerDecisionActions: false, dispatchOwnerDecisionWakeups: false,
@@ -173,19 +166,38 @@ describeDb("P1-19 false human escalation guards", () => {
       createdAt: new Date(now.getTime() - 2 * 60_000),
     });
 
-    await ensureStaleNativeRunBackstop(db, {
-      companyId: w.companyId, missionId: w.missionId, ownerAgentId: w.ownerAgentId,
-      ownerActionIssue: { id: w.oversightId, status: "in_progress", title: "[OVERSIGHT] mission", identifier: null },
-      runId, runStatus: "running", staleAfterMinutes: 30, lastObservedAt: startedAt, now,
-      stepRows: [
-        { stepRun: { workflowRunId: runId, stepId: "step-1", status: "completed" } },
-        { stepRun: { workflowRunId: runId, stepId: "step-2", status: "pending" } },
-      ],
+    const stepRows = [
+      { stepRun: { workflowRunId: runId, stepId: "step-1", status: "completed" } },
+      { stepRun: { workflowRunId: runId, stepId: "step-2", status: "pending" } },
+    ];
+    heartbeatMock.wakeup.mockClear();
+    await runStaleBackstop(w, runId, startedAt, now, stepRows);
+    expect(await companyCards(w.companyId)).toHaveLength(0);
+    expect(await companyEscalationEvents(w.companyId)).toHaveLength(0);
+    expect(heartbeatMock.wakeup).toHaveBeenCalledTimes(1);
+    expect(heartbeatMock.wakeup).toHaveBeenCalledWith(w.ownerAgentId, expect.objectContaining({
+      reason: "pre_backstop_owner_turn_before_backstop",
+      payload: expect.objectContaining({ missionId: w.missionId, issueId: w.oversightId }),
+      contextSnapshot: expect.objectContaining({ missionId: w.missionId, issueId: w.oversightId }),
+    }));
+    const preWakeEvents = await db.select().from(workflowTransitionEvents).where(and(
+      eq(workflowTransitionEvents.companyId, w.companyId),
+      eq(workflowTransitionEvents.eventType, PRE_BACKSTOP_OWNER_WAKE_EVENT),
+    ));
+    expect(preWakeEvents).toHaveLength(1);
+    expect(preWakeEvents[0]!.workflowRunId).toBeNull();
+
+    await db.insert(heartbeatRuns).values({
+      companyId: w.companyId, agentId: w.ownerAgentId, issueId: w.oversightId, status: "succeeded",
+      startedAt: new Date(step1CompletedAt.getTime() + 60_000), finishedAt: new Date(step1CompletedAt.getTime() + 120_000),
+      contextSnapshot: { missionId: w.missionId, issueId: w.oversightId },
     });
+    await runStaleBackstop(w, runId, startedAt, now, stepRows);
     const cards = await companyCards(w.companyId);
     expect(cards).toHaveLength(1);
     expect(cards[0]!.definition.humanReview?.symptom ?? cards[0]!.prompt).toBeTruthy();
     expect(await companyEscalationEvents(w.companyId)).toHaveLength(1);
+    expect(heartbeatMock.wakeup).toHaveBeenCalledTimes(1);
   });
 
   it("A3: produces 0 stale_native_run cards when step timestamps are nulled on resume and resume event occurred 2m ago", async () => {
@@ -208,12 +220,9 @@ describeDb("P1-19 false human escalation guards", () => {
       reasonCode: "workflow_resume_reset", createdAt: resumedAt,
     });
 
-    await ensureStaleNativeRunBackstop(db, {
-      companyId: w.companyId, missionId: w.missionId, ownerAgentId: w.ownerAgentId,
-      ownerActionIssue: { id: w.oversightId, status: "in_progress", title: "[OVERSIGHT] mission", identifier: null },
-      runId, runStatus: "running", staleAfterMinutes: 30, lastObservedAt: startedAt, now,
-      stepRows: [{ stepRun: { workflowRunId: runId, stepId: "step-1", status: "pending" } }],
-    });
+    await runStaleBackstop(w, runId, startedAt, now, [
+      { stepRun: { workflowRunId: runId, stepId: "step-1", status: "pending" } },
+    ]);
     expect(await companyCards(w.companyId)).toHaveLength(0);
     expect(await companyEscalationEvents(w.companyId)).toHaveLength(0);
   });
