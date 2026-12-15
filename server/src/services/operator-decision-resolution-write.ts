@@ -1,6 +1,6 @@
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import type { Db } from "@paperwork/db";
-import { activityLog, companies, issues, operatorDecisionContinuations, operatorDecisions } from "@paperwork/db";
+import { activityLog, companies, issues, operatorDecisions } from "@paperwork/db";
 import type { CreateOperatorDecisionInput } from "@paperwork/shared/types/operator-decision";
 import { conflict, notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
@@ -15,6 +15,8 @@ import {
   readTargetSnapshot,
 } from "./operator-decision-currentness.js";
 import type { operatorDecisionReadService } from "./operator-decisions-read.js";
+import { insertContinuationWithTerminalAnchorReroute,
+  type OpenOversightRerouteTarget } from "./missions/terminal-anchor-continuation-reroute.js";
 import { startApprovedRevisionRun } from "./workflow/approved-revision-start.js";
 import { resumeRunFromOperatorDecisionInsideSerialization, TERMINAL_RESUME_OPTION_ID } from "./missions/terminal-resume-from-decision.js";
 import {
@@ -121,6 +123,7 @@ export function operatorDecisionResolutionWriteService(
         ? { ...validated, comment: null } : validated;
     };
     const result = validateRelaxed(before);
+    const reroutedOversight: { target: OpenOversightRerouteTarget | null } = { target: null };
     const directResumeSelected = result.outcome === "submit"
       && result.selectedOptionIds.includes(TERMINAL_RESUME_OPTION_ID);
     const directRestartSelected = (result.outcome === "approve" || result.outcome === "submit")
@@ -215,37 +218,13 @@ export function operatorDecisionResolutionWriteService(
             .where(and(eq(issues.id, updated.issueId), eq(issues.companyId, updated.companyId)))
             .then((rows) => rows[0]?.status ?? null)
           : null;
-        const terminalAnchor = anchorStatus !== null && ["done", "cancelled"].includes(anchorStatus);
-        continuationId = await tx.insert(operatorDecisionContinuations).values({
-          companyId: updated.companyId,
-          operatorDecisionId: id,
-          issueId: updated.issueId,
-          state: terminalAnchor ? "blocked" : "pending",
-          errorCode: terminalAnchor ? "issue_terminal" : null,
-          nextAttemptAt: now,
-        }).returning({ id: operatorDecisionContinuations.id }).then((rows) => rows[0]!.id);
-        if (terminalAnchor) {
-          await tx.insert(activityLog).values({
-            companyId: updated.companyId,
-            actorType: "system",
-            actorId: "operator-decision-continuation-worker",
-            action: "operator_decision.continuation_blocked",
-            entityType: "operator_decision",
-            entityId: id,
-            details: {
-              schemaVersion: 1,
-              operatorDecisionId: id,
-              continuationId,
-              generation: 1,
-              attempt: 0,
-              targetAgentId: null,
-              wakeupRequestId: null,
-              effectiveStatus: "blocked",
-              errorCode: "issue_terminal",
-              blockedAtResolve: true,
-            },
-          });
-        }
+        const insertedContinuation = await insertContinuationWithTerminalAnchorReroute(tx, {
+          companyId: updated.companyId, operatorDecisionId: id, issueId: updated.issueId,
+          rawMissionId: updated.sourceContext.missionId, sourceType: updated.sourceType,
+          terminalAnchor: anchorStatus !== null && ["done", "cancelled"].includes(anchorStatus), now,
+        });
+        continuationId = insertedContinuation.continuationId;
+        reroutedOversight.target = insertedContinuation.rerouted;
       }
       await tx.insert(activityLog).values({
         companyId: updated.companyId,
@@ -265,6 +244,10 @@ export function operatorDecisionResolutionWriteService(
           resolvedAt: now.toISOString(),
           issueId: updated.issueId,
           continuationId,
+          ...(reroutedOversight.target ? {
+            reroutedFromTerminalAnchorIssueId: updated.issueId,
+            continuationIssueId: reroutedOversight.target.id,
+          } : {}),
         },
       });
       if (directRestartSelected) {
@@ -322,12 +305,15 @@ export function operatorDecisionResolutionWriteService(
       anchorIssueStatus = anchorIssue?.status ?? null;
       anchorIssueMissionId = anchorIssue?.missionId ?? null;
       // [delivery bridge] applied(첫 적용)에만 코멘트를 남긴다 — replay 는 이미 코멘트가 존재한다.
+      const commentIssueId = reroutedOversight.target?.id ?? decision.issueId;
+      const commentAnchorStatus = reroutedOversight.target?.status ?? anchorIssueStatus;
+      const commentMissionId = reroutedOversight.target?.missionId ?? anchorIssueMissionId;
       await insertOperatorDecisionResolvedComment(db, {
         companyId: decision.companyId,
-        issueId: decision.issueId,
-        operatorDecisionId: id, issueMissionId: anchorIssueMissionId, language: normalizeSystemLanguage(before.defaultLanguage),
+        issueId: commentIssueId,
+        operatorDecisionId: id, issueMissionId: commentMissionId, language: normalizeSystemLanguage(before.defaultLanguage),
         selectedOptions: resolveSelectedOptions(decision.definition, result.selectedOptionIds),
-        anchorIssueStatus,
+        anchorIssueStatus: commentAnchorStatus,
       });
     }
     const anchorTerminal = anchorIssueStatus !== null && ["done", "cancelled"].includes(anchorIssueStatus);
