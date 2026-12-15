@@ -52,7 +52,19 @@ vi.mock("../../api/dashboard", () => ({
     dgate: vi.fn(async () => null),
   },
 }));
-vi.mock("../../api/costs", () => ({ costsApi: { quotaWindows: vi.fn(async () => []) } }));
+vi.mock("../../api/costs", () => ({
+  costsApi: {
+    quotaWindows: vi.fn(async () => []),
+    byProvider: vi.fn(async () => []),
+    financeSummary: vi.fn(async () => ({ companyId: "c1", debitCents: 0, creditCents: 0, netCents: 0, estimatedDebitCents: 0, eventCount: 0 })),
+    financeByBiller: vi.fn(async () => []),
+  },
+}));
+vi.mock("../../api/budgets", () => ({
+  budgetsApi: {
+    overview: vi.fn(async () => ({ companyId: "c1", policies: [], activeIncidents: [], pausedAgentCount: 0, pausedProjectCount: 0, pendingApprovalCount: 0 })),
+  },
+}));
 vi.mock("../../api/missions", () => ({ missionsApi: { list: vi.fn(async () => []) } }));
 vi.mock("../../api/approvals", () => ({
   approvalsApi: { list: vi.fn(async () => [APPROVAL]), approve: vi.fn(), reject: vi.fn() },

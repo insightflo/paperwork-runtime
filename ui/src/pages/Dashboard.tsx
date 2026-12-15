@@ -28,6 +28,7 @@ import { DashboardCommandHeader, type CommandKpis } from "../components/Dashboar
 import { DashboardSetupBanner } from "../components/onboarding/SidebarSetupProgress";
 import { DashboardCollapsibleSection } from "../components/dashboard/DashboardCollapsibleSection";
 import { RadialVelocityGauge } from "../components/dashboard/RadialVelocityGauge";
+import { ApiCreditUsagePanel } from "../components/dashboard/ApiCreditUsagePanel";
 import { HealthAndQuotaPanel } from "../components/dashboard/HealthAndQuotaPanel";
 import { TokenFlowChart } from "../components/dashboard/TokenFlowChart";
 import { UsageTreemap } from "../components/dashboard/UsageTreemap";
@@ -177,15 +178,7 @@ export function Dashboard() {
 
       {data && (
         <>
-          <DashboardCommandHeader
-            companyId={selectedCompanyId}
-            kpis={commandKpis}
-            allCollapsed={sections.allCollapsed}
-            collapsedCount={sections.collapsedCount}
-            totalSections={DASHBOARD_SECTIONS.length}
-            onExpandAll={sections.expandAll}
-            onCollapseAll={sections.collapseAll}
-          />
+          <DashboardCommandHeader companyId={selectedCompanyId} kpis={commandKpis} allCollapsed={sections.allCollapsed} collapsedCount={sections.collapsedCount} totalSections={DASHBOARD_SECTIONS.length} onExpandAll={sections.expandAll} onCollapseAll={sections.collapseAll} />
           {inRouter && <DashboardSetupBanner />}
           <ActionRequiredStrip data={data} agents={agents} issues={issues} />
 
@@ -220,6 +213,7 @@ export function Dashboard() {
                 quotasLoading={quotasLoading && !quotaWindows}
               />
             </div>
+            <ApiCreditUsagePanel companyId={selectedCompanyId!} dashboardCosts={data.costs} quotas={quotaWindows} quotasLoading={quotasLoading && !quotaWindows} />
           </DashboardCollapsibleSection>
 
           <DashboardCollapsibleSection
