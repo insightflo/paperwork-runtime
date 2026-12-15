@@ -1,6 +1,22 @@
 import { activityLog, missionDelegations, issueWorkProducts, pluginEntities, missionPlanArtifacts, missionSessions, workflowStepRuns, heartbeatRunEvents, heartbeatRuns, agentWakeupRequests, workflowRuns, workflowDefinitions, plugins, issueComments, issues, missions, agentRuntimeState, companySecrets, companySkills, assets, agents, companies, type createDb } from "@paperwork/db";
 
-export async function cleanMissionServiceFixture(db: ReturnType<typeof createDb>) {
+type CleanupOptions = {
+    maxAttempts?: number;
+    delayMs?: number;
+};
+
+function hasRetryableSqlstate(error: unknown): boolean {
+    let current = error;
+    for (let depth = 0; depth < 8; depth += 1) {
+        if (!current || typeof current !== "object") return false;
+        const code = (current as { code?: unknown }).code;
+        if (code === "23503" || code === "40P01") return true;
+        current = (current as { cause?: unknown }).cause;
+    }
+    return false;
+}
+
+async function deleteMissionServiceFixtureRows(db: ReturnType<typeof createDb>) {
     await db.delete(activityLog);
     await db.delete(missionDelegations);
     await db.delete(issueWorkProducts);
@@ -25,4 +41,18 @@ export async function cleanMissionServiceFixture(db: ReturnType<typeof createDb>
     await db.delete(assets);
     await db.delete(agents);
     await db.delete(companies);
+}
+
+export async function cleanMissionServiceFixture(db: ReturnType<typeof createDb>, options: CleanupOptions = {}) {
+    const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? 8));
+    const delayMs = Math.max(0, options.delayMs ?? 30);
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            await deleteMissionServiceFixtureRows(db);
+            return;
+        } catch (error) {
+            if (!hasRetryableSqlstate(error) || attempt === maxAttempts) throw error;
+            await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+        }
+    }
 }
