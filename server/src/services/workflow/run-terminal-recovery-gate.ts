@@ -7,8 +7,11 @@
 
 import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import {
+  agentWakeupRequests,
   heartbeatRuns,
   issues,
+  operatorDecisionContinuations,
+  operatorDecisions,
 } from "@paperwork/db";
 import { RECOVERY_UNBLOCK_ORIGIN_KIND } from "../missions/recovery-ownership-guard.js";
 import {
@@ -45,6 +48,10 @@ export interface RecoveryGateInput {
 
 /** 관측만으로 버려질 수 있는 재시도 예약의 최대 연령 — 이보다 오래된 waiting 은 방기된 것으로 본다. */
 const RETRY_RESERVATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** 종결 유예 호출부에서 사람 신호가 없는 blocked 언블록 카드를 stale 로 강등하기까지의 최소 방치 시간. */
+export const STALE_BLOCKED_UNBLOCK_TTL_MS = 30 * 60_000;
+// owner-action-unblock-handback 과 동일한 live wakeup 집합. circular import 를 피하기 위해 값만 유지한다.
+const LIVE_UNBLOCK_WAKEUP_STATUSES = ["queued", "claimed", "deferred_issue_execution", "coalesced"] as const;
 
 export function uniqueIssueIds(stepRuns: readonly TerminalStepRunRef[]): string[] {
   return Array.from(new Set(
@@ -67,7 +74,7 @@ export async function evaluateRecoveryChannels(
     //   채널별로 이슈 의존성이 다르므로 조기 반환 대신 쿼리만 스킵한다.
     const openUnblocks = stepIssueIds.length > 0
       ? await db
-        .select({ id: issues.id, originId: issues.originId, status: issues.status })
+        .select({ id: issues.id, originId: issues.originId, status: issues.status, updatedAt: issues.updatedAt })
         .from(issues)
         .where(and(
           eq(issues.companyId, input.companyId),
@@ -88,10 +95,51 @@ export async function evaluateRecoveryChannels(
         .where(and(eq(issues.companyId, input.companyId), inArray(issues.id, sourceIds)));
       for (const source of sources) sourceStatuses.set(source.id, source.status);
     }
+    const allowStaleBlockedDemotion = input.includeExceptionHuddle === true;
+    const staleBlockedCandidates = allowStaleBlockedDemotion
+      ? openUnblocks.filter((unblock) => unblock.status === "blocked"
+        && input.now.getTime() - unblock.updatedAt.getTime() >= STALE_BLOCKED_UNBLOCK_TTL_MS
+        && unblock.originId !== null
+        && sourceStatuses.has(unblock.originId)
+        && !(TERMINAL_ISSUE_STATUSES as readonly string[]).includes(sourceStatuses.get(unblock.originId) ?? ""))
+        .map((unblock) => unblock.id)
+      : [];
+    const staleBlockedCandidateIds = new Set(staleBlockedCandidates);
+    const protectedStaleBlockedIds = new Set<string>();
+    if (staleBlockedCandidates.length > 0) {
+      const heartbeatFilters = [
+        eq(heartbeatRuns.companyId, input.companyId),
+        inArray(heartbeatRuns.issueId, staleBlockedCandidates),
+        await lifecycleInFlightClause(db),
+        isNull(heartbeatRuns.terminalOutcome),
+      ];
+      if (input.triggerHeartbeatRunId) heartbeatFilters.push(notInArray(heartbeatRuns.id, [input.triggerHeartbeatRunId]));
+      const liveHeartbeats = await db.select({ issueId: heartbeatRuns.issueId }).from(heartbeatRuns).where(and(...heartbeatFilters));
+      const liveWakes = await db.select({ issueId: agentWakeupRequests.issueId }).from(agentWakeupRequests).where(and(
+        eq(agentWakeupRequests.companyId, input.companyId),
+        inArray(agentWakeupRequests.issueId, staleBlockedCandidates),
+        inArray(agentWakeupRequests.status, [...LIVE_UNBLOCK_WAKEUP_STATUSES]),
+      ));
+      const pendingDecisions = await db.select({ issueId: operatorDecisions.issueId }).from(operatorDecisions).where(and(
+        eq(operatorDecisions.companyId, input.companyId),
+        inArray(operatorDecisions.issueId, staleBlockedCandidates),
+        eq(operatorDecisions.status, "pending"),
+      ));
+      const activeContinuations = await db.select({ issueId: operatorDecisionContinuations.issueId }).from(operatorDecisionContinuations).where(and(
+        eq(operatorDecisionContinuations.companyId, input.companyId),
+        inArray(operatorDecisionContinuations.issueId, staleBlockedCandidates),
+        inArray(operatorDecisionContinuations.state, ["pending", "leased"]),
+      ));
+      for (const row of [...liveHeartbeats, ...liveWakes, ...pendingDecisions, ...activeContinuations]) {
+        if (row.issueId) protectedStaleBlockedIds.add(row.issueId);
+      }
+    }
     for (const unblock of openUnblocks) {
       if (!unblock.originId) continue;
       const sourceStatus = sourceStatuses.get(unblock.originId);
-      if (sourceStatus !== undefined && (TERMINAL_ISSUE_STATUSES as readonly string[]).includes(sourceStatus)) {
+      const sourceTerminal = sourceStatus !== undefined && (TERMINAL_ISSUE_STATUSES as readonly string[]).includes(sourceStatus);
+      const staleBlocked = staleBlockedCandidateIds.has(unblock.id) && !protectedStaleBlockedIds.has(unblock.id);
+      if (sourceTerminal || staleBlocked) {
         staleUnblockIssueIds.push(unblock.id);
         continue;
       }

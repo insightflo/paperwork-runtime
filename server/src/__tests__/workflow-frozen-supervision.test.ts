@@ -156,6 +156,7 @@ describeEP("workflow frozen supervision context (projected run definitions feed 
 
   it("missionWorkflowContinuationRemains still sees the captured pending downstream step", async () => {
     const f = await seedSupervisionMission();
+    await markRunStatus(db, f.runId, "running");
     const context = await buildMissionSupervisionContext(db, { missionId: f.missionId });
     const verdict = missionWorkflowContinuationRemains(
       context.stepRows.filter((row) => row.run.id === f.runId),
