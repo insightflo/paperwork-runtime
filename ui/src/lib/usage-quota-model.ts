@@ -1,8 +1,10 @@
+import { formatCents } from "./utils";
+
 export interface UsageRateWindow { provider: string; label: string; usedPercent: number; resetsAt: string | null; valueLabel: string | null; detail: string | null }
-export interface UsageCreditPool { provider: string; label: string; state: "enabled" | "disabled" | "balance_only"; usedPercent: number | null; usedUsd: number | null; limitUsd: number | null; remainingUsd: number | null; valueLabel: string | null; detail: string | null }
+export interface UsageCreditPool { provider: string; label: string; kind: "extra_usage" | "credits_balance"; state: "enabled" | "disabled" | "balance_only"; usedPercent: number | null; usedUsd: number | null; limitUsd: number | null; remainingUsd: number | null; valueLabel: string | null; detail: string | null }
 export interface UsageProbeIssue { provider: string; source: string | null; kind: "pending" | "error"; error: string }
 export interface SubscriptionQuotaModel { rateWindows: UsageRateWindow[]; creditPools: UsageCreditPool[]; probeIssues: UsageProbeIssue[]; probeErrors: UsageProbeIssue[]; hasPendingRefresh: boolean; peakPercent: number | null; peakWindow: UsageRateWindow | null }
-export interface MonthlyBudgetModel { source: "policy" | "dashboard" | "none"; spendCents: number | null; budgetCents: number | null; remainingCents: number | null; utilizationPercent: number | null; warnPercent: number | null; status: "ok" | "warning" | "hard_stop" | "unknown" }
+export interface MonthlyBudgetModel { source: "policy" | "dashboard" | "none"; spendCents: number | null; budgetCents: number | null; remainingCents: number | null; utilizationPercent: number | null; warnPercent: number | null; status: "ok" | "warning" | "hard_stop" | "unlimited" | "unknown" }
 export interface BudgetAlertPolicy { policyId: string; scopeType: "agent" | "project"; scopeId: string; scopeName: string; utilizationPercent: number; status: "warning" | "hard_stop" }
 export interface ProviderUsageAggregate { provider: string; meteredCostCents: number; apiRunCount: number; subscriptionRunCount: number; totalTokens: number; mode: "subscription" | "api" | "hybrid"; sharePercent: number }
 export interface FinanceLedgerModel { hasEvents: boolean; debitCents: number; creditCents: number; netCents: number; estimatedDebitCents: number; eventCount: number; topBillers: Array<{ biller: string; debitCents: number; creditCents: number; netCents: number; estimatedDebitCents: number; eventCount: number }> }
@@ -10,7 +12,7 @@ export interface BudgetAndUsageModel { monthlyBudget: MonthlyBudgetModel; alertP
 export interface SidebarUsageSummary {
   hasAnyData: boolean;
   subscription: { usedPercent: number; remainingPercent: number; provider: string | null; label: string | null; severity: "ok" | "warning" | "danger" } | null;
-  budgetOrSpend: { usedPercent: number | null; remainingPercent: number | null; spendCents: number | null; budgetCents: number | null; severity: "ok" | "warning" | "danger" | "unknown" } | null;
+  budgetOrSpend: { usedPercent: number | null; remainingPercent: number | null; spendCents: number | null; budgetCents: number | null; valueText: string | null; severity: "ok" | "warning" | "danger" | "unknown" } | null;
   creditNote: string | null;
 }
 
@@ -22,6 +24,9 @@ const textOrNull = (value: unknown): string | null => typeof value === "string" 
 const clampPercent = (value: number): number => Math.max(0, Math.min(100, value));
 const severityOf = (percent: number | null): "ok" | "warning" | "danger" | "unknown" =>
   percent === null ? "unknown" : percent >= 90 ? "danger" : percent >= 75 ? "warning" : "ok";
+const CURRENCY = "(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?";
+const DOLLAR_RATIO = new RegExp(`^\\s*\\$\\s*(${CURRENCY})\\s*/\\s*\\$\\s*(${CURRENCY})\\s*$`);
+const REMAINING_DOLLAR = new RegExp(`^\\s*\\$\\s*(${CURRENCY})\\s+remaining\\s*$`, "i");
 
 export function getCurrentUtcMonthRange(now: Date = new Date()): { from: string; to: string } {
   const year = now.getUTCFullYear();
@@ -34,7 +39,7 @@ export function getCurrentUtcMonthRange(now: Date = new Date()): { from: string;
 
 export function parseDollarRatio(valueLabel: string | null | undefined): { usedUsd: number; limitUsd: number; usedPercent: number } | null {
   if (!valueLabel) return null;
-  const match = valueLabel.match(/\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*\/\s*\$\s*([0-9][0-9,]*(?:\.\d+)?)/);
+  const match = valueLabel.match(DOLLAR_RATIO);
   if (!match) return null;
   const usedUsd = Number(match[1]!.replace(/,/g, ""));
   const limitUsd = Number(match[2]!.replace(/,/g, ""));
@@ -43,7 +48,7 @@ export function parseDollarRatio(valueLabel: string | null | undefined): { usedU
 }
 
 export function parseRemainingDollar(valueLabel: string | null | undefined): number | null {
-  const match = valueLabel?.match(/\$\s*([0-9][0-9,]*(?:\.\d+)?)\s+remaining\b/i);
+  const match = valueLabel?.match(REMAINING_DOLLAR);
   if (!match) return null;
   const remaining = Number(match[1]!.replace(/,/g, ""));
   return Number.isFinite(remaining) ? remaining : null;
@@ -54,14 +59,17 @@ export function isQuotaRefreshPendingError(error: string | null | undefined): bo
 }
 
 function normalizeCreditPool(provider: string, label: string, usedPercent: number | null, valueLabel: string | null, detail: string | null): UsageCreditPool {
-  const ratio = parseDollarRatio(valueLabel);
   const remainingUsd = parseRemainingDollar(valueLabel);
+  if (/credit/i.test(label)) {
+    return { provider, label, kind: "credits_balance", state: "balance_only", usedPercent: null, usedUsd: null, limitUsd: null, remainingUsd, valueLabel, detail };
+  }
+  const ratio = parseDollarRatio(valueLabel);
   const state: UsageCreditPool["state"] = usedPercent !== null || ratio ? "enabled" : remainingUsd !== null ? "balance_only" : "disabled";
   const percent = usedPercent ?? ratio?.usedPercent ?? null;
-  return { provider, label, state, usedPercent: percent, usedUsd: ratio?.usedUsd ?? null, limitUsd: ratio?.limitUsd ?? null, remainingUsd, valueLabel, detail };
+  return { provider, label, kind: "extra_usage", state, usedPercent: percent, usedUsd: ratio?.usedUsd ?? null, limitUsd: ratio?.limitUsd ?? null, remainingUsd, valueLabel, detail };
 }
 
-const isCreditWindow = (label: string): boolean => /extra usage/i.test(label) || /\bcredits?\b/i.test(label);
+const isCreditWindow = (label: string): boolean => /extra usage/i.test(label) || /credit/i.test(label);
 
 export function normalizeSubscriptionQuotas(results: unknown): SubscriptionQuotaModel {
   const rateWindows: UsageRateWindow[] = [];
@@ -100,11 +108,13 @@ function normalizeMonthlyBudget(dashboardCosts: unknown, budgetsOverview: unknow
   if (policy) {
     const spend = finiteNumber(policy.observedAmount);
     const budget = finiteNumber(policy.amount);
+    const unlimited = budget !== null && budget <= 0;
+    const computedUtilization = spend !== null && budget !== null && budget > 0 ? clampPercent((spend / budget) * 100) : null;
+    const status: MonthlyBudgetModel["status"] = unlimited ? "unlimited" : policy.status === "warning" || policy.status === "hard_stop" || policy.status === "ok" ? policy.status : "unknown";
     return {
-      source: "policy", spendCents: spend, budgetCents: budget, remainingCents: finiteNumber(policy.remainingAmount),
-      utilizationPercent: finiteNumber(policy.utilizationPercent) ?? (spend !== null && budget ? clampPercent((spend / budget) * 100) : null),
-      warnPercent: finiteNumber(policy.warnPercent),
-      status: policy.status === "warning" || policy.status === "hard_stop" || policy.status === "ok" ? policy.status : "unknown",
+      source: "policy", spendCents: spend, budgetCents: budget, remainingCents: unlimited ? null : finiteNumber(policy.remainingAmount),
+      utilizationPercent: unlimited ? null : finiteNumber(policy.utilizationPercent) ?? computedUtilization,
+      warnPercent: finiteNumber(policy.warnPercent), status,
     };
   }
   const costs = isRecord(dashboardCosts) ? (isRecord(dashboardCosts.costs) ? dashboardCosts.costs : dashboardCosts) : null;
@@ -114,11 +124,13 @@ function normalizeMonthlyBudget(dashboardCosts: unknown, budgetsOverview: unknow
   if (spend === null && budget === null && utilization === null) {
     return { source: "none", spendCents: null, budgetCents: null, remainingCents: null, utilizationPercent: null, warnPercent: null, status: "unknown" };
   }
+  const unlimited = budget !== null && budget <= 0;
+  const computedUtilization = spend !== null && budget !== null && budget > 0 ? clampPercent((spend / budget) * 100) : null;
   return {
     source: "dashboard", spendCents: spend, budgetCents: budget,
-    remainingCents: spend !== null && budget !== null ? budget - spend : null,
-    utilizationPercent: utilization ?? (spend !== null && budget ? clampPercent((spend / budget) * 100) : null),
-    warnPercent: null, status: "unknown",
+    remainingCents: unlimited || spend === null || budget === null ? null : budget - spend,
+    utilizationPercent: unlimited ? null : utilization ?? computedUtilization,
+    warnPercent: null, status: unlimited ? "unlimited" : "unknown",
   };
 }
 
@@ -137,27 +149,27 @@ function normalizeAlertPolicies(budgetsOverview: unknown): BudgetAlertPolicy[] {
 }
 
 function normalizeProviderUsage(byProvider: unknown): ProviderUsageAggregate[] {
-  type Group = { meteredCostCents: number; apiRunCount: number; subscriptionRunCount: number; totalTokens: number; sawApi: boolean; sawSubscription: boolean };
+  type Group = { meteredCostCents: number; apiRunCount: number; subscriptionRunCount: number; totalTokens: number; hasBilledUsage: boolean };
   const groups = new Map<string, Group>();
   for (const row of Array.isArray(byProvider) ? byProvider : []) {
     if (!isRecord(row)) continue;
     const provider = textOrNull(row.provider) ?? "unknown";
-    const current = groups.get(provider) ?? { meteredCostCents: 0, apiRunCount: 0, subscriptionRunCount: 0, totalTokens: 0, sawApi: false, sawSubscription: false };
+    const current = groups.get(provider) ?? { meteredCostCents: 0, apiRunCount: 0, subscriptionRunCount: 0, totalTokens: 0, hasBilledUsage: false };
     const genericTokens = numberOrZero(row.inputTokens) + numberOrZero(row.cachedInputTokens) + numberOrZero(row.outputTokens);
     const subscriptionTokens = numberOrZero(row.subscriptionInputTokens) + numberOrZero(row.subscriptionCachedInputTokens) + numberOrZero(row.subscriptionOutputTokens);
-    current.meteredCostCents += numberOrZero(row.costCents);
-    current.apiRunCount += numberOrZero(row.apiRunCount);
+    const rowCostCents = numberOrZero(row.costCents);
+    const rowApiRunCount = numberOrZero(row.apiRunCount);
+    current.meteredCostCents += rowCostCents;
+    current.apiRunCount += rowApiRunCount;
     current.subscriptionRunCount += numberOrZero(row.subscriptionRunCount);
     current.totalTokens += genericTokens > 0 ? genericTokens : subscriptionTokens;
-    current.sawApi ||= row.billingType === "metered_api" || row.billingType === "credits" || numberOrZero(row.apiRunCount) > 0;
-    current.sawSubscription ||= row.billingType === "subscription_included" || row.billingType === "subscription_overage" || numberOrZero(row.subscriptionRunCount) > 0;
+    current.hasBilledUsage ||= rowApiRunCount > 0 || rowCostCents > 0 || row.billingType === "credits" || row.billingType === "subscription_overage" || row.billingType === "metered_api";
     groups.set(provider, current);
   }
   const totalCost = Array.from(groups.values()).reduce((sum, row) => sum + row.meteredCostCents, 0);
   return Array.from(groups.entries()).map(([provider, row]) => {
-    const hasApi = row.apiRunCount > 0 || (row.subscriptionRunCount === 0 && row.sawApi);
-    const hasSubscription = row.subscriptionRunCount > 0 || (row.apiRunCount === 0 && row.sawSubscription);
-    const mode: ProviderUsageAggregate["mode"] = hasApi && hasSubscription ? "hybrid" : hasSubscription ? "subscription" : "api";
+    const hasBilledUsage = row.hasBilledUsage || row.meteredCostCents > 0;
+    const mode: ProviderUsageAggregate["mode"] = hasBilledUsage && row.subscriptionRunCount > 0 ? "hybrid" : hasBilledUsage ? "api" : "subscription";
     return {
       provider, meteredCostCents: row.meteredCostCents, apiRunCount: row.apiRunCount, subscriptionRunCount: row.subscriptionRunCount,
       totalTokens: row.totalTokens, mode,
@@ -190,25 +202,34 @@ export function normalizeBudgetAndUsage(input: { dashboardCosts?: unknown; budge
   };
 }
 
+const isRateWindow = (value: unknown): value is UsageRateWindow => isRecord(value) && finiteNumber(value.usedPercent) !== null;
+
 export function summarizeForSidebar(sub: SubscriptionQuotaModel | null | undefined, usage: BudgetAndUsageModel | null | undefined): SidebarUsageSummary {
-  const peak = sub?.peakWindow ?? null;
+  const peakCandidate = sub?.peakWindow;
+  const peak = isRateWindow(peakCandidate) ? peakCandidate : null;
   const subscription = peak ? {
     usedPercent: peak.usedPercent, remainingPercent: clampPercent(100 - peak.usedPercent), provider: peak.provider, label: peak.label,
     severity: severityOf(peak.usedPercent) as "ok" | "warning" | "danger",
   } : null;
   const monthly = usage?.monthlyBudget ?? null;
-  const providerSpendCents = usage?.providerUsage.reduce((sum, row) => sum + row.meteredCostCents, 0) ?? 0;
+  const providerRows = Array.isArray(usage?.providerUsage) ? usage.providerUsage : [];
+  const providerSpendCents = providerRows.reduce((sum, row) => sum + numberOrZero(row?.meteredCostCents), 0);
+  const monthlySpendText = monthly?.spendCents !== null && monthly?.spendCents !== undefined ? formatCents(monthly.spendCents) : null;
+  const monthlyBudgetText = monthly?.budgetCents !== null && monthly?.budgetCents !== undefined ? formatCents(monthly.budgetCents) : null;
   const budgetOrSpend = monthly && monthly.source !== "none" ? {
     usedPercent: monthly.utilizationPercent,
     remainingPercent: monthly.utilizationPercent === null ? null : clampPercent(100 - monthly.utilizationPercent),
-    spendCents: monthly.spendCents, budgetCents: monthly.budgetCents, severity: severityOf(monthly.utilizationPercent),
+    spendCents: monthly.spendCents, budgetCents: monthly.budgetCents,
+    valueText: monthly.utilizationPercent === null ? monthlySpendText : monthlySpendText && monthlyBudgetText ? `${monthlySpendText} / ${monthlyBudgetText}` : monthlySpendText,
+    severity: severityOf(monthly.utilizationPercent),
   } : providerSpendCents > 0 ? {
-    usedPercent: null, remainingPercent: null, spendCents: providerSpendCents, budgetCents: null, severity: "unknown" as const,
+    usedPercent: null, remainingPercent: null, spendCents: providerSpendCents, budgetCents: null, valueText: formatCents(providerSpendCents), severity: "unknown" as const,
   } : null;
-  const credit = sub?.creditPools.find((pool) => pool.state !== "disabled") ?? sub?.creditPools[0] ?? null;
-  const creditNote = credit?.valueLabel ? `${credit.provider} ${credit.label}: ${credit.valueLabel}` : null;
+  const creditPools = Array.isArray(sub?.creditPools) ? sub.creditPools : [];
+  const credit = creditPools.find((pool) => pool?.state !== "disabled") ?? creditPools[0] ?? null;
+  const creditLabel = credit && typeof credit.valueLabel === "string" ? `${credit.provider} ${credit.label}: ${credit.valueLabel}` : null;
   return {
-    hasAnyData: Boolean(subscription || budgetOrSpend || creditNote || usage?.providerUsage.length || usage?.financeLedger.hasEvents),
-    subscription, budgetOrSpend, creditNote,
+    hasAnyData: Boolean(subscription || budgetOrSpend || creditLabel || providerRows.length || usage?.financeLedger?.hasEvents),
+    subscription, budgetOrSpend, creditNote: creditLabel,
   };
 }

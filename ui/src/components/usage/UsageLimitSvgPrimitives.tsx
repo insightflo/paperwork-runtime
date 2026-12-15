@@ -12,7 +12,11 @@ const RING_SPACING = 4.5;
 const clampPercent = (value: number): number => Math.max(0, Math.min(100, value));
 const usablePercent = (value: number | null | undefined): number | null =>
   typeof value === "number" && Number.isFinite(value) ? clampPercent(value) : null;
-const roundedPercent = (value: number): number => Math.round(clampPercent(value));
+const roundedUsagePair = (value: number | null): { used: number | null; remaining: number | null } => {
+  if (value === null) return { used: null, remaining: null };
+  const used = Math.round(value);
+  return { used, remaining: 100 - used };
+};
 
 export function usageSeverityStrokeVar(usedPercent: number | null | undefined, warnAt = 75, dangerAt = 90): string {
   const used = usablePercent(usedPercent) ?? 0;
@@ -54,28 +58,29 @@ function arcTick(percent: number): { x1: number; y1: number; x2: number; y2: num
 }
 
 function ariaUsageLabel(label: string, used: number | null): string {
-  if (used === null) return `${label} 사용량 데이터 없음`;
-  return `${label} 사용 ${roundedPercent(used)}% · 남음 ${roundedPercent(100 - used)}%`;
+  const pair = roundedUsagePair(used);
+  if (pair.used === null || pair.remaining === null) return `${label} 데이터 없음`;
+  return `${label} 사용 ${pair.used}% · 남음 ${pair.remaining}%`;
 }
 
 export interface UsageArcGaugeSvgProps { usedPercent: number | null | undefined; label?: string; warnAt?: number | null; dangerAt?: number; className?: string }
 
 export function UsageArcGaugeSvg({ usedPercent, label = "사용량", warnAt = 75, dangerAt = 90, className }: UsageArcGaugeSvgProps) {
   const used = usablePercent(usedPercent);
-  const displayUsed = used === null ? null : roundedPercent(used);
-  const displayRemaining = used === null ? null : roundedPercent(100 - used);
+  const { used: displayUsed, remaining: displayRemaining } = roundedUsagePair(used);
   const tick = typeof warnAt === "number" && Number.isFinite(warnAt) && warnAt > 0 && warnAt < 100 ? arcTick(warnAt) : null;
   const cue = severityCue(used, warnAt ?? 75, dangerAt);
   return (
     <div className={cn("inline-flex min-w-0 flex-col items-center gap-1", className)}>
       <svg
-        viewBox="0 0 100 100" className="size-24 max-w-full" fill="none" role="meter"
-        aria-label={ariaUsageLabel(label, used)} aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={used === null ? undefined : roundedPercent(used)}
+        viewBox="0 0 100 100" className="size-24 max-w-full" fill="none"
+        role={displayUsed === null ? "img" : "meter"} aria-label={ariaUsageLabel(label, used)}
+        aria-valuemin={displayUsed === null ? undefined : 0} aria-valuemax={displayUsed === null ? undefined : 100}
+        aria-valuenow={displayUsed ?? undefined}
       >
         <path d={arcPath()} pathLength={100} strokeWidth={8} strokeLinecap="round" style={{ stroke: "var(--pw-token-ring-track)" }} />
-        {used !== null && used > 0 && (
-          <path d={arcPath()} pathLength={100} strokeWidth={8} strokeLinecap="round" strokeDasharray={`${used} 100`} style={{ stroke: usageSeverityStrokeVar(used, warnAt ?? 75, dangerAt) }} />
+        {displayUsed !== null && displayUsed > 0 && (
+          <path d={arcPath()} pathLength={100} strokeWidth={8} strokeLinecap="round" strokeDasharray={`${displayUsed} 100`} style={{ stroke: usageSeverityStrokeVar(used, warnAt ?? 75, dangerAt) }} />
         )}
         {tick && <line x1={tick.x1} y1={tick.y1} x2={tick.x2} y2={tick.y2} strokeWidth={1.5} strokeLinecap="round" style={{ stroke: "var(--pw-token-warning)" }} />}
       </svg>
@@ -93,13 +98,17 @@ export interface UsageSegmentedBarSvgProps { usedPercent: number | null | undefi
 
 export function UsageSegmentedBarSvg({ usedPercent, label = "사용량", warnAt = 75, dangerAt = 90, embedded = false, className }: UsageSegmentedBarSvgProps) {
   const used = usablePercent(usedPercent);
-  const filledCount = used === null ? 0 : Math.round((used / 100) * SEGMENTS);
+  const { used: displayUsed } = roundedUsagePair(used);
+  const filledCount = displayUsed === null ? 0 : Math.round((displayUsed / 100) * SEGMENTS);
   const fill = usageSeverityStrokeVar(used, warnAt ?? 75, dangerAt);
-  const ariaProps = embedded
-    ? { "aria-hidden": true as const }
-    : { role: "meter" as const, "aria-label": ariaUsageLabel(label, used), "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": used === null ? undefined : roundedPercent(used) };
   return (
-    <svg viewBox="0 0 120 10" className={cn("h-2.5 w-full max-w-full", className)} fill="none" {...ariaProps}>
+    <svg
+      viewBox="0 0 120 10" className={cn("h-2.5 w-full max-w-full", className)} fill="none"
+      aria-hidden={embedded ? true : undefined} role={embedded ? undefined : displayUsed === null ? "img" : "meter"}
+      aria-label={embedded ? undefined : ariaUsageLabel(label, used)}
+      aria-valuemin={embedded || displayUsed === null ? undefined : 0} aria-valuemax={embedded || displayUsed === null ? undefined : 100}
+      aria-valuenow={embedded || displayUsed === null ? undefined : displayUsed}
+    >
       {Array.from({ length: SEGMENTS }, (_, index) => (
         <rect
           key={index} x={index * 6} y={2} width={5} height={6} rx={1.5}
@@ -117,15 +126,16 @@ export function UsageSegmentedBarSvg({ usedPercent, label = "사용량", warnAt 
 export interface SidebarDualRingSvgProps { subscriptionUsedPercent: number | null | undefined; budgetUsedPercent: number | null | undefined; centerMark?: string; label?: string; warnAt?: number; dangerAt?: number; className?: string }
 
 function ringPartLabel(name: string, used: number | null): string {
-  if (used === null) return `${name} 데이터 없음`;
-  return `${name} 사용 ${roundedPercent(used)}% · 남음 ${roundedPercent(100 - used)}%`;
+  const pair = roundedUsagePair(used);
+  if (pair.used === null || pair.remaining === null) return `${name} 데이터 없음`;
+  return `${name} 사용 ${pair.used}% · 남음 ${pair.remaining}%`;
 }
 
 export function SidebarDualRingSvg({ subscriptionUsedPercent, budgetUsedPercent, centerMark = "%", label = "구독 한도 및 월간 예산", warnAt = 75, dangerAt = 90, className }: SidebarDualRingSvgProps) {
   const subscriptionUsed = usablePercent(subscriptionUsedPercent);
   const budgetUsed = usablePercent(budgetUsedPercent);
-  const outerRemaining = subscriptionUsed === null ? 0 : clampPercent(100 - subscriptionUsed);
-  const innerRemaining = budgetUsed === null ? 0 : clampPercent(100 - budgetUsed);
+  const outerRemaining = roundedUsagePair(subscriptionUsed).remaining ?? 0;
+  const innerRemaining = roundedUsagePair(budgetUsed).remaining ?? 0;
   const outerRadius = (RING_SIZE - RING_STROKE) / 2;
   const innerRadius = outerRadius - RING_SPACING;
   const center = RING_SIZE / 2;
