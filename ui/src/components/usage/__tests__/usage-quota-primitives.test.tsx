@@ -25,10 +25,7 @@ const quotaResult = (provider: string, windows: unknown[], ok = true, error?: st
 
 describe("usage-quota-model parsing and subscription normalization", () => {
   it("returns deterministic UTC calendar month bounds", () => {
-    expect(getCurrentUtcMonthRange(new Date("2026-12-15T12:34:56Z"))).toEqual({
-      from: "2026-12-01T00:00:00.000Z",
-      to: "2026-12-31T23:59:59.999Z",
-    });
+    expect(getCurrentUtcMonthRange(new Date("2026-12-15T12:34:56Z"))).toEqual({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-31T23:59:59.999Z" });
     expect(getCurrentUtcMonthRange(new Date("2024-02-15T00:00:00Z")).to).toBe("2024-02-29T23:59:59.999Z");
   });
 
@@ -71,8 +68,10 @@ describe("usage-quota-model parsing and subscription normalization", () => {
   });
 
   it("never derives a percent from ratio-shaped Codex Credits balance labels", () => {
-    const model = normalizeSubscriptionQuotas([quotaResult("codex", [quotaWindow("Credits", null, "$5 / $10 remaining")])]);
-    expect(model.creditPools[0]).toMatchObject({ kind: "credits_balance", usedPercent: null, usedUsd: null, limitUsd: null, remainingUsd: null });
+    const model = normalizeSubscriptionQuotas([quotaResult("codex", [quotaWindow("Credits", null, "$5 / $10"), quotaWindow("Credits", 40)])]);
+    expect(model.rateWindows).toEqual([]);
+    expect(model.creditPools).toHaveLength(2);
+    for (const pool of model.creditPools) expect(pool).toMatchObject({ kind: "credits_balance", usedPercent: null, usedUsd: null, limitUsd: null, remainingUsd: null });
   });
 
   it("classifies pending and error probes and is defensive against malformed input", () => {
@@ -139,12 +138,12 @@ describe("normalizeBudgetAndUsage", () => {
     expect(model.providerUsage[1]).toMatchObject({ provider: "openai", mode: "api", sharePercent: 25 });
   });
 
-  it("classifies credits billing plus subscription runs as hybrid", () => {
+  it("classifies credits billing plus run-less subscription usage as hybrid", () => {
     const model = normalizeBudgetAndUsage({ byProvider: [
       { provider: "openai", billingType: "credits", costCents: 0, apiRunCount: 0, subscriptionRunCount: 0 },
-      { provider: "openai", billingType: "subscription_included", costCents: 0, apiRunCount: 0, subscriptionRunCount: 2 },
+      { provider: "openai", billingType: "subscription_included", costCents: 0, apiRunCount: 0, subscriptionRunCount: 0 },
     ] });
-    expect(model.providerUsage[0]).toMatchObject({ provider: "openai", mode: "hybrid", subscriptionRunCount: 2 });
+    expect(model.providerUsage[0]).toMatchObject({ provider: "openai", mode: "hybrid", subscriptionRunCount: 0 });
   });
 
   it("keeps finance ledger factual without burn percent or monthly-budget double counting", () => {
@@ -165,6 +164,8 @@ describe("normalizeBudgetAndUsage", () => {
   it("keeps unlimited monthly budgets amount-only with no remaining or utilization percent", () => {
     const usage = normalizeBudgetAndUsage({ dashboardCosts: { monthSpendCents: 500, monthBudgetCents: 0, monthUtilizationPercent: 0 }, budgetsOverview: [] });
     expect(usage.monthlyBudget).toMatchObject({ budgetCents: 0, remainingCents: null, utilizationPercent: null, status: "unlimited" });
+    const unlimitedPolicy = normalizeBudgetAndUsage({ budgetsOverview: { policies: [policy({ amount: 0, observedAmount: 500, remainingAmount: null, utilizationPercent: null })] } });
+    expect(unlimitedPolicy.monthlyBudget).toMatchObject({ remainingCents: null, utilizationPercent: null, status: "unlimited" });
     expect(summarizeForSidebar(null, usage).budgetOrSpend).toMatchObject({ usedPercent: null, remainingPercent: null, spendCents: 500, budgetCents: 0, valueText: "$5.00" });
   });
 
@@ -172,6 +173,7 @@ describe("normalizeBudgetAndUsage", () => {
     expect(() => summarizeForSidebar([] as never, [] as never)).not.toThrow();
     expect(summarizeForSidebar([] as never, [] as never).hasAnyData).toBe(false);
     expect(summarizeForSidebar(undefined, undefined).hasAnyData).toBe(false);
+    expect(summarizeForSidebar({} as never, { monthlyBudget: {} } as never)).toMatchObject({ hasAnyData: false, budgetOrSpend: { state: "empty", usedPercent: null, remainingPercent: null } });
     expect(() => summarizeForSidebar({ creditPools: [null] } as never, { providerUsage: [null] } as never)).not.toThrow();
   });
 
@@ -216,6 +218,7 @@ describe("UsageLimitSvgPrimitives", () => {
     expect(html).toContain("사용 13%");
     expect(html).toContain("남음 87%");
     expect(html).not.toContain("남음 88%");
+    expect(renderToStaticMarkup(<UsageSegmentedBarSvg usedPercent={12.5} label="월간 예산" />)).toContain('aria-valuenow="13"');
     const ring = renderToStaticMarkup(<SidebarDualRingSvg subscriptionUsedPercent={12.5} budgetUsedPercent={12.5} />);
     expect(ring).toContain('stroke-dasharray="87 100"');
     expect(ring).not.toContain('stroke-dasharray="88 100"');

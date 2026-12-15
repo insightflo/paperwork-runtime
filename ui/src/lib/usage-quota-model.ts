@@ -12,7 +12,7 @@ export interface BudgetAndUsageModel { monthlyBudget: MonthlyBudgetModel; alertP
 export interface SidebarUsageSummary {
   hasAnyData: boolean;
   subscription: { usedPercent: number; remainingPercent: number; provider: string | null; label: string | null; severity: "ok" | "warning" | "danger" } | null;
-  budgetOrSpend: { usedPercent: number | null; remainingPercent: number | null; spendCents: number | null; budgetCents: number | null; valueText: string | null; severity: "ok" | "warning" | "danger" | "unknown" } | null;
+  budgetOrSpend: { state: "empty" | "spend" | "budget"; usedPercent: number | null; remainingPercent: number | null; spendCents: number | null; budgetCents: number | null; valueText: string | null; severity: "ok" | "warning" | "danger" | "unknown" } | null;
   creditNote: string | null;
 }
 
@@ -149,27 +149,29 @@ function normalizeAlertPolicies(budgetsOverview: unknown): BudgetAlertPolicy[] {
 }
 
 function normalizeProviderUsage(byProvider: unknown): ProviderUsageAggregate[] {
-  type Group = { meteredCostCents: number; apiRunCount: number; subscriptionRunCount: number; totalTokens: number; hasBilledUsage: boolean };
+  type Group = { meteredCostCents: number; apiRunCount: number; subscriptionRunCount: number; totalTokens: number; hasBilledUsage: boolean; hasSubscriptionUsage: boolean };
   const groups = new Map<string, Group>();
   for (const row of Array.isArray(byProvider) ? byProvider : []) {
     if (!isRecord(row)) continue;
     const provider = textOrNull(row.provider) ?? "unknown";
-    const current = groups.get(provider) ?? { meteredCostCents: 0, apiRunCount: 0, subscriptionRunCount: 0, totalTokens: 0, hasBilledUsage: false };
+    const current = groups.get(provider) ?? { meteredCostCents: 0, apiRunCount: 0, subscriptionRunCount: 0, totalTokens: 0, hasBilledUsage: false, hasSubscriptionUsage: false };
     const genericTokens = numberOrZero(row.inputTokens) + numberOrZero(row.cachedInputTokens) + numberOrZero(row.outputTokens);
     const subscriptionTokens = numberOrZero(row.subscriptionInputTokens) + numberOrZero(row.subscriptionCachedInputTokens) + numberOrZero(row.subscriptionOutputTokens);
     const rowCostCents = numberOrZero(row.costCents);
     const rowApiRunCount = numberOrZero(row.apiRunCount);
+    const rowSubscriptionRunCount = numberOrZero(row.subscriptionRunCount);
     current.meteredCostCents += rowCostCents;
     current.apiRunCount += rowApiRunCount;
-    current.subscriptionRunCount += numberOrZero(row.subscriptionRunCount);
+    current.subscriptionRunCount += rowSubscriptionRunCount;
     current.totalTokens += genericTokens > 0 ? genericTokens : subscriptionTokens;
     current.hasBilledUsage ||= rowApiRunCount > 0 || rowCostCents > 0 || row.billingType === "credits" || row.billingType === "subscription_overage" || row.billingType === "metered_api";
+    current.hasSubscriptionUsage ||= rowSubscriptionRunCount > 0 || row.billingType === "subscription_included" || subscriptionTokens > 0;
     groups.set(provider, current);
   }
   const totalCost = Array.from(groups.values()).reduce((sum, row) => sum + row.meteredCostCents, 0);
   return Array.from(groups.entries()).map(([provider, row]) => {
     const hasBilledUsage = row.hasBilledUsage || row.meteredCostCents > 0;
-    const mode: ProviderUsageAggregate["mode"] = hasBilledUsage && row.subscriptionRunCount > 0 ? "hybrid" : hasBilledUsage ? "api" : "subscription";
+    const mode: ProviderUsageAggregate["mode"] = hasBilledUsage && row.hasSubscriptionUsage ? "hybrid" : hasBilledUsage ? "api" : "subscription";
     return {
       provider, meteredCostCents: row.meteredCostCents, apiRunCount: row.apiRunCount, subscriptionRunCount: row.subscriptionRunCount,
       totalTokens: row.totalTokens, mode,
@@ -214,22 +216,31 @@ export function summarizeForSidebar(sub: SubscriptionQuotaModel | null | undefin
   const monthly = usage?.monthlyBudget ?? null;
   const providerRows = Array.isArray(usage?.providerUsage) ? usage.providerUsage : [];
   const providerSpendCents = providerRows.reduce((sum, row) => sum + numberOrZero(row?.meteredCostCents), 0);
-  const monthlySpendText = monthly?.spendCents !== null && monthly?.spendCents !== undefined ? formatCents(monthly.spendCents) : null;
-  const monthlyBudgetText = monthly?.budgetCents !== null && monthly?.budgetCents !== undefined ? formatCents(monthly.budgetCents) : null;
-  const budgetOrSpend = monthly && monthly.source !== "none" ? {
-    usedPercent: monthly.utilizationPercent,
-    remainingPercent: monthly.utilizationPercent === null ? null : clampPercent(100 - monthly.utilizationPercent),
-    spendCents: monthly.spendCents, budgetCents: monthly.budgetCents,
-    valueText: monthly.utilizationPercent === null ? monthlySpendText : monthlySpendText && monthlyBudgetText ? `${monthlySpendText} / ${monthlyBudgetText}` : monthlySpendText,
-    severity: severityOf(monthly.utilizationPercent),
-  } : providerSpendCents > 0 ? {
-    usedPercent: null, remainingPercent: null, spendCents: providerSpendCents, budgetCents: null, valueText: formatCents(providerSpendCents), severity: "unknown" as const,
+  const monthlySpendCents = finiteNumber(monthly?.spendCents);
+  const monthlyBudgetCents = finiteNumber(monthly?.budgetCents);
+  const monthlyUtilization = finiteNumber(monthly?.utilizationPercent);
+  const hasMonthlyMeasurements = monthlySpendCents !== null || monthlyBudgetCents !== null || monthlyUtilization !== null || finiteNumber(monthly?.remainingCents) !== null;
+  const monthlySpendText = monthlySpendCents === null ? null : formatCents(monthlySpendCents);
+  const monthlyBudgetText = monthlyBudgetCents === null ? null : formatCents(monthlyBudgetCents);
+  const emptyBudgetOrSpend = {
+    state: "empty" as const, usedPercent: null, remainingPercent: null, spendCents: null, budgetCents: null, valueText: null, severity: "unknown" as const,
+  };
+  const budgetOrSpend = monthly && monthly.source !== "none" ? hasMonthlyMeasurements ? {
+    state: monthlyUtilization === null ? ("spend" as const) : ("budget" as const),
+    usedPercent: monthlyUtilization,
+    remainingPercent: monthlyUtilization === null ? null : clampPercent(100 - monthlyUtilization),
+    spendCents: monthlySpendCents, budgetCents: monthlyBudgetCents,
+    valueText: monthlyUtilization === null ? monthlySpendText : monthlySpendText && monthlyBudgetText ? `${monthlySpendText} / ${monthlyBudgetText}` : monthlySpendText,
+    severity: severityOf(monthlyUtilization),
+  } : emptyBudgetOrSpend : providerSpendCents > 0 ? {
+    state: "spend" as const, usedPercent: null, remainingPercent: null, spendCents: providerSpendCents, budgetCents: null, valueText: formatCents(providerSpendCents), severity: "unknown" as const,
   } : null;
   const creditPools = Array.isArray(sub?.creditPools) ? sub.creditPools : [];
   const credit = creditPools.find((pool) => pool?.state !== "disabled") ?? creditPools[0] ?? null;
   const creditLabel = credit && typeof credit.valueLabel === "string" ? `${credit.provider} ${credit.label}: ${credit.valueLabel}` : null;
+  const hasBudgetOrSpendData = budgetOrSpend !== null && budgetOrSpend.state !== "empty";
   return {
-    hasAnyData: Boolean(subscription || budgetOrSpend || creditLabel || providerRows.length || usage?.financeLedger?.hasEvents),
+    hasAnyData: Boolean(subscription || hasBudgetOrSpendData || creditLabel || providerRows.length || usage?.financeLedger?.hasEvents),
     subscription, budgetOrSpend, creditNote: creditLabel,
   };
 }
