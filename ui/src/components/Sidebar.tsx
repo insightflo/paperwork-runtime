@@ -11,6 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { SidebarNavItem } from "./SidebarNavItem";
 import { SidebarProjects } from "./SidebarProjects";
 import { SidebarAgents } from "./SidebarAgents";
+import { SidebarUsageQuotaCard } from "./SidebarUsageQuotaCard";
 import { SidebarSetupProgress } from "./onboarding/SidebarSetupProgress";
 import { useCompany } from "../context/CompanyContext";
 import { useSidebar } from "../context/SidebarContext";
@@ -236,6 +237,7 @@ export function Sidebar({ onToggleCompact }: SidebarProps = {}) {
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-auto-hide pr-0.5">
           <SidebarAgents />
         </div>
+        <SidebarUsageQuotaCard companyId={deferredCompanyId} compact={compact} onNavigate={isMobile ? () => setSidebarOpen(false) : undefined} />
 
         {/* Operations & admin tools: default-collapsed accordion anchored above the footer */}
         <div className="shrink-0 border-t border-sidebar-border pt-2">
