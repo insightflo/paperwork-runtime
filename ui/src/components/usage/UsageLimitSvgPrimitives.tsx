@@ -117,7 +117,7 @@ export function UsageSegmentedBarSvg({ usedPercent, label = "사용량", warnAt 
         />
       ))}
       {typeof warnAt === "number" && Number.isFinite(warnAt) && warnAt > 0 && warnAt < 100 && (
-        <line x1={(clampPercent(warnAt) / 100) * 120} y1={0.5} x2={(clampPercent(warnAt) / 100) * 120} y2={9.5} strokeWidth={1} strokeLinecap="round" style={{ stroke: "var(--pw-token-warning)" }} />
+        <line x1={(clampPercent(warnAt) / 100) * 120} y1={0.5} x2={(clampPercent(warnAt) / 100) * 120} y2={9.5} strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ stroke: "var(--pw-token-warning)" }} />
       )}
     </svg>
   );

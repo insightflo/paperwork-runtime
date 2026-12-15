@@ -84,6 +84,7 @@ describe("SidebarUsageQuotaCard expanded mode", () => {
     expect(html).toContain("사용 78%");
     expect(html.match(/viewBox="0 0 120 10"/g)).toHaveLength(2);
     expect(html.match(/preserveAspectRatio="none"/g)).toHaveLength(2);
+    expect(html.match(/<line[^>]+vector-effect="non-scaling-stroke"/g)).toHaveLength(2);
     expect(html).toContain("Anthropic · Current session");
     expect(html).toContain("월간 예산");
     expect(html).toContain("$40.00 / $100.00");
