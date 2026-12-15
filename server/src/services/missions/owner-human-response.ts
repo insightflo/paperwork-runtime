@@ -6,6 +6,7 @@ import { conflict } from "../../errors.js";
 import { readPauseChildProof } from "../heartbeat-pause-admission.js";
 import { assertOwnerHumanDecisionCurrent, MISSION_OWNER_HUMAN_INPUT_SOURCE_TYPE } from "../operator-decision-currentness.js";
 import { OPERATOR_DECISION_WAKE_PREFIX } from "../operator-decision-continuation-store.js";
+import { isValidOpenOversightReroute } from "./terminal-anchor-continuation-reroute.js";
 import { OWNER_HUMAN_LAYER, OWNER_HUMAN_SOURCE, sameOwnerHumanValue,
   type OwnerHumanTx } from "./owner-human-request-contract.js";
 
@@ -65,10 +66,22 @@ export async function assertOwnerHumanResponseDelivery(db: Db, input: OwnerRespo
     || !fromContext.success || !same(fromPayload.data, fromContext.data)) {
     throw conflict("operator_decision_delivery_reference_invalid");
   }
-  await assertOwnerHumanDecisionCurrent(db as unknown as OwnerHumanTx, decision);
+  const [preReadContinuation] = await db.select({ issueId: operatorDecisionContinuations.issueId })
+    .from(operatorDecisionContinuations).where(and(
+      eq(operatorDecisionContinuations.companyId, input.companyId),
+      eq(operatorDecisionContinuations.operatorDecisionId, decisionId)));
+  const preReadIssueId = preReadContinuation?.issueId ?? null;
+  const allowTerminalAnchor = await isValidOpenOversightReroute(db, {
+    companyId: input.companyId, decision, continuationIssueId: preReadIssueId,
+  });
+  await assertOwnerHumanDecisionCurrent(db as unknown as OwnerHumanTx, decision,
+    allowTerminalAnchor ? { allowTerminalAnchor: true } : undefined);
   let [continuation] = await db.select().from(operatorDecisionContinuations).where(and(
     eq(operatorDecisionContinuations.companyId, input.companyId),
     eq(operatorDecisionContinuations.operatorDecisionId, decisionId))).for("update");
+  if (allowTerminalAnchor && continuation?.issueId !== preReadIssueId) {
+    throw conflict("operator_decision_delivery_reference_invalid");
+  }
   const payload = record(input.payload), selectedOptionIds = decision.result?.selectedOptionIds ?? [];
   const byId = new Map(decision.definition.options.map(option => [option.id, option]));
   const expectedResolution = { operatorDecisionId: decision.id, options: selectedOptionIds.map(id => {
