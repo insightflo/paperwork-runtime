@@ -26,9 +26,9 @@ export {
   getWorkflowExecutionResultSnapshot,
   syncWorkflowRunState,
   syncWorkflowRunStateWithOutcome,
-  syncWorkflowRunForIssue,
   type WorkflowSyncOutcome,
 } from "./workflow-run-sync-core.js";
+export { syncWorkflowRunForIssue } from "./recovered-step-run-continuation.js";
 export { markRetryDispatching } from "./retry-dispatch-state.js";
 export type {
   WorkflowStep,

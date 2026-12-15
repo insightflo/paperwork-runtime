@@ -12,6 +12,7 @@ import type { CoreWorkflowToolExecutionResult } from "./core-tool-executor.js";
 import { loadExecutionDefinition } from "./execution-definition.js";
 import { completeLinkedWorkflowStepRunsForIssue } from "./issue-step-closeout.js";
 import { writeWorkflowLocalArtifact } from "./local-artifact-registration.js";
+import { maybeContinueFailedRunForClosedIssue } from "./recovered-step-run-continuation.js";
 import {
   CLOSEOUT_ARTIFACT_MAX_BYTES,
   pinCloseoutArtifact,
@@ -162,7 +163,7 @@ export async function executeStepCloseoutTool(input: {
   }
 
   try {
-    return await db.transaction(async (tx): Promise<CoreWorkflowToolExecutionResult> => {
+    const closeout = await db.transaction(async (tx): Promise<CoreWorkflowToolExecutionResult> => {
       const issueScope = and(eq(issues.id, issueId), eq(issues.companyId, companyId));
       // Keep the assignee check and the update serialized against reassignment.
       const [issue] = await tx.select().from(issues).where(issueScope).limit(1).for("update");
@@ -235,6 +236,10 @@ export async function executeStepCloseoutTool(input: {
       const result = { issueId, status, commentId, verifiedArtifacts, completedStepRunIds };
       return { status: 200, body: { content: JSON.stringify(result), data: result, tool, source: "core" } };
     });
+    if (closeout.status === 200 && status === "done") {
+      await maybeContinueFailedRunForClosedIssue(db, issueId, "workflow_issue_closeout");
+    }
+    return closeout;
   } catch (error) {
     if (error instanceof HttpError && (error.status === 409 || error.status === 422)) {
       return fail(error.status, error.message);
