@@ -14,13 +14,14 @@ import { interpretFailureCause } from "../failure-interpretation.js";
 import { compactToolErrorOutput } from "../tool-error-compactor.js";
 import { truncateToolOutput } from "../tool-output-truncator.js";
 import { compactPromptFooter } from "../prompt-footer-compactor.js";
-import { isForeignDominantLine } from "./mission-owner-human-input-card.js";
+import { hasConcreteKoreanHumanReason, isForeignDominantLine } from "./mission-owner-human-input-card.js";
 import {
   buildFailureContextCardOptions,
   classifyNonRestartableFailure,
 } from "./human-card-options-contract.js";
 import type { RecoveryCardStructuredOption } from "./terminal-recovery-card-options.js";
 import { resolveDeadTargetWorkflowRunContext } from "./dead-target-run-lookup.js";
+import { contextualizeEscalationFailure } from "./escalation-card-context.js";
 
 export type DeadTargetCardContext = {
   workflowRunId: string | null;
@@ -39,6 +40,8 @@ const TARGET_URL_JSON_RE = /"url"\s*:\s*"(https?:\/\/[^"\\]+)"/;
 const TARGET_URL_KO_RE = /\(대상:\s*(https?:\/\/[^\s)]+)\)/;
 const GENERIC_URL_RE = /https?:\/\/[^\s"'<>()[\]{}]+/i;
 const CARD_TEXT_COMPACTION_THRESHOLD = 2_000;
+const ACTIVE_GRACE_PREREQUISITE_NOTICE = "대상 실행이 아직 진행 중(또는 유예 대기) 상태이며 장시간 진전이 없어, 아래 복구 방향 중 하나를 선택해 주세요.";
+const ACTIVE_GRACE_CARD_REASON = "대상 실행이 아직 진행 중(또는 유예 대기) 상태이지만 장시간 진전이 없어 사람의 방향 확인이 필요합니다.\n아래 선택지에서 복구 방향을 선택해 주세요.";
 
 export function compactDeadTargetCardText(value: string): string {
   if (value.length <= CARD_TEXT_COMPACTION_THRESHOLD) return value;
@@ -72,6 +75,7 @@ function buildKoreanCardReason(input: {
   causeSentence: string | null;
   reasonLine2: string;
   targetUrl: string | null;
+  runStatus?: string | null;
 }): string {
   if (input.causeSentence) {
     const firstSentence = input.causeSentence.split(/(?<=[.!?])\s+/)[0]?.trim() || input.causeSentence;
@@ -84,12 +88,13 @@ function buildKoreanCardReason(input: {
   }
   const nonEmptyLines = input.rawReason.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (nonEmptyLines.length === 0 || nonEmptyLines.every(isForeignDominantLine)) {
-    if (input.loopKey === "stale_native_run") {
-      return "멈춘 워크플로 실행의 마지막 활동이 오래전에 끊겨 자동 진행이 이어지지 않습니다.\n실행 정산은 엔진에 맡기고, 아래 선택지에서 복구 방향을 선택해 주세요.";
+    if (input.loopKey === "tool_recovery_target_missing") {
+      return "도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다.\n자동 복구가 진행되지 않으므로 아래 선택지에서 재계획·새 실행·취소 중 방향을 선택해 주세요.";
     }
-    return input.loopKey === "tool_recovery_target_missing"
-      ? "도구 단계 복구 대상이 지정되지 않아 무한 대기 루프를 중단하고 사람 결정을 요청했습니다.\n자동 복구가 진행되지 않으므로 아래 선택지에서 재계획·새 실행·취소 중 방향을 선택해 주세요."
-      : "종결되거나 재실행할 수 없는 원천을 향한 자동 재시도가 반복 거부되어 중단되었습니다.\n자동 재시도로는 진행되지 않으므로 아래 선택지에서 복구 방향을 선택해 주세요.";
+    if (input.loopKey === "stale_native_run" || input.runStatus === "running" || input.runStatus === "pending") {
+      return ACTIVE_GRACE_CARD_REASON;
+    }
+    return "종결되거나 재실행할 수 없는 원천을 향한 자동 재시도가 반복 거부되어 중단되었습니다.\n자동 재시도로는 진행되지 않으므로 아래 선택지에서 복구 방향을 선택해 주세요.";
   }
   return compactDeadTargetCardText(input.rawReason);
 }
@@ -128,20 +133,30 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     workflowRunId: input.workflowRunId ?? null,
   });
   const source = resolved?.run ?? null;
+  const isActiveGraceRun = input.loopKey !== "tool_recovery_target_missing"
+    && (input.loopKey === "stale_native_run" || source?.status === "running" || source?.status === "pending");
   const stepError = resolved?.step?.lastDispatchErrorSummary ?? null;
   const combinedError = [stepError, input.reason, input.evidence].filter(Boolean).join("\n");
   const causeSentence = interpretFailureCause(combinedError);
   const failureClass = classifyNonRestartableFailure(combinedError);
   const optionPack = buildFailureContextCardOptions({ failureClass, hasFailedRun: resolved?.hasFailedRun === true, failureContext: combinedError });
   const targetUrl = extractTargetUrl(stepError) ?? extractTargetUrl(input.evidence) ?? extractTargetUrl(input.reason);
-  const cardReason = buildKoreanCardReason({
-    loopKey: input.loopKey,
-    rawReason: input.reason,
-    causeSentence,
-    reasonLine2: optionPack.reasonLine2,
-    targetUrl,
-  });
-  const cardNextAction = buildKoreanCardNextAction({
+  const escalationCtx = !causeSentence && !failureClass
+    ? contextualizeEscalationFailure({ reason: combinedError })
+    : null;
+  const rawReason = input.reason.trim();
+  const useEscalationSymptom = !rawReason || isForeignDominantLine(rawReason) || !hasConcreteKoreanHumanReason(rawReason);
+  const cardReason = escalationCtx && input.loopKey !== "tool_recovery_target_missing" && useEscalationSymptom
+    ? escalationCtx.symptomKo
+    : buildKoreanCardReason({
+      loopKey: input.loopKey,
+      rawReason: input.reason,
+      causeSentence,
+      reasonLine2: optionPack.reasonLine2,
+      targetUrl,
+      runStatus: source?.status ?? null,
+    });
+  const cardNextAction = escalationCtx?.nextActionKo ?? buildKoreanCardNextAction({
     loopKey: input.loopKey,
     reasonLine2: optionPack.reasonLine2,
     failureClass,
@@ -157,6 +172,9 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     ? input.sourceIssueId
     : null;
   const directRunBound = Boolean(source && resolved?.directBound && failureClass !== "cms_publish_lock");
+  const prerequisiteNotice = isActiveGraceRun && optionPack.prerequisiteNotice !== null && !failureClass
+    ? ACTIVE_GRACE_PREREQUISITE_NOTICE
+    : optionPack.prerequisiteNotice;
 
   if (source && resolved?.hasFailedRun) {
     const [activeReplacement] = await db
@@ -195,7 +213,7 @@ export async function resolveDeadTargetCardContext(db: Db, input: {
     structuredOptions: optionPack.structuredOptions,
     recommendedOptionId: optionPack.recommendedOptionId,
     recommendationReason: optionPack.recommendationReason,
-    prerequisiteNotice: optionPack.prerequisiteNotice,
+    prerequisiteNotice,
     cardReason,
     cardEvidence,
     cardNextAction,

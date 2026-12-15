@@ -7,7 +7,9 @@ export type EscalationFailureKind =
   | "upstream_5xx"
   | "upstream_timeout_rate_limit"
   | "qa_verification_mismatch"
-  | "tool_runtime_error";
+  | "tool_runtime_error"
+  | "execution_budget_exceeded"
+  | "qa_artifact_contract_missing";
 
 export type EscalationCardContext = {
   readonly failureKind: EscalationFailureKind;
@@ -24,6 +26,8 @@ const UPSTREAM_5XX_RE = /(?:\b(?:HTTP|status)\s*[:=/]?\s*50[0234]\b|\b50[0234]\s
 const TIMEOUT_RATE_RE = /(?:\b(?:HTTP|status)\s*[:=/]?\s*429\b|\b429\s+(?:too many requests|rate[_ -]?limit|quota)\b|rate[_ -]?limit|too many requests|timed?[_ -]?out|ETIMEDOUT|ECONNRESET|quota exceeded|요청 한도|시간 초과)/i;
 const QA_MISMATCH_RE = /(?:\bqa[_ -]?(?:mismatch|failed|reject|verification)\b|verdict[^\n]{0,20}reject|request_changes|structural_gate|work[-_ ]?product[^\n]{0,20}valid|검증\s*(?:불일치|실패|반려)|품질\s*(?:반려|실패)|QA\s*(?:불일치|실패|반려))/i;
 const TOOL_RUNTIME_RE = /(?:\btool[_ -]?(?:failed|error|crash)\b|exit[_ ]?code\s*[1-9]\d*|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED)\b|command failed|runtime error|도구\s*(?:실행\s*)?(?:오류|실패)|단계\s*실행\s*실패)/i;
+const EXECUTION_BUDGET_RE = /\b(?:per_call_time_fuse_exceeded|turn_budget_exceeded)\b/i;
+const QA_CONTRACT_MISSING_RE = /\bqa_artifact_input_contract_required\b/i;
 const TOOL_NAME_RE = /\b(generate[-_]image|fetch[-_][a-z0-9-]+|publish[-_][a-z0-9-]+|scrape[-_][a-z0-9-]+|render[-_][a-z0-9-]+|upload[-_][a-z0-9-]+|cms[-_][a-z0-9-]+|[a-z][a-z0-9]+[-_](?:tool|step|api|worker))\b/i;
 const HTTP_CODE_RE = /\b(?:HTTP|status)\s*[:=/]?\s*(50[0234]|429)\b|\b(50[0234]|429)\s+(?:bad gateway|service unavailable|gateway timeout|internal server error|too many requests|rate)/i;
 const RETRY_COUNT_RE = /\b(\d{1,2})\s*(?:x|times?|retries?|attempts?|회)\b/i;
@@ -107,6 +111,28 @@ export function contextualizeEscalationFailure(input: {
       toolOrStepLabel: tool,
     });
   }
+  if (EXECUTION_BUDGET_RE.test(combined)) {
+    return pack({
+      failureKind: "execution_budget_exceeded",
+      titleSuffix: "실행 시간·턴 한도 초과",
+      symptomKo: "에이전트 호출 시간 상한(time fuse) 또는 턴 예산이 초과되어 작업이 중단되었습니다.",
+      nextActionKo: "현재 런을 이어서 재개하거나, 작업 범위를 나눠 입력을 보완해 재시도할지 선택해 주세요.",
+      preferredOptionIds: ["resume-this-run", "retry-revised-input", "replan-mission"],
+      recommendationReason: "호출 시간·턴 한도 초과는 완료된 진행을 유지한 채 실패 지점부터 재개하거나 작업 범위를 나눠 재시도하는 편이 안전합니다.",
+      toolOrStepLabel: tool,
+    });
+  }
+  if (QA_CONTRACT_MISSING_RE.test(combined)) {
+    return pack({
+      failureKind: "qa_artifact_contract_missing",
+      titleSuffix: "QA 산출물 입력 계약 누락",
+      symptomKo: "QA 단계의 산출물 입력 계약(toolArtifactContract·workProductSelectors)이 계획에 누락되어 자동 검증을 진행할 수 없습니다.",
+      nextActionKo: "기존 빌드 산출물을 유지한 채 QA 입력 계약을 보완해 재계획(replan)을 진행해 주세요.",
+      preferredOptionIds: ["replan-mission", "retry-revised-input"],
+      recommendationReason: "QA 입력 계약이 계획에 없으면 같은 실행 재개만으로는 검증이 불가능하므로 계획을 보완하는 재계획이 가장 직접적인 해결 경로입니다.",
+      toolOrStepLabel: tool,
+    });
+  }
   return null;
 }
 
@@ -131,9 +157,11 @@ export function buildContextualFallbackOptions(input: {
 }): FailureContextCardOptionsResult | null {
   const ctx = contextualizeEscalationFailure({ reason: input.failureContext });
   if (!ctx) return null;
-  const preferredId = input.hasFailedRun && ctx.preferredOptionIds[0] === "resume-this-run"
-    ? "resume-this-run"
-    : "retry-revised-input";
+  const availableIds = new Set(input.hasFailedRun
+    ? ["resume-this-run", "retry-revised-input", "replan-mission", "cancel-mission"]
+    : ["retry-revised-input", "replan-mission", "cancel-mission"]);
+  const preferredId = ctx.preferredOptionIds.find((id) => id !== WORKFLOW_RESTART_FROM_START_OPTION_ID && availableIds.has(id))
+    ?? "retry-revised-input";
   const options: RecoveryCardStructuredOption[] = [
     ...(input.hasFailedRun ? [{
       id: "resume-this-run",
@@ -157,6 +185,7 @@ export function buildContextualFallbackOptions(input: {
       label: "재계획",
       description: "현재 실행 경로 대신 미션 계획을 다시 수립해 우회·재구성합니다.",
       outcomeSummary: "기존 경로 대신 새 계획으로 미션을 재구성합니다.",
+      ...(preferredId === "replan-mission" ? { recommended: true, recommendationReason: ctx.recommendationReason } : {}),
     },
     {
       id: "reassign-owner",
