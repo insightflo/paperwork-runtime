@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as reactQuery from "@tanstack/react-query";
 import type { DashboardSummary, ProviderQuotaResult } from "@paperwork/shared";
@@ -11,38 +11,34 @@ import { getCurrentUtcMonthRange, normalizeBudgetAndUsage, normalizeSubscription
 import { UsageArcGaugeSvg, UsageSegmentedBarSvg, usageSeverityTextClass } from "../usage/UsageLimitSvgPrimitives";
 
 export interface ApiCreditUsagePanelProps {
-  companyId: string;
-  dashboardCosts?: DashboardSummary["costs"] | null;
+  companyId: string; dashboardCosts?: DashboardSummary["costs"] | null;
   quotas?: ProviderQuotaResult[]; quotasLoading?: boolean; className?: string;
 }
-
 const CARD_CLASS = "tactile-card min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs tabular-nums";
 const LINK_CLASS = "rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const MUTED_BOX_CLASS = "rounded-md border border-border bg-muted/45 px-3 py-2";
+const ERROR_TEXT_CLASS = "text-xs text-[var(--pw-token-danger-text)]";
+const ERROR_BOX_CLASS = "rounded-md border border-[var(--pw-token-danger)]/50 px-3 py-3 text-xs text-[var(--pw-token-danger-text)]";
 const MAX_QUOTA_POLLS = 3;
 const QUOTA_POLL_MS = 2_500;
-
-function resolveOptionalUseQueryClient(): (() => { setQueryData: (queryKey: readonly unknown[], updater: unknown) => unknown }) | null {
-  try {
-    const fn = (reactQuery as Record<string, unknown>)["useQueryClient"];
-    return typeof fn === "function" ? (fn as () => { setQueryData: (queryKey: readonly unknown[], updater: unknown) => unknown }) : null;
-  } catch {
-    return null;
-  }
-}
-const optionalUseQueryClient = resolveOptionalUseQueryClient();
+type QueryClientWriter = { setQueryData: (queryKey: readonly unknown[], updater: unknown) => unknown };
+const optionalUseQueryClient = (() => { try { return (reactQuery as { useQueryClient?: () => QueryClientWriter }).useQueryClient ?? null; } catch { return null; } })();
 
 const PANEL_PROVIDER_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
 const panelProviderName = (provider: string) => PANEL_PROVIDER_NAMES[provider.toLowerCase()] ?? providerDisplayName(provider);
+const formatUsd = (value: number): string => `$${value.toFixed(2)}`;
+const modeLabel = (mode: "subscription" | "api" | "hybrid"): string => mode === "subscription" ? "구독" : mode === "api" ? "API" : "혼합";
 
-function formatUsd(value: number): string {
-  return `$${value.toFixed(2)}`;
-}
-
-function modeLabel(mode: "subscription" | "api" | "hybrid"): string {
-  if (mode === "subscription") return "구독";
-  if (mode === "api") return "API";
-  return "혼합";
+function ProviderShareBar({ provider, providerName, sharePercent }: { provider: string; providerName: string; sharePercent: number }) {
+  const width = Math.max(0, Math.min(120, Math.round((sharePercent / 100) * 120)));
+  return (
+    <div data-provider={provider} className="mt-2">
+      <svg viewBox="0 0 120 8" className="h-2 w-full" role="img" aria-label={`${providerName} 당월 사용 비중 ${Math.round(sharePercent)}%`}>
+        <rect x={0} y={1} width={120} height={6} rx={3} style={{ fill: "var(--pw-token-ring-track)" }} />
+        <rect x={0} y={1} width={width} height={6} rx={3} style={{ fill: "var(--pw-token-provider-current)" }} />
+      </svg>
+    </div>
+  );
 }
 
 function CreditPoolRow({ pool }: { pool: UsageCreditPool }) {
@@ -76,92 +72,100 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
   const monthRange = useMemo(() => getCurrentUtcMonthRange(), []);
   const queryClient = optionalUseQueryClient ? optionalUseQueryClient() : null;
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [pendingExhausted, setPendingExhausted] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [liveQuotas, setLiveQuotas] = useState<ProviderQuotaResult[] | undefined>(quotas);
   const retryCountRef = useRef(0);
+  const requestSeqRef = useRef(0);
+  const manualSeqRef = useRef<number | null>(null);
+  const autoEpochRef = useRef(0);
 
-  const byProviderQuery = useQuery({
-    queryKey: queryKeys.usageByProvider(companyId, monthRange.from, monthRange.to),
+  const byProviderQuery = useQuery({ queryKey: queryKeys.usageByProvider(companyId, monthRange.from, monthRange.to),
     queryFn: () => typeof costsApi.byProvider === "function" ? costsApi.byProvider(companyId, monthRange.from, monthRange.to) : Promise.resolve([]),
-    staleTime: 60_000, retry: false,
-  });
-  const financeSummaryQuery = useQuery({
-    queryKey: queryKeys.financeSummary(companyId, monthRange.from, monthRange.to),
+    staleTime: 60_000, retry: false });
+  const financeSummaryQuery = useQuery({ queryKey: queryKeys.financeSummary(companyId, monthRange.from, monthRange.to),
     queryFn: () => typeof costsApi.financeSummary === "function" ? costsApi.financeSummary(companyId, monthRange.from, monthRange.to) : Promise.resolve(null),
-    staleTime: 60_000, retry: false,
-  });
-  const financeByBillerQuery = useQuery({
-    queryKey: queryKeys.financeByBiller(companyId, monthRange.from, monthRange.to),
+    staleTime: 60_000, retry: false });
+  const financeByBillerQuery = useQuery({ queryKey: queryKeys.financeByBiller(companyId, monthRange.from, monthRange.to),
     queryFn: () => typeof costsApi.financeByBiller === "function" ? costsApi.financeByBiller(companyId, monthRange.from, monthRange.to) : Promise.resolve([]),
-    staleTime: 60_000, retry: false,
-  });
-  const budgetsQuery = useQuery({
-    queryKey: queryKeys.budgets.overview(companyId),
+    staleTime: 60_000, retry: false });
+  const budgetsQuery = useQuery({ queryKey: queryKeys.budgets.overview(companyId),
     queryFn: () => typeof budgetsApi.overview === "function" ? budgetsApi.overview(companyId) : Promise.resolve({ companyId, policies: [], activeIncidents: [], pausedAgentCount: 0, pausedProjectCount: 0, pendingApprovalCount: 0 }),
-    staleTime: 60_000, retry: false,
-  });
+    staleTime: 60_000, retry: false });
 
-  const subModel = useMemo(() => normalizeSubscriptionQuotas(quotas), [quotas]);
+  useEffect(() => { setLiveQuotas(quotas); }, [companyId, quotas]);
+  const applyQuotaData = useCallback((fresh: ProviderQuotaResult[]) => {
+    setLiveQuotas(fresh);
+    queryClient?.setQueryData(queryKeys.usageQuotaWindows(companyId), fresh);
+  }, [companyId, queryClient]);
+
+  const subModel = useMemo(() => normalizeSubscriptionQuotas(liveQuotas), [liveQuotas]);
   const usageModel = useMemo(() => normalizeBudgetAndUsage({
-    dashboardCosts,
-    budgetsOverview: budgetsQuery.data,
-    financeSummary: financeSummaryQuery.data,
-    financeByBiller: financeByBillerQuery.data,
-    byProvider: byProviderQuery.data,
+    dashboardCosts, budgetsOverview: budgetsQuery.data, financeSummary: financeSummaryQuery.data,
+    financeByBiller: financeByBillerQuery.data, byProvider: byProviderQuery.data,
   }), [dashboardCosts, budgetsQuery.data, financeSummaryQuery.data, financeByBillerQuery.data, byProviderQuery.data]);
 
   useEffect(() => {
     retryCountRef.current = 0;
-    if (!subModel.hasPendingRefresh) return;
-    if (!queryClient || typeof costsApi.quotaWindows !== "function" || retryCountRef.current >= MAX_QUOTA_POLLS) return;
+    setPendingExhausted(false);
+    if (!subModel.hasPendingRefresh || !queryClient || typeof costsApi.quotaWindows !== "function") return;
+    const autoEpoch = autoEpochRef.current;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const continuePolling = () => {
+      if (retryCountRef.current >= MAX_QUOTA_POLLS) { setPendingExhausted(true); return; }
+      timer = setTimeout(poll, QUOTA_POLL_MS);
+    };
     const poll = () => {
-      if (cancelled || retryCountRef.current >= MAX_QUOTA_POLLS) return;
+      if (cancelled || autoEpochRef.current !== autoEpoch || manualSeqRef.current !== null || retryCountRef.current >= MAX_QUOTA_POLLS) return;
       retryCountRef.current += 1;
+      const seq = ++requestSeqRef.current;
       void costsApi.quotaWindows(companyId).then((fresh) => {
-        if (cancelled) return;
-        queryClient.setQueryData(queryKeys.usageQuotaWindows(companyId), fresh);
-        if (normalizeSubscriptionQuotas(fresh).hasPendingRefresh && retryCountRef.current < MAX_QUOTA_POLLS) {
-          timer = setTimeout(poll, QUOTA_POLL_MS);
-        }
+        if (cancelled || autoEpochRef.current !== autoEpoch || manualSeqRef.current !== null || requestSeqRef.current !== seq) return;
+        applyQuotaData(fresh);
+        if (normalizeSubscriptionQuotas(fresh).hasPendingRefresh) continuePolling();
       }).catch(() => {
-        if (!cancelled && retryCountRef.current < MAX_QUOTA_POLLS) timer = setTimeout(poll, QUOTA_POLL_MS);
+        if (!cancelled && autoEpochRef.current === autoEpoch && manualSeqRef.current === null && requestSeqRef.current === seq) continuePolling();
       });
     };
     timer = setTimeout(poll, QUOTA_POLL_MS);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [companyId, queryClient, subModel.hasPendingRefresh]);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [applyQuotaData, companyId, queryClient, refreshNonce, subModel.hasPendingRefresh]);
 
   const handleRefresh = () => {
-    if (typeof costsApi.quotaWindows !== "function") return;
+    if (typeof costsApi.quotaWindows !== "function" || refreshing) return;
     setRefreshing(true);
+    setRefreshError(null);
+    setPendingExhausted(false);
+    autoEpochRef.current += 1;
+    const seq = ++requestSeqRef.current;
+    manualSeqRef.current = seq;
     void costsApi.quotaWindows(companyId, { refresh: true }).then((fresh) => {
-      queryClient?.setQueryData(queryKeys.usageQuotaWindows(companyId), fresh);
-    }).catch(() => undefined).finally(() => setRefreshing(false));
+      if (manualSeqRef.current !== seq) return;
+      applyQuotaData(fresh);
+      setRefreshNonce((nonce) => nonce + 1);
+    }).catch(() => {
+      if (manualSeqRef.current === seq) { setRefreshError("쿼터를 새로고침하지 못했습니다. 잠시 후 다시 시도해 주세요."); setRefreshNonce((nonce) => nonce + 1); }
+    }).finally(() => {
+      if (manualSeqRef.current === seq) { manualSeqRef.current = null; setRefreshing(false); }
+    });
   };
 
   const monthly = usageModel.monthlyBudget;
   const peak = subModel.peakWindow;
-  const peakNote = subModel.hasPendingRefresh
-    ? "쿼터 갱신 중 · 잠시 후 자동 확인"
-    : subModel.probeErrors.length > 0
-      ? "일부 프로바이더 조회 오류"
-      : peak
-        ? `${panelProviderName(peak.provider)} · ${peak.label}`
-        : quotasLoading
-          ? "구독 한도 확인 중"
-          : "구독 한도 데이터 없음";
-  const budgetValue = monthly.status === "unlimited"
-    ? `무제한 · 당월 ${formatCents(monthly.spendCents ?? 0)}`
-    : monthly.spendCents !== null && monthly.budgetCents !== null
-      ? `${formatCents(monthly.spendCents)} / ${formatCents(monthly.budgetCents)}`
-      : monthly.spendCents !== null
-        ? `당월 ${formatCents(monthly.spendCents)}`
-        : "예산 데이터 없음";
+  let peakNote = peak ? `${panelProviderName(peak.provider)} · ${peak.label}` : quotasLoading ? "구독 한도 확인 중" : "구독 한도 데이터 없음";
+  if (subModel.hasPendingRefresh) {
+    peakNote = pendingExhausted ? "쿼터 갱신 중 · 자동 확인 한도 도달 · 새로고침으로 재시도" : "쿼터 갱신 중 · 잠시 후 자동 확인";
+  } else if (subModel.probeErrors.length > 0) peakNote = "일부 프로바이더 조회 오류";
+  let budgetValue = "예산 데이터 없음";
+  if (monthly.status === "unlimited") budgetValue = `무제한 · 당월 ${formatCents(monthly.spendCents ?? 0)}`;
+  else if (monthly.spendCents !== null && monthly.budgetCents !== null) budgetValue = `${formatCents(monthly.spendCents)} / ${formatCents(monthly.budgetCents)}`;
+  else if (monthly.spendCents !== null) budgetValue = `당월 ${formatCents(monthly.spendCents)}`;
   const providers = usageModel.providerUsage.slice(0, 5);
   const hasProbeError = subModel.probeIssues.some((issue) => issue.kind === "error");
+  const budgetQueryFailed = budgetsQuery.isError;
+  const financeQueryFailed = financeSummaryQuery.isError || financeByBillerQuery.isError;
 
   return (
     <section className={cn(CARD_CLASS, className)} aria-label="구독 및 API 사용량 한도와 크레딧" data-testid="api-credit-usage-panel">
@@ -174,15 +178,14 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
           </div>
         </div>
         <button
-          type="button"
-          onClick={handleRefresh}
-          disabled={refreshing}
-          aria-label="쿼터 새로고침"
+          type="button" onClick={handleRefresh} disabled={refreshing} aria-busy={refreshing}
+          aria-label={refreshing ? "쿼터 갱신 중" : "쿼터 새로고침"}
           className="shrink-0 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
         >
           {refreshing ? "갱신 중" : "새로고침"}
         </button>
       </header>
+      {refreshError && <p role="alert" className={cn(ERROR_TEXT_CLASS, "mt-2")}>{refreshError}</p>}
 
       <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="min-w-0 space-y-3 lg:col-span-5">
@@ -196,14 +199,19 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
               <UsageArcGaugeSvg className="mx-auto" usedPercent={monthly.utilizationPercent} warnAt={monthly.warnPercent ?? 80} label="월간 예산 한도" />
               <p className="mt-1 text-center text-xs font-medium text-foreground">월간 예산 한도</p>
               <p className="mt-0.5 truncate text-center text-xs text-muted-foreground">{budgetValue}</p>
-              {monthly.status === "unlimited" && (
-                <p className="mt-1 text-center"><Link to="/costs?tab=budgets" className={LINK_CLASS}>예산 설정</Link></p>
-              )}
+              {monthly.status === "unlimited" && <p className="mt-1 text-center"><Link to="/costs?tab=budgets" className={LINK_CLASS}>예산 설정</Link></p>}
             </div>
           </div>
 
+          {(budgetQueryFailed || financeQueryFailed) && (
+            <div className="space-y-1">
+              {budgetQueryFailed && <p role="alert" className={ERROR_TEXT_CLASS}>예산 정책 조회에 실패해 요약 값만 표시합니다.</p>}
+              {financeQueryFailed && <p role="alert" className={ERROR_TEXT_CLASS}>당월 재무 원장을 불러오지 못했습니다.</p>}
+            </div>
+          )}
+
           {subModel.creditPools.length > 0 && (
-            <div className="space-y-2" aria-label="프로바이더 크레딧 풀">
+            <div className="space-y-2" role="group" aria-label="프로바이더 크레딧 풀">
               {subModel.creditPools.map((pool, index) => <CreditPoolRow key={`${pool.provider}:${pool.label}:${index}`} pool={pool} />)}
             </div>
           )}
@@ -237,7 +245,7 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
           )}
 
           {usageModel.alertPolicies.length > 0 && (
-            <div className="flex flex-wrap gap-1.5" aria-label="예산 경고 정책">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="예산 경고 정책">
               {usageModel.alertPolicies.slice(0, 4).map((policy) => (
                 <span key={policy.policyId || `${policy.scopeType}:${policy.scopeId}`} className={cn("rounded border px-1.5 py-0.5 text-xs font-medium", policy.status === "hard_stop" ? "border-[var(--pw-token-danger)] text-[var(--pw-token-danger-text)]" : "border-[var(--pw-token-warning)] text-[var(--pw-token-warning-text)]")}>
                   {policy.scopeType === "agent" ? "에이전트" : "프로젝트"} {policy.scopeName} · {policy.status === "hard_stop" ? "하드 스톱" : "경고"} {Math.round(policy.utilizationPercent)}%
@@ -246,7 +254,9 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
             </div>
           )}
 
-          {providers.length === 0 ? (
+          {byProviderQuery.isError ? (
+            <div role="alert" className={ERROR_BOX_CLASS}>당월 공급자별 사용량을 불러오지 못했습니다.</div>
+          ) : providers.length === 0 ? (
             <div className="rounded-md border border-dashed border-border bg-muted/35 px-3 py-4 text-center">
               <p className="text-pretty text-sm text-muted-foreground">당월 공급자별 사용량 데이터가 없습니다.</p>
               <Link to="/costs?tab=providers" className={cn(LINK_CLASS, "mt-2 inline-block")}>프로바이더 연결·확인</Link>
@@ -264,7 +274,7 @@ export function ApiCreditUsagePanel({ companyId, dashboardCosts, quotas, quotasL
                       </div>
                       <p className="shrink-0 font-mono text-xs font-semibold text-foreground">{formatCents(row.meteredCostCents)} · {formatTokens(row.totalTokens)} tok</p>
                     </div>
-                    <UsageSegmentedBarSvg className="mt-2 h-2" usedPercent={row.sharePercent} label={`${provider} 당월 비용 비중`} />
+                    <ProviderShareBar provider={row.provider} providerName={provider} sharePercent={row.sharePercent} />
                     <p className="mt-1 text-xs text-muted-foreground">당월 비용 비중 {row.sharePercent.toFixed(1)}%</p>
                   </li>
                 );

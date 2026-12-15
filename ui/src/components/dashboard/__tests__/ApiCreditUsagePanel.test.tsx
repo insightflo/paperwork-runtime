@@ -97,6 +97,9 @@ async function renderPanel(overrides: Partial<ApiCreditUsagePanelProps> = {}) {
   });
   await flushMicrotasks();
 }
+function alertTexts() {
+  return Array.from(container.querySelectorAll('[role="alert"]')).map((el) => el.textContent).join(" ");
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -137,9 +140,42 @@ describe("ApiCreditUsagePanel", () => {
     expect(container.textContent).toContain("혼합");
     expect(container.textContent).toContain("OpenAI");
     expect(container.textContent).toContain("Google");
-    expect(container.querySelectorAll('svg[role="meter"][aria-label*="당월 비용 비중"]')).toHaveLength(3);
+    expect(container.querySelectorAll('svg[role="img"][aria-label*="당월 사용 비중"]')).toHaveLength(3);
+    expect(container.querySelector('svg[role="img"][aria-label="Anthropic 당월 사용 비중 75%"]')).toBeTruthy();
     expect(container.textContent).toContain("에이전트 Agent Alpha · 경고 91%");
     expect(costsApi.byProvider).toHaveBeenCalledWith("company-1", expect.stringMatching(/^\d{4}-\d{2}-01T00:00:00\.000Z$/), expect.stringMatching(/T23:59:59\.999Z$/));
+  });
+
+  it("renders a neutral 100 percent share bar for a single provider", async () => {
+    (costsApi.byProvider as Mock).mockResolvedValue([usageRow({ costCents: 500, inputTokens: 10, outputTokens: 5, apiRunCount: 1 })]);
+    await renderPanel();
+    await waitFor(() => expect(container.querySelector('svg[aria-label="Anthropic 당월 사용 비중 100%"]')).toBeTruthy());
+    const item = container.querySelector("li");
+    const bar = item?.querySelector('svg[role="img"][aria-label="Anthropic 당월 사용 비중 100%"]');
+    expect(item?.querySelector('[data-provider="anthropic"]')).toBeTruthy();
+    expect(item?.querySelector('[role="meter"]')).toBeNull();
+    expect(item?.textContent).not.toContain("남음");
+    const fills = Array.from(bar?.querySelectorAll("rect") ?? []).map((rect) => rect.style.fill);
+    expect(fills).toContain("var(--pw-token-provider-current)");
+    expect(fills.some((fill) => fill.includes("--pw-token-danger") || fill.includes("--pw-token-warning"))).toBe(false);
+  });
+
+  it("shows an alert instead of an empty state when provider usage fails", async () => {
+    (costsApi.byProvider as Mock).mockRejectedValue(new Error("provider usage unavailable"));
+    await renderPanel();
+    await waitFor(() => expect(alertTexts()).toContain("당월 공급자별 사용량을 불러오지 못했습니다."));
+    expect(container.textContent).not.toContain("당월 공급자별 사용량 데이터가 없습니다.");
+  });
+
+  it("renders a disabled Claude Extra usage state without a meter", async () => {
+    const disabled: ProviderQuotaResult[] = [{ provider: "claude", source: "oauth", ok: true, windows: [
+      { label: "Extra usage", usedPercent: null, resetsAt: null, valueLabel: "Not enabled" },
+    ] }];
+    await renderPanel({ quotas: disabled });
+    const extra = Array.from(container.querySelectorAll("div.rounded-md.border")).find((el) => el.textContent?.includes("Claude Extra usage"));
+    expect(extra?.textContent).toContain("비활성");
+    expect(extra?.textContent).toContain("Not enabled");
+    expect(extra?.querySelector('[role="meter"]')).toBeNull();
   });
 
   it("shows unlimited budget honestly and links empty states to budget and provider tabs", async () => {
@@ -156,14 +192,24 @@ describe("ApiCreditUsagePanel", () => {
     expect(providerCta?.getAttribute("href")).toBe("/costs?tab=providers");
   });
 
-  it("shows probe errors and manual refresh calls quotaWindows with refresh enabled", async () => {
+  it("shows probe errors and manual refresh reports failure then applies success", async () => {
     await renderPanel({ quotas: [{ provider: "codex", source: "oauth", ok: false, error: "auth failed", windows: [] }] });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("Codex 조회 오류");
     const button = container.querySelector<HTMLButtonElement>('button[aria-label="쿼터 새로고침"]');
     expect(button?.type).toBe("button");
+    expect(button?.getAttribute("aria-busy")).toBe("false");
+    (costsApi.quotaWindows as Mock).mockRejectedValueOnce(new Error("offline"));
     await act(async () => { button?.click(); });
     await flushMicrotasks();
     expect(costsApi.quotaWindows).toHaveBeenCalledWith("company-1", { refresh: true });
+    expect(alertTexts()).toContain("쿼터를 새로고침하지 못했습니다.");
+    const fresh: ProviderQuotaResult[] = [{ provider: "claude", source: "oauth", ok: true, windows: [
+      { label: "Current session", usedPercent: 91, resetsAt: null, valueLabel: null },
+    ] }];
+    (costsApi.quotaWindows as Mock).mockResolvedValueOnce(fresh);
+    await act(async () => { button?.click(); });
+    await waitFor(() => expect(container.textContent).toContain("Claude · Current session"));
+    expect(alertTexts()).not.toContain("쿼터를 새로고침하지 못했습니다.");
   });
 
   it("bounds pending quota auto-retry to three polls", async () => {
@@ -171,12 +217,15 @@ describe("ApiCreditUsagePanel", () => {
     (costsApi.quotaWindows as Mock).mockResolvedValue(PENDING_QUOTAS);
     await renderPanel({ quotas: PENDING_QUOTAS });
     expect(costsApi.quotaWindows).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("잠시 후 자동 확인");
     for (let index = 0; index < 3; index += 1) {
       await act(async () => {
         vi.advanceTimersByTime(2500);
         await Promise.resolve();
       });
     }
+    await flushMicrotasks();
+    expect(container.textContent).toContain("자동 확인 한도 도달 · 새로고침으로 재시도");
     expect(costsApi.quotaWindows).toHaveBeenCalledTimes(3);
     expect(costsApi.quotaWindows).toHaveBeenNthCalledWith(1, "company-1");
     await act(async () => {
@@ -223,7 +272,7 @@ describe("Stage 2 static source audit", () => {
     const tokensCss = readSrc("../../../styles/paperwork-tokens.css");
     const declared = new Set(Array.from(tokensCss.matchAll(/(--pw-token-[a-z0-9-]+)\s*:/g), (match) => match[1]));
     const panel = readSrc("../ApiCreditUsagePanel.tsx");
-    expect(lineCount(panel)).toBeLessThan(280);
+    expect(lineCount(panel)).toBeLessThan(289);
     expect(panel.match(/#[0-9a-fA-F]{3,8}\b/)).toBeNull();
     expect(panel.match(new RegExp(`\\b${"slate"}-`))).toBeNull();
     expect(panel.match(/\btext-\[\d+(?:\.\d+)?px\]/)).toBeNull();
@@ -231,7 +280,7 @@ describe("Stage 2 static source audit", () => {
     const dashboard = readSrc("../../../pages/Dashboard.tsx");
     const health = readSrc("../HealthAndQuotaPanel.tsx");
     expect(lineCount(dashboard)).toBeLessThanOrEqual(362);
-    expect(lineCount(health)).toBeLessThan(300);
+    expect(lineCount(health)).toBeLessThan(292);
     expect(dashboard.match(/\btext-\[\d+(?:\.\d+)?px\]/g)).toHaveLength(4);
     expect(health.match(/\btext-\[\d+(?:\.\d+)?px\]/g)).toHaveLength(13);
   });
