@@ -48,8 +48,10 @@ export const costsApi = {
     api.get<FinanceEvent[]>(`/companies/${companyId}/costs/finance-events${dateParamsWithLimit(from, to, limit)}`),
   windowSpend: (companyId: string) =>
     api.get<CostWindowSpendRow[]>(`/companies/${companyId}/costs/window-spend`),
-  quotaWindows: (companyId: string) =>
-    api.get<ProviderQuotaResult[]>(`/companies/${companyId}/costs/quota-windows`),
+  quotaWindows: (companyId: string, opts?: { refresh?: boolean }) =>
+    api.get<ProviderQuotaResult[]>(
+      `/companies/${companyId}/costs/quota-windows${opts?.refresh === true ? "?refresh=1" : ""}`,
+    ),
 };
 
 function dateParamsWithLimit(from?: string, to?: string, limit?: number): string {
