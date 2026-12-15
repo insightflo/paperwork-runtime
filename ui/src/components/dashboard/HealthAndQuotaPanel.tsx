@@ -3,6 +3,7 @@ import type { ProviderQuotaResult, QuotaWindow } from "@paperwork/shared";
 import type { DashboardTelemetryHost, DashboardTelemetryWindow, DgateDashboardBridgeResponse } from "@/api/dashboard";
 import { Link } from "@/lib/router";
 import { cn, providerDisplayName } from "@/lib/utils";
+import { UsageSegmentedBarSvg } from "../usage/UsageLimitSvgPrimitives";
 
 export interface HealthAndQuotaPanelProps {
   window: DashboardTelemetryWindow;
@@ -22,7 +23,6 @@ const WINDOW_OPTIONS: { value: DashboardTelemetryWindow; label: string }[] = [
   { value: "24h", label: "1일" },
 ];
 
-const DOT_SEGMENTS = 20;
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const METRIC_CARD_CLASS = "rounded-md border border-border bg-muted/45 px-3 py-2.5";
 
@@ -60,12 +60,6 @@ function formatResetCountdown(resetsAt: string | null): string {
 function resourceBarColor(pct: number): string {
   if (pct >= 90) return "bg-[var(--pw-token-danger)]";
   if (pct >= 75) return "bg-[var(--pw-token-warning)]";
-  return "bg-[var(--pw-token-success)]";
-}
-
-function quotaDotColor(usedPct: number): string {
-  if (usedPct >= 90) return "bg-[var(--pw-token-danger)]";
-  if (usedPct >= 70) return "bg-[var(--pw-token-warning)]";
   return "bg-[var(--pw-token-success)]";
 }
 
@@ -244,7 +238,6 @@ export function HealthAndQuotaPanel({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {quotaCards.slice(0, 6).map((card) => {
               const pct = card.usedPercent;
-              const filledDots = pct !== null ? Math.round((pct / 100) * DOT_SEGMENTS) : 0;
               return (
                 <Link
                   key={card.key}
@@ -281,15 +274,7 @@ export function HealthAndQuotaPanel({
                     aria-valuemax={100}
                     aria-label={`${card.providerLabel} ${card.windowLabel} 사용률`}
                   >
-                    {Array.from({ length: DOT_SEGMENTS }, (_, idx) => (
-                      <span
-                        key={idx}
-                        className={cn(
-                          "h-2 flex-1 rounded-[2px] transition-colors",
-                          idx < filledDots && pct !== null ? quotaDotColor(pct) : "bg-[var(--pw-token-ring-track)]",
-                        )}
-                      />
-                    ))}
+                    <UsageSegmentedBarSvg usedPercent={pct} warnAt={70} dangerAt={90} embedded className="h-2 w-full" />
                   </div>
                 </Link>
               );
