@@ -300,7 +300,7 @@ describeEP("issue-less workflow retry exhaustion Human Operator reporting", () =
           eq(workflowTransitionEvents.missionId, seed.missionId), eq(workflowTransitionEvents.eventType, REPORT_EVENT_TYPE))),
         audits: await db.select().from(activityLog).where(and(
           eq(activityLog.companyId, seed.companyId), eq(activityLog.action, HUMAN_OPERATOR_REQUEST_ACTION))),
-        comments: await db.select().from(issueComments).where(eq(issueComments.issueId, seed.recoveryIssueId)),
+        comments: await db.select().from(issueComments).where(eq(issueComments.issueId, seed.authorityIssueId)).then((rows) => rows.filter((comment) => comment.body.includes("Decision: escalate"))),
         operatorRequests: await listCompanyHumanOperatorRequests(db, { companyId: seed.companyId }),
       });
       const first = await svc.runMainExecutorSupervision({ missionId: seed.missionId, staleAfterMinutes: 1, now: new Date("2026-10-14T13:30:00.000Z") });
@@ -313,9 +313,9 @@ describeEP("issue-less workflow retry exhaustion Human Operator reporting", () =
       expect(open[0]).toMatchObject({ status: "todo", originId: seed.authorityIssueId, completedAt: null });
       expect(open[0]!.id).not.toBe(seed.recoveryIssueId);
       expect(current.reports).toHaveLength(1);
-      expect(current.reports[0]).toMatchObject({ workflowRunId: seed.workflowRunId, issueId: seed.recoveryIssueId, correlationId: seed.recoveryIssueId });
+      expect(current.reports[0]).toMatchObject({ workflowRunId: seed.workflowRunId, issueId: seed.authorityIssueId, correlationId: seed.authorityIssueId });
       expect(current.audits).toHaveLength(1);
-      expect(current.audits[0]!.entityId).toBe(seed.recoveryIssueId);
+      expect(current.audits[0]!.entityId).toBe(seed.authorityIssueId);
       expect(current.comments).toHaveLength(1);
       expect(current.operatorRequests).toHaveLength(1);
       expect(current.operatorRequests[0]).toMatchObject({ missionId: seed.missionId, issueId: seed.authorityIssueId });

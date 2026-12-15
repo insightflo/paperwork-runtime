@@ -38,6 +38,7 @@ import {
   emitTerminalMissionHumanOperatorReport,
   summarizeWorkflowRetryExhaustion,
 } from "./terminal-mission-human-operator-alert.js";
+import { resolveTerminalReportAnchor } from "./terminal-report-anchor.js";
 import { activateWorkflowContinuationStepRows, loadTerminalValidationVerdicts } from "./terminal-mission-workflow-continuation.js";
 import { summarizeProvider403LadderForMission } from "../heartbeat-provider403-ladder.js";
 import { qualityService } from "../quality.js";
@@ -256,6 +257,8 @@ export async function runMissionPreLoopPhases({
         findings.push(`terminal_mission_human_operator_request_suppressed: ${input.label}; no owner-action report target`);
         return;
       }
+      const { reportIssue, preservedSourceIssueId } = resolveTerminalReportAnchor({ ownerAction, oversightIssue,
+        oversightUsable: missionIssues.some((missionIssue) => missionIssue.id === oversightIssue.id) });
       try {
         const retrySummary = summarizeWorkflowRetryExhaustion(
           input.group.workflowStepRows.map((row) => ({
@@ -264,17 +267,14 @@ export async function runMissionPreLoopPhases({
           })),
         );
         const emitted = await emitTerminalMissionHumanOperatorReport(db, {
-          expectedCompanyId: ownerAction.companyId,
-          expectedMissionId: ownerAction.missionId ?? "",
+          expectedCompanyId: reportIssue.companyId,
+          expectedMissionId: reportIssue.missionId ?? "",
           issue: {
-            id: ownerAction.id,
-            companyId: ownerAction.companyId,
-            missionId: ownerAction.missionId,
-            originKind: ownerAction.originKind,
-            originId: ownerAction.originId,
-            title: ownerAction.title,
-            identifier: ownerAction.identifier,
+            id: reportIssue.id, companyId: reportIssue.companyId, missionId: reportIssue.missionId,
+            originKind: reportIssue.originKind, originId: reportIssue.originId,
+            title: reportIssue.title, identifier: reportIssue.identifier,
           },
+          sourceIssueId: preservedSourceIssueId,
           missionTitle: mission.title,
           sourceIssueIdentifier: input.group.sourceIssue?.identifier ?? null,
           workflowRunId: input.group.workflowRunId,
@@ -284,10 +284,10 @@ export async function runMissionPreLoopPhases({
           provider403Ladder: await summarizeProvider403LadderForMission(db, mission.companyId, mission.id),
         });
         if (emitted.emitted) {
-          findings.push(`terminal_mission_human_operator_request_emitted: ${ownerAction.identifier ?? ownerAction.id} terminal snapshot of ${input.group.failedRuns.length} failed run(s); no executable continuation remains`);
+          findings.push(`terminal_mission_human_operator_request_emitted: ${reportIssue.identifier ?? reportIssue.id} terminal snapshot of ${input.group.failedRuns.length} failed run(s); no executable continuation remains`);
         }
       } catch (err) {
-        logger.warn({ err, issueId: ownerAction.id, missionId: mission.id }, "failed to emit terminal-mission human operator request");
+        logger.warn({ err, issueId: reportIssue.id, missionId: mission.id }, "failed to emit terminal-mission human operator request");
       }
     };
     // Resolve recognized QA-cap actions before the generic blocked-issue loop. The QA
