@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { agentMemoryFacts, agents, companies, createDb } from "@paperwork/db";
+import { agentMemoryFacts, agents, companies, createDb, heartbeatRuns } from "@paperwork/db";
 import { eq, sql } from "drizzle-orm";
 import {
   formatOperationalAgentMemoryBrief,
@@ -13,6 +13,8 @@ import {
   mergeCoalescedContextSnapshot,
 } from "../services/heartbeat-wake-context.js";
 import { upsertAgentMemoryFact } from "../services/agent-memory-store.js";
+import { enqueueProcessLossRetry } from "../services/heartbeat-retry-enqueue.js";
+import { prepareHeartbeatAdapterExecution } from "../services/heartbeat-execution-prepare.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 let db: ReturnType<typeof createDb>;
@@ -171,5 +173,55 @@ describe("private agent memory snapshot stripping", () => {
       wakeReason: "existing_reason",
       note: "operator note",
     });
+  });
+});
+
+describe("prepareHeartbeatAdapterExecution agentMemoryBrief", () => {
+  it("joins memory as a prompt section without template expansion or context mutation", async () => {
+    const context: Record<string, unknown> = { issueId: "issue-1" };
+    const memory = "## Agent Operational Memory\n- [rule] literal: keep {{context}} and {{agent.name}} verbatim";
+    const prepared = await prepareHeartbeatAdapterExecution({
+      adapterType: "process",
+      runId: "run-memory-1",
+      agent: { id: agentId, companyId, name: "Memory Agent", adapterType: "process", adapterConfig: {} },
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+      config: { promptTemplate: "Heartbeat {{agent.name}} {{context.issueId}}" },
+      context,
+      agentMemoryBrief: memory,
+    });
+
+    expect(prepared.prompt).toContain(memory);
+    expect(prepared.prompt).toContain("keep {{context}} and {{agent.name}} verbatim");
+    expect(prepared.prompt).toContain("Heartbeat Memory Agent issue-1");
+    expect(context).toEqual({ issueId: "issue-1" });
+  });
+});
+
+describe("enqueueProcessLossRetry private memory stripping", () => {
+  it("strips private memory keys from the cloned retry contextSnapshot", async () => {
+    const [parentRun] = await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId,
+      invocationSource: "on_demand",
+      triggerDetail: "test",
+      status: "failed",
+      startedAt: new Date(Date.now() - 2_000),
+      finishedAt: new Date(Date.now() - 1_000),
+      contextSnapshot: { note: "parent", ...privateSnapshotEntries() },
+    }).returning();
+    const [agent] = await db.select().from(agents).where(eq(agents.id, agentId));
+    const child = await enqueueProcessLossRetry({
+      db,
+      resolveSessionBeforeForWakeup: async () => null,
+      appendRunEvent: async () => undefined,
+    }, parentRun!, agent!, new Date());
+
+    expect(child).not.toBeNull();
+    const childContext = child!.contextSnapshot ?? {};
+    for (const key of PRIVATE_AGENT_MEMORY_SNAPSHOT_KEYS) {
+      expect(childContext[key]).toBeUndefined();
+    }
+    expect(childContext).toMatchObject({ note: "parent", retryOfRunId: parentRun!.id });
+    expect(parentRun!.contextSnapshot?.agentMemoryBrief).toBe("private-0");
   });
 });

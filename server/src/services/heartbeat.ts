@@ -6,15 +6,14 @@ export { shouldResetTaskSessionForWake } from "./heartbeat-session-reset.js";
 import { detectCodexAuthFailureForAutoBlock, type CodexAuthAutoBlockInfo } from "./heartbeat-codex-auth-classification.js";
 export { detectCodexAuthFailureForAutoBlock } from "./heartbeat-codex-auth-classification.js";
 export type { CodexAuthAutoBlockInfo } from "./heartbeat-codex-auth-classification.js";
-import { resolveRuntimeSessionParamsForWorkspace, type ResolvedWorkspaceForRun } from "./heartbeat-workspace-session.js";
+import { resolveRuntimeSessionParamsForWorkspace, hasResumableSessionForRun, type ResolvedWorkspaceForRun } from "./heartbeat-workspace-session.js";
 export { resolveRuntimeSessionParamsForWorkspace } from "./heartbeat-workspace-session.js";
 export type { ResolvedWorkspaceForRun } from "./heartbeat-workspace-session.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, is, isNotNull, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import type { Db } from "@paperwork/db";
-import { withTxTimeout } from "@paperwork/db";
+import { withTxTimeout, type Db } from "@paperwork/db";
 import type { BillingType, HeartbeatRunStatus } from "@paperwork/shared";
 import {
   agents,
@@ -54,10 +53,11 @@ import { createHeartbeatAgentCancellation, publishHeartbeatRunStatus } from "./h
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec, AdapterSessionUpdate } from "../adapters/index.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
 import { executeHeartbeatAdapter } from "./heartbeat-execute-adapter.js";
+import { loadHeartbeatAgentMemoryBrief } from "./heartbeat-agent-memory-context.js";
 import { assertHeartbeatAdapterMayStart, createHeartbeatAdapterScope, isHeartbeatUnstartedDeferral, runWithinHeartbeatAdapterScope } from "./heartbeat-adapter-scope.js";
 import { runtimeExecutionLifecycle, type RuntimeExecutionScope } from "./runtime-execution-lifecycle.js";
 import { parseObject } from "../adapters/utils.js";
-import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
+import { resolveAdapterFallbackThinking, resolveAdapterFallbackConfig, resolveAdapterFallbackAdapterType, applyAdapterFallbackRuntimeConfig, isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback, type AdapterFallbackConfig } from "./heartbeat-adapter-fallback.js";
 import { applyRecoveryTurnModelOverride, isExplicitAdapterPinActive, isRecoveryTurnEligible } from "./heartbeat-recovery-model-override.js";
 import {
   HEARTBEAT_DEVIN_LOCAL_ADAPTER_TYPE,
@@ -79,7 +79,7 @@ import { abortRunHarnessFanouts } from "./run-harness-executor.js";
 import { isRunHarnessEnabled } from "./run-harness-policy.js";
 import { fireAndForgetRunHarnessTerminalOutcome } from "./run-harness-store.js";
 import { withAgentStartLock } from "./heartbeat-start-lock.js";
-import { isProcessAlive, terminateRecordedProcess } from "./heartbeat-process-liveness.js";
+import { isProcessAlive, terminateRecordedProcess, isTrackedLocalChildProcessAdapter, DETACHED_PROCESS_ERROR_CODE, DETACHED_REAP_AFTER_MS, DETACHED_GRACE_SEC, HEARTBEAT_AGENT_DETACHED_DEMOTE_MS } from "./heartbeat-process-liveness.js";
 import { issueTerminalChildGraceMs, scheduleIssueTerminalChildTermination, sharedActiveRunExecutions } from "./heartbeat-execution-state.js";
 import { terminateChildProcessWithEscalation } from "@paperwork/adapter-utils/child-process-termination";
 import {
@@ -90,10 +90,10 @@ import {
   enforceTurnBudgetContinuationAdmissionAtDispatch,
   assertTurnBudgetContinuationRuntimeResume,
 } from "./heartbeat-turn-budget-dispatch.js";
-import { hasSatisfiedWorkProductRegistration } from "./heartbeat-artifact-registration.js";
+import { hasSatisfiedWorkProductRegistration, extractClaimedArtifactPaths } from "./heartbeat-artifact-registration.js";
 export { hasSatisfiedWorkProductRegistration, workProductReferencesClaimedArtifact } from "./heartbeat-artifact-registration.js";
-import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus } from "./heartbeat-run-status.js";
-import { notifyHeartbeatRunTerminalObservability, recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus } from "./heartbeat-queue-lifecycle.js";
+import { resolveHeartbeatFailureCode, isTerminalHeartbeatRunStatus, isSucceededHeartbeatRunStatus } from "./heartbeat-run-status.js";
+import { notifyHeartbeatRunTerminalObservability, recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus, publishQueuedRun, ISSUE_RUN_START_STATUSES, PROMOTED_REJECT_ISSUE_STATUSES } from "./heartbeat-queue-lifecycle.js";
 export { notifyHeartbeatRunTerminalObservability, recordHeartbeatQueueTransitionEvent, recordHeartbeatRunTerminalTransitionEvent, requeueCoalescedWakeupsForFinishedRun, setHeartbeatRunStatus } from "./heartbeat-queue-lifecycle.js";
 import { isWorkflowStepResumeWake } from "./heartbeat-workflow-resume-wake.js";
 import { costService } from "./costs.js";
@@ -111,9 +111,9 @@ import { resolveWorkflowStepToolContext } from "./heartbeat-workflow-tool-contex
 import { resolveWorkflowStepKnowledgeContext } from "./heartbeat-workflow-knowledge-context.js";
 import { applyWorkflowAndAgentKbContext } from "./knowledge/kb-auto-compile.js";
 import { resolveMaintenanceGuidanceContext } from "./heartbeat-maintenance-guidance.js";
-import { classifyHeartbeatRunFailure, heartbeatRunFailureText, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
+import { classifyHeartbeatRunFailure, heartbeatRunFailureText, containsToolLimitLifecycleFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
 import { normalizeUsageTotals, readRawUsageTotals, resolveSessionUsageDelta, resolveSessionRotationTokenTrigger, usageAdapterReportsSessionCumulativeTotals, formatCount, type UsageTotals } from "./heartbeat-usage-totals.js";
-import { MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS, runText, buildMissionChildRunOutputComment, buildSuccessfulIssueRunAutoCompletedComment, buildNoProgressAutoBlockedComment, buildMissionWorkerNoProgressOversightComment, buildFailedIssueRunAutoBlockedComment, buildMissionWorkerFailureOversightComment, buildMissionOversightRunFailureComment, buildMissionOversightRunSucceededReleaseComment } from "./heartbeat-run-presentation.js";
+import { MISSION_CHILD_RUN_OUTPUT_COMMENT_MAX_CHARS, runText, buildMissionChildRunOutputComment, buildSuccessfulIssueRunAutoCompletedComment, buildNoProgressAutoBlockedComment, buildMissionWorkerNoProgressOversightComment, buildFailedIssueRunAutoBlockedComment, buildMissionWorkerFailureOversightComment, buildMissionOversightRunFailureComment, buildMissionOversightRunSucceededReleaseComment, buildCodexAuthAutoBlockedComment } from "./heartbeat-run-presentation.js";
 import { buildRequestChangesValidationGateComment, buildMissingWorkflowValidationVerdictGateComment, buildInsufficientEvidenceWorkflowVerdictGateComment, type RequestChangesVerdict } from "./heartbeat-validation-presentation.js";
 export { classifyHeartbeatRunFailure, type HeartbeatFailureClassification } from "./heartbeat-failure-classification.js";
 import { missionSessionStore } from "./sessions/mission-session-store.js";
@@ -258,7 +258,7 @@ import {
   providerBackoffClaimGate,
   resolveOverloadFailureHandling,
 } from "./heartbeat-overload-backoff.js";
-import { withoutWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
+import { withoutWorkflowAttemptProof, readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import { assertHeartbeatRecoveryAdmission, claimQueuedRunWithRecoveryGuard, claimAvailableHeartbeatRuns,
   executeHeartbeatWithRecoveryGuard, startHeartbeatWithC5ExecutionGuard } from "./heartbeat-recovery-guard.js";
 import { maybeRecordTerminalFinalization } from "./heartbeat-finalization/shadow-terminal-hook.js";
@@ -285,7 +285,6 @@ import { createPauseExecutionObservation, finishPauseExecution } from "./heartbe
 import { observeQuiescenceResources } from "./heartbeat-finalization/quiescence-probe.js";
 import { createHeartbeatActualObservation, freezeHeartbeatActualDrainIdentity, isProvenNonC5WorkflowExecution,
   writeHeartbeatActualDrain, type HeartbeatActualDrainIdentity } from "./heartbeat-actual-drain.js";
-import { readWorkflowAttemptProof } from "./heartbeat-finalization/workflow-attempt-proof.js";
 import {
   acknowledgeTerminalReleaseObligation,
   createTerminalReleaseManifest,
@@ -3139,6 +3138,19 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       recorder: workspaceOperationRecorder,
     });
     const resolvedProjectId = executionWorkspace.projectId ?? issueRef?.projectId ?? executionProjectId ?? null;
+    const agentMemoryBrief = await loadHeartbeatAgentMemoryBrief(db, {
+      companyId: agent.companyId,
+      agentId: agent.id,
+      scopes: [
+        { scopeKind: "company" },
+        ...(resolvedProjectId ? [{ scopeKind: "project" as const, scopeId: resolvedProjectId }] : []),
+        ...(effectiveMissionIdForPlan ? [{ scopeKind: "mission" as const, scopeId: effectiveMissionIdForPlan }] : []),
+        { scopeKind: "agent", scopeId: agent.id },
+      ],
+    }).catch((err) => {
+      logger.warn({ err, runId: run.id, agentId: agent.id }, "agent memory brief lookup failed; continuing without memory");
+      return null;
+    });
     const resolvedProjectWorkspaceId = issueRef?.projectWorkspaceId ?? resolvedWorkspace.workspaceId ?? null;
     const shouldReuseExisting =
       issueRef?.executionWorkspacePreference === "reuse_existing" &&
@@ -4078,7 +4090,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
             executeHeartbeatAdapter({
               adapter, adapterType: effectiveAdapterType, runId: run.id,
               agent: { ...agent, adapterConfig: runtimeConfig }, runtime: runtimeForAdapter,
-              config: runtimeConfig, context, onLog, onActivity, onMeta: onAdapterMeta,
+              config: runtimeConfig, context, agentMemoryBrief, onLog, onActivity, onMeta: onAdapterMeta,
               onSessionUpdate: onAdapterSessionUpdate, sessionCodec, authToken: authToken ?? undefined,
               onSpawn: async (meta) => { adapterProcessStarted = true; await persistRunProcessMetadata(run.id, meta); },
             })));
@@ -7297,19 +7309,13 @@ import { isPgUniqueViolation } from "./pg-error.js";
 import { isHermesOperationsLiaisonAgent, isMissionOwnerControlIssue, resolveMissionOwnerTaskContext } from "./heartbeat-mission-owner-context.js";
 export { type MissionOwnerTaskContext } from "./heartbeat-mission-owner-context.js";
 import { canApplyMissingWorkProductRegistrationGate, resolveStepRunRequiresWorkProduct } from "./heartbeat-output-validation.js";
-import { truncateDisplayId, getAdapterSessionCodec, buildMissionSessionSecretName, isRecoverableMissionSessionSecretReadError, normalizeSessionParams, resolveMissionSessionAuthorityDecision, resolveNextSessionState, type MissionSessionAuthorityDecision } from "./heartbeat-session-state.js";
+import { truncateDisplayId, getAdapterSessionCodec, buildMissionSessionSecretName, isRecoverableMissionSessionSecretReadError, normalizeSessionParams, resolveMissionSessionAuthorityDecision, resolveNextSessionState, parseSessionCompactionPolicy, type MissionSessionAuthorityDecision } from "./heartbeat-session-state.js";
 import { enrichWakeContextSnapshot, type WakeupOptions } from "./heartbeat-wake-context.js";
 import { normalizeLedgerBillingType, resolveLedgerBiller, normalizeBilledCostCents, missionRuntimeCostCents, resolveLedgerScopeForRun } from "./heartbeat-cost-ledger-context.js";
-import { isTerminalAdapterFallbackConfigurationFailure, shouldQueueRunFailureAdapterFallback } from "./heartbeat-adapter-fallback.js";
-import { ensureManagedProjectWorkspace } from "./heartbeat-managed-workspace.js";
+import { ensureManagedProjectWorkspace, formatRuntimeWorkspaceWarningLog, REPO_ONLY_CWD_SENTINEL } from "./heartbeat-managed-workspace.js";
 import { parseHeartbeatPolicy } from "./heartbeat-concurrency-limit.js";
-import { publishQueuedRun } from "./heartbeat-queue-lifecycle.js";
-import { hasResumableSessionForRun } from "./heartbeat-workspace-session.js";
-import { formatRuntimeWorkspaceWarningLog } from "./heartbeat-managed-workspace.js";
 import { applyPaperclipApiContext } from "./heartbeat-api-address.js";
-import { buildCodexAuthAutoBlockedComment } from "./heartbeat-run-presentation.js";
 import { parseIssueAssigneeAdapterOverrides } from "./heartbeat-assignee-adapter-overrides.js";
-import { parseSessionCompactionPolicy } from "./heartbeat-session-state.js";
 import {
   evaluateIssueScopedRawSessionResume,
   evaluateSessionCompaction,
@@ -7320,15 +7326,8 @@ import {
   TURN_BUDGET_CONTINUATION_CHECKPOINT_INVALID_ERROR_CODE,
   TURN_BUDGET_CONTINUATION_WOULD_ROTATE_ERROR_CODE,
 } from "./heartbeat-retry-context.js";
-import { isSucceededHeartbeatRunStatus } from "./heartbeat-run-status.js";
-import { containsToolLimitLifecycleFailure } from "./heartbeat-failure-classification.js";
-import { isTrackedLocalChildProcessAdapter } from "./heartbeat-process-liveness.js";
 import { fireWikiRecord } from "./heartbeat-failure-wiki.js";
-import { extractClaimedArtifactPaths } from "./heartbeat-artifact-registration.js";
 import { heartbeatRunListColumns } from "./heartbeat-bounded-reads.js";
-import { REPO_ONLY_CWD_SENTINEL } from "./heartbeat-managed-workspace.js";
-import { ISSUE_RUN_START_STATUSES, PROMOTED_REJECT_ISSUE_STATUSES } from "./heartbeat-queue-lifecycle.js";
-import { DETACHED_PROCESS_ERROR_CODE, DETACHED_REAP_AFTER_MS, DETACHED_GRACE_SEC, HEARTBEAT_AGENT_DETACHED_DEMOTE_MS } from "./heartbeat-process-liveness.js";
 import { bindHeartbeatC5OwnerRuntime, createHeartbeatC5SharedAdmission, mergeHeartbeatRootNotifications } from "./heartbeat-c5-runtime-context.js";
 import { activeHeartbeatExecutionFrames, activeHeartbeatExecutionFramesByDb, type ActiveHeartbeatExecutionFrame } from "./heartbeat-execution-frames.js";
 import { isPrestartUnprovenWorkflowCancel, releasePrestartUnprovenCancelIssue, shouldAutoBlockFailedOwnerRun } from "./heartbeat-prestart-cancel-release.js";

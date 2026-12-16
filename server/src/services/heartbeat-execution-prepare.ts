@@ -30,6 +30,7 @@ export interface PrepareHeartbeatAdapterExecutionInput {
   runtime: AdapterRuntime;
   config: Record<string, unknown>;
   context: Record<string, unknown>;
+  agentMemoryBrief?: string | null;
   authToken?: string;
   sessionCodec?: AdapterSessionCodec | null;
   resumeSessionIdOverride?: string | null;
@@ -198,7 +199,7 @@ export async function prepareHeartbeatAdapterExecution(
         })
       : "";
   const systemPrompt = instructionsContent ? renderTemplate(instructionsContent, templateData) : undefined;
-  const prompt = joinPromptSections([renderedBootstrapPrompt, runtimeBrief, visionBrief, renderedHeartbeatPrompt]);
+  const prompt = joinPromptSections([renderedBootstrapPrompt, runtimeBrief, visionBrief, input.agentMemoryBrief, renderedHeartbeatPrompt]);
   const promptMetrics: Record<string, number> = {
     promptChars: prompt.length,
     bootstrapPromptChars: renderedBootstrapPrompt.length,
