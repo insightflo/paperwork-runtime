@@ -247,35 +247,35 @@ theorem bodyContract_at_args_of_checkLeavesWith {p : Program} {defId : DefId} {b
     exact hPred args lf.pathCond lf.retVal hValid hPc
       (Anneal.InitLemmas.bool_and_right (listAll_sound (xs := leaves)
         (f := fun lf => lf.conds.isEmpty && pred lf.pathCond lf.retVal) (x := lf) hChk hMem))
-noncomputable def checkBodyLeavesSplitBool (p : Program) (defId : DefId) (body : Body) (idx : Nat)
-    (pred : SymBool → SymVal → Bool) : Bool :=
-  let base := mkSymArgs 0 (bodyParamTys body)
-  checkBodyLeavesWith p defId body (setBoolSymArg idx base false) pred &&
-  checkBodyLeavesWith p defId body (setBoolSymArg idx base true) pred
-theorem bodyContract_of_checkLeavesSplitBool {p : Program} {defId : DefId} {body : Body} {c : FnContract} {pred : SymBool → SymVal → Bool}
-    (hBody : Trusted.MirSemantics.getElem? p.bodies defId = some body) (hAdm : BodyStaticAdmitted p body = true)
+theorem bodyContract_of_checkLeavesSplit2 {p : Program} {defId : DefId} {body : Body} {c : FnContract} {pred : SymBool → SymVal → Bool}
+    {idx1 idx2 : Nat}
+    (hBody : Trusted.MirSemantics.getElem? p.bodies defId = some body)
+    (hAdm : BodyStaticAdmitted p body = true)
     (hAll : allBoolOrU8 (bodyParamTys body) = true)
-    (hIdxBool : Trusted.MirSemantics.getElem? (bodyParamTys body) idx = some .bool)
-    (hChk : checkBodyLeavesSplitBool p defId body idx pred = true)
+    (hIdx1 : Trusted.MirSemantics.getElem? (bodyParamTys body) idx1 = some .bool)
+    (hIdx2 : Trusted.MirSemantics.getElem? (bodyParamTys body) idx2 = some .bool)
+    (hChkF : checkBodyLeavesWith p defId body (setBoolSymArg idx1 (mkSymArgs 0 (bodyParamTys body)) false) pred = true)
+    (hChkTF : checkBodyLeavesWith p defId body (setBoolSymArg idx2 (setBoolSymArg idx1 (mkSymArgs 0 (bodyParamTys body)) true) false) pred = true)
+    (hChkTT : checkBodyLeavesWith p defId body (setBoolSymArg idx2 (setBoolSymArg idx1 (mkSymArgs 0 (bodyParamTys body)) true) true) pred = true)
     (hPred : ∀ args pc rv, ValidEntryArgs body args → pc.eval (envOfList args) = true → pred pc rv = true → c.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩) :
     BodyContractSatisfied p defId body c := by
-  unfold checkBodyLeavesSplitBool at hChk
-  have hFalse := Anneal.InitLemmas.bool_and_left hChk
-  have hTrue := Anneal.InitLemmas.bool_and_right hChk
   refine ⟨hBody, hAdm, fun args hValid => ?_⟩
   let env := envOfList args
-  let ⟨b, hb⟩ := checkArgsMatch_bool_at (args := args) (tys := bodyParamTys body) (i := idx) hValid hIdxBool
+  let ⟨b1, hb1⟩ := checkArgsMatch_bool_at (args := args) (tys := bodyParamTys body) (i := idx1) hValid hIdx1
   have hBase : (mkSymArgs 0 (bodyParamTys body)).map (SymVal.eval env) = args :=
     mkSymArgs_eval_envOfList hValid hAll
-  cases b with
+  cases b1 with
   | false =>
-    have hMap : (setBoolSymArg idx (mkSymArgs 0 (bodyParamTys body)) false).map (SymVal.eval env) = args :=
-      setBoolSymArg_eval hBase hb
-    exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hFalse hValid hMap hPred
+    exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hChkF hValid (setBoolSymArg_eval hBase hb1) hPred
   | true =>
-    have hMap : (setBoolSymArg idx (mkSymArgs 0 (bodyParamTys body)) true).map (SymVal.eval env) = args :=
-      setBoolSymArg_eval hBase hb
-    exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hTrue hValid hMap hPred
+    have hMap1 : (setBoolSymArg idx1 (mkSymArgs 0 (bodyParamTys body)) true).map (SymVal.eval env) = args :=
+      setBoolSymArg_eval hBase hb1
+    let ⟨b2, hb2⟩ := checkArgsMatch_bool_at (args := args) (tys := bodyParamTys body) (i := idx2) hValid hIdx2
+    cases b2 with
+    | false =>
+      exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hChkTF hValid (setBoolSymArg_eval hMap1 hb2) hPred
+    | true =>
+      exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hChkTT hValid (setBoolSymArg_eval hMap1 hb2) hPred
 theorem bodyVerified_of_contract {p : Program} {defId : DefId} {body : Body} {c : FnContract} {safetyPre : List Val → Prop} (hSafe : body.isUnsafe = false) (hC : BodyContractSatisfied p defId body c) : BodyVerified p defId body safetyPre := by
   refine ⟨hC.1, hC.2.1, fun args hValid _ => ?_⟩
   exact (hC.2.2 args hValid).1 (fun hUnsafe => by rw [hSafe] at hUnsafe; cases hUnsafe)
