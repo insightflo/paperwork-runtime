@@ -148,6 +148,134 @@ theorem bodyContract_of_checkLeaves {p : Program} {defId : DefId} {body : Body} 
     exact hPred args lf.pathCond lf.retVal hValid hPc
       (Anneal.InitLemmas.bool_and_right (listAll_sound (xs := leaves)
         (f := fun lf => lf.conds.isEmpty && pred lf.pathCond lf.retVal) (x := lf) hChk hMem))
+def setBoolSymArg : Nat → List SymVal → Bool → List SymVal
+  | 0, _ :: rest, b => .bool (.lit b) :: rest
+  | n + 1, x :: rest, b => x :: setBoolSymArg n rest b
+  | _, [], _ => []
+theorem setBoolSymArg_eval {env : SymEnv} {idx : Nat} {xs : List SymVal} {args : List Val} {b : Bool}
+    (hMap : xs.map (SymVal.eval env) = args)
+    (hArg : Trusted.MirSemantics.getElem? args idx = some (.bool b)) :
+    (setBoolSymArg idx xs b).map (SymVal.eval env) = args := by
+  induction idx generalizing xs args with
+  | zero =>
+    cases xs with
+    | nil =>
+      subst hMap
+      cases hArg
+    | cons x rest =>
+      cases args with
+      | nil => cases hMap
+      | cons a tail =>
+        injection hArg with ha
+        subst ha
+        dsimp only [List.map] at hMap
+        injection hMap with _ htail
+        dsimp only [setBoolSymArg, List.map, SymVal.eval, SymBool.eval]
+        rw [htail]
+  | succ j ih =>
+    cases xs with
+    | nil =>
+      subst hMap
+      cases hArg
+    | cons x rest =>
+      cases args with
+      | nil => cases hMap
+      | cons a tail =>
+        dsimp only [List.map] at hMap
+        injection hMap with hx htail
+        dsimp only [setBoolSymArg, List.map]
+        rw [hx, ih htail hArg]
+theorem checkArgsMatch_bool_at {args : List Val} {tys : List MirTy} {i : Nat}
+    (hValid : checkArgsMatch args tys = true)
+    (hty : Trusted.MirSemantics.getElem? tys i = some .bool) :
+    ∃ b, Trusted.MirSemantics.getElem? args i = some (.bool b) := by
+  induction tys generalizing args i with
+  | nil => cases i <;> cases hty
+  | cons ty tys ih =>
+    cases args with
+    | nil => cases hValid
+    | cons v rest =>
+      have hv := Anneal.InitLemmas.bool_and_left hValid
+      have hrest := Anneal.InitLemmas.bool_and_right hValid
+      cases i with
+      | zero =>
+        injection hty with htyeq
+        subst htyeq
+        let ⟨b, hb⟩ := peel_bool hv
+        exact ⟨b, by rw [hb]⟩
+      | succ j => exact ih (args := rest) hrest hty
+noncomputable def checkBodyLeavesWith (p : Program) (defId : DefId) (body : Body) (argsT : List SymVal) (pred : SymBool → SymVal → Bool) : Bool :=
+  match symProgRunPaths (entryProgForBody p defId) 160
+    (symProgEntry defId body argsT) false with
+  | some leaves => leaves.all (fun lf => lf.conds.isEmpty && pred lf.pathCond lf.retVal)
+  | none => false
+theorem bodyContract_at_args_of_checkLeavesWith {p : Program} {defId : DefId} {body : Body} {args : List Val} {argsT : List SymVal} {c : FnContract} {pred : SymBool → SymVal → Bool}
+    (hBody : Trusted.MirSemantics.getElem? p.bodies defId = some body) (hAdm : BodyStaticAdmitted p body = true)
+    (hChk : checkBodyLeavesWith p defId body argsT pred = true) (hValid : ValidEntryArgs body args)
+    (hMap : argsT.map (SymVal.eval (envOfList args)) = args)
+    (hPred : ∀ args pc rv, ValidEntryArgs body args → pc.eval (envOfList args) = true → pred pc rv = true → c.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩) :
+    (c.effectiveSafetyPre body.isUnsafe { args := args } → WellFormed (entryProgForBody p defId) { args := args }) ∧
+    (c.effectiveBehaviorPre body.isUnsafe { args := args } →
+      (∀ out : TerminalOut, Behavior (entryProgForBody p defId) { args := args } out → contractTerminalOutSatisfied c { args := args } out) ∧
+      (c.effects.terminates = true → ¬ Diverges (entryProgForBody p defId) { args := args })) := by
+  unfold checkBodyLeavesWith at hChk
+  cases hPaths : symProgRunPaths (entryProgForBody p defId) 160
+    (symProgEntry defId body argsT) false with
+  | none => rw [hPaths] at hChk; cases hChk
+  | some leaves =>
+    rw [hPaths] at hChk
+    let env := envOfList args
+    have hConds : ∀ lf, lf ∈ leaves → lf.pathCond.eval env = true → condsHold env lf.conds = true := by
+      intro lf hMem _
+      have hLeaf := listAll_sound hChk hMem
+      have hEmpty : lf.conds.isEmpty = true := Anneal.InitLemmas.bool_and_left hLeaf
+      cases cs : lf.conds with
+      | nil => rfl
+      | cons c cs => rw [cs] at hEmpty; cases hEmpty
+    let ⟨k, hExecSt⟩ := symProgRunPaths_sound hPaths env hConds
+    have hInit := initState_entryProgForBody hBody hAdm hValid
+    have hEntryState := symProgEntry_toState defId body argsT env
+    rw [hMap] at hEntryState
+    have hExecProg : execProg (entryProgForBody p defId) k { args := args }
+        (fun o => ∃ lf, lf ∈ leaves ∧ lf.pathCond.eval env = true ∧
+          o = .returned ⟨lf.retVal.eval env, ⟨[]⟩⟩) := by unfold execProg; rw [hInit, ← hEntryState]; exact hExecSt
+    let ⟨hSat, hNDiv, _, _, _⟩ := wellFormed_and_spec_of_wp (entryProgForBody p defId)
+      { args := args } k _ (wpProg_of_execProg hExecProg)
+    refine ⟨fun _ => hSat.1, fun _ => ⟨fun out hOut => ?_, fun _ => hNDiv⟩⟩
+    let ⟨lf, hMem, hPc, hOutEq⟩ := hSat.2 out hOut
+    subst hOutEq
+    exact hPred args lf.pathCond lf.retVal hValid hPc
+      (Anneal.InitLemmas.bool_and_right (listAll_sound (xs := leaves)
+        (f := fun lf => lf.conds.isEmpty && pred lf.pathCond lf.retVal) (x := lf) hChk hMem))
+noncomputable def checkBodyLeavesSplitBool (p : Program) (defId : DefId) (body : Body) (idx : Nat)
+    (pred : SymBool → SymVal → Bool) : Bool :=
+  let base := mkSymArgs 0 (bodyParamTys body)
+  checkBodyLeavesWith p defId body (setBoolSymArg idx base false) pred &&
+  checkBodyLeavesWith p defId body (setBoolSymArg idx base true) pred
+theorem bodyContract_of_checkLeavesSplitBool {p : Program} {defId : DefId} {body : Body} {c : FnContract} {pred : SymBool → SymVal → Bool}
+    (hBody : Trusted.MirSemantics.getElem? p.bodies defId = some body) (hAdm : BodyStaticAdmitted p body = true)
+    (hAll : allBoolOrU8 (bodyParamTys body) = true)
+    (hIdxBool : Trusted.MirSemantics.getElem? (bodyParamTys body) idx = some .bool)
+    (hChk : checkBodyLeavesSplitBool p defId body idx pred = true)
+    (hPred : ∀ args pc rv, ValidEntryArgs body args → pc.eval (envOfList args) = true → pred pc rv = true → c.postReturn { args := args } ⟨rv.eval (envOfList args), ⟨[]⟩⟩) :
+    BodyContractSatisfied p defId body c := by
+  unfold checkBodyLeavesSplitBool at hChk
+  have hFalse := Anneal.InitLemmas.bool_and_left hChk
+  have hTrue := Anneal.InitLemmas.bool_and_right hChk
+  refine ⟨hBody, hAdm, fun args hValid => ?_⟩
+  let env := envOfList args
+  let ⟨b, hb⟩ := checkArgsMatch_bool_at (args := args) (tys := bodyParamTys body) (i := idx) hValid hIdxBool
+  have hBase : (mkSymArgs 0 (bodyParamTys body)).map (SymVal.eval env) = args :=
+    mkSymArgs_eval_envOfList hValid hAll
+  cases b with
+  | false =>
+    have hMap : (setBoolSymArg idx (mkSymArgs 0 (bodyParamTys body)) false).map (SymVal.eval env) = args :=
+      setBoolSymArg_eval hBase hb
+    exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hFalse hValid hMap hPred
+  | true =>
+    have hMap : (setBoolSymArg idx (mkSymArgs 0 (bodyParamTys body)) true).map (SymVal.eval env) = args :=
+      setBoolSymArg_eval hBase hb
+    exact bodyContract_at_args_of_checkLeavesWith hBody hAdm hTrue hValid hMap hPred
 theorem bodyVerified_of_contract {p : Program} {defId : DefId} {body : Body} {c : FnContract} {safetyPre : List Val → Prop} (hSafe : body.isUnsafe = false) (hC : BodyContractSatisfied p defId body c) : BodyVerified p defId body safetyPre := by
   refine ⟨hC.1, hC.2.1, fun args hValid _ => ?_⟩
   exact (hC.2.2 args hValid).1 (fun hUnsafe => by rw [hSafe] at hUnsafe; cases hUnsafe)
