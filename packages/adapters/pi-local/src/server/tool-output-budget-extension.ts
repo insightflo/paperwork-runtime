@@ -275,8 +275,7 @@ export default function paperclipToolOutputBudget(pi: PiExtensionApi): void {
         properties: { id: { type: "string" }, offsetLine: { type: "integer", minimum: 1 }, limitLines: { type: "integer", minimum: 1 }, query: { type: "string" }, maxBytes: { type: "integer", minimum: 256, maximum: 16_384 } },
       },
       execute: async (_toolCallId, params) => {
-        const requestedMaxBytes = (params as { maxBytes?: number }).maxBytes;
-        const res = spill.store.readSpill({ ...(params as Parameters<SpillStore["readSpill"]>[0]), maxBytes: Math.min(requestedMaxBytes ?? budgets.textBytes, budgets.textBytes) });
+        const res = spill.store.readSpill(params as Parameters<SpillStore["readSpill"]>[0]);
         return { content: [{ type: "text", text: res.ok ? res.text : res.error }], isError: !res.ok };
       },
     });
