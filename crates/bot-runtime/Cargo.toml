@@ -20,6 +20,7 @@ test-hooks = []
 
 [dependencies]
 base64 = "0.22"
+paperwork-policy-core = { path = "../policy-core" }
 paperwork-redactor-core = { path = "../redactor-core" }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

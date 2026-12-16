@@ -5,6 +5,10 @@
 //! TypeError texts; other primitives box and read as `undefined`).
 //! Err(_) → stderr + exit 1 like a TS throw.
 use crate::js::read_string;
+use paperwork_policy_core::{
+    eval_hermes_ops_liaison_mode, HERMES_MODE_ADMIN, HERMES_MODE_ADVISOR, HERMES_MODE_RELAY,
+    HERMES_MODE_SUPERVISION,
+};
 use crate::revision_delta::js_str_opt;
 use serde_json::{json, Value};
 
@@ -63,8 +67,16 @@ fn hermes_mode(agent: Option<&Value>) -> Result<&str, String> {
         .and_then(|o| o.get("hermesOpsMode"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    Ok(match raw {
-        "supervision" | "relay" | "admin" => raw,
+    let raw_mode = match raw {
+        "supervision" => HERMES_MODE_SUPERVISION,
+        "relay" => HERMES_MODE_RELAY,
+        "admin" => HERMES_MODE_ADMIN,
+        _ => HERMES_MODE_ADVISOR,
+    };
+    Ok(match eval_hermes_ops_liaison_mode(true, true, raw_mode) {
+        HERMES_MODE_SUPERVISION => "supervision",
+        HERMES_MODE_RELAY => "relay",
+        HERMES_MODE_ADMIN => "admin",
         _ => "advisor",
     })
 }

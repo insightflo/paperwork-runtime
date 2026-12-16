@@ -748,6 +748,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "paperwork-ops-control",
+ "paperwork-policy-core",
  "paperwork-process-supervisor",
  "paperwork-redactor-core",
  "rcgen",
@@ -1056,6 +1057,7 @@ dependencies = [
 name = "paperwork-mission-core"
 version = "0.1.0"
 dependencies = [
+ "paperwork-policy-core",
  "serde",
  "serde_json",
 ]
@@ -1069,6 +1071,10 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "paperwork-policy-core"
+version = "0.1.0"
 
 [[package]]
 name = "paperwork-process-supervisor"
@@ -1140,6 +1146,7 @@ dependencies = [
 name = "paperwork-runtime-guard-core"
 version = "0.1.0"
 dependencies = [
+ "paperwork-policy-core",
  "regex",
  "serde",
  "serde_json",

@@ -30,6 +30,7 @@ members = [
   "crates/mission-core",
   "crates/ops-control",
   "crates/paperwork-engine",
+  "crates/policy-core",
   "crates/process-supervisor",
   "crates/provider-auth-core",
   "crates/provider-runtime-core",

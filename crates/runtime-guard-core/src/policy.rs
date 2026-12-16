@@ -1,4 +1,6 @@
 // Broad-scan policy ported from runtime-broad-scan-command-policy.ts.
+#[rustfmt::skip]
+mod imp {
 use crate::{clean_shell_token, shell_tokenize, JS_WS_INNER};
 use regex::{Regex, RegexSet};
 use serde::Deserialize;
@@ -62,19 +64,14 @@ fn evaluate_find_command(input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> O
 fn evaluate_search_command(label: &'static str, input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> Option<&'static str> {
     let executable = label.split(' ').next().unwrap_or("grep");
     let targets = extract_search_target_paths(&input.command, executable, tokens);
-    if targets.iter().any(|t| is_broad_scan_target(t, input)) {
-        return Some(label);
-    }
     let pathless = targets.is_empty();
-    let in_repo = is_repo_search_allowed(input)
-        && (pathless || targets.iter().all(|t| is_path_inside_repo_root(t, input)));
-    if in_repo || executable == "rg" || (input.stdin_from_pipe && pathless) {
-        return None;
-    }
-    if pathless || !targets.iter().all(|t| is_allowed_target_path(t, input)) {
-        return Some(label);
-    }
-    None
+    paperwork_policy_core::eval_search_broad_scan_blocked(
+        targets.iter().any(|t| is_broad_scan_target(t, input)), pathless,
+        is_repo_search_allowed(input), targets.iter().all(|t| is_path_inside_repo_root(t, input)),
+        executable == "rg", input.stdin_from_pipe,
+        targets.iter().all(|t| is_allowed_target_path(t, input)),
+    )
+    .then_some(label)
 }
 fn all_explicit_targets_allowed(input: &ScanInput, tokens: &OnceCell<Vec<String>>) -> bool {
     let targets = explicit_target_paths(&input.command, &input.shell_variables, tokens);
@@ -295,5 +292,7 @@ fn path_relative(from: &str, to: &str) -> String {
     let i = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
     format!("{}{}", "../".repeat(f.len() - i), t[i..].join("/"))
 }
+}
+pub(crate) use imp::{find_runtime_broad_scan_command, ScanInput};
 #[cfg(test)]
 mod policy_tests;
