@@ -17,6 +17,7 @@ import { withTxTimeout } from "@paperwork/db";
 import { agentWakeupRequests, agents, heartbeatRuns, issues } from "@paperwork/db";
 import { TURN_BUDGET_CONTINUATION_CHECKPOINT_KEY, type TurnBudgetContinuationCheckpoint } from "@paperwork/adapter-utils";
 import { TURN_BUDGET_CONTINUATION_COUNT_KEY, TURN_BUDGET_CONTINUATION_OF_RUN_ID_KEY, retryContext, stripTurnBudgetContinuationContext, turnBudgetContinuationCount } from "./heartbeat-retry-context.js";
+import { stripPrivateMemoryFromContextSnapshot } from "./heartbeat-agent-memory-context.js";
 import { retryWorkflowIdentity } from "./heartbeat-finalization/producer-identity.js";
 import { lockContinuationAdmissionScope, readTurnBudgetContinuationDisposition, writeAdmittedContinuationDisposition } from "./heartbeat-turn-budget-replay.js";
 import { shouldSkipRetryForTerminalIssueInTx, type RetryEnqueueKind } from "./heartbeat-retry-terminal-guard.js";
@@ -96,9 +97,9 @@ export async function enqueueProcessLossRetry(
     if (validated.kind !== "valid") throw new Error("provider_backoff_contract_invalid");
     providerBackoff = validated.contract;
   }
-  const inheritedContextSnapshot = kind === "turn_budget_continuation"
+  const inheritedContextSnapshot = stripPrivateMemoryFromContextSnapshot(kind === "turn_budget_continuation"
     ? { ...contextSnapshot }
-    : stripTurnBudgetContinuationContext(contextSnapshot, { preserveCount: true });
+    : stripTurnBudgetContinuationContext(contextSnapshot, { preserveCount: true }));
   delete inheritedContextSnapshot.providerBackoff;
   const retryContextSnapshot = {
     ...inheritedContextSnapshot,
