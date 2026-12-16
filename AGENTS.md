@@ -138,6 +138,7 @@ pnpm build
 
 If anything cannot be run, explicitly report what was not run and why.
 
+- Any change touching `ui/**` MUST pass `pnpm --filter @paperwork/ui build && pnpm check:ui-gate` (headless Chromium token, contrast, layout/overflow, SVG, modal a11y, and zero runtime-error verification).
 - When an isolated HOME is used with Corepack and networking is disabled, point COREPACK_HOME at an existing local cache, disable Corepack downloads, and verify `pnpm --version` before starting tests.
 - When replacing process-status commands in isolated tests, inventory every invocation and validate the required state, parent and command-identity queries; an unsupported query must not be treated as proof that a process exited.
 - When a PostgreSQL lock-contention test requires both a blocker and specific blocked SQL as evidence, poll the same backend until both match; fail within the existing timeout if they never do.
@@ -167,6 +168,7 @@ When adding endpoints:
 - Keep routes and nav aligned with available API surface
 - Use company selection context for company-scoped pages
 - Surface failures clearly; do not silently ignore API errors
+- Any change touching `ui/**` MUST pass `pnpm --filter @paperwork/ui build && pnpm check:ui-gate` (headless Chromium token, contrast, layout/overflow, SVG, modal a11y, and zero runtime-error verification).
 
 ## 10. Definition of Done
 
@@ -176,6 +178,7 @@ A change is done when all are true:
 2. Typecheck, tests, and build pass
 3. Contracts are synced across db/shared/server/ui
 4. Docs updated when behavior or commands change
+5. Any change touching `ui/**` MUST pass `pnpm --filter @paperwork/ui build && pnpm check:ui-gate` (headless Chromium token, contrast, layout/overflow, SVG, modal a11y, and zero runtime-error verification).
 ## 11. Completion Explanation (im-human)
 
 Whenever a work item concludes, summarize the result using the `im-human` skill (agent interpreter mode): rewrite the technical outcome into beginner-readable Korean, following the im-human answer format (one-line summary, verified vs. unverified, glossed jargon, next check). This applies to the final answer shown to the user only; leave code blocks, CLI commands, tool output, and error logs untouched. Do not invent facts not present in the work performed. Toggle off only when the user explicitly asks for the raw technical form or says "에이전트 통역 OFF".

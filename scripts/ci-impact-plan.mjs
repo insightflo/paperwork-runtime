@@ -210,6 +210,7 @@ export function classifyLayer1Buckets(changedFiles, cwd = process.cwd()) {
       gate("check-frontend-checklist", ["node", "scripts/check-frontend-checklist.mjs", "--strict"], "ui_surface");
       gate("check-ui-foundation", ["node", "scripts/check-ui-foundation.mjs"], "ui_surface");
       post("check-bundle-budget", ["node", "scripts/check-bundle-budget.mjs"], "ui_surface");
+      post("ui-gate", ["node", "scripts/ui-gate.mjs"], "ui_surface");
     }
     if (RUST_RE.test(file)) {
       mapped = true; buckets.add("rust_engine");

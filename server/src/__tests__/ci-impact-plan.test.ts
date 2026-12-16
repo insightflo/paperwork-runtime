@@ -68,7 +68,7 @@ describe("classifyLayer1Buckets", () => {
     const ui = classifyLayer1Buckets(["ui/src/components/Foo.tsx", "ui/index.html"], cwd);
     expect(ui.buckets).toEqual(["ui_surface"]);
     expect(gateNames(ui)).toEqual(["check-frontend-checklist", "check-ui-foundation"]);
-    expect(ui.postBuildChecks.map((p) => p.name)).toEqual(["check-bundle-budget"]);
+    expect(ui.postBuildChecks.map((p) => p.name)).toEqual(["check-bundle-budget", "ui-gate"]);
     expect(gateNames(ui).join(" ")).not.toMatch(/bundle-budget|dist-runtime-readiness|forbidden-tokens/);
     const rust = classifyLayer1Buckets(["crates/engine/src/lib.rs", ".github/workflows/pr.yml", "scripts/ci-scope.sh"], cwd);
     // scripts/ci-scope.sh is in ci-scope.sh:81 rust_pat AND matches the harness script prefix — both buckets apply.

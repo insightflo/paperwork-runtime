@@ -4,8 +4,10 @@ import path from "node:path";
 import { chromium } from "@playwright/test";
 import { installApiMocks, launchGateBrowser, startStaticDistServer } from "./ui-gate-fixtures.mjs";
 
+const repoRoot = path.resolve(import.meta.dirname, "..");
+
 function parseArgs(argv) {
-  const opts = { dist: "ui/dist", screenshots: null, skipStatic: false, url: null };
+  const opts = { dist: path.resolve(repoRoot, "ui/dist"), screenshots: null, skipStatic: false, url: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--skip-static") opts.skipStatic = true;
@@ -14,7 +16,7 @@ function parseArgs(argv) {
       const value = argv[++i];
       if (arg === "--dist") opts.dist = value;
       else if (arg === "--screenshots") opts.screenshots = value;
-      else opts.url = value;
+      else opts.url = value.replace(/\/+$/, "");
     } else throw new Error(`unknown flag: ${arg}`);
   }
   return opts;
@@ -57,8 +59,8 @@ async function main() {
 
   await check("static UI gates", async () => {
     if (opts.skipStatic) return;
-    for (const args of [["scripts/check-ui-foundation.mjs"], ["scripts/check-frontend-checklist.mjs", "--strict"]]) {
-      const run = spawnSync(process.execPath, args, { stdio: "inherit" });
+    for (const args of [[path.resolve(repoRoot, "scripts/check-ui-foundation.mjs")], [path.resolve(repoRoot, "scripts/check-frontend-checklist.mjs"), "--strict"]]) {
+      const run = spawnSync(process.execPath, args, { stdio: "inherit", cwd: repoRoot });
       assert(run.status === 0, `${args[0]} exited ${run.status}`);
     }
   });
